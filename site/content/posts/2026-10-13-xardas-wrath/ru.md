@@ -58,5 +58,5 @@ youtube = "LhIPXyVvhH0"
 Поиграть пока нельзя: проект запускается из исходников на macOS и требует своей копии Gothic II: Ночь
 Ворона. Как это сделано: [docs/xardas-wrath.md](https://github.com/kaifaty/GothicAI/tree/main/docs/xardas-wrath.md),
 чаша весов — в [wrath.py](https://github.com/kaifaty/GothicAI/tree/main/server/src/gothic_ai/wrath.py),
-концовка — в [necromancy.cpp](https://github.com/kaifaty/GothicAI/tree/main/OpenGothic/ai_bridge/necromancy.cpp).
-Движок — [OpenGothic](https://github.com/Try/OpenGothic); Gothic II принадлежит Piranha Bytes и THQ Nordic.
+концовка — в [necromancy.cpp](https://github.com/kaifaty/GothicAI/tree/main/Jivat/ai_bridge/necromancy.cpp).
+Jivat Engine основан на [OpenGothic](https://github.com/Try/OpenGothic); Gothic II принадлежит Piranha Bytes и THQ Nordic.

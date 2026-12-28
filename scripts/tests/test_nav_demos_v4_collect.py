@@ -174,7 +174,7 @@ def test_moving_generation_cannot_change_frozen_core_route_or_membership(monkeyp
 
 
 def gate(task, **changes):
-    runner = task / "build/opengothic/gothic-body-runner"
+    runner = task / "build/jivat/gothic-body-runner"
     runner.parent.mkdir(parents=True, exist_ok=True)
     if not runner.exists():
         runner.write_bytes(b"current-runner")
@@ -212,7 +212,7 @@ def test_follow_gate_requires_every_case_to_run_full_horizon_and_remain_alive(tm
 
 def test_follow_gate_rejects_stale_validation_for_another_runner(tmp_path):
     gate(tmp_path)
-    (tmp_path / "build/opengothic/gothic-body-runner").write_bytes(b"changed-runner")
+    (tmp_path / "build/jivat/gothic-body-runner").write_bytes(b"changed-runner")
     assert collect.follow_enabled(tmp_path, "auto") is False
     with pytest.raises(ValueError, match="validation gate"):
         collect.follow_enabled(tmp_path, "yes")

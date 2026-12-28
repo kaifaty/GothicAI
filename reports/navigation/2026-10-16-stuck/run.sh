@@ -16,7 +16,7 @@ run() {
   [[ ! -e "$output/stuck.jsonl" ]] || { echo "Already measured: $output" >&2; exit 2; }
   mkdir -p "$output"
   env -u DISPLAY -u WAYLAND_DISPLAY GOTHIC_AI=0 \
-    OPENGOTHIC_STUCK_LOG="$output/stuck.jsonl" \
+    JIVAT_STUCK_LOG="$output/stuck.jsonl" \
     VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent \
     nice -n 10 "$RUNNER" -g "$GOTHIC_DIR" -g2 -devmode \
       --save "$SAVE" --scenario "$scenario" --output "$output" --mode lockstep \

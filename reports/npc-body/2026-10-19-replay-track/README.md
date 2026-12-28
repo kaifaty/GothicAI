@@ -16,7 +16,7 @@ The engine is assembled from `e6d463ca15555c48fa751ebce044f26ac9a03b34` - curren
 start-up. SHA-256 save coincident Mac. In the scenes, the original commands are retained,
 `cam two arena 320 110 1` and tail 3000 ms; changed the absolute path `bodyreplay`
 and a line added `track BDT_1003_BANDIT_M head`. Rendering 1920×1080,
-`OPENGOTHIC_PHYSICS_THREADS=0`, isolated animation/script RNG.
+`JIVAT_PHYSICS_THREADS=0`, isolated animation/script RNG.
 
 | seed | Staffing Mac / Linux | Maximum discrepancy of the playing time frame | Actions on the record / actions.json |
 |---|---:|---:|---:|

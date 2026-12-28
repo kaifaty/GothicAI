@@ -53,6 +53,6 @@ In the final frame, the difference is not noticeable. Clips Ryzen 1920×1080, ba
 
 ## Measurement method
 
-- Mac: `scripts/perf.sh market forest interior`  `OPENGOTHIC_GPU_PASSES=1`, RelWithDebInfo builds with profiler. Photos - `shot` (place four types).  `ao-view.patch` and `vec4(float(dbg)/8.0)` samples instead of AO in `ssao.comp` display blurred AO and number of iterations.
+- Mac: `scripts/perf.sh market forest interior`  `JIVAT_GPU_PASSES=1`, RelWithDebInfo builds with profiler. Photos - `shot` (place four types).  `ao-view.patch` and `vec4(float(dbg)/8.0)` samples instead of AO in `ssao.comp` display blurred AO and number of iterations.
 - Ryzen: `TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen scripts/bench.sh scripts/bench/ssao-clips.bench`,  `metrics.py` from [report TAA](../../render-features/2026-11-03-taa/metrics.py) with mask `ssao-*.mp4`.
-- First sample of "'clay'" through `OPENGOTHIC_GPU_SKIP` direct light yielded debris: missed passage leaves target uncleaned. Therefore, AO is displayed in a separate copy.
+- First sample of "'clay'" through `JIVAT_GPU_SKIP` direct light yielded debris: missed passage leaves target uncleaned. Therefore, AO is displayed in a separate copy.

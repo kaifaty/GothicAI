@@ -1,0 +1,3453 @@
+#define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
+#include "asset/fromzenkit.h"
+#include "audiodata.h"
+#include "baseimport.h"
+#include "game/definitions/cameradefinitiondata.h"
+#include "game/definitions/cameradefinitions.h"
+#include "game/definitions/effectdefinitiondata.h"
+#include "game/definitions/particlesdefinitions.h"
+#include "game/definitions/visualfxdefinitions.h"
+#include "game/definitions/fightdefinitiondata.h"
+#include "game/definitions/nativebasecatalog.h"
+#include "game/definitions/musicdefinitiondata.h"
+#include "game/definitions/musicdefinitions.h"
+#include "game/definitions/sfxdefinitiondata.h"
+#include "game/definitions/sounddefinitions.h"
+#include "basemesh.h"
+#include "commandline.h"
+#include "contentcensus.h"
+#include "fontdata.h"
+#include "game/definitions/definitiontypes.h"
+#include "game/definitions/baseprogram.h"
+#include "game/definitions/basescripts.h"
+#include "game/definitions/symbolcatalog.h"
+#include "gamebasecontent.h"
+#include "gothic.h"
+#include "gltfmesh.h"
+#include "gothicglb.h"
+#include "graphics/mesh/submesh/packedmesh.h"
+#include "graphics/mesh/pose.h"
+#include "graphics/mesh/skeleton.h"
+#include "game/serialize.h"
+#include "physics/physicvbo.h"
+#include "resources.h"
+#include "worldbase.h"
+#include "sha256.h"
+#include "modeldata.h"
+#include "musicdata.h"
+#include "gamemusic.h"
+#include "programdata.h"
+#include "outputunits.h"
+#include "utils/utf8.h"
+#include "utils/gthfont.h"
+#include "utils/fileutil.h"
+
+#include <thread>
+#include <zenkit/Vfs.hh>
+#include <zenkit/DaedalusScript.hh>
+#include "daedalus/vm.h"
+#include <zenkit/CutsceneLibrary.hh>
+#include <zenkit/Font.hh>
+#include <zenkit/Stream.hh>
+#include <zenkit/Model.hh>
+#include <zenkit/ModelAnimation.hh>
+#include <zenkit/ModelScript.hh>
+#include <zenkit/MorphMesh.hh>
+#include <zenkit/MultiResolutionMesh.hh>
+#include <zenkit/Model.hh>
+#include <zenkit/ModelScript.hh>
+#include <zenkit/Archive.hh>
+#include <zenkit/Logger.hh>
+#include <zenkit/Texture.hh>
+#include <zenkit/addon/texcvt.hh>
+#include "daedalus/classes.h"
+#include <Tempest/Dir>
+#include <Tempest/MemReader>
+#include <Tempest/MemWriter>
+#include <Tempest/Log>
+#include <Tempest/File>
+#include <Tempest/Sound>
+#include <Tempest/Texture2d>
+#include <rapidjson/stringbuffer.h>
+#include <rapidjson/writer.h>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <exception>
+#include <functional>
+#include <future>
+#include <initializer_list>
+#include <map>
+#include <mutex>
+#include <set>
+#include <stdexcept>
+#include <tuple>
+#include <type_traits>
+#include <typeinfo>
+
+namespace fs = std::filesystem;
+
+struct BaseContentContract {
+  struct SourceObservation {
+    const zenkit::VfsNode* node = nullptr;
+    std::string source;
+    };
+
+  static std::string& observedSource() {
+    static std::string source;
+    return source;
+    }
+
+  static zenkit::Vfs& sourceVfs() {
+    static zenkit::Vfs vfs;
+    static const bool mounted=[] {
+      vfs.set_open_observer([](std::string_view name,std::string_view source) {
+        observedSource()=source;
+        if(Resources::inst && Resources::inst->census)
+          Resources::inst->census->opened(name,source);
+        });
+      fs::path work;
+      BaseImport::mountRuntime(vfs,fs::path(CommandLine::inst().rootPath()),work);
+      return true;
+      }();
+    (void)mounted;
+    return vfs;
+    }
+
+  static std::unique_ptr<zenkit::Read> readSource(std::string_view name,SourceObservation* observation=nullptr) {
+    const auto* node=sourceVfs().find(name);
+    require(node!=nullptr,"independent source missing: "+std::string(name));
+    auto reader=node->open_read();
+    if(observation) *observation={node,observedSource()};
+    return reader;
+    }
+  static void require(bool condition, const std::string& message) {
+    if(!condition)
+      throw std::runtime_error(message);
+    }
+
+  template<class A, class B>
+  static void equal(A a, B b, const std::string& field) {
+    require(a==b,field+": "+std::to_string(a)+" vs "+std::to_string(b));
+    }
+
+  static void bytes(const void* a, const void* b, size_t size, const std::string& field) {
+    const auto* x = static_cast<const uint8_t*>(a);
+    const auto* y = static_cast<const uint8_t*>(b);
+    for(size_t i=0;i<size;++i)
+      if(x[i]!=y[i])
+        equal(x[i],y[i],field+" byte "+std::to_string(i));
+    }
+
+  template<class T>
+  static void vector(const std::vector<T>& a, const std::vector<T>& b, const std::string& field) {
+    equal(a.size(),b.size(),field+" count");
+    bytes(a.data(),b.data(),a.size()*sizeof(T),field);
+    }
+
+  static void point(const Tempest::Vec3& a, const Tempest::Vec3& b, const std::string& field) {
+    equal(std::bit_cast<uint32_t>(a.x),std::bit_cast<uint32_t>(b.x),field+" x bits");
+    equal(std::bit_cast<uint32_t>(a.y),std::bit_cast<uint32_t>(b.y),field+" y bits");
+    equal(std::bit_cast<uint32_t>(a.z),std::bit_cast<uint32_t>(b.z),field+" z bits");
+    }
+
+  template<class A, class B>
+  static void modelField(const A& a, const B& b, const std::string& field) {
+    if constexpr(std::is_same_v<A,float> && std::is_same_v<B,float>)
+      equal(std::bit_cast<uint32_t>(a),std::bit_cast<uint32_t>(b),field+" bits");
+    else if constexpr(std::is_enum_v<A> && std::is_enum_v<B>)
+      equal(int64_t(a),int64_t(b),field);
+    else
+      require(a==b,field+": values differ");
+    }
+
+  template<class A, class B>
+  static void modelField(const std::vector<A>& a, const std::vector<B>& b, const std::string& field) {
+    equal(a.size(),b.size(),field+" count");
+    if(a.empty()) return;
+    if constexpr(std::is_same_v<A,B> && std::is_trivially_copyable_v<A>)
+      if(std::memcmp(a.data(),b.data(),a.size()*sizeof(A))==0) return;
+    for(size_t i=0;i<a.size();++i)
+      modelField(a[i],b[i],field+"["+std::to_string(i)+"]");
+    }
+
+  static void modelField(const zenkit::Vec2& a, const asset::Vec2& b, const std::string& field) {
+    modelField(a.x,b.x,field+".x"); modelField(a.y,b.y,field+".y");
+    }
+
+  static void modelField(const zenkit::Vec3& a, const asset::Vec3& b, const std::string& field) {
+    modelField(a.x,b.x,field+".x"); modelField(a.y,b.y,field+".y"); modelField(a.z,b.z,field+".z");
+    }
+
+  static void modelField(const zenkit::Quat& a, const asset::Quat& b, const std::string& field) {
+    modelField(a.w,b.w,field+".w"); modelField(a.x,b.x,field+".x");
+    modelField(a.y,b.y,field+".y"); modelField(a.z,b.z,field+".z");
+    }
+
+  static void modelField(const zenkit::Mat4& a, const asset::Mat4& b, const std::string& field) {
+    for(unsigned column=0;column<4;++column)
+      for(unsigned row=0;row<4;++row)
+        modelField(a[column][row],b[column][row],field+"["+std::to_string(column)+"]["+std::to_string(row)+"]");
+    }
+
+  static void modelField(const zenkit::Color& a, const asset::Color& b, const std::string& field) {
+    modelField(a.r,b.r,field+".r"); modelField(a.g,b.g,field+".g");
+    modelField(a.b,b.b,field+".b"); modelField(a.a,b.a,field+".a");
+    }
+
+  static void modelField(const zenkit::AxisAlignedBoundingBox& a, const asset::Aabb& b,
+                         const std::string& field) {
+    modelField(a.min,b.min,field+".min"); modelField(a.max,b.max,field+".max");
+    }
+
+  static void modelField(const zenkit::OrientedBoundingBox& a, const asset::Obb& b,
+                         const std::string& field) {
+    modelField(a.center,b.center,field+".center"); modelField(a.half_width,b.half_width,field+".half_width");
+    for(size_t i=0;i<3;++i) modelField(a.axes[i],b.axes[i],field+".axes["+std::to_string(i)+"]");
+    modelField(a.children,b.children,field+".children");
+    }
+
+#define MODEL_FIELD(member) modelField(a.member,b.member,field+"." #member)
+  static void modelField(const zenkit::Date& a, const asset::ModelDate& b, const std::string& field) {
+    MODEL_FIELD(year);
+    MODEL_FIELD(month);
+    MODEL_FIELD(day);
+    MODEL_FIELD(hour);
+    MODEL_FIELD(minute);
+    MODEL_FIELD(second);
+    }
+
+  static void modelField(const zenkit::ModelHierarchyNode& a, const asset::ModelHierarchyNode& b, const std::string& field) {
+    MODEL_FIELD(parent_index);
+    MODEL_FIELD(name);
+    MODEL_FIELD(transform);
+    }
+
+  static void modelField(const zenkit::ModelHierarchy& a, const asset::ModelHierarchy& b, const std::string& field) {
+    MODEL_FIELD(nodes);
+    MODEL_FIELD(bbox);
+    MODEL_FIELD(collision_bbox);
+    MODEL_FIELD(root_translation);
+    MODEL_FIELD(checksum);
+    MODEL_FIELD(source_date);
+    MODEL_FIELD(source_path);
+    }
+
+  static void modelField(const zenkit::AnimationSample& a, const asset::AnimationSample& b, const std::string& field) {
+    MODEL_FIELD(position);
+    MODEL_FIELD(rotation);
+    }
+
+  static void modelField(const zenkit::AnimationEvent& a, const asset::AnimationEvent& b, const std::string& field) {
+    MODEL_FIELD(type);
+    MODEL_FIELD(frame);
+    MODEL_FIELD(tag);
+    MODEL_FIELD(probability);
+    for(size_t i=0;i<4;++i) {
+      modelField(a.content[i],b.content[i],field+".content["+std::to_string(i)+"]");
+      modelField(a.values[i],b.values[i],field+".values["+std::to_string(i)+"]");
+      }
+    }
+
+  static void modelField(const zenkit::ModelAnimation& a, const asset::ModelAnimation& b, const std::string& field) {
+    MODEL_FIELD(name);
+    MODEL_FIELD(next);
+    MODEL_FIELD(layer);
+    MODEL_FIELD(frame_count);
+    MODEL_FIELD(node_count);
+    MODEL_FIELD(fps);
+    MODEL_FIELD(fps_source);
+    MODEL_FIELD(sample_position_min);
+    MODEL_FIELD(sample_position_scale);
+    MODEL_FIELD(bbox);
+    MODEL_FIELD(checksum);
+    MODEL_FIELD(source_path);
+    MODEL_FIELD(source_date);
+    MODEL_FIELD(source_script);
+    MODEL_FIELD(samples);
+    MODEL_FIELD(events);
+    MODEL_FIELD(node_indices);
+    }
+
+  static void modelField(const zenkit::MdsSkeleton& a, const asset::MdsSkeleton& b, const std::string& field) {
+    MODEL_FIELD(name);
+    MODEL_FIELD(disable_mesh);
+    }
+
+  static void modelField(const zenkit::MdsModelTag& a, const asset::MdsModelTag& b, const std::string& field) {
+    MODEL_FIELD(bone);
+    }
+
+  static void modelField(const zenkit::MdsEventTag& a, const asset::MdsEventTag& b, const std::string& field) {
+    MODEL_FIELD(frame);
+    MODEL_FIELD(type);
+    MODEL_FIELD(slot);
+    MODEL_FIELD(slot2);
+    MODEL_FIELD(item);
+    MODEL_FIELD(frames);
+    MODEL_FIELD(fight_mode);
+    MODEL_FIELD(attached);
+    }
+
+  static void modelField(const zenkit::MdsParticleEffect& a, const asset::MdsParticleEffect& b, const std::string& field) {
+    MODEL_FIELD(frame);
+    MODEL_FIELD(index);
+    MODEL_FIELD(name);
+    MODEL_FIELD(position);
+    MODEL_FIELD(attached);
+    }
+
+  static void modelField(const zenkit::MdsCameraTremor& a, const asset::MdsCameraTremor& b, const std::string& field) {
+    MODEL_FIELD(frame);
+    MODEL_FIELD(field1);
+    MODEL_FIELD(field2);
+    MODEL_FIELD(field3);
+    MODEL_FIELD(field4);
+    }
+
+  static void modelField(const zenkit::MdsParticleEffectStop& a, const asset::MdsParticleEffectStop& b, const std::string& field) {
+    MODEL_FIELD(frame);
+    MODEL_FIELD(index);
+    }
+
+  static void modelField(const zenkit::MdsSoundEffect& a, const asset::MdsSoundEffect& b, const std::string& field) {
+    MODEL_FIELD(frame);
+    MODEL_FIELD(name);
+    MODEL_FIELD(range);
+    MODEL_FIELD(empty_slot);
+    }
+
+  static void modelField(const zenkit::MdsSoundEffectGround& a, const asset::MdsSoundEffectGround& b, const std::string& field) {
+    MODEL_FIELD(frame);
+    MODEL_FIELD(name);
+    MODEL_FIELD(range);
+    MODEL_FIELD(empty_slot);
+    }
+
+  static void modelField(const zenkit::MdsMorphAnimation& a, const asset::MdsMorphAnimation& b, const std::string& field) {
+    MODEL_FIELD(frame);
+    MODEL_FIELD(animation);
+    MODEL_FIELD(node);
+    }
+
+  static void modelField(const zenkit::MdsAnimation& a, const asset::MdsAnimation& b, const std::string& field) {
+    MODEL_FIELD(name);
+    MODEL_FIELD(layer);
+    MODEL_FIELD(next);
+    MODEL_FIELD(blend_in);
+    MODEL_FIELD(blend_out);
+    MODEL_FIELD(flags);
+    MODEL_FIELD(model);
+    MODEL_FIELD(direction);
+    MODEL_FIELD(first_frame);
+    MODEL_FIELD(last_frame);
+    MODEL_FIELD(fps);
+    MODEL_FIELD(speed);
+    MODEL_FIELD(collision_volume_scale);
+    MODEL_FIELD(events);
+    MODEL_FIELD(pfx);
+    MODEL_FIELD(pfx_stop);
+    MODEL_FIELD(sfx);
+    MODEL_FIELD(sfx_ground);
+    MODEL_FIELD(morph);
+    MODEL_FIELD(tremors);
+    }
+
+  static void modelField(const zenkit::MdsAnimationAlias& a, const asset::MdsAnimationAlias& b, const std::string& field) {
+    MODEL_FIELD(name);
+    MODEL_FIELD(layer);
+    MODEL_FIELD(next);
+    MODEL_FIELD(blend_in);
+    MODEL_FIELD(blend_out);
+    MODEL_FIELD(flags);
+    MODEL_FIELD(alias);
+    MODEL_FIELD(direction);
+    }
+
+  static void modelField(const zenkit::MdsAnimationBlend& a, const asset::MdsAnimationBlend& b, const std::string& field) {
+    MODEL_FIELD(name);
+    MODEL_FIELD(next);
+    MODEL_FIELD(blend_in);
+    MODEL_FIELD(blend_out);
+    }
+
+  static void modelField(const zenkit::MdsAnimationCombine& a, const asset::MdsAnimationCombine& b, const std::string& field) {
+    MODEL_FIELD(name);
+    MODEL_FIELD(layer);
+    MODEL_FIELD(next);
+    MODEL_FIELD(blend_in);
+    MODEL_FIELD(blend_out);
+    MODEL_FIELD(flags);
+    MODEL_FIELD(model);
+    MODEL_FIELD(last_frame);
+    }
+
+  static void modelField(const zenkit::ModelScript& a, const asset::ModelScript& b, const std::string& field) {
+    MODEL_FIELD(skeleton);
+    MODEL_FIELD(meshes);
+    MODEL_FIELD(disabled_animations);
+    MODEL_FIELD(combinations);
+    MODEL_FIELD(blends);
+    MODEL_FIELD(aliases);
+    MODEL_FIELD(model_tags);
+    MODEL_FIELD(animations);
+    }
+
+  static void modelField(const zenkit::MorphAnimation& a, const asset::MorphAnimation& b, const std::string& field) {
+    MODEL_FIELD(name);
+    MODEL_FIELD(layer);
+    MODEL_FIELD(blend_in);
+    MODEL_FIELD(blend_out);
+    MODEL_FIELD(duration);
+    MODEL_FIELD(speed);
+    MODEL_FIELD(flags);
+    MODEL_FIELD(frame_count);
+    MODEL_FIELD(vertices);
+    MODEL_FIELD(samples);
+    }
+
+  static void modelField(const zenkit::MorphSource& a, const asset::MorphSource& b, const std::string& field) {
+    MODEL_FIELD(file_date);
+    MODEL_FIELD(file_name);
+    }
+
+  static void modelField(const zenkit::MorphMesh& a, const asset::MorphMesh& b, const std::string& field) {
+    MODEL_FIELD(name);
+    MODEL_FIELD(mesh);
+    MODEL_FIELD(morph_positions);
+    MODEL_FIELD(animations);
+    MODEL_FIELD(sources);
+    }
+
+  static void modelField(const zenkit::Material& a, const asset::Material& b, const std::string& field) {
+    MODEL_FIELD(name);
+    MODEL_FIELD(group);
+    MODEL_FIELD(color);
+    MODEL_FIELD(smooth_angle);
+    MODEL_FIELD(texture);
+    MODEL_FIELD(texture_scale);
+    MODEL_FIELD(texture_anim_fps);
+    MODEL_FIELD(texture_anim_map_mode);
+    MODEL_FIELD(texture_anim_map_dir);
+    MODEL_FIELD(disable_collision);
+    MODEL_FIELD(disable_lightmap);
+    MODEL_FIELD(dont_collapse);
+    MODEL_FIELD(detail_object);
+    MODEL_FIELD(detail_object_scale);
+    MODEL_FIELD(force_occluder);
+    MODEL_FIELD(environment_mapping);
+    MODEL_FIELD(environment_mapping_strength);
+    MODEL_FIELD(wave_mode);
+    MODEL_FIELD(wave_speed);
+    MODEL_FIELD(wave_max_amplitude);
+    MODEL_FIELD(wave_grid_size);
+    MODEL_FIELD(ignore_sun);
+    MODEL_FIELD(alpha_func);
+    MODEL_FIELD(default_mapping);
+    }
+
+  static void modelField(const zenkit::MeshTriangle& a, const asset::MeshTriangle& b, const std::string& field) {
+    for(size_t i=0;i<3;++i) modelField(a.wedges[i],b.wedges[i],field+".wedges["+std::to_string(i)+"]");
+    }
+
+  static void modelField(const zenkit::MeshWedge& a, const asset::MeshWedge& b, const std::string& field) {
+    MODEL_FIELD(normal);
+    MODEL_FIELD(texture);
+    MODEL_FIELD(index);
+    }
+
+  static void modelField(const zenkit::SubMesh& a, const asset::SubMesh& b, const std::string& field) {
+    MODEL_FIELD(mat);
+    MODEL_FIELD(triangles);
+    MODEL_FIELD(wedges);
+    }
+
+  static void modelField(const zenkit::MultiResolutionMesh& a, const asset::StaticMesh& b, const std::string& field) {
+    MODEL_FIELD(positions);
+    MODEL_FIELD(normals);
+    MODEL_FIELD(sub_meshes);
+    MODEL_FIELD(materials);
+    MODEL_FIELD(alpha_test);
+    MODEL_FIELD(bbox);
+    MODEL_FIELD(obbox);
+    }
+
+  static void modelField(const zenkit::SoftSkinWeightEntry& a, const asset::SkinWeight& b, const std::string& field) {
+    MODEL_FIELD(weight);
+    MODEL_FIELD(position);
+    MODEL_FIELD(node_index);
+    }
+
+  static void modelField(const zenkit::SoftSkinMesh& a, const asset::SoftSkinMesh& b, const std::string& field) {
+    MODEL_FIELD(mesh);
+    MODEL_FIELD(bboxes);
+    MODEL_FIELD(weights);
+    }
+
+  static void modelField(const zenkit::ModelMesh& a, const asset::ModelMesh& b, const std::string& field) {
+    MODEL_FIELD(meshes);
+    equal(a.attachments.size(),b.attachments.size(),field+".attachments count");
+    size_t i=0;
+    for(const auto& [name,mesh]:a.attachments) {
+      const auto where=field+".attachments["+std::to_string(i)+"]";
+      require(name==b.attachments[i].first,where+": native source attachment order differs");
+      modelField(mesh,b.attachments[i].second,where+"."+name);
+      ++i;
+      }
+    }
+
+  static void modelField(const zenkit::Model& a, const asset::Model& b, const std::string& field) {
+    MODEL_FIELD(hierarchy);
+    MODEL_FIELD(mesh);
+    }
+
+#undef MODEL_FIELD
+
+  static void modelField(const std::vector<zenkit::AnimationSample>& a,
+                         const std::vector<asset::AnimationSample>& b, const std::string& field) {
+    equal(a.size(),b.size(),field+" count");
+    static_assert(sizeof(zenkit::AnimationSample)==sizeof(asset::AnimationSample));
+    if(!a.empty() && std::memcmp(a.data(),b.data(),a.size()*sizeof(a[0]))!=0)
+      for(size_t i=0;i<a.size();++i) modelField(a[i],b[i],field+"["+std::to_string(i)+"]");
+    }
+
+  static void texture(const Resources::TextureData& a, const Resources::TextureData& b, const std::string& name) {
+    equal(int(a.pixmap.format()),int(b.pixmap.format()),name+" format");
+    equal(a.pixmap.w(),b.pixmap.w(),name+" width");
+    equal(a.pixmap.h(),b.pixmap.h(),name+" height");
+    equal(a.pixmap.mipCount(),b.pixmap.mipCount(),name+" mips");
+    equal(a.useMipmap,b.useMipmap,name+" GPU mip flag");
+    equal(a.pixmap.dataSize(),b.pixmap.dataSize(),name+" data size");
+    bytes(a.pixmap.data(),b.pixmap.data(),a.pixmap.dataSize(),name);
+    }
+
+  static void packed(PackedMesh& a, PackedMesh& b, const std::string& name) {
+    static_assert(sizeof(Resources::Vertex)==9*sizeof(uint32_t));
+    vector(a.vertices,b.vertices,name+" vertices");
+    vector(a.indices,b.indices,name+" indices");
+    vector(a.indices8,b.indices8,name+" meshlet byte indices");
+    const auto meshlets=a.indices.size()/PackedMesh::MaxInd;
+    equal(a.vertices.size(),meshlets*PackedMesh::MaxVert,name+" meshlet vertex slots");
+    equal(a.indices.size(),meshlets*PackedMesh::MaxInd,name+" meshlet index slots");
+    equal(a.indices8.size(),meshlets*PackedMesh::MaxPrim*4,name+" meshlet byte slots");
+    equal(a.isUsingAlphaTest,b.isUsingAlphaTest,name+" alpha test");
+    equal(a.subMeshes.size(),b.subMeshes.size(),name+" submeshes");
+    for(size_t i=0;i<a.subMeshes.size();++i) {
+      const auto& x=a.subMeshes[i];
+      const auto& y=b.subMeshes[i];
+      const auto where=name+" submesh "+std::to_string(i);
+      require(gothicglb::sameMaterial(x.material,y.material),where+" material differs");
+      equal(x.iboOffset,y.iboOffset,where+" offset");
+      equal(x.iboLength,y.iboLength,where+" length");
+      equal(x.alphaTest,y.alphaTest,where+" alpha test");
+      equal(x.alphaTestRequired,y.alphaTestRequired,where+" alpha test required");
+      }
+    equal(a.meshletBounds.size(),b.meshletBounds.size(),name+" meshlets");
+    for(size_t i=0;i<a.meshletBounds.size();++i) {
+      const auto where=name+" meshlet "+std::to_string(i);
+      point(a.meshletBounds[i].pos,b.meshletBounds[i].pos,where+" center");
+      equal(std::bit_cast<uint32_t>(a.meshletBounds[i].r),std::bit_cast<uint32_t>(b.meshletBounds[i].r),where+" radius bits");
+      }
+    point(a.bbox().first,b.bbox().first,name+" bbox min");
+    point(a.bbox().second,b.bbox().second,name+" bbox max");
+    // Static objects feed this same PK_Visual packing into PhysicMeshShape.
+    PhysicVbo x(std::move(a)),y(std::move(b));
+    equal(x.vert.size(),y.vert.size(),name+" physics vertices");
+    for(size_t i=0;i<x.vert.size();++i)
+      for(JPH::uint axis=0;axis<3;++axis)
+        equal(std::bit_cast<uint32_t>(x.vert[i][axis]),std::bit_cast<uint32_t>(y.vert[i][axis]),
+              name+" physics vertex "+std::to_string(i)+" axis "+std::to_string(axis)+" bits");
+    vector(x.id,y.id,name+" physics indices");
+    equal(x.segments.size(),y.segments.size(),name+" physics segments");
+    for(size_t i=0;i<x.segments.size();++i) {
+      const auto where=name+" physics segment "+std::to_string(i);
+      equal(x.segments[i].off,y.segments[i].off,where+" offset");
+      equal(x.segments[i].size,y.segments[i].size,where+" size");
+      equal(int(x.segments[i].mat),int(y.segments[i].mat),where+" material");
+      }
+    }
+
+  static rapidjson::Document json(const fs::path& file) {
+    const auto data=gothicglb::readFile(file);
+    rapidjson::Document result;
+    result.Parse(reinterpret_cast<const char*>(data.data()),data.size());
+    require(!result.HasParseError() && result.IsObject(),"invalid JSON: "+file.string());
+    return result;
+    }
+
+  static void writeJson(const fs::path& file, const rapidjson::Document& data) {
+    rapidjson::StringBuffer text;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(text);
+    data.Accept(writer);
+    gothicglb::writeFile(file,text.GetString(),text.GetSize());
+    }
+
+  static void ownMesh(const fs::path& file) {
+    gothicglb::GlbBuilder glb;
+    glb.accessor(std::vector<float>{1,2,3,4,2,3,1,6,3},5126,"VEC3",3,false,34962,
+                 R"(,"min":[1,2,3],"max":[4,6,3])");
+    glb.accessor(std::vector<float>{0,0,1,0,0,1,0,0,1},5126,"VEC3",3,false,34962);
+    glb.accessor(std::vector<float>{0,0,1,0,0,1},5126,"VEC2",2,false,34962);
+    glb.accessor(std::vector<uint16_t>{0,1,2},5123,"SCALAR",1,false,34963);
+    const auto data=glb.finish(
+      R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
+      R"("materials":[{"name":"OWN_CONTRACT","alphaMode":"OPAQUE"}],)"
+      R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0}]}],)"
+      "\"buffers\":[{\"byteLength\":"+std::to_string(glb.bin.size())+"}],\"bufferViews\":"+glb.viewsJson()+
+      ",\"accessors\":"+glb.accessorsJson()+"}");
+    gothicglb::writeFile(file,data.data(),data.size());
+    }
+
+  static void modelNames(const zenkit::VfsNode& directory, std::set<std::string>& names) {
+    for(const auto& node:directory.children()) {
+      if(node.type()==zenkit::VfsNodeType::DIRECTORY) {
+        modelNames(node,names);
+        continue;
+        }
+      auto name=node.name();
+      for(auto& c:name) c=char(std::toupper(static_cast<unsigned char>(c)));
+      if(name.ends_with(".MDH") || name.ends_with(".MDM") || name.ends_with(".MDL") ||
+         name.ends_with(".MAN") || name.ends_with(".MMB") || name.ends_with(".MSB") || name.ends_with(".MDS"))
+        names.insert(std::move(name));
+      }
+    }
+
+  static size_t models(const fs::path& base) {
+    const auto index=json(base/"content/models/models.json");
+    require(index.HasMember("format") && index["format"].IsString() &&
+            std::string_view(index["format"].GetString())=="gothic-models" && index["version"]==1,
+            "model index must use gothic-models version 1");
+    require(index.HasMember("files") && index["files"].IsObject(),"model index must contain file records");
+    const auto& records=index["files"];
+    std::set<std::string> names;
+    modelNames(sourceVfs().root(),names);
+    equal(names.size(),size_t(records.MemberCount()),"model index must include every mounted model resource");
+    std::map<std::string,size_t> counts;
+    for(const auto& name:names) {
+      require(records.HasMember(name.c_str()),name+": source model missing from base index");
+      require(records[name.c_str()].IsString(),name+": model record path must be a string");
+      const auto* entry=sourceVfs().find(name);
+      require(entry!=nullptr,name+": original model resource missing");
+      auto reader=entry->open_read();
+      const auto extension=fs::path(name).extension().string();
+      if(extension==".MDH") {
+        zenkit::ModelHierarchy source{};
+        source.load(reader.get());
+        asset::ModelHierarchy loaded;
+        require(Resources::loadHierarchyData(name,loaded),name+": hierarchy must load through Resources");
+        modelField(source,loaded,name);
+        }
+      else if(extension==".MDM") {
+        zenkit::ModelMesh source{};
+        source.load(reader.get());
+        asset::ModelMesh loaded;
+        require(Resources::loadModelMeshData(name,loaded),name+": model mesh must load through Resources");
+        modelField(source,loaded,name);
+        }
+      else if(extension==".MDL") {
+        zenkit::Model source{};
+        source.load(reader.get());
+        asset::Model loaded;
+        require(Resources::loadModelData(name,loaded),name+": combined model must load through Resources");
+        modelField(source,loaded,name);
+        }
+      else if(extension==".MAN") {
+        zenkit::ModelAnimation source{};
+        source.load(reader.get());
+        asset::ModelAnimation loaded;
+        require(Resources::loadAnimationData(name,loaded),name+": animation must load through Resources");
+        modelField(source,loaded,name);
+        }
+      else if(extension==".MMB") {
+        zenkit::MorphMesh source{};
+        source.load(reader.get());
+        modelField(source,Resources::loadMorphData(name),name);
+        }
+      else {
+        zenkit::ModelScript source{};
+        source.load(reader.get());
+        asset::ModelScript loaded;
+        require(Resources::loadModelScriptData(name,loaded),name+": model script must load through Resources");
+        modelField(source,loaded,name);
+        }
+      ++counts[extension];
+      }
+    std::printf("Models: %zu equal to independently parsed sources",names.size());
+    for(const auto& [extension,count]:counts) std::printf("; %s=%zu",extension.c_str(),count);
+    std::puts("; selected through Resources; every owned field and native attachment order equal");
+    return names.size();
+    }
+
+  static void contentAnimations(const fs::path& base, const fs::path& temporary) {
+    setenv("JIVAT_BASE",base.c_str(),1);
+    setenv("JIVAT_CONTENT","",1);
+    asset::ModelAnimation baseline;
+    asset::ModelScript baseScript;
+    asset::ModelHierarchy hierarchy;
+    Animation::AnimData baseSequence;
+    {
+    Resources resources;
+    Gothic gothic;
+    require(Resources::loadAnimationData("HUMANS-T_JUMPB.MAN",baseline),"base jump record must load");
+    require(Resources::loadModelScriptData("HUMANS.MSB",baseScript),"base human script must load");
+    require(Resources::loadHierarchyData("HUMANS.MDH",hierarchy),"base human hierarchy must load");
+    const auto* animation=Resources::loadAnimation("HUMANS.MSB");
+    require(animation && !animation->sequence("T_TESTDASHB"),"base must not contain the synthetic dash");
+    const auto* jump=animation->sequence("T_JUMPB");
+    require(jump!=nullptr,"base must contain T_JUMPB");
+    equal(jump->data->numFrames,14u,"base jump frames");
+    baseSequence=*jump->data;
+    }
+    equal(hierarchy.nodes.size(),34u,"human node count");
+    require(hierarchy.nodes.front().name=="BIP01","human root must be BIP01");
+    equal(baseline.node_indices.size(),34u,"base jump animated nodes");
+    require(!baseScript.aliases.empty(),"human script must contain an alias to replace");
+
+    const auto content=temporary/"animation-content";
+    const auto models=content/"models";
+    const auto indexFile=models/"models.json";
+    const auto scriptFile=models/"HUMANS.MSB.json";
+    const auto badFile=models/"HUMANS-T_TESTBROKENB.MAN.json";
+    const auto missingScript=models/"NO_SUCH_MODEL.MSB.json";
+    fs::create_directories(models);
+    const auto writeAnimation=[&](const char* name,uint32_t frames,float distance) {
+      auto record=baseline;
+      record.name=name; record.next=""; record.layer=1; record.frame_count=frames;
+      record.fps=25.f; record.fps_source=25.f; record.events.clear();
+      record.samples.resize(size_t(frames)*record.node_count);
+      for(uint32_t frame=0;frame<frames;++frame)
+        for(size_t node=0;node<record.node_count;++node) {
+          auto sample=baseline.samples[node];
+          if(record.node_indices[node]==0) sample.position.z-=distance*float(frame)/float(frames-1);
+          record.samples[size_t(frame)*record.node_count+node]=sample;
+          }
+      const auto file=models/(std::string("HUMANS-")+name+".MAN.json");
+      ModelData::writeAnimation(record,file);
+      require(std::string_view(json(file)["data"]["samples"]["encoding"].GetString())=="float32",
+              "synthetic animation must use float32 samples");
+      };
+    writeAnimation("T_TESTDASHB",14,150.f);
+    writeAnimation("T_JUMPB",20,240.f);
+    const auto definition=[](const char* name,uint32_t frames) {
+      asset::MdsAnimation out{};
+      out.name=name; out.layer=1; out.next="S_RUN"; out.flags=asset::AnimationFlags::MOVE;
+      out.direction=asset::AnimationDirection::FORWARD; out.first_frame=0; out.last_frame=int32_t(frames)-1;
+      out.fps=25.f; out.speed=1.f; out.collision_volume_scale=1.f;
+      return out;
+      };
+    asset::ModelScript overlay;
+    overlay.animations={definition("T_TESTDASHB",14),definition("T_JUMPB",20),definition("T_TESTBROKENB",14)};
+    asset::MdsEventTag window{};
+    window.type=asset::MdsEventType::COMBO_WINDOW; window.frames={1,10};
+    overlay.animations.front().events.push_back(window);
+    asset::MdsAnimationAlias alias{};
+    alias.name="T_TESTDASHB_ALIAS"; alias.layer=2; alias.next="S_RUN";
+    alias.flags=asset::AnimationFlags::MOVE; alias.alias="T_TESTDASHB";
+    alias.direction=asset::AnimationDirection::FORWARD;
+    overlay.aliases={alias};
+    alias.name=baseScript.aliases.front().name;
+    overlay.aliases.push_back(alias);
+    const auto writeOverlay=[&](const fs::path& file) {
+      ModelData::writeScript(overlay,file);
+      auto record=json(file);
+      record["kind"].SetString("script-overlay",record.GetAllocator());
+      auto& data=record["data"];
+      for(const char* key:{"skeleton","meshes","disabled_animations","combinations","blends","model_tags"})
+        data.RemoveMember(key);
+      writeJson(file,record);
+      };
+    writeOverlay(scriptFile);
+    writeOverlay(missingScript);
+    const std::string invalid="{";
+    gothicglb::writeFile(badFile,invalid.data(),invalid.size());
+    const std::string index=R"({"format":"gothic-models","version":1,"files":{
+      "HUMANS.MSB":"HUMANS.MSB.json",
+      "HUMANS-T_TESTDASHB.MAN":"HUMANS-T_TESTDASHB.MAN.json",
+      "HUMANS-T_JUMPB.MAN":"HUMANS-T_JUMPB.MAN.json",
+      "HUMANS-T_TESTBROKENB.MAN":"HUMANS-T_TESTBROKENB.MAN.json",
+      "NO_SUCH_MODEL.MSB":"NO_SUCH_MODEL.MSB.json"}})";
+    gothicglb::writeFile(indexFile,index.data(),index.size());
+    setenv("JIVAT_CONTENT",content.c_str(),1);
+    std::vector<uint8_t> saved;
+    std::vector<std::string> logs;
+    Tempest::Log::setOutputCallback([&](Tempest::Log::Mode,const char* line) { logs.emplace_back(line); });
+    const auto logged=[&](const fs::path& file) {
+      return std::any_of(logs.begin(),logs.end(),[&](const auto& line) { return line.find(file.string())!=std::string::npos; });
+      };
+    try {
+      {
+      Resources resources;
+      Gothic gothic;
+      asset::ModelScript merged;
+      require(Resources::loadModelScriptData("HUMANS.MSB",merged),"content human script must load");
+      equal(merged.animations.size(),baseScript.animations.size()+2,"overlay appends two animation names");
+      equal(merged.aliases.size(),baseScript.aliases.size()+1,"overlay appends one alias name");
+      const auto replaced=std::find_if(merged.animations.begin(),merged.animations.end(),[](const auto& value) { return value.name=="T_JUMPB"; });
+      require(replaced!=merged.animations.end() && replaced->events.empty() && replaced->sfx.empty() && replaced->next=="S_RUN",
+              "overlay replaces the whole animation entry");
+      merged.animations=baseScript.animations; merged.aliases=baseScript.aliases;
+      require(ModelData::compare(baseScript,merged).empty(),"overlay must retain every other base script field");
+      require(!Resources::loadModelScriptData("NO_SUCH_MODEL.MSB",merged),"overlay without base model must be skipped");
+      const auto* animation=Resources::loadAnimation("HUMANS.MSB");
+      require(animation!=nullptr,"human animation must load with content");
+      const auto* dash=animation->sequence("T_TESTDASHB");
+      require(dash!=nullptr,"content dash must be indexed");
+      equal(dash->data->numFrames,14u,"dash frames");
+      equal(dash->data->fpsRate,25.f,"dash fps");
+      equal(dash->data->nodeIndex.size(),34u,"dash nodes");
+      equal(dash->layer,1u,"dash layer");
+      require(dash->isMove(),"dash must retain M flag");
+      require(std::fabs(dash->data->moveTr.x)<.5f && std::fabs(dash->data->moveTr.y)<.5f &&
+              std::fabs(dash->data->moveTr.z+150.f)<.5f,"dash root path must be (0,0,-150) cm");
+      vector(dash->data->defWindow,std::vector<uint64_t>{40,400},"dash defence window milliseconds");
+      require(dash->next.empty() && dash->nextPtr==nullptr,"DEF_WINDOW must clear next");
+      const auto* jump=animation->sequence("T_JUMPB");
+      require(jump!=nullptr,"content replacement jump must load");
+      equal(jump->data->numFrames,20u,"replacement jump frames");
+      require(std::fabs(jump->data->moveTr.z+240.f)<.5f,"replacement jump root path must change");
+      for(const auto& entry:overlay.aliases) {
+        const auto* loaded=animation->sequence(entry.name);
+        require(loaded && loaded->data==dash->data && loaded->layer==2,"content alias must add or replace by name");
+        }
+      require(animation->sequence("S_RUN")!=nullptr && !animation->sequence("T_TESTBROKENB"),
+              "broken content animation must not prevent other animations loading");
+      Skeleton skeleton(hierarchy,animation,"HUMANS.MSB");
+      AnimationSolver solver; solver.setSkeleton(&skeleton);
+      Pose pose; pose.setSkeleton(&skeleton);
+      require(pose.startAnim(solver,dash,0,BS_RUN,Pose::Force,1000),"dash must start before saving");
+      { Tempest::MemWriter writer(saved); Serialize out(writer); out.setEntry("pose"); pose.save(out); }
+      Pose restored; restored.setSkeleton(&skeleton);
+      { Tempest::MemReader reader(saved); Serialize in(reader); require(in.setEntry("pose"),"saved pose must exist"); restored.load(in,solver); }
+      require(restored.isInAnim("T_TESTDASHB"),"saved dash must restore with content");
+      }
+      require(logged(badFile),"broken content record log must contain its full path");
+      require(logged(missingScript),"unknown base model warning must contain overlay path");
+
+      alias.name="S_RUN"; alias.alias="T_JUMPB"; alias.next="";
+      overlay.aliases.push_back(alias);
+      writeOverlay(scriptFile);
+      logs.clear();
+      {
+      Resources resources; Gothic gothic;
+      asset::ModelScript loaded;
+      require(Resources::loadModelScriptData("HUMANS.MSB",loaded),"cross-kind collision must keep base script");
+      require(ModelData::compare(baseScript,loaded).empty(),"cross-kind collision must reject the whole overlay before merging");
+      const auto* animation=Resources::loadAnimation("HUMANS.MSB");
+      require(animation!=nullptr,"base human animation must load after rejecting overlay");
+      const auto* walk=animation->sequence("S_WALK");
+      const auto* run=animation->sequence("S_RUN");
+      require(walk && run && walk->data==run->data,"rejected overlay must preserve the base S_WALK alias to S_RUN");
+      }
+      require(std::any_of(logs.begin(),logs.end(),[&](const auto& line) {
+        return line.find(scriptFile.string())!=std::string::npos && line.find("S_RUN")!=std::string::npos;
+        }),"cross-kind collision log must contain overlay path and offending name");
+      overlay.aliases.pop_back();
+      writeOverlay(scriptFile);
+
+      auto badOverlay=json(scriptFile);
+      auto& badEvent=badOverlay["data"]["animations"][0]["events"][0];
+      badEvent["type"].SetInt(int(asset::MdsEventType::OPTIMAL_FRAME));
+      badEvent["frames"].SetArray();
+      writeJson(scriptFile,badOverlay);
+      logs.clear();
+      {
+      Resources resources; Gothic gothic;
+      asset::ModelScript loaded;
+      require(Resources::loadModelScriptData("HUMANS.MSB",loaded),"broken overlay must keep base script");
+      require(ModelData::compare(baseScript,loaded).empty(),"broken overlay must not partly mutate base script");
+      }
+      require(logged(scriptFile),"broken overlay log must contain its full path");
+      writeOverlay(scriptFile);
+      gothicglb::writeFile(indexFile,invalid.data(),invalid.size());
+      logs.clear();
+      {
+      Resources resources; Gothic gothic;
+      const auto* animation=Resources::loadAnimation("HUMANS.MSB");
+      require(animation && !animation->sequence("T_TESTDASHB"),"broken content index must leave the base usable");
+      equal(animation->sequence("T_JUMPB")->data->numFrames,14u,"broken index base jump frames");
+      }
+      require(logged(indexFile),"broken index log must contain its full path");
+      }
+    catch(...) { Tempest::Log::setOutputCallback({}); throw; }
+    Tempest::Log::setOutputCallback({});
+
+    setenv("JIVAT_CONTENT","",1);
+    {
+    Resources resources; Gothic gothic;
+    asset::ModelAnimation loaded;
+    require(Resources::loadAnimationData("HUMANS-T_JUMPB.MAN",loaded),"base jump must load after disabling content");
+    require(ModelData::compare(baseline,loaded).empty(),"no-content jump record must be bit-identical to base");
+    const auto* animation=Resources::loadAnimation("HUMANS.MSB");
+    require(animation && !animation->sequence("T_TESTDASHB"),"disabled content must remove dash");
+    const auto* jump=animation->sequence("T_JUMPB");
+    require(jump!=nullptr,"base jump sequence must remain available");
+    equal(jump->data->numFrames,baseSequence.numFrames,"restored base jump frames");
+    equal(jump->data->fpsRate,baseSequence.fpsRate,"restored base jump fps");
+    vector(jump->data->nodeIndex,baseSequence.nodeIndex,"restored base jump nodes");
+    vector(jump->data->samples,baseSequence.samples,"restored base jump sample bits");
+    Skeleton skeleton(hierarchy,animation,"HUMANS.MSB");
+    AnimationSolver solver; solver.setSkeleton(&skeleton);
+    Pose restored; restored.setSkeleton(&skeleton);
+    { Tempest::MemReader reader(saved); Serialize in(reader); require(in.setEntry("pose"),"saved pose without content must exist"); restored.load(in,solver); }
+    require(!restored.hasAnim(),"saved unknown dash must be skipped without content");
+    }
+    std::puts("Content animations: dash 14 frames/25 fps/34 nodes/-150 cm, DEF_WINDOW 40-400 ms; jump replacement 20 frames/-240 cm; aliases merged; broken content skipped with paths; pose restored with and without content; base identity and sample bits unchanged");
+    }
+
+  static void fontNames(const zenkit::VfsNode& directory, std::set<std::string>& names) {
+    for(const auto& node:directory.children()) {
+      if(node.type()==zenkit::VfsNodeType::DIRECTORY) {
+        fontNames(node,names);
+        continue;
+        }
+      auto name=node.name();
+      for(auto& c:name) c=char(std::toupper(static_cast<unsigned char>(c)));
+      if(name.ends_with(".FNT")) names.insert(std::move(name));
+      }
+    }
+
+  static void fontLayout(const zenkit::Font& source, const asset::Font& loaded, const std::string& name, GothicText::Codepage page) {
+    // Build the old layout input directly from the independent parser, without fromZenKit.
+    asset::Font oracle;
+    oracle.name=source.name;
+    oracle.height=source.height;
+    for(const auto& glyph:source.glyphs)
+      oracle.glyphs.push_back({glyph.width,{{glyph.uv[0].x,glyph.uv[0].y},{glyph.uv[1].x,glyph.uv[1].y}}});
+    Tempest::Texture2d atlas;
+    GthFont expected(oracle,page,&atlas,Tempest::Color(1.f));
+    GthFont actual(loaded,page,&atlas,Tempest::Color(1.f));
+    const bool polish=page==GothicText::Codepage::Windows1250;
+    const auto letters=polish ? "Łłż" : "АЯя";
+    const auto slots=polish ? std::array{0xa3u,0xb3u,0xbfu} : std::array{0xc0u,0xdfu,0xffu};
+    const std::vector<std::string> samples={"", "Gothic II", "one  two three", " leading spaces",
+      "line\n   indented\n", "\n", "longwordwithoutspaces", "trailing  ", letters};
+    for(const float scale:{0.f,.03125f,.5f,1.f,1.25f,2.f}) {
+      expected.setScale(scale);
+      actual.setScale(scale);
+      const auto field=name+" scale="+std::to_string(scale);
+      const int height=int(std::max(float(source.height)*scale,1.f));
+      equal(actual.pixelSize(),height,field+" height");
+      int width=0;
+      for(const char c:std::string_view("Gothic II"))
+        width+=int(float(source.glyphs[uint8_t(c)].width)*scale);
+      int localizedWidth=0;
+      for(const auto slot : slots)
+        localizedWidth+=int(float(source.glyphs[slot].width)*scale);
+      if(std::ranges::all_of(slots,[&](auto slot) { return source.glyphs[slot].width!=0; }))
+        equal(actual.textSize(letters).w,localizedWidth,field+" independent localized advances");
+      const auto plain=actual.textSize("Gothic II");
+      equal(plain.w,width,field+" independently summed advances");
+      equal(plain.h,height,field+" single-line height");
+      for(const auto& text:samples) {
+        const auto a=expected.textSize(text), b=actual.textSize(text);
+        equal(a.w,b.w,field+" unwrapped width");
+        equal(a.h,b.h,field+" unwrapped height");
+        for(const int wrap:{0,1,38,96,256}) {
+          const auto x=expected.textSize(wrap,text), y=actual.textSize(wrap,text);
+          equal(x.w,y.w,field+" wrapped width "+std::to_string(wrap));
+          equal(x.h,y.h,field+" wrapped height "+std::to_string(wrap));
+          equal(expected.lineCount(wrap,text),actual.lineCount(wrap,text),field+" line count "+std::to_string(wrap));
+          }
+        }
+      }
+    }
+
+  static size_t fonts(const fs::path& base, const Resources& resources, GothicText::Codepage page) {
+    const auto index=json(base/"content/fonts/fonts.json");
+    require(index.HasMember("format") && index["format"].IsString() &&
+            std::string_view(index["format"].GetString())=="gothic-fonts" && index["version"]==1,
+            "font index must use gothic-fonts version 1");
+    require(index.HasMember("fonts") && index["fonts"].IsObject(),"font index must contain font records");
+    const auto& records=index["fonts"];
+    std::set<std::string> names;
+    fontNames(sourceVfs().root(),names);
+    require(!names.empty(),"source font corpus must not be empty");
+    equal(names.size(),size_t(records.MemberCount()),"font index must include every mounted FNT basename");
+    equal(names.size(),resources.baseFonts.files.size(),"Resources font index count");
+    for(const auto& name:names) {
+      require(records.HasMember(name.c_str()) && records[name.c_str()].IsString(),name+": source font missing from base index");
+      require(std::string_view(records[name.c_str()].GetString())==name+".json",name+": font record filename");
+      require(resources.baseFonts.files.at(name)==name+".json",name+": Resources font record filename");
+      const auto* entry=sourceVfs().find(name);
+      require(entry!=nullptr,name+": original font missing");
+      auto reader=entry->open_read();
+      zenkit::Font source;
+      source.load(reader.get());
+      std::string atlas;
+      const auto loaded=FontData::readFont(base/"content/fonts"/(name+".json"),&atlas);
+      require(source.name==loaded.name,name+": exact name bytes differ");
+      equal(source.height,loaded.height,name+" height");
+      equal(source.glyphs.size(),loaded.glyphs.size(),name+" glyph count");
+      equal(source.glyphs.size(),256u,name+" byte-indexed source glyph count");
+      for(size_t i=0;i<source.glyphs.size();++i) {
+        const auto field=name+" glyph["+std::to_string(i)+"]";
+        equal(source.glyphs[i].width,loaded.glyphs[i].width,field+" width");
+        for(size_t corner=0;corner<2;++corner) {
+          modelField(source.glyphs[i].uv[corner].x,loaded.glyphs[i].uv[corner].x,field+" uv x");
+          modelField(source.glyphs[i].uv[corner].y,loaded.glyphs[i].uv[corner].y,field+" uv y");
+          }
+        }
+      const auto stem=name.substr(0,name.size()-4);
+      require(atlas==stem+".TGA",name+": atlas must come from the requested FNT stem");
+      const bool sourceAtlas=sourceVfs().find(stem+"-C.TEX") || sourceVfs().find(stem+".TGA");
+      require(resources.baseTextures.files.contains(stem)==sourceAtlas,name+": atlas availability differs from the original");
+      fontLayout(source,loaded,name,page);
+      }
+    std::printf("Fonts: %zu equal to independently parsed FNTs; every ordered glyph, UV bit, name, height and atlas equal; scaled sizes, wrapping and line counts equal\n",names.size());
+    return names.size();
+    }
+
+  static void modelFixtures(const fs::path& temporary) {
+    zenkit::ModelHierarchy hierarchy{};
+    hierarchy.nodes={{-1,"ROOT",zenkit::Mat4::identity()},{0,"CHILD",zenkit::Mat4::identity()}};
+    hierarchy.nodes[1].transform[3]={-0.f,12.25f,-34.5f,1};
+    hierarchy.bbox={{-10,-20,-30},{40,50,60}};
+    hierarchy.collision_bbox={{-1,-2,-3},{4,5,6}};
+    hierarchy.root_translation={-0.f,17.5f,-22.25f}; hierarchy.checksum=0x12345678;
+    hierarchy.source_date={2026,10,25,12,34,56}; hierarchy.source_path="source/model.asc";
+    auto file=temporary/"MODEL_CONTRACT.MDH.json";
+    ModelData::writeHierarchy(asset::fromZenKit(hierarchy),file);
+    modelField(hierarchy,ModelData::readHierarchy(file),"synthetic hierarchy");
+
+    zenkit::ModelAnimation animation{};
+    animation.name="ANIMATION"; animation.next="NEXT"; animation.layer=3;
+    animation.frame_count=2; animation.node_count=1; animation.fps=25.f; animation.fps_source=30.f;
+    animation.sample_position_min=-0.f; animation.sample_position_scale=.03125f;
+    animation.bbox=hierarchy.bbox; animation.checksum=hierarchy.checksum;
+    animation.source_path="source/animation.asc"; animation.source_date=hierarchy.source_date;
+    animation.source_script="ani (ANIMATION)"; animation.node_indices={1};
+    animation.samples={{{-0.f,3,4},{.8f,-0.f,.6f,0}},{{5,-6,7},{-.8f,0,-.6f,-0.f}}};
+    zenkit::AnimationEvent event{};
+    event.type=zenkit::AnimationEventType::CAMERA_TREMOR; event.frame=7; event.tag="EVENT";
+    for(size_t i=0;i<4;++i) { event.content[i]="content"+std::to_string(i); event.values[i]=float(i)-.5f; }
+    event.values[0]=-0.f; event.probability=.75f; animation.events.push_back(event);
+    file=temporary/"MODEL_CONTRACT.MAN.json";
+    ModelData::writeAnimation(asset::fromZenKit(animation),file);
+    modelField(animation,ModelData::readAnimation(file),"synthetic animation");
+
+    zenkit::ModelScript script{};
+    script.skeleton={"SOURCE.ASC",true}; script.meshes={"BODY.ASC","ARMOR.ASC"};
+    script.disabled_animations={"DISABLED"}; script.model_tags={{"BONE"}};
+    script.combinations={{"COMB",2,"NEXT",.25f,.5f,zenkit::AnimationFlags(0x81),"MODEL",5}};
+    script.blends={{"BLEND","NEXT",.125f,.375f}};
+    script.aliases={{"ALIAS",4,"NEXT",.25f,.5f,zenkit::AnimationFlags::MOVE,"ANIMATION",zenkit::AnimationDirection::BACKWARD}};
+    zenkit::MdsAnimation ani{};
+    ani.name="ANIMATION"; ani.layer=1; ani.next="NEXT"; ani.blend_in=.25f; ani.blend_out=.75f;
+    ani.flags=zenkit::AnimationFlags::ROTATE; ani.model="SOURCE.ASC";
+    ani.direction=zenkit::AnimationDirection::BACKWARD; ani.first_frame=3; ani.last_frame=7;
+    ani.fps=25.f; ani.speed=1.5f; ani.collision_volume_scale=.875f;
+    ani.events={{7,zenkit::MdsEventType::ITEM_EXCHANGE,"SLOT","SLOT2","ITEM",{1,3,5},zenkit::MdsFightMode::INVALID,true}};
+    ani.pfx={{2,3,"PARTICLE","BONE",true}}; ani.pfx_stop={{5,3}};
+    ani.sfx={{3,"SOUND",321.f,true}}; ani.sfx_ground={{4,"GROUND",456.f,true}};
+    ani.morph={{6,"MORPH","HEAD"}}; ani.tremors={{8,1,2,3,4}};
+    script.animations.push_back(ani);
+    file=temporary/"MODEL_CONTRACT.MSB.json";
+    ModelData::writeScript(asset::fromZenKit(script),file);
+    modelField(script,ModelData::readScript(file),"synthetic script");
+
+    zenkit::MorphMesh morph{};
+    morph.name="MORPH"; morph.mesh.bbox=hierarchy.bbox;
+    morph.mesh.positions={{1,2,3},{-0.f,4,5}}; morph.mesh.normals={{0,1,0},{0,0,1}};
+    morph.morph_positions={{3,2,1},{6,5,4}};
+    morph.animations={{"MOVE",2,.25f,.5f,1.5f,2.5f,0x81,2,{1},{{-0.f,.5f,.25f},{1,2,3}}}};
+    morph.sources={{hierarchy.source_date,"source/morph.asc"}};
+    file=temporary/"MODEL_CONTRACT.MMB.json";
+    ModelData::writeMorph(asset::fromZenKit(morph),file);
+    modelField(morph,ModelData::readMorph(file),"synthetic morph");
+
+    zenkit::Model model{};
+    model.hierarchy=hierarchy;
+    std::vector<std::string> order;
+    for(size_t i=0;i<24;++i) {
+      const auto name="ATTACHMENT_"+std::to_string(i);
+      order.push_back(name);
+      model.mesh.attachments.emplace(name,morph.mesh);
+      }
+    zenkit::SoftSkinMesh skin{};
+    skin.mesh=morph.mesh;
+    skin.weights={{{.25f,{1,-0.f,3},0},{.75f,{-1,2,4},1}},{{1.f,{5,6,-7},1}}};
+    zenkit::OrientedBoundingBox box{};
+    box.center={1,2,3}; box.axes[0]={1,0,0}; box.axes[1]={0,1,0}; box.axes[2]={0,0,1}; box.half_width={4,5,6};
+    auto child=box; child.center={-1,-2,-3}; box.children.push_back(child);
+    skin.bboxes={box}; skin.mesh.obbox=box;
+    zenkit::Material material{};
+    material.name="MATERIAL"; material.group=zenkit::MaterialGroup::WOOD; material.color={12,34,56,78};
+    material.smooth_angle=33.f; material.texture="TEXTURE.TGA"; material.texture_scale={2,3};
+    material.texture_anim_fps=7.f; material.texture_anim_map_mode=zenkit::AnimationMapping::LINEAR;
+    material.texture_anim_map_dir={-.25f,.5f}; material.disable_collision=true; material.disable_lightmap=true;
+    material.dont_collapse=true; material.detail_object="DETAIL"; material.detail_object_scale=.75f;
+    material.force_occluder=true; material.environment_mapping=true; material.environment_mapping_strength=.625f;
+    material.wave_mode=zenkit::WaveMode::WIND; material.wave_speed=zenkit::WaveSpeed::FAST;
+    material.wave_max_amplitude=9.f; material.wave_grid_size=13.f; material.ignore_sun=true;
+    material.alpha_func=zenkit::AlphaFunction::BLEND; material.default_mapping={5,6};
+    skin.mesh.materials={material}; skin.mesh.alpha_test=0;
+    zenkit::SubMesh sub{}; sub.mat=material; sub.triangles={{{0,1,0}}};
+    sub.wedges={{{0,1,0},{.25f,.75f},0},{{0,0,1},{.5f,.125f},1}};
+    skin.mesh.sub_meshes={sub}; model.mesh.meshes.push_back(skin);
+    auto stored=asset::fromZenKit(model);
+    // Simulate a foreign standard library's map order while retaining source insertion order.
+    std::reverse(stored.mesh.attachments.begin(),stored.mesh.attachments.end());
+    file=temporary/"MODEL_CONTRACT.MDM.json";
+    ModelData::writeMesh(stored.mesh,file,order);
+    modelField(model.mesh,ModelData::readMesh(file),"synthetic model mesh");
+    file=temporary/"MODEL_CONTRACT.MDL.json";
+    ModelData::writeModel(stored,file,order);
+    modelField(model,ModelData::readModel(file),"synthetic combined model");
+    std::puts("Model fixtures: complete script/MAN events, metadata, sample bits, skin weights, nested OBB and native attachment order equal");
+    }
+
+  static void programSymbols(zenkit::DaedalusScript& source, const asset::ProgramRecord& record,
+                             daedalus::DaedalusScript& loaded, const std::string& name) {
+    equal(source.symbols().size(),record.symbols.size(),name+" record symbol count");
+    equal(source.symbols().size(),loaded.symbols().size(),name+" factory symbol count");
+    equal(source.size(),loaded.size(),name+" factory bytecode size");
+    for(size_t i=0;i<record.symbols.size();++i) {
+      auto* original=source.find_symbol_by_index(uint32_t(i));
+      auto* converted=loaded.find_symbol_by_index(uint32_t(i));
+      const auto& row=record.symbols[i];
+      const auto field=name+" symbol["+std::to_string(i)+"]";
+      require(original!=nullptr && converted!=nullptr,field+": original index must resolve");
+      equal(original->index(),i,field+" source index");
+      equal(converted->index(),i,field+" native index");
+#define PROGRAM_FIELD(getter, member) \
+      modelField(original->getter(),static_cast<decltype(original->getter())>(row.member),field+" record " #member); \
+      modelField(original->getter(),converted->getter(),field+" factory " #member)
+      PROGRAM_FIELD(name,name);
+      PROGRAM_FIELD(is_generated,generated);
+      PROGRAM_FIELD(type,type);
+      PROGRAM_FIELD(count,count);
+      PROGRAM_FIELD(address,address);
+      PROGRAM_FIELD(parent,parent);
+      PROGRAM_FIELD(rtype,return_type);
+      PROGRAM_FIELD(offset_as_member,member_offset);
+      PROGRAM_FIELD(class_size,class_size);
+      PROGRAM_FIELD(file_index,file_index);
+      PROGRAM_FIELD(line_start,line_start);
+      PROGRAM_FIELD(line_count,line_count);
+      PROGRAM_FIELD(char_start,char_start);
+      PROGRAM_FIELD(char_count,char_count);
+#undef PROGRAM_FIELD
+      const auto flag=[&](uint32_t mask, bool a, bool b) {
+        equal(a,(row.flags&mask)!=0,field+" record flag "+std::to_string(mask));
+        equal(a,b,field+" factory flag "+std::to_string(mask));
+        };
+      flag(daedalus::DaedalusSymbolFlag::CONST,original->is_const(),converted->is_const());
+      flag(daedalus::DaedalusSymbolFlag::MEMBER,original->is_member(),converted->is_member());
+      flag(daedalus::DaedalusSymbolFlag::RETURN,original->has_return(),converted->has_return());
+      flag(daedalus::DaedalusSymbolFlag::EXTERNAL,original->is_external(),converted->is_external());
+      flag(daedalus::DaedalusSymbolFlag::MERGED,original->is_merged(),converted->is_merged());
+      flag(daedalus::DaedalusSymbolFlag::TRAP_ACCESS,original->has_access_trap(),converted->has_access_trap());
+      flag(daedalus::DaedalusSymbolFlag::FUNC_LOCALS,original->has_local_variables_enabled(),converted->has_local_variables_enabled());
+      const auto lookup=[&](const auto* a, const auto* b, const char* kind) {
+        require((a==nullptr)==(b==nullptr),field+": "+kind+" lookup presence differs");
+        if(a!=nullptr) equal(a->index(),b->index(),field+" "+kind+" lookup index");
+        };
+      lookup(source.find_symbol_by_name(original->name()),loaded.find_symbol_by_name(original->name()),"name");
+      lookup(source.find_symbol_by_address(original->address()),loaded.find_symbol_by_address(original->address()),"address");
+      // Only these source arrays are initialized by the DAT parser. In particular,
+      // a FUNCTION's runtime slot must never be read, even when it is nonconstant.
+      const bool values=!original->is_member();
+      equal(row.int_values.size(),values && original->type()==zenkit::DaedalusDataType::INT ? original->count() : 0u,field+" int array size");
+      equal(row.float_bits.size(),values && original->type()==zenkit::DaedalusDataType::FLOAT ? original->count() : 0u,field+" float array size");
+      equal(row.string_values.size(),values && original->type()==zenkit::DaedalusDataType::STRING ? original->count() : 0u,field+" string array size");
+      for(uint16_t j=0;j<original->count() && values;++j) {
+        if(original->type()==zenkit::DaedalusDataType::INT) {
+          equal(original->get_int(j),row.int_values[j],field+" record int");
+          equal(original->get_int(j),converted->get_int(j),field+" factory int");
+          }
+        else if(original->type()==zenkit::DaedalusDataType::FLOAT) {
+          equal(std::bit_cast<uint32_t>(original->get_float(j)),row.float_bits[j],field+" record float bits");
+          equal(std::bit_cast<uint32_t>(original->get_float(j)),std::bit_cast<uint32_t>(converted->get_float(j)),field+" factory float bits");
+          }
+        else if(original->type()==zenkit::DaedalusDataType::STRING) {
+          modelField(original->get_string(j),row.string_values[j],field+" record string bytes");
+          modelField(original->get_string(j),converted->get_string(j),field+" factory string bytes");
+          }
+        }
+      if(values && original->type()==zenkit::DaedalusDataType::INSTANCE)
+        require(original->get_instance()==nullptr && converted->get_instance()==nullptr,field+": fresh instances must be null");
+      }
+    require(source.find_symbol_by_index(uint32_t(record.symbols.size()))==nullptr &&
+            loaded.find_symbol_by_index(uint32_t(record.symbols.size()))==nullptr,name+": out-of-range index must stay absent");
+    // class_offset and the unnamed flag bit have no public symbol getter. Keep
+    // this complete record check in addition to the independent public checks.
+    const auto difference=ProgramData::compare(asset::fromZenKit(source.export_program()),record);
+    require(difference.empty(),name+": "+difference);
+    const auto factoryDifference=ProgramData::compare(record,loaded.export_program());
+    require(factoryDifference.empty(),name+" factory: "+factoryDifference);
+    for(uint32_t address=0;address<source.size();) {
+      const auto a=source.instruction_at(address);
+      const auto b=loaded.instruction_at(address);
+      require(uint8_t(a.op)==uint8_t(b.op) && a.address==b.address && a.symbol==b.symbol && a.immediate==b.immediate &&
+              a.index==b.index && a.size==b.size,name+": public bytecode decoding differs at "+std::to_string(address));
+      require(a.size>0 && uint64_t(address)+a.size<=source.size(),name+": source instruction bounds");
+      address+=a.size;
+      }
+    // Compare short operands, EOF and an invalid seek with the original memory reader.
+    for(uint32_t address=source.size()>6 ? source.size()-6 : 0;address<=source.size()+1;++address) {
+      const auto a=source.instruction_at(address);
+      const auto b=loaded.instruction_at(address);
+      require(uint8_t(a.op)==uint8_t(b.op) && a.address==b.address && a.symbol==b.symbol &&
+              a.immediate==b.immediate && a.index==b.index && a.size==b.size,
+              name+": bytecode tail decoding differs at "+std::to_string(address));
+      }
+    }
+
+  static void programs(const fs::path& base, const fs::path& censusPath) {
+    const auto index=ProgramData::readIndex(base/"programs");
+    const auto gothic=fs::path(CommandLine::inst().rootPath());
+    require(!index.programs.empty(),"program corpus must contain native records");
+    size_t parsed=0,symbols=0,code=0;
+    std::set<std::string> records;
+    std::map<std::pair<std::string,std::string>,size_t> originalOpens;
+    for(const auto& source:index.sources) {
+      const auto field=source.origin+":"+source.path;
+      auto basename=fs::path(source.path).filename().string();
+      for(auto& c:basename) if(c>='a' && c<='z') c=char(c-'a'+'A');
+      std::unique_ptr<zenkit::Read> input;
+      if(source.origin=="host") {
+        require(source.archive.empty() && !fs::path(source.path).is_absolute(),field+": host provenance");
+        input=zenkit::Read::from(gothic/source.path);
+        Resources::censusFile((gothic/source.path).u16string());
+        ++originalOpens[{basename,source.path}];
+        }
+      else {
+        require(source.origin=="archive" && !source.archive.empty(),field+": archive provenance");
+        const auto* node=sourceVfs().resolve(source.path);
+        require(node!=nullptr,field+": full source VFS path missing");
+        SourceObservation opened;
+        input=readSource(fs::path(source.path).filename().string(),&opened);
+        auto archive=opened.source;
+        for(auto& c:archive) if(c>='a' && c<='z') c=char(c-'a'+'A');
+        require(opened.node==node && archive==source.archive,field+": actual mounted node/archive differs from provenance");
+        ++originalOpens[{basename,opened.source}];
+        }
+      require(input!=nullptr,field+": original source cannot be opened");
+      input->seek(0,zenkit::Whence::END);
+      std::vector<std::byte> raw(input->tell());
+      input->seek(0,zenkit::Whence::BEG);
+      require(input->read(raw.data(),raw.size())==raw.size(),field+": incomplete original source");
+      equal(raw.size(),source.size,field+" original size");
+      require(BaseImport::sha256(std::string_view(reinterpret_cast<const char*>(raw.data()),raw.size()))==source.sha256,
+              field+": original SHA-256 differs from imported provenance");
+      if(!source.skipped.empty()) {
+        require(source.program.empty() && source.recordSha256.empty(),field+": skipped source cannot name a program");
+        const std::string_view rawText(reinterpret_cast<const char*>(raw.data()),raw.size());
+        if(rawText.starts_with("ZenGin Archive") || raw.size()<9) continue;
+        auto header=zenkit::Read::from(&raw);
+        (void)header->read_ubyte();
+        const auto count=header->read_uint();
+        if(uint64_t(count)*4+9>raw.size()) continue;
+        bool valid=false;
+        try {
+          auto reader=zenkit::Read::from(&raw);
+          zenkit::DaedalusScript oracle;
+          oracle.load(reader.get());
+          const auto end=reader->tell();
+          const auto program=oracle.export_program();
+          valid=end<=raw.size() && program.bytecode.size()<=end && program.symbols.size()==count &&
+                std::equal(program.bytecode.begin(),program.bytecode.end(),raw.begin()+std::ptrdiff_t(end-program.bytecode.size()));
+          }
+        catch(const std::exception&) {}
+        require(!valid,field+": importer skipped a source that independently parses as a complete program");
+        continue;
+        }
+      auto reader=zenkit::Read::from(&raw);
+      zenkit::DaedalusScript original;
+      original.load(reader.get());
+      const auto end=reader->tell();
+      std::string digest;
+      const auto record=ProgramData::readProgram(index.path(source),&digest);
+      records.insert(source.program);
+      require(digest==source.recordSha256 && index.programs.at(source.program)==digest,field+": actual native record digest");
+      auto header=zenkit::Read::from(&raw);
+      equal(header->read_ubyte(),record.version,field+" original version byte");
+      equal(header->read_uint(),record.symbols.size(),field+" original symbol header");
+      equal(record.bytecode.size(),original.size(),field+" original code size");
+      require(end>=record.bytecode.size()+4 && end<=raw.size(),field+": original parser code bounds");
+      auto codeHeader=zenkit::Read::from(raw.data()+end-record.bytecode.size()-4,4);
+      equal(codeHeader->read_uint(),record.bytecode.size(),field+" original code header");
+      bytes(raw.data()+end-record.bytecode.size(),record.bytecode.data(),record.bytecode.size(),field+" original bytecode");
+      equal(raw.size()-end,source.trailingBytes,field+" trailing bytes");
+      auto native=daedalus::DaedalusScript::from_program(record);
+      programSymbols(original,record,native,field);
+      if(NativeBaseCatalog::gameProfile(digest)!=nullptr) {
+        using Kind = ScriptSymbolCatalog::Kind;
+        const auto catalog = ScriptSymbolCatalog::load(base,digest);
+        require(catalog!=nullptr,"verified Gothic program needs the non-executable symbol catalog");
+        for(const auto& symbol : native.symbols()) {
+          const auto* entry = catalog->at(symbol.index());
+          const auto* current = native.find_symbol_by_name(symbol.name());
+          const auto expected = current!=nullptr ? std::optional(current->index()) : std::nullopt;
+          require(entry!=nullptr && entry->name==symbol.name() && catalog->find(symbol.name())==expected,
+                  "symbol catalog identity differs from the source at "+std::to_string(symbol.index()));
+          }
+        require(catalog->at(native.symbols().size())==nullptr,"symbol catalog must omit VM-only temporary entries");
+        constexpr std::pair<std::string_view,Kind> kinds[] = {
+          {"vlk_449_lares",Kind::Npc},{"itmi_gold",Kind::Item},{"dia_addon_lares_patch",Kind::Info},
+          {"newworld_zen",Kind::Constant},{"currentlevel",Kind::Variable},{"b_giveinvitems",Kind::Function},
+          {"c_item",Kind::Other},
+          };
+        for(const auto& [name,kind] : kinds) {
+          const auto id = catalog->find(name);
+          require(id && catalog->at(*id)->kind==kind,"stock catalog symbol kind differs for "+std::string(name));
+          }
+        require(!catalog->find("DIR_UNALLOCATED_TEST"),"runtime director symbols do not belong to the stock catalog");
+        }
+      const auto count=original.symbols().size();
+      const auto* first=count==0 ? nullptr : native.find_symbol_by_index(0);
+      daedalus::DaedalusVm sourceVm(daedalus::DaedalusScript::from_program(asset::fromZenKit(original.export_program())));
+      daedalus::DaedalusVm nativeVm(std::move(native));
+      equal(sourceVm.symbols().size(),count+1,field+" source VM temporary symbol");
+      equal(nativeVm.symbols().size(),count+1,field+" native VM temporary symbol");
+      require(first==nullptr || first==nativeVm.find_symbol_by_index(0),field+": VM setup must preserve source symbol addresses");
+      auto* a=sourceVm.find_symbol_by_index(uint32_t(count));
+      auto* b=nativeVm.find_symbol_by_index(uint32_t(count));
+      require(a!=nullptr && b!=nullptr && a->index()==count && b->index()==count &&
+              a->name()==b->name() && uint8_t(a->type())==uint8_t(b->type()) && a->count()==b->count() &&
+              a->get_string()==b->get_string(),field+": VM temporary strings must retain defined behavior");
+      ++parsed; symbols+=count; code+=record.bytecode.size();
+      }
+    require(parsed>0,"program corpus must contain parsed sources");
+    equal(records.size(),index.programs.size(),"every indexed native program must have a checked source");
+    require(Resources::writeCensus(),"cannot write program oracle census");
+    const auto before=json(censusPath);
+    for(const auto& row:before["files"].GetArray()) {
+      const auto found=originalOpens.find({row["name"].GetString(),row["source"].GetString()});
+      if(found==originalOpens.end()) continue;
+      equal(row["opens"].GetUint64(),found->second,std::string(row["name"].GetString())+": only independent program oracle opens the source");
+      originalOpens.erase(found);
+      }
+    require(originalOpens.empty(),"every independent original program read must appear once in the census");
+    size_t selected=0;
+    for(const auto& row:index.selections) {
+      if(row.language!=-1 || !row.source) continue;
+      const auto& source=index.sources.at(*row.source);
+      const auto identity=selectBaseProgram(index,row.request,row.language);
+      require(&identity.source==&source && identity.branch==row.step,row.request+": program identity differs from imported selection");
+      std::string digest;
+      (void)ProgramData::readProgram(index.path(source),&digest);
+      require(digest==source.recordSha256,row.request+": selected program record identity differs");
+      ++selected;
+      }
+    equal(selected,8u,"all eight default scripts must select offline records");
+    require(Resources::writeCensus(),"cannot write offline program census");
+    const auto after=json(censusPath);
+    require(before["files"]==after["files"],"offline record checks must add zero original source opens");
+    require(after["runtime_programs"]["selections"].Empty(),"imported program records must stay outside runtime");
+    std::printf("Offline programs: %zu sources, %zu symbols and %zu bytecode bytes match independent DAT reads; all eight default records confirmed\n",parsed,symbols,code);
+    }
+
+  static void programIdentityPrecedence() {
+    // This index has no program payloads, even for its selected sources.
+    ProgramData::Index index;
+    index.sources.resize(4);
+    index.vfs.emplace("MENU.DAT",0);
+    index.host.emplace("_work/Data/Scripts/_compiled/folder/MENU.DAT",1);
+    index.host.emplace("_work/Data/Scripts_RU/_compiled/folder/MENU.DAT",2);
+    index.host.emplace("_work/Data/Scripts_RU/_compiled/MENU.DAT",3);
+    const auto check = [&](std::string_view request, size_t source, std::string_view branch) {
+      const auto selected=selectBaseProgram(index,request,3);
+      require(&selected.source==&index.sources[source] && selected.branch==branch,
+              "program identity must select "+std::string(branch));
+      };
+    check("MENU.DAT",0,"vfs_find_request");
+    check("folder/MENU.DAT",0,"vfs_find_basename");
+    index.vfs.clear();
+    check("folder/MENU.DAT",1,"host_ordinary");
+    index.host.erase("_work/Data/Scripts/_compiled/folder/MENU.DAT");
+    check("folder/MENU.DAT",2,"host_localized_full");
+    index.host.erase("_work/Data/Scripts_RU/_compiled/folder/MENU.DAT");
+    check("folder/MENU.DAT",3,"host_localized_basename");
+    }
+
+  // Each old addon field is checked explicitly against the separately bound engine record.
+#define DEFINITION_FIELD(member) modelField(a.member,b.member,field+"." #member)
+  static void definitionFields(const daedalus::ICamera& a, const Def::Camera& b, const std::string& field) {
+    DEFINITION_FIELD(best_range);
+    DEFINITION_FIELD(min_range);
+    DEFINITION_FIELD(max_range);
+    DEFINITION_FIELD(best_elevation);
+    DEFINITION_FIELD(min_elevation);
+    DEFINITION_FIELD(max_elevation);
+    DEFINITION_FIELD(best_azimuth);
+    DEFINITION_FIELD(min_azimuth);
+    DEFINITION_FIELD(max_azimuth);
+    DEFINITION_FIELD(best_rot_z);
+    DEFINITION_FIELD(min_rot_z);
+    DEFINITION_FIELD(max_rot_z);
+    DEFINITION_FIELD(rot_offset_x);
+    DEFINITION_FIELD(rot_offset_y);
+    DEFINITION_FIELD(rot_offset_z);
+    DEFINITION_FIELD(target_offset_x);
+    DEFINITION_FIELD(target_offset_y);
+    DEFINITION_FIELD(target_offset_z);
+    DEFINITION_FIELD(velo_trans);
+    DEFINITION_FIELD(velo_rot);
+    DEFINITION_FIELD(translate);
+    DEFINITION_FIELD(rotate);
+    DEFINITION_FIELD(collision);
+    }
+
+  static void definitionFields(const daedalus::ISoundEffect& a, const Def::SoundEffect& b, const std::string& field) {
+    DEFINITION_FIELD(file);
+    DEFINITION_FIELD(pitch_off);
+    DEFINITION_FIELD(pitch_var);
+    DEFINITION_FIELD(vol);
+    DEFINITION_FIELD(loop);
+    DEFINITION_FIELD(loop_start_offset);
+    DEFINITION_FIELD(loop_end_offset);
+    DEFINITION_FIELD(reverb_level);
+    DEFINITION_FIELD(pfx_name);
+    }
+
+  static void definitionFields(const daedalus::IMusicTheme& a, const Def::MusicTheme& b, const std::string& field) {
+    DEFINITION_FIELD(file);
+    DEFINITION_FIELD(vol);
+    DEFINITION_FIELD(loop);
+    DEFINITION_FIELD(reverbmix);
+    DEFINITION_FIELD(reverbtime);
+    DEFINITION_FIELD(transtype);
+    DEFINITION_FIELD(transsubtype);
+    }
+
+  static void definitionFields(const daedalus::IParticleEffect& a, const Def::ParticleEffect& b, const std::string& field) {
+    DEFINITION_FIELD(pps_value);
+    DEFINITION_FIELD(pps_scale_keys_s);
+    DEFINITION_FIELD(pps_is_looping);
+    DEFINITION_FIELD(pps_is_smooth);
+    DEFINITION_FIELD(pps_fps);
+    DEFINITION_FIELD(pps_create_em_s);
+    DEFINITION_FIELD(pps_create_em_delay);
+    DEFINITION_FIELD(shp_type_s);
+    DEFINITION_FIELD(shp_for_s);
+    DEFINITION_FIELD(shp_offset_vec_s);
+    DEFINITION_FIELD(shp_distrib_type_s);
+    DEFINITION_FIELD(shp_distrib_walk_speed);
+    DEFINITION_FIELD(shp_is_volume);
+    DEFINITION_FIELD(shp_dim_s);
+    DEFINITION_FIELD(shp_mesh_s);
+    DEFINITION_FIELD(shp_mesh_render_b);
+    DEFINITION_FIELD(shp_scale_keys_s);
+    DEFINITION_FIELD(shp_scale_is_looping);
+    DEFINITION_FIELD(shp_scale_is_smooth);
+    DEFINITION_FIELD(shp_scale_fps);
+    DEFINITION_FIELD(dir_mode_s);
+    DEFINITION_FIELD(dir_for_s);
+    DEFINITION_FIELD(dir_mode_target_for_s);
+    DEFINITION_FIELD(dir_mode_target_pos_s);
+    DEFINITION_FIELD(dir_angle_head);
+    DEFINITION_FIELD(dir_angle_head_var);
+    DEFINITION_FIELD(dir_angle_elev);
+    DEFINITION_FIELD(dir_angle_elev_var);
+    DEFINITION_FIELD(vel_avg);
+    DEFINITION_FIELD(vel_var);
+    DEFINITION_FIELD(lsp_part_avg);
+    DEFINITION_FIELD(lsp_part_var);
+    DEFINITION_FIELD(fly_gravity_s);
+    DEFINITION_FIELD(fly_colldet_b);
+    DEFINITION_FIELD(vis_name_s);
+    DEFINITION_FIELD(vis_orientation_s);
+    DEFINITION_FIELD(vis_tex_is_quadpoly);
+    DEFINITION_FIELD(vis_tex_ani_fps);
+    DEFINITION_FIELD(vis_tex_ani_is_looping);
+    DEFINITION_FIELD(vis_tex_color_start_s);
+    DEFINITION_FIELD(vis_tex_color_end_s);
+    DEFINITION_FIELD(vis_size_start_s);
+    DEFINITION_FIELD(vis_size_end_scale);
+    DEFINITION_FIELD(vis_alpha_func_s);
+    DEFINITION_FIELD(vis_alpha_start);
+    DEFINITION_FIELD(vis_alpha_end);
+    DEFINITION_FIELD(trl_fade_speed);
+    DEFINITION_FIELD(trl_texture_s);
+    DEFINITION_FIELD(trl_width);
+    DEFINITION_FIELD(mrk_fades_peed);
+    DEFINITION_FIELD(mrkt_exture_s);
+    DEFINITION_FIELD(mrk_size);
+    DEFINITION_FIELD(flock_mode);
+    DEFINITION_FIELD(flock_strength);
+    DEFINITION_FIELD(use_emitters_for);
+    DEFINITION_FIELD(time_start_end_s);
+    DEFINITION_FIELD(m_bis_ambient_pfx);
+    }
+
+  static void definitionFields(const daedalus::IEffectBase& a, const Def::EffectBase& b, const std::string& field) {
+    DEFINITION_FIELD(vis_name_s);
+    DEFINITION_FIELD(vis_size_s);
+    DEFINITION_FIELD(vis_alpha);
+    DEFINITION_FIELD(vis_alpha_blend_func_s);
+    DEFINITION_FIELD(vis_tex_ani_fps);
+    DEFINITION_FIELD(vis_tex_ani_is_looping);
+    DEFINITION_FIELD(em_trj_mode_s);
+    DEFINITION_FIELD(em_trj_origin_node);
+    DEFINITION_FIELD(em_trj_target_node);
+    DEFINITION_FIELD(em_trj_target_range);
+    DEFINITION_FIELD(em_trj_target_azi);
+    DEFINITION_FIELD(em_trj_target_elev);
+    DEFINITION_FIELD(em_trj_num_keys);
+    DEFINITION_FIELD(em_trj_num_keys_var);
+    DEFINITION_FIELD(em_trj_angle_elev_var);
+    DEFINITION_FIELD(em_trj_angle_head_var);
+    DEFINITION_FIELD(em_trj_key_dist_var);
+    DEFINITION_FIELD(em_trj_loop_mode_s);
+    DEFINITION_FIELD(em_trj_ease_func_s);
+    DEFINITION_FIELD(em_trj_ease_vel);
+    DEFINITION_FIELD(em_trj_dyn_update_delay);
+    DEFINITION_FIELD(em_trj_dyn_update_target_only);
+    DEFINITION_FIELD(em_fx_create_s);
+    DEFINITION_FIELD(em_fx_invest_origin_s);
+    DEFINITION_FIELD(em_fx_invest_target_s);
+    DEFINITION_FIELD(em_fx_trigger_delay);
+    DEFINITION_FIELD(em_fx_create_down_trj);
+    DEFINITION_FIELD(em_action_coll_dyn_s);
+    DEFINITION_FIELD(em_action_coll_stat_s);
+    DEFINITION_FIELD(em_fx_coll_stat_s);
+    DEFINITION_FIELD(em_fx_coll_dyn_s);
+    DEFINITION_FIELD(em_fx_coll_stat_align_s);
+    DEFINITION_FIELD(em_fx_coll_dyn_align_s);
+    DEFINITION_FIELD(em_fx_lifespan);
+    DEFINITION_FIELD(em_check_collision);
+    DEFINITION_FIELD(em_adjust_shp_to_origin);
+    DEFINITION_FIELD(em_invest_next_key_duration);
+    DEFINITION_FIELD(em_fly_gravity);
+    DEFINITION_FIELD(em_self_rot_vel_s);
+    for(size_t i=0;i<Def::EffectBase::user_string_count;++i)
+      modelField(a.user_string[i],b.user_string[i],field+".user_string["+std::to_string(i)+"]");
+    DEFINITION_FIELD(light_preset_name);
+    DEFINITION_FIELD(sfx_id);
+    DEFINITION_FIELD(sfx_is_ambient);
+    DEFINITION_FIELD(send_assess_magic);
+    DEFINITION_FIELD(secs_per_damage);
+    DEFINITION_FIELD(em_fx_coll_dyn_perc_s);
+    }
+
+  static void definitionFields(const daedalus::IParticleEffectEmitKey& a, const Def::ParticleEffectEmitKey& b, const std::string& field) {
+    DEFINITION_FIELD(vis_name_s);
+    DEFINITION_FIELD(vis_size_scale);
+    DEFINITION_FIELD(scale_duration);
+    DEFINITION_FIELD(pfx_pps_value);
+    DEFINITION_FIELD(pfx_pps_is_smooth_chg);
+    DEFINITION_FIELD(pfx_pps_is_looping_chg);
+    DEFINITION_FIELD(pfx_sc_time);
+    DEFINITION_FIELD(pfx_fly_gravity_s);
+    DEFINITION_FIELD(pfx_shp_dim_s);
+    DEFINITION_FIELD(pfx_shp_is_volume_chg);
+    DEFINITION_FIELD(pfx_shp_scale_fps);
+    DEFINITION_FIELD(pfx_shp_distrib_walks_peed);
+    DEFINITION_FIELD(pfx_shp_offset_vec_s);
+    DEFINITION_FIELD(pfx_shp_distrib_type_s);
+    DEFINITION_FIELD(pfx_dir_mode_s);
+    DEFINITION_FIELD(pfx_dir_for_s);
+    DEFINITION_FIELD(pfx_dir_mode_target_for_s);
+    DEFINITION_FIELD(pfx_dir_mode_target_pos_s);
+    DEFINITION_FIELD(pfx_vel_avg);
+    DEFINITION_FIELD(pfx_lsp_part_avg);
+    DEFINITION_FIELD(pfx_vis_alpha_start);
+    DEFINITION_FIELD(light_preset_name);
+    DEFINITION_FIELD(light_range);
+    DEFINITION_FIELD(sfx_id);
+    DEFINITION_FIELD(sfx_is_ambient);
+    DEFINITION_FIELD(em_create_fx_id);
+    DEFINITION_FIELD(em_fly_gravity);
+    DEFINITION_FIELD(em_self_rot_vel_s);
+    DEFINITION_FIELD(em_trj_mode_s);
+    DEFINITION_FIELD(em_trj_ease_vel);
+    DEFINITION_FIELD(em_check_collision);
+    DEFINITION_FIELD(em_fx_lifespan);
+    }
+
+#undef DEFINITION_FIELD
+  static void definitionFields(const daedalus::IFightAi& a, const Def::FightAi& b, const std::string& field) {
+    for(size_t i=0;i<Def::FightAi::move_count;++i)
+      modelField(a.move[i],b.move[i],field+".move["+std::to_string(i)+"]");
+    }
+
+  static void definitionSourceClasses(daedalus::DaedalusScript& sc, bool useNativeBindings=false) {
+    auto registerIfExists = [&](std::string_view sym, auto d) {
+      if(sc.find_symbol_by_name(sym) != nullptr) {
+        d(sc);
+        }
+      };
+
+    auto registerOpaque = [&](std::string_view sym){
+      if(auto ptr = sc.find_symbol_by_name(sym)) {
+        sc.register_as_opaque(ptr);
+        }
+      };
+
+    registerIfExists("C_GILVALUES",    daedalus::IGuildValues::register_);
+    registerIfExists("C_NPC",          daedalus::registerNpcInstance);
+    registerIfExists("C_MISSION",      daedalus::IMission::register_);
+    registerIfExists("C_ITEM",         daedalus::registerItemInstance);
+    registerIfExists("C_FOCUS",        daedalus::IFocus::register_);
+    registerIfExists("C_INFO",         daedalus::registerDialogInstance);
+    registerIfExists("C_ITEMREACT",    daedalus::IItemReact::register_);
+    registerIfExists("C_SPELL",        daedalus::ISpell::register_);
+    registerOpaque  ("C_SVM"); // structure is very customizable, so better to use type-less mapping
+    registerIfExists("C_MENU",         daedalus::IMenu::register_);
+    registerIfExists("C_MENU_ITEM",    daedalus::IMenuItem::register_);
+    registerIfExists("CCAMSYS",        useNativeBindings ? VmDef::Camera::register_ : daedalus::ICamera::register_);
+    registerIfExists("C_MUSICSYS_CFG", daedalus::IMusicSystem::register_);
+    registerIfExists("C_MUSICTHEME",   useNativeBindings ? VmDef::MusicTheme::register_ : daedalus::IMusicTheme::register_);
+    registerIfExists("C_MUSICJINGLE",  daedalus::IMusicJingle::register_);
+    registerIfExists("C_PARTICLEFX",   useNativeBindings ? VmDef::ParticleEffect::register_ : daedalus::IParticleEffect::register_);
+    registerIfExists("CFX_BASE",       useNativeBindings ? VmDef::EffectBase::register_ : daedalus::IEffectBase::register_);
+    registerIfExists("C_PARTICLEFXEMITKEY", useNativeBindings ? VmDef::ParticleEffectEmitKey::register_ : daedalus::IParticleEffectEmitKey::register_);
+    registerOpaque  ("C_FIGHTAI"); // many mods get it wrong/corrupted. Opaque binding is one is a way to get around it
+    registerIfExists("C_SFX",          useNativeBindings ? VmDef::SoundEffect::register_ : daedalus::ISoundEffect::register_);
+    registerIfExists("C_SNDSYS_CFG",   daedalus::ISoundSystem::register_);
+    }
+
+  static std::unique_ptr<daedalus::DaedalusVm> definitionSourceVm(const ProgramData::Index& index,
+                                                             std::string_view request) {
+    const auto row=std::find_if(index.selections.begin(),index.selections.end(),[&](const auto& selection) {
+      return selection.request==request && selection.language==-1;
+      });
+    require(row!=index.selections.end() && row->source.has_value(),std::string(request)+": definition source selection missing");
+    const auto& source=index.sources.at(*row->source);
+    require(source.skipped.empty(),std::string(request)+": definition source was skipped");
+    std::unique_ptr<zenkit::Read> input;
+    if(source.origin=="host") {
+      const auto path=fs::path(CommandLine::inst().rootPath())/source.path;
+      input=zenkit::Read::from(path);
+      Resources::censusFile(path.u16string());
+      }
+    else {
+      SourceObservation opened;
+      input=readSource(fs::path(source.path).filename().string(),&opened);
+      require(opened.node!=nullptr && opened.node==sourceVfs().resolve(source.path),
+              std::string(request)+": definition oracle selected a different source node");
+      }
+    require(input!=nullptr,std::string(request)+": definition source cannot be opened");
+    input->seek(0,zenkit::Whence::END);
+    std::vector<std::byte> raw(input->tell());
+    input->seek(0,zenkit::Whence::BEG);
+    require(input->read(raw.data(),raw.size())==raw.size(),std::string(request)+": incomplete definition source");
+    require(raw.size()==source.size &&
+            BaseImport::sha256(std::string_view(reinterpret_cast<const char*>(raw.data()),raw.size()))==source.sha256,
+            std::string(request)+": original definition identity differs");
+    auto reader=zenkit::Read::from(&raw);
+    zenkit::DaedalusScript original;
+    original.load(reader.get());
+    auto script=daedalus::DaedalusScript::from_program(asset::fromZenKit(original.export_program()));
+    // Replay the original registrations, including opaque Fight, before constructing the oracle VM.
+    definitionSourceClasses(script);
+    return std::make_unique<daedalus::DaedalusVm>(std::move(script),daedalus::DaedalusVmExecutionFlag::ALLOW_NULL_INSTANCE_ACCESS);
+    }
+
+  static std::vector<std::pair<uint32_t,std::string>> definitionNames(daedalus::DaedalusVm& vm, std::string_view className) {
+    std::vector<std::pair<uint32_t,std::string>> result;
+    vm.enumerate_instances_by_class_name(className,[&](daedalus::DaedalusSymbol& symbol) {
+      result.emplace_back(symbol.index(),symbol.name());
+      });
+    return result;
+    }
+
+  template<class T>
+  static std::pair<std::shared_ptr<T>,std::string> definitionInstance(daedalus::DaedalusVm& vm, daedalus::DaedalusSymbol* symbol) {
+    try {
+      auto result=std::make_shared<T>();
+      if constexpr(std::is_same_v<T,daedalus::IParticleEffect> || std::is_same_v<T,VmDef::ParticleEffect>)
+        result->vis_tex_is_quadpoly=1;
+      vm.init_instance(result,symbol);
+      return {std::move(result),{}};
+      }
+    catch(const daedalus::DaedalusScriptError& error) {
+      return {nullptr,std::string(typeid(error).name())+": "+error.what()};
+      }
+    }
+
+  template<class Source, class Native>
+  static void definitionInstances(daedalus::DaedalusVm& source, daedalus::DaedalusVm& native, std::string_view className) {
+    const auto names=definitionNames(source,className);
+    modelField(names,definitionNames(native,className),std::string(className)+" ordered instances");
+    const auto* sourceClass=source.find_symbol_by_name(className);
+    const auto* nativeClass=native.find_symbol_by_name(className);
+    require((sourceClass==nullptr)==(nativeClass==nullptr),std::string(className)+": class presence differs");
+    if(sourceClass!=nullptr)
+      equal(sourceClass->index(),nativeClass->index(),std::string(className)+" source class index");
+    size_t initialized=0,failed=0;
+    for(const auto& [index,name]:names) {
+      const auto field=std::string(className)+":"+name;
+      auto* a=source.find_symbol_by_index(index);
+      auto* b=native.find_symbol_by_index(index);
+      require(a!=nullptr && b!=nullptr && a->name()==b->name(),field+": source instance index changed");
+      const auto* lookupA=source.find_symbol_by_name(name);
+      const auto* lookupB=native.find_symbol_by_name(name);
+      require(lookupA!=nullptr && lookupB!=nullptr,field+": named instance lookup missing");
+      equal(lookupA->index(),lookupB->index(),field+" named lookup index");
+      auto original=definitionInstance<Source>(source,a);
+      auto loaded=definitionInstance<Native>(native,b);
+      require(original.second==loaded.second,field+": initializer exception differs: "+original.second+" vs "+loaded.second);
+      require(bool(original.first)==bool(loaded.first),field+": initializer result differs");
+      if(!original.first) { ++failed; continue; }
+      equal(original.first->symbol_index(),index,field+" original bound symbol");
+      equal(loaded.first->symbol_index(),index,field+" native bound symbol");
+      equal(source.find_symbol_by_instance(original.first)->index(),native.find_symbol_by_instance(loaded.first)->index(),
+            field+" instance lookup index");
+      definitionFields(*original.first,loaded.first->copy(),field);
+      ++initialized;
+      }
+    std::printf("Definitions %.*s: %zu ordered instances, %zu initialized and %zu matching initialization errors\n",
+                int(className.size()),className.data(),names.size(),initialized,failed);
+    }
+
+  template<class T>
+  static std::pair<T,std::string> definitionFight(daedalus::DaedalusVm& vm, daedalus::DaedalusSymbol* symbol) {
+    T result{};
+    if(symbol==nullptr) return {result,"missing instance"};
+    auto* move=vm.find_symbol_by_name("C_FIGHTAI.MOVE");
+    if(move==nullptr) return {result,"missing MOVE"};
+    try {
+      auto instance=vm.init_opaque_instance(symbol);
+      equal(instance->symbol_index(),symbol->index(),symbol->name()+" opaque bound symbol");
+      for(size_t i=0;i<T::move_count && i<move->count();++i)
+        result.move[i]=std::remove_cvref_t<decltype(result.move[i])>(move->get_int(uint16_t(i),instance.get()));
+      return {result,{}};
+      }
+    catch(const daedalus::DaedalusScriptError& error) {
+      return {T{},std::string(typeid(error).name())+": "+error.what()};
+      }
+    }
+
+  static void definitionFights(daedalus::DaedalusVm& source, daedalus::DaedalusVm& native, const std::vector<FightTactic>& imported) {
+    const auto names=definitionNames(source,"C_FIGHTAI");
+    modelField(names,definitionNames(native,"C_FIGHTAI"),"Fight ordered instances");
+    const auto* a=source.find_symbol_by_name("MAX_FIGHTAI");
+    const auto* b=native.find_symbol_by_name("MAX_FIGHTAI");
+    require((a==nullptr)==(b==nullptr),"Fight MAX_FIGHTAI presence differs");
+    const int count=a!=nullptr ? a->get_int() : 0;
+    equal(count,b!=nullptr ? b->get_int() : 0,"Fight MAX_FIGHTAI");
+    equal(imported.size(),size_t(std::max(0,count)),"Fight imported tactic count");
+    std::set<uint32_t> checked;
+    size_t groups=0;
+    const auto compare=[&](daedalus::DaedalusSymbol* a,daedalus::DaedalusSymbol* b,const std::string& name) {
+      require((a==nullptr)==(b==nullptr),name+": Fight instance presence differs");
+      if(a!=nullptr) {
+        equal(a->index(),b->index(),name+" Fight source index");
+        checked.insert(a->index());
+        }
+      const auto old=definitionFight<daedalus::IFightAi>(source,a);
+      const auto own=definitionFight<Def::FightAi>(native,b);
+      require(old.second==own.second,name+": Fight initializer outcome differs");
+      definitionFields(old.first,own.first,name);
+      ++groups;
+      return old.first;
+      };
+    // Runtime's row zero is left value-initialized; rows 1..MAX_FIGHTAI-1 use these exact 17 groups.
+    definitionFields(daedalus::IFightAi{},Def::FightAi{},"Fight row zero");
+    if(!imported.empty())
+      for(const auto& [prefix, field] : FightDefinitions::slots)
+        definitionFields(daedalus::IFightAi{},imported.front().*field,std::string(prefix)+"0 imported");
+    for(int id=1;id<std::max(0,count);++id)
+      for(const auto& [prefix, field] : FightDefinitions::slots) {
+        const auto name=std::string(prefix)+std::to_string(id);
+        const auto old=compare(source.find_symbol_by_name(name),native.find_symbol_by_name(name),name);
+        definitionFields(old,imported[size_t(id)].*field,name+" imported");
+        }
+    // Also cover declared records outside the runtime's groups, without changing production laziness.
+    for(const auto& [index,name]:names)
+      if(!checked.count(index))
+        compare(source.find_symbol_by_index(index),native.find_symbol_by_index(index),name);
+    for(const auto& [index,name]:names)
+      require(checked.count(index)!=0,name+": Fight declaration was not checked");
+    std::printf("Definitions C_FIGHTAI: %zu ordered instances and %zu runtime/extra groups; opaque six-move values match\n",
+                names.size(),groups);
+    }
+
+  static void linkBaseParts(const fs::path& base, const fs::path& fixture,
+                            std::initializer_list<std::string_view> excluded) {
+    // Preserve every part named by the source manifest outside the payload owned by the fixture.
+    for(const auto& entry : fs::directory_iterator(base)) {
+      const auto name = entry.path().filename();
+      if(std::find(excluded.begin(),excluded.end(),name.string())==excluded.end())
+        fs::create_symlink(entry.path(),fixture/name);
+      }
+    }
+
+  static fs::path linkBaseForDefinitionTest(const fs::path& base, const fs::path& fixture, const fs::path& section) {
+    // The manifest must validate before a fixture changes its own link to the selected section.
+    const auto definitionDir = section.parent_path();
+    const auto target = fixture/"definitions"/definitionDir.filename();
+    fs::create_directories(target);
+    linkBaseParts(base,fixture,{"definitions"});
+    for(const auto& entry : fs::directory_iterator(base/"definitions"))
+      if(entry.path().filename()!=definitionDir.filename())
+        fs::create_symlink(entry.path(),fixture/"definitions"/entry.path().filename());
+    for(const auto& entry : fs::directory_iterator(definitionDir))
+      fs::create_symlink(entry.path(),target/entry.path().filename());
+    return target/section.filename();
+    }
+
+  template<class Definitions>
+  static void requireUnavailableCatalog(const fs::path& section, const fs::path& censusPath) {
+    bool rejected = false;
+    try {
+      const Definitions unavailable;
+      }
+    catch(const BaseStore::Error& error) {
+      rejected = std::string_view(error.what()).find(section.string())!=std::string_view::npos;
+      }
+    require(rejected,"an unavailable prepared catalog must report its path");
+    require(Resources::writeCensus(),"cannot write unavailable catalog census");
+    const auto census = json(censusPath);
+    require(census["files"].Empty() && census["runtime_programs"]["selections"].Empty(),
+            "an unavailable prepared catalog must not open DAT or execute its program");
+    }
+
+  using CameraOracle = std::map<std::string,std::shared_ptr<daedalus::ICamera>>;
+
+  static void cameraRuntimePresets(const CameraDefinitions& cameras, const CameraOracle& original) {
+    using Getter = const Def::Camera& (CameraDefinitions::*)() const;
+    const std::pair<const char*,Getter> getters[] = {
+      {"CAMMODDIALOG",&CameraDefinitions::dialogCam},
+      {"CAMMODINVENTORY",&CameraDefinitions::inventoryCam},
+      {"CAMMODNORMAL",&CameraDefinitions::stdCam},
+      {"CAMMODLOOKBACK",&CameraDefinitions::backCam},
+      {"CAMMODFIRSTPERSON",&CameraDefinitions::fpCam},
+      {"CAMMODDEATH",&CameraDefinitions::deathCam},
+      {"CAMMODMELEE",&CameraDefinitions::meleeCam},
+      {"CAMMODRANGED",&CameraDefinitions::rangeCam},
+      {"CAMMODMAGIC",&CameraDefinitions::mageCam},
+      {"CAMMODSWIM",&CameraDefinitions::swimCam},
+      {"CAMMODDIVE",&CameraDefinitions::diveCam},
+      {"CAMMODFALL",&CameraDefinitions::fallCam},
+      };
+    for(const auto& [name,get] : getters)
+      definitionFields(*original.at(name),(cameras.*get)(),name);
+    definitionFields(*original.at("CAMMODMOBBED_FRONT"),cameras.mobsiCam("BED","FRONT"),"MOBSI position");
+    definitionFields(*original.at("CAMMODMOBBED"),cameras.mobsiCam("BED","MISSING"),"MOBSI tag fallback");
+    definitionFields(*original.at("CAMMODMOBBENCH"),cameras.mobsiCam("BENCH",""),"MOBSI tag without position");
+    definitionFields(*original.at("CAMMODMOBDEFAULT"),cameras.mobsiCam("MISSING","MISSING"),"MOBSI default fallback");
+    }
+
+  static void cameraRecords(const fs::path& base, const fs::path& temporary, const fs::path& censusPath) {
+    const auto index = ProgramData::readIndex(base/"programs");
+    const auto* selected = ProgramData::cameraProgram(index);
+    require(selected!=nullptr,"Camera.dat source selection missing");
+    const auto& sha = selected->recordSha256;
+    if(sha!=CameraDefinitionData::stockProgram)
+      return;
+
+    const auto section = CameraDefinitionData::section(base,sha);
+    const auto imported = CameraDefinitionData::read(base,sha);
+    CameraOracle original;
+    {
+    Resources resources;
+    Resources::loadBase();
+    auto source = definitionSourceVm(index,"Camera.dat");
+    source->observe_externals([](const auto& symbol) {
+      throw std::runtime_error("stock Camera.dat unexpectedly calls "+symbol.name());
+      });
+    const auto names = definitionNames(*source,"CCAMSYS");
+    equal(names.size(),33u,"stock camera count");
+    equal(imported.size(),names.size(),"imported camera count");
+    for(size_t i=0; i<names.size(); ++i) {
+      const auto& [id,name] = names[i];
+      const auto [instance,error] = definitionInstance<daedalus::ICamera>(*source,source->find_symbol_by_index(id));
+      require(instance!=nullptr,name+": original camera initialization failed: "+error);
+      require(imported[i].first==name,name+": imported camera order differs");
+      definitionFields(*instance,imported[i].second,name+" imported");
+      original.emplace(name,instance);
+      }
+
+    require(Resources::writeCensus(),"cannot write camera oracle census");
+    const auto before = json(censusPath);
+    const CameraDefinitions cameras;
+    cameraRuntimePresets(cameras,original);
+    require(Resources::writeCensus(),"cannot write camera records census");
+    const auto after = json(censusPath);
+    require(after["files"]==before["files"] && after["runtime_programs"]["selections"].Empty(),
+            "camera records must open neither original Camera.dat nor a VM program");
+    for(const auto* key:{"replacements","base_misses"})
+      for(const auto& row:after[key].GetArray())
+        require(std::string_view(row["name"].GetString())!="DIALOGCAMS.ZEN",
+                "camera presets requested the auxiliary dialog camera tree");
+    const auto recordPath = "base/"+section.lexically_relative(base).generic_string();
+    const auto& replacements = after["replacements"];
+    require(std::any_of(replacements.Begin(),replacements.End(),[&](const auto& row) {
+      return std::string_view(row["name"].GetString())=="CAMERA.DAT" &&
+             std::string_view(row["replacement"].GetString())==recordPath && row["opens"].GetUint64()==1;
+      }),"camera records must report their actual selection");
+    }
+
+    const auto fixture = temporary/"camera-runtime-base";
+    const auto fixtureSection = linkBaseForDefinitionTest(base,fixture,section);
+    setenv("JIVAT_BASE",fixture.c_str(),1);
+    {
+    Resources resources;
+    Resources::loadBase();
+    require(fs::is_symlink(fixtureSection) && fs::remove(fixtureSection),"cannot remove the private camera record link");
+    requireUnavailableCatalog<CameraDefinitions>(fixtureSection,censusPath);
+
+    auto renamed = imported;
+    const auto mobDefault = std::find_if(renamed.begin(),renamed.end(),[](const auto& row) { return row.first=="CAMMODMOBDEFAULT"; });
+    const auto dialog = std::find_if(renamed.begin(),renamed.end(),[](const auto& row) { return row.first=="CAMMODDIALOG"; });
+    require(mobDefault!=renamed.end() && dialog!=renamed.end(),"stock catalog must contain the fallback fixtures");
+    mobDefault->first = "CAMMODUNUSEDMOB";
+    dialog->first = "CAMMODUNUSEDDIALOG";
+    CameraDefinitionData::write(fixture,sha,renamed);
+    const CameraDefinitions withoutDefault;
+    definitionFields(*original.at("CAMMODNORMAL"),withoutDefault.mobsiCam("MISSING","MISSING"),"MOBSI normal fallback");
+    definitionFields(daedalus::ICamera{},withoutDefault.dialogCam(),"missing named camera remains value initialized");
+
+    auto corrupt = json(fixtureSection);
+    require(corrupt.HasMember("presets") && corrupt["presets"].IsArray() && !corrupt["presets"].Empty() &&
+            corrupt["presets"][0].HasMember("best_range"),"camera corruption fixture is missing its range field");
+    corrupt["presets"][0]["best_range"].SetString("invalid");
+    writeJson(fixtureSection,corrupt);
+    requireUnavailableCatalog<CameraDefinitions>(fixtureSection,censusPath);
+    }
+    setenv("JIVAT_BASE",base.c_str(),1);
+    std::puts("Camera records: 33 ordered presets and 759 fields match the original; unavailable catalogs rejected");
+    }
+
+  static void sfxRecords(const fs::path& base, const fs::path& temporary, const fs::path& censusPath) {
+    const auto index = ProgramData::readIndex(base/"programs");
+    const auto* selected = ProgramData::sfxProgram(index);
+    require(selected!=nullptr,"Sfx.dat source selection missing");
+    const auto& sha = selected->recordSha256;
+    if(sha!=SfxDefinitionData::stockProgram)
+      return;
+
+    const auto section = SfxDefinitionData::section(base,sha);
+    const auto imported = SfxDefinitionData::read(base,sha);
+    std::vector<std::shared_ptr<daedalus::ISoundEffect>> original;
+    const auto compareRuntime = [&](const SoundDefinitions& sounds) {
+      for(size_t i=0; i<imported.size(); ++i) {
+        const auto& name = imported[i].first;
+        definitionFields(*original[i],sounds[name],name+" runtime");
+        }
+      require(!sounds["LADDER_STEP"].file.empty(),"stock lookup must find LADDER_STEP");
+      definitionFields(daedalus::ISoundEffect{},sounds["ladder_step"],"sound lookup is case sensitive");
+      definitionFields(daedalus::ISoundEffect{},sounds["__SFX_CONTRACT_MISSING__"],"missing sound default");
+      };
+    {
+    Resources resources;
+    Resources::loadBase();
+    auto source = definitionSourceVm(index,"Sfx.dat");
+    source->observe_externals([](const auto& symbol) {
+      throw std::runtime_error("stock Sfx.dat unexpectedly calls "+symbol.name());
+      });
+    const auto names = definitionNames(*source,"C_SFX");
+    equal(names.size(),1770u,"stock sound count");
+    equal(imported.size(),names.size(),"imported sound count");
+    original.reserve(names.size());
+    for(size_t i=0; i<names.size(); ++i) {
+      const auto& [id,name] = names[i];
+      auto [instance,error] = definitionInstance<daedalus::ISoundEffect>(*source,source->find_symbol_by_index(id));
+      require(instance!=nullptr,name+": original sound initialization failed: "+error);
+      require(imported[i].first==name,name+": imported sound order differs");
+      definitionFields(*instance,imported[i].second,name+" imported");
+      original.push_back(std::move(instance));
+      }
+
+    require(Resources::writeCensus(),"cannot write Sfx oracle census");
+    const auto before = json(censusPath);
+    const SoundDefinitions sounds;
+    compareRuntime(sounds);
+    require(Resources::writeCensus(),"cannot write Sfx records census");
+    const auto after = json(censusPath);
+    require(after["files"]==before["files"] && after["runtime_programs"]["selections"].Empty(),
+            "Sfx records must open neither original Sfx.dat nor a VM program");
+    const auto recordPath = "base/"+section.lexically_relative(base).generic_string();
+    const auto& replacements = after["replacements"];
+    require(std::any_of(replacements.Begin(),replacements.End(),[&](const auto& row) {
+      return std::string_view(row["name"].GetString())=="SFX.DAT" &&
+             std::string_view(row["replacement"].GetString())==recordPath && row["opens"].GetUint64()==1;
+      }),"Sfx records must report their actual selection");
+    }
+
+    const auto fixture = temporary/"sfx-runtime-base";
+    const auto fixtureSection = linkBaseForDefinitionTest(base,fixture,section);
+    setenv("JIVAT_BASE",fixture.c_str(),1);
+    {
+    Resources resources;
+    Resources::loadBase();
+    require(fs::is_symlink(fixtureSection) && fs::remove(fixtureSection),"cannot remove the private Sfx record link");
+    requireUnavailableCatalog<SoundDefinitions>(fixtureSection,censusPath);
+
+    auto corrupt = json(section);
+    require(corrupt.HasMember("presets") && corrupt["presets"].IsArray() && !corrupt["presets"].Empty() &&
+            corrupt["presets"][0].HasMember("reverb_level"),"Sfx corruption fixture is missing its reverb field");
+    corrupt["presets"][0]["reverb_level"].SetString("invalid");
+    writeJson(fixtureSection,corrupt);
+    requireUnavailableCatalog<SoundDefinitions>(fixtureSection,censusPath);
+    }
+    setenv("JIVAT_BASE",base.c_str(),1);
+    std::puts("Sfx records: 1770 ordered presets and 15930 fields match the original; unavailable catalogs rejected");
+    }
+
+  static void musicRecords(const fs::path& base, const fs::path& temporary, const fs::path& censusPath) {
+    const auto index = ProgramData::readIndex(base/"programs");
+    const auto* selected = ProgramData::musicProgram(index);
+    require(selected!=nullptr,"Music.dat source selection missing");
+    const auto& sha = selected->recordSha256;
+    if(sha!=MusicDefinitionData::stockProgram)
+      return;
+
+    const auto section = MusicDefinitionData::section(base,sha);
+    const auto imported = MusicDefinitionData::read(base,sha);
+    std::vector<std::shared_ptr<daedalus::IMusicTheme>> original;
+    const auto compareRuntime = [&](const MusicDefinitions& music) {
+      std::map<std::string_view,const Def::MusicTheme*> byFile;
+      size_t sharedFiles = 0;
+      for(size_t i=0; i<imported.size(); ++i) {
+        const auto& theme = imported[i];
+        const auto* value = music[theme.name];
+        require(value!=nullptr,theme.name+": runtime theme not found");
+        definitionFields(*original[i],*value,theme.name+" runtime");
+        auto mixed = theme.name;
+        std::transform(mixed.begin()+1,mixed.end(),mixed.begin()+1,[](unsigned char c) {
+          return char(std::tolower(c));
+          });
+        require(music[mixed]==value,theme.name+": mixed-case lookup must return the same theme");
+        if(!theme.value.file.empty()) {
+          const auto [other,first] = byFile.try_emplace(theme.value.file,value);
+          if(!first) {
+            require(other->second!=value,theme.name+": two themes share a file, not an instance");
+            ++sharedFiles;
+            }
+          }
+        }
+      require(sharedFiles>0,"stock music fixture needs different themes for the same file");
+      require(music[byFile.begin()->first]==nullptr,"music file names are not theme names");
+      require(music["__MUSIC_CONTRACT_MISSING__"]==nullptr &&
+              music["JINGLEFOUNDITEM"]==nullptr && music["C_MUSICTHEME"]==nullptr,
+              "unknown, jingle and class symbols must not resolve to a music theme");
+      };
+    {
+    Resources resources;
+    Resources::loadBase();
+    auto source = definitionSourceVm(index,"Music.dat");
+    source->observe_externals([](const auto& symbol) {
+      throw std::runtime_error("stock Music.dat unexpectedly calls "+symbol.name());
+      });
+    const auto names = definitionNames(*source,"C_MUSICTHEME");
+    equal(names.size(),74u,"stock music theme count");
+    equal(imported.size(),names.size(),"imported music theme count");
+    require(source->find_symbol_by_name("JINGLEFOUNDITEM")!=nullptr,"stock music fixture needs a jingle symbol");
+    original.reserve(names.size());
+    for(size_t i=0; i<names.size(); ++i) {
+      const auto& [id,name] = names[i];
+      auto [instance,error] = definitionInstance<daedalus::IMusicTheme>(*source,source->find_symbol_by_index(id));
+      require(instance!=nullptr,name+": original music theme initialization failed: "+error);
+      require(imported[i].name==name,name+": imported theme order differs");
+      equal(imported[i].id,instance->symbol_index(),name+" imported source symbol ID");
+      definitionFields(*instance,imported[i].value,name+" imported");
+      original.push_back(std::move(instance));
+      }
+
+    require(Resources::writeCensus(),"cannot write music oracle census");
+    const auto before = json(censusPath);
+    const MusicDefinitions music;
+    compareRuntime(music);
+    require(Resources::writeCensus(),"cannot write music theme records census");
+    const auto after = json(censusPath);
+    require(after["files"]==before["files"] && after["runtime_programs"]["selections"].Empty(),
+            "music theme records must open neither original Music.dat nor a VM program");
+    const auto recordPath = "base/"+section.lexically_relative(base).generic_string();
+    const auto& replacements = after["replacements"];
+    require(std::any_of(replacements.Begin(),replacements.End(),[&](const auto& row) {
+      return std::string_view(row["name"].GetString())=="MUSIC.DAT" &&
+             std::string_view(row["replacement"].GetString())==recordPath && row["opens"].GetUint64()==1;
+      }),"music theme records must report their actual selection");
+    }
+
+    const auto fixture = temporary/"music-theme-runtime-base";
+    const auto fixtureSection = linkBaseForDefinitionTest(base,fixture,section);
+    setenv("JIVAT_BASE",fixture.c_str(),1);
+    {
+    Resources resources;
+    Resources::loadBase();
+    require(fs::is_symlink(fixtureSection) && fs::remove(fixtureSection),"cannot remove the private music theme record link");
+    requireUnavailableCatalog<MusicDefinitions>(fixtureSection,censusPath);
+
+    auto corrupt = json(section);
+    require(corrupt.HasMember("themes") && corrupt["themes"].IsArray() && !corrupt["themes"].Empty() &&
+            corrupt["themes"][0].HasMember("vol"),"music theme corruption fixture is missing its volume field");
+    corrupt["themes"][0]["vol"].SetString("invalid");
+    writeJson(fixtureSection,corrupt);
+    requireUnavailableCatalog<MusicDefinitions>(fixtureSection,censusPath);
+    }
+    setenv("JIVAT_BASE",base.c_str(),1);
+    std::puts("Music records: 74 ordered themes and 518 fields match the original; unavailable catalogs rejected");
+    }
+
+  template<class Source, class T>
+  static void effectCatalog(daedalus::DaedalusVm& vm, std::string_view className,
+                            const std::vector<EffectDefinitionData::Entry<T>>& imported, size_t stockCount) {
+    const auto names = definitionNames(vm,className);
+    equal(names.size(),stockCount,std::string(className)+" stock instance count");
+    equal(imported.size(),names.size(),std::string(className)+" imported instance count");
+    for(size_t i=0; i<names.size(); ++i) {
+      const auto& [id,name] = names[i];
+      const auto [instance,error] = definitionInstance<Source>(vm,vm.find_symbol_by_index(id));
+      require(instance!=nullptr,name+": original effect initialization failed: "+error);
+      require(imported[i].name==name,name+": imported effect order differs");
+      equal(imported[i].id,instance->symbol_index(),name+" imported source symbol ID");
+      definitionFields(*instance,imported[i].value,name+" imported");
+      }
+    }
+
+  static void effectRecords(const fs::path& base, const fs::path& temporary, const fs::path& censusPath) {
+    const auto index = ProgramData::readIndex(base/"programs");
+    const auto* selectedParticle = ProgramData::particleFxProgram(index);
+    const auto* selectedVisual = ProgramData::visualFxProgram(index);
+    require(selectedParticle!=nullptr && selectedVisual!=nullptr,"effect program source selection missing");
+    const auto& particleSha = selectedParticle->recordSha256;
+    const auto& visualSha = selectedVisual->recordSha256;
+    if(particleSha!=EffectDefinitionData::stockParticleProgram || visualSha!=EffectDefinitionData::stockVisualProgram)
+      return;
+
+    const struct Catalog {
+      const char* request;
+      const char* censusName;
+      const std::string& sha;
+      fs::path section;
+      } particle{"ParticleFx.dat","PARTICLEFX.DAT",particleSha,EffectDefinitionData::particleSection(base,particleSha)},
+        visual{"VisualFx.dat","VISUALFX.DAT",visualSha,EffectDefinitionData::visualSection(base,visualSha)};
+    const auto recordSelected = [&](const rapidjson::Document& census, const Catalog& catalog) {
+      const auto recordPath = "base/"+catalog.section.lexically_relative(base).generic_string();
+      const auto& replacements = census["replacements"];
+      return std::any_of(replacements.Begin(),replacements.End(),[&](const auto& row) {
+        return std::string_view(row["name"].GetString())==catalog.censusName &&
+               std::string_view(row["replacement"].GetString())==recordPath && row["opens"].GetUint64()==1;
+        });
+      };
+    {
+    Resources resources;
+    Resources::loadBase();
+    const auto noExternal = [](const auto& symbol) {
+      throw std::runtime_error("stock effect initializer unexpectedly calls "+symbol.name());
+      };
+    auto rawParticles = definitionSourceVm(index,particle.request);
+    rawParticles->observe_externals(noExternal);
+    auto rawVisuals = definitionSourceVm(index,visual.request);
+    rawVisuals->observe_externals(noExternal);
+    const auto particles = EffectDefinitionData::readParticles(base,particle.sha);
+    const auto visuals = EffectDefinitionData::readVisuals(base,visual.sha);
+    // definitionInstance applies the legacy quad-poly default before running the PFX initializer.
+    effectCatalog<daedalus::IParticleEffect>(*rawParticles,"C_PARTICLEFX",particles,528);
+    effectCatalog<daedalus::IEffectBase>(*rawVisuals,"CFX_BASE",visuals.effects,277);
+    effectCatalog<daedalus::IParticleEffectEmitKey>(*rawVisuals,"C_PARTICLEFXEMITKEY",visuals.keys,248);
+
+    require(Resources::writeCensus(),"cannot write effect oracle census");
+    const auto before = json(censusPath);
+    const ParticlesDefinitions particleDefinitions;
+    const VisualFxDefinitions visualDefinitions;
+    require(Resources::writeCensus(),"cannot write effect records census");
+    const auto after = json(censusPath);
+    require(after["files"]==before["files"] && after["runtime_programs"]["selections"].Empty(),
+            "effect records must open neither original DAT nor a VM program");
+    require(recordSelected(after,particle) && recordSelected(after,visual),"both runtime effect catalogs must report selection");
+    }
+
+    for(const bool missingParticle : {true,false}) {
+      const auto& missing = missingParticle ? particle : visual;
+      const auto& present = missingParticle ? visual : particle;
+      const auto fixture = temporary/(missingParticle ? "particle-runtime-base" : "visual-runtime-base");
+      const auto fixtureSection = linkBaseForDefinitionTest(base,fixture,missing.section);
+      setenv("JIVAT_BASE",fixture.c_str(),1);
+      {
+      Resources resources;
+      Resources::loadBase();
+      require(fs::is_symlink(fixtureSection) && fs::remove(fixtureSection),"cannot remove the private effect record link");
+      const auto rejectUnavailable = [&] {
+        if(missingParticle)
+          requireUnavailableCatalog<ParticlesDefinitions>(fixtureSection,censusPath);
+        else
+          requireUnavailableCatalog<VisualFxDefinitions>(fixtureSection,censusPath);
+        };
+      rejectUnavailable();
+      if(missingParticle) {
+        const VisualFxDefinitions available;
+        } else {
+        const ParticlesDefinitions available;
+        }
+      require(Resources::writeCensus(),"cannot write remaining effect catalog census");
+      require(recordSelected(json(censusPath),present),"the other effect catalog must still load its records");
+
+      auto corrupt = json(missing.section);
+      corrupt["version"].SetInt(0);
+      writeJson(fixtureSection,corrupt);
+      rejectUnavailable();
+      }
+      }
+    setenv("JIVAT_BASE",base.c_str(),1);
+    std::puts("Effect records: 528 particles, 277 effects and 248 emit keys match the original across 51882 scalar fields; unavailable catalogs rejected");
+    }
+
+  static void definitionRecords(const fs::path& base, const fs::path& censusPath) {
+    static_assert(std::is_same_v<std::underlying_type_t<Def::FightMove>,std::underlying_type_t<daedalus::FightAiMove>>);
+    static_assert(uint32_t(Def::FightMove::NOP)==uint32_t(daedalus::FightAiMove::NOP));
+    static_assert(uint32_t(Def::FightMove::RUN)==uint32_t(daedalus::FightAiMove::RUN));
+    static_assert(uint32_t(Def::FightMove::RUN_BACK)==uint32_t(daedalus::FightAiMove::RUN_BACK));
+    static_assert(uint32_t(Def::FightMove::JUMP_BACK)==uint32_t(daedalus::FightAiMove::JUMP_BACK));
+    static_assert(uint32_t(Def::FightMove::TURN)==uint32_t(daedalus::FightAiMove::TURN));
+    static_assert(uint32_t(Def::FightMove::STRAFE)==uint32_t(daedalus::FightAiMove::STRAFE));
+    static_assert(uint32_t(Def::FightMove::ATTACK)==uint32_t(daedalus::FightAiMove::ATTACK));
+    static_assert(uint32_t(Def::FightMove::ATTACK_SIDE)==uint32_t(daedalus::FightAiMove::ATTACK_SIDE));
+    static_assert(uint32_t(Def::FightMove::ATTACK_FRONT)==uint32_t(daedalus::FightAiMove::ATTACK_FRONT));
+    static_assert(uint32_t(Def::FightMove::ATTACK_TRIPLE)==uint32_t(daedalus::FightAiMove::ATTACK_TRIPLE));
+    static_assert(uint32_t(Def::FightMove::ATTACK_WHIRL)==uint32_t(daedalus::FightAiMove::ATTACK_WHIRL));
+    static_assert(uint32_t(Def::FightMove::ATTACK_MASTER)==uint32_t(daedalus::FightAiMove::ATTACK_MASTER));
+    static_assert(uint32_t(Def::FightMove::TURN_TO_HIT)==uint32_t(daedalus::FightAiMove::TURN_TO_HIT));
+    static_assert(uint32_t(Def::FightMove::PARRY)==uint32_t(daedalus::FightAiMove::PARRY));
+    static_assert(uint32_t(Def::FightMove::STAND_UP)==uint32_t(daedalus::FightAiMove::STAND_UP));
+    static_assert(uint32_t(Def::FightMove::WAIT)==uint32_t(daedalus::FightAiMove::WAIT));
+    static_assert(uint32_t(Def::FightMove::WAIT_LONGER)==uint32_t(daedalus::FightAiMove::WAIT_LONGER));
+    static_assert(uint32_t(Def::FightMove::WAIT_EXT)==uint32_t(daedalus::FightAiMove::WAIT_EXT));
+    static_assert(std::is_same_v<std::underlying_type_t<Def::MusicTransitionEffect>,std::underlying_type_t<daedalus::MusicTransitionEffect>>);
+    static_assert(uint32_t(Def::MusicTransitionEffect::UNKNOWN)==uint32_t(daedalus::MusicTransitionEffect::UNKNOWN));
+    static_assert(uint32_t(Def::MusicTransitionEffect::NONE)==uint32_t(daedalus::MusicTransitionEffect::NONE));
+    static_assert(uint32_t(Def::MusicTransitionEffect::GROOVE)==uint32_t(daedalus::MusicTransitionEffect::GROOVE));
+    static_assert(uint32_t(Def::MusicTransitionEffect::FILL)==uint32_t(daedalus::MusicTransitionEffect::FILL));
+    static_assert(uint32_t(Def::MusicTransitionEffect::BREAK)==uint32_t(daedalus::MusicTransitionEffect::BREAK));
+    static_assert(uint32_t(Def::MusicTransitionEffect::INTRO)==uint32_t(daedalus::MusicTransitionEffect::INTRO));
+    static_assert(uint32_t(Def::MusicTransitionEffect::END)==uint32_t(daedalus::MusicTransitionEffect::END));
+    static_assert(uint32_t(Def::MusicTransitionEffect::END_AND_INTO)==uint32_t(daedalus::MusicTransitionEffect::END_AND_INTO));
+    static_assert(std::is_same_v<std::underlying_type_t<Def::MusicTransitionType>,std::underlying_type_t<daedalus::MusicTransitionType>>);
+    static_assert(uint32_t(Def::MusicTransitionType::UNKNOWN)==uint32_t(daedalus::MusicTransitionType::UNKNOWN));
+    static_assert(uint32_t(Def::MusicTransitionType::IMMEDIATE)==uint32_t(daedalus::MusicTransitionType::IMMEDIATE));
+    static_assert(uint32_t(Def::MusicTransitionType::BEAT)==uint32_t(daedalus::MusicTransitionType::BEAT));
+    static_assert(uint32_t(Def::MusicTransitionType::MEASURE)==uint32_t(daedalus::MusicTransitionType::MEASURE));
+    static_assert(Def::FightAi::move_count==daedalus::IFightAi::move_count);
+    static_assert(Def::EffectBase::user_string_count==daedalus::IEffectBase::user_string_count);
+    definitionFields(daedalus::ICamera{},Def::Camera{},"Camera value initialization");
+    definitionFields(daedalus::ISoundEffect{},Def::SoundEffect{},"SoundEffect value initialization");
+    definitionFields(daedalus::IMusicTheme{},Def::MusicTheme{},"MusicTheme value initialization");
+    definitionFields(daedalus::IParticleEffect{},Def::ParticleEffect{},"ParticleEffect value initialization");
+    definitionFields(daedalus::IEffectBase{},Def::EffectBase{},"EffectBase value initialization");
+    definitionFields(daedalus::IParticleEffectEmitKey{},Def::ParticleEffectEmitKey{},"ParticleEffectEmitKey value initialization");
+    const auto index=ProgramData::readIndex(base/"programs");
+    for(const std::string request:{"Fight.dat","Camera.dat","Sfx.dat","ParticleFx.dat","VisualFx.dat","Music.dat"}) {
+      auto source=definitionSourceVm(index,request);
+      require(Resources::writeCensus(),"cannot write definition source census");
+      const auto before=json(censusPath);
+      const auto selected=selectBaseProgram(index,request,-1);
+      auto script=daedalus::DaedalusScript::from_program(ProgramData::readProgram(index.path(selected.source)));
+      definitionSourceClasses(script,true);
+      auto native=std::make_unique<daedalus::DaedalusVm>(std::move(script),daedalus::DaedalusVmExecutionFlag::ALLOW_NULL_INSTANCE_ACCESS);
+      require(Resources::writeCensus(),"cannot write offline definition census");
+      require(before["files"]==json(censusPath)["files"],request+": offline definition record added an original DAT open");
+      const auto rejectRandom=[](int)->int {
+        throw std::runtime_error("definition oracle encountered HLP_RANDOM; initializer parity requires investigation");
+        };
+      source->register_external("hlp_random",rejectRandom);
+      native->register_external("hlp_random",rejectRandom);
+      if(request=="Camera.dat") definitionInstances<daedalus::ICamera,VmDef::Camera>(*source,*native,"CCAMSYS");
+      if(request=="Fight.dat") {
+        const auto* selected=ProgramData::fightProgram(index);
+        require(selected!=nullptr,"imported Fight.dat source is missing");
+        definitionFights(*source,*native,FightDefinitions::read(base,selected->recordSha256));
+        }
+      if(request=="Sfx.dat") definitionInstances<daedalus::ISoundEffect,VmDef::SoundEffect>(*source,*native,"C_SFX");
+      if(request=="Music.dat") definitionInstances<daedalus::IMusicTheme,VmDef::MusicTheme>(*source,*native,"C_MusicTheme");
+      if(request=="ParticleFx.dat") definitionInstances<daedalus::IParticleEffect,VmDef::ParticleEffect>(*source,*native,"C_PARTICLEFX");
+      if(request=="VisualFx.dat") {
+        definitionInstances<daedalus::IEffectBase,VmDef::EffectBase>(*source,*native,"CFX_BASE");
+        definitionInstances<daedalus::IParticleEffectEmitKey,VmDef::ParticleEffectEmitKey>(*source,*native,"C_PARTICLEFXEMITKEY");
+        }
+      }
+    }
+
+  static void outputUnitFields(const std::shared_ptr<zenkit::Object>& a, const std::shared_ptr<asset::Object>& b,
+                               std::map<const zenkit::Object*,const asset::Object*>& forward,
+                               std::map<const asset::Object*,const zenkit::Object*>& reverse,
+                               GothicText::Codepage page,const std::string& field) {
+    require(bool(a)==bool(b),field+": null object differs");
+    if(!a) return;
+    const auto [old,inserted]=forward.emplace(a.get(),b.get());
+    const auto [own,unique]=reverse.emplace(b.get(),a.get());
+    require(old->second==b.get() && own->second==a.get() && inserted==unique,field+": shared object identity differs");
+    if(!inserted) return;
+    switch(a->get_object_type()) {
+      case zenkit::ObjectType::zCCSBlock: {
+        require(b->get_object_type()==asset::ObjectType::zCCSBlock,field+": block class differs");
+        const auto& x=static_cast<const zenkit::CutsceneBlock&>(*a);
+        const auto& y=static_cast<const asset::CutsceneBlock&>(*b);
+        modelField(x.name,y.name,field+".name");
+        equal(x.block.index(),y.block.index(),field+".variant");
+        if(x.block.index()==0)
+          outputUnitFields(std::get<0>(x.block),std::get<0>(y.block),forward,reverse,page,field+".atomic");
+        else
+          outputUnitFields(std::get<1>(x.block),std::get<1>(y.block),forward,reverse,page,field+".nested");
+        break;
+        }
+      case zenkit::ObjectType::zCCSAtomicBlock: {
+        require(b->get_object_type()==asset::ObjectType::zCCSAtomicBlock,field+": atomic class differs");
+        const auto& x=static_cast<const zenkit::CutsceneAtomicBlock&>(*a);
+        const auto& y=static_cast<const asset::CutsceneAtomicBlock&>(*b);
+        modelField(x.synchronized,y.synchronized,field+".synchronized");
+        outputUnitFields(x.message,y.message,forward,reverse,page,field+".message");
+        break;
+        }
+      case zenkit::ObjectType::oCMsgConversation: {
+        require(b->get_object_type()==asset::ObjectType::oCMsgConversation,field+": message class differs");
+        const auto& x=static_cast<const zenkit::ConversationMessageEvent&>(*a);
+        const auto& y=static_cast<const asset::ConversationMessageEvent&>(*b);
+        modelField(x.type,y.type,field+".type");
+        modelField(GothicText::fromLegacy(page,x.text,true),y.text,field+".subtitle");
+        modelField(x.name,y.name,field+".audio name bytes");
+        modelField(x.high_priority,y.high_priority,field+".high_priority");
+        modelField(x.used,y.used,field+".used");
+        modelField(x.deleted,y.deleted,field+".deleted");
+        break;
+        }
+      default: require(false,field+": unexpected original library class");
+      }
+    }
+
+  static void outputUnits(const fs::path& base, const fs::path& censusPath) {
+    const auto index=OutputUnits::readIndex(base/"outputunits");
+    size_t libraries=0,roots=0,nodes=0,messages=0,probes=0,skipped=0;
+    std::set<std::string> records;
+    for(const auto& source:index.sources) {
+      const auto field="OU "+source.origin+":"+source.path;
+      const auto* profile=NativeBaseCatalog::outputUnitProfile(source.sha256);
+      const auto page=profile ? profile->textEncoding : GothicText::Codepage::Windows1251;
+      std::unique_ptr<zenkit::Read> input;
+      if(source.origin=="host") {
+        require(source.archive.empty(),field+": host archive provenance");
+        const auto path=fs::path(CommandLine::inst().rootPath())/source.path;
+        input=zenkit::Read::from(path);
+        Resources::censusFile(path.u16string());
+        }
+      else {
+        require(source.origin=="archive" && !source.archive.empty(),field+": archive provenance");
+        SourceObservation opened;
+        input=readSource(fs::path(source.path).filename().string(),&opened);
+        auto archive=opened.source;
+        for(auto& c:archive) if(c>='a' && c<='z') c=char(c-'a'+'A');
+        require(opened.node!=nullptr && opened.node==sourceVfs().resolve(source.path) && archive==source.archive,
+                field+": selected mounted node/archive differs");
+        }
+      require(input!=nullptr,field+": original source cannot be opened");
+      input->seek(0,zenkit::Whence::END);
+      std::vector<std::byte> raw(input->tell());
+      input->seek(0,zenkit::Whence::BEG);
+      require(input->read(raw.data(),raw.size())==raw.size(),field+": incomplete original source");
+      require(raw.size()==source.size &&
+              BaseImport::sha256(std::string_view(reinterpret_cast<const char*>(raw.data()),raw.size()))==source.sha256,
+              field+": original identity differs from imported provenance");
+      if(!source.skipped.empty()) {
+        require(source.record.empty() && source.recordSha256.empty(),field+": skipped source names a record");
+        bool parsed=false;
+        if(std::string_view(reinterpret_cast<const char*>(raw.data()),raw.size()).starts_with("ZenGin Archive"))
+          try {
+            auto oldReader=zenkit::Read::from(&raw);
+            auto oldArchive=zenkit::ReadArchive::from(oldReader.get());
+            parsed=bool(oldArchive->read_object<zenkit::CutsceneLibrary>(zenkit::GameVersion::GOTHIC_2));
+            }
+          catch(const std::exception&) {}
+        require(!parsed,field+": importer skipped a source accepted by the independent original library reader");
+        ++skipped;
+        continue;
+        }
+      auto reader=zenkit::Read::from(&raw);
+      auto archive=zenkit::ReadArchive::from(reader.get());
+      zenkit::ArchiveObject object;
+      require(archive->read_object_begin(object) && object.class_name=="zCCSLib",field+": original library root");
+      const auto count=archive->read_int();
+      require(count>=0,field+": negative root count");
+      std::vector<std::shared_ptr<zenkit::CutsceneBlock>> ordered;
+      for(int32_t i=0;i<count;++i) ordered.push_back(archive->read_object<zenkit::CutsceneBlock>(zenkit::GameVersion::GOTHIC_2));
+      if(!archive->read_object_end()) archive->skip_object(true);
+      // Independent old reader, including its exact platform std::sort and duplicate-name order.
+      auto oldReader=zenkit::Read::from(&raw);
+      auto oldArchive=zenkit::ReadArchive::from(oldReader.get());
+      const auto original=oldArchive->read_object<zenkit::CutsceneLibrary>(zenkit::GameVersion::GOTHIC_2);
+      require(original!=nullptr,field+": original library cannot be loaded");
+      require(Resources::writeCensus(),"cannot write original OU census");
+      const auto before=json(censusPath);
+      std::string digest;
+      const auto native=OutputUnits::readLibrary(index.path(source),&digest);
+      require(Resources::writeCensus(),"cannot write native OU census");
+      const auto after=json(censusPath);
+      require(before["files"]==after["files"],field+": native decoding opened original data");
+      require(digest==source.recordSha256 && index.records.at(source.record)==digest &&
+              BaseImport::sha256File(index.path(source))==digest,field+": actual native JSON identity");
+      auto name=fs::path(source.path).filename().string();
+      for(auto& c:name) if(c>='a' && c<='z') c=char(c-'a'+'A');
+      require(native.kind=="cutscene_library" && native.source.world==name && native.source.size==raw.size() &&
+              native.source.crc32==worldChunkCrc32(raw.data(),raw.size()),field+": library source metadata");
+      equal(ordered.size(),native.blocks.size(),field+" archive-order roots");
+      std::map<const zenkit::Object*,const asset::Object*> forward;
+      std::map<const asset::Object*,const zenkit::Object*> reverse;
+      for(size_t i=0;i<ordered.size();++i)
+        outputUnitFields(ordered[i],native.blocks[i],forward,reverse,page,field+" archive root "+std::to_string(i));
+      nodes+=forward.size(); roots+=ordered.size();
+      // Derive the server's raw message view independently from the original, with aliases visited once.
+      std::vector<std::shared_ptr<zenkit::ConversationMessageEvent>> originalMessages;
+      std::set<const zenkit::Object*> visited;
+      std::function<void(const std::shared_ptr<zenkit::CutsceneBlock>&)> visit=[&](const auto& block) {
+        if(!block || !visited.insert(block.get()).second) return;
+        if(block->block.index()==1) { visit(std::get<1>(block->block)); return; }
+        const auto& atomic=std::get<0>(block->block);
+        if(!atomic || !visited.insert(atomic.get()).second || !atomic->message || !visited.insert(atomic->message.get()).second) return;
+        originalMessages.push_back(atomic->message);
+        };
+      for(const auto& block:ordered) visit(block);
+      const auto ownMessages=OutputUnits::messagesInArchiveOrder(native);
+      equal(originalMessages.size(),ownMessages.size(),field+" archive-order messages");
+      for(size_t i=0;i<originalMessages.size();++i) {
+        require(forward.at(originalMessages[i].get())==ownMessages[i].get(),field+": server message order/alias differs");
+        modelField(originalMessages[i]->name,ownMessages[i]->name,field+" server audio bytes");
+        modelField(GothicText::fromLegacy(page,originalMessages[i]->text,true),ownMessages[i]->text,field+" server subtitle");
+        }
+      messages+=ownMessages.size();
+      const auto sorted=OutputUnits::sortedBlocks(native);
+      equal(original->blocks.size(),sorted.size(),field+" sorted roots");
+      forward.clear(); reverse.clear();
+      for(size_t i=0;i<sorted.size();++i)
+        outputUnitFields(original->blocks[i],sorted[i],forward,reverse,page,field+" sorted root "+std::to_string(i));
+      std::set<std::string> requests{""};
+      for(size_t i=0;i<original->blocks.size();++i) {
+        const auto& key=original->blocks[i]->name;
+        requests.insert(key);
+        // This is an absent byte-string strictly between adjacent names whenever such a gap exists.
+        auto between=key+std::string(1,'\0');
+        if(i+1<original->blocks.size() && between<original->blocks[i+1]->name) requests.insert(std::move(between));
+        }
+      if(!original->blocks.empty()) requests.insert(original->blocks.back()->name+std::string(1,char(0xff)));
+      for(const auto& request:requests) {
+        const auto a=original->block_by_name(request);
+        const auto b=OutputUnits::blockByName(sorted,request);
+        require(bool(a)==bool(b) && (!a || forward.at(a.get())==b.get()),field+": lower_bound successor lookup differs");
+        if(a) {
+          const auto x=a->get_message();
+          const auto y=OutputUnits::message(*b);
+          require(bool(x)==bool(y) && (!x || forward.at(x.get())==y.get()),field+": get_message differs");
+          }
+        ++probes;
+        }
+      records.insert(source.record);
+      ++libraries;
+      }
+    require(Resources::writeCensus(),"cannot write OU selection baseline census");
+    const auto beforeSelections=json(censusPath);
+    for(const auto& row:index.selections) {
+      if(!row.source) continue;
+      const auto& source=index.sources.at(*row.source);
+      if(!source.skipped.empty()) continue;
+      const auto host=row.step.starts_with("host_") ?
+        (fs::path(CommandLine::inst().rootPath())/source.path).u16string() : std::u16string{};
+      std::vector<std::shared_ptr<asset::CutsceneBlock>> loaded;
+      require(loadBaseOutputUnits(row.candidate,row.language,row.step,loaded,host),
+              "OU indexed selection must load its native library");
+      equal(loaded.size(),OutputUnits::readLibrary(index.path(source)).blocks.size(),"OU selected native root count");
+      }
+    {
+    // The game's own lookup (GameScript::loadDialogOU): default prefix, .BIN before .DAT, the base's language.
+    const auto* game=GameBaseContent::inst();
+    require(game!=nullptr,"Gothic's base content must be registered");
+    std::vector<std::shared_ptr<asset::CutsceneBlock>> dialogs;
+    bool loaded=false;
+    for(const char* name:{"OU.BIN","OU.DAT"})
+      if((loaded=loadBaseOutputUnits(name,game->language(),dialogs)))
+        break;
+    require(loaded,"the game's OU lookup must load a native library");
+    const auto line=OutputUnits::blockByName(dialogs,"SVM_14_NOTNOW");
+    const auto message=line!=nullptr && line->name=="SVM_14_NOTNOW" ? OutputUnits::message(*line) : nullptr;
+    require(message!=nullptr && !message->text.empty(),"the game's OU lookup must give SVM_14_NOTNOW its text");
+    }
+    require(Resources::writeCensus(),"cannot write OU selected-native census");
+    const auto afterSelections=json(censusPath);
+    require(beforeSelections["files"]==afterSelections["files"],"Resources native OU selections must open zero original sources");
+    require(libraries>0,"OU corpus must contain parsed libraries");
+    equal(records.size(),index.records.size(),"every indexed OU record must have an independently checked source");
+    WorldData::ZenFile empty;
+    empty.kind="cutscene_library";
+    require(OutputUnits::sortedBlocks(empty).empty() && OutputUnits::messagesInArchiveOrder(empty).empty() &&
+            !OutputUnits::blockByName({},"missing"),"empty OU library must stay empty");
+    zenkit::CutsceneBlock oldNull;
+    asset::CutsceneBlock ownNull;
+    std::get<0>(oldNull.block)->message.reset();
+    std::get<0>(ownNull.block)->message.reset();
+    require(!oldNull.get_message() && !OutputUnits::message(ownNull),"null atomic message must stay null");
+    oldNull.block=std::shared_ptr<zenkit::CutsceneBlock>{};
+    ownNull.block=std::shared_ptr<asset::CutsceneBlock>{};
+    require(!oldNull.get_message() && !OutputUnits::message(ownNull),"null nested block must stay null");
+    std::printf("Output units: %zu original libraries, %zu skipped sources with verified SHA-256, %zu roots, %zu unique nodes, %zu raw messages, %zu successor lookups equal\n",
+                libraries,skipped,roots,nodes,messages,probes);
+    }
+
+  static std::string upperMusic(std::string text) {
+    for(auto& c:text) if(c>='a' && c<='z') c=char(c-'a'+'A');
+    return text;
+    }
+
+  static void musicIntegrity(const fs::path& base,const fs::path& temporary) {
+    const auto original=MusicData::readIndex(base/"content/music");
+    const auto it=std::find_if(original.tracks.begin(),original.tracks.end(),
+                               [](const auto& kv) { return !kv.second.failure && !kv.second.file.empty(); });
+    require(it!=original.tracks.end(),"music integrity check needs a rendered track");
+    auto index=original;
+    index.dir=temporary/"music-integrity";
+    const auto& key=it->first;
+    const auto& track=it->second;
+    const auto payload=index.dir/track.file;
+    const auto source=original.dir/track.file;
+    fs::create_directories(payload.parent_path());
+    fs::create_symlink(source,payload);
+    const auto payloadBytes=gothicglb::readFile(source);
+    require(!payloadBytes.empty(),"music integrity fixture needs a nonempty payload");
+    const auto rejects=[&](const char* label, const MusicData::Track& t) {
+      bool rejected=false;
+      try { (void)MusicData::verifyPayloadFile(index,t,key); }
+      catch(const std::runtime_error& error) { rejected=std::string(error.what()).find("music data:")!=std::string::npos; }
+      require(rejected,std::string(label)+": music payload must fail explicitly");
+      std::vector<uint8_t> out={1,2,3};
+      bool readRejected=false;
+      try { MusicData::readPayload(index,t,key,out); }
+      catch(const std::runtime_error&) { readRejected=out.empty(); }
+      require(readRejected,std::string(label)+": readPayload must fail and clear output");
+      };
+    fs::remove(payload); rejects("missing payload",track);
+    auto changed=payloadBytes; changed.push_back(0);
+    gothicglb::writeFile(payload,changed.data(),changed.size()); rejects("resized payload",track);
+    changed=payloadBytes; changed.at(0)^=1;
+    gothicglb::writeFile(payload,changed.data(),changed.size()); rejects("same-size corrupt payload",track);
+    fs::remove(payload); fs::create_symlink(source,payload);
+    auto failedTrack=track; failedTrack.file.clear(); failedTrack.sha256.clear(); failedTrack.size=0; failedTrack.failure="render error";
+    rejects("failed track outcome",failedTrack);
+    }
+
+  static void musicRuntime(const fs::path& base,const fs::path& temporary,const fs::path& censusPath) {
+    const auto fixture=temporary/"music-runtime-base";
+    fs::create_directories(fixture/"content");
+    linkBaseParts(base,fixture,{"content"});
+    linkBaseParts(base/"content",fixture/"content",{"music"});
+    fs::copy(base/"content/music",fixture/"content/music",fs::copy_options::recursive);
+    setenv("JIVAT_BASE",fixture.c_str(),1);
+    std::string selectedKey;
+    MusicData::Track selected;
+    {
+    Resources resources; Resources::loadBase();
+    require(Resources::isHeadless(),"music runtime checks must remain CPU-only");
+    const auto it=std::find_if(resources.baseMusic.tracks.begin(),resources.baseMusic.tracks.end(),
+                               [](const auto& kv) { return !kv.second.failure && !kv.second.file.empty(); });
+    require(it!=resources.baseMusic.tracks.end(),"music runtime needs a rendered track");
+    selectedKey=it->first;
+    selected=it->second;
+    std::string resolvedSource;
+    const auto path=Resources::resolveMusicAsset(selectedKey,&resolvedSource);
+    require(!path.empty() && resolvedSource=="base/music/"+selected.file,
+            "resolveMusicAsset must return verified base/music payload");
+    require(Resources::resolveMusicAsset("../evil.wav").empty(),
+            "resolveMusicAsset must reject path traversal");
+    StreamMusicProvider provider(44100,2);
+    require(provider.playFile(path,1.0f,true),"StreamMusicProvider must open rendered WAV payload");
+    std::vector<int16_t> pcm(4096u*2u,0);
+    provider.renderSound(pcm.data(),4096);
+    const auto file=fixture/"content/music"/selected.file;
+    auto corrupt=gothicglb::readFile(file);
+    corrupt.at(0)^=1;
+    gothicglb::writeFile(file,corrupt.data(),corrupt.size());
+    require(Resources::resolveMusicAsset(selectedKey).empty(),
+            "corrupted base music payload must be rejected by resolveMusicAsset");
+    }
+    const auto census=json(censusPath);
+    require(census["files"].Empty(),"base music resolution must make zero original Resource opens");
+    const auto& music=census["runtime_music"];
+    require(std::string(music["coverage"].GetString())=="verified_base_payload_reads" && !music["complete_corpus"].GetBool(),
+            "music census scope must describe verified base payload reads");
+    equal(music["selections"].Size(),1u,"successful base music payload reads");
+    equal(census["base_misses"].Size(),1u,"corrupted music payload miss");
+    const auto& row=music["selections"][0];
+    require(gothicglb::jsonToString(row["request"],"request")==selectedKey &&
+            std::string(row["payload"]["file"].GetString())=="base/music/"+selected.file &&
+            row["payload"]["sha256"].GetString()==selected.sha256 &&
+            row["payload"]["size"].GetUint64()==selected.size,"music census must report verified payload identity");
+    equal(census["replacements"].Size(),1u,"verified music replacement count");
+    require(std::string(census["replacements"][0]["kind"].GetString())=="basemusic","music replacement kind");
+    setenv("JIVAT_BASE",base.c_str(),1);
+    }
+
+  static void musicCorpus(const fs::path& base) {
+    const auto index=MusicData::readIndex(base/"content/music");
+    zenkit::Vfs oracle;
+    const auto gothic=fs::path(CommandLine::inst().rootPath()); fs::path work;
+    const auto archives=BaseImport::mountRuntime(oracle,gothic,work);
+    BaseImport::Files mounted; for(const auto& archive:archives) mounted.emplace_back(archive.name,archive.size);
+    std::sort(mounted.begin(),mounted.end());
+    require(mounted==index.archives,"music archive order/identity differs from original mount");
+    require(!index.tracks.empty(),"music corpus must contain rendered tracks");
+    size_t rendered=0, failed=0;
+    for(const auto& [key,track]:index.tracks) {
+      if(track.failure) { ++failed; continue; }
+      std::vector<uint8_t> payload;
+      MusicData::readPayload(index,track,key,payload);
+      require(payload.size()>=44 && std::memcmp(payload.data(),"RIFF",4)==0 &&
+              std::memcmp(payload.data()+8,"WAVE",4)==0,"base music payload must be RIFF/WAVE");
+      require(track.sampleRate==44100 && track.channels==2 && track.durationMs>0,
+              key+": invalid rendered audio metadata");
+      ++rendered;
+      }
+    require(rendered>0,"music corpus must render playable tracks");
+    std::printf("Music corpus: %zu tracks (%zu rendered WAV 44.1kHz stereo, %zu stored failures)\n",
+                index.tracks.size(),rendered,failed);
+    }
+
+  static void audioCorpus(const fs::path& base) {
+    const auto index=AudioData::readIndex(base/"content/audio");
+    const auto nativeJson=json(base/"content/audio/audio.json");
+    const auto sources=json(base/"sources/sources.json");
+    std::map<std::string,const rapidjson::Value*> sourceRows;
+    for(const auto& row:sources["files"].GetArray()) sourceRows.emplace(gothicglb::jsonToString(row["request"],"request"),&row);
+    const auto upper=[](std::string s) {
+      for(auto& c:s) if(c>='a' && c<='z') c=char(c-'a'+'A');
+      return s;
+      };
+    zenkit::Vfs oracle;
+    std::string opened;
+    oracle.set_open_observer([&](std::string_view,std::string_view source) { opened=source; });
+    const auto gothic=fs::path(CommandLine::inst().rootPath());
+    fs::path work;
+    const auto archives=BaseImport::mountRuntime(oracle,gothic,work);
+    BaseImport::Files mounted;
+    for(const auto& archive:archives) mounted.emplace_back(archive.name,archive.size);
+    std::sort(mounted.begin(),mounted.end());
+    require(mounted==index.archives,"audio archives differ from independent runtime mount");
+    std::set<std::string> requests;
+    std::map<const zenkit::VfsNode*,std::string> paths;
+    std::function<void(const zenkit::VfsNode&,const std::string&)> collect=[&](const auto& node,const auto& path) {
+      if(node.type()==zenkit::VfsNodeType::DIRECTORY) {
+        for(const auto& child:node.children()) collect(child,path.empty() ? child.name() : path+"/"+child.name());
+        return;
+        }
+      paths.emplace(&node,path);
+      const auto extension=upper(fs::path(node.name()).extension().string());
+      if(extension==".WAV" || extension==".OGG") requests.insert(upper(node.name()));
+      };
+    collect(oracle.root(),"");
+    equal(requests.size(),index.sounds.size(),"every selected WAV/OGG request must be indexed");
+    require(!requests.empty(),"audio corpus must contain selected requests");
+    const auto decode=[](const std::vector<uint8_t>& bytes) -> std::pair<Tempest::Sound,std::string> {
+      try {
+        Tempest::MemReader reader(bytes.data(),bytes.size());
+        return {Tempest::Sound(reader),std::string{}};
+        }
+      catch(const std::exception& error) { return {Tempest::Sound{},std::string(typeid(error).name())+": "+error.what()}; }
+      };
+    std::map<std::string,std::array<uint64_t,8>> totals; // requests, bytes, decoded16, samples, frames, milliseconds, empty, failures
+    std::map<std::string,Sha256> originalSamples,nativeSamples;
+    std::map<std::string,std::string> payloadFiles;
+    size_t speech=0;
+    uint64_t totalBytes=0,uniqueBytes=0;
+    for(const auto& request:requests) {
+      const auto found=index.sounds.find(request);
+      require(found!=index.sounds.end(),request+": native audio request missing");
+      const auto& sound=found->second;
+      const auto* winner=oracle.find(request);
+      require(winner!=nullptr,request+": independent VFS winner missing");
+      opened.clear();
+      auto input=winner->open_read();
+      input->seek(0,zenkit::Whence::END);
+      std::vector<uint8_t> raw(input->tell());
+      input->seek(0,zenkit::Whence::BEG);
+      require(input->read(raw.data(),raw.size())==raw.size(),request+": incomplete original audio read");
+      const bool host=fs::path(opened).is_absolute();
+      const auto path=host ? fs::path(opened).lexically_relative(gothic).lexically_normal().generic_string() : paths.at(winner);
+      require(sound.origin==(host ? "host" : "archive") && sound.path==path &&
+              sound.archive==(host ? std::string{} : upper(opened)),request+": actual selected origin/path/archive differs");
+      const auto digest=BaseImport::sha256(std::string_view(reinterpret_cast<const char*>(raw.data()),raw.size()));
+      require(sound.size==raw.size() && sound.sourceSha256==digest && sound.payload==digest,
+              request+": original size/SHA-256 differs from payload or imported provenance");
+      std::string cls="sound";
+      for(const auto& part:fs::path(path)) if(upper(part.generic_string())=="SPEECH") cls="speech";
+      require(sound.cls==cls,request+": audio class differs from the selected source path");
+      speech+=cls=="speech";
+      const auto old=sourceRows.find(request);
+      require(old!=sourceRows.end(),request+": preserved P10 source manifest lacks audio request");
+      const auto& row=*old->second;
+      require(row["size"].GetUint64()==raw.size() && row["sha256"].GetString()==digest &&
+              gothicglb::jsonToString(row["path"],"path")==paths.at(winner) &&
+              gothicglb::jsonToString(row["source"],"source")==(host ? path : sound.archive),
+              request+": selected audio differs from the preserved P10 source oracle");
+      const auto& header=nativeJson["sounds"][row["request"].GetString()]["header"];
+      require(header==row["audio"],request+": native header facts differ from the preserved source header");
+      auto group=std::string(header["container"].GetString());
+      if(header.HasMember("format_tag") && header["format_tag"].IsUint()) group+="/tag="+std::to_string(header["format_tag"].GetUint());
+      if(header.HasMember("bits_per_sample")) group+="/bits="+std::to_string(header["bits_per_sample"].GetUint());
+      const auto [file,first]=payloadFiles.emplace(sound.payload,sound.file);
+      require(file->second==sound.file,request+": identical audio bytes must share one payload file");
+      if(first) {
+        const auto extension=upper(fs::path(request).extension().string())==".OGG" ? ".ogg" : ".wav";
+        require(sound.file==digest.substr(0,2)+"/"+digest+extension,request+": first request must deterministically name its payload");
+        uniqueBytes+=raw.size();
+        }
+      totalBytes+=raw.size();
+      std::vector<uint8_t> payload;
+      AudioData::readPayload(index,sound,request,payload);
+      require(raw==payload,request+": native payload bytes differ from the actual VFS winner");
+      require(BaseImport::sha256(std::string_view(reinterpret_cast<const char*>(payload.data()),payload.size()))==digest,
+              request+": actual native payload SHA-256 differs");
+      // Both byte buffers and owning Sounds stay alive until all sample comparisons/hashes end.
+      auto original=decode(raw),native=decode(payload);
+      require(original.second==native.second,request+": decoder exception outcome differs");
+      auto& stats=totals[group];
+      ++stats[0]; stats[1]+=raw.size();
+      if(!original.second.empty()) {
+        ++stats[7];
+        std::printf("Audio decoder outcome: %s: %s\n",request.c_str(),original.second.c_str());
+        continue;
+        }
+      equal(original.first.isEmpty(),native.first.isEmpty(),request+" decoder empty outcome");
+      equal(original.first.timeLength(),native.first.timeLength(),request+" returned duration");
+      stats[5]+=original.first.timeLength();
+      size_t aCount=0,bCount=0;
+      uint16_t aChannels=0,bChannels=0;
+      uint32_t aRate=0,bRate=0;
+      const auto* a=original.first.samples16(aCount,aChannels,aRate);
+      const auto* b=native.first.samples16(bCount,bChannels,bRate);
+      equal(aCount,bCount,request+" interleaved int16 sample count");
+      require(bool(a)==bool(b),request+": decoded sample availability differs");
+      if(original.first.isEmpty()) { ++stats[6]; continue; }
+      require(a!=nullptr,request+": nonempty decoded sound has no 16-bit sample buffer (unsupported corpus)");
+      equal(aChannels,bChannels,request+" decoded channels");
+      equal(aRate,bRate,request+" decoded sample rate");
+      require(aChannels>0,request+": decoded sample channel count is zero");
+      if(aCount!=0) {
+        bytes(a,b,aCount*sizeof(int16_t),request+" complete decoded samples");
+        originalSamples[group].update(a,aCount*sizeof(int16_t));
+        nativeSamples[group].update(b,bCount*sizeof(int16_t));
+        }
+      ++stats[2]; stats[3]+=aCount; stats[4]+=aCount/aChannels;
+      }
+    equal(payloadFiles.size(),nativeJson["payloads"].MemberCount(),"every native audio payload must be selected");
+    std::printf("Audio corpus: %zu selected requests (%zu speech), %zu unique payloads, %llu selected bytes, %llu unique bytes\n",
+                requests.size(),speech,payloadFiles.size(),static_cast<unsigned long long>(totalBytes),static_cast<unsigned long long>(uniqueBytes));
+    for(const auto& [group,stats]:totals) {
+      const auto sourceHash=originalSamples[group].finish(),nativeHash=nativeSamples[group].finish();
+      require(sourceHash==nativeHash,group+": complete decoded sample SHA-256 differs");
+      std::printf("Audio %s: %llu requests, %llu bytes, %llu decoded16, %llu interleaved samples, %llu frames, %llu ms, %llu empty, %llu exceptions; samples SHA-256 %s\n",
+                  group.c_str(),static_cast<unsigned long long>(stats[0]),static_cast<unsigned long long>(stats[1]),
+                  static_cast<unsigned long long>(stats[2]),static_cast<unsigned long long>(stats[3]),
+                  static_cast<unsigned long long>(stats[4]),static_cast<unsigned long long>(stats[5]),
+                  static_cast<unsigned long long>(stats[6]),static_cast<unsigned long long>(stats[7]),sourceHash.c_str());
+      }
+    }
+
+  static void audioRuntime(const fs::path& base, const fs::path& temporary, const fs::path& censusPath) {
+    setenv("JIVAT_BASE",base.c_str(),1);
+    Resources resources;
+    Gothic gothic;
+    require(Resources::isHeadless(),"audio integration must remain CPU-only");
+    const auto pcm=[](uint16_t channels,const std::vector<int16_t>& samples) {
+      std::vector<uint8_t> data{
+        'R','I','F','F',0,0,0,0,'W','A','V','E','f','m','t',' ',16,0,0,0,1,0,0,0,
+        0xE8,0x03,0,0,0,0,0,0,0,0,16,0,'d','a','t','a',0,0,0,0};
+      data[22]=uint8_t(channels);
+      const uint32_t rate=1000*channels*2;
+      for(size_t i=0;i<4;++i) {
+        data[4+i]=uint8_t((36+2*samples.size())>>(8*i));
+        data[28+i]=uint8_t(rate>>(8*i));
+        data[40+i]=uint8_t((2*samples.size())>>(8*i));
+        }
+      data[32]=uint8_t(2*channels);
+      for(const auto sample:samples) {
+        data.push_back(uint8_t(uint16_t(sample)));
+        data.push_back(uint8_t(uint16_t(sample)>>8));
+        }
+      return data;
+      };
+    const auto nativePcm=pcm(2,{-32768,32767,-1,1,4660,-4660});
+    const auto externalPcm=pcm(1,{123,-456});
+    const auto zeroPcm=pcm(2,{});
+    const std::vector<uint8_t> tiny={'b','a','d'};
+    resources.baseAudio={};
+    resources.baseAudio.dir=temporary/"audio-runtime-base/audio";
+    const auto add=[&](const char* request,const std::vector<uint8_t>& raw,const char* cls,const char* path) {
+      AudioData::Sound sound;
+      sound.payload=BaseImport::sha256(std::string_view(reinterpret_cast<const char*>(raw.data()),raw.size()));
+      sound.file=sound.payload.substr(0,2)+"/"+sound.payload+".wav";
+      sound.size=raw.size(); sound.cls=cls; sound.origin="archive"; sound.path=path; sound.archive="P15.VDF";
+      sound.sourceSha256=sound.payload;
+      const auto file=resources.baseAudio.dir/sound.file;
+      fs::create_directories(file.parent_path());
+      gothicglb::writeFile(file,raw.data(),raw.size());
+      resources.baseAudio.sounds.emplace(request,std::move(sound));
+      };
+    add("P15_PCM.WAV",nativePcm,"sound","P15_PCM.WAV");
+    add("P15_SPEECH.WAV",nativePcm,"speech","SPEECH/P15_SPEECH.WAV");
+    add("P15_ZERO.WAV",zeroPcm,"sound","P15_ZERO.WAV");
+    add("P15_TINY.WAV",tiny,"sound","P15_TINY.WAV");
+    auto previousExternal=std::move(gothic.externalSoundFn);
+    {
+      // A recorded line loaded ahead (SpeechLoader) with the bridge connected: off this thread for the lines of the
+      // game, never kept for those of the bridge, which can be hushed or replaced until they begin
+      const auto samples=[](std::string_view cue) {
+        const auto line=Resources::loadSpeech(cue);
+        size_t count=0; uint16_t channels=0; uint32_t rate=0;
+        const auto* data=line->sound.samples16(count,channels,rate);
+        return data==nullptr ? std::vector<int16_t>() : std::vector<int16_t>(data,data+count);
+        };
+      const std::vector<int16_t> native={-32768,32767,-1,1,4660,-4660};
+      gothic.externalSoundFn=[](std::string_view,std::vector<uint8_t>&) { return false; };
+      require(!Resources::requestSpeech("P15_SPEECH.WAV"),"a line of the game must be loaded off the calling thread");
+      for(int i=0; i<5000 && !Resources::requestSpeech("P15_SPEECH.WAV"); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      require(Resources::requestSpeech("P15_SPEECH.WAV") && samples("P15_SPEECH.WAV")==native,"speech loaded ahead differs");
+      require(Resources::requestSpeech("P15_MISSING.WAV") && samples("P15_MISSING.WAV").empty(),"a missing line must not wait");
+      gothic.externalSoundFn=[&](std::string_view,std::vector<uint8_t>& data) { data=externalPcm; return true; };
+      require(Resources::requestSpeech("P15_SPEECH.WAV") && samples("P15_SPEECH.WAV")==std::vector<int16_t>{123,-456} &&
+              samples("P15_MISSING.WAV")==std::vector<int16_t>{123,-456},"a voice of the bridge goes before a kept line");
+      gothic.externalSoundFn=[](std::string_view,std::vector<uint8_t>&) { return false; };
+      require(samples("P15_SPEECH.WAV")==native,"a voice of the bridge must not be kept");
+      gothic.externalSoundFn={};
+      }
+    require(Resources::writeCensus(),"cannot write audio runtime baseline");
+    const auto before=json(censusPath);
+    const auto check=[](const Tempest::Sound& sound,uint16_t channels,const std::vector<int16_t>& samples,const std::string& field) {
+      require(!sound.isEmpty(),field+": valid PCM must remain nonempty");
+      size_t count=0; uint16_t actualChannels=0; uint32_t rate=0;
+      const auto* data=sound.samples16(count,actualChannels,rate);
+      require(data!=nullptr && count==samples.size() && actualChannels==channels && rate==1000,field+": decoded PCM metadata differs");
+      if(count!=0) bytes(data,samples.data(),count*sizeof(int16_t),field+" PCM samples");
+      };
+    require(!Resources::prepareSoundBuffers({"P15_PCM.WAV","P15_ZERO.WAV"}),"expected a pending base audio read");
+    resources.pendingAudio.wait();
+    require(Resources::prepareSoundBuffers({"p15_pcm.wav \t","P15_ZERO.WAV"}),"verified payload must be ready");
+    check(Resources::loadSoundBuffer("p15_pcm.wav \t"),2,{-32768,32767,-1,1,4660,-4660},"native PCM");
+    require(!resources.pendingAudio.valid() && resources.preparedAudio.size()==1,"only the second variant should remain");
+    check(Resources::loadSoundBuffer("P15_ZERO.WAV"),2,{},"zero-data PCM nonempty outcome");
+    require(resources.preparedAudio.empty(),"prepared audio must be consumed once");
+    check(Resources::loadSoundBuffer("P15_SPEECH.WAV"),2,{-32768,32767,-1,1,4660,-4660},"native speech alias");
+    size_t externalCalls=0;
+    require(!Resources::prepareSoundBuffers({"P15_PCM.WAV"}),"prefetch before external override");
+    gothic.externalSoundFn=[&](std::string_view,std::vector<uint8_t>& data) { ++externalCalls; data=externalPcm; return true; };
+    check(Resources::loadSoundBuffer("P15_PCM.WAV"),1,{123,-456},"external valid PCM priority");
+    auto externalRead=Resources::soundReader("P15_PCM.WAV");
+    gothic.externalSoundFn=[&](std::string_view,std::vector<uint8_t>& data) { ++externalCalls; data=tiny; return true; };
+    require(Resources::loadSoundBuffer("P15_PCM.WAV").isEmpty(),"invalid successful external audio must not fall back to native or raw PCM");
+    gothic.externalSoundFn=[&](std::string_view,std::vector<uint8_t>& data) { ++externalCalls; data=tiny; return false; };
+    check(Resources::loadSoundBuffer("P15_PCM.WAV"),2,{-32768,32767,-1,1,4660,-4660},"external false selects native PCM");
+    equal(externalCalls,4u,"external callback ordering");
+    gothic.externalSoundFn={};
+    check(externalRead(),1,{123,-456},"stream snapshot retains the external override");
+    check(Resources::soundReader("P15_PCM.WAV")(),2,{-32768,32767,-1,1,4660,-4660},"stream base PCM");
+    require(Resources::loadSoundBuffer("").isEmpty() && Resources::loadSoundBuffer("P15_MISSING.WAV").isEmpty() &&
+            Resources::loadSoundBuffer("path/P15_PCM.WAV").isEmpty(),"empty, missing and path-prefixed audio requests must stay empty");
+    require(Resources::loadSoundBuffer("P15_TINY.WAV").isEmpty(),"indexed tiny WAV must keep the original decoder exception/empty result");
+    const auto& source=resources.baseAudio.sounds.at("P15_PCM.WAV");
+    const auto payloadFile=resources.baseAudio.dir/source.file;
+    fs::remove(payloadFile);
+    require(Resources::loadSoundBuffer("P15_PCM.WAV").isEmpty(),"missing native payload must not fall back to intact original PCM");
+    gothicglb::writeFile(payloadFile,tiny.data(),tiny.size());
+    require(Resources::loadSoundBuffer("P15_PCM.WAV").isEmpty(),"resized native payload must not fall back to intact original PCM");
+    auto changed=nativePcm; changed.at(44)^=1;
+    gothicglb::writeFile(payloadFile,changed.data(),changed.size());
+    require(!Resources::prepareSoundBuffers({"P15_PCM.WAV"}),"prefetch corrupt payload");
+    require(Resources::loadSoundBuffer("P15_PCM.WAV").isEmpty(),"same-size SHA corruption must not fall back to intact original PCM");
+    bool refused=false;
+    try { (void)Resources::soundReader("P15_PCM.WAV")(); }
+    catch(const std::runtime_error& e) { refused=std::string_view(e.what()).find("audio data: ")!=std::string_view::npos; }
+    require(refused,"component reader accepted a damaged audio block");
+    gothic.externalSoundFn=std::move(previousExternal);
+    require(Resources::writeCensus(),"cannot write audio runtime census");
+    const auto after=json(censusPath);
+    require(before["files"]==after["files"],"native/external/error audio paths must add zero original resource opens");
+    const auto& audio=after["runtime_audio"];
+    require(std::string_view(audio["coverage"].GetString())=="verified_base_payload_reads" && !audio["complete_corpus"].GetBool(),
+            "audio census must describe verified payload reads without full-corpus claims");
+    // five in place and one ahead, however many times its line was asked for
+    equal(audio["selections"].Size(),6u,"only verified native reads, including tiny decoder failure, enter audio census");
+    for(const auto& row:audio["selections"].GetArray()) {
+      const auto* selected=resources.baseAudio.find(row["request"].GetString());
+      require(selected!=nullptr && row["class"].GetString()==selected->cls &&
+              row["payload"]["file"].GetString()=="base/audio/"+selected->file &&
+              row["payload"]["size"].GetUint64()==selected->size && row["payload"]["sha256"].GetString()==selected->payload,
+              "verified audio payload census identity differs");
+      const auto& imported=row["imported_source"];
+      require(imported["origin"].GetString()==selected->origin && imported["path"].GetString()==selected->path &&
+              imported["archive"].GetString()==selected->archive && imported["size"].GetUint64()==selected->size &&
+              imported["sha256"].GetString()==selected->sourceSha256,"audio imported provenance census differs");
+      }
+    equal(after["base_misses"].Size(),3u,"native audio integrity failures must enter census misses");
+    for(const auto& row:after["base_misses"].GetArray())
+      require(std::string(row["reason"].GetString()).find("audio data: ")!=std::string::npos,"audio misses must name the native integrity error");
+    size_t sounds=0,speech=0;
+    for(const auto& row:after["replacements"].GetArray()) {
+      const std::string_view kind=row["kind"].GetString();
+      if(kind=="basesound") ++sounds;
+      else if(kind=="basespeech") ++speech;
+      else require(false,"audio fixture produced an unrelated replacement kind");
+      }
+    equal(sounds,4u,"verified sound replacement reads");
+    equal(speech,2u,"verified speech replacement reads");  // in place and ahead
+    setenv("JIVAT_BASE",base.c_str(),1);
+    std::puts("Audio runtime: lazy payload checks, external priority, exact PCM and zero-data outcomes, integrity failures, verified identities and zero original opens checked");
+    }
+
+  static void census(const fs::path& file, size_t meshes, size_t models, size_t fonts) {
+    const auto data=json(file);
+    equal(data["replacements"].Size(),meshes+models,"census base mesh/model count");
+    size_t selectedMeshes=0,selectedModels=0,sourceModels=0,sourceFonts=0;
+    for(const auto& row:data["replacements"].GetArray()) {
+      const std::string_view kind=row["kind"].GetString(),path=row["replacement"].GetString();
+      if(kind=="basemodel") {
+        ++selectedModels;
+        require(path.starts_with("base/models/"),"base model census path");
+        equal(row["opens"].GetUint64(),1u,"base model selected once");
+        }
+      else {
+        ++selectedMeshes;
+        require(kind=="basemesh","base mesh census kind");
+        require(path.starts_with("base/meshes/"),"base mesh census path");
+        }
+      }
+    equal(selectedMeshes,meshes,"census selected mesh count");
+    equal(selectedModels,models,"census selected model count");
+    for(const auto& row:data["files"].GetArray()) {
+      const std::string_view kind=row["kind"].GetString();
+      if(kind=="font") {
+        ++sourceFonts;
+        equal(row["opens"].GetUint64(),1u,std::string(row["name"].GetString())+": only independent font oracle may open FNT");
+        }
+      if(kind!="model" && kind!="skeleton" && kind!="anim" && kind!="morph") continue;
+      ++sourceModels;
+      equal(row["opens"].GetUint64(),1u,std::string(row["name"].GetString())+": only independent source oracle may open the archive");
+      }
+    equal(sourceModels,models,"census independent source model count");
+    equal(sourceFonts,fonts,"census independent source font count");
+    std::puts("Model census: each source opened once by the oracle; Resources selected each base record without original opens");
+    }
+
+  static void censusSource(const fs::path& file) {
+    ContentCensus census(file.c_str());
+    census.profile("GAME.DAT","DIALOGUE",4);
+    require(census.write(),"cannot write source census fixture");
+    const auto data=json(file);
+    require(data["files"].Empty() && data["replacements"].Empty() && data["base_misses"].Empty(),
+            "source observations must not add original opens, replacements or misses");
+    const auto& profile=data["active_profile"];
+    require(std::string_view(profile["game"].GetString())=="GAME.DAT" &&
+            std::string_view(profile["output_units"].GetString())=="DIALOGUE" && profile["language"].GetInt()==4,
+            "source census must retain the active profile and raw language");
+    const auto& sources=data["runtime_sources"];
+    require(std::string_view(sources["coverage"].GetString())=="observed_successful_parses" &&
+            !sources["complete_corpus"].GetBool(),"runtime source census must not claim a complete corpus");
+    require(sources["selections"].Empty(),"game census must not report original source parses");
+    }
+
+  static Resources::TextureData decodeArchive(zenkit::Read& input, bool compiled, bool forceMips) {
+    if(compiled) {
+      zenkit::Texture tex;
+      tex.load(&input);
+      if(tex.format()>=zenkit::TextureFormat::DXT1 && tex.format()<=zenkit::TextureFormat::DXT5) {
+        const auto dds=zenkit::to_dds(tex);
+        Tempest::MemReader reader(reinterpret_cast<const uint8_t*>(dds.data()),dds.size());
+        Resources::TextureData out{Tempest::Pixmap(reader)};
+        out.useMipmap=forceMips || out.pixmap.mipCount()>1;
+        return out;
+        }
+      const auto rgba=tex.as_rgba8(0);
+      Resources::TextureData out{Tempest::Pixmap(tex.width(),tex.height(),Tempest::TextureFormat::RGBA8),true};
+      std::memcpy(out.pixmap.data(),rgba.data(),rgba.size());
+      return out;
+      }
+    input.seek(0,zenkit::Whence::END);
+    std::vector<uint8_t> bytes(input.tell());
+    input.seek(0,zenkit::Whence::BEG);
+    require(input.read(bytes.data(),bytes.size())==bytes.size(),"incomplete archive texture");
+    Tempest::MemReader reader(bytes.data(),bytes.size());
+    Resources::TextureData out{Tempest::Pixmap(reader)};
+    out.useMipmap=forceMips || out.pixmap.mipCount()>1;
+    return out;
+    }
+
+  static void legacyModelBounds() {
+    for(const auto* name:{"ARMOR_BDT_H.MDL","FIREPLACE_HIGH2.MDM"}) {
+      auto file=readSource(name);
+      file->seek(0,zenkit::Whence::END);
+      std::vector<std::byte> source(file->tell());
+      file->seek(0,zenkit::Whence::BEG);
+      require(file->read(source.data(),source.size())==source.size(),std::string(name)+": source read");
+      auto input=zenkit::Read::from(&source);
+      const bool model=std::string_view(name).ends_with(".MDL");
+      if(model) {
+        zenkit::ModelHierarchy hierarchy {};
+        hierarchy.load(input.get());
+        }
+      // Reach the first attachment or soft-skin proto using only container
+      // headers. Bounds below are read independently of the MRM decoder.
+      size_t payload=0,size=0;
+      while(!input->eof()) {
+        const auto type=input->read_ushort();
+        size=input->read_uint();
+        payload=input->tell();
+        if(type==0xB100) break;
+        input->seek(static_cast<std::ptrdiff_t>(payload+size),zenkit::Whence::BEG);
+        }
+      require(payload>0 && payload+size<=source.size(),std::string(name)+": proto chunk");
+      auto metadata=zenkit::Read::from(source.data()+payload,size);
+      equal(metadata->read_ushort(),model ? 0x805u : 0x705u,std::string(name)+" proto version");
+      const auto contentSize=metadata->read_uint();
+      metadata->seek(contentSize,zenkit::Whence::CUR);
+      const auto submeshes=metadata->read_ubyte();
+      metadata->seek(16+80*submeshes,zenkit::Whence::CUR);
+      auto archive=zenkit::ReadArchive::from(metadata.get());
+      for(unsigned i=0;i<submeshes;++i) {
+        (void) archive->read_string();
+        zenkit::ArchiveObject material {};
+        require(archive->read_object_begin(material) && material.class_name=="zCMaterial",
+                std::string(name)+": material object");
+        archive->skip_object(true);
+        }
+      const auto alpha=metadata->read_ubyte();
+      require(alpha<=1,std::string(name)+": source alpha-test byte");
+      zenkit::AxisAlignedBoundingBox expected {};
+      expected.load(metadata.get());
+      zenkit::OrientedBoundingBox expectedObb;
+      expectedObb.load(metadata.get());
+      metadata->seek(16,zenkit::Whence::CUR);
+      equal(metadata->tell(),size,std::string(name)+" source proto end");
+
+      const auto check=[&](const zenkit::MultiResolutionMesh& mesh) {
+        equal(mesh.alpha_test,alpha,std::string(name)+" alpha test");
+        for(unsigned axis=0;axis<3;++axis) {
+          equal(std::bit_cast<uint32_t>(mesh.bbox.min[axis]),std::bit_cast<uint32_t>(expected.min[axis]),
+                std::string(name)+" bbox min bits");
+          equal(std::bit_cast<uint32_t>(mesh.bbox.max[axis]),std::bit_cast<uint32_t>(expected.max[axis]),
+                std::string(name)+" bbox max bits");
+          require(std::isfinite(mesh.bbox.min[axis]) && std::isfinite(mesh.bbox.max[axis]) &&
+                  mesh.bbox.min[axis]<=mesh.bbox.max[axis] && std::abs(mesh.bbox.min[axis])<1000.f &&
+                  std::abs(mesh.bbox.max[axis])<1000.f,std::string(name)+": finite model-scale bounds");
+          }
+        const auto nodes=[&](auto&& self,const zenkit::OrientedBoundingBox& box)->size_t {
+          size_t count=1;
+          for(const auto& child:box.children) count+=self(self,child);
+          require(count<=13,std::string(name)+": bounded OBB tree");
+          return count;
+          };
+        equal(nodes(nodes,mesh.obbox),nodes(nodes,expectedObb),std::string(name)+" OBB nodes");
+        };
+      // Bound the first regression read to its own proto. On the old parser
+      // this fails before a full model can allocate a spurious OBB tree at EOF.
+      zenkit::MultiResolutionMesh proto {};
+      auto bounded=zenkit::Read::from(source.data()+payload,size);
+      proto.load_from_section(bounded.get());
+      check(proto);
+      equal(bounded->tell(),size,std::string(name)+" decoded proto end");
+
+      std::vector<std::string> errors;
+      zenkit::Logger::set(zenkit::LogLevel::ERROR,[&](auto,const char* component,const char* message) {
+        errors.emplace_back(std::string(component)+": "+message);
+        });
+      auto original=zenkit::Read::from(&source);
+      if(model) {
+        zenkit::Model parsed {};
+        parsed.load(original.get());
+        equal(parsed.mesh.meshes.size(),2u,"legacy armor skin count");
+        check(parsed.mesh.meshes.front().mesh);
+        }
+      else {
+        zenkit::ModelMesh parsed {};
+        parsed.load(original.get());
+        equal(parsed.attachments.size(),1u,"legacy fireplace attachment count");
+        check(parsed.attachments.begin()->second);
+        }
+      zenkit::Logger::set_default(zenkit::LogLevel::INFO);
+      require(errors.empty(),std::string(name)+": "+(errors.empty() ? "" : errors.front()));
+      std::printf("Legacy proto: %s, alpha=%u, bounds and OBB match source bytes; no parser errors\n",name,unsigned(alpha));
+      }
+    }
+
+  static void modelTagBoundary() {
+    auto input=readSource("BLATTCRAWLER.MSB");
+    size_t end=0;
+    while(!input->eof()) {
+      const auto type=input->read_ushort();
+      const auto size=input->read_uint();
+      end=input->tell()+size;
+      if(type==0xF590) break;
+      input->seek(static_cast<std::ptrdiff_t>(end),zenkit::Whence::BEG);
+      }
+    require(!input->eof() && input->read_line(false)=="DEF_HIT_LIMB","model tag source event");
+    const auto bone=input->read_line(false);
+    require(bone=="BIP01 L FRONT CLAW","model tag source bone");
+    input->seek(static_cast<std::ptrdiff_t>(end),zenkit::Whence::BEG);
+    equal(input->read_ushort(),0xF520u,"animation after model tag");
+    (void) input->read_uint();
+    const auto following=input->read_line(false);
+    require(!following.empty(),"following animation source name");
+
+    std::vector<std::string> errors;
+    zenkit::Logger::set(zenkit::LogLevel::ERROR,[&](auto,const char* component,const char* message) {
+      errors.emplace_back(std::string(component)+": "+message);
+      });
+    input->seek(0,zenkit::Whence::BEG);
+    zenkit::ModelScript script {};
+    script.load(input.get());
+    zenkit::Logger::set_default(zenkit::LogLevel::INFO);
+    require(errors.empty(),"model tag boundary: "+(errors.empty() ? "" : errors.front()));
+    equal(script.model_tags.size(),1u,"model tag count");
+    require(script.model_tags.front().bone==bone,"model tag must retain its source bone");
+    require(!script.animations.empty() && script.animations.front().name==following,
+            "model tag must retain the following animation");
+    std::puts("Model tag: BLATTCRAWLER.MSB bone and following animation match source; no parser errors");
+    }
+
+  static void archiveOrder() {
+    struct LegacyArchive {
+      std::u16string path;
+      int64_t timestamp = -1;
+      uint16_t ordinal = 0;
+      bool mod = false;
+      uintmax_t size = 0;
+      };
+    std::vector<LegacyArchive> expected;
+    // Independent oracle: Resources::detectVdf/vdfTimestamp/loadVdfs before P10.
+    const auto timestamp = [](const std::u16string& path) {
+      uint32_t count=0, value=0;
+      char signature[16]={};
+      try {
+        Tempest::RFile file(path);
+        file.seek(256);
+        file.read(signature,sizeof(signature));
+        file.read(&count,sizeof(count));
+        file.seek(4);
+        file.read(&value,sizeof(value));
+        return int64_t(value);
+        }
+      catch(...) { return int64_t(-1); }
+      };
+    std::function<void(const std::u16string&)> scan;
+    scan = [&](const std::u16string& root) {
+      Tempest::Dir::scan(root,[&](const std::u16string& name, Tempest::Dir::FileType type) {
+        if(type==Tempest::Dir::FT_File) {
+          LegacyArchive archive;
+          archive.path = root+name;
+          archive.timestamp = timestamp(archive.path);
+          archive.ordinal = uint16_t(expected.size());
+          archive.mod = name.rfind(u".mod")==name.size()-4;
+          archive.size = fs::file_size(archive.path);
+          if(archive.size>0)
+            expected.push_back(std::move(archive));
+          return;
+          }
+        if(name.find(u".NX.")!=std::u16string::npos)
+          return;
+        if(type==Tempest::Dir::FT_Dir && name!=u".." && name!=u".")
+          scan(root+name+u"/");
+        });
+      };
+    scan(CommandLine::inst().nestedPath({u"Data"},Tempest::Dir::FT_Dir));
+    std::stable_sort(expected.begin(),expected.end(),[](const LegacyArchive& a, const LegacyArchive& b) {
+      return std::make_tuple(a.mod ? 1 : -1,a.timestamp,int(a.ordinal)) >
+             std::make_tuple(b.mod ? 1 : -1,b.timestamp,int(b.ordinal));
+      });
+    const auto actual = BaseImport::runtimeArchives(fs::path(CommandLine::inst().rootPath()));
+    equal(actual.size(),expected.size(),"legacy archive scan count");
+    for(size_t i=0; i<expected.size(); ++i) {
+      const auto path = fs::absolute(fs::path(expected[i].path)).lexically_normal();
+      const auto field = "archive order["+std::to_string(i)+"] "+path.filename().string();
+      require(fs::absolute(actual[i].path).lexically_normal()==path,field+": path differs from legacy scan");
+      auto name = path.filename().string();
+      for(auto& c:name)
+        c = char(std::toupper(static_cast<unsigned char>(c)));
+      require(actual[i].name==name,field+": uppercase name differs");
+      equal(actual[i].size,expected[i].size,field+" size");
+      equal(actual[i].timestamp,expected[i].timestamp,field+" timestamp");
+      equal(actual[i].mod,expected[i].mod,field+" mod flag");
+      }
+    std::printf("Archive order: %zu entries equal to independent legacy scan, including mods\n",expected.size());
+    }
+
+  static void run(const fs::path& source, const fs::path& runtime, const fs::path& temporary) {
+    archiveOrder();
+    censusSource(temporary/"source-census.json");
+    // The offline oracle needs both the original program records and Gothic's selected runtime catalog.
+    const auto base=temporary/"oracle-base";
+    fs::create_directories(base/"definitions");
+    linkBaseParts(source,base,{"definitions"});
+    linkBaseParts(source/"definitions",base/"definitions",{});
+    fs::create_symlink(NativeBaseCatalog::section(runtime),NativeBaseCatalog::section(base));
+    setenv("JIVAT_BASE",base.c_str(),1);
+    setenv("JIVAT_CONTENT","",1);
+    setenv("JIVAT_TEXTURES","",1);
+    const auto censusPath=temporary/"census.json";
+    setenv("JIVAT_CENSUS",censusPath.c_str(),1);
+    std::string meshKey;
+    size_t textureCount=0,meshCount=0,modelCount=0,fontCount=0,dds=0,png=0,tga=0,vertices=0,indices=0,meshlets=0;
+    {
+    Resources resources;
+    require(!resources.baseTextures.enabled && !resources.baseMeshes.enabled && !resources.baseModels.enabled && !resources.baseFonts.enabled,
+            "base must wait for selection");
+    Resources::loadBase();
+    require(resources.baseTextures.enabled && resources.baseMeshes.enabled && resources.baseModels.enabled && resources.baseFonts.enabled,
+            "selected base identity must enable texture, mesh, model and font indices");
+    require(!resources.baseTextures.files.empty() && !resources.baseMeshes.files.empty() && !resources.baseModels.files.empty() && !resources.baseFonts.files.empty(),
+            "texture, mesh, model and font indices must contain files");
+    modelCount=models(base);
+    fontCount=fonts(base,resources,NativeBaseCatalog::read(runtime).profile->textEncoding);
+    programIdentityPrecedence();
+    programs(base,censusPath);
+    modelFixtures(temporary);
+    for(const auto& [key,file]:resources.baseTextures.files) {
+      auto* entry=sourceVfs().find(key+"-C.TEX");
+      const bool compiled=entry!=nullptr;
+      if(!compiled)
+        entry=sourceVfs().find(key+".TGA");
+      require(entry!=nullptr,key+": source texture missing");
+      for(const bool forceMips:{false,true}) {
+        auto input=entry->open_read();
+        const auto original=decodeArchive(*input,compiled,forceMips);
+        const auto converted=Resources::decodeBaseTexture(base/"content/textures"/file,forceMips);
+        texture(original,converted,key+" forceMips="+std::to_string(forceMips));
+        }
+      dds+=fs::path(file).extension()==".dds";
+      png+=fs::path(file).extension()==".png";
+      tga+=fs::path(file).extension()==".tga";
+      ++textureCount;
+      }
+    std::printf("Textures: %zu equal (%zu DDS, %zu PNG, %zu TGA), both GPU mip flags\n",textureCount,dds,png,tga);
+    for(const auto& [key,file]:resources.baseMeshes.files) {
+      auto input=readSource(key+".MRM");
+      zenkit::MultiResolutionMesh archiveMesh;
+      archiveMesh.load(input.get());
+      const auto original=asset::fromZenKit(archiveMesh);
+      const auto converted=readBaseMesh(base/"content/meshes"/file);
+      auto difference=compareBaseMeshes(original,converted);
+      require(difference.empty(),key+": "+difference);
+      bool replaced=true;
+      const auto loaded=Resources::loadVisualMesh(key+".3ds",&replaced);
+      difference=compareBaseMeshes(converted,loaded);
+      require(difference.empty(),key+" selected: "+difference);
+      require(!replaced && !Resources::meshReplacementLoaded(key),key+": base must retain original alpha/fracture semantics");
+      PackedMesh a(original,PackedMesh::PK_Visual),b(loaded,PackedMesh::PK_Visual);
+      vertices+=a.vertices.size();
+      indices+=a.indices.size();
+      meshlets+=a.indices.size()/PackedMesh::MaxInd;
+      packed(a,b,key);
+      ++meshCount;
+      }
+    meshKey=resources.baseMeshes.files.begin()->first;
+    }
+    census(censusPath,meshCount,modelCount,fontCount);
+    cameraRecords(base,temporary,censusPath);
+    sfxRecords(base,temporary,censusPath);
+    musicRecords(base,temporary,censusPath);
+    effectRecords(base,temporary,censusPath);
+    // Keep parser regression reads separate from the runtime-open census.
+    {
+    Resources resources;
+    Resources::loadBase();
+    definitionRecords(base,censusPath);
+    outputUnits(base,censusPath);
+    legacyModelBounds();
+    modelTagBoundary();
+    }
+    musicCorpus(base);
+    musicIntegrity(base,temporary);
+    musicRuntime(base,temporary,censusPath);
+    audioCorpus(base);
+    audioRuntime(runtime,temporary,censusPath);
+    std::printf("Meshes: %zu equal; %zu vertices, %zu indices, %zu meshlets; physics packing equal\n",
+                meshCount,vertices,indices,meshlets);
+
+    const auto invalid=temporary/"invalid";
+    for(const auto* kind:{"textures","meshes"}) {
+      fs::create_directories(invalid/"content"/kind);
+      auto index=json(base/"content"/kind/(std::string(kind)+".json"));
+      auto& size=index["archives"][0]["size"]; const auto old=size.GetUint64(); size.SetUint64(old+1);
+      writeJson(invalid/"content"/kind/(std::string(kind)+".json"),index);
+      std::printf("Reject %s archive size: %llu -> %llu\n",kind,static_cast<unsigned long long>(old),static_cast<unsigned long long>(old+1));
+      }
+    setenv("JIVAT_BASE",invalid.c_str(),1);
+    bool rejected=false;
+    try { Resources resources; Resources::loadBase(); }
+    catch(const BaseStore::Error& error) { rejected=std::string(error.what()).find("content-convert resolve <game directory>")!=std::string::npos; }
+    require(rejected,"invalid explicit base must fail with recovery instructions");
+
+    for(const std::string kind:{"models","fonts","programs","outputunits","audio","music"}) {
+      const bool inContent = (kind=="models" || kind=="fonts" || kind=="audio" || kind=="music");
+      const auto incomplete=temporary/("missing-"+kind+"-index");
+      const auto srcDir = inContent ? (base/"content"/kind) : (base/kind);
+      const auto dstDir = inContent ? (incomplete/"content"/kind) : (incomplete/kind);
+      fs::create_directories(dstDir); fs::copy_file(base/"base.json",incomplete/"base.json");
+      if(inContent) { linkBaseParts(base,incomplete,{"base.json","content"}); linkBaseParts(base/"content",incomplete/"content",{kind}); }
+      else { linkBaseParts(base,incomplete,{"base.json",kind}); }
+      for(const auto& file:fs::directory_iterator(srcDir))
+        if(file.path().filename()!=kind+".json") fs::create_symlink(file.path(),dstDir/file.path().filename());
+      setenv("JIVAT_BASE",incomplete.c_str(),1);
+      std::string missingIndexError;
+      try { Resources resources; Resources::loadBase(); }
+      catch(const BaseStore::Error& error) { missingIndexError=error.what(); }
+      require(missingIndexError.find("missing or unreadable base file: "+(dstDir/(kind+".json")).string())!=std::string::npos &&
+              missingIndexError.find("content-convert resolve <game directory>")!=std::string::npos,
+              "base without "+kind+"/"+kind+".json must fail with recovery instructions");
+      }
+    {
+    const auto broken=temporary/"broken-program-record";
+    fs::create_directories(broken/"programs");
+    linkBaseParts(base,broken,{"programs"});
+    for(const auto& file:fs::directory_iterator(base/"programs"))
+      fs::create_symlink(file.path(),broken/"programs"/file.path().filename());
+    const auto index=ProgramData::readIndex(broken/"programs");
+    const auto selected=std::find_if(index.selections.begin(),index.selections.end(),[](const auto& row) {
+      return row.language==-1 && row.source.has_value();
+      });
+    require(selected!=index.selections.end(),"missing program record check needs a default selection");
+    const auto& source=index.sources.at(*selected->source);
+    const auto file=index.path(source);
+    auto bin=file; bin.replace_extension(".bin");
+    setenv("JIVAT_BASE",broken.c_str(),1);
+    {
+    Resources resources;
+    Resources::loadBase();
+    fs::remove(bin);
+    const auto fails=[&](const std::string& description, const std::string& reason=std::string{}) {
+      bool failed=false;
+      try {
+        std::string digest;
+        (void)ProgramData::readProgram(file,&digest);
+        require(digest==source.recordSha256,"program record identity differs from base index");
+        }
+      catch(const std::exception& error) { failed=reason.empty() || std::string_view(error.what()).find(reason)!=std::string_view::npos; }
+      require(failed,description+": offline program reader must reject the invalid record");
+      };
+    fails("missing BIN");
+    fs::create_symlink(base/"programs"/bin.filename(),bin);
+    fs::remove(file);
+    const std::string invalid="{broken";
+    gothicglb::writeFile(file,invalid.data(),invalid.size());
+    fails("corrupt JSON");
+    auto changed=gothicglb::readFile(base/"programs"/file.filename());
+    changed.push_back(' '); // Valid JSON with a different identity from the imported record.
+    gothicglb::writeFile(file,changed.data(),changed.size());
+    fails("changed native identity","program record identity differs from base index");
+    }
+    const auto failed=json(censusPath);
+    require(failed["files"].Empty() && failed["replacements"].Empty() &&
+            failed["runtime_programs"]["selections"].Empty(),
+            "offline program integrity checks must not load a game program");
+    }
+    {
+    const auto broken=temporary/"broken-outputunits-record";
+    fs::create_directories(broken/"outputunits");
+    linkBaseParts(base,broken,{"outputunits"});
+    for(const auto& file:fs::directory_iterator(base/"outputunits"))
+      fs::create_symlink(file.path(),broken/"outputunits"/file.path().filename());
+    const auto index=OutputUnits::readIndex(broken/"outputunits");
+    const auto selected=std::find_if(index.selections.begin(),index.selections.end(),[&](const auto& row) {
+      return row.language==-1 && row.source && index.sources.at(*row.source).skipped.empty();
+      });
+    require(selected!=index.selections.end(),"native OU integrity check needs a default selection");
+    const auto& source=index.sources.at(*selected->source);
+    const auto file=index.path(source);
+    setenv("JIVAT_BASE",broken.c_str(),1);
+    {
+    Resources resources;
+    Resources::loadBase();
+    fs::remove(file);
+    const auto host=selected->step.starts_with("host_") ?
+      (fs::path(CommandLine::inst().rootPath())/source.path).u16string() : std::u16string{};
+    const auto sentinel=std::make_shared<asset::CutsceneBlock>();
+    std::vector<std::shared_ptr<asset::CutsceneBlock>> blocks{sentinel};
+    const auto fails=[&](const std::string& description, const std::string& reason=std::string{}) {
+      bool failed=false;
+      try { (void)loadBaseOutputUnits(selected->candidate,selected->language,selected->step,blocks,host); }
+      catch(const BaseStore::Error& error) {
+        const std::string message=error.what();
+        failed=message.find("output units "+selected->candidate+":")!=std::string::npos &&
+               (reason.empty() || message.find(reason)!=std::string::npos);
+        }
+      require(failed && blocks.size()==1 && blocks[0]==sentinel,
+              description+": native OU failure must preserve the prior library and cannot fall back to raw sources");
+      };
+    fails("missing OU JSON");
+    const std::string invalid="{broken";
+    gothicglb::writeFile(file,invalid.data(),invalid.size());
+    fails("corrupt OU JSON");
+    auto changed=gothicglb::readFile(base/"outputunits"/file.filename());
+    changed.push_back(' ');
+    gothicglb::writeFile(file,changed.data(),changed.size());
+    fails("changed OU identity","output units record identity differs from base index");
+    }
+    const auto failed=json(censusPath);
+    require(failed["files"].Empty() && failed["replacements"].Empty() &&
+            failed["runtime_outputunits"]["selections"].Empty() && failed["runtime_sources"]["selections"].Empty() &&
+            failed["base_misses"].Size()==3,"failed native OU records must record misses with zero original opens or selections");
+    }
+    setenv("JIVAT_BASE",base.c_str(),1);
+    {
+    Resources resources;
+    Resources::loadBase();
+    require(Resources::loadVisualMesh("BASE_CONTRACT_MISSING.MRM").positions.empty(),"missing mesh must stay empty");
+    require(loadAttachments("BASE_CONTRACT_MISSING.ZEN")->nodes.empty(),"missing bundle must stay empty");
+    }
+    const auto missing=json(censusPath);
+    equal(missing["files"].Size(),0u,"missing resources must not open archives");
+    equal(missing["base_misses"].Size(),2u,"missing resources must enter the census");
+
+    const auto content=temporary/"content";
+    fs::create_directories(content/"meshes");
+    ownMesh(content/"meshes/own.glb");
+    const auto own=loadGltfMesh(content/"meshes/own.glb");
+    const auto index="{\""+meshKey+"\":{\"glb\":\"own.glb\"}}";
+    gothicglb::writeFile(content/"meshes/meshes.json",index.data(),index.size());
+    setenv("JIVAT_BASE",base.c_str(),1);
+    setenv("JIVAT_CONTENT",content.c_str(),1);
+    {
+    Resources resources;
+    Resources::loadBase();
+    require(resources.baseMeshes.enabled,"priority check requires enabled base");
+    bool replaced=false;
+    const auto loaded=Resources::loadVisualMesh(meshKey+".MRM",&replaced);
+    require(replaced && Resources::meshReplacementLoaded(meshKey),"own mesh must win over base");
+    require(compareBaseMeshes(own,loaded).empty(),"own mesh selection differs");
+    }
+    const auto selected=json(censusPath);
+    equal(selected["files"].Size(),0u,"own replacement archive opens");
+    equal(selected["replacements"].Size(),1u,"own replacement count");
+    require(std::string(selected["replacements"][0]["kind"].GetString())=="mesh","own replacement census kind");
+    std::puts("Selection: invalid base rejected; missing resources recorded; own content wins; census kinds stay separate");
+    contentAnimations(runtime,temporary);
+    }
+  };
+
+int main() {
+  const auto temporary=fs::temp_directory_path()/
+    ("gothic-basecontent-contract-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  int result=0;
+  try {
+    const auto* gothic=std::getenv("GOTHIC_DIR");
+    const auto* dir=std::getenv("JIVAT_BASE");
+    BaseContentContract::require(gothic && *gothic,"GOTHIC_DIR must point to a Gothic II installation");
+    BaseContentContract::require(dir && *dir,"JIVAT_BASE must point to a full source base for the offline oracle");
+    const auto base=fs::absolute(dir);
+    const auto fingerprint=BaseStore::nativeCatalogIdentity(base,NativeBaseCatalog::catalogVersion).fingerprint;
+    const auto* runtimeDir=std::getenv("JIVAT_CONTRACT_NATIVE_BASE");
+    const auto runtime=runtimeDir && *runtimeDir ? fs::absolute(runtimeDir) : BaseStore::cacheRoot()/fingerprint;
+    BaseContentContract::require(fs::is_regular_file(runtime/"base.json"),
+        "Prepare the matching stock runtime base with content-convert resolve and set JIVAT_CONTRACT_NATIVE_BASE");
+    BaseContentContract::require(fs::is_regular_file(runtime/"definitions/native-catalog.json") && BaseImport::readIdentity(runtime).fingerprint==fingerprint,
+        "The runtime base must be the prepared projection of the offline oracle base");
+    fs::create_directories(temporary);
+    // Fixtures point JIVAT_BASE at bases inside `temporary`, and an explicit base is saved as the
+    // installation's current base in the cache. Keep that pointer in the contract's own cache: in the shared
+    // ~/.cache it would send the game and every later check to a fixture, and a killed run leaves it there.
+    setenv("JIVAT_BASE_CACHE",(temporary/"base-cache").c_str(),1);
+    const char* args[]={"gothic-basecontent-contract","-g",gothic};
+    CommandLine commandLine(3,args);
+    BaseContentContract::run(base,runtime,temporary);
+    std::puts("base content contract: passed");
+    }
+  catch(const std::exception& error) {
+    std::fprintf(stderr,"base content contract: %s\n",error.what());
+    result=1;
+    }
+  std::error_code error;
+  fs::remove_all(temporary,error);
+  return result;
+  }

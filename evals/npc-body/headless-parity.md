@@ -87,10 +87,10 @@ motion. Shared `std::rand` also used by sound: the difference of the variant can
  hit is the same, even if native intent is the same. For benchmark, two are clearly available
 switch-on:
 
-- `OPENGOTHIC_BODY_ANIMATION_RNG=isolated`: each participant's xorshift32 stream,
+- `JIVAT_BODY_ANIMATION_RNG=isolated`: each participant's xorshift32 stream,
   initial state of `seed ^ (0x9e3779b9 * (side + 1))`, zero is replaced `0x6d2b79f5`. Every one of us
   eligible solve one-step stream.  fresh bodyduel/reset re-starts it.
-- `OPENGOTHIC_BODY_ANIMATION_RNG=replay` together `OPENGOTHIC_BODY_ANIMATION_FIXTURE=...`:
+- `JIVAT_BODY_ANIMATION_RNG=replay` together `JIVAT_BODY_ANIMATION_FIXTURE=...`:
   exact version of the accepted block from the historical trace  `(seed, role, relative_time_ms)`.
   Two continuation/start solves one-way tick get one. This is a reproduction of the recorded
   random branch to isolate performer changes, not new quality assessment native AI.

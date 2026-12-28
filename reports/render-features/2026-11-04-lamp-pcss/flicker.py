@@ -4,7 +4,7 @@
     uv run --with pillow --with numpy python3 flicker.py <main run> <hard run> <run> [<run> ...]
 
 Runs of step-2d/vsm-still.bench: per view <view>.png and <view>-f1 .. -f7.png, consecutive frames (the first seven). The penumbra
-is where main's first frame differs from the 'hard' shadow's (OPENGOTHIC_VSM_LAMP=hard) by more than 2 levels in its
+is where main's first frame differs from the 'hard' shadow's (JIVAT_VSM_LAMP=hard) by more than 2 levels in its
 largest channel. Per view and run: the mean absolute difference of consecutive frames inside that mask (largest
 channel, 8 bit, over 6 pairs), and its ratio to main's; the convergence: the run's first frame against main's
 inside the mask, mean and the share above 8 levels. The reference for both is main's consecutive frames.

@@ -12,13 +12,13 @@ python3 scripts/meshes/make_test_barrel.py "$PWD/.bench/own-mesh-physics/content
 
 BENCH_HOST=ryzen RYZEN_CLEAN_IDLE_HOURS=0 WORLD=NEWWORLD.ZEN \
   MOVABLE_VOBS=0 CHARACTER_VIRTUAL=1 GOTHIC_AI=0 \
-  OPENGOTHIC_CONTENT="$PWD/.bench/own-mesh-physics/content-k1" \
-  OPENGOTHIC_TEXTURES= OPENGOTHIC_FRACTURE= \
-  OPENGOTHIC_CENSUS="$PWD/.bench/own-mesh-physics/example-k1-0/census.json" \
+  JIVAT_CONTENT="$PWD/.bench/own-mesh-physics/content-k1" \
+  JIVAT_TEXTURES= JIVAT_FRACTURE= \
+  JIVAT_CENSUS="$PWD/.bench/own-mesh-physics/example-k1-0/census.json" \
   scripts/bench.sh own-mesh-physics "$PWD/.bench/own-mesh-physics/example-k1-0"
 ```
 
-The generator requires an empty catalogue. Repeat for `MOVABLE_VOBS=1` and three content options: `OPENGOTHIC_CONTENT=` without index, `content-k1`, `content-k15`; each launch is a new absolute output. K it only scales X/Z relative to the axis, maintaining height and origin. K=1 maintains the previous result of the generator. Mobility is set before the world loads; default settings have not changed. The destruction of the substituted visuals in these runs was turned off by the defense #309; the pieces were added later to the #315.
+The generator requires an empty catalogue. Repeat for `MOVABLE_VOBS=1` and three content options: `JIVAT_CONTENT=` without index, `content-k1`, `content-k15`; each launch is a new absolute output. K it only scales X/Z relative to the axis, maintaining height and origin. K=1 maintains the previous result of the generator. Mobility is set before the world loads; default settings have not changed. The destruction of the substituted visuals in these runs was turned off by the defense #309; the pieces were added later to the #315.
 
 [`own-mesh-physics.bench`](../../../scripts/bench/own-mesh-physics.bench) uses a standard `NW_HARBOUR_BARREL_01`, **ZEN id 24244**, origin **(10248,6309; 326,437866; 2359,78076) cm** barrel, without transferring or creating vob. Axis half-high — **(10248,5830; 325,939880; 2359,67969) cm**. Hero and arrow start in 270 cm from the east (+X), the hero walks and pushes west (−X). This direction removes the barrel from the wall: its scalar product with the direction from the wall `(−0,25879; 0; 0,96593)` is equal to **+0,25879**.
 
@@ -124,4 +124,4 @@ Prescribed `check.sh` from the root worktree c `MESH_CHECK_TARGETS='gothic-mesh-
 
 Physical test bench: **6/6** outputs 0, **54/54** free lines on both types of rays, **6/6** hits the desired ZEN id, **3/3** fixed barrels with forward held in OFF, **3/3** tremors with confirmed NPC contact in ON. Checked numbers are checked by `events.jsonl`: OFF speed <1 cm/s transverse <3 see shift ON 90–200 cm and positive reference gap.
 
-Six `movable-census` censuses on `NEWWORLD.ZEN`, `ADDONWORLD.ZEN`, `DRAGONISLAND.ZEN` indexless and c K=1 finished **exit 0**. Reproduction: `BENCH_HOST=ryzen WORLD=<мир>.ZEN MOVABLE_VOBS=1 OPENGOTHIC_CONTENT=<абсолютный каталог или пусто> scripts/bench.sh movable-census <абсолютный output>`, then `python3 scripts/movable_census.py <output>`. Local kits — `.bench/own-mesh-physics/census-{original,k1}-{NEWWORLD,ADDONWORLD,DRAGONISLAND}/`; all **360/360** lines are consistent with Python. Changes in shape expected to change the mobility of seven barrels; correction of the rule is not required.
+Six `movable-census` censuses on `NEWWORLD.ZEN`, `ADDONWORLD.ZEN`, `DRAGONISLAND.ZEN` indexless and c K=1 finished **exit 0**. Reproduction: `BENCH_HOST=ryzen WORLD=<мир>.ZEN MOVABLE_VOBS=1 JIVAT_CONTENT=<абсолютный каталог или пусто> scripts/bench.sh movable-census <абсолютный output>`, then `python3 scripts/movable_census.py <output>`. Local kits — `.bench/own-mesh-physics/census-{original,k1}-{NEWWORLD,ADDONWORLD,DRAGONISLAND}/`; all **360/360** lines are consistent with Python. Changes in shape expected to change the mobility of seven barrels; correction of the rule is not required.

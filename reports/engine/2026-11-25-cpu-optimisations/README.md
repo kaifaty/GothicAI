@@ -26,23 +26,23 @@ GPU 4,3–4,4 ms, the frame rests on the main stream. Largest individual article
 ## What has already (been done not to offer again)
 
 - Rare 33 ms tic grid for NPC graphs and distant monsters in Fist, waiting calendar ( ~330 NPC), spatial level and policy updates, late posture index for 64 m cells ([world-streaming-npc.md](../../../docs/world-streaming-npc.md)).
-- LOD posture outside the frame (each 4 frame, `OPENGOTHIC_ANIM_LOD_RATE`), LOD poses on furniture, sleep and anticipation without collision body, animation tail according to plan (grain 64, 17 streams).
+- LOD posture outside the frame (each 4 frame, `JIVAT_ANIM_LOD_RATE`), LOD poses on furniture, sleep and anticipation without collision body, animation tail according to plan (grain 64, 17 streams).
 - Society- NPC — opt-in pilot; in the standard test bench, `society_*` meters are zero.
 - Render: Cluster cut-off and visibility on GPU, retained-table of commands with early output on a clean frame, constant ray scene, batch updates of bakets, selective descriptors in the history passage, two-phase HiZ-history.
-- Skipping identical unloading palette is already there: `identical_calls` 168 / frame (~322 KB) is a counter of the already missed memcmp repetitions ([instancestorage.cpp:106](../../../OpenGothic/common/graphics/instancestorage.cpp)).
+- Skipping identical unloading palette is already there: `identical_calls` 168 / frame (~322 KB) is a counter of the already missed memcmp repetitions ([instancestorage.cpp:106](../../../Jivat/common/graphics/instancestorage.cpp)).
 - Ragdoll skip plan removed before sarjah #1421: gave ≤0,05 ms and required resets in scripting paths.
 
 ## Render party candidates
 
 ### R1. Depreciation of LOD and wind statics is a priority 1
 
-**What now.** `preFrameUpdateLevels` ([visualobjects.cpp:1045](../../../OpenGothic/common/graphics/visualobjects.cpp)) each frame counts the box projection, distance/screen height, `pickLevel` and shadow level for the **each** of the registered object – without a frustum prefilter. `preFrameUpdateTrees` ([visualobjects.cpp:936](../../../OpenGothic/common/graphics/visualobjects.cpp)) each frame counts the wind attenuation sphere for each tree;  64 direct addressing recordings with 1024 firs miss almost always. `updateLevelBand` ([visualobjects_levelband.cpp:96](../../../OpenGothic/common/graphics/visualobjects_levelband.cpp)) it collects the full cluster record and compares memcmp — the record is only when changed, but the maths of each frame.  22 measurements November: LOD selection and wind box from 1024 firs give **+0,85 ms** vs. 10 firs – this is the D point of the 8 ms.
+**What now.** `preFrameUpdateLevels` ([visualobjects.cpp:1045](../../../Jivat/common/graphics/visualobjects.cpp)) each frame counts the box projection, distance/screen height, `pickLevel` and shadow level for the **each** of the registered object – without a frustum prefilter. `preFrameUpdateTrees` ([visualobjects.cpp:936](../../../Jivat/common/graphics/visualobjects.cpp)) each frame counts the wind attenuation sphere for each tree;  64 direct addressing recordings with 1024 firs miss almost always. `updateLevelBand` ([visualobjects_levelband.cpp:96](../../../Jivat/common/graphics/visualobjects_levelband.cpp)) it collects the full cluster record and compares memcmp — the record is only when changed, but the maths of each frame.  22 measurements November: LOD selection and wind box from 1024 firs give **+0,85 ms** vs. 10 firs – this is the D point of the 8 ms.
 
 **Proposal.** Steps, from cheap to complex:
 1. Fix Spheres Cache: More entries or key (mesh, Quantized Distance) instead of 64 Direct Address Slots. Local editing, only dense forest.
 2. Recalculation skip with unchanged camera above tolerance: key adjusted for TAA-shaking (projection changes each frame, `prepareTaa`), remote baskets instead of accurate projection for distant objects.
 3. Temporary slicing: N per frame, full circle per k frames – for far-flung levels where the LOD stage rarely changes.
-4. Cycle parallelization on `Workers`: object-by-object work is independent, atomic dirty bitsets are already stream-safe ([instancestorage.cpp:28](../../../OpenGothic/common/graphics/instancestorage.cpp), [drawclusters.cpp:289](../../../OpenGothic/common/graphics/drawclusters.cpp)).  `impostorDraws.push_back`, `objectsMorph.erase`, `instanceMem.alloc` – Mainstream only.
+4. Cycle parallelization on `Workers`: object-by-object work is independent, atomic dirty bitsets are already stream-safe ([instancestorage.cpp:28](../../../Jivat/common/graphics/instancestorage.cpp), [drawclusters.cpp:289](../../../Jivat/common/graphics/drawclusters.cpp)).  `impostorDraws.push_back`, `objectsMorph.erase`, `instanceMem.alloc` – Mainstream only.
 
 **Waiting.** Up to −0,85 ms in dense forest (measured article ceiling); in the native world the share is unknown - you need a counter of the number of objects and the time of (cycles diagnostics).
 
@@ -52,7 +52,7 @@ GPU 4,3–4,4 ms, the frame rests on the main stream. Largest individual article
 
 ### R2. Legacy-wind: matrix each frame for all the vegetation of the original
 
-**What now.** Objects with `anim_mode` WIND/WIND_ALT (original vegetation, not modern trees) are registered in the `objectsWind` ([objvisual.cpp:366](../../../OpenGothic/common/graphics/objvisual.cpp)); `preFrameUpdateWind` ([visualobjects.cpp:1206](../../../OpenGothic/common/graphics/visualobjects.cpp)) each frame recalculates `WorldWind::shaderMatrix` and updates instance desc **visible**, staining the 64 byte onto the object in patches. Modern foliage counts the wind on GPU; original — CPU.
+**What now.** Objects with `anim_mode` WIND/WIND_ALT (original vegetation, not modern trees) are registered in the `objectsWind` ([objvisual.cpp:366](../../../Jivat/common/graphics/objvisual.cpp)); `preFrameUpdateWind` ([visualobjects.cpp:1206](../../../Jivat/common/graphics/visualobjects.cpp)) each frame recalculates `WorldWind::shaderMatrix` and updates instance desc **visible**, staining the 64 byte onto the object in patches. Modern foliage counts the wind on GPU; original — CPU.
 
 **Proposal.** The first step is to cut off frustum + shadow reserve + distance, as in LOD animation: far-off objects do not receive a matrix of every frame. The second step (large) is the transfer of the legacy wind to the top shader on the model `foliage_wind.glsl`.
 
@@ -62,7 +62,7 @@ GPU 4,3–4,4 ms, the frame rests on the main stream. Largest individual article
 
 ### R3. Deduplication of bindings and descriptors in the recording of the frame
 
-**What now.** `setBinding` it certainly marks the binding dirty ([vcommandbuffer.cpp:825](../../../OpenGothic/lib/Tempest/Engine/gapi/vulkan/vcommandbuffer.cpp)), so each ~80 draw per frame  `handleSync` reruns 32 bindings and `allocBindless` — **linear scan of the entire cache of descriptor sets under mutex** with full 32 slot comparison ([vpoolcache.cpp:329](../../../OpenGothic/lib/Tempest/Engine/gapi/vulkan/vpoolcache.cpp)).
+**What now.** `setBinding` it certainly marks the binding dirty ([vcommandbuffer.cpp:825](../../../Jivat/lib/Tempest/Engine/gapi/vulkan/vcommandbuffer.cpp)), so each ~80 draw per frame  `handleSync` reruns 32 bindings and `allocBindless` — **linear scan of the entire cache of descriptor sets under mutex** with full 32 slot comparison ([vpoolcache.cpp:329](../../../Jivat/lib/Tempest/Engine/gapi/vulkan/vpoolcache.cpp)).
 
 **Proposal.** Slot equality check (do not label the unchanged dirty) and hash search instead of line scan. Unity SRP Batcher solves the same problem with constant material data and reduction of per-draw installation ([SRP Batcher](https://docs.unity3d.com/Manual/SRPBatcher.html)); UE directly calls loose parameters and different bindings on draw interference to the merger and cache ([Mesh Drawing Pipeline](https://dev.epicgames.com/documentation/en-us/unreal-engine/mesh-drawing-pipeline-in-unreal-engine)).
 
@@ -73,8 +73,8 @@ GPU 4,3–4,4 ms, the frame rests on the main stream. Largest individual article
 ### R4–R6. Small
 
 - **R4.**  `preFrameUpdate*` parallelization to `Workers` is part of R1, has no separate value.
-- **R5.** `drawImpostors` sorts and cuts the imposter buffer each frame ([visualobjects.cpp:1352](../../../OpenGothic/common/graphics/visualobjects.cpp)) – cache by the change key. Small.
-- **R6.** `planCommit` scans dirty bitset and builds history lists of each frame ([instancestorage.cpp:221](../../../OpenGothic/common/graphics/instancestorage.cpp));  save/fresh lists are only required for motion vectors. Scan skip on a clean frame - tens of mx. Unloading already on a separate stream.
+- **R5.** `drawImpostors` sorts and cuts the imposter buffer each frame ([visualobjects.cpp:1352](../../../Jivat/common/graphics/visualobjects.cpp)) – cache by the change key. Small.
+- **R6.** `planCommit` scans dirty bitset and builds history lists of each frame ([instancestorage.cpp:221](../../../Jivat/common/graphics/instancestorage.cpp));  save/fresh lists are only required for motion vectors. Scan skip on a clean frame - tens of mx. Unloading already on a separate stream.
 
 **Not candidates:** per-cluster CPU rendered ~zero (indirect, payload build-up GPU); `DrawCommands/Buckets/Clusters::commit` they're already out early on a clean shot; parallel writing of commands in one buffer is prohibited by Tempest, and several buffers rest on the common mutexes of caches and submit of one buffer - a separate large project, not the first circle.
 
@@ -82,7 +82,7 @@ GPU 4,3–4,4 ms, the frame rests on the main stream. Largest individual article
 
 ### N1.  MoveAlgo shortcut for static support is a priority 1
 
- [ 24 study in November](../2026-11-24-npc-cpu-research.md) (1 step) is already planned: break down calls by branches by counters, then a short path without repeated requests for the floor with the previous support and zero movement. `MoveAlgo::tick` — largest tick operation (0,81 ms market with timers, [breakdown 24 november](../2026-11-03-streaming-optimisation/anim-lod.md#operations-inside-the-tick-and-passage-of-postures)); graphic NPC they already have an early exit ([movealgo.cpp:236](../../../OpenGothic/common/game/movealgo.cpp)), native standing go through `implTick` body-checking and CharacterVirtual. Return of the full step: shift, loss of support, moving platform, jump, water, push, spell, change of occupation. Acceptance - time of arrival, position on the edge, occupied points, steps, moving support; day-night `npc-day-parity`.
+ [ 24 study in November](../2026-11-24-npc-cpu-research.md) (1 step) is already planned: break down calls by branches by counters, then a short path without repeated requests for the floor with the previous support and zero movement. `MoveAlgo::tick` — largest tick operation (0,81 ms market with timers, [breakdown 24 november](../2026-11-03-streaming-optimisation/anim-lod.md#operations-inside-the-tick-and-passage-of-postures)); graphic NPC they already have an early exit ([movealgo.cpp:236](../../../Jivat/common/game/movealgo.cpp)), native standing go through `implTick` body-checking and CharacterVirtual. Return of the full step: shift, loss of support, moving platform, jump, water, push, spell, change of occupation. Acceptance - time of arrival, position on the edge, occupied points, steps, moving support; day-night `npc-day-parity`.
 
 ### N2. livingBody → capsule for Needs of Peaceful Urban NPC
 
@@ -90,7 +90,7 @@ GPU 4,3–4,4 ms, the frame rests on the main stream. Largest individual article
 
 ### N3. Parking of idle interactive objects is a priority 1
 
-**What now.** `interactive_tick` each frame bypasses **everything** `interactiveObj` ([worldobjects.cpp:595](../../../OpenGothic/common/world/worldobjects.cpp)): `Interactive::tick` ([interactive.cpp:260](../../../OpenGothic/common/world/objects/interactive.cpp)) causes `visual.processLayers`, checking for stopped effects  `attPos` scan and status checks – most objects (doors, chests, beds without a user) do not work. Article 0,36 ms/frame, 5 % frame.
+**What now.** `interactive_tick` each frame bypasses **everything** `interactiveObj` ([worldobjects.cpp:595](../../../Jivat/common/world/worldobjects.cpp)): `Interactive::tick` ([interactive.cpp:260](../../../Jivat/common/world/objects/interactive.cpp)) causes `visual.processLayers`, checking for stopped effects  `attPos` scan and status checks – most objects (doors, chests, beds without a user) do not work. Article 0,36 ms/frame, 5 % frame.
 
 **Proposal.** The same pattern that has already been proven by the NPC waiting wheel: the idle object (no user, state≤0, animation completed, no effects) parks in the idle set and does not get by; awakening – use, attach, `setState`, key, `resetPositionToTA`. Fires are still active in the fire (state>0), animated doors, occupied mobsi.
 
@@ -100,7 +100,7 @@ GPU 4,3–4,4 ms, the frame rests on the main stream. Largest individual article
 
 ### N4. Temporary LOD poses for visible far-flung positions NPC
 
-**What now.** LOD the animation puts off the **just off-screen** ("Visible NPCs are not touched", [animationlod.h:16](../../../OpenGothic/common/world/animationlod.h)); the visible long-range NPC receives a full `updateAnimation` each frame simplified 173–207 per frame, full of 74–88, worker sums of 4,6 / 5,7 ms. Inside: `Pose::update` ~50 % of employee time, 15–16 % gear binding, foot 3–5 % ([breakdown 24 november](../2026-11-03-streaming-optimisation/anim-lod.md#operations-inside-the-tick-and-passage-of-postures)).
+**What now.** LOD the animation puts off the **just off-screen** ("Visible NPCs are not touched", [animationlod.h:16](../../../Jivat/common/world/animationlod.h)); the visible long-range NPC receives a full `updateAnimation` each frame simplified 173–207 per frame, full of 74–88, worker sums of 4,6 / 5,7 ms. Inside: `Pose::update` ~50 % of employee time, 15–16 % gear binding, foot 3–5 % ([breakdown 24 november](../2026-11-03-streaming-optimisation/anim-lod.md#operations-inside-the-tick-and-passage-of-postures)).
 
 **Proposal.** For NPC with low screen height (threshold is selected, the landmark 40–50 px, further ~40–60 m) – pose once in the 2–4 frame with the existing stable phase of `AnimationLod::phase`, the catch-up on bone reading, interaction and appearance in the frame is already there (`catchUpAnimation`, `syncDeferredAnimation`). First of all, remove the binding of equipment from distant (15–16 %), not the pose itself. UE it does a Update Rate Optimization and Animation Budget Allocator ([animation budget](https://dev.epicgames.com/documentation/en-us/unreal-engine/animation-budget-allocator-in-unreal-engine), Genshin with 5 Hz groups – see the November 24 study table).
 
@@ -165,8 +165,8 @@ The first run of the diagnosis fell on the bench detector (≤2 FPS two interval
 
 Branch `claude/cpu-batch1` from `main` `75752eb00`:
 
-- **R2.** `preFrameUpdateWind` considers the wind matrix only for objects whose sphere (mess radius × scale + wave amplitude + 1 m) falls into the main frustum, one of the two shadow cascades or in 30 m from the camera. Fruits are already being built every frame to cut off; purified cascade frustum cuts everything off. Outside the species, the object holds the last matrix: the wind is a function of the clock of world and position, the Dogon is not needed.  `OPENGOTHIC_WIND_LOD=0` switch, counters `wind_computed`/`wind_skipped`.
-- **N3.** `Interactive::tick` parks the object without a user, in the state of −1, with the animation and only idle-animation of the visual (`ObjVisual::isAnimIdle`);  `WorldObjects` bypasses parked before call. The visual passage still paints them; change of posture synchronizes physics and parking. All mutators are awakened: attach/detach, key, `setMobState`, `resetPositionToTA`, `setState`/`setAnim`, `moveEvent`,sound event; atomic-flag.  `OPENGOTHIC_INTERACTIVE_LOD=0` switch, counter `interactive_parked`.
+- **R2.** `preFrameUpdateWind` considers the wind matrix only for objects whose sphere (mess radius × scale + wave amplitude + 1 m) falls into the main frustum, one of the two shadow cascades or in 30 m from the camera. Fruits are already being built every frame to cut off; purified cascade frustum cuts everything off. Outside the species, the object holds the last matrix: the wind is a function of the clock of world and position, the Dogon is not needed.  `JIVAT_WIND_LOD=0` switch, counters `wind_computed`/`wind_skipped`.
+- **N3.** `Interactive::tick` parks the object without a user, in the state of −1, with the animation and only idle-animation of the visual (`ObjVisual::isAnimIdle`);  `WorldObjects` bypasses parked before call. The visual passage still paints them; change of posture synchronizes physics and parking. All mutators are awakened: attach/detach, key, `setMobState`, `resetPositionToTA`, `setState`/`setAnim`, `moveEvent`,sound event; atomic-flag.  `JIVAT_INTERACTIVE_LOD=0` switch, counter `interactive_parked`.
 
  `perf-20261125T172203Z-9010` (run same conditions as diagnosis; one run, no noise assessed):
 
@@ -191,11 +191,11 @@ Behavioral tests: e2e `chests` (GIVEN, no model) and daily `npc-day-parity` ( `m
 - **npc-day-parity** (dev-ubuntu, batch, without)window: `main` `75752eb00` control against branch  `auto`, seed 73106, full day 1440 min. 304 028 sample, 1 052 NPC: journal byte identical (`require_journal_identical` pass), ZS/TA/HP/Inventory 100 %, position error 0,00 m, all tolerances pass. Parking doesn't change behavior.
 - **Run perf** `perf-20261125T172203Z-9010`: assembly is clean, the counters confirm the mechanism (numbers above).
 
- `main` price after merger – one common run with `OPENGOTHIC_WIND_LOD`/`OPENGOTHIC_INTERACTIVE_LOD` switching through environment; the result will be written here.
+ `main` price after merger – one common run with `JIVAT_WIND_LOD`/`JIVAT_INTERACTIVE_LOD` switching through environment; the result will be written here.
 
 ### The price of the batch is main (25 November, after the merger #1812)
 
-One overall run, one `main` `f74a40a3c`, Ryzen, offscreen, 2560×1440, Market and Forest from 4 perspective; measures are switched by the environment: OFF - `OPENGOTHIC_WIND_LOD=0 OPENGOTHIC_INTERACTIVE_LOD=0`, ON - silence.  `perf-20261125T185510Z-54336` (OFF) and `perf-20261125T185932Z-65597` (ON) runs, archives on storage.
+One overall run, one `main` `f74a40a3c`, Ryzen, offscreen, 2560×1440, Market and Forest from 4 perspective; measures are switched by the environment: OFF - `JIVAT_WIND_LOD=0 JIVAT_INTERACTIVE_LOD=0`, ON - silence.  `perf-20261125T185510Z-54336` (OFF) and `perf-20261125T185932Z-65597` (ON) runs, archives on storage.
 
 | Zone, MS/frame | The OFF Market → ON | The forest OFF → ON |
 |---|---:|---:|
@@ -219,4 +219,4 @@ The premise of the November 24 study ("repeated floor requests in standing") is 
 
 ### N4 rejected and removed (26 November)
 
-The temporary LOD of visible long-range postures was implemented behind the `OPENGOTHIC_ANIM_LOD_VISIBLE` (by default 0) and measured `parallel_animation` wall −0,36/−0,39 ms p95 frame −1,1/−1,2 ms; parity ON is identical, e2e combat 6/6. But the principle of the user (26 November): optimization under the gaze of the player should not be noticeable - the apparent decrease in the frequency of the poses of long NPC does not correspond to this. Code removed (revert #1819); we are looking for a big gain in invisible architecture ([note 26 November](../2026-11-26-cpu-architecture/README.md)).  OFF/ON clips and artifacts — `~/.local/share/gothic-ai/npc-pose-lod-20261125/`.
+The temporary LOD of visible long-range postures was implemented behind the `JIVAT_ANIM_LOD_VISIBLE` (by default 0) and measured `parallel_animation` wall −0,36/−0,39 ms p95 frame −1,1/−1,2 ms; parity ON is identical, e2e combat 6/6. But the principle of the user (26 November): optimization under the gaze of the player should not be noticeable - the apparent decrease in the frequency of the poses of long NPC does not correspond to this. Code removed (revert #1819); we are looking for a big gain in invisible architecture ([note 26 November](../2026-11-26-cpu-architecture/README.md)).  OFF/ON clips and artifacts — `~/.local/share/gothic-ai/npc-pose-lod-20261125/`.

@@ -1,7 +1,7 @@
 # Stage 1.2 visual & motion acceptance for Xardas' Tower Waterfall (NEWWORLD/4,-4,5,-4).
 # Run paired:
-#   OPENGOTHIC_WATER_V2=0 OPENGOTHIC_CONTENT= WORLD=NEWWORLD.ZEN BENCH_HOST=local NO_BUILD=1 scripts/bench.sh waterfall-xardas-look <out_before>
-#   OPENGOTHIC_WATER_V2=1 OPENGOTHIC_CONTENT=~/.local/share/gothic-ai/content-staging/xardas-waterfall WORLD=NEWWORLD.ZEN BENCH_HOST=local NO_BUILD=1 scripts/bench.sh waterfall-xardas-look <out_after>
+#   JIVAT_WATER_V2=0 JIVAT_CONTENT= WORLD=NEWWORLD.ZEN BENCH_HOST=local NO_BUILD=1 scripts/bench.sh waterfall-xardas-look <out_before>
+#   JIVAT_WATER_V2=1 JIVAT_CONTENT=~/.local/share/gothic-ai/content-staging/xardas-waterfall WORLD=NEWWORLD.ZEN BENCH_HOST=local NO_BUILD=1 scripts/bench.sh waterfall-xardas-look <out_after>
 # @timeout 180
 seed 73015
 cheat god

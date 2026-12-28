@@ -37,9 +37,9 @@ Run `gothic-modkit-m5d-contract --g2 <native-base>` and `gothic-modkit-m8a-contr
 with the current build to check cancellation, retry and one-time flags.
 
 - **Purpose:** safe modkit without editing C++ or Daedalus: declarative data (`items`, `recipes`, `quests`, `dialogs`, `chapters`, `triggers`, `factions` / `guilds`, `rules` including `aivar_slots`/`guild_ecology`/`routine_behavior`/`combat_melee`/`combat_archery`, `worlds` including `initial_dead_bonus_items`/`nav_tolerances`, `vob_physics`, `routines`, `activities`, `patches`, `ui_screens`, `ui_themes` — 22+ domains including `base_gothic` `kind: "game"`, plus media/system tables `sfx`, `music`, `visualfx`, `cameras`, `fight_ai` and `ai/*.json` `WorldPack` including `wraths.json`, `tools.json`, `story_policy.json`), unified `StoryIR` (`condition_ir`/`steps_ir`/`prepend_steps_ir`/`append_steps_ir`) backed by `ModStateStore`, declarative `ui/*.json` screens without C++, sandboxed **Luau** (`SDK v4.0.0`, backwards-compatible with `1.x`/`2.x`, with M8 hooks `world.{enter,leave}`, `perception.assess`, `ai_state.{enter,exit}`, `crime.report`, `combat.dodge`, `ai.tool_call`), native interfaces (`CraftingMenu`, `ModPanelMenu`, `ModHudOverlay`, 4-tab In-Game Mod Hub `gothic:mod_hub`), VFS `content/` overlay, v65 saves (`SaveArchive::Current = 65`) with `ModState` migrations, 51 JSON Schemas (`sdk/v4/schemas/`), deterministic `.gmod` packages, and GitHub Releases Mod Store (`mods-catalog`).
-- **Modules:** engine — `OpenGothic/common/modkit/*` (`sdkschema.h`, `modv2_domains.h`, `modui_screens.h`, `modnarrative.h`, `contentregistry_*.cpp`, `modhost_*.cpp`, `modhub.cpp`, `rpg_{effects,rules,routines,story,story_programs,perceptions,crime,combat_fsm}.*`), `OpenGothic/common/import/basegothic_*.*`, `OpenGothic/common/ui/{craftingmenu,modpanelmenu,modhudoverlay,moduirenderer,moduirenderer_system,systemscreens,systemhud}.*`, `assets/engine-core/{ui,animations}/*.json`, `OpenGothic/common/resources_{base,media,font,video,anim}.cpp`, `OpenGothic/tools/mod_runner.cpp`; AI server — `server/src/gothic_ai/{worldpack,wrath,modkit}.py`, `server/src/gothic_ai/gamedata/{wraths,story_policy}.json`; SDK & CLI — `sdk/v4/{llms.txt,api.md,gothic_sdk.d.luau,schemas/}`, `scripts/{gothic_mod.py,gothic_mod_schemas.py,check_modkit_ui.py,new-worktree.sh,check-worktree-freshness.sh}`; catalog & CI — `mods/community-catalog.json`, `.github/workflows/mods-catalog.yml`; launcher — `launcher/core/src/gothic_launcher/{mods,catalog}.py`, `launcher/app/src/components/ModsPanel.svelte`; reference — `mods/examples/{ember_smithing,guild_renown,forge_trial,ember_combat,empty_game,ashvale_demo}`.
+- **Modules:** engine — `Jivat/common/modkit/*` (`sdkschema.h`, `modv2_domains.h`, `modui_screens.h`, `modnarrative.h`, `contentregistry_*.cpp`, `modhost_*.cpp`, `modhub.cpp`, `rpg_{effects,rules,routines,story,story_programs,perceptions,crime,combat_fsm}.*`), `Jivat/common/import/basegothic_*.*`, `Jivat/common/ui/{craftingmenu,modpanelmenu,modhudoverlay,moduirenderer,moduirenderer_system,systemscreens,systemhud}.*`, `assets/engine-core/{ui,animations}/*.json`, `Jivat/common/resources_{base,media,font,video,anim}.cpp`, `Jivat/tools/mod_runner.cpp`; AI server — `server/src/gothic_ai/{worldpack,wrath,modkit}.py`, `server/src/gothic_ai/gamedata/{wraths,story_policy}.json`; SDK & CLI — `sdk/v4/{llms.txt,api.md,gothic_sdk.d.luau,schemas/}`, `scripts/{gothic_mod.py,gothic_mod_schemas.py,check_modkit_ui.py,new-worktree.sh,check-worktree-freshness.sh}`; catalog & CI — `mods/community-catalog.json`, `.github/workflows/mods-catalog.yml`; launcher — `launcher/core/src/gothic_launcher/{mods,catalog}.py`, `launcher/app/src/components/ModsPanel.svelte`; reference — `mods/examples/{ember_smithing,guild_renown,forge_trial,ember_combat,empty_game,ashvale_demo}`.
 - **Switches:**
-  - Engine: `--mods <dir>` or `OPENGOTHIC_MODS=<dir>` (inactive without path); `OPENGOTHIC_MODS_DISABLED=id1,id2` disables selected mods; `--game <dir_or_id>` (`OPENGOTHIC_GAME`) + `--engine-core <dir>` runs standalone RPG (`kind: "game"`) without Gothic II / `OPENGOTHIC_BASE`.
+  - Engine: `--mods <dir>` or `JIVAT_MODS=<dir>` (inactive without path); `JIVAT_MODS_DISABLED=id1,id2` disables selected mods; `--game <dir_or_id>` (`JIVAT_GAME`) + `--engine-core <dir>` runs standalone RPG (`kind: "game"`) without Gothic II / `JIVAT_BASE`.
   - Launcher: `mods.enabled` (`--no-mods` when disabled), `mods.dir`, `mods.disabled`, `mods.catalog_url` (default `github:kaifaty/GothicAI`); `ModsPanel.svelte` shows pre-launch `patchProvenance` conflicts.
   - In-game: `F11` / `Alt+M` opens 4-tab Mod Hub (`Panels`, `Settings & Keys`, `Mods`, `Patches & Conflicts` with `"Reload Data & Scripts"`); Marvin console: `mod list`, `mod reload` (alias for `--data`), `mod reload --data`, `mod reload --full`, `mod reload --check` ([preview](#preview-a-reload)), `mod disable <id>`, `mod enable <id>`, `mod craft <id>`, `mod panel <id>`, `mod hub`.
 - **Protected animals.** In `rules.crime`, set `"protected_animals":{"guilds":[38],"exempt_aivar":54,"crime":1,"attack_reason":25}`. A nonzero value in the optional victim slot exempts an owned animal. Human witnesses use the specified crime code for local memory and the attack reason for combat. Omit the rule or use empty guilds to disable it. Mods can replace the whole object with `op: "set"` on `rules`, field `crime.protected_animals`. The AI bridge uses the existing sheep category for this single group. Prey and flee lists in `guild_ecology` do not imply protection. Reimport older Gothic bases to populate the rule.
@@ -51,9 +51,9 @@ with the current build to check cancellation, retry and one-time flags.
 - **Equipment rejection.** Register `item.equip_rejected` to handle a failed attribute requirement before an item enters a slot. See [SDK v4](../sdk/v4/api.md) for the context. Returning true replaces the notice only. Forced and successful equips skip this hook. The Gothic importer writes the curse handler to `scripts/items.luau`. Reimport older packages to get the handler. Games without a handler keep the standard message.
 - **Item references.** Short symbols such as `COIN` resolve to `<active_game>:coin`. Use a qualified ID to reference another package. Both `rules.trade.currency_item` and `rules.transfer.default_lockpick_item` are optional. Without a currency, NPCs cannot buy or sell. Without a default pick, the game supplies no implicit tool. Unknown or disabled references fail validation after patches. A failed data reload keeps the previous rules.
 - **Faction isolation.** A game package supplies its own factions on startup and on `mod reload --data`. Only a mod directory loaded without a root game gets the built-in Gothic factions. A failed reload keeps the previous registry, runtime IDs and mod state.
-- **Component placements.** [SDK 4](../sdk/v4/schemas/data/placements.schema.json) identifies an entity by world, package and a durable local key. [Ashvale](../mods/examples/ashvale_demo/data/placements.json) supplies its forge crate through the package registry. [SceneComponents](../OpenGothic/common/world/scenecomponents.cpp) creates the collision even when graphics are absent.
-- **Save checks.** [GameSession](../OpenGothic/common/game/gamesession.cpp) records requirements in `mods/requirements`. [MainWindow](../OpenGothic/common/mainwindow.cpp) validates them before releasing the live session. The constructor also checks direct loads before initializing scripts. A package that raises `state_schema` within its major version and ships `scripts/migrations.luau` may change its data and scripts: the session [converts its state](#update-a-mod-without-losing-saves). Otherwise restore the required versions or start a new game. There is no override. A failed migration stops the load, so a half converted state is never saved over the slot. The [slot contract](../OpenGothic/common/world/entityslot.cpp) checks major and state schema versions, effective collisions, gameplay inputs, scripts, patch files and geometry across worlds. A version-only compatible upgrade and texture overlays are safe. Without a migration, changes to script or data bytes, including whitespace, reject a slot.
-- **Object behavior.** In standalone component scenes, [`components.define`](../sdk/v4/api.md#componentsdefineid-schema) binds event handlers to placement keys. Omit the package and corresponding scene bindings to run the base mechanisms. The [world data contract](../OpenGothic/tests/worlddata_contract.cpp) checks delayed delivery and rollback. RPG story triggers use a canonical `id` to select one target or a bare `handler` to select its group in registration order. A hook can cancel each target separately.
+- **Component placements.** [SDK 4](../sdk/v4/schemas/data/placements.schema.json) identifies an entity by world, package and a durable local key. [Ashvale](../mods/examples/ashvale_demo/data/placements.json) supplies its forge crate through the package registry. [SceneComponents](../Jivat/common/world/scenecomponents.cpp) creates the collision even when graphics are absent.
+- **Save checks.** [GameSession](../Jivat/common/game/gamesession.cpp) records requirements in `mods/requirements`. [MainWindow](../Jivat/common/mainwindow.cpp) validates them before releasing the live session. The constructor also checks direct loads before initializing scripts. A package that raises `state_schema` within its major version and ships `scripts/migrations.luau` may change its data and scripts: the session [converts its state](#update-a-mod-without-losing-saves). Otherwise restore the required versions or start a new game. There is no override. A failed migration stops the load, so a half converted state is never saved over the slot. The [slot contract](../Jivat/common/world/entityslot.cpp) checks major and state schema versions, effective collisions, gameplay inputs, scripts, patch files and geometry across worlds. A version-only compatible upgrade and texture overlays are safe. Without a migration, changes to script or data bytes, including whitespace, reject a slot.
+- **Object behavior.** In standalone component scenes, [`components.define`](../sdk/v4/api.md#componentsdefineid-schema) binds event handlers to placement keys. Omit the package and corresponding scene bindings to run the base mechanisms. The [world data contract](../Jivat/tests/worlddata_contract.cpp) checks delayed delivery and rollback. RPG story triggers use a canonical `id` to select one target or a bare `handler` to select its group in registration order. A hook can cancel each target separately.
 - **Checks:** `python3 scripts/gothic_mod.py validate|check|test`, `gothic-mod-runner`, C++ `gothic-modkit-phase1..5-contract`, `gothic-modkit-assets-contract`, `gothic-modkit-patches-contract` (`check-modkit-patches`), `gothic-modkit-ui-contract` (`check-modkit-ui`), `gothic-modkit-m5{a,b,c,d}-contract`, `gothic-modkit-m6{a,c,e}-contract` (`check-modkit-m6{a,c,e}`), `gothic-modkit-v2-contract`, `gothic-modkit-upgrade-contract` (`check-modkit-upgrade`), `gothic-gltf-skin-test`, visual acceptance `scripts/check_modkit_ui.py`, Python tests `scripts/tests/{test_gothic_mod,test_mod_schemas}.py`, `launcher/core/tests/{test_mods,test_catalog}.py`, `server/tests/test_worldpack.py`.
 - **Memory of residents.** Archetypes that share one `ai_persona` share its card, voice and community, and each remembers on his own under his archetype id. List a character placed as several archetypes in `ai/people.json` to give him one memory. See [npc-identity.md](npc-identity.md).
 - **Limitations:** no arbitrary shaders or C++ plugins; per-mod limits `8 MiB` RAM and CPU budgets (`2.0 ms` callback, `0.25 ms` sync read-only hooks `trade.quote`/`damage.calculate`/`combat.formula`/`level.up`/`spell.cast`/`spell.mana`/`item.tooltip`/`dialog.can_show`/`dialog.choices`), max trigger/event nesting `8`; `mod reload --data` (default) preserves `runtimeId`s, `ModState`, and active session (rolling back on script error and rejecting structural world/archetype/`state_schema` or item `equip_effects`/`unequip_effects`/`armor_set`/`on_equip_script`/`on_unequip_script` changes with a `--full` hint; `ai/*.json` `WorldPack` changes need AI reconnect or `--full`); `mod reload --full` starts a fresh session without preserving unsaved in-memory state; UI text is UTF-8 covered by main + fallback atlases.
@@ -70,9 +70,9 @@ The first blocked operation was starting a session without creating an actor. A 
 From a configured build, use a fresh output directory. The generator adds the procedural meadow to the fixture. The source fixture alone has no terrain and is excluded from the store.
 
 ```sh
-cmake --build OpenGothic/build --target gothic-standalone-game-contract Gothic2Notr
+cmake --build Jivat/build --target gothic-standalone-game-contract Gothic2Notr
 root="$PWD"
-bin="$root/OpenGothic/build/opengothic"
+bin="$root/Jivat/build/jivat"
 mkdir -p .bench-out
 run=$(mktemp -d "$root/.bench-out/solar-clock.XXXXXX") || exit 1
 "$bin/gothic-standalone-game-contract" &&
@@ -87,10 +87,10 @@ Move the camera with the forward/back controls. Alt+7 selects midnight, then noo
 Build the game first. Preparing the meadow is a separate step. From the repository root with a configured build, run
 
 ```sh
-cmake --build OpenGothic/build --target engine-game
-cmake --build OpenGothic/build --target gothic-scene-contract
+cmake --build Jivat/build --target engine-game
+cmake --build Jivat/build --target gothic-scene-contract
 root="$PWD"
-bin="$root/OpenGothic/build/opengothic"
+bin="$root/Jivat/build/jivat"
 mkdir -p .bench-out
 run=$(mktemp -d "$root/.bench-out/game.XXXXXX") || exit 1
 "$bin/gothic-scene-contract" --prepare mods/fixtures/solar_clock "$run/game" &&
@@ -99,7 +99,7 @@ run=$(mktemp -d "$root/.bench-out/game.XXXXXX") || exit 1
 
 Move with WASD. Turn with Q/E or drag with the left mouse button. Alt+7 switches the clock. F2 reloads scripts and retains state. F3 starts a new session from the package on disk. F4 saves camera, clock and package state in `game-slots/<id>.sav` under the working directory. F5 loads it. Esc exits. These slots are separate from RPG saves.
 
-Append `--script "$root/OpenGothic/tests/solar_clock.route"` to replay the checks in the window. Add `--headless` to run the same route without a graphics device. Scripted runs use a separate temporary slot.
+Append `--script "$root/Jivat/tests/solar_clock.route"` to replay the checks in the window. Add `--headless` to run the same route without a graphics device. Scripted runs use a separate temporary slot.
 
 The application accepts one script-only SDK v4 game with `@none` and a prepared world under `content/worlds/<lowercase world stem>`. It supports no actor, inventory, dependency or quest services. Use the full application for RPG packages. The meadow generator is a test fixture, independent of the runtime.
 
@@ -113,15 +113,15 @@ On Linux with the [build prerequisites](../README.md), use a fresh build directo
 root="$PWD"
 mkdir -p .bench-out
 run=$(mktemp -d "$root/.bench-out/relay.XXXXXX") || exit 1
-cmake -S OpenGothic -B "$run/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S Jivat -B "$run/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build "$run/build" --target engine-game
 cmake --build "$run/build" --target gothic-scene-contract
-bin="$run/build/opengothic"
+bin="$run/build/jivat"
 "$bin/gothic-scene-contract" --prepare mods/fixtures/beacon_relay "$run/game" &&
 (cd "$run" && "$bin/engine-game" --game game --engine-core "$root/assets/engine-core")
 ```
 
-Append `--script "$root/OpenGothic/tests/beacon_relay.route"` to replay the first two rounds. The window saves numbered PNGs in the working directory on `capture`. Add `--headless` for state checks only. Edit `wiring` and `targets` in the prepared package's `scripts/main.luau` and press F3 to test new rules.
+Append `--script "$root/Jivat/tests/beacon_relay.route"` to replay the first two rounds. The window saves numbered PNGs in the working directory on `capture`. Add `--headless` for state checks only. Edit `wiring` and `targets` in the prepared package's `scripts/main.luau` and press F3 to test new rules.
 
 The package uses `ui.register_hotkey`, `modkit:hotkey`, `state.get` and transactions with `set_state`, `set_time` and `set_hud`. The standalone host shows key labels and supports one HUD ID with an optional title and one to four `{type="text", text=...}` nodes. Text is single-line UTF-8 up to 256 bytes per field. Additional widget types, custom anchors and interactive nodes are unsupported. The HUD commits with the transaction and persists in an optional slot entry. Earlier slots open without a widget.
 
@@ -170,11 +170,11 @@ python3 scripts/gothic_mod.py validate ./my_mods
 python3 scripts/gothic_mod.py check ./my_mods
 ```
 
-If the engine is built locally (`OpenGothic/build`), `check` will additionally run the C++ headless runner `gothic-mod-runner` (download manifests check Pass 1 + Pass 2, compile and run Luau in the sandbox).
+If the engine is built locally (`Jivat/build`), `check` will additionally run the C++ headless runner `gothic-mod-runner` (download manifests check Pass 1 + Pass 2, compile and run Luau in the sandbox).
 
 ### 3. Launch in the game or through the launcher
 
-- Directly via the engine: Transmit `--mods /абсолютный/путь/к/my_mods` (or `OPENGOTHIC_MODS=...`).
+- Directly via the engine: Transmit `--mods /абсолютный/путь/к/my_mods` (or `JIVAT_MODS=...`).
 - Through Launcher: copy the folder to `~/.local/share/gothic-ai/mods/` or pack it into `.gmod` and click **Settings → Mods → Install .gmod…**.
 - While playing, edit `data/*.json`, `patches/*.json`, `ui/*.json`, `strings.json`, or `scripts/*.luau` and hot-reload without restarting the world via **Mod Hub (`F11` / `Alt+M`) → Reload Data & Scripts** or Marvin `mod reload` (`mod reload --data`, state-preserving and transactional). For structural edits (adding/removing worlds, removing active item/NPC/spell archetypes, changing `state_schema`, changing an item's `equip_effects`/`unequip_effects`/`armor_set`/`on_equip_script`/`on_unequip_script`, or reloading `content/` assets), save first if needed and run `mod reload --full` — note that `--full` tears down the active session and starts a fresh session without preserving unsaved in-memory progress.
 
@@ -224,7 +224,7 @@ Limitations: only mods are checked, not a standalone game package or the base ga
 
 Rules:
 - **`id`**: `^[a-z][a-z0-9_]{0,63}$`. All entities created by the mode must use the prefix `<mod_id>:` (for example, the prefix, `ember_smithing:ember_blade`).  `gothic:` Prefix Reserved Behind Basic Game.
-- `sdk_api` is mandatory for each game, add-on, core package and catalogue entry. The runtime, packer and launcher accept `4.0`, `^4.0`, `4.0.0` and `^4.0.0`. Resolve the entire enabled dependency set before running scripts. Use `OPENGOTHIC_MODS_DISABLED` to exclude an unused package. An enabled dependent still requires it.
+- `sdk_api` is mandatory for each game, add-on, core package and catalogue entry. The runtime, packer and launcher accept `4.0`, `^4.0`, `4.0.0` and `^4.0.0`. Resolve the entire enabled dependency set before running scripts. Use `JIVAT_MODS_DISABLED` to exclude an unused package. An enabled dependent still requires it.
 - **Deterministic loading order:** topological sorting by `dependencies` (hard dependence) and `load_after` (soft if the mod is installed), with equality - lexicographically `id`. Cycles and active `conflicts` veer away.
 - **`dependencies`**: a list of ids, or an object that also names the required version: `"*"` (any), `"1.2.3"` (exactly this one), `"^1.2"` (from 1.2.0 up to the next breaking version; in `0.x` every minor version is a breaking one) or `">=1.2"`. Missing parts are zero and a suffix such as `-beta` is not compared. With a wrong version the engine and the launcher load no mods and name both packages, the required and the installed version.
 - **`state_schema`**: whole `>= 1`. If the save version is smaller than the current one, the engine will call `migrate(from_schema, to_schema, state)` from the `scripts/migrations.luau`.
@@ -354,7 +354,7 @@ disables aliasing. Omit the file to inherit the game's groups.
 
 ### Paired world routes
 
-The selected content root may replace the [game routes](../OpenGothic/data/base_gothic/regional-routes.json)
+The selected content root may replace the [game routes](../Jivat/data/base_gothic/regional-routes.json)
 with `worlds/oretrail/regional-routes.json`. Set `southWorld` to the map on
 the negative Z side of `boundaryZ`. The current story region remains active
 within `margin` centimetres on either side. Each entry in `routes` connects existing
@@ -379,7 +379,7 @@ specific level change with a walkable passage. Distances are in centimetres.
    ```
 2. **Inspection of preservations with mod data:**
    ```bash
-   python3 scripts/gothic_mod.py inspect-save ~/.local/share/OpenGothic/save_slot_1.sav --json
+   python3 scripts/gothic_mod.py inspect-save ~/.local/share/Jivat/save_slot_1.sav --json
    ```
 3. **Hot reboot in the game:**
    - Marvin (`B` → `MARVIN` → `B`, `F2`): `mod list`, `mod reload` (defaults to `--data`: state-preserving transactional reload of data, patches, UI, global tables, and Luau scripts), `mod reload --check` (says what `--data` would do with your edits, [changes nothing](#preview-a-reload)), `mod reload --data`, `mod reload --full` (destructive fresh-session restart that reloads `content/` layers and structural changes without preserving unsaved in-memory progress), `mod panel <id>`, `mod craft <recipe_id>`, `mod hub`, `mod disable <id>`, `mod enable <id>`.

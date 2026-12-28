@@ -23,7 +23,7 @@ Five columns: FLUX+Marigold, FLUX+ filter, SDXL+Marigold, SDXL+ filter, StableMa
 
 ## Pictures from the game
 
-Ryzen,  [rf.bench](../../render-features/2026-10-18/tools/rf.bench): `NW_CITY_MERCHANT_SHOP01_FRONT_03`, face 0, game camera, noon, 26 seconds of waiting. Substitution via `OPENGOTHIC_CONTENT`: `NW_MISC_OLDSTONEPATH_01.TGA` only or `NW_CITY_WALL_03.TGA`, scale=1. The bridge is visible in front of the hero, the wall is on the left facade of the house.
+Ryzen,  [rf.bench](../../render-features/2026-10-18/tools/rf.bench): `NW_CITY_MERCHANT_SHOP01_FRONT_03`, face 0, game camera, noon, 26 seconds of waiting. Substitution via `JIVAT_CONTENT`: `NW_MISC_OLDSTONEPATH_01.TGA` only or `NW_CITY_WALL_03.TGA`, scale=1. The bridge is visible in front of the hero, the wall is on the left facade of the house.
 
 | pipeline | Bridge | The wall |
 |---|---|---|

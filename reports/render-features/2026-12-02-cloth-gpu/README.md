@@ -36,9 +36,9 @@ Add to the `platform` layer a single GPU XPBD compute solver and tissue renderer
 ## 3. Method of implementation in the engine
 
 - **New layer files `platform`:**
-  - `OpenGothic/common/graphics/clothgpu.h` — type (`Preset`: `HeroCape`, `Banner`, `Flag`, `Awning`, `Curtain`; `Desc`, `Capsule`, `Stats`),  `[INTERNAL] clothGpu=1` / `OPENGOTHIC_CLOTH_GPU=0|1` switch/ `clothgpu` test bench, clean CPU grid/attenuation/integration mirrors and capsules (for contract).
-  - `OpenGothic/common/graphics/clothgpu.cpp` — pool-man (`MaxCloths = 512`, `MaxVerts = 65536`), `Shaders::compileClothGpuShaders(historySupported)`, `simulate(cmd, fId)`, `drawGBuffer(cmd, fId, historyOwner)`, `drawShadow(cmd, fId, layer)`.
-  - Shaders in `OpenGothic/shader/cloth/`:
+  - `Jivat/common/graphics/clothgpu.h` — type (`Preset`: `HeroCape`, `Banner`, `Flag`, `Awning`, `Curtain`; `Desc`, `Capsule`, `Stats`),  `[INTERNAL] clothGpu=1` / `JIVAT_CLOTH_GPU=0|1` switch/ `clothgpu` test bench, clean CPU grid/attenuation/integration mirrors and capsules (for contract).
+  - `Jivat/common/graphics/clothgpu.cpp` — pool-man (`MaxCloths = 512`, `MaxVerts = 65536`), `Shaders::compileClothGpuShaders(historySupported)`, `simulate(cmd, fId)`, `drawGBuffer(cmd, fId, historyOwner)`, `drawShadow(cmd, fId, layer)`.
+  - Shaders in `Jivat/shader/cloth/`:
     - `cloth_gpu_common.glsl` (structures, stiffness presets, projection of capsules);
     - `cloth_gpu_sim.comp` (1 workgroup = 1 canvas, `local_size_x = 128`, `shared memory` 256 vertices 4 substep XPBD red-black, aerodynamics `WorldWind + FoliageFront`, 8 capsules + `floorY`, smooth distance fade 55–75 m);
     - `cloth_gpu.vert` (vertex-pulling from SSBO, smooth normals from grid neighbors, `outPrevStatic`/`outPrevDelta`);
@@ -48,7 +48,7 @@ Add to the `platform` layer a single GPU XPBD compute solver and tissue renderer
   - `Shaders` (`shaders.h`, `shaders.cpp`): pipe-line `clothGpuSim`, `clothGpuDraw[4]`, `clothGpuShadow`.
   - `WorldView` (`worldview.h`, `worldview.cpp`): possession of `std::unique_ptr<ClothGpu>`, throw `simulateClothGpu`, `drawGBuffer`, `drawShadow`.
   - `Renderer` (`renderer.cpp`, `settings.cpp`):  `[INTERNAL] clothGpu=1` default, `wview.simulateClothGpu(cmd, fId)` call next to `simulateHair(cmd, fId)` (up to `GBuffer` and shadows).
-  - Stand `clothgpu` in `OpenGothic/common/testbench_clothgpu.cpp`:
+  - Stand `clothgpu` in `Jivat/common/testbench_clothgpu.cpp`:
     - `clothgpu on|off|default|clear|stats`
     - `clothgpu hero [cape|silk|heavy]` — live physical cloak on the hero's back with a shoulder binding and 8 skeleton capsules (`BoneRole`), updated each tick!
     - `clothgpu banner <banner|flag|awning|curtain> [fwdCm upCm rightCm]` — flag/flag/canopy/environmental curtain;

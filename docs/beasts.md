@@ -6,13 +6,13 @@ The first step (2026-10-14) is to "calm down and pass," with a chance, only wolv
 
 Code:
 - the server is [beasts.py](../server/src/gothic_ai/beasts.py), who is told — [talk.py](../server/src/gothic_ai/talk.py);
-- bridge — [beasts.cpp](../OpenGothic/ai_bridge/beasts.cpp).
+- bridge — [beasts.cpp](../Jivat/ai_bridge/beasts.cpp).
 
 ## How it works now
 
 The hero tells the wolf that roars at him, attacks, listens to him or has already missed him. The wolf hears not words, but tone, and on the roll of the cube passes the hero, runs away or throws himself. This is how all the wolves of the `GIL_WOLF` guild behave: young (`YWOLF`), common (`WOLF`), warg (`WARG`), ice (`ICEWOLF`), black (`BLACKWOLF`). No domestication yet.
 
-- **Bridge** ([beasts.cpp](../OpenGothic/ai_bridge/beasts.cpp))  `beasts` sends twice a second: wolves are closer to 25 m and what each of them does to the hero. The wolf who listens or passes, the bridge leads and ends (`beast_event`). After downloading the save, the report goes away immediately: the hours of the game are taken from the save and after an early save go back.
+- **Bridge** ([beasts.cpp](../Jivat/ai_bridge/beasts.cpp))  `beasts` sends twice a second: wolves are closer to 25 m and what each of them does to the hero. The wolf who listens or passes, the bridge leads and ends (`beast_event`). After downloading the save, the report goes away immediately: the hours of the game are taken from the save and after an early save go back.
 - **Server** ([beasts.py](../server/src/gothic_ai/beasts.py)) decides who the phrase is said to ([talk.py](../server/src/gothic_ai/talk.py)), recognizes its tone in Gemma or by the rules, throws a cube and sends a message `beast`. No conversational model is called up.
 - **Turn it off:** `gothic-ai serve --no-beasts`.
 - **Checks:**

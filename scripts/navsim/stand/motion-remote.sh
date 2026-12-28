@@ -29,9 +29,9 @@ src="$task/source"
 ssh "$queue_host" "rm -rf '$src' && mkdir -p '$src'"
 # Only what the library and its checks read: the eye core, Tempest math, Jolt, the stand, the corpus readers.
 (cd "$root" && rsync -aR --exclude=__pycache__ --exclude=build \
-  OpenGothic/common/game/navigationeye.h OpenGothic/common/game/navigationeye.cpp \
-  OpenGothic/lib/Tempest/Engine/include/Tempest/Vec OpenGothic/lib/Tempest/Engine/utility/utility.h \
-  OpenGothic/lib/JoltPhysics scripts/nav_demos.py scripts/navsim/motion_table.py scripts/navsim/formats.py \
+  Jivat/common/game/navigationeye.h Jivat/common/game/navigationeye.cpp \
+  Jivat/lib/Tempest/Engine/include/Tempest/Vec Jivat/lib/Tempest/Engine/utility/utility.h \
+  Jivat/lib/JoltPhysics scripts/nav_demos.py scripts/navsim/motion_table.py scripts/navsim/formats.py \
   scripts/ryzen-build.sh scripts/navsim/stand scripts/navsim/gpumem \
   scripts/tests/test_navsim_stand_eye.py scripts/tests/test_navsim_stand_motion.py "$queue_host:$src/")
 export GQ_OWNER=nav-sim-stand-motion

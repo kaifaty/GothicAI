@@ -10,9 +10,9 @@ Usage:
 Expects 3 linear DDS atlases produced by bake_flora_atlas.py inside --src:
     albedo.dds, normal.dds, orm.dds
 
-They are copied into `<target>/materials/grass_flora/` where OpenGothic loads them
+They are copied into `<target>/materials/grass_flora/` where Jivat loads them
 via `Resources::loadOptionalLinearTexture("grass_flora/*.dds")` (with automatic
-procedural fallback when absent or `OPENGOTHIC_GRASS_FLORA_3D=0`).
+procedural fallback when absent or `JIVAT_GRASS_FLORA_3D=0`).
 """
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def install_atlases(src_dir: Path, content_dir: Path) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("content", type=Path, nargs="?", help="Target content root (OPENGOTHIC_CONTENT)")
+    parser.add_argument("content", type=Path, nargs="?", help="Target content root (JIVAT_CONTENT)")
     parser.add_argument("--set", dest="part", help="Create a new staging set under content-staging/<NAME>")
     parser.add_argument("--install", action="store_true", help="Install directly into ~/.local/share/gothic-ai/content")
     parser.add_argument("--src", type=Path, required=True, help="Folder containing albedo.dds, normal.dds, orm.dds")

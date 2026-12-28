@@ -93,7 +93,7 @@ def main() -> int:
         parser.error("paired measurements and --case are mutually exclusive")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    binary = ROOT/"OpenGothic/build/opengothic/Gothic2Notr"
+    binary = ROOT/"Jivat/build/jivat/Gothic2Notr"
     binary_hash = hashlib.sha256(binary.read_bytes()).hexdigest()
     cases = args.case or [f"{count}:{mode}:{pelvis}:{steps}"
                          for count in (1, 2, 4, 10) for mode in ("full", "chain")
@@ -121,7 +121,7 @@ def main() -> int:
             scenario_text = scenario_text.replace("cadence normal", "melee-physics brawl\ncadence normal")
         scenario.write_text(scenario_text)
         env = {**os.environ, "BENCH_HOST": "local", "NO_BUILD": "1", "WORLD": "NEWWORLD.ZEN",
-               "OPENGOTHIC_MELEE_BENCH": "fixture", "GOTHIC_AI": "0", "TIMEOUT": "180"}
+               "JIVAT_MELEE_BENCH": "fixture", "GOTHIC_AI": "0", "TIMEOUT": "180"}
         if paired:
             env["MELEE_BLADE_SHADOW"] = str(index) if args.shadow_pair else "1"
             env["MELEE_PHYSICS_HITS"] = str(index) if args.hits_pair else "0" if args.shadow_pair else "1"

@@ -1,8 +1,8 @@
 # Capture full-geometry and independently selected spruce shadows at the same camera and world tick.
 # Use the tree-impostor forest set with its L1-L4 and the campfire at (53325,1675,-10448).
-# Use OPENGOTHIC_VSM_PAIRS=4194304 and OPENGOTHIC_VSM_STATS=1. Wait for one sample under each reference frame.
-# The normal-cap measurements use tree-shadow-level-pairs.bench with OPENGOTHIC_VSM_STATS=1.
-# Use OPENGOTHIC_FOLIAGE=light, OPENGOTHIC_EYE=0, OPENGOTHIC_TAA=0 and OPENGOTHIC_UPSCALE=off
+# Use JIVAT_VSM_PAIRS=4194304 and JIVAT_VSM_STATS=1. Wait for one sample under each reference frame.
+# The normal-cap measurements use tree-shadow-level-pairs.bench with JIVAT_VSM_STATS=1.
+# Use JIVAT_FOLIAGE=light, JIVAT_EYE=0, JIVAT_TAA=0 and JIVAT_UPSCALE=off
 # to isolate the shadow comparison. Each streaming wait pins texture residency until its shot.
 # The near view also repeats the full caster and records the opaque depth and view projection.
 # @timeout 240

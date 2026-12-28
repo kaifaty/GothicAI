@@ -30,9 +30,9 @@ Vegetation is not included in the sample: it needs a system of specimens (step B
 
 ## Engine capabilities
 
-- **Materials** (`materials/materials.json`): color, normal and ORM maps by texture name, `scale` scan scale, stacking against `antitile` (`offset` or `rotate`: random-shift hexagonal cells, `OpenGothic/shader/materials/main.frag`). What's not: projections across the world, parallax, mixing materials, your sweep for the strip.
+- **Materials** (`materials/materials.json`): color, normal and ORM maps by texture name, `scale` scan scale, stacking against `antitile` (`offset` or `rotate`: random-shift hexagonal cells, `Jivat/shader/materials/main.frag`). What's not: projections across the world, parallax, mixing materials, your sweep for the strip.
 - **Objects** (`worlds/<МИР>/vobs.d/*.json`): mix-c turn collisionally; no scale, no level of detail.
-- **Reflected light:** `OPENGOTHIC_RT=1 OPENGOTHIC_GI=1`; probes need about 10 c after transfer of the chamber.
+- **Reflected light:** `JIVAT_RT=1 JIVAT_GI=1`; probes need about 10 c after transfer of the chamber.
 
 ## Approach
 
@@ -48,7 +48,7 @@ python3 scripts/content/world/landscape_rock_spots.py NEWWORLD --rect 4,-1,5,0 \
     --rocks <источники>/work/rocks/rocks.json --count 8 12 36 --out <источники>/work/spots.json
 uv run --no-project --with numpy --with pillow --with scipy python scripts/content/landscape_probe.py <набор> \
     [--layers material] [--antitile off] [--fringe]
-TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen OPENGOTHIC_CONTENT=<набор> [OPENGOTHIC_RT=1 OPENGOTHIC_GI=1] scripts/bench.sh <сценарий> <папка>
+TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen JIVAT_CONTENT=<набор> [JIVAT_RT=1 JIVAT_GI=1] scripts/bench.sh <сценарий> <папка>
 ```
 
 Sources lie outside git: `~/.local/share/gothic-ai/content-sources/landscape-probe/` (336 MB, list - `credits.json` ). The shooting scenario is temporary, like a rock sample, with 10 waiting before the frames.

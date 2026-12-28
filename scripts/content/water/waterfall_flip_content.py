@@ -11,7 +11,7 @@ Expects 6 linear DXT5 atlases produced by waterfall_flip_atlas.py inside --src:
     wf_surge_pos.dds, wf_surge_neg.dds, wf_surge_mv.dds
     wf_boil_pos.dds,  wf_boil_neg.dds,  wf_boil_mv.dds
 
-They are copied into `<target>/materials/own-waterfall/` where OpenGothic loads them
+They are copied into `<target>/materials/own-waterfall/` where Jivat loads them
 via `Resources::loadOptionalLinearTexture("own-waterfall/wf_*.dds")` (with automatic
 procedural v3.1 fallback when absent).
 """
@@ -52,7 +52,7 @@ def install_atlases(src_dir: Path, content_dir: Path) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('content', type=Path, nargs='?', help='Target content root (OPENGOTHIC_CONTENT)')
+    parser.add_argument('content', type=Path, nargs='?', help='Target content root (JIVAT_CONTENT)')
     parser.add_argument('--set', dest='part', help='Create a new staging set under content-staging/<NAME>')
     parser.add_argument('--install', action='store_true', help='Install directly into ~/.local/share/gothic-ai/content')
     parser.add_argument('--src', type=Path, required=True, help='Folder containing the 6 baked wf_*.dds atlases')

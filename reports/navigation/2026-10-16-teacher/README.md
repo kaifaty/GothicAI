@@ -14,7 +14,7 @@ All 34 of the initial gap processed.  733 Native Attempts Made **99 directed lin
 
 Mode of normal movement – `WM_Walk`, including on the backup track. During the native jump, climb or jump is included `WM_Run`; step back. `movable_vobs=0` preset. The rest of NPC live according to normal routines; full and simplified AI are changed in the standard distance to the hero.
 
-The code lives in [NavBench](../../../OpenGothic/common/navbench.cpp), [NavTransitions](../../../OpenGothic/common/navtransitions.cpp) and [NavMesh](../../../OpenGothic/common/physics/navmesh.cpp). Teams are only available in `gothic-body-runner`. The integration of the grid into the game, bridge, server, eye and physics performers has not changed.
+The code lives in [NavBench](../../../Jivat/common/navbench.cpp), [NavTransitions](../../../Jivat/common/navtransitions.cpp) and [NavMesh](../../../Jivat/common/physics/navmesh.cpp). Teams are only available in `gothic-body-runner`. The integration of the grid into the game, bridge, server, eye and physics performers has not changed.
 
 ## Teacher and constants
 
@@ -58,7 +58,7 @@ Base - [bare-corner 2](../2026-10-16-navmesh/raw/trials-with-stuck.jsonl), only 
 | Upper quarter | 14/34 (41,18%) | 14/34 (41,18%) | 15/34 (44,12%) |
 | **Totally** | 155/204 (75,98%) | 154/204 (75,49%) | 158/204 (77,45%) |
 
-Episodes `OPENGOTHIC_STUCK_LOG` and number of moves on 100:
+Episodes `JIVAT_STUCK_LOG` and number of moves on 100:
 
 | Place | Naked corners 2 | Teacher, CV=0 | Teacher, CV=1 |
 |---|---:|---:|---:|
@@ -168,7 +168,7 @@ The word `body_blocked` in the original `failure` field may remain after the ear
 
 In the exact position of the target, the standing capsule crosses the collision in **4 slip-up CV=0 and 4 CV=1** (among all moves - 4 and the scoring of the scoring 4). These lines are indicated in the table below. These are the `FP_CITY_WEAPON_03`, `FP_CITY_WEAPON_05` and `FP_STAND_CITY_12`. The test refers to the exact goal, not the entire meter area of success: the physical unattainability of the entire area is not established. The absence of a Detour path is also not equivalent to physical unattainability.
 
-The **82, CV=1** pair shows a mismatch between projection and achievement: legs `(64246,22; 2322,98; −16498,94)` cm, angle `(64246,21; 2436,07; −16498,92)` cm - almost the same XZ, but at 1,13 m above. Staffed [`isClose` for GT_Point](../../../OpenGothic/common/game/movealgo.cpp#L1131) admittance XZ <1 free-of-limit Y, the teacher requires |Y| ≤100 see, therefore, the angle index is not advancing.
+The **82, CV=1** pair shows a mismatch between projection and achievement: legs `(64246,22; 2322,98; −16498,94)` cm, angle `(64246,21; 2436,07; −16498,92)` cm - almost the same XZ, but at 1,13 m above. Staffed [`isClose` for GT_Point](../../../Jivat/common/game/movealgo.cpp#L1131) admittance XZ <1 free-of-limit Y, the teacher requires |Y| ≤100 see, therefore, the angle index is not advancing.
 
 There are **9 / 3** stops without a cause. For example, **pair 45, CV=0**: legs `(1423; −186; −1010)` cm, next angle `(1381; −176; −1129)` cm, XZ 1,26 m; all 2700 frames - `AiNormal`, short rays were not detected. Sources do not confirm the standard tolerance of 1–1,3 m for `goToPosition`: there is 20 cm; increased tolerances are applicable to Waynet. The exact state of the animation and the reason for the stop in this measurement are not recorded, so a specific emphasis in geometry is not attributed to this case.
 
@@ -214,7 +214,7 @@ Distance to **current** angle at end of turn, recording `индекс: метр�
 
  **FP_STAND_VATRAS_05 (188)** has over the past 9,967 with 8,51 m, and the distance to the same angle 12 has decreased **14,50 → 6,75 m**. It's getting closer to a far point, not around it. Coupled **175** angle 7 switched 8 between 89,033 and 90,000 c this means that the distance in the last image has increased from 0,83 to 5,21 m. In the **190** pair over the last 10 c, the angles of 9 were consistently passed and 10;  **198** has changed its angle to 11  12.
 
-The guard is already using **foot-stool**, not the distance traveled by the body: `remaining = distance(position, current_corner) + sum(length(remaining_segments))`. The timer is reset only when the `bestRemaining` record improves more than on 20 cm. A constant radius circle and a return to a previous distance are not considered progress. See also. [remaining](../../../OpenGothic/common/navbench.cpp#L101) and [record-check](../../../OpenGothic/common/navbench.cpp#L415). After exhausting two relays and one fallback, the watchman continues to mark `body_blocked` to the total limit; in five of the five-way checks, no recovery has been achieved.
+The guard is already using **foot-stool**, not the distance traveled by the body: `remaining = distance(position, current_corner) + sum(length(remaining_segments))`. The timer is reset only when the `bestRemaining` record improves more than on 20 cm. A constant radius circle and a return to a previous distance are not considered progress. See also. [remaining](../../../Jivat/common/navbench.cpp#L101) and [record-check](../../../Jivat/common/navbench.cpp#L415). After exhausting two relays and one fallback, the watchman continues to mark `body_blocked` to the total limit; in five of the five-way checks, no recovery has been achieved.
 
 The condition for the proposed revision of the maintenance was not confirmed. Radius 50 cm and the corner counting on the projection were not added; the new 204 pair run has not started. The teacher's score at the 90 limit — **154/204, Upper quarter 14/34**; the usual step for 90 with did not have time to pass the existing rounds of these five pairs. Full time series, initial coordinates, course and aggregate numbers are stored in [corner-review.jsonl](raw/corner-review.jsonl).
 
@@ -285,7 +285,7 @@ from the former 33 "moving to the limit" **6 later stopped**: **40, 42, 187** - 
 | No progress; cause not established | 12 | 2, 45, 59, 82, 119, 127, 131, 157, 164, 179, 189, 199 |
 | Continued to move to 240 s | 4 | 0, 172, 178, 191 |
 
-The last four moves are not considered a proven unattainable: they passed the last window 7,58–8,33 m.  33 replays recorded 19 episodes `OPENGOTHIC_STUCK_LOG`; this is the number for the selected difficult subsample, not the frequency for all 204 moves. No damage recorded at crossings. CV=1 not measured again.
+The last four moves are not considered a proven unattainable: they passed the last window 7,58–8,33 m.  33 replays recorded 19 episodes `JIVAT_STUCK_LOG`; this is the number for the selected difficult subsample, not the frequency for all 204 moves. No damage recorded at crossings. CV=1 not measured again.
 
 ## All unsuccessful moves for 90 s
 
@@ -410,7 +410,7 @@ Launching from this checkout on Ryzen, already assembled runner and initial pres
 
 ```bash
 TASK="$HOME/gothic-ai/nav-teacher"
-export RUNNER="$TASK/build/opengothic/gothic-body-runner"
+export RUNNER="$TASK/build/jivat/gothic-body-runner"
 export SAVE="$HOME/gothic-ai/nav-mesh/save_slot_1.sav"
 export GOTHIC_DIR="$HOME/gothic-ai/game"
 export CACHE="$HOME/gothic-ai/nav-mesh/cache"

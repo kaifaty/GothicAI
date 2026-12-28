@@ -11,12 +11,12 @@ One assembly, `NEWWORLD.ZEN`, seed 73013. The scale is filled with the `strike` 
 ```sh
 BENCH_HOST=local WORLD=NEWWORLD.ZEN NO_BUILD=1 \
 MELEE_POSTURE=1 MELEE_STAGGER=1 MELEE_PHYSICS_HITS=1 \
-MELEE_PARRY=1 MELEE_PARRY_AI=1 OPENGOTHIC_BODY_TRACE=1 TIMEOUT=300 \
+MELEE_PARRY=1 MELEE_PARRY_AI=1 JIVAT_BODY_TRACE=1 TIMEOUT=300 \
 scripts/bench.sh melee-stagger .bench/melee-stagger-on2-20261031
 
 BENCH_HOST=local WORLD=NEWWORLD.ZEN NO_BUILD=1 \
 MELEE_POSTURE=1 MELEE_STAGGER=0 MELEE_PHYSICS_HITS=1 \
-MELEE_PARRY=1 MELEE_PARRY_AI=1 OPENGOTHIC_BODY_TRACE=1 TIMEOUT=300 \
+MELEE_PARRY=1 MELEE_PARRY_AI=1 JIVAT_BODY_TRACE=1 TIMEOUT=300 \
 scripts/bench.sh melee-stagger .bench/melee-stagger-off-20261031
 ```
 
@@ -49,9 +49,9 @@ The Ryzen duel matrix was not launched. These 56 hits on the mode check the rule
 
 | Verification | Result |
 |---|---|
-| `cmake --build OpenGothic/build --target gothic-physics-contract gothic-meleeparry-contract gothic-meleestamina-contract` launching all three contracts | final 3/3, exit 0 |
+| `cmake --build Jivat/build --target gothic-physics-contract gothic-meleeparry-contract gothic-meleestamina-contract` launching all three contracts | final 3/3, exit 0 |
 | `uv run --with pytest pytest scripts/tests/test_melee_balance_report.py -q` | 7 passed, 0,23 s, exit 0 |
-| `cmake --build OpenGothic/build --target check-bodypolicy` | 4  1280 steps, 0 discrepancies, exit 0 |
+| `cmake --build Jivat/build --target check-bodypolicy` | 4  1280 steps, 0 discrepancies, exit 0 |
 | `CMAKE_BUILD_PARALLEL_LEVEL=6 scripts/build-engine.sh` | exit 0 |
 | `bash -n scripts/bench.sh scripts/ryzen.sh scripts/melee-balance-remote.sh` | 3/3, exit 0 |
 | `git diff --check` | exit 0 |

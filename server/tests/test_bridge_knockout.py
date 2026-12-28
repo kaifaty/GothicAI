@@ -11,7 +11,7 @@ def test_native_far_fight_checks_both_participants_and_plans_nonlethal_loss(tmp_
     compiler = shutil.which("c++")
     if compiler is None:
         pytest.skip("needs a C++ compiler for the native knockout preflight")
-    bridge = Path(__file__).resolve().parents[2] / "OpenGothic" / "ai_bridge"
+    bridge = Path(__file__).resolve().parents[2] / "Jivat" / "ai_bridge"
     executable = tmp_path / "knockout-contract"
     subprocess.run(
         [compiler, "-std=c++20", "-Wall", "-Wconversion", "-Werror", "-I", str(bridge),

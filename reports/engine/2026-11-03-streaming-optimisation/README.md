@@ -8,7 +8,7 @@ Sources: measurements in `docs/world-streaming.md`, reading the code on `main` a
 
 | Expenditure | The magnitude | Location |
 |---|---|---|
-| Animation of all 1053 NPC each frame, without gap in distance and level | `parallel_animation` p99 5,5 ms at Ryzen (about half the frame in 10 ms), about 5 ms on average Mac | `WorldObjects::updateAnimation` (`common/world/worldobjects.cpp`), the pass is only in screenless `OPENGOTHIC_ANIM_SKIP_FAR` |
+| Animation of all 1053 NPC each frame, without gap in distance and level | `parallel_animation` p99 5,5 ms at Ryzen (about half the frame in 10 ms), about 5 ms on average Mac | `WorldObjects::updateAnimation` (`common/world/worldobjects.cpp`), the pass is only in screenless `JIVAT_ANIM_SKIP_FAR` |
 | NPC at launch: models, skeletons, animations, textures of all 1053 | +150–230 MMB footprint, 2,3–3,3 from download; there is no subdivision inside `STARTUP`  | `gamesession.cpp`, tag `scripts_startup` |
 | Loading stages on Ryzen (probe 2026-11-01, 7,95 s) | STARTUP 2265, view 1778, physics 1076, waynet_idx 823, chunks 656, vobs 521 ms | `physics` and `waynet_idx` similar to the snags of the caches: with cache on Mac 167 and ~6 ms. The condition of the old cache is not confirmed; new controlled pairs in the [baseline.md](baseline.md#derivative-caches) |
 | Landscape materials of the entire island are loaded to vob's |  view 1,78 with Ryzen, `wviewFut.get()` is up to the vob cycle | `common/world/world.cpp` |

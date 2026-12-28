@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The head of one whose hands gesture as it speaks, before and after (gesture-head.md): two runs of
-scripts/bench/gesture-head-clip.bench, "было" with OPENGOTHIC_GESTURE_HEAD=0 and "стало".
+scripts/bench/gesture-head-clip.bench, "было" with JIVAT_GESTURE_HEAD=0 and "стало".
 
   clip.py <before out> <after out> <out dir>
 
@@ -132,7 +132,7 @@ def main(argv):
             pairs.append((title, b, a))
     key = ['Голова говорящего под жестами рук (gesture-head.md). Стенд gesture-head-clip.bench на Ryzen, 1280×720, '
            '30 кадров/с; кивок и покачивание голоса выключены.',
-           f'«было» (OPENGOTHIC_GESTURE_HEAD=0) — {Path(argv[0])}', f'«стало» — {Path(argv[1])}', '',
+           f'«было» (JIVAT_GESTURE_HEAD=0) — {Path(argv[0])}', f'«стало» — {Path(argv[1])}', '',
            'clip.mp4: слева «было», справа «стало»; звук игры «стало».']
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)

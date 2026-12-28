@@ -105,15 +105,15 @@ The same function works in the main aisle, in shadows and for the past frame TAA
 
 | What | Location |
 |---|---|
-| Numbers, rule on the processor, box stock | `OpenGothic/common/graphics/foliagetree.h` |
-| Same thing in the top shader | `OpenGothic/shader/materials/foliage_tree.glsl`, challenge — `vertex_process.glsl` |
-| Reading `COLOR_0` | `OpenGothic/common/gltfmeshcolor.*`, call - `Resources::loadVisualMesh`, laying at the top — `PackedMesh` |
-| Discussion `anchor` | `OpenGothic/common/resources_textures.cpp` |
-| Tests | `OpenGothic/tests/foliage_tree_test.h` (target `gothic-material-texture-test`), `OpenGothic/tests/mesh_gltf_color.h` (target `gothic-mesh-gltf-test`) |
+| Numbers, rule on the processor, box stock | `Jivat/common/graphics/foliagetree.h` |
+| Same thing in the top shader | `Jivat/shader/materials/foliage_tree.glsl`, challenge — `vertex_process.glsl` |
+| Reading `COLOR_0` | `Jivat/common/gltfmeshcolor.*`, call - `Resources::loadVisualMesh`, laying at the top — `PackedMesh` |
+| Discussion `anchor` | `Jivat/common/resources_textures.cpp` |
+| Tests | `Jivat/tests/foliage_tree_test.h` (target `gothic-material-texture-test`), `Jivat/tests/mesh_gltf_color.h` (target `gothic-mesh-gltf-test`) |
 | Testing | `scripts/content/tree_wind_probe.py`, `scripts/bench/tree-wind-probe.bench` |
 | Clips of the spruce gust A | `scripts/bench/fir-wind.bench` |
 
-Former switch: `[INTERNAL] foliage=0`, for test benchs — `OPENGOTHIC_FOLIAGE=0|wind|light`.
+Former switch: `[INTERNAL] foliage=0`, for test benchs — `JIVAT_FOLIAGE=0|wind|light`.
 
 ### What happened differently than in the project
 
@@ -123,7 +123,7 @@ Former switch: `[INTERNAL] foliage=0`, for test benchs — `OPENGOTHIC_FOLIAGE=0
 
 ### Sample frames
 
-Ryzen, 2560×1440, 10:00,  `tree-wind-probe-1` set: six firs on a 12 m (1944 triangle each) per pilot's meadow. On the left is peace (`OPENGOTHIC_FOLIAGE=0`), on the right is peak gust. Wind blows along +Z: in the far left, in the form of shadows to the right.
+Ryzen, 2560×1440, 10:00,  `tree-wind-probe-1` set: six firs on a 12 m (1944 triangle each) per pilot's meadow. On the left is peace (`JIVAT_FOLIAGE=0`), on the right is peak gust. Wind blows along +Z: in the far left, in the form of shadows to the right.
 
 ![Distant view: peace and peak gust](shots/tree-wind-far.jpg)
 
@@ -379,18 +379,18 @@ The attenuation band is from "complete" to "no", in 1,6–1,7 times in distance:
 
 The sphere is compressed: the processor once per frame considers the same weight with a margin (the distance is 2 % closer, the weight is rounded up to eighth) and puts the radius along the way with this weight. The camera and resolution of the processor and shader are the same, the same frame, so the sphere is always no less than the current move and there is no cut-off jump. The box of the mesh remains with a full reserve: it is common, and it can be made your own for an instance only in the shader of the selection of clusters, which this task does not affect.
 
-**Switcher.** `[INTERNAL] treeWindFade=0|1`, `OPENGOTHIC_TREE_WIND_FADE=0|1` stronger. Turned off - wind at any distance as it was. The beams and `line` mode fade do not read at all.
+**Switcher.** `[INTERNAL] treeWindFade=0|1`, `JIVAT_TREE_WIND_FADE=0|1` stronger. Turned off - wind at any distance as it was. The beams and `line` mode fade do not read at all.
 
 ### What was built
 
 | What | Location |
 |---|---|
-| Thresholds, CPU weight (`fade`), Sphere weight (`fadeBound`), Move with weight (`travel`) | `OpenGothic/common/graphics/foliagetree.h` |
-| Same thresholds and weight in top shader (`foliageTreeFade`), early output | `OpenGothic/shader/materials/foliage_tree.glsl`, challenge — `vertex_process.glsl` |
-| `K` main-view (`foliageFade.x`; zero - no attenuation) | `OpenGothic/common/graphics/sceneglobals.*`, `shader/scene.glsl` |
+| Thresholds, CPU weight (`fade`), Sphere weight (`fadeBound`), Move with weight (`travel`) | `Jivat/common/graphics/foliagetree.h` |
+| Same thresholds and weight in top shader (`foliageTreeFade`), early output | `Jivat/shader/materials/foliage_tree.glsl`, challenge — `vertex_process.glsl` |
+| `K` main-view (`foliageFade.x`; zero - no attenuation) | `Jivat/common/graphics/sceneglobals.*`, `shader/scene.glsl` |
 | Total weight for the parts of the tree and the radius of each part | `VisualObjects::preFrameUpdateTrees` in `common/graphics/visualobjects.cpp` |
-| Switch and log line `render: tree wind fade = …` | `OpenGothic/common/graphics/treewindfade.h`, silence — `common/settings.cpp` |
-| Test | `foliageTreeFadeMaths` in `OpenGothic/tests/foliage_tree_test.h` |
+| Switch and log line `render: tree wind fade = …` | `Jivat/common/graphics/treewindfade.h`, silence — `common/settings.cpp` |
+| Test | `foliageTreeFadeMaths` in `Jivat/tests/foliage_tree_test.h` |
 | Clips | `scripts/bench/fir-wind-fade.bench` |
 
 Thresholds lie next to the rule in `foliagetree.h` and are repeated in `foliage_tree.glsl`; you need to change them in both files at once, as well as the rule numbers.
@@ -399,7 +399,7 @@ Within one frame, the bark and needles reuse the weight and attenuation code whe
 
 ### Clips "off" "and on"
 
- [`fir-wind-fade.bench`](../../../scripts/bench/fir-wind-fade.bench) script, `fir-probe-4`, Ryzen, 1920×1080, noon. Two runs, one each: with and without `OPENGOTHIC_TREE_WIND_FADE=0`. Six standing clips on 20 with one line of sight, each starting behind 3 from peak gust. The gusts in both runs are the same, ticking into tick. The name of the clip is the distance from the camera to the root of the spruce A in meters.
+ [`fir-wind-fade.bench`](../../../scripts/bench/fir-wind-fade.bench) script, `fir-probe-4`, Ryzen, 1920×1080, noon. Two runs, one each: with and without `JIVAT_TREE_WIND_FADE=0`. Six standing clips on 20 with one line of sight, each starting behind 3 from peak gust. The gusts in both runs are the same, ticking into tick. The name of the clip is the distance from the camera to the root of the spruce A in meters.
 
 | clip | Spruce on screen | needles | Paws | Gun |
 |---|---|---|---|---|
@@ -434,7 +434,7 @@ Tracking understates the course when the spruce is colorful background: on 45 m 
 
 ### What's left is bad
 
-1. **Price unmeasured.** According to the user's solution 2026-11-18 problem with the code price itself does not remove: the forest of 1 024 fir with this measure and without it one run will remove the leading after the merger, the measure switches `OPENGOTHIC_TREE_WIND_FADE`. How many of the 4–7 ms winds returned is still unknown.
+1. **Price unmeasured.** According to the user's solution 2026-11-18 problem with the code price itself does not remove: the forest of 1 024 fir with this measure and without it one run will remove the leading after the merger, the measure switches `JIVAT_TREE_WIND_FADE`. How many of the 4–7 ms winds returned is still unknown.
 2. **The box of the poke is not compressed.** The sphere of the tree behind the threshold loses its supply to the wind, and the box of a mesh (`Bucket::bbox`) - no: it is one for all specimens, and it can be compressed for a distant tree only in the shader of the selection of clusters (`visibility_pass.comp`), which this task does not affect. Price: check the main type of shields in distant firs goes through a box that is wider than the real one by about a meter on each side (spruce A), and slightly less often they throw away. Pyramid check and shadow pages selection go by sphere.
 3. **The far spruce flicker once a second - and without attenuation.** On all four new fir trees, which are visible in the frame at 140 and 190 m, individual pixels on the illuminated edge of the crown and at the base walk with a saw with a period of 1,07 s (32 frame). This is in both runs: the 0,9–1,0 Hz frequency swing for 1 % of the most mobile pixels — 1,25 of the brightness level without attenuation and 1,77 with it at 140 m 0,85 and 1,16 at 190 m; the worst pixel is 9,5 and 15,7. It's not the wind: there's no such frequency. When the spruce is standing, the flicker does not hide behind the movement and therefore stronger. On enlarged frames in opposite phases of the eye it does not differ. I didn't understand the reason; it is similar to the famous shadow flickering on VSM pages ( `tree-shadow-flicker` task), the code of which cannot be touched here.
 4. **Weight is considered by the main camera and the resolution of the pictured frame.** The shadow of a long tree lies closer to the chamber than the root, and fades out a little before its course is no longer visible; in reduced resolution render with stretching, the thresholds are considered in drawn pixels.
@@ -455,7 +455,7 @@ Tracking understates the course when the spruce is colorful background: on 45 m 
 
   Previous `foliageTreeMaths` checks have not corrected.
 - `glslangValidator` — 403 variants of affected shaders, failures 0.
-- Two runs `fir-wind-fade` on Ryzen:codes 0, in magazines `render: tree wind fade = 1 by [INTERNAL] treeWindFade` and `= 0 by OPENGOTHIC_TREE_WIND_FADE`.
+- Two runs `fir-wind-fade` on Ryzen:codes 0, in magazines `render: tree wind fade = 1 by [INTERNAL] treeWindFade` and `= 0 by JIVAT_TREE_WIND_FADE`.
 
 ### Reuse of the calculation for CPU, 2026-11-24
 

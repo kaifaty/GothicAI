@@ -49,13 +49,13 @@ def launch(binary, assets, save, output, scenario, timeout):
     source = output / "scenario.bench"
     source.write_text(scenario)
     argv = [str(binary), "-g", str(assets), "-window", "-devmode", "-save", "1"]
-    declared = {"TEMPEST_BACKGROUND": "1", "GOTHIC_AI": "0", "OPENGOTHIC_BENCH": str(source),
-                "OPENGOTHIC_BENCH_OUT": str(output), "OPENGOTHIC_TEXTURES": "",
-                "OPENGOTHIC_BODY_ANIMATION_RNG": "isolated", "OPENGOTHIC_RAGDOLL_TRACE": "0",
-                "OPENGOTHIC_RAGDOLL_PERF": "0"}
+    declared = {"TEMPEST_BACKGROUND": "1", "GOTHIC_AI": "0", "JIVAT_BENCH": str(source),
+                "JIVAT_BENCH_OUT": str(output), "JIVAT_TEXTURES": "",
+                "JIVAT_BODY_ANIMATION_RNG": "isolated", "JIVAT_RAGDOLL_TRACE": "0",
+                "JIVAT_RAGDOLL_PERF": "0"}
     env = dict(os.environ)
-    for name in ("OPENGOTHIC_BENCH_KEEP", "OPENGOTHIC_BENCH_REALTIME", "OPENGOTHIC_RAGDOLL_CREATION_DUMP",
-                 "OPENGOTHIC_PHYSICS_TRACE", "OPENGOTHIC_BODY_TRACE"):
+    for name in ("JIVAT_BENCH_KEEP", "JIVAT_BENCH_REALTIME", "JIVAT_RAGDOLL_CREATION_DUMP",
+                 "JIVAT_PHYSICS_TRACE", "JIVAT_BODY_TRACE"):
         env.pop(name, None)
     env.update(declared)
     subprocess.run(["bash", str(Path(__file__).with_name("base-ensure.sh")), str(assets)],

@@ -4,11 +4,11 @@ Development of the 2 phase from [`docs/physics-fx-architecture.md`](../../../doc
 
 ## 1. Goal
 
-Make sure that GPU-woven [`ClothGpu`](../../../OpenGothic/common/graphics/clothgpu.h) worked in a live game automatically, without poster teams:
+Make sure that GPU-woven [`ClothGpu`](../../../Jivat/common/graphics/clothgpu.h) worked in a live game automatically, without poster teams:
 
 - Paladins, Fire and Water magicians, Xardas, Seekers, militia officers, dragon hunters, guards of the Ring of Water, nobility (governor, judge, rich citizens), heavy mercenaries and hero in the wearing the appropriate armor automatically receive a physical GPU-coat, fixed on the shoulders and flowing 8 capsules of the skeleton (torso, pelvis, hips, shins, shoulders) + floor plane.
 - Peasants, ordinary citizens, novices, bandits and characters without armor do not receive cloaks – the visual hierarchy and spirit are preserved Gothic 2.
-- The flags and sails of the world from [`data/cloth-world.csv`](../../../OpenGothic/data/cloth-world.csv) and [`data/cloth-vobs.csv`](../../../OpenGothic/data/cloth-vobs.csv) are already served by the existing `ClothVisual` layer with their original textures – no need to duplicate them with synthetic rectangles.
+- The flags and sails of the world from [`data/cloth-world.csv`](../../../Jivat/data/cloth-world.csv) and [`data/cloth-vobs.csv`](../../../Jivat/data/cloth-vobs.csv) are already served by the existing `ClothVisual` layer with their original textures – no need to duplicate them with synthetic rectangles.
 
 ## 2. Standards and engineering parameters
 
@@ -27,7 +27,7 @@ Make sure that GPU-woven [`ClothGpu`](../../../OpenGothic/common/graphics/clothg
 - **Scaling and budgeting:**
   - Active zone around the observer (hero): `≤ 75 м` (`ClothGpuCfg::FadeEndM`), hard ceiling `128` car-cloaks at the same time (the rest of the slots from 512 are free for test benchs and mods).
   - Bypass only on the ready-made compact list `wobj.npcNearList()` + `player()` — O (near NPC), in Khorinis is usually 10–35 person, `< 20 мкс` CPU per frame.
-  - When you die, ragdoll, swim, remove your armor, care for `75 м` or turn off the `[INTERNAL] clothGpu=0` / `OPENGOTHIC_CLOTH_GPU=0` slot is released automatically (`0 Б` and `0 мс` in simple).
+  - When you die, ragdoll, swim, remove your armor, care for `75 м` or turn off the `[INTERNAL] clothGpu=0` / `JIVAT_CLOTH_GPU=0` slot is released automatically (`0 Б` and `0 мс` in simple).
   - Elemental connection: with active `ElementalField`, each live cloak receives `frost`/`burn` from a cell under NPC (in addition to pixel/top reading `EnvField` in shader `cloth_gpu_sim.comp`).
 
 ## 3. Acceptance procedure

@@ -217,13 +217,13 @@ async def capture(args) -> int:
         env = {**os.environ, "LLM": "off", "ASR": "fake", "TTS": "fake",
                "GOTHIC_AI_URL": f"ws://127.0.0.1:{server.port}", "GOTHIC_AI": "1",
                "TEMPEST_BACKGROUND": "1", "TEMPEST_WINDOW_SIZE": macos_window_size("1920x1080"),
-               "TEMPEST_AUDIO_LOOPBACK": "48000", "OPENGOTHIC_BENCH_REALTIME": "1",
-               "OPENGOTHIC_BENCH_ENCODER": "-c:v h264_videotoolbox -b:v 24M",
-               "OPENGOTHIC_BENCH": str(out / "scene.bench"), "OPENGOTHIC_BENCH_OUT": str(out),
-               "OPENGOTHIC_PHYSICS_THREADS": "0"}
+               "TEMPEST_AUDIO_LOOPBACK": "48000", "JIVAT_BENCH_REALTIME": "1",
+               "JIVAT_BENCH_ENCODER": "-c:v h264_videotoolbox -b:v 24M",
+               "JIVAT_BENCH": str(out / "scene.bench"), "JIVAT_BENCH_OUT": str(out),
+               "JIVAT_PHYSICS_THREADS": "0"}
         textures = Path.home() / ".local/share/gothic-ai/hd-textures/textures"
         if textures.is_dir():
-            env.setdefault("OPENGOTHIC_TEXTURES", str(textures))
+            env.setdefault("JIVAT_TEXTURES", str(textures))
         for name in ("ALSOFT_DRIVERS", "VK_DRIVER_FILES", "VK_ICD_FILENAMES"):
             env.pop(name, None)
         # Required immediately before every game launch, even after server setup.
@@ -256,7 +256,7 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--duration", type=int, default=25)
     parser.add_argument("--settings", type=Path, default=Path.home() / ".config/gothic-ai/settings.toml")
-    parser.add_argument("--game", type=Path, default=ROOT / "OpenGothic/build/opengothic/Gothic2Notr")
+    parser.add_argument("--game", type=Path, default=ROOT / "Jivat/build/jivat/Gothic2Notr")
     parser.add_argument("--assets", type=Path, default=Path("/Volumes/DevSSD/Dev/games/Gothic II"))
     common = subprocess.check_output(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
                                      cwd=ROOT, text=True).strip()

@@ -15,15 +15,15 @@ Stand: `BENCH_HOST=ryzen TEMPEST_WINDOW_SIZE=1920x1080 RYZEN_BENCH_CLASS=quick s
 | Series | What | Runs | market | harbour | forest | island |
 |---|---|---|---|---|---|---|
 | m | `main` ce470b34c | 4 | 4 – 352 719 px, max 16 | 0 – 395 487 px, max 18 | 4 – 775 408 px, max 18 | 2 – 47 451 px, max 8 |
-| s | `main`, `OPENGOTHIC_SSAO_HISTORY=0` | 2 | 1 px, max 1 | 2 px, max 1 | 2 px, max 1 | 2 px, max 1 |
+| s | `main`, `JIVAT_SSAO_HISTORY=0` | 2 | 1 px, max 1 | 2 px, max 1 | 2 px, max 1 | 2 px, max 1 |
 | f | editing | 5 | 2 – 59 px, max 1 | 0 – 29 px, max 1 | 0 – 3 px, max 1 | 2 – 44 px, max 2; one-run — 17 784 – 17 826 px, max 3 |
 | h | finish-tree PR | 2 | 0 | 0 | 0 | 6 px, max 1 |
-| v | editing, `OPENGOTHIC_VSM=0` | 5 | 0 | 0 | 0 | 0 |
+| v | editing, `JIVAT_VSM=0` | 5 | 0 | 0 | 0 | 0 |
 | b, c | `main` a545f43a4 (after PR #1161) | 6 | 0–3 px, max 1 | 0–23 px, max 1; second-order 6837–6860 px, max 8 | 0–2 px, max 1; second-order 373–376 px, max 2 | 1–39 px, max 2; second-order 17 785–17 824 px, max 3 |
 | x | two-edit VSM | 5 | 0 | 0; second-order 6837 px, max 8 | 0–1 px, max 1; second-order 373–374 px, max 2 | 0; second-order 17 784 px, max 3 |
 | y | two edits VSM and excerpt of the world in the test bench | 5 | 0 | 0 | 0–1 px, max 1 | 0–38 px, max 2 |
 
-Series: m, s — `main` with timeline journal; f, v — edited (f4, f5 - also with a temporary magazine of the order of lamps, render the same); h, v4, v5 — finish-tree PR; t (`OPENGOTHIC_TAA=0`)  g (also edited by `markPage`) – in the section on the balance.
+Series: m, s — `main` with timeline journal; f, v — edited (f4, f5 - also with a temporary magazine of the order of lamps, render the same); h, v4, v5 — finish-tree PR; t (`JIVAT_TAA=0`)  g (also edited by `markPage`) – in the section on the balance.
 
  b, c, x, y series are taken under load: for the most part, two runs are taken test bench at the same time (b with x, c with y), `gq` queue is occupied by other sessions. In the table they have all pairs of the series 15 at b, c plough 10 at x and y.
 
@@ -51,7 +51,7 @@ In all 24 comparisons (6 pairs × 4 points), the pair matches to the remainder i
 | equal | 4–5 px, max 1 | 0 | 4 px, max 1 | 2 px, max 1 |
 | different | 352 715 – 352 719 px, max 16 | 384 074 – 395 487 px, max 14–18 | 758 683 – 775 408 px, max 15–18 | 28 913 – 47 451 px, max 6–8 |
 
-S `OPENGOTHIC_SSAO_HISTORY=0` (all set each frame, no history) couple s1 ↔ s2 coincidentally 1–2 px at all points in the harbour and in the forest, the phases of the runs are different see below (0 and 2, 3 and 1). `perf-market-teleport` it depends on the same phase: 0 px at equal 621 956 – 636 720 px.
+S `JIVAT_SSAO_HISTORY=0` (all set each frame, no history) couple s1 ↔ s2 coincidentally 1–2 px at all points in the harbour and in the forest, the phases of the runs are different see below (0 and 2, 3 and 1). `perf-market-teleport` it depends on the same phase: 0 px at equal 621 956 – 636 720 px.
 
 In 800×600, some pairs matched exactly (observation from the problem, not remeasured here): this is a phase coincidence, its probability is 1/4 per point.
 
@@ -61,9 +61,9 @@ In 800×600, some pairs matched exactly (observation from the problem, not remea
 
 ## VSM: flow-flow
 
-After editing SSAO pairs diverged into units to tens of pixels on the 1 level. With `OPENGOTHIC_VSM=0`, five runs (v1–v5) yield 0 px in all 10 pairs and four points so the source is connected to virtual shadow maps.
+After editing SSAO pairs diverged into units to tens of pixels on the 1 level. With `JIVAT_VSM=0`, five runs (v1–v5) yield 0 px in all 10 pairs and four points so the source is connected to virtual shadow maps.
 
-**probe** (temporary, not included in the commissions). At `shot`, the frozen frame is drawn 24 times in a row with `OPENGOTHIC_TAA=0` and `OPENGOTHIC_SSAO_HISTORY=0`. After each pass of VSM and each lighting step, the hash of its buffer on GPU is considered: the sum of the hashes of the pairs "index, value", it does not depend on the order of the flows. One run of the test bench shows which buffer changes first. Repeats 0 and 1 do not count: in them the frame still catches up with the state of the past (frames "section Second state").
+**probe** (temporary, not included in the commissions). At `shot`, the frozen frame is drawn 24 times in a row with `JIVAT_TAA=0` and `JIVAT_SSAO_HISTORY=0`. After each pass of VSM and each lighting step, the hash of its buffer on GPU is considered: the sum of the hashes of the pairs "index, value", it does not depend on the order of the flows. One run of the test bench shows which buffer changes first. Repeats 0 and 1 do not count: in them the frame still catches up with the state of the past (frames "section Second state").
 
 Number of different buffer states in 2–23 repeats, by points market, harbour, forest, island:
 
@@ -105,10 +105,10 @@ Editing - one line: `storeHiZValue(max(v, cur))`.
 ### What was verified and the source was not
 
 - The order of lamps in the light buffer: the hash of `LightGroup` slots at the moment of `shot` is the same in two runs (3401 slot, 1540 live).
-- Overflows VSM (`OPENGOTHIC_VSM_STATS=1`): page pool 468–1112 from 4096No slacks, no slacks, no slacks 5,6–78 thousand 524 288.
+- Overflows VSM (`JIVAT_VSM_STATS=1`): page pool 468–1112 from 4096No slacks, no slacks, no slacks 5,6–78 thousand 524 288.
 - Selection of lamps in `vsm_mark_omni_pages.comp` tile: the code results depend on the order of flows only when the candidates in the tile are larger than 256 or the two lamps on the selection boundary are of equal importance.  `pageTblOmni` is the same in all repetitions, although the order of `visibleLights` is different each time.
 - `vsm_clump_pages`, `vsm_list_pages`, `vsm_alloc_pages`, `vsm_merge_pages`, `vsm_visibility_pass`, `vsm_pack_draws`: the same output is the same in all repetitions.
-- Without VSM (`OPENGOTHIC_VSM=0`, the same probe), the illuminated scene differs only in 0 and 1 repeats, then 22 repeats are the same at all points. It is not a race, but a convergence (the next section).
+- Without VSM (`JIVAT_VSM=0`, the same probe), the illuminated scene differs only in 0 and 1 repeats, then 22 repeats are the same at all points. It is not a race, but a convergence (the next section).
 
 ### Type and price
 
@@ -152,7 +152,7 @@ It's discrete states again, not noise:
 - forest: same pixel (1321, 552) distinguishes y1, y2 from y3–y5 and x4  x2, x3;
 -  35 pixels of y3 run are the same coordinates as the 38 run pixels c1 in `main` (small 1–7 pixel spots on rocks, trees and roofs throughout the frame); 3 pixel run y1 - one spot (1492, 598–600).
 
-What is known: inside the frame, all VSM buffers are constant, and between the two runs the contents of the `clusters.ssbo` (cluster buffer differ the order in which streaming published objects). With `OPENGOTHIC_VSM=0`, there were no such states in five runs of the v series, but it went without a parallel load. No reason found; leftover [issue #946](https://github.com/kaifaty/GothicAI/issues/946).
+What is known: inside the frame, all VSM buffers are constant, and between the two runs the contents of the `clusters.ssbo` (cluster buffer differ the order in which streaming published objects). With `JIVAT_VSM=0`, there were no such states in five runs of the v series, but it went without a parallel load. No reason found; leftover [issue #946](https://github.com/kaifaty/GothicAI/issues/946).
 
 Not rules, because it's not a race and the result of the probe is not affected:
 

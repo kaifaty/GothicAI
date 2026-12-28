@@ -2,7 +2,7 @@
 # fresh NEWWORLD (day 0, 08:00), every NPC journalled every 5 game minutes (npc-day*.csv).
 # @headless
 # No `set time`: it teleports everyone to their routine point. Run it in two modes and compare:
-#   OPENGOTHIC_NPC_SIM_TIER=full BENCH_HOST=ryzen \
+#   JIVAT_NPC_SIM_TIER=full BENCH_HOST=ryzen \
 #     scripts/bench.sh npc-day-parity /absolute/out/full-1
 #   scripts/npc_day_parity.py /absolute/out/full-1 /absolute/out/simplified-1 \
 #     --tolerances scripts/bench/npc-day-parity.tolerances.json --out report.md

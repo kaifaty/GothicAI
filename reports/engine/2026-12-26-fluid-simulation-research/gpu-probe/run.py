@@ -27,7 +27,7 @@ def shaders():
         glsl(HERE / "swe.comp", f"{p}_fix16", f"-D{p}", "-DUV_FORMAT=rg16f")
         glsl(HERE / "swe.comp", f"{p}_win16", f"-D{p}", "-DUV_FORMAT=rg16f", "-DWINDOW")
     glsl(HERE / "trash.comp", "trash")
-    glsl(ROOT / "OpenGothic/shader/water/river_sim.comp", "river_sim")
+    glsl(ROOT / "Jivat/shader/water/river_sim.comp", "river_sim")
 
 
 def put(name, **arrays):

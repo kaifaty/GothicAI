@@ -1,7 +1,7 @@
-diff --git a/OpenGothic/common/game/gamesession.cpp b/OpenGothic/common/game/gamesession.cpp
+diff --git a/Jivat/common/game/gamesession.cpp b/Jivat/common/game/gamesession.cpp
 index 8ab71e585..fb8666f70 100644
---- a/OpenGothic/common/game/gamesession.cpp
-+++ b/OpenGothic/common/game/gamesession.cpp
+--- a/Jivat/common/game/gamesession.cpp
++++ b/Jivat/common/game/gamesession.cpp
 @@ -16,6 +16,7 @@
  #include "camera.h"
  #include "gothic.h"
@@ -115,10 +115,10 @@ index 8ab71e585..fb8666f70 100644
    Log::i("Done loading world[",world,"]");
    return std::move(game);
    }
-diff --git a/OpenGothic/common/resources.cpp b/OpenGothic/common/resources.cpp
+diff --git a/Jivat/common/resources.cpp b/Jivat/common/resources.cpp
 index edcef7160..66c5b2ebe 100644
---- a/OpenGothic/common/resources.cpp
-+++ b/OpenGothic/common/resources.cpp
+--- a/Jivat/common/resources.cpp
++++ b/Jivat/common/resources.cpp
 @@ -1,4 +1,5 @@
  #include "resources.h"
 +#include "loadprobe.h"
@@ -152,10 +152,10 @@ index edcef7160..66c5b2ebe 100644
    materialTextureCache.emplace(key,std::move(texture));
    return ret;
    }
-diff --git a/OpenGothic/common/world/world.cpp b/OpenGothic/common/world/world.cpp
+diff --git a/Jivat/common/world/world.cpp b/Jivat/common/world/world.cpp
 index 9611132a0..88ee591e4 100644
---- a/OpenGothic/common/world/world.cpp
-+++ b/OpenGothic/common/world/world.cpp
+--- a/Jivat/common/world/world.cpp
++++ b/Jivat/common/world/world.cpp
 @@ -29,6 +29,7 @@
  #include "resources.h"
  #include "frameprofile.h"
@@ -179,7 +179,7 @@ index 9611132a0..88ee591e4 100644
      auto worldCloth=WorldCloth::extract(worldMesh);
  
 -    auto wdynamicFut = std::async(std::launch::async, [&]() {
-+    const bool probeSerial = std::getenv("OPENGOTHIC_LOADPROBE_SERIAL")!=nullptr;
++    const bool probeSerial = std::getenv("JIVAT_LOADPROBE_SERIAL")!=nullptr;
 +    const auto probeLaunch = probeSerial ? std::launch::deferred : std::launch::async;
 +    double probePhysicsMs = 0, probeViewMs = 0;
 +    auto wdynamicFut = std::async(probeLaunch, [&]() {
@@ -262,10 +262,10 @@ index 9611132a0..88ee591e4 100644
    }
  
  World::~World() {
-diff --git a/OpenGothic/common/worldbase.cpp b/OpenGothic/common/worldbase.cpp
+diff --git a/Jivat/common/worldbase.cpp b/Jivat/common/worldbase.cpp
 index acbf8de5e..71ef3176e 100644
---- a/OpenGothic/common/worldbase.cpp
-+++ b/OpenGothic/common/worldbase.cpp
+--- a/Jivat/common/worldbase.cpp
++++ b/Jivat/common/worldbase.cpp
 @@ -2,6 +2,7 @@
  
  #include "worldchunks.h"
@@ -298,10 +298,10 @@ index acbf8de5e..71ef3176e 100644
      mesh.name = data.name;
      mesh.bbox = data.bbox;
      result.triangles = mesh.polygons.material_indices.size();
-diff --git a/OpenGothic/lib/Tempest/Engine/gapi/metal/mtdevice.mm b/OpenGothic/lib/Tempest/Engine/gapi/metal/mtdevice.mm
+diff --git a/Jivat/lib/Tempest/Engine/gapi/metal/mtdevice.mm b/Jivat/lib/Tempest/Engine/gapi/metal/mtdevice.mm
 index 84bb9e088..28063b778 100644
---- a/OpenGothic/lib/Tempest/Engine/gapi/metal/mtdevice.mm
-+++ b/OpenGothic/lib/Tempest/Engine/gapi/metal/mtdevice.mm
+--- a/Jivat/lib/Tempest/Engine/gapi/metal/mtdevice.mm
++++ b/Jivat/lib/Tempest/Engine/gapi/metal/mtdevice.mm
 @@ -36,10 +36,14 @@
    return std::min<MTL::LanguageVersion>(MTL::LanguageVersion3_1, opt->languageVersion());
    }
@@ -317,10 +317,10 @@ index 84bb9e088..28063b778 100644
  
    if(std::strcmp(impl->name()->utf8String(), "Apple Paravirtual device")==0)
      throw std::system_error(Tempest::GraphicsErrc::NoDevice, "Apple Paravirtual device is not supported");
-diff --git a/OpenGothic/lib/Tempest/Engine/gapi/vulkan/vallocator.cpp b/OpenGothic/lib/Tempest/Engine/gapi/vulkan/vallocator.cpp
+diff --git a/Jivat/lib/Tempest/Engine/gapi/vulkan/vallocator.cpp b/Jivat/lib/Tempest/Engine/gapi/vulkan/vallocator.cpp
 index dd889866f..dafe5f080 100644
---- a/OpenGothic/lib/Tempest/Engine/gapi/vulkan/vallocator.cpp
-+++ b/OpenGothic/lib/Tempest/Engine/gapi/vulkan/vallocator.cpp
+--- a/Jivat/lib/Tempest/Engine/gapi/vulkan/vallocator.cpp
++++ b/Jivat/lib/Tempest/Engine/gapi/vulkan/vallocator.cpp
 @@ -1,3 +1,4 @@
 +#include <atomic>
  #if defined(TEMPEST_BUILD_VULKAN)
@@ -361,11 +361,11 @@ index dd889866f..dafe5f080 100644
  
    lastFree = m;
    lastSize = size;
-diff --git a/OpenGothic/common/loadprobe.h b/OpenGothic/common/loadprobe.h
+diff --git a/Jivat/common/loadprobe.h b/Jivat/common/loadprobe.h
 new file mode 100644
 index 000000000..50d38d551
 --- /dev/null
-+++ b/OpenGothic/common/loadprobe.h
++++ b/Jivat/common/loadprobe.h
 @@ -0,0 +1,102 @@
 +#pragma once
 +// Temporary load probe for reports/engine/2026-10-seamless-world (not for main).

@@ -2,7 +2,7 @@
 from pathlib import Path
 
 
-COMMON = Path(__file__).resolve().parents[2] / "OpenGothic/common"
+COMMON = Path(__file__).resolve().parents[2] / "Jivat/common"
 SOURCE = (COMMON / "testbench.cpp").read_text()
 LOOP_SOURCE = (COMMON / "testbench_loop.cpp").read_text()
 REPORT_SOURCE = (COMMON / "testbench_report.cpp").read_text()

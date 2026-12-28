@@ -7,16 +7,16 @@ Comparison base: `main` (`b3dede371`, after PR #1928)
 ## 1. How it works now and what numbers
 
 Audit `Full`-NPC in `NEWWORLD.ZEN` (photo `t=60m` `npc-day.csv`) showed:
-- In the dash `NpcSimTier::Full` are 252–342 `AiFar2`-NPC (range 59–267 m median 147 m) because `NpcSimTiers::desired()` (`OpenGothic/common/world/npcsimtier.cpp:76-77`) tied to `ChunkResidency::State::Near` (ring of entry 128 uh, exit 192 m). This binding is secured by the `OpenGothic/tests/worldbase_contract.cpp:723-728` contract, so you can not change the radius of `Full`.
+- In the dash `NpcSimTier::Full` are 252–342 `AiFar2`-NPC (range 59–267 m median 147 m) because `NpcSimTiers::desired()` (`Jivat/common/world/npcsimtier.cpp:76-77`) tied to `ChunkResidency::State::Near` (ring of entry 128 uh, exit 192 m). This binding is secured by the `Jivat/tests/worldbase_contract.cpp:723-728` contract, so you can not change the radius of `Full`.
 -  `FrameProfile` after PR #1925 and PR #1928 showed what physics (`DynamicWorld::tick`) and `moveVirtual` grow squarely out of number NPC (`city` 1 053 NPC vs `city_scale` 2 553 NPC):
   - `physics` (minus cloth/water/destruction): `city` 0.51 ms, `tower` 0.35 ms `city_scale` **1.75 ms** (growth ×3.4 with population growth ×2.4).
   - `npc_full_tick`  `npc_simplified_tick` causes `DynamicWorld::NpcItem::moveVirtual()` to move NPC.
 
- `OpenGothic/common/physics/` code analysis reveals three specific square/extra pass:
+ `Jivat/common/physics/` code analysis reveals three specific square/extra pass:
 
 1. **`DynamicWorld::tick()` → `finishNpcSupport` → `carryVirtual` → superfluous `clipNpc` (O(N²) on shot-by-frame)**
-   - `OpenGothic/common/physics/dynamicworld.cpp:737-744` in each frame, he collects all of them NPC  `npcList->body` and `npcList->frozen` with `virtualCharacter != nullptr && !npcUsesSimplifiedMovement` (~700 NPC in `city`, ~1 600 in `city_scale`) and causes `host->finishNpcSupport(*npc, dt)` → `MoveAlgo::carryCharacterVirtual(dt)` → `NpcItem::carryVirtual(dt)` → `implMoveVirtual({}, dt, ..., carry=true)`.
-   -  `OpenGothic/common/physics/dynamicworld_npc.cpp:373-379` **up to** calls `obj->virtualCharacter->carry(dt)` are called `clipNpc(initial + displacement, ...)`.
+   - `Jivat/common/physics/dynamicworld.cpp:737-744` in each frame, he collects all of them NPC  `npcList->body` and `npcList->frozen` with `virtualCharacter != nullptr && !npcUsesSimplifiedMovement` (~700 NPC in `city`, ~1 600 in `city_scale`) and causes `host->finishNpcSupport(*npc, dt)` → `MoveAlgo::carryCharacterVirtual(dt)` → `NpcItem::carryVirtual(dt)` → `implMoveVirtual({}, dt, ..., carry=true)`.
+   -  `Jivat/common/physics/dynamicworld_npc.cpp:373-379` **up to** calls `obj->virtualCharacter->carry(dt)` are called `clipNpc(initial + displacement, ...)`.
    - Primary `carry == true`:
      - `displacement == {0,0,0}`,  `clipNpc(initial, ...)` cannot mathematically cut off any neighbor (`depth > depth + 0.01f` is always false);
      -  `requested` results are not transmitted to `carry(dt)`;
@@ -24,13 +24,13 @@ Audit `Full`-NPC in `NEWWORLD.ZEN` (photo `t=60m` `npc-day.csv`) showed:
    - Bottom line: ~737 thousand iterations/frames in `city` and **~4.1 million iterations/frames** in `city_scale` are thrown away on every frame within the zone `physics`.
 
 2. **`clipNpc()` in `implMoveVirtual()` (O(N²) each `moveVirtual`)**
-   - `OpenGothic/common/physics/dynamicworld_npc.cpp:307-325` for each `moveVirtual()` (and twice per step: `request` and `resolved`) makes a complete linear scan of both `npcList->body` and `npcList->frozen` lists, although:
+   - `Jivat/common/physics/dynamicworld_npc.cpp:307-325` for each `moveVirtual()` (and twice per step: `request` and `resolved`) makes a complete linear scan of both `npcList->body` and `npcList->frozen` lists, although:
      - `npcList->body` already indexed by the `NpcContactGrid` (`cells`, 512 cm cell, returns the sorted slot list in exact original order);
      - `npcList->frozen` sorted by `x` (except for a rare frame of teleport frozen NPC to the nearest `tickAabbs()`).
    - In addition, with `obstacles.empty()` (~95% calls), `clipNpc()` still turns the cycle of stepping with `implSetPosition()` and `cells->move()` calls for the sake of return `initial + delta`.
 
 3. ** `frozen` Unconditional Sorting in `NpcBodyList::tickAabbs()` (`O(N log N)` on each frame)**
-   - `OpenGothic/common/physics/dynamicworld_internal.h:608-644` each frame passes all `frozen` and causes `adjustSort()` (`std::sort`  1 000–2 500 records + `frozen`), even if no NPC has entered or left `frozen`.
+   - `Jivat/common/physics/dynamicworld_internal.h:608-644` each frame passes all `frozen` and causes `adjustSort()` (`std::sort`  1 000–2 500 records + `frozen`), even if no NPC has entered or left `frozen`.
 
 ## 2. How to decide and what traps
 
@@ -39,7 +39,7 @@ Audit `Full`-NPC in `NEWWORLD.ZEN` (photo `t=60m` `npc-day.csv`) showed:
   -  Jolt `EMotionType::Static` never switches to dynamic (`SetMotionType` in `ragdoll.cpp` switches only `Kinematic <-> Dynamic` in both cases `IsStatic() == false`).
   - Store `bool groundDynamic = false` on `VirtualCharacter::Impl` and `size_t dynamicSupportCount = 0` counter on `CollisionWorld::Impl`.
   - If `world->hasDynamicCharacterSupport() == false`, `DynamicWorld::tick()` skips the `riders` cycle by O(1). If there is a dynamic support, only characters with `hasDynamicSupport() == true` are checked, and in `implMoveVirtual()`, a useless pre-call is missed in `carry == true`  `clipNpc`.
-- **Trap in `NpcBodyList::onMove()` (checked by the `OpenGothic/tests/physics_contract_npc.cpp:215-231`):**
+- **Trap in `NpcBodyList::onMove()` (checked by the `Jivat/tests/physics_contract_npc.cpp:215-231`):**
   -  `onMove()` `(frozen[i-1].x < x) && (x < frozen[i+1].x)` Testing Uses Old `x = fr.x` Before Recording `fr.x = fr.body->pos.x`. Contract test `physics_contract_npc.cpp:227-231` **plainly** this is the first step (in the same behavior `x` neighbor's body remains in `frozen`and only at the next step will it be transferred to `body`).
   - Therefore, the condition of awakening in `onMove()` **unchangeable**. Instead, we track the `frozenSorted` flag: if the `fr.x = fr.body->pos.x` record breaks the monotony with neighbors, we will put it on the map `frozenSorted = false; frozenDirty = true;`.  `frozenSorted == true` `clipNpc` makes `std::lower_bound`/`std::upper_bound` by `frozen` (exact initial order) in a rare post-transport frame (`!frozenSorted`) safely rolls back to the `frozen` line scan to the nearest `tickAabbs()`.
   - Also, when returning early to the `NpcItem::setPosition()` (`walk && walkPhysicsFrame == walk->visibleFrame()`) synchronize `frozen[i].x` with  `lastMove`/`frozen` must be maintained without changing the `frozen[i].x == frozen[i].body->pos.x`.
@@ -52,7 +52,7 @@ Audit `Full`-NPC in `NEWWORLD.ZEN` (photo `t=60m` `npc-day.csv`) showed:
 1. **Physics and layers contracts:**
    - `gothic-physics-contract` (including tests of movable supports and `physics_contract_npc.cpp`) — 100% pass.
    - `engine-platform-link`, `engine-rpg-link`, `scripts/engine_layers.py`, `scripts/debt.py` — 0 newer.
-   - **`scripts/island.sh` on Ryzen** (we must, because we are correcting the files of the layer `platform`: `OpenGothic/common/physics/*`).
+   - **`scripts/island.sh` on Ryzen** (we must, because we are correcting the files of the layer `platform`: `Jivat/common/physics/*`).
 2. **Byte-byte parity of simulation:**
    - Mac `day30` — 0 differentiation `main` (`b3dede371`).
    - 24- `npc-day-parity` on `dev-ubuntu` — 0 differences (`cmp` by `npc-day.csv` / `npc-day-summary.json`) from the reference `.bench/npc-day-parity-20261130-230323`.

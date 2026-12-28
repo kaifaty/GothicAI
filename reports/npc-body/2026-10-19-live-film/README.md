@@ -56,7 +56,7 @@ Points are applied to the head from the corresponding track; yellow - NPC 1, blu
 
 ## Checks
 
-- `cmake --build OpenGothic/build --target Gothic2Notr -j 6` — successfully.
+- `cmake --build Jivat/build --target Gothic2Notr -j 6` — successfully.
 - `cd body-service && uv run pytest -q ../scripts/tests/test_body_replay_film.py ../scripts/tests/test_body_live_film.py ../scripts/tests/test_body_live_capture.py ../scripts/tests/test_body_live_bench_contract.py` — **80 passed**.
 - All five `body_live_film.py labels` exports have passed the thresholds: active ≥10; passive ≥5 posture `wait_200`.
 - `ffprobe`,  WAV and nine PNG tests successfully; three files on 25 s, without silence WAV.

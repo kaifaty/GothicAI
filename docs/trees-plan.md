@@ -2,6 +2,8 @@
 
 Status: plan, 2026-11-18.  2026-11-18 user decided to write down six measures to reduce the cost of trees in the plan and lead them step by step; the task is set by the leading session Claude, performs Codex (`gpt-6.2-sol`, `ultra`).
 
+See the [forest architecture and phased rollout](forest-architecture.md) for the mixed grove, renderer selection and ecosystem milestones.
+
 Frames:
 - the type of spruce A and its movement in the wind is accepted by the user (2026-11-17, 2026-11-18): the steps of the plan do not change them, except for the step 5, which is only with the consent of the user;
 - the view of each step that is visible to the eye, takes the user on the clip; the video and video clips are being watched by the host;
@@ -10,24 +12,104 @@ Frames:
 
 ## How it works now
 
+### Mixed grove pilot at Akil's farm
+
+The [layout sidecar](../scripts/content/tree_grove.json) is input to the offline
+[exporter](../scripts/content/tree_grove.py). Run the [reference export](#mixed-grove-reference-export)
+with an additional `--layout scripts/content/tree_grove.json` argument. Use a fresh
+output directory and the NEWWORLD folder containing chunks, scene.json and waynet.json.
+The engine reads the standard `worlds/NEWWORLD/vobs.d/grove.json`, replacement
+landscape chunks and the shared tree meshes and materials. Omit the content overlay to disable it.
+Omit the layout argument to export the original four reference trees.
+
+Version 1 uses world XZ centimetres. Bounds are min X, min Z, max X, max Z.
+Circles are centre X, centre Z and radius. A pinned oak or spruce claims its
+place before procedural stands. An invalid pin fails the build. Each stand
+samples 192 points in a disk in file order. Its ID and the global seed determine
+its random stream. The oak share is a candidate probability, not a quota.
+Keys depend on stand and sample index, never on the number of accepted trees.
+Keep the seed and IDs unchanged for comparisons.
+
+The root footprint (4.5 m for oak and 2.1 m for spruce) must clear protected
+circles, openings, solid placements, road, field, water and structure bounds,
+and waynet edges with another 1.75 m of clearance. Spacing radii of 10.5 m
+and 4.75 m permit partial canopy overlap. Oaks fit the terrain plane, spruces
+use a ground probe. These conservative 2D tests can overexclude stacked terrain.
+They do not certify crown clearance, navigation, or collisions. The pilot has
+no collision for the new trees and no ecosystem state. Removing the overlay
+restores the original world, including its tree collision.
+
+The supplied `replace_existing` layout is restricted to the NW_FARM2 rectangle.
+It removes standing Model placements by key and filters two forest meshes baked
+into the landscape. Connected components cross chunk boundaries. For this
+specific forest, the 53-face hardwood stems and BARK_02 pine stems own the
+nearest islands of their species in XZ. Stem centres use half-open bounds.
+Detached foliage ownership is an approximation near the boundary. Stumps,
+logs, shrubs and ground remain. Keep the GLBs and VOB operations together.
+Use a matching `content-convert` for the index, changed WCBs, cloth and far
+tiles. The exporter runs the normal world cook and verification when available.
+Build in an empty location, separate from other edits of these same chunks.
+
+In replacement mode, retained crown bounds constrain new trees. Two light
+windows reserve the entire crown footprint and its projected shadow at noon.
+The estimate uses the direction in `Sky::updateLight` at the lowest sampled ground height in each window (1 m grid), with
+18.5/5.4 m crown radii and 29.5/18.5 m height bounds for oak/spruce. Terrain,
+wind, other times of day and shadows from outside the site can change the
+result. No scene-wide lighting, shader or exposure adjustment is applied.
+Omit `replace_existing` for additive placement with root clearance only.
+
+The optional `understory` object gives upper limits per adult for 13 m poles,
+7 m young spruces, 2.8 m saplings and the local NW_NATURE_BUSH_56P shrub.
+Each stratum tries up to 18 positions per original parent in a 6–17.5 m sector.
+Placement proceeds tall to short regardless of JSON key order. Stable random
+streams use the parent key, stage and layout seed. Understory never seeds more
+understory. The original adults win all conflicts. Omit both `understory` and
+`vary_crowns` to reproduce the sparse 24-tree layout with both light windows.
+
+The three spruce profiles change stem dimensions, branch arrangement and
+seed at export. Each adds three shared GLBs, reuses the adult materials and
+has its own root and crown clearance. Distant saplings retain 48% of triangles
+to preserve wind-bearing limbs. The shrub reuses the base visual and its
+local pivot offset. These are static placements without growth or collision.
+Age variants of the oak and a simulation of competition are still pending.
+
+The pilot enables `vary_crowns` in the layout. After all positions are final,
+each spruce stage uses three shared forms with the same materials. The original
+keeps its full skirt. SPIRE starts higher with shorter rising limbs. OPEN uses
+more gaps, asymmetric reach and drooping lower branches. Each variant is built
+from a separate fixed seed, keeping the three LODs on one scaffold. The
+exporter rejects spruce geometry outside the placement radius or height.
+
+Pinned spruces keep their original form. Within each stage, assign the rest
+by stable key. The layout seed and key order the choices, excluding the forms
+of the two nearest already assigned neighbours. Later assignments can still
+create matching pairs. Omit only `vary_crowns` to restore one form per stage
+with identical positions, rotations, age mix, oak and shrub geometry. No
+runtime selector or per-instance material is required.
+
+Compare [tree-mixed](../scripts/bench/tree-mixed.bench) with the previous
+additive overlay and the replacement on the same build. Each camera samples
+four seconds at normal cadence before the shot. Check all seven captures, the layer count and repeated exports. The
+older tree-grove route is a separate model inspection away from NW_FARM2.
+
 The material of the tree is declared a field `"foliage": {"anchor": "tree"}`; snag GLB with `COLOR_0`.
 
 | What | State | Document |
 |---|---|---|
 | Wind: trunk, branches in length, needles; gusts on the crown | user-accepted | [`tree-wind.md`](../reports/engine/2026-11-16-modern-trees/tree-wind.md) |
-| The wind is stained with distance: needles, legs, trunk | switched on, `OPENGOTHIC_TREE_WIND_FADE=0` turned off | ibid., section 4 |
+| The wind is stained with distance: needles, legs, trunk | switched on, `JIVAT_TREE_WIND_FADE=0` turned off | ibid., section 4 |
 | Bilateral submissions | included | [`two-sided.md`](../reports/engine/2026-11-16-modern-trees/two-sided.md) |
 | The light of the crown on the openness from the top | user-accepted | [`crown-light.md`](../reports/engine/2026-11-16-modern-trees/crown-light.md) |
-| Crohns excluded from state passage of barriers | switched on, `OPENGOTHIC_HIZ_SKIP_CROWNS=0` turned off | [`hiz-occluders.md`](../reports/engine/2026-11-16-modern-trees/hiz-occluders.md) |
-| Precise `HiZ` Main View Reads Crossed Texels. The box of wood is taken on the material and selected GLB with a damping supply of wind |  `OPENGOTHIC_HIZ_PRECISE=0` or `[INTERNAL] hizPrecise=0` returns to the previous rule | [`tree-hidden.md`](../reports/engine/2026-11-16-modern-trees/tree-hidden.md#step-3a-whats-built) |
-| LOD by the contribution of the crown to the main | enabled in the GPU slice and HiZ history, including parallel recording; `OPENGOTHIC_TREE_COVERAGE_LOD=0` switch off | [Mechanism and reception](../reports/engine/2026-11-16-modern-trees/tree-coverage-lod.md) |
-| Biphase cutting of oils. The winners of the last frame replenish the depth of the current frame, closed clusters are shot on it. The `GBuffer` color is drawn once. When reassembling the history, the engine reuses GPU buffers of commands and blocks, if the layout of the blocks remains the same. The barriers, early depth and `GBuffer` use the invariant position of the vertex, including the vertex Metal. The test standard draws `pMain` step 3and write down ID breakdown 3 | enabled on supported hardware, `OPENGOTHIC_HIZ_HISTORY=0` or `[INTERNAL] hizHistory=0` returns the 3 step | [`tree-hidden.md`](../reports/engine/2026-11-16-modern-trees/tree-hidden.md#step-3b-whats-built) |
+| Crohns excluded from state passage of barriers | switched on, `JIVAT_HIZ_SKIP_CROWNS=0` turned off | [`hiz-occluders.md`](../reports/engine/2026-11-16-modern-trees/hiz-occluders.md) |
+| Precise `HiZ` Main View Reads Crossed Texels. The box of wood is taken on the material and selected GLB with a damping supply of wind |  `JIVAT_HIZ_PRECISE=0` or `[INTERNAL] hizPrecise=0` returns to the previous rule | [`tree-hidden.md`](../reports/engine/2026-11-16-modern-trees/tree-hidden.md#step-3a-whats-built) |
+| LOD by the contribution of the crown to the main | enabled in the GPU slice and HiZ history, including parallel recording; `JIVAT_TREE_COVERAGE_LOD=0` switch off | [Mechanism and reception](../reports/engine/2026-11-16-modern-trees/tree-coverage-lod.md) |
+| Biphase cutting of oils. The winners of the last frame replenish the depth of the current frame, closed clusters are shot on it. The `GBuffer` color is drawn once. When reassembling the history, the engine reuses GPU buffers of commands and blocks, if the layout of the blocks remains the same. The barriers, early depth and `GBuffer` use the invariant position of the vertex, including the vertex Metal. The test standard draws `pMain` step 3and write down ID breakdown 3 | enabled on supported hardware, `JIVAT_HIZ_HISTORY=0` or `[INTERNAL] hizHistory=0` returns the 3 step | [`tree-hidden.md`](../reports/engine/2026-11-16-modern-trees/tree-hidden.md#step-3b-whats-built) |
 | With the complete re-creation of the texture bank of the current frame slot, the HiZ history graphical commands with arrays reuse a separate set of array descriptors. Vulkan selects compatible shader options and layout of two sets. Point updates of the bank, computational commands, other passes, Vulkan with a descriptor heap and other backends use a regular binding | automatically in the history passage on Vulkan with descriptor sets | [Pixel reconciliation and measurement](../reports/engine/2026-11-16-modern-trees/tree-optimization.md#separate-descriptors-in-the-aisle-with-history-in-the-re-creation-of-arrays-2026-11-23) |
-| Levels of detail: up to four rough grids in the `levels` field, hard shift in height on the screen, the rays see the roughest level | switched on, `OPENGOTHIC_MESH_LEVELS=0` turned off | [`tree-lod.md`](../reports/engine/2026-11-16-modern-trees/tree-lod.md) |
-| Local slice of needles by recording `hierarchy` in `meshes.json`. Complementary mask smoothly replaces the daughter slice by the parent, then 3D-el with wood - imposter in the 56–46 px band at the threshold 49 px. Mesh-the path provides the cut-off nodes in whole groups on 2–8. On solar m3, the total needle is replaced by L1 if the height with wind reserve and scale does not exceed the 800 of virtual level texels. The pitch retains the previous team and complementary mask. GLB wood and shadow patterns change in bands around the thresholds of levels (400–50 px) and shadow (scales full L1 → L2 → L4 on 800, 400 and 240 px). The second cluster draws the rough side, the shadow divides cells across the light. Solar m7/m8 take one L4if the diagonal of the tree with the maximum margin for wind among its materials and the scale of the specimen is placed in the threshold L4 virtual-texel | pilot is off by default. `OPENGOTHIC_TREE_BOUGH_LOD=1`  `[INTERNAL] treeBoughLod=1` includes, `[INTERNAL] treeBoughLodCpu=1` selects CPU standard. Shaders of the joint are used only for static meds with a loaded hierarchy | [junction](../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#imposter-joint-dissolution), [change-of-wood](../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#smooth-change-of-wood-and-shade), [off-scheme](../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#the-price-of-the-circuit-off), [price-in](../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#cheap-cut-out-drawing) |
-| LOD by the contribution of the crown to the main | Prototype for `OPENGOTHIC_TREE_COVERAGE_LOD=1` | [Conditions and measurements](../reports/engine/2026-11-16-modern-trees/tree-coverage-lod.md#prototype) |
-| Imposter of its static mix: baked views in the last stage of `levels`, standard lighting through the G buffer, the latest GLB for rays and backup shadow | switched on, `OPENGOTHIC_IMPOSTORS=0` or `[INTERNAL] impostors=0` turned off | [`tree-impostor.md`](../reports/engine/2026-11-16-modern-trees/tree-impostor.md) |
-| The shadows of the tree move from GLB images to their rough level below `[INTERNAL] shadowLevelNearPx` in terms of the size of the image 1080p. To return the height must reach 110 % of the threshold. It's a default 800 and 880 px. Outside the pilot hierarchy, the sun and the lamps use the same step. VSM takes the slugs whose spheres touch the page entry. In sunny pages, the mesh shader of needles cuts off the triangle if all three vertices after the wind lie behind the same edge of the record. Ere with hierarchy for which `OPENGOTHIC_TREE_BOUGH_LOD` bands are included use a fixed boundary 800 px. The trial selection misses them. | `OPENGOTHIC_SHADOW_LEVEL_NEAR_PX` set-up 400 px. `OPENGOTHIC_SHADOW_LEVELS=0`  `[INTERNAL] shadowLevels=0` returns GLB images | [Threshold and counters](../reports/engine/2026-11-16-modern-trees/tree-shadow-cost.md#600-px-threshold-sample-and-pair-breakdown) |
+| Levels of detail: up to four rough grids in the `levels` field, hard shift in height on the screen, the rays see the roughest level | switched on, `JIVAT_MESH_LEVELS=0` turned off | [`tree-lod.md`](../reports/engine/2026-11-16-modern-trees/tree-lod.md) |
+| Local slice of needles by recording `hierarchy` in `meshes.json`. Complementary mask smoothly replaces the daughter slice by the parent, then 3D-el with wood - imposter in the 56–46 px band at the threshold 49 px. Mesh-the path provides the cut-off nodes in whole groups on 2–8. On solar m3, the total needle is replaced by L1 if the height with wind reserve and scale does not exceed the 800 of virtual level texels. The pitch retains the previous team and complementary mask. GLB wood and shadow patterns change in bands around the thresholds of levels (400–50 px) and shadow (scales full L1 → L2 → L4 on 800, 400 and 240 px). The second cluster draws the rough side, the shadow divides cells across the light. Solar m7/m8 take one L4if the diagonal of the tree with the maximum margin for wind among its materials and the scale of the specimen is placed in the threshold L4 virtual-texel | pilot is off by default. `JIVAT_TREE_BOUGH_LOD=1`  `[INTERNAL] treeBoughLod=1` includes, `[INTERNAL] treeBoughLodCpu=1` selects CPU standard. Shaders of the joint are used only for static meds with a loaded hierarchy | [junction](../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#imposter-joint-dissolution), [change-of-wood](../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#smooth-change-of-wood-and-shade), [off-scheme](../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#the-price-of-the-circuit-off), [price-in](../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#cheap-cut-out-drawing) |
+| LOD by the contribution of the crown to the main | Prototype for `JIVAT_TREE_COVERAGE_LOD=1` | [Conditions and measurements](../reports/engine/2026-11-16-modern-trees/tree-coverage-lod.md#prototype) |
+| Imposter of its static mix: baked views in the last stage of `levels`, standard lighting through the G buffer, the latest GLB for rays and backup shadow | switched on, `JIVAT_IMPOSTORS=0` or `[INTERNAL] impostors=0` turned off | [`tree-impostor.md`](../reports/engine/2026-11-16-modern-trees/tree-impostor.md) |
+| The shadows of the tree move from GLB images to their rough level below `[INTERNAL] shadowLevelNearPx` in terms of the size of the image 1080p. To return the height must reach 110 % of the threshold. It's a default 800 and 880 px. Outside the pilot hierarchy, the sun and the lamps use the same step. VSM takes the slugs whose spheres touch the page entry. In sunny pages, the mesh shader of needles cuts off the triangle if all three vertices after the wind lie behind the same edge of the record. Ere with hierarchy for which `JIVAT_TREE_BOUGH_LOD` bands are included use a fixed boundary 800 px. The trial selection misses them. | `JIVAT_SHADOW_LEVEL_NEAR_PX` set-up 400 px. `JIVAT_SHADOW_LEVELS=0`  `[INTERNAL] shadowLevels=0` returns GLB images | [Threshold and counters](../reports/engine/2026-11-16-modern-trees/tree-shadow-cost.md#600-px-threshold-sample-and-pair-breakdown) |
 | Whole L4 Eats with Hierarchy on Sun Pages `m7–m8`. Engine checks spruce diameter with wind reserve in texel pages. If the diameter fits the L4 threshold, the bark and needles pick it together. The spheres of individual meslets are routinely selected by atlas recording | when `treeBoughLod` and `shadowLevels` are included and loaded L4.  `shadow levels full` test bench team returns full shadow | [Time-by-time reconciliation and A/B/B/A](../reports/engine/2026-11-16-modern-trees/tree-shadow-cost.md#l4-sun-paged-m7m8-2026-11-24) |
 | Needles with a hierarchy from 225 to 914 px with 1080p solarize `m0–m6` copyright L4. In the near-band, L4 takes up the share of L1, keeping the mask full of needles. The rest of the bands within the range are drawn by the owner of the crown entirely. | when `treeBoughLod` and `shadowLevels` are included and loaded L4 | [party 1](../reports/engine/2026-11-16-modern-trees/tree-8ms.md#5-procedure-and-budget-for-runs) |
 | On `m4–m6` ’s sun pages, fog requests retain a mark on whether the atlas record covers the surface of the atlas GBuffer. Whole L4 take records without such marks in their rectangle and in stock for one page for the filter. Page size and receiver depth are maintained | the same `treeBoughLod`, `shadowLevels` and L4 | [Color reconciliation in motion and A/B/B/A](../reports/engine/2026-11-16-modern-trees/tree-shadow-cost.md#l4-fog-paper-m5m6) |
@@ -56,6 +138,87 @@ With its shadow level, demand has held within 524 288 pairs on all types. Peak -
 ** 2026-11-26 final solution: result accepted, program closed without prototypes.** The objective of the 8 ms P50 full frame refers to the far and outer views of the forest where it is performed (~6,5–7 ms with 300 m). Inside a dense forest of 1 024 firs on RTX 3080 with the accepted crown species, the limit is confirmed by measurements and models ~11,9 ms P50 on 1 and ~15,0 ms batch control on crown-fix to measures; favorable full visibility buffer model with light foliage, async queues and ECS gives the floor ~10,4 / ~12,1 ms - the gate of winning ≥4,15 ms does not pass. Records: [note 8 ms](../reports/engine/2026-11-16-modern-trees/tree-8ms.md), [variant](../reports/engine/2026-11-16-modern-trees/tree-8ms-variants.md), [designs and gates](../reports/engine/2026-11-16-modern-trees/tree-8ms-designs.md), [plan VB](renderer-vb-plan.md), [current-limiter](../reports/engine/2026-11-16-modern-trees/tree-8ms.md#current-limiter-2026-11-26).
 
 The previous fence of the sample price remains a historical landmark up to 4 ms of video card over control, of which `GBuffer` ≤ 2,5 ms shadow ≤ 1 ms, GI and screens ≤ 0,5 ms; main passage - no more than ~10 million triangles per forest. By measuring the step 3 frame fit in +4 ms with 300 m and at the border with 100 m (+3,97 ms).
+
+### Oriented needle samples
+
+For the voxel-only spruce comparison, pass `--oriented-crown` to
+`content-convert cook-tree-clod` with the FIRG source, rig, `--shoots`
+and `--crown-motion adaptive`. Use a separate target GLB. The converter
+keeps the trunk, promotes the finest voxel level to the near cut and omits
+the polygon shoot sidecar. Omit the option for the usual hybrid. Existing
+spherical assets still use format 2. Format 3 requires a matching engine.
+
+In `clustervoxels.cpp` triangles at least three times as long as their
+altitude contribute an area-weighted outer product of their longest
+edge in rest space. Collapse the sums with the grid. In `crownbake.inl`
+keep the dominant axis if it accounts for at least two thirds of the
+sampled area. Each occupied cell carries the original material and
+centroid/radius word and one extra word for an octahedral axis (two
+signed normalized 16-bit components). Zero selects spherical coverage.
+
+The camera and VSM share `voxelSurfaceHit` in `cluster_voxel_decode.glsl`.
+Squash the ray and its offset along the axis by four before intersecting
+a sphere of radius r/2. This gives semi-axes 2r, r/2, r/2 and preserves
+the ray parameter inside the current cell. It preserves side-on area
+before clipping, not end-on coverage. The subpixel VSM shortcut still
+uses block coverage. Ray tracing proxies approximate the ellipsoid with
+an oriented octahedron. Instances share pages and the tile queue layout.
+
+Compare the same Forest59 placement hash, five distances and flight
+against spherical crowns and the hybrid. Check close shape, gaps in
+the silhouette, GPU cost and board peak before adopting the format.
+Keep this cook opt-in while the quality or frame budget is unresolved.
+
+## Voxel blocks close to the camera
+
+When a voxel block crosses the eye plane its projected rectangle can fill
+the viewport. A single 64-thread workgroup used to trace that whole rectangle.
+With fine Hi-Z and 64-bit visibility, the brick-only camera pass in
+`vis_voxel_raster.comp` now queues projections of at least 16,384 pixels.
+`VisBuffer` dispatches `VisBuffer-Voxel-Large` per slice. Up to 1,024
+workgroups share each projection and reuse its packed transform, occupancy,
+depth bound and visibility ID. The 1,024-entry scratch queue is reused between
+slices. The workgroup handles projections of 512 to 16,383 pixels and
+queue overflow in 8×8 tiles. Mip 1 of the fine pyramid bounds the farthest
+depth over the entire tile. Reject only when the nearest possible block
+depth exceeds that bound. Clip surviving tiles to the projection and
+keep the per-pixel depth test. Smaller projections use the pixel list.
+
+`VisBuffer` clears tile counts once per camera pass. Each slice has its
+own job and active tile counters. One workgroup consumes each active
+tile and clears its count before the next slice reuses the list. Overflow
+coordinates reuse the completed pixel list's ray storage. The camera shader
+appends surviving references to shared 8×8 screen tiles and schedules
+`VisBuffer-Voxel-Tiles` only for active tiles. One group ranks up to 32
+references by conservative near depth. Each lane maintains the closest
+packed depth and visibility ID for one pixel. Stop only beyond the depth
+tolerance, so equal-depth candidates still compete by ID. The group writes
+at most once per pixel. The diagnostic variant counts the skipped candidates
+without launching their rays.
+
+The scratch space holds up to 65,536 projections per slice. The first
+262,144 tiles have reference lists. If any limit is reached, rasterize just
+the excess coverage directly. At 2560×1440 the scratch buffers request
+about 11.47 MiB. Driver allocations and board memory can grow by more.
+This trades memory and some overhead on sparse views for shorter flights
+through overlapping crowns. No new player setting.
+
+On Vulkan with 64-bit atomics, set `JIVAT_VOXEL_STATS=1` for a separate
+diagnostic run. The brick-only shaders keep both tile and large dispatches.
+For each logged frame, sum `camera V*` levels separately from the sun.
+`depthReject + rays` counts pixel candidates after whole-block culling.
+Rejected partial tiles contribute only their overlap with the projection.
+Divide by viewport area for candidates per screen pixel. `steps` counts cell
+tests, and `hits` precedes the final depth competition. Readback is delayed,
+so exclude unreported frames at shutdown. The counters perturb scheduling
+and do not measure pass duration.
+
+Shoot fields retain their own traversal. Disabling
+`JIVAT_VIS_FINE_HIZ` also disables the queue. To isolate the change,
+compare builds with fine Hi-Z enabled in both, four slices, near-crown
+caching and `JIVAT_GPU_PASSES=1`. Include both large and tile passes exactly once
+in the voxel total. Inspect the flight P95 and maximum, matched PNGs and
+the distant VSM pass before accepting a speedup.
 
 ## Plan
 
@@ -92,9 +255,9 @@ Cut-off by size delayed. The threshold 32 px on the views of the test bench does
 - With a sufficient share, take one meep with the largest amount of work. Keep depth in a limited pool of tiles. Reuse is permitted at the same position of light rays and sufficient depth coverage. If you miss or repress the page, clean and draw in this frame. Movement, appearance and removal of the flap mark both old and new coating. Consider the live wind next to the hero, the change of shadow LOD and the weight of the transition. When changing the grid of light, the world or re-creating the atlas, drop incompatible tiles. Take changes from regular updates of facilities. Measure memory, copying, selection time and redrawing peaks. Cash of the lamps had previously added about 1,6 pr Ryzen due to the collection of changes to CPU. [Experience with lamp cache](../reports/render-features/2026-11-04-vsm-cache/why-slower.md) · [Wind and VSM caching of Y Epic](https://dev.epicgames.com/documentation/en-us/unreal-engine/virtual-shadow-maps-in-unreal-engine#deformationandfoliage)
 - If the shadow is suitable mainly with a stopped clock or only on a standing camera, proceed to cut off the depth of the receivers on the ground m0–m1. For a smack with a margin to the wind, let the pair pass only if it is entirely behind all the affected receivers. Apply the same criterion for counting and recording pairs. If the depth is not fully covered, at the filter boundary and for fog requests leave the usual feed. [Existing cluster-level test and project for memlet](../reports/engine/2026-11-16-modern-trees/tree-shadow-cost.md#accurate-selection-of-the-meshlet-by-depth-of-receivers)
 
-**3. Cut off branches before recording the main view command.** The baked box of the node covers the source and simplified cards with a margin for the wind. Check it for actual wind strength of material and converting instance. Start with a review boundary test at an already selected node before writing in `boughEmit`. If the diagnosis showed a significant remnant of hidden geometry, pass by the already built pyramid of depth of the current frame (HiZ). For large groups, check the nearest depth of the box for all crossed cells. At an uncertain boundary, crossing the near plane or an unreliable depth, the group draw. When jumping the camera, use a staff history reset. Keep the weights of both sides of the LOD transition and fast path full mesh. Hidden from the camera branch can still cast visible shadow, so the new screening acts only in the main form. A separate pre-passage of needles has already added 3,40 ms from inside the forest. [Stock up for the wind](../scripts/content/mesh3d/blender/fir_hierarchy.py) · [Recording branch geometry](../OpenGothic/shader/materials/tree_bough_expand.comp) · [Procedure for working with HiZ](../OpenGothic/common/graphics/renderer_hiz_history.cpp) · [Isolated samples](../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#cheap-cut-out-drawing)
+**3. Cut off branches before recording the main view command.** The baked box of the node covers the source and simplified cards with a margin for the wind. Check it for actual wind strength of material and converting instance. Start with a review boundary test at an already selected node before writing in `boughEmit`. If the diagnosis showed a significant remnant of hidden geometry, pass by the already built pyramid of depth of the current frame (HiZ). For large groups, check the nearest depth of the box for all crossed cells. At an uncertain boundary, crossing the near plane or an unreliable depth, the group draw. When jumping the camera, use a staff history reset. Keep the weights of both sides of the LOD transition and fast path full mesh. Hidden from the camera branch can still cast visible shadow, so the new screening acts only in the main form. A separate pre-passage of needles has already added 3,40 ms from inside the forest. [Stock up for the wind](../scripts/content/mesh3d/blender/fir_hierarchy.py) · [Recording branch geometry](../Jivat/shader/materials/tree_bough_expand.comp) · [Procedure for working with HiZ](../Jivat/common/graphics/renderer_hiz_history.cpp) · [Isolated samples](../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#cheap-cut-out-drawing)
 
-**Acceptance.** Check the existing CPU-standard boundaries of nodes and level transitions, collect the usual index and mesh-feed. In test frames, play the original and new paths on the same game tick with the same camera, wind and phase TAA. For the crown, the standard builds its own complete list of selected branches before a new dropout. Verify the depth and mask of the cover broken down to TAAU. Compact cards record the owner’s zero ID, so a ID comparison alone is not enough. For the sun, compare the filtered visibility of light on the same receivers, including the near needle, page edge and fog. The criterion for precise measures is zero lost visible pixels and the coincidence of the visibility of the sun in the exact format. Check for quick turn, exit from behind the barrel, teleport and sun movement. A short clip of the wind pass is watched by Claude and user. [Slice contract](../OpenGothic/tests/tree_bough_cut_test.h) · [The independent depth test and ID](../reports/engine/2026-11-16-modern-trees/tree-hidden.md#acceptance-3b)
+**Acceptance.** Check the existing CPU-standard boundaries of nodes and level transitions, collect the usual index and mesh-feed. In test frames, play the original and new paths on the same game tick with the same camera, wind and phase TAA. For the crown, the standard builds its own complete list of selected branches before a new dropout. Verify the depth and mask of the cover broken down to TAAU. Compact cards record the owner’s zero ID, so a ID comparison alone is not enough. For the sun, compare the filtered visibility of light on the same receivers, including the near needle, page edge and fog. The criterion for precise measures is zero lost visible pixels and the coincidence of the visibility of the sun in the exact format. Check for quick turn, exit from behind the barrel, teleport and sun movement. A short clip of the wind pass is watched by Claude and user. [Slice contract](../Jivat/tests/tree_bough_cut_test.h) · [The independent depth test and ID](../reports/engine/2026-11-16-modern-trees/tree-hidden.md#acceptance-3b)
 
 **Budget Ryzen.** One mixed landing from the last measurement allows in one run to remove a dense forest (`view-1`), two near spruces against the background of 1 022 distant (`view-3`) and a nine-second pass hero (`view-5`). RTX 3080, Vulkan, TAAU 720p → 1440p, same output mode without VSync, start time and wind setup. For standing species – 20 with exposure and 8 with sample. Archival `mixed-taau` gives 14,04 / 15,02 ms and 8,51 / 9,19 ms full frame (average / P95) respectively. [Cameras and route](../scripts/bench/perf-trees.bench)
 
@@ -275,6 +438,20 @@ In a tight landing recorded 5 470 intervals. The poster process ended with a V
 
 ## Log
 
+2026-12-25 — Added two alternative crown forms per spruce age, applied
+after placement. See the [repeatability and game measurements](forest-architecture.md#разнообразие-еловых-крон-у-nw_farm2-25122026).
+
+2026-12-25 — Added three spruce age profiles and local shrubs in clusters
+around the existing trees. Removing `understory` reproduces the sparse layout.
+All 15 GLBs passed validation. The two exports matched byte for byte.
+
+2026-12-25 — Replaced legacy stems in the pilot overlay and reserved two
+light windows. See the [paired results and limitations](forest-architecture.md#замена-исходного-леса-у-nw_farm2-25122026).
+
+2026-12-25 — Added the optional mixed grove layout at NW_FARM2. The original
+four-tree export remains the model reference. The mixed route compares the
+same cameras with the overlay disabled and enabled.
+
 26 november 2026. [ LOD Prototype on Contribution](../reports/engine/2026-11-16-modern-trees/tree-coverage-lod.md#prototype) gave 2,515 ms P50 from the inside in the first pair. The winners’ count exceeded the GPU budget, the series was stopped before the clips.
 
 - **2026-11-26.**  coverage LOD diagnostics are completed with full crown-fix: after the capture correction, one game on the ready binary (49,0 with 180, wall 45,9 with 80, code 0), 146/146 retention frames and 161/161 pass, 0 passes, all 307 triangle sums matched with the standard counter (median retention 13 117 425,5 vs. archival 13 117 098). Share of serve on crowns with zero wins **90,88 % inside / 90,48 % on the pass**; front layer 6/7 crowns (1,75/2,87 % feed) carries 99,62/99,74 % pixels. Increases are rare (max. 4 behind-the-screen on 16 px), there are no direct jumps 0→≥256 px, on the 4 pass jump 0→≥16 px; long zero series to 140/148 frames end with one pixel. Measure score: ~2,3–4,2 ms from inside and ~1,7–3,1 ms on pass, floor ~10 ms - the accepted limit is not revised. The prototype and its budget are waiting for the user’s decision. [Note and tables](../reports/engine/2026-11-16-modern-trees/tree-coverage-lod.md#next-postnext-26-november-2026-continue-full-windows-crown-fix).
@@ -314,7 +491,7 @@ In a tight landing recorded 5 470 intervals. The poster process ended with a V
 - **2026-11-20.** Step 4b. task 5. In the 56–46 px band, a shared mask translates all of the 3D spruce into an imposter and back. Metal  Vulkan passed the weights and coverage check. One flyby of Ryzen recorded 4 824 frames and counters. The default flag is off. [Joining an imposter](../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#imposter-joint-dissolution).
 - **2026-11-20.** Total 3 step measurement on Ryzen, three launches. Together 3and 3b saves money 0,57–4,91 five-species. With both measures, the forest stands +11,39 ms from the inside, +3,97 ms from 100 m and +2,22 ms from 300 ms. [Pass times and counters](../reports/engine/2026-11-16-modern-trees/tree-optimization.md#total-step-measurement-3-2026-11-20).
 - **2026-11-20.** Shadow price exploration. According to the archive of the 3 step, the drawing from the inside and on the hero’s pass is loaded with solar vapors, primarily small meeps. Testing of the near boundary of GLB shadow with geometry meters. [Analysis and procedure](../reports/engine/2026-11-16-modern-trees/tree-shadow-cost.md).
-- **2026-11-20.** The user watched the `run-dissolve` span and took the form of a progressive ×4 ("scheme already very, very good, I didn't notice transitions"). The joint with the imposter was not evaluated. `OPENGOTHIC_TREE_BOUGH_LOD` remains off by default until the general price measurement. [Passage and reception](../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#dissolution-in-the-lane).
+- **2026-11-20.** The user watched the `run-dissolve` span and took the form of a progressive ×4 ("scheme already very, very good, I didn't notice transitions"). The joint with the imposter was not evaluated. `JIVAT_TREE_BOUGH_LOD` remains off by default until the general price measurement. [Passage and reception](../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#dissolution-in-the-lane).
 - **2026-11-20.** Three intermediate runs with 3 step off found price rise in several segments. The biggest leap inside the forest was #1637, +1,862 smack GPU with +1,505 ms `GBuffer`. [The rise in price after 19 November](../reports/engine/2026-11-16-modern-trees/tree-optimization.md#how-to-get-more-expensive-after-19-november).
 - **2026-11-20.** Step 4b. The byte check confirmed that #1637 kept the staff shaders. The joint #1649 removed from the general path to options for hierarchical disturbances. In two runs Ryzen `GBuffer` from the inside fell in price on 1,422 ms. A frame with 30, 100 and 300 m added 0,749, 0,372 and 0,259 ms, so the total tolerance is not passed. [Analysis and five types](../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#the-price-of-the-circuit-off).
 - **2026-11-20.** Step 4b. Four Ryzen runs on one set of 1 024 oils gave an increase in GPU frame from 4,940 to 16,103 ms in five types.  `GBuffer` tag adds 3,071–15,111 ms. Overflows VSM — 0. [Five species, counters and geometry breakdown](../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#price-of-the-circuit-in-the-forest).
@@ -337,8 +514,165 @@ In a tight landing recorded 5 470 intervals. The poster process ended with a V
 - **2026-11-23.** Selective division of Vulkan sets has entered the aisle of history. In the accepted bench version, all seven counters of pixel reconciliation were zero on 39 frames. In the B/A/A/B series, after warming up the P95, the first entry into the forest decreased from 17,887 to 16,279 ms on the heated pass of the hero - from 13,959 to 13,881 ms. [Measurements](../reports/engine/2026-11-16-modern-trees/tree-optimization.md#selective-descriptors-after-baab-with-warming-gpu-2026-11-23).
 - **2026-11-25.**  1 party added average L4 for sun, L4 for fog on m4 and the threshold of the needle normal map.  Ryzen P50 frame from the inside decreased from 12,450 to 11,901 ms. Winning below the 1 ms. In A2, the straight shadow matched, the fog mask changed to 5,548% teksel. [Measurements and archives](../reports/engine/2026-11-16-modern-trees/tree-8ms.md#party-result-1-2026-11-25).
 - **2026-11-26.** LOD krona deposit is enabled by default with GPU slice and history HiZ. On RTX 3080, the P50 gain from the inside was 4,327 and 3,498 ms in two comparisons. The best window rests on GPU at 10,8 ms. The user took the view of the pair clips and allowed in two tested samples a total of up to 11 single projections of a rough cut with a depth difference up to 8 837 ULP inclusive and without loss in the empty pixel. [Measurements, coordinates and clips](../reports/engine/2026-11-16-modern-trees/tree-coverage-lod.md#visual-acceptance-of-26-november-2026).
-- **2026-11-27.** CPU-instance control: interval cache of wind spheres (`OPENGOTHIC_TREE_FADE_CACHE`), pass selection LOD on the scene key and the transform stamp (`OPENGOTHIC_LEVELS_CACHE`),  instance storage (`OPENGOTHIC_INSTANCE_RESERVE`) geometric capacity reserve – all are switched on by default, `=0` returns to the old ways. Party A/B/B/A test bench 10 000 merging #1853:  −2,082 / −2,036 ms P50 in both comparisons (10,91 → 8,83 and 11,00 → 8,97),  identical (157 clusters / 285 memposters / 10 impostores) warming up storage 2 growth / 14 MB / 8 ms instead of 146 / 1,27 GB/ 369 ms; near-range GPU-bound, active CPU −1,93 ms of reserve. Goal 8 pr 10k not achieved: remainder 3,6 ms memory-bound bypass of scattered objects, the path of the next cycle (passing the cycle with a stationary camera, dense iteration). Controls: home world market/forest without regression (±0,1 ms), trees 1024 static species neutral (−0,28 ms per 300 ms) pass of the hero +0,16 ms (cache recording with a moving camera, the noise of one run).  verify — 0 discrepancies; contract tests intervals and storage passed. Budget fact 45,2 mines vs planned ~16 (OOM cycle, full builds, warm-ups perf.sh); overexpenditure. [Plan, Gates, Party, Controls and Journal](../reports/engine/2026-11-27-instance-management/README.md).
+- **2026-11-27.** CPU-instance control: interval cache of wind spheres (`JIVAT_TREE_FADE_CACHE`), pass selection LOD on the scene key and the transform stamp (`JIVAT_LEVELS_CACHE`),  instance storage (`JIVAT_INSTANCE_RESERVE`) geometric capacity reserve – all are switched on by default, `=0` returns to the old ways. Party A/B/B/A test bench 10 000 merging #1853:  −2,082 / −2,036 ms P50 in both comparisons (10,91 → 8,83 and 11,00 → 8,97),  identical (157 clusters / 285 memposters / 10 impostores) warming up storage 2 growth / 14 MB / 8 ms instead of 146 / 1,27 GB/ 369 ms; near-range GPU-bound, active CPU −1,93 ms of reserve. Goal 8 pr 10k not achieved: remainder 3,6 ms memory-bound bypass of scattered objects, the path of the next cycle (passing the cycle with a stationary camera, dense iteration). Controls: home world market/forest without regression (±0,1 ms), trees 1024 static species neutral (−0,28 ms per 300 ms) pass of the hero +0,16 ms (cache recording with a moving camera, the noise of one run).  verify — 0 discrepancies; contract tests intervals and storage passed. Budget fact 45,2 mines vs planned ~16 (OOM cycle, full builds, warm-ups perf.sh); overexpenditure. [Plan, Gates, Party, Controls and Journal](../reports/engine/2026-11-27-instance-management/README.md).
 - **2026-11-27.** Next cycle against 3,6 ms residue: dense sorted iteration of `objectsLevels`/`objectsTree` (N2, without a switch – structural improvement) instead of pointer chase `unordered_set` and random access to the `objects[]`.  N2 itself gave −3,13 ms of active CPU long-range (the full route is also cheaper) measures over N2 — −1,45/−1,07 ms in both comparisons A/B/B/A. Total far view 10,91 → 6,34–6,57 ms: ** 8 ms target on 10 000 fir scale achieved**, residue of ~1,2 ms.  verify 0, serving identical. [Party N2](../reports/engine/2026-11-27-instance-management/README.md#next-cycle-dense-iteration-n2-27-november).
 - **2026-11-27.** Three instance optimizations became permanent, diagnostic reconciliation left. When the camera is rotated in place, the LOD selection is retained and the impostos are checked by the current field of view. [Entry and exit checks 10k](../reports/engine/2026-11-27-instance-management/README.md#removal-of-experimental-circuit-breakers-turning-in-place).
 - **2026-11-30.** Closed [debt #1598](https://github.com/kaifaty/GothicAI/issues/1598): the main `DrawClusters::Cluster` (`drawclusters.h`, `shader/scene.glsl`) returned from 48 to 32 bytes. Overdefinitions of shadows are made in the index table `shadowIndices`/`shadows` (`ShadowCluster`, 16 byte, `shader/materials/cluster_shadow.glsl`) modeled on `levelIndices`,  `historyGenerations` is a separate `uint32_t` buffer, connected by only three shaders of history HiZ (`visibility_pass_history`, `hiz_history_sample`, `hiz_history_classify`). Checked out `gothic-material-texture-test` (2 547 312 asserts on RTX 3080, including `vsmPairCapRecords`/`checkTree`/`vsmLayoutRecords`/`vsmGridAlignRecords`), `gothic-wcb-contract --gpu` (Vulkan RTX 3080 and Metal Mac, all three piplins `main`/`HiZ`/`shadow` + instantaneous tree with a separate shadow range) `scripts/island.sh` (835 asserts 900 live-frame `tree HiZ history = 1` and VSM).
 - **2026-12-27.** Impostor cards are cut to the box of the mesh instead of the square round its sphere, drawn near to far, and keep the early depth test (`depth_greater`). On the test forest (1024 spruces, RTX 3080, 2560×1440) their share of the G buffer fell from 0.23–0.72 to 0.01–0.13 ms where cards are drawn. The pass timings show them as `GBuffer-impostors`.
+
+### Mixed grove reference export
+
+The first review compares Heartwood (old oak, clearing, seed 103) with spruce A (adult, seed 7)
+on the reference hill near NW_BIGFARM_LAKE. This is a standalone visual overlay with three instances of the same oak and one spruce,
+without collision. Omit the overlay to restore the baseline. No installation or simulation is required.
+
+Use Blender 5.3 with the local Heartwood clearing scene and its sibling `extended` axis file.
+FIR contains the six bark and bough DDS maps produced by [fir_set.py](../scripts/content/fir_set.py).
+Keep packed Sapling input textures and all generated files local. Run from the repository root
+with NumPy, Pillow and SciPy available to Python. Choose a new output directory for each build.
+
+```sh
+blender -b "$HEARTWOOD/0/tree.blend" --python-exit-code 1 \
+  -P scripts/content/mesh3d/blender/heartwood_extract.py -- "$WORK/oak"
+python3 scripts/content/tree_grove.py "$WORK/oak" "$FIR" "$WORLD_DIR" "$WORK/content"
+WORLD=NEWWORLD.ZEN JIVAT_CONTENT="$WORK/content" JIVAT_MESH_LEVELS=1 \
+  TEMPEST_WINDOW_SIZE=1600x900 scripts/bench.sh tree-grove "$WORK/after"
+```
+
+Compare with the same cameras and empty `JIVAT_CONTENT`. Check the silhouette, root contact,
+hollow and forks, canopy gaps, motion at branch joints and screen transitions at 350 and 130 pixels.
+The two lighter levels use thinned foliage. The last mesh handles distance. The oak module reads a
+fixed scaffold, estimates branch ownership from the input axes and rebuilds fine shoots to leaf groups.
+It cannot generate other ages or sites. Review both trees before extending the library.
+
+#### Shared geometry and root fit
+
+Keep the geometry, three LOD files and materials identical across all placements of a variant.
+The grove exporter fits a plane to the ground over a 4.5 m radius with 0.5 m spacing. It
+writes the placement height and world-space gradient independently of the geometry.
+The oak GLB has no terrain dependency. Choose a different site at a cliff or abrupt step.
+
+For an added static tree mesh in `worlds/<world>/vobs.d`, set `"root_slope": [0.31, 0.08]`
+for a rise of 31 cm per metre along world X and 8 cm per metre along world Z. Omit the
+field to disable fitting. Use `yaw_deg` and `"collision": "none"`. The gradient magnitude
+must be at most one (45 degrees). The pilot supports conventional static tree materials
+and discrete mesh levels. Paged geometry, bough hierarchies and impostors are unsupported.
+
+[VobLayer](../Jivat/common/world/voblayer.cpp) reads the gradient. [VisualObjects](../Jivat/common/graphics/visualobjects.cpp)
+packs two 12-bit values into the static animation word and keeps the normal-selection bit.
+The [vertex shader](../Jivat/shader/materials/vertex_process.glsl) transforms the slope
+into the instance axes, lowers the downhill side by at most 2.5 m and adjusts normals.
+The displacement fades between 0.6 and 2 m above the base. The same rest position feeds
+wind, motion history and raster shadows. No terrain sampling in the frame loop.
+Collision and ray-tracing geometry keep their original shape.
+
+Compare `roots-west`, `roots-crest` and `roots-east` from the same relative camera, verify
+all three placements reference one mesh key, and check contact of all twelve root tips on
+each level. Verify the original spruce has no slope field. The oak uses 7950 near cards to
+stay under the combined 65535-position MRM limit after splitting MTree UV seams.
+
+On 2026-12-25 the initial site-specific CPU displacement was replaced by the instance shader.
+
+#### Forest59 spruce from the grove generator
+
+For an isolated comparison of the wide adult form, use the Python dependencies
+from [Forest59](../scripts/bench/forest59/README.md) with the current converter.
+Supply the directory containing the six grove bark and bough DDS files and a fresh work path.
+
+```sh
+PYTHONPATH=scripts/content python3 -c '
+from pathlib import Path
+from tree_grove import cook_spruce
+import sys
+cook_spruce(*map(Path, sys.argv[1:]))
+' "$FIR_TEXTURES" "$CONVERTER" .bench-out/spruce
+```
+
+Only `content/` goes to the standalone renderer. The unmodified grove GLB anchors
+the cluster data. The same tree supplies the bark, attachments, wind rig and
+openness to `fir_needles.export_tree`. Compact near templates and full voxel
+sources must have byte-identical placement tables. The twig atlas uses a spare
+strip of the original texture. Check the original GLB against the ordinary export,
+the converter's voxel counts and the runtime's paged mesh and shoot receipts.
+This experiment leaves the normal grove exporter and installed game unchanged.
+Without the companion files the GLB alone cannot reproduce the volume rendering.
+
+#### Heartwood canopy and compact voxel crowns
+
+The seed-103 oak uses 7,950, 5,400 and 1,500 folded cards. Each card retains four
+vertices. The exporter ranks shoots around local buds, assigns a stable atlas tile
+and estimates light exposure from overhead neighbours. The 4 × 4 atlas combines
+spray arrangements and age tones from a single oak cluster. The normal map
+approximates relief from vein contrast and distance to the blade edge. Tile choice,
+wind weights and openness are shared by all instances. Exposure is baked and
+does not respond to other trees after placement.
+
+For the optional cluster path, copy the near GLB and materials into a separate
+overlay. Remove the oak's `levels` list there so the loader reads the sidecar.
+Use a yaw-only placement without `root_slope` for this path.
+
+```sh
+oak="$OVERLAY/meshes/grove/OWN_TREE_HEARTWOOD_0.glb"
+content-convert cook-tree-clod "$oak" "$OVERLAY/materials/materials.json" "$oak" \
+  --voxel-cm 6 --transition-error-mult 1
+```
+
+The converter samples the actual crown texture, independently of vertex wind
+data. It skips samples below half texture alpha on open cards. Closed needle
+meshes keep their original integration. The existing shared ray proxy stays in use.
+Dense stands of overlapping old oaks still lose most indirect light inside
+the forest on the paged path. Keep the conventional LODs for the pilot.
+Use the three conventional levels to disable the paged path altogether.
+
+Check with `gothic-cluster-voxels-test`, GLB validation, a close-up and a
+fixed multi-distance route. Compare colour breakup in the crown and indirect
+light below it separately. Changing the transition multiplier to 0.1 is an
+early-transition diagnostic that can expose the voxel grid at close range.
+
+On 2026-12-25 the oak acquired a folded spray atlas and the compact card bake
+began accounting for cutout coverage in the canopy and its ray proxy.
+
+On 2026-12-25 the Forest59 test used 1,024 generated spruce instances at
+2560 × 1440 on an RTX 3080. In the first paired flight the voxel-only crown
+fell from 63.55 to 34.28 ms per frame. The hybrid stayed near 20 ms.
+The 300 m view became slower in VSM and needs separate investigation.
+Local images and per-pass measurements are in
+`.bench-out/grove/spruce/gpu-results.md`.
+
+On 2026-12-27 the baseline on e9d8e5d8d with local crown changes averaged
+14.88 ms per frame in the 1,024-spruce flight (10.50 ms for camera voxels).
+The 8×8 test in #2746 and matching diagnostic shaders in #2747 need a paired
+GPU comparison. Keep the tile test only if it reduces flight time beyond
+run-to-run variation without increasing P95 or changing visible coverage.
+Check the five fixed distances, the hybrid control and the reversed run order.
+
+On 2026-12-27 the paired #2748 experiment compared the existing 8×8
+rejection with shared tile lists. In two opposite-order runs on 1,024
+spruces at 1440p (RTX 3080), the voxel-only flight took 16.33 → 9.60 ms
+and the hybrid took 9.38 → 9.41 ms. Camera rays per pixel fell from
+9.71 to 8.86 for the voxel-only crown. Board peaks rose by 128 MiB
+in both voxel-only pairs. At 300 m the voxel-only view fell from 274
+to 265 FPS. The largest changed fraction among 16 PNG pairs was 0.097%.
+Wind and GI were off. Full results are local in
+`.bench-out/grove/spruce/tile2748/report.md`.
+
+The follow-up to #2748 retained the 512-pixel tile threshold, one clear
+per pass and shared scratch reuse. In a fresh paired run on the same
+scene the voxel-only flight improved in both orders (9.105 → 8.309 ms
+mean, 12.36 → 10.26 ms p95). Camera rays fell from 8.944 to 8.465 per
+pixel. At 300 m the camera voxel pass fell from 0.544 to 0.426 ms.
+The largest changed pixel fraction across 16 PNG pairs was 0.056%.
+Hybrid gains were inconsistent. A 366 ms interval affected one hybrid
+30 m run. Average GPU time at that view was 5.45 → 5.47 ms. Near-field
+spherical samples remain visible. See the local paired results in
+`.bench-out/grove/spruce/tileNext/report.md`.
+
+On 2026-12-27 the opt-in oriented crown retained 1,408,031 V0 cells
+and encoded 727,180 axes across 1,801,987 samples. The coarser cuts
+changed slightly. Two reverse-order Forest59 runs on the RTX 3080
+at 1440p gave 117.85 / 102.37 / 116.65 flight FPS for spherical,
+oriented and hybrid crowns respectively. Board peaks were 3459 / 3740 /
+4146 MiB including the 1616 MiB background. The oriented crown still
+shows round clumps at 5 m and during the flight, so retain the hybrid
+as the close-view reference. Do not select format 3 automatically.
+The comparison and JPGs are in `.bench-out/grove/spruce/axis/report.md`.

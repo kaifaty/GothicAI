@@ -29,11 +29,11 @@ The wind and the light of the leaves (`BK_FOLIAGE`: `WorldWind + FoliageFront`, 
 
 ## 3. Architecture and switches
 
-- New `platform`: [`OpenGothic/common/graphics/foliageauto.h`](../../../OpenGothic/common/graphics/foliageauto.h) (`Class::{None, TreeLeaf, Conifer, Bush, Ivy}`, `classify`, `autoParams`, switch).
+- New `platform`: [`Jivat/common/graphics/foliageauto.h`](../../../Jivat/common/graphics/foliageauto.h) (`Class::{None, TreeLeaf, Conifer, Bush, Ivy}`, `classify`, `autoParams`, switch).
 - `FoliageWind::AnchorAuto = 3`, `SceneDesc::viewFlags2`  `VF2_FOLIAGE_AUTO = 0x40` (bit live switching without reassembling the world!).
 - `shader/materials/foliage_tree.glsl`: `foliageAutoBend` with smooth `75–120 м` attenuation, general gust front `foliageFrontAt` and exact `prevDelta` in `vertex_process.glsl`.
 - `shader/materials/main.frag`  `shader/lighting/direct_light.frag`: `GBufFoliageBit` leaf lumen for vanilla, HD and PBR materials.
-- Switches: `[INTERNAL] foliageAuto=1` (default `1`), `OPENGOTHIC_FOLIAGE_AUTO=0|1`, test bench command `foliage auto on|off|default`.
+- Switches: `[INTERNAL] foliageAuto=1` (default `1`), `JIVAT_FOLIAGE_AUTO=0|1`, test bench command `foliage auto on|off|default`.
 
 ## 4. Acceptance procedure
 

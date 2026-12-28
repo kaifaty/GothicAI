@@ -782,7 +782,7 @@
    "compiler": "c++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
    "flags": "-O3 -DNDEBUG -march=x86-64-v3 -ffp-contract=off",
    "embree": "4.4.0 release archive, sha256 cb3d4402...3c57",
-   "eye_core": "OpenGothic/common/game/navigationeye.cpp compiled into the library as is",
+   "eye_core": "Jivat/common/game/navigationeye.cpp compiled into the library as is",
    "other_running_job_threads": 18
   },
   "meta-run-1_8": {
@@ -794,7 +794,7 @@
    "compiler": "c++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
    "flags": "-O3 -DNDEBUG -march=x86-64-v3 -ffp-contract=off",
    "embree": "4.4.0 release archive, sha256 cb3d4402...3c57",
-   "eye_core": "OpenGothic/common/game/navigationeye.cpp compiled into the library as is",
+   "eye_core": "Jivat/common/game/navigationeye.cpp compiled into the library as is",
    "other_running_job_threads": 12
   }
  }

@@ -4,7 +4,7 @@
 // fracture-gltf-extract <source.glb> <source.mesh>           whole visual: "tri <texture>" rows
 // fracture-gltf-extract --nodes <debris.glb> <debris.mesh>   one "node <name>" block per glTF node,
 //                                                           "tri <texture> <group>" rows (version 3)
-#include "../../OpenGothic/common/gltfmesh.h"
+#include "../../Jivat/common/gltfmesh.h"
 
 #include <fstream>
 #include <iomanip>

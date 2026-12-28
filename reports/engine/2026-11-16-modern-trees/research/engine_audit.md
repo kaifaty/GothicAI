@@ -1,7 +1,7 @@
 # Engine audit for modern trees (read-only, 2026-11-16)
 
 Worktree `focused-banach-eb3fa7`, `main` at `407f16fcd`. Nothing was built or run. Paths are relative to the repo root;
-`OG/` = `OpenGothic/`. Line numbers are of this commit. "Not found" means a search of `OG/common`, `OG/shader`,
+`OG/` = `Jivat/`. Line numbers are of this commit. "Not found" means a search of `OG/common`, `OG/shader`,
 `OG/game` and `scripts/` gave nothing. "Old audit" = `reports/engine/2026-11-12-world-detail/research/engine_audit.md`;
 facts taken from it without re-reading the code are marked so. Two of its statements are out of date and are corrected
 here: ray tracing is no longer off everywhere (section 7), and landscape streaming now works with ray tracing
@@ -230,7 +230,7 @@ Techniques present:
 ## 7. Ray tracing and GI
 
 - **Default.** On for a discrete NVIDIA RTX on Vulkan, with GI probes; off on the Mac, AMD, Intel
-  (`OG/common/graphics/raytracingrule.cpp:22-34`, `commandline.h:69-72`). Order of switches: `-rt`, `OPENGOTHIC_RT`,
+  (`OG/common/graphics/raytracingrule.cpp:22-34`, `commandline.h:69-72`). Order of switches: `-rt`, `JIVAT_RT`,
   `[INTERNAL] rayTracing`.
 - **BLAS.** One per submesh of a static mesh, built at mesh load from the rest pose
   (`OG/common/graphics/mesh/submesh/staticmesh.cpp:168-170`); strands are skipped (`:168-169`). Shared by all
@@ -355,8 +355,8 @@ What removal does:
 - `scripts/perf-content.sh A B [places]` (`scripts/perf_content.py:20-24`): two staged content sets on the Ryzen
   stand in one quiet ABBA run; p95 noise band 2 %, limit 5 %. Places: `harbour`, `harbour-night`, `market`, `forest`,
   `interior`, `combat`, `xardas`, `temple`.
-- `scripts/perf.sh <places>`: p50/p95, triangles, draw calls; GPU time per pass with `OPENGOTHIC_GPU_PASSES=1`; cost
-  of a pass by subtraction with `OPENGOTHIC_GPU_SKIP` (`docs/graphics-plan.md:30`). Places also include `rock` and
+- `scripts/perf.sh <places>`: p50/p95, triangles, draw calls; GPU time per pass with `JIVAT_GPU_PASSES=1`; cost
+  of a pass by subtraction with `JIVAT_GPU_SKIP` (`docs/graphics-plan.md:30`). Places also include `rock` and
   `meadow`.
 - `scripts/bench/perf-forest.bench`: four views from `NW_FOREST_PATH_16` at noon, 8 s each — the existing forest
   measure. `perf-shot.bench` gives frames of the same views.
@@ -433,7 +433,7 @@ scene. The stress test subdivided triangles in their plane, so the cost of small
 | Scatter by rules with masks | missing | — | an offline tool; the grass chunk summary is a base |
 | Cell ring, ranks, worker (grass) | exists, blade-only | `grass/grassfield.h` | bookkeeping reusable, drawing not |
 | Streaming of vobs | exists | `worldview.cpp:92-135` | no detail per ring |
-| Cost measurement | exists | `perf-content.sh`, `perf.sh forest`, `OPENGOTHIC_GPU_PASSES` | a dense-forest view; no overdraw, VSM-canopy or RT-foliage numbers yet |
+| Cost measurement | exists | `perf-content.sh`, `perf.sh forest`, `JIVAT_GPU_PASSES` | a dense-forest view; no overdraw, VSM-canopy or RT-foliage numbers yet |
 
 ## Open questions the code cannot answer
 

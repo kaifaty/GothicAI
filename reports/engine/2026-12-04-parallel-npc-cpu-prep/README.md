@@ -9,14 +9,14 @@
 
 ## 1. Root bottlenecks by code
 
-1. **Pool overheads `Workers` (`OpenGothic/common/utils/workers.{h,cpp}`):**
+1. **Pool overheads `Workers` (`Jivat/common/utils/workers.{h,cpp}`):**
    - Every challenge `parallelFor` / `parallelTasks` allocated `std::function<void(void*,size_t)>` for large circuits (e.g `updateNpc` in `WorldObjects::updateAnimation`).
    - Each 16 snatch-up `std::mutex sync` at the end of the (`complete()`) even when it is not the last;  `parallelTasks(N)` causes the flow to go to `std::this_thread::yield()` instead of participating in the work, and `N > MAX_THREADS` requires `N` awakenings.
    - The designer has always created 16 streams, regardless of the `maxThreads()`.
    - No protection against nested `parallelFor`/`parallelTasks` call from the workman.
 2. **Parallel prefetch movement NPC (`worldobjects_npctick.cpp`):**
-   - The default threshold `OPENGOTHIC_PARALLEL_MOVE` stood in `256` moving NPC; in the middle clusters (64–255 simultaneous NPC) read-only request Jolt remained consistent.
-   - Lowering the default threshold to `64` (with fast 7/8 tick scan skip on `lastMovingNativeCount < 32` and `OPENGOTHIC_PARALLEL_MOVE=0` switch) saves `0` overhead in the quiet Khorinis and includes a parallel prefetch clustered 4before **100 % battered 24-hourly parity**.
+   - The default threshold `JIVAT_PARALLEL_MOVE` stood in `256` moving NPC; in the middle clusters (64–255 simultaneous NPC) read-only request Jolt remained consistent.
+   - Lowering the default threshold to `64` (with fast 7/8 tick scan skip on `lastMovingNativeCount < 32` and `JIVAT_PARALLEL_MOVE=0` switch) saves `0` overhead in the quiet Khorinis and includes a parallel prefetch clustered 4before **100 % battered 24-hourly parity**.
 3. **Identity scan `npcBodyCandidatesOrder` in `WorldObjects::catchUpAnimation` (`worldobjects.cpp`):**
    - The `!animLodPinned.empty()` condition is almost always true in Khorinis due to long-range monster skirmishes, even when no fixed fighter has a squat `bodySuspended()`. Replacing `pinnedBodySuspended` with precision check removes extra reason to run scan.
 4. **Consistent CPU-preparation of the frame (`WorldView::preFrameUpdate`, `PfxObjects`, `LightGroup`, `VisualObjects`):**
@@ -35,13 +35,13 @@
    - The caller stream participates in `parallelTasks(N, fn)` via work-stealing `indexedLoop()` (with `N <= 1` – without the pool waking up;  `N > 1` is a `min(N - 1, numWorkers)` workman).
    - Added `thread_local bool inWorkerThread` (safe recursive fallback), the creation of exactly `maxThreads()` flow, and stress test 64 posture `parallelTasks` plug-in `workers_test.cpp`.
 2. **Moving NPC and `catchUpAnimation` (`worldobjects_npctick.cpp`, `worldobjects.cpp`):**
-   -  `OPENGOTHIC_PARALLEL_MOVE` = `64` (`=0` switches off, `numWorkers = min(maxW, (n + 15) / 16)`, chunk `4`).
+   -  `JIVAT_PARALLEL_MOVE` = `64` (`=0` switches off, `numWorkers = min(maxW, (n + 15) / 16)`, chunk `4`).
    - Exact `pinnedBodySuspended` filter in `WorldObjects::catchUpAnimation`.
 3. **Parallel training of the staff (`lightgroup.{h,cpp}`, `pfxobjects.{h,cpp}`, `pfxbucket.{h,cpp}`, `worldview.cpp`, `visualobjects.cpp`):**
    - `LightGroup::ensureSpatialGrid()` + lock-free read-only `LightGroup::nearLightsReadOnly(...)` (stack deduplication of 64 records + overflow vector, without `sync` capture and without mutation `spatialStamp`).
    - `PfxObjects::tick` divided into `tickEmitters(ticks)` + `buildAllSsbo(bool parallel)` (in parallel with `≥ 16` non-empty packets with `nearLightsReadOnly`) and `worthParallelTick()` (threshold for active dynamic particles `≥ 200`).
-   - `WorldView::preFrameUpdate` ( `OPENGOTHIC_PARALLEL_PREP=0`)switch: overlaps `pfxGroup.tickEmitters` with `gLights.tick` + `gLights.ensureSpatialGrid()` via `Workers::parallelTasks(2, ...)`, then causes `pfxGroup.buildAllSsbo(true)`.
-   - `VisualObjects::preFrameUpdateTrees()` parallelizes the passage through `treeIds` by buns on 64 at `treeIds.size() >= 256` (with `OPENGOTHIC_PARALLEL_PREP != 0` and QQ `!verify`).
+   - `WorldView::preFrameUpdate` ( `JIVAT_PARALLEL_PREP=0`)switch: overlaps `pfxGroup.tickEmitters` with `gLights.tick` + `gLights.ensureSpatialGrid()` via `Workers::parallelTasks(2, ...)`, then causes `pfxGroup.buildAllSsbo(true)`.
+   - `VisualObjects::preFrameUpdateTrees()` parallelizes the passage through `treeIds` by buns on 64 at `treeIds.size() >= 256` (with `JIVAT_PARALLEL_PREP != 0` and QQ `!verify`).
 
 ---
 
@@ -74,7 +74,7 @@
 
 ### 3.3. 24-clock-parity (`dev-ubuntu`, headless lockstep)
 
-- Round run 3 (`.bench-out/npc-day-parity-r3`, 201 s exit 0) vs consecutive `OPENGOTHIC_PARALLEL_MOVE=0` (`.bench-out/npc-day-parity-serial-move`, 194, exit 0):
+- Round run 3 (`.bench-out/npc-day-parity-r3`, 201 s exit 0) vs consecutive `JIVAT_PARALLEL_MOVE=0` (`.bench-out/npc-day-parity-serial-move`, 194, exit 0):
   - `npc-day.csv`: **304 318  100 % bitwise match** (`cmp` exit 0).
   - `npc-day-events.csv`: **12 265  100 % bitwise match** (`cmp` exit 0).
 

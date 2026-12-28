@@ -13,7 +13,7 @@ Related documents: [phase plan 7](../../../docs/render-opt-phase7-plan.md), [pha
 
 ## Measurements RTX 3080 (`2560×1440`, Vulkan, `RT + GI + VSM`, `base-x1-m5`)
 
-Artifacts of runs are stored outside git in `D:\gothic-ai\nanite-phase0\runs\p71-*` on `ryzen-win` (and locally in the agent cache). All `OFF` vs `ON` runs are performed on a single `Gothic2Notr.exe` binary with explicit environmental variable switching `OPENGOTHIC_VSM_SUN_EARLY_OUT`, `OPENGOTHIC_MOTION_BLUR_ADAPTIVE`, `OPENGOTHIC_GRASS_OPT` (`+0 МиБ` VRAM).
+Artifacts of runs are stored outside git in `D:\gothic-ai\nanite-phase0\runs\p71-*` on `ryzen-win` (and locally in the agent cache). All `OFF` vs `ON` runs are performed on a single `Gothic2Notr.exe` binary with explicit environmental variable switching `JIVAT_VSM_SUN_EARLY_OUT`, `JIVAT_MOTION_BLUR_ADAPTIVE`, `JIVAT_GRASS_OPT` (`+0 МиБ` VRAM).
 
 ### 1. City `highpoly-nanite.bench` (Nativ `2560×1440`, `DISP=1`, SM clock `1770` vs `1755 MHz`)
 
@@ -57,6 +57,6 @@ Reason: splitting one `dispatchMeshIndirect` into 4 consecutive indirect call cr
 
 ![Comparison TAA=0 OFF (left) and ON (right), MAE 0,0854/255](p71-parity.jpg)
 
-- **Apple M1 Pro Metal (`OPENGOTHIC_MS=1` and `OPENGOTHIC_MS=0`):**
-  - `gothic-mesh-impostor-test --gpu`: **PASS** (`OPENGOTHIC_MS=1` and `=0`), including new GPU contracts `Stage 7.1c` (`DirectSunLight-VSM` `mae = 0/255, max = 0`) and `Stage 7.1d` (`MotionBlur-gather` `stillMax = 0, slowMae = 0,098/255, fastMax = 0`) and CPU-contract 7.1b gauss-Legendra quadrature.
+- **Apple M1 Pro Metal (`JIVAT_MS=1` and `JIVAT_MS=0`):**
+  - `gothic-mesh-impostor-test --gpu`: **PASS** (`JIVAT_MS=1` and `=0`), including new GPU contracts `Stage 7.1c` (`DirectSunLight-VSM` `mae = 0/255, max = 0`) and `Stage 7.1d` (`MotionBlur-gather` `stillMax = 0, slowMae = 0,098/255, fastMax = 0`) and CPU-contract 7.1b gauss-Legendra quadrature.
   - `gothic-vsm-grid-test`, `gothic-grass-test`, `gothic-island-content-test` (`42 588` ) `gothic-island-program-test` (`835` prov.), `scripts/engine_layers.py check --strict` (`0` violations), `scripts/debt.py check` — **PASS**.

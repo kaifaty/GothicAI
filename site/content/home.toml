@@ -53,8 +53,8 @@ how_steps = [
 ]
 devlog_title = "Devlog"
 devlog_lede = "What changed in the game, how it works and the numbers behind it."
-status = "Gothic AI is an experimental project based on OpenGothic. Playing requires a copy of Gothic II Gold with Night of the Raven. The source supports Russian and Polish Steam editions."
-credit = "Gothic II: Night of the Raven belongs to Piranha Bytes and THQ Nordic; the engine is [OpenGothic](https://github.com/Try/OpenGothic) by Try. Gothic AI is a fan project, not affiliated with them. The illustrations are drawn for this site; the frames of the game are real takes."
+status = "Gothic AI is an experimental project running on Jivat Engine. Playing requires a copy of Gothic II Gold with Night of the Raven. The source supports Russian and Polish Steam editions."
+credit = "Gothic II: Night of the Raven belongs to Piranha Bytes and THQ Nordic. Jivat Engine builds on [OpenGothic](https://github.com/Try/OpenGothic) by Try and its contributors. Gothic AI is a fan project, not affiliated with them. The illustrations are drawn for this site; the frames of the game are real takes."
 
 [ru]
 description = "Gothic AI объединяет три мира в одну кампанию. Исследуйте карту разработки, смотрите записи из Gothic II и выбирайте задачи, в которых нужна помощь."
@@ -96,5 +96,5 @@ how_steps = [
 ]
 devlog_title = "Дневник"
 devlog_lede = "Что изменилось в игре, как это устроено и какие за этим числа."
-status = "Gothic AI — экспериментальный проект на OpenGothic. Для игры нужна своя копия Gothic II Gold с «Ночью Ворона». Поддерживаются русская и польская версии из Steam."
-credit = "Gothic II: Ночь Ворона принадлежит Piranha Bytes и THQ Nordic; движок — [OpenGothic](https://github.com/Try/OpenGothic) от Try. Gothic AI — фанатский проект и с ними не связан. Иллюстрации нарисованы для сайта, кадры из игры — настоящие дубли."
+status = "Gothic AI — экспериментальный проект на Jivat Engine. Для игры нужна своя копия Gothic II Gold с «Ночью Ворона». Поддерживаются русская и польская версии из Steam."
+credit = "Gothic II: Ночь Ворона принадлежит Piranha Bytes и THQ Nordic. В основе Jivat Engine лежит [OpenGothic](https://github.com/Try/OpenGothic) от Try и других участников проекта. Gothic AI — фанатский проект и с ними не связан. Иллюстрации нарисованы для сайта, кадры из игры — настоящие дубли."

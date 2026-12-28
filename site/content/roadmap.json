@@ -8,7 +8,7 @@
       "start": "reports/engine/2026-11-13-empty-island/README.md",
       "ru": {
         "label": "Движок",
-        "title": "Ядро OpenGothic",
+        "title": "Ядро Jivat Engine",
         "now": "Ядро работает на отдельном острове без данных Gothic. До общей кампании нужны совместная загрузка соседних регионов и единое сохранение мира, районов и памяти NPC.",
         "goal": "Рендер, физика и загрузка мира работают на общей платформе. Сюжет конкретной игры подключается отдельно.",
         "task": "Сверить изолированный запуск движка",
@@ -16,7 +16,7 @@
       },
       "en": {
         "label": "Engine",
-        "title": "OpenGothic core",
+        "title": "Jivat Engine core",
         "now": "The core runs on a standalone island without Gothic data. The campaign still needs concurrent region loading and a shared save for scenes, districts and NPC memory.",
         "goal": "Rendering, physics and world loading share a platform. Game-specific stories plug into it separately.",
         "task": "Check standalone engine startup",
@@ -58,8 +58,8 @@
         "streaming"
       ],
       "status": "done",
-      "source": "OpenGothic/common/world/chunkresidency.cpp",
-      "start": "OpenGothic/tests/world_catalogue_contract.cpp",
+      "source": "Jivat/common/world/chunkresidency.cpp",
+      "start": "Jivat/tests/world_catalogue_contract.cpp",
       "ru": {
         "label": "Ячейки мира",
         "now": "ChunkResidency следит за нужными участками, подписками и публикацией данных вокруг камеры.",
@@ -80,7 +80,7 @@
         "cells"
       ],
       "status": "done",
-      "source": "OpenGothic/common/resources_textureflow.cpp",
+      "source": "Jivat/common/resources_textureflow.cpp",
       "start": "scripts/bench/texture-owners-shots.bench",
       "ru": {
         "label": "Текстуры в памяти",
@@ -102,7 +102,7 @@
         "cells"
       ],
       "status": "done",
-      "source": "OpenGothic/common/world/worldteleport.cpp",
+      "source": "Jivat/common/world/worldteleport.cpp",
       "start": "scripts/bench/teleport-streaming.bench",
       "ru": {
         "label": "Телепортация",
@@ -126,7 +126,7 @@
         "local-teleport"
       ],
       "status": "planned",
-      "source": "OpenGothic/common/game/gamesession.cpp",
+      "source": "Jivat/common/game/gamesession.cpp",
       "start": "reports/engine/2026-10-seamless-world/blockers.md",
       "ru": {
         "label": "Соседние регионы",
@@ -206,7 +206,7 @@
         "cells"
       ],
       "status": "done",
-      "source": "OpenGothic/common/graphics/clusterpagepool.cpp",
+      "source": "Jivat/common/graphics/clusterpagepool.cpp",
       "start": "scripts/bench/cluster-lod-meshes.bench",
       "ru": {
         "label": "Страницы геометрии",
@@ -228,8 +228,8 @@
         "renderer"
       ],
       "status": "done",
-      "source": "OpenGothic/common/graphics/rendergraph.cpp",
-      "start": "OpenGothic/common/graphics/renderer.cpp",
+      "source": "Jivat/common/graphics/rendergraph.cpp",
+      "start": "Jivat/common/graphics/renderer.cpp",
       "ru": {
         "label": "Проходы кадра",
         "now": "Граф кадра выдаёт и повторно использует временные ресурсы. Набор проходов зависит от настроек.",
@@ -250,8 +250,8 @@
         "render-passes"
       ],
       "status": "done",
-      "source": "OpenGothic/common/graphics/renderer_hiz_history.cpp",
-      "start": "OpenGothic/common/graphics/treeboughrender.cpp",
+      "source": "Jivat/common/graphics/renderer_hiz_history.cpp",
+      "start": "Jivat/common/graphics/treeboughrender.cpp",
       "ru": {
         "label": "Видимость",
         "now": "Для крон есть проверка видимости по глубине и истории кадров. Быстрые повороты особенно важны на границах леса.",
@@ -272,7 +272,7 @@
         "render-passes"
       ],
       "status": "done",
-      "source": "OpenGothic/common/graphics/renderer_gi.cpp",
+      "source": "Jivat/common/graphics/renderer_gi.cpp",
       "start": "scripts/bench/gi-turn.bench",
       "ru": {
         "label": "Непрямой свет",
@@ -294,8 +294,8 @@
         "engine"
       ],
       "status": "done",
-      "source": "OpenGothic/common/basestore.cpp",
-      "start": "OpenGothic/tests/worldbase_contract.cpp",
+      "source": "Jivat/common/basestore.cpp",
+      "start": "Jivat/tests/worldbase_contract.cpp",
       "ru": {
         "label": "База ресурсов",
         "now": "BaseStore выбирает подготовленную базу по источнику установки. Игра читает уже преобразованные данные.",
@@ -316,8 +316,8 @@
         "asset-base"
       ],
       "status": "done",
-      "source": "OpenGothic/common/game/definitions/nativebasecatalog.cpp",
-      "start": "OpenGothic/common/game/definitions/stockstoryprograms.cpp",
+      "source": "Jivat/common/game/definitions/nativebasecatalog.cpp",
+      "start": "Jivat/common/game/definitions/stockstoryprograms.cpp",
       "ru": {
         "label": "Каталог правил",
         "now": "Для «Ночи Ворона» движок читает готовые определения и программы сюжета. Покрытие зависит от профиля игры.",
@@ -339,7 +339,7 @@
         "g2-converter"
       ],
       "status": "planned",
-      "source": "OpenGothic/common/baseidentity.cpp",
+      "source": "Jivat/common/baseidentity.cpp",
       "start": "docs/asset-migration-runtime.md",
       "ru": {
         "label": "Ключи трёх игр",
@@ -361,8 +361,8 @@
         "engine"
       ],
       "status": "done",
-      "source": "OpenGothic/common/game/gamesession.cpp",
-      "start": "OpenGothic/common/game/worldstatestorage.cpp",
+      "source": "Jivat/common/game/gamesession.cpp",
+      "start": "Jivat/common/game/worldstatestorage.cpp",
       "ru": {
         "label": "Сохранения",
         "now": "Сеанс сохраняет текущий мир и снимки ранее посещённых миров. При переходе он переносит героя в другую сцену.",
@@ -386,8 +386,8 @@
         "event-sync"
       ],
       "status": "planned",
-      "source": "OpenGothic/common/game/gamesession.cpp",
-      "start": "OpenGothic/ai_bridge/sessionbranch.cpp",
+      "source": "Jivat/common/game/gamesession.cpp",
+      "start": "Jivat/ai_bridge/sessionbranch.cpp",
       "ru": {
         "label": "Общее сохранение",
         "now": "Снимок сцены, фоновые районы и ветка памяти имеют свои механизмы сохранения. Нужна единая точка восстановления.",
@@ -408,7 +408,7 @@
         "engine"
       ],
       "status": "done",
-      "source": "OpenGothic/ai_bridge/aibridge.cpp",
+      "source": "Jivat/ai_bridge/aibridge.cpp",
       "start": "docs/protocol.md",
       "ru": {
         "label": "Связь с ИИ",
@@ -431,7 +431,7 @@
         "save-system"
       ],
       "status": "done",
-      "source": "OpenGothic/ai_bridge/sessionbranch.cpp",
+      "source": "Jivat/ai_bridge/sessionbranch.cpp",
       "start": "server/tests/test_session.py",
       "ru": {
         "label": "Ветка сеанса",
@@ -453,7 +453,7 @@
         "engine"
       ],
       "status": "done",
-      "source": "OpenGothic/common/frameprofile.cpp",
+      "source": "Jivat/common/frameprofile.cpp",
       "start": "scripts/bench/society-npc-1m-windowed.bench",
       "ru": {
         "label": "Бюджет кадра",
@@ -503,7 +503,7 @@
         "living-worlds"
       ],
       "status": "planned",
-      "source": "OpenGothic/common/frameprofile.cpp",
+      "source": "Jivat/common/frameprofile.cpp",
       "start": "reports/engine/2026-12-04-society-1m-windowed/README.md",
       "ru": {
         "label": "Нагрузка кампании",
@@ -573,8 +573,8 @@
         "mod-state"
       ],
       "status": "done",
-      "source": "OpenGothic/common/modkit/modhost.cpp",
-      "start": "OpenGothic/tests/modkit_m6c_reload_provenance_contract.cpp",
+      "source": "Jivat/common/modkit/modhost.cpp",
+      "start": "Jivat/tests/modkit_m6c_reload_provenance_contract.cpp",
       "ru": {
         "label": "Перезагрузка",
         "now": "Режим --data сохраняет сеанс при совместимых правках данных и скриптов. Структурные изменения требуют --full, который начинает новый сеанс.",
@@ -597,8 +597,8 @@
         "mod-patches"
       ],
       "status": "planned",
-      "source": "OpenGothic/common/modkit/modhost.cpp",
-      "start": "OpenGothic/tests/modkit_m6c_reload_provenance_contract.cpp",
+      "source": "Jivat/common/modkit/modhost.cpp",
+      "start": "Jivat/tests/modkit_m6c_reload_provenance_contract.cpp",
       "ru": {
         "label": "Проверка правок",
         "now": "Предложение для SDK. Заранее показывать, какие файлы можно перечитать в текущем сеансе и что требует перезапуска.",
@@ -619,7 +619,7 @@
         "modkit"
       ],
       "status": "done",
-      "source": "OpenGothic/common/modkit/contentregistry.h",
+      "source": "Jivat/common/modkit/contentregistry.h",
       "start": "sdk/v4/schemas/index.json",
       "ru": {
         "label": "Данные и патчи",
@@ -641,8 +641,8 @@
         "mod-data"
       ],
       "status": "done",
-      "source": "OpenGothic/common/modkit/contentregistry_patch.cpp",
-      "start": "OpenGothic/tests/modkit_patches_contract.cpp",
+      "source": "Jivat/common/modkit/contentregistry_patch.cpp",
+      "start": "Jivat/tests/modkit_patches_contract.cpp",
       "ru": {
         "label": "Конфликты",
         "now": "Реестр хранит историю правок полей. Конфликты можно изучить в Mod Hub и лаунчере.",
@@ -665,7 +665,7 @@
       ],
       "status": "done",
       "source": "docs/modding.md",
-      "start": "OpenGothic/tests/modkit_assets_contract.cpp",
+      "start": "Jivat/tests/modkit_assets_contract.cpp",
       "ru": {
         "label": "Ресурсы модов",
         "now": "Папка content подключает модели, текстуры, звук и другие ресурсы поверх базового набора.",
@@ -686,8 +686,8 @@
         "mod-data"
       ],
       "status": "done",
-      "source": "OpenGothic/common/modkit/rpg_rules.cpp",
-      "start": "OpenGothic/tests/modkit_m5b_rules_contract.cpp",
+      "source": "Jivat/common/modkit/rpg_rules.cpp",
+      "start": "Jivat/tests/modkit_m5b_rules_contract.cpp",
       "ru": {
         "label": "Правила RPG",
         "now": "Пакет задаёт формулы боя, торговлю, развитие героя и отношения фракций. Для физики объектов есть vob_physics.",
@@ -709,8 +709,8 @@
         "mod-state"
       ],
       "status": "done",
-      "source": "OpenGothic/common/modkit/rpg_story_programs.cpp",
-      "start": "OpenGothic/tests/modkit_m8a_contract.cpp",
+      "source": "Jivat/common/modkit/rpg_story_programs.cpp",
+      "start": "Jivat/tests/modkit_m8a_contract.cpp",
       "ru": {
         "label": "Сценарии StoryIR",
         "now": "Условия, шаги заданий и действия диалогов выполняются в общей системе сценариев. Состояние хранится в ModState.",
@@ -731,7 +731,7 @@
         "modkit"
       ],
       "status": "done",
-      "source": "OpenGothic/common/modkit/modhost.cpp",
+      "source": "Jivat/common/modkit/modhost.cpp",
       "start": "sdk/v4/api.md",
       "ru": {
         "label": "Скрипты Luau",
@@ -754,7 +754,7 @@
         "save-system"
       ],
       "status": "done",
-      "source": "OpenGothic/common/modkit/modstate.cpp",
+      "source": "Jivat/common/modkit/modstate.cpp",
       "start": "mods/examples/ember_smithing/scripts/migrations.luau",
       "ru": {
         "label": "Состояние мода",
@@ -822,8 +822,8 @@
         "mod-luau"
       ],
       "status": "done",
-      "source": "OpenGothic/common/game/gamesession.cpp",
-      "start": "OpenGothic/common/modkit/modhost.cpp",
+      "source": "Jivat/common/game/gamesession.cpp",
+      "start": "Jivat/common/modkit/modhost.cpp",
       "ru": {
         "label": "Игровые пакеты",
         "now": "Загрузчик принимает базовый пакет игры и дополнительные моды. Импортированная Gothic II и самостоятельные игры используют loadGamePackage.",
@@ -846,7 +846,7 @@
       ],
       "status": "done",
       "source": "scripts/gothic_mod.py",
-      "start": "OpenGothic/tests/modkit_v2_contract.cpp",
+      "start": "Jivat/tests/modkit_v2_contract.cpp",
       "ru": {
         "label": "Сборка мира",
         "now": "build-world преобразует сцену GLB в участки мира и извлекает игровые маркеры. Для проверки коллизий и навигации нужен нативный сборщик.",
@@ -893,7 +893,7 @@
         "mod-luau"
       ],
       "status": "done",
-      "source": "OpenGothic/common/modkit/modhub.cpp",
+      "source": "Jivat/common/modkit/modhub.cpp",
       "start": "mods/examples/ashvale_demo/scripts/main.luau",
       "ru": {
         "label": "Mod UI",
@@ -941,7 +941,7 @@
         "mod-patches"
       ],
       "status": "planned",
-      "source": "OpenGothic/common/modkit/modhost.cpp",
+      "source": "Jivat/common/modkit/modhost.cpp",
       "start": "scripts/tests/test_gothic_mod.py",
       "ru": {
         "label": "Совместимость версий",
@@ -988,8 +988,8 @@
         "asset-keys"
       ],
       "status": "planned",
-      "source": "OpenGothic/common/modkit/contentregistry.h",
-      "start": "OpenGothic/tests/modkit_patches_relocation_contract.cpp",
+      "source": "Jivat/common/modkit/contentregistry.h",
+      "start": "Jivat/tests/modkit_patches_relocation_contract.cpp",
       "ru": {
         "label": "Адресные правки",
         "now": "В общей базе могут совпасть локальные имена предметов. Моду нужно однозначно выбирать запись по игре и ключу.",
@@ -1014,7 +1014,7 @@
       ],
       "status": "planned",
       "source": "sdk/v4/api.md",
-      "start": "OpenGothic/common/game/gamesession.cpp",
+      "start": "Jivat/common/game/gamesession.cpp",
       "ru": {
         "label": "События в пути",
         "now": "Для сквозного задания нужно отличать переход героя от подгрузки соседней области и возвращения из сохранения.",
@@ -1038,7 +1038,7 @@
         "shared-memory"
       ],
       "status": "planned",
-      "source": "OpenGothic/common/modkit/modstate.cpp",
+      "source": "Jivat/common/modkit/modstate.cpp",
       "start": "server/tests/test_m8e_wrath_and_moddesk_v2.py",
       "ru": {
         "label": "Откат истории",
@@ -2205,7 +2205,7 @@
       ],
       "status": "planned",
       "source": "reports/engine/2026-10-seamless-world/blockers.md",
-      "start": "OpenGothic/tests/world_npcid_contract.cpp",
+      "start": "Jivat/tests/world_npcid_contract.cpp",
       "ru": {
         "label": "Личность NPC",
         "title": "Один Диего на весь мир",
@@ -2231,8 +2231,8 @@
         "engine"
       ],
       "status": "done",
-      "source": "OpenGothic/common/world/simscheduler.cpp",
-      "start": "OpenGothic/tests/scheduler_contract.cpp",
+      "source": "Jivat/common/world/simscheduler.cpp",
+      "start": "Jivat/tests/scheduler_contract.cpp",
       "ru": {
         "label": "Часы и события",
         "now": "Планировщик различает шаг симуляции и игровое время. Событие можно перенести или отменить.",
@@ -2254,7 +2254,7 @@
         "native-data"
       ],
       "status": "done",
-      "source": "OpenGothic/common/world/objects/npc_routine.cpp",
+      "source": "Jivat/common/world/objects/npc_routine.cpp",
       "start": "scripts/bench/npc-day-parity.bench",
       "ru": {
         "label": "Распорядок дня",
@@ -2276,8 +2276,8 @@
         "routines"
       ],
       "status": "prototype",
-      "source": "OpenGothic/common/society/decide.cpp",
-      "start": "OpenGothic/tests/society_core_contract.cpp",
+      "source": "Jivat/common/society/decide.cpp",
+      "start": "Jivat/tests/society_core_contract.cpp",
       "ru": {
         "label": "Потребности",
         "now": "Ядро Society оценивает варианты занятий с учётом потребностей и доступных мест. В игре есть отдельный пилотный режим.",
@@ -2298,7 +2298,7 @@
         "routines"
       ],
       "status": "done",
-      "source": "OpenGothic/common/npcdayjournal.cpp",
+      "source": "Jivat/common/npcdayjournal.cpp",
       "start": "scripts/npc_day_parity.py",
       "ru": {
         "label": "Суточная сверка",
@@ -2320,7 +2320,7 @@
         "engine"
       ],
       "status": "done",
-      "source": "OpenGothic/common/world/npcsimtier.cpp",
+      "source": "Jivat/common/world/npcsimtier.cpp",
       "start": "scripts/bench/npc-tier-transitions.bench",
       "ru": {
         "label": "Уровни симуляции",
@@ -2343,7 +2343,7 @@
         "routines"
       ],
       "status": "done",
-      "source": "OpenGothic/common/world/worldobjects_societywalk.cpp",
+      "source": "Jivat/common/world/worldobjects_societywalk.cpp",
       "start": "scripts/bench/society-walk-handoff.bench",
       "ru": {
         "label": "Дальняя ходьба",
@@ -2366,7 +2366,7 @@
         "damage"
       ],
       "status": "done",
-      "source": "OpenGothic/common/world/worldobjects_farfight.cpp",
+      "source": "Jivat/common/world/worldobjects_farfight.cpp",
       "start": "scripts/bench/society-melee-handoff.bench",
       "ru": {
         "label": "Дальний бой",
@@ -2389,7 +2389,7 @@
         "routines"
       ],
       "status": "prototype",
-      "source": "OpenGothic/common/world/residentdistrict.cpp",
+      "source": "Jivat/common/world/residentdistrict.cpp",
       "start": "scripts/bench/society-npc-district.bench",
       "ru": {
         "label": "Фоновые районы",
@@ -2412,8 +2412,8 @@
         "far-walk"
       ],
       "status": "prototype",
-      "source": "OpenGothic/common/world/residentdistrict_travel.cpp",
-      "start": "OpenGothic/tests/society_travel_contract.cpp",
+      "source": "Jivat/common/world/residentdistrict_travel.cpp",
+      "start": "Jivat/tests/society_travel_contract.cpp",
       "ru": {
         "label": "Переезды",
         "now": "Прототип выбирает путь по связям районов и переносит жителей через границы по расписанию.",
@@ -2435,7 +2435,7 @@
         "save-system"
       ],
       "status": "prototype",
-      "source": "OpenGothic/common/world/residentdistrict.cpp",
+      "source": "Jivat/common/world/residentdistrict.cpp",
       "start": "scripts/bench/society-npc-district-resume.bench",
       "ru": {
         "label": "В пути при загрузке",
@@ -2459,7 +2459,7 @@
         "far-combat"
       ],
       "status": "prototype",
-      "source": "OpenGothic/common/world/residentdistrict_combat.cpp",
+      "source": "Jivat/common/world/residentdistrict_combat.cpp",
       "start": "scripts/bench/society-district-body-resume.bench",
       "ru": {
         "label": "Возврат в сцену",
@@ -2485,7 +2485,7 @@
         "scheduler"
       ],
       "status": "planned",
-      "source": "OpenGothic/common/game/gamesession.cpp",
+      "source": "Jivat/common/game/gamesession.cpp",
       "start": "scripts/bench/society-npc-district-resume.bench",
       "ru": {
         "label": "Непрерывная жизнь",
@@ -2507,8 +2507,8 @@
         "native-data"
       ],
       "status": "done",
-      "source": "OpenGothic/common/world/waymatrix.cpp",
-      "start": "OpenGothic/tests/navigation_roads_contract.cpp",
+      "source": "Jivat/common/world/waymatrix.cpp",
+      "start": "Jivat/tests/navigation_roads_contract.cpp",
       "ru": {
         "label": "Пути NPC",
         "now": "WayMatrix ищет путь между точками текущего мира. Доступны точки старта и свободные места.",
@@ -2531,7 +2531,7 @@
         "migration"
       ],
       "status": "planned",
-      "source": "OpenGothic/common/world/residentdistrict_travel.cpp",
+      "source": "Jivat/common/world/residentdistrict_travel.cpp",
       "start": "reports/engine/2026-10-seamless-world/blockers.md",
       "ru": {
         "label": "Маршруты между мирами",
@@ -2554,7 +2554,7 @@
         "facts"
       ],
       "status": "planned",
-      "source": "OpenGothic/common/world/simeventbus.cpp",
+      "source": "Jivat/common/world/simeventbus.cpp",
       "start": "server/src/gothic_ai/chronicle.py",
       "ru": {
         "label": "События вдали",
@@ -2579,7 +2579,7 @@
       ],
       "status": "planned",
       "source": "docs/society-sim.md",
-      "start": "OpenGothic/common/world/residentdistrict_travel.cpp",
+      "start": "Jivat/common/world/residentdistrict_travel.cpp",
       "ru": {
         "label": "Общее время",
         "title": "Мир живёт без игрока",
@@ -3022,8 +3022,8 @@
         "controller"
       ],
       "status": "prototype",
-      "source": "OpenGothic/common/navpolicy.cpp",
-      "start": "OpenGothic/tests/navpolicy_contract.cpp",
+      "source": "Jivat/common/navpolicy.cpp",
+      "start": "Jivat/tests/navpolicy_contract.cpp",
       "ru": {
         "label": "Обучаемая навигация",
         "now": "Обучаемое управление проверяется на стенде. В обычной игре NPC используют авторскую сеть путей.",
@@ -3250,18 +3250,18 @@
       "ru": {
         "label": "Коллизии мира",
         "title": "Подгрузка физики",
-        "now": "Режим включается через OPENGOTHIC_PHYSICS_STREAMING=1. При старте нужна полная поверхность. До включения по умолчанию остаётся совместная проверка движения, боя, воды и загрузки.",
+        "now": "Режим включается через JIVAT_PHYSICS_STREAMING=1. При старте нужна полная поверхность. До включения по умолчанию остаётся совместная проверка движения, боя, воды и загрузки.",
         "goal": "Герой проходит стыки без провалов, предметы остаются на месте после загрузки. Проверяем расход памяти и задержки кадров на одном маршруте.",
         "task": "Сравнить задержки на границах участков Хориниса",
-        "check": "Сопоставить streaming-flythrough с OPENGOTHIC_PHYSICS_STREAMING=0 и 1 на одной сборке и базе D4. Указать оборудование, p99 времени кадра и пик памяти для 5 и 20 м/с."
+        "check": "Сопоставить streaming-flythrough с JIVAT_PHYSICS_STREAMING=0 и 1 на одной сборке и базе D4. Указать оборудование, p99 времени кадра и пик памяти для 5 и 20 м/с."
       },
       "en": {
         "label": "World collision",
         "title": "Physics streaming",
-        "now": "The mode requires OPENGOTHIC_PHYSICS_STREAMING=1. Startup needs the full surface. Movement, combat, water and reloads need a combined check before enabling it by default.",
+        "now": "The mode requires JIVAT_PHYSICS_STREAMING=1. Startup needs the full surface. Movement, combat, water and reloads need a combined check before enabling it by default.",
         "goal": "The hero crosses seams without falling through. Items stay put after loading. Compare memory use and frame latency on the same route.",
         "task": "Compare frame latency at chunk boundaries in Khorinis",
-        "check": "Compare streaming-flythrough with OPENGOTHIC_PHYSICS_STREAMING=0 and 1 on the same build and D4 base. Report hardware, p99 frame time and peak memory at 5 and 20 m/s."
+        "check": "Compare streaming-flythrough with JIVAT_PHYSICS_STREAMING=0 and 1 on the same build and D4 base. Report hardware, p99 frame time and peak memory at 5 and 20 m/s."
       },
       "parent": "physics",
       "issues": [
@@ -3276,8 +3276,8 @@
         "cells"
       ],
       "status": "done",
-      "source": "OpenGothic/common/physics/worldcollisionpages.cpp",
-      "start": "OpenGothic/tests/worldcollision_chunks_contract.cpp",
+      "source": "Jivat/common/physics/worldcollisionpages.cpp",
+      "start": "Jivat/tests/worldcollision_chunks_contract.cpp",
       "ru": {
         "label": "Блоки коллизий",
         "now": "Геометрия столкновений хранится блоками. Для чтения отдельного участка есть собственный индекс.",
@@ -3298,7 +3298,7 @@
         "collision-pages"
       ],
       "status": "prototype",
-      "source": "OpenGothic/common/physics/terrainwindow.cpp",
+      "source": "Jivat/common/physics/terrainwindow.cpp",
       "start": "reports/engine/2026-12-18-physics-streaming/stage-4.md",
       "ru": {
         "label": "Окно физики",
@@ -3325,7 +3325,7 @@
         "impact"
       ],
       "status": "prototype",
-      "source": "OpenGothic/common/physics/dynamicworld_stream.cpp",
+      "source": "Jivat/common/physics/dynamicworld_stream.cpp",
       "start": "reports/engine/2026-12-18-physics-streaming/stage-7.md",
       "ru": {
         "label": "Смена зоны физики",
@@ -3349,7 +3349,7 @@
         "controller"
       ],
       "status": "planned",
-      "source": "OpenGothic/common/physics/terrainqueries.cpp",
+      "source": "Jivat/common/physics/terrainqueries.cpp",
       "start": "reports/engine/2026-12-18-physics-streaming/stage-9.md",
       "ru": {
         "label": "Стыки регионов",
@@ -3371,8 +3371,8 @@
         "engine"
       ],
       "status": "done",
-      "source": "OpenGothic/common/physics/collisionworld.cpp",
-      "start": "OpenGothic/tests/physics_contract.cpp",
+      "source": "Jivat/common/physics/collisionworld.cpp",
+      "start": "Jivat/tests/physics_contract.cpp",
       "ru": {
         "label": "Столкновения",
         "now": "Jolt обрабатывает тела, лучи и контакты с поверхностью. Для цельного мира особенно важны стыки геометрии.",
@@ -3393,7 +3393,7 @@
         "collision"
       ],
       "status": "done",
-      "source": "OpenGothic/common/physics/collisionworld_character.cpp",
+      "source": "Jivat/common/physics/collisionworld_character.cpp",
       "start": "scripts/bench/character-virtual-ride.bench",
       "ru": {
         "label": "Контроллер движения",
@@ -3415,8 +3415,8 @@
         "controller"
       ],
       "status": "active",
-      "source": "OpenGothic/common/game/movealgo_traversal.cpp",
-      "start": "OpenGothic/tests/traversal_contract.cpp",
+      "source": "Jivat/common/game/movealgo_traversal.cpp",
+      "start": "Jivat/tests/traversal_contract.cpp",
       "ru": {
         "label": "Паркур",
         "now": "Контроллер буферизует прыжок и перекат, проверяет уступ и управляет фазами движения.",
@@ -3438,7 +3438,7 @@
         "ragdoll"
       ],
       "status": "prototype",
-      "source": "OpenGothic/common/physics/parkour_skill_router.cpp",
+      "source": "Jivat/common/physics/parkour_skill_router.cpp",
       "start": "scripts/bench/parkour-skillpacks.bench",
       "ru": {
         "label": "Навыки паркура",
@@ -3463,8 +3463,8 @@
         "collision"
       ],
       "status": "done",
-      "source": "OpenGothic/common/physics/ragdoll.cpp",
-      "start": "OpenGothic/tests/physics_ragdoll_v2_contract.cpp",
+      "source": "Jivat/common/physics/ragdoll.cpp",
+      "start": "Jivat/tests/physics_ragdoll_v2_contract.cpp",
       "ru": {
         "label": "Тела и падения",
         "now": "При падении тело получает начальное движение и импульсы. Суставы и моторы управляют позой.",
@@ -3486,8 +3486,8 @@
         "save-system"
       ],
       "status": "done",
-      "source": "OpenGothic/common/game/ragdollsave.cpp",
-      "start": "OpenGothic/tests/ragdoll_save_contract.cpp",
+      "source": "Jivat/common/game/ragdollsave.cpp",
+      "start": "Jivat/tests/ragdoll_save_contract.cpp",
       "ru": {
         "label": "Восстановление позы",
         "now": "Для физического тела есть отдельное сохранение. Ошибки при загрузке заметны на лестнице и у стены.",
@@ -3509,8 +3509,8 @@
         "ragdoll"
       ],
       "status": "done",
-      "source": "OpenGothic/common/physics/physics_handoff.cpp",
-      "start": "OpenGothic/tests/physics_handoff_contract.cpp",
+      "source": "Jivat/common/physics/physics_handoff.cpp",
+      "start": "Jivat/tests/physics_handoff_contract.cpp",
       "ru": {
         "label": "Передача движения",
         "now": "При смене способа движения учитываются скорости частей тела и положение относительно персонажа.",
@@ -3531,8 +3531,8 @@
         "collision"
       ],
       "status": "done",
-      "source": "OpenGothic/common/physics/dynamicworld_movables.cpp",
-      "start": "OpenGothic/tests/physics_contract_movables.cpp",
+      "source": "Jivat/common/physics/dynamicworld_movables.cpp",
+      "start": "Jivat/tests/physics_contract_movables.cpp",
       "ru": {
         "label": "Предметы и мебель",
         "now": "Подвижные объекты имеют физическую форму и синхронизируют положение со сценой.",
@@ -3554,7 +3554,7 @@
         "save-system"
       ],
       "status": "done",
-      "source": "OpenGothic/common/physics/dynamicworld_fragments.cpp",
+      "source": "Jivat/common/physics/dynamicworld_fragments.cpp",
       "start": "scripts/bench/destruction-step2-reload.bench",
       "ru": {
         "label": "Разрушение",
@@ -3577,7 +3577,7 @@
         "ragdoll"
       ],
       "status": "done",
-      "source": "OpenGothic/common/physics/collisionworld_water.cpp",
+      "source": "Jivat/common/physics/collisionworld_water.cpp",
       "start": "scripts/bench/water-bodies-reload.bench",
       "ru": {
         "label": "Плавучесть",
@@ -3599,8 +3599,8 @@
         "collision"
       ],
       "status": "done",
-      "source": "OpenGothic/common/physics/worldcloth.cpp",
-      "start": "OpenGothic/tests/worldcloth_contract.cpp",
+      "source": "Jivat/common/physics/worldcloth.cpp",
+      "start": "Jivat/tests/worldcloth_contract.cpp",
       "ru": {
         "label": "Ткань",
         "now": "Возле героя движутся полотнища мира. Для ткани используются подготовленные данные.",
@@ -3621,8 +3621,8 @@
         "collision"
       ],
       "status": "done",
-      "source": "OpenGothic/common/physics/dynamicworld_bullets.cpp",
-      "start": "OpenGothic/tests/physics_contract_rays.cpp",
+      "source": "Jivat/common/physics/dynamicworld_bullets.cpp",
+      "start": "Jivat/tests/physics_contract_rays.cpp",
       "ru": {
         "label": "Полёт снарядов",
         "now": "Движок перемещает снаряды и проверяет столкновения по пути. Дальняя симуляция использует отдельный расчёт.",
@@ -3675,7 +3675,7 @@
         "damage"
       ],
       "status": "done",
-      "source": "OpenGothic/common/game/fightalgo.cpp",
+      "source": "Jivat/common/game/fightalgo.cpp",
       "start": "scripts/bench/npc-fight.bench",
       "ru": {
         "label": "Тактика боя",
@@ -3697,8 +3697,8 @@
         "native-data"
       ],
       "status": "done",
-      "source": "OpenGothic/common/game/damagecalculator.cpp",
-      "start": "OpenGothic/tests/mechanics_contract.cpp",
+      "source": "Jivat/common/game/damagecalculator.cpp",
+      "start": "Jivat/tests/mechanics_contract.cpp",
       "ru": {
         "label": "Урон и защита",
         "now": "Движок рассчитывает урон с учётом типа атаки и защиты. При переносе кампании правила частей нужно сопоставить.",
@@ -3723,7 +3723,7 @@
         "parry"
       ],
       "status": "active",
-      "source": "OpenGothic/common/world/objects/npc_melee_moves.cpp",
+      "source": "Jivat/common/world/objects/npc_melee_moves.cpp",
       "start": "scripts/bench/melee-parry.bench",
       "ru": {
         "label": "Ближний бой",
@@ -3746,7 +3746,7 @@
         "controller"
       ],
       "status": "done",
-      "source": "OpenGothic/common/physics/collisionworld_melee.cpp",
+      "source": "Jivat/common/physics/collisionworld_melee.cpp",
       "start": "scripts/bench/melee-physics.bench",
       "ru": {
         "label": "Контакт клинка",
@@ -3769,8 +3769,8 @@
         "damage"
       ],
       "status": "done",
-      "source": "OpenGothic/common/game/meleeparry.cpp",
-      "start": "OpenGothic/tests/meleeparry_contract.cpp",
+      "source": "Jivat/common/game/meleeparry.cpp",
+      "start": "Jivat/tests/meleeparry_contract.cpp",
       "ru": {
         "label": "Парирование",
         "now": "Окно парирования зависит от навыка. Для бойца рассчитывается момент начала защиты.",
@@ -3792,8 +3792,8 @@
         "projectiles"
       ],
       "status": "done",
-      "source": "OpenGothic/common/game/archery.cpp",
-      "start": "OpenGothic/tests/archery_contract.cpp",
+      "source": "Jivat/common/game/archery.cpp",
+      "start": "Jivat/tests/archery_contract.cpp",
       "ru": {
         "label": "Стрельба",
         "now": "Для лука учитываются сила и натяжение. Стрелки NPC используют собственное прицеливание.",
@@ -3815,8 +3815,8 @@
         "damage"
       ],
       "status": "done",
-      "source": "OpenGothic/common/world/objects/npc_attack.cpp",
-      "start": "OpenGothic/common/game/definitions/spelldefinitions.cpp",
+      "source": "Jivat/common/world/objects/npc_attack.cpp",
+      "start": "Jivat/common/game/definitions/spelldefinitions.cpp",
       "ru": {
         "label": "Магия",
         "now": "Движок выбирает заклинание и начинает применение с учётом его типа и состояния персонажа.",
@@ -3859,8 +3859,8 @@
         "native-data"
       ],
       "status": "done",
-      "source": "OpenGothic/common/game/inventory.cpp",
-      "start": "OpenGothic/tests/world_take_item_contract.cpp",
+      "source": "Jivat/common/game/inventory.cpp",
+      "start": "Jivat/tests/world_take_item_contract.cpp",
       "ru": {
         "label": "Инвентарь",
         "now": "Инвентарь хранит экземпляры и стопки предметов, цены и экипировку. Состояние сериализуется.",
@@ -3881,8 +3881,8 @@
         "inventory"
       ],
       "status": "done",
-      "source": "OpenGothic/common/world/objects/npc_inventory.cpp",
-      "start": "OpenGothic/common/world/objects/npc_weapons.cpp",
+      "source": "Jivat/common/world/objects/npc_inventory.cpp",
+      "start": "Jivat/common/world/objects/npc_weapons.cpp",
       "ru": {
         "label": "Экипировка",
         "now": "Персонаж выбирает оружие и броню из инвентаря. Смена слота меняет активный предмет.",
@@ -3904,8 +3904,8 @@
         "damage"
       ],
       "status": "done",
-      "source": "OpenGothic/common/game/healing.cpp",
-      "start": "OpenGothic/tests/healing_contract.cpp",
+      "source": "Jivat/common/game/healing.cpp",
+      "start": "Jivat/tests/healing_contract.cpp",
       "ru": {
         "label": "Еда и лечение",
         "now": "Эффект привязан к употреблению. Полученный урон может прервать использование предмета.",
@@ -3952,7 +3952,7 @@
         "g2-rules"
       ],
       "status": "planned",
-      "source": "OpenGothic/common/game/inventory.cpp",
+      "source": "Jivat/common/game/inventory.cpp",
       "start": "docs/gothic1-differences.md",
       "ru": {
         "label": "Руда и золото",
@@ -3974,8 +3974,8 @@
         "native-data"
       ],
       "status": "done",
-      "source": "OpenGothic/common/world/objects/npc_attributes.cpp",
-      "start": "OpenGothic/ai_bridge/storyeffects.cpp",
+      "source": "Jivat/common/world/objects/npc_attributes.cpp",
+      "start": "Jivat/ai_bridge/storyeffects.cpp",
       "ru": {
         "label": "Развитие героя",
         "now": "Есть опыт, характеристики, таланты и круги магии. Обучение использует правила и стоимость конкретного навыка.",
@@ -4002,8 +4002,8 @@
         "healing"
       ],
       "status": "planned",
-      "source": "OpenGothic/common/game/gamesession.cpp",
-      "start": "OpenGothic/common/world/objects/npc_save.cpp",
+      "source": "Jivat/common/game/gamesession.cpp",
+      "start": "Jivat/common/world/objects/npc_save.cpp",
       "ru": {
         "label": "Перенос героя",
         "now": "HeroStorage переносит героя между сценами. Для трилогии нужны соответствия талантов, вещей и боевых правил разных игр.",
@@ -4024,7 +4024,7 @@
         "inventory"
       ],
       "status": "done",
-      "source": "OpenGothic/common/world/objects/interactive.cpp",
+      "source": "Jivat/common/world/objects/interactive.cpp",
       "start": "scripts/bench/npc-day-smith-reload.bench",
       "ru": {
         "label": "Ремесло и объекты",
@@ -4119,7 +4119,7 @@
         "physics-seams"
       ],
       "status": "planned",
-      "source": "OpenGothic/common/game/followtrail.cpp",
+      "source": "Jivat/common/game/followtrail.cpp",
       "start": "server/tests/test_dialogue_follow.py",
       "ru": {
         "label": "Переход со спутником",
@@ -4141,7 +4141,7 @@
         "save-system"
       ],
       "status": "done",
-      "source": "OpenGothic/common/game/questlog.cpp",
+      "source": "Jivat/common/game/questlog.cpp",
       "start": "server/tests/test_questlog.py",
       "ru": {
         "label": "Задания и журнал",
@@ -4163,7 +4163,7 @@
         "native-data"
       ],
       "status": "done",
-      "source": "OpenGothic/ai_bridge/storyruntime.cpp",
+      "source": "Jivat/ai_bridge/storyruntime.cpp",
       "start": "server/tests/test_storygraph.py",
       "ru": {
         "label": "Сценарные условия",
@@ -4262,7 +4262,7 @@
       ],
       "status": "active",
       "source": "reports/engine/2026-11-24-native-game-runtime/video-script.md",
-      "start": "OpenGothic/common/baseimport.cpp",
+      "start": "Jivat/common/baseimport.cpp",
       "ru": {
         "label": "Контент игр",
         "now": "Для Gothic II есть рабочий импорт. Для Gothic I и III сначала нужно описать исходные данные. У каждой игры свой мир, правила и задания. Их можно переносить параллельно.",
@@ -4319,7 +4319,7 @@
       ],
       "status": "planned",
       "source": "docs/asset-migration-runtime.md",
-      "start": "OpenGothic/common/baseimport.cpp",
+      "start": "Jivat/common/baseimport.cpp",
       "ru": {
         "label": "Импорт I",
         "task": "Gothic I · Подключить сцену к общей архитектуре",
@@ -4387,7 +4387,7 @@
       ],
       "status": "planned",
       "source": "docs/gothic1-differences.md",
-      "start": "OpenGothic/common/baseimport.cpp",
+      "start": "Jivat/common/baseimport.cpp",
       "ru": {
         "label": "Лагеря и шахты",
         "now": "Одна пробная сцена покрывает лишь часть Колонии. Потребуются поселения, шахты, пути и расстановка жителей.",
@@ -4411,7 +4411,7 @@
       ],
       "status": "planned",
       "source": "docs/gothic1-differences.md",
-      "start": "OpenGothic/common/game/definitions/gameplaydefinitions.cpp",
+      "start": "Jivat/common/game/definitions/gameplaydefinitions.cpp",
       "ru": {
         "label": "Правила Колонии",
         "now": "Уже описаны отличия валюты, боя и реакции жителей. Для переноса нужны записи правил первой игры.",
@@ -4517,7 +4517,7 @@
       ],
       "status": "done",
       "source": "docs/asset-migration-runtime.md",
-      "start": "OpenGothic/common/baseimport.cpp",
+      "start": "Jivat/common/baseimport.cpp",
       "ru": {
         "label": "Импорт II",
         "task": "Gothic II · Подключить сцену к общей архитектуре",
@@ -4584,7 +4584,7 @@
         "routes-npc"
       ],
       "status": "done",
-      "source": "OpenGothic/common/baseimport.cpp",
+      "source": "Jivat/common/baseimport.cpp",
       "start": "reports/engine/2026-11-24-native-game-runtime/README.md",
       "ru": {
         "label": "Четыре мира",
@@ -4609,7 +4609,7 @@
       ],
       "status": "done",
       "source": "reports/engine/2026-11-24-native-game-runtime/README.md",
-      "start": "OpenGothic/common/game/definitions/nativebasecatalog.cpp",
+      "start": "Jivat/common/game/definitions/nativebasecatalog.cpp",
       "ru": {
         "label": "Правила Хориниса",
         "now": "Движок читает подготовленные записи «Ночи Ворона», в том числе правила торговли и выдачи трофеев.",
@@ -4682,7 +4682,7 @@
       ],
       "status": "planned",
       "source": "reports/engine/2026-11-24-native-game-runtime/video-script.md",
-      "start": "OpenGothic/common/basesources.cpp",
+      "start": "Jivat/common/basesources.cpp",
       "ru": {
         "label": "Gothic III",
         "title": "Жизнь на материке",
@@ -4712,7 +4712,7 @@
       ],
       "status": "planned",
       "source": "docs/asset-migration-runtime.md",
-      "start": "OpenGothic/common/baseimport.cpp",
+      "start": "Jivat/common/baseimport.cpp",
       "ru": {
         "label": "Импорт III",
         "task": "Gothic III · Подключить сцену к общей архитектуре",
@@ -4734,7 +4734,7 @@
       "needs": [],
       "status": "planned",
       "source": "reports/engine/2026-11-24-native-game-runtime/video-script.md",
-      "start": "OpenGothic/common/basesources.cpp",
+      "start": "Jivat/common/basesources.cpp",
       "ru": {
         "label": "Инвентаризация III",
         "task": "Gothic III · Описать ресурсы Трелиса",
@@ -4780,7 +4780,7 @@
       ],
       "status": "planned",
       "source": "reports/engine/2026-11-24-native-game-runtime/video-script.md",
-      "start": "OpenGothic/common/baseimport.cpp",
+      "start": "Jivat/common/baseimport.cpp",
       "ru": {
         "label": "Земли материка",
         "now": "После пробной сцены предстоит перенести остальные поселения, земли между ними и маршруты жителей.",
@@ -4990,7 +4990,7 @@
       ],
       "status": "planned",
       "source": "reports/engine/2026-10-seamless-world/README.md",
-      "start": "OpenGothic/common/game/gamesession.cpp",
+      "start": "Jivat/common/game/gamesession.cpp",
       "ru": {
         "label": "На Ирдорат",
         "now": "Ирдорат остаётся отдельной сценой. Нужно сохранить состав команды и состояние заданий по пути из Хориниса.",
@@ -5014,7 +5014,7 @@
       ],
       "status": "planned",
       "source": "reports/engine/2026-11-24-native-game-runtime/video-script.md",
-      "start": "OpenGothic/common/game/gamesession.cpp",
+      "start": "Jivat/common/game/gamesession.cpp",
       "ru": {
         "label": "На материк",
         "title": "С острова на материк",
@@ -5075,7 +5075,7 @@
       ],
       "status": "planned",
       "source": "reports/engine/2026-11-24-native-game-runtime/video-script.md",
-      "start": "OpenGothic/common/world/residentdistrict_travel.cpp",
+      "start": "Jivat/common/world/residentdistrict_travel.cpp",
       "ru": {
         "label": "Жизнь до встречи",
         "now": "Проверить нужно и те места, где игрок ещё не был. Пока герой в Колонии, у жителей материка уже идут свои дела.",

@@ -1,7 +1,7 @@
 # The seam between the hero's body and the Gothic head, close up (reports/content/2026-11-hero-body/naked-body.md):
 # front, side and back at head height, then a one-handed riposte close from the side (the neck and shoulders
 # in motion). Run it with the original root and with a test root that replaces HUM_BODY_NAKED0.
-#   TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN OPENGOTHIC_CONTENT=<root or empty> \
+#   TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN JIVAT_CONTENT=<root or empty> \
 #     scripts/bench.sh scripts/bench/hero-body-neck.bench <out>
 seed 73013
 cheat god

@@ -215,30 +215,30 @@ def test_settings_and_commands_wire_mods_env_and_no_mods(tmp_path: Path, monkeyp
     assert reloaded.settings.mods.dir == mods_dir
     assert reloaded.settings.mods.disabled == ["faulty_listener"]
 
-    # Game gets OPENGOTHIC_MODS + OPENGOTHIC_MODS_DISABLED; server does NOT get --no-mods.
+    # Game gets JIVAT_MODS + JIVAT_MODS_DISABLED; server does NOT get --no-mods.
     g = game(reloaded, LAYOUT, PORTS)
-    assert g.env["OPENGOTHIC_MODS"] == str(mods_dir)
-    assert g.env["OPENGOTHIC_MODS_DISABLED"] == "faulty_listener"
+    assert g.env["JIVAT_MODS"] == str(mods_dir)
+    assert g.env["JIVAT_MODS_DISABLED"] == "faulty_listener"
     srv = next(p for p in services(reloaded, LAYOUT, PORTS, tmp_path) if p.name == "server")
     assert "--no-mods" not in srv.argv
 
-    # Disabling master switch omits OPENGOTHIC_MODS and passes --no-mods to server.
+    # Disabling master switch omits JIVAT_MODS and passes --no-mods to server.
     reloaded.set("mods.enabled", False)
     g_off = game(reloaded, replace(LAYOUT, mods_dir=mods_dir), PORTS)
-    assert "OPENGOTHIC_MODS" not in g_off.env
-    assert "OPENGOTHIC_MODS_DISABLED" not in g_off.env
+    assert "JIVAT_MODS" not in g_off.env
+    assert "JIVAT_MODS_DISABLED" not in g_off.env
     srv_off = next(p for p in services(reloaded, LAYOUT, PORTS, tmp_path) if p.name == "server")
     assert "--no-mods" in srv_off.argv
 
-    # Inherited shell OPENGOTHIC_MODS* are stripped by child_env.
-    monkeypatch.setenv("OPENGOTHIC_MODS", "/shell/mods")
-    monkeypatch.setenv("OPENGOTHIC_MODS_DISABLED", "shell_mod")
+    # Inherited shell JIVAT_MODS* are stripped by child_env.
+    monkeypatch.setenv("JIVAT_MODS", "/shell/mods")
+    monkeypatch.setenv("JIVAT_MODS_DISABLED", "shell_mod")
     env = child_env({})
-    assert "OPENGOTHIC_MODS" not in env and "OPENGOTHIC_MODS_DISABLED" not in env
+    assert "JIVAT_MODS" not in env and "JIVAT_MODS_DISABLED" not in env
 
-    # .env import maps OPENGOTHIC_MODS -> mods.dir.
+    # .env import maps JIVAT_MODS -> mods.dir.
     dotenv = tmp_path / ".env"
-    dotenv.write_text(f"OPENGOTHIC_MODS={mods_dir}\n", encoding="utf-8")
+    dotenv.write_text(f"JIVAT_MODS={mods_dir}\n", encoding="utf-8")
     fresh = Config.load(tmp_path / "cfg2")
     imported, skipped = fresh.import_env(dotenv)
     assert imported == ["mods.dir"] and skipped == []
@@ -357,7 +357,7 @@ def test_inspect_real_repo_example_mods_and_manifest_variants(tmp_path: Path) ->
 
 
 def test_version_ranges_match_the_engine() -> None:
-    # The same table is in OpenGothic/tests/modkit_upgrade_contract.cpp.
+    # The same table is in Jivat/tests/modkit_upgrade_contract.cpp.
     for version, requirement, ok in (
         ("1.2.3", "*", True), ("nightly", "*", True), ("1.2.3", "1.2.3", True), ("1.2.4", "1.2.3", False),
         ("4.0.0", "4.0", True), ("1.2.0", "^1.2", True), ("1.9.9", "^1.2", True), ("1.1.9", "^1.2", False),

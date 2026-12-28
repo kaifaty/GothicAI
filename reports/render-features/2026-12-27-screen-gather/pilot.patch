@@ -1,7 +1,7 @@
-diff --git a/OpenGothic/common/graphics/renderer.cpp b/OpenGothic/common/graphics/renderer.cpp
+diff --git a/Jivat/common/graphics/renderer.cpp b/Jivat/common/graphics/renderer.cpp
 index 9eaafd1b8..99fba9c09 100644
---- a/OpenGothic/common/graphics/renderer.cpp
-+++ b/OpenGothic/common/graphics/renderer.cpp
+--- a/Jivat/common/graphics/renderer.cpp
++++ b/Jivat/common/graphics/renderer.cpp
 @@ -1035,8 +1035,29 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
      } else {
      cmd.setFramebuffer({{sceneLinear, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
@@ -34,10 +34,10 @@ index 9eaafd1b8..99fba9c09 100644
    drawSky(cmd, wview);
    drawLightTreeDbg(sceneLinear, cmd, wview);
    frameGraph.recordPass("DirectAndAmbient", ResGBuffer | ResDepth | ResSSAO | ResShadows | ResSky | ResClouds | ResGI, ResSceneLinear);
-diff --git a/OpenGothic/common/graphics/renderer.h b/OpenGothic/common/graphics/renderer.h
+diff --git a/Jivat/common/graphics/renderer.h b/Jivat/common/graphics/renderer.h
 index 6067fdcd6..78850deea 100644
---- a/OpenGothic/common/graphics/renderer.h
-+++ b/OpenGothic/common/graphics/renderer.h
+--- a/Jivat/common/graphics/renderer.h
++++ b/Jivat/common/graphics/renderer.h
 @@ -629,6 +629,7 @@ class Renderer final {
        // the counters of probe_stats (live probes, traced in the frame), read back a frame slot later (FrameProfile)
        Tempest::StorageBuffer    stats[Resources::MaxFramesInFlight];
@@ -46,10 +46,10 @@ index 6067fdcd6..78850deea 100644
        Tempest::StorageImage     halfDiffSky;   // RGBA16F half-res: rgb = diffuse GI irradiance (in probeStoreScale units), a = skyVisibility (>= 0)
        Tempest::StorageImage     halfFolCrown;  // RGBA16F half-res (when hasActiveOrm()): rgb = reflSum or throughSum (in probeStoreScale units), a = 0|1(refl)|2(through)
        Tempest::StorageImage     halfDepth;     // R32F half-res: selected representative pixel raw zbuffer depth (1.0 if all 2x2 sky)
-diff --git a/OpenGothic/common/graphics/renderer_gi.cpp b/OpenGothic/common/graphics/renderer_gi.cpp
+diff --git a/Jivat/common/graphics/renderer_gi.cpp b/Jivat/common/graphics/renderer_gi.cpp
 index 08d274307..9f69c819f 100644
---- a/OpenGothic/common/graphics/renderer_gi.cpp
-+++ b/OpenGothic/common/graphics/renderer_gi.cpp
+--- a/Jivat/common/graphics/renderer_gi.cpp
++++ b/Jivat/common/graphics/renderer_gi.cpp
 @@ -984,6 +984,7 @@ void Renderer::drawAmbient(Encoder<CommandBuffer>& cmd, const WorldView& view) {
      const bool useHalf = gi.halfPreparedThisFrame && canUseHalfResGiAmbient() &&
                           gi.halfDiffSky.size()==halfSize;
@@ -58,10 +58,10 @@ index 08d274307..9f69c819f 100644
        cmd.setBinding(5, gi.halfDiffSky, Sampler::nearest(ClampMode::ClampToEdge));
        cmd.setBinding(6, gi.halfDepth,   Sampler::nearest(ClampMode::ClampToEdge));
        cmd.setBinding(7, gi.halfNormal,  Sampler::nearest(ClampMode::ClampToEdge));
-diff --git a/OpenGothic/common/graphics/renderer_scale.cpp b/OpenGothic/common/graphics/renderer_scale.cpp
+diff --git a/Jivat/common/graphics/renderer_scale.cpp b/Jivat/common/graphics/renderer_scale.cpp
 index d49b2a58c..f2ba331bf 100644
---- a/OpenGothic/common/graphics/renderer_scale.cpp
-+++ b/OpenGothic/common/graphics/renderer_scale.cpp
+--- a/Jivat/common/graphics/renderer_scale.cpp
++++ b/Jivat/common/graphics/renderer_scale.cpp
 @@ -89,6 +89,7 @@ void Renderer::resetInternalTargets(Tempest::Size res) {
    boughHiZDiag.valid = false;
    sky.cloudValid     = false;
@@ -70,10 +70,10 @@ index d49b2a58c..f2ba331bf 100644
    Resources::recycle(std::move(gi.halfDiffSky));
    Resources::recycle(std::move(gi.halfFolCrown));
    Resources::recycle(std::move(gi.halfDepth));
-diff --git a/OpenGothic/common/graphics/shaders.h b/OpenGothic/common/graphics/shaders.h
+diff --git a/Jivat/common/graphics/shaders.h b/Jivat/common/graphics/shaders.h
 index 53f68bc23..7b5a0264a 100644
---- a/OpenGothic/common/graphics/shaders.h
-+++ b/OpenGothic/common/graphics/shaders.h
+--- a/Jivat/common/graphics/shaders.h
++++ b/Jivat/common/graphics/shaders.h
 @@ -58,7 +58,7 @@ class Shaders {
      Tempest::RenderPipeline  directLightWet, directLightShWet, directLightRqWet, vsmDirectLightWet;
      Tempest::RenderPipeline  lightsWet, lightsRqWet, lightsVsmWet, lightsVsmHardWet, lightsVsmStochasticWet;
@@ -83,10 +83,10 @@ index 53f68bc23..7b5a0264a 100644
      Tempest::RenderPipeline  probeAmbientApply, probeAmbientApplyWet;
      // Deferred rain wetness & puddle G-buffer pass (Stage 3)
      Tempest::RenderPipeline  wetSurface, wetSurfaceRT;
-diff --git a/OpenGothic/common/graphics/shaders_vsm_gi.cpp b/OpenGothic/common/graphics/shaders_vsm_gi.cpp
+diff --git a/Jivat/common/graphics/shaders_vsm_gi.cpp b/Jivat/common/graphics/shaders_vsm_gi.cpp
 index eafa52817..07ba12d69 100644
---- a/OpenGothic/common/graphics/shaders_vsm_gi.cpp
-+++ b/OpenGothic/common/graphics/shaders_vsm_gi.cpp
+--- a/Jivat/common/graphics/shaders_vsm_gi.cpp
++++ b/Jivat/common/graphics/shaders_vsm_gi.cpp
 @@ -62,6 +62,7 @@ void Shaders::compileGiAndLightsTreeShaders() {
        fs = device.shader(sh.data,sh.len);
        probeAmbientWet = device.pipeline(Triangles,state,vs,fs);
@@ -95,10 +95,10 @@ index eafa52817..07ba12d69 100644
      probeAmbientHalf  = computeShader(string_frm("probe_ambient_half",  materialMaps, ".comp.sprv"));
      probeAmbientApply = ambientLightShader(string_frm("probe_ambient_apply", materialMaps));
      if(!opts.doMaterialMaps) {
-diff --git a/OpenGothic/shader/CMakeLists.txt b/OpenGothic/shader/CMakeLists.txt
+diff --git a/Jivat/shader/CMakeLists.txt b/Jivat/shader/CMakeLists.txt
 index 785e44bbe..fc7e5c41f 100644
---- a/OpenGothic/shader/CMakeLists.txt
-+++ b/OpenGothic/shader/CMakeLists.txt
+--- a/Jivat/shader/CMakeLists.txt
++++ b/Jivat/shader/CMakeLists.txt
 @@ -819,6 +819,7 @@ add_shader(probe_lighting_ordered_orm.comp lighting/rt/probe_lighting.comp -DMAT
  add_shader(probe_ambient.vert        triangle.vert)
  add_shader(probe_ambient.frag        lighting/rt/probe_ambient.frag --target-env vulkan1.1)
@@ -107,10 +107,10 @@ index 785e44bbe..fc7e5c41f 100644
  add_shader(probe_ambient_half.comp     lighting/rt/probe_ambient_half.comp --target-env vulkan1.1)
  add_shader(probe_ambient_half_orm.comp lighting/rt/probe_ambient_half.comp -DMATERIAL_MAPS --target-env vulkan1.1)
  add_shader(probe_ambient_apply.frag     lighting/rt/probe_ambient_apply.frag --target-env vulkan1.1)
-diff --git a/OpenGothic/shader/lighting/rt/probe_ambient_apply.frag b/OpenGothic/shader/lighting/rt/probe_ambient_apply.frag
+diff --git a/Jivat/shader/lighting/rt/probe_ambient_apply.frag b/Jivat/shader/lighting/rt/probe_ambient_apply.frag
 index 49c6c0a27..0f70c6049 100644
---- a/OpenGothic/shader/lighting/rt/probe_ambient_apply.frag
-+++ b/OpenGothic/shader/lighting/rt/probe_ambient_apply.frag
+--- a/Jivat/shader/lighting/rt/probe_ambient_apply.frag
++++ b/Jivat/shader/lighting/rt/probe_ambient_apply.frag
 @@ -26,6 +26,7 @@ layout(binding  = 4) uniform sampler2D  depth;
  layout(binding  = 5) uniform sampler2D  halfDiffSky;
  layout(binding  = 6) uniform sampler2D  halfDepth;
@@ -135,11 +135,11 @@ index 49c6c0a27..0f70c6049 100644
  #if defined(MATERIAL_MAPS)
    if(orm.a > 0.5 && isGBufHair(diff4.a)) {
      color *= hairMultiScatterTint(linear, orm.r);
-diff --git a/OpenGothic/shader/lighting/rt/probe_screen.comp b/OpenGothic/shader/lighting/rt/probe_screen.comp
+diff --git a/Jivat/shader/lighting/rt/probe_screen.comp b/Jivat/shader/lighting/rt/probe_screen.comp
 new file mode 100644
 index 000000000..f1e65440b
 --- /dev/null
-+++ b/OpenGothic/shader/lighting/rt/probe_screen.comp
++++ b/Jivat/shader/lighting/rt/probe_screen.comp
 @@ -0,0 +1,71 @@
 +#version 460
 +

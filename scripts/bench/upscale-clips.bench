@@ -3,7 +3,7 @@
 # reduced resolution is upscaled as the player sees it. Judged side by side as clips, in 1:1 crops.
 # On the Mac at the player's frame, 3456x1918:
 #   BENCH_VID_RES=1 TEMPEST_WINDOW_SIZE=1728x959 BENCH_HOST=local scripts/bench.sh upscale-clips <out>   # now: 75 %
-#   BENCH_VID_RES=0 OPENGOTHIC_UPSCALE=taau OPENGOTHIC_RENDER_SCALE=0.5 TEMPEST_WINDOW_SIZE=1728x959 \
+#   BENCH_VID_RES=0 JIVAT_UPSCALE=taau JIVAT_RENDER_SCALE=0.5 TEMPEST_WINDOW_SIZE=1728x959 \
 #     BENCH_HOST=local scripts/bench.sh upscale-clips <out>                                            # TAAU 50 %
 # @timeout 600
 seed 73013

@@ -1,9 +1,9 @@
 # Lost-balance look (melee_stagger, `stun ... posture`, 1.5 s): an attacking bandit with a one-hander, then a
 # two-hander, loses his balance against the hero: the stagger back (`T_STUMBLEB` at half speed, ~720 ms), then the
 # second beat, the stagger forward (`T_STUMBLE` at 0.6) to the end of the stun. Side video of both, dense shots
-# around the second beat and `stun_drift` root samples every 100 ms (OPENGOTHIC_BODY_TRACE=1); the look is judged
+# around the second beat and `stun_drift` root samples every 100 ms (JIVAT_BODY_TRACE=1); the look is judged
 # by Claude from the clip.
-# WORLD=NEWWORLD.ZEN BENCH_HOST=ryzen OPENGOTHIC_BODY_TRACE=1
+# WORLD=NEWWORLD.ZEN BENCH_HOST=ryzen JIVAT_BODY_TRACE=1
 seed 73013
 cheat god
 set time 12 0

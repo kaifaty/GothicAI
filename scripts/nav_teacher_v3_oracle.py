@@ -301,7 +301,7 @@ def summarize(selected, options, metrics_fn=None):
 
 def settings(options):
     return dict(selection_sha256=campaign.binary_digest(options.task / "expanded-scenarios.jsonl"),
-                runner_sha256=campaign.binary_digest(options.task / "build/opengothic/gothic-body-runner"),
+                runner_sha256=campaign.binary_digest(options.task / "build/jivat/gothic-body-runner"),
                 limit_ms=options.limit_ms, modes=list(MODES), expected_by_kind=EXPECTED)
 
 

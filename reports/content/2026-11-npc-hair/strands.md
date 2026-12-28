@@ -24,14 +24,14 @@ Numbers and sources in [parsing](quality.md#as-done-in-games-and-in-unreal). It'
  `head.groom` file: Groups of strands with one number of dots; on the 32 point of the byte - place, direction of the strand, half-width, normal, light and shade.
 
 **Engine.**
-- `characters.json` receiver `"groom": "hero/head.groom"`. The loader ([`groommesh.cpp`](../../../OpenGothic/common/graphics/mesh/groommesh.cpp)) makes two vertices from each point in one place and puts whole strands into the 64 vertices. The head grid is not suitable for this: it has a limit of 65 thousand vertices.
+- `characters.json` receiver `"groom": "hero/head.groom"`. The loader ([`groommesh.cpp`](../../../Jivat/common/graphics/mesh/groommesh.cpp)) makes two vertices from each point in one place and puts whole strands into the 64 vertices. The head grid is not suitable for this: it has a limit of 65 thousand vertices.
 - A ridge is a separate object on the head bone (`MdlVisual::groom`), without physics and without tracing structures.
 - Material – `materials.json` recording with `"strand": true` ( `BK_STRAND`), `albedo` – ramp.
-- **Top shader** (`strandRibbon`, [`vertex_process.glsl`](../../../OpenGothic/shader/materials/vertex_process.glsl)) he draws two vertices across the strand at right angles to the eye. Width is not less than a pixel at this depth, the coating is the fraction of the hair in it.
-- **Fragmented shader** ([`main.frag`](../../../OpenGothic/shader/materials/main.frag)) it takes color from the ramp, it cuts with hashed alpha. In the G buffer are normal hairstyle surface, bit hair, angle of strand and baked light (`orm.r`). The direction of the strand is taken by derivatives: along the tape, the coordinate "edge" does not change.
+- **Top shader** (`strandRibbon`, [`vertex_process.glsl`](../../../Jivat/shader/materials/vertex_process.glsl)) he draws two vertices across the strand at right angles to the eye. Width is not less than a pixel at this depth, the coating is the fraction of the hair in it.
+- **Fragmented shader** ([`main.frag`](../../../Jivat/shader/materials/main.frag)) it takes color from the ramp, it cuts with hashed alpha. In the G buffer are normal hairstyle surface, bit hair, angle of strand and baked light (`orm.r`). The direction of the strand is taken by derivatives: along the tape, the coordinate "edge" does not change.
 - **Light**: hair-flare ([stepping-step 3–4](README.md#34-steps-how-to-do-it)); baked light multiplies the sun, lamps and sky (`hairShade`).
 - **Shadows.** The hair is thinner than the texel of the shadow map, so the shadow casts the fraction of strands selected by a random number of strands, tapes with a width of 2 mm, turned to light. The gateway (HiZ) is not covered by any strands.
-- `OPENGOTHIC_GROOM_SHARE=0.25` — a quarter of strands four times wider: for measuring the price and distant heads.
+- `JIVAT_GROOM_SHARE=0.25` — a quarter of strands four times wider: for measuring the price and distant heads.
 
 Turn off: Remove `groom` from `characters.json`.
 
@@ -52,7 +52,7 @@ What do you see:
 - there are no seams and "sweeping" of cards: comparison - in clips `compare/`.
 
 Findings:
-- **Line direction sign.** The first sample wrote the direction from the tip to the root; the debugging appearance (`OPENGOTHIC_HAIR_DEBUG=1`) showed this immediately: the tail and beard that look down were green. After editing, the color flows correctly and without the inverted spots that the cards had.
+- **Line direction sign.** The first sample wrote the direction from the tip to the root; the debugging appearance (`JIVAT_HAIR_DEBUG=1`) showed this immediately: the tail and beard that look down were green. After editing, the color flows correctly and without the inverted spots that the cards had.
 
 ![Direction of strands in color: down - purple, up - green, back - blue](strands-3a-direction.jpg)
 

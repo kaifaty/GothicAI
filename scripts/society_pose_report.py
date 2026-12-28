@@ -30,7 +30,7 @@ def read_trace(path):
             key = row["actor"], row["tick_ms"]
             require(key not in rows, f"{path}: duplicate pose sample for {key}")
             rows[key] = row
-    require(rows, f"{path}: no pose samples (enable OPENGOTHIC_SOCIETY_POSE_TRACE=1)")
+    require(rows, f"{path}: no pose samples (enable JIVAT_SOCIETY_POSE_TRACE=1)")
     return rows, marks
 
 

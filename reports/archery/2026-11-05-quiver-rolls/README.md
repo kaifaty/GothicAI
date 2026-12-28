@@ -19,7 +19,7 @@ A real quiver on a belt in a tumbler presses the ground: it lies along the body,
 
 ## Design
 
-Code — [`quiver.cpp`](../../../OpenGothic/common/graphics/mesh/quiver.cpp) (`Quiver::step`), [`MdlVisual::updateQuiver`](../../../OpenGothic/common/graphics/mdlvisual.cpp).
+Code — [`quiver.cpp`](../../../Jivat/common/graphics/mesh/quiver.cpp) (`Quiver::step`), [`MdlVisual::updateQuiver`](../../../Jivat/common/graphics/mdlvisual.cpp).
 
 - **Where is the land.** The rays on the static collision of the world (`DynamicWorld::rayStatic`) are launched only when the bottom of the pipe is closer to 10 cm to the ground, and to 16 cm back.
   - Three beams - around the pelvis in 30 cm from it, two - under the middle and bottom of the pipe.
@@ -33,7 +33,7 @@ Code — [`quiver.cpp`](../../../OpenGothic/common/graphics/mesh/quiver.cpp) (`Q
   - (`qv_gmode=2`) - 90 % filter per 0,25 s, same limit.
   - S 12° and closer, the usual concession (12°, 1° for 1/60 s 0,15 s).
 - **lying still** non-count. The quiver step is also called in the body in the ragdoll.
-- **Disable switch** former: `OPENGOTHIC_QUIVER=0`.
+- **Disable switch** former: `JIVAT_QUIVER=0`.
 
 ## Test setup
 
@@ -51,7 +51,7 @@ Code — [`quiver.cpp`](../../../OpenGothic/common/graphics/mesh/quiver.cpp) (`Q
 - the jump is divided by the mode: "from the ground", where `qv_gmode` is not 0, and "other".
 
 ```
-TEMPEST_WINDOW_SIZE=1280x720 OPENGOTHIC_CONTENT=<корень> WORLD=NEWWORLD.ZEN BENCH_HOST=local scripts/bench.sh quiver-rolls <out>
+TEMPEST_WINDOW_SIZE=1280x720 JIVAT_CONTENT=<корень> WORLD=NEWWORLD.ZEN BENCH_HOST=local scripts/bench.sh quiver-rolls <out>
 python3 reports/archery/2026-11-05-quiver-rolls/rolls.py <out> --clips <папка> --json reports/archery/2026-11-05-quiver-rolls/rolls.json
 ```
 
@@ -189,7 +189,7 @@ On NAS: `/mnt/shared/gothic-ai/quiver-rolls/`, 1280×720, 60 k/s, up to 4,5 MB. 
 - **Knockdown, on the side (1750–3700 ms): the pipe goes into the ground to 5,1 cm**, for the entire clip of the knockdown - up to 12 cm on (the footage of the fall). This is above the 2 cm; decision "D" only concerned the position on the back. The reason is the same: the ring on the pelvis in the ground to 5,8 cm, and the body prevents the quiver from lying down.
 - **The plane of the earth takes support from the feet.** The proximity of the earth is considered from the position of the character or the previous plane. On the slope that rises to the right thigh, the rays will turn on later. In measurements, this was not: in all frames with a pipe deeper than 2 cm the rays are included.
 - **The mouth goes into the ground to 8 cm** (slow rollback - 8,3, knockdown — 6,8). The ring is hard on the pelvis, turning it does not take away.
-- **The knocked down and dead have no NPC quiver.** Gothic scripts perform unconsciousness and death `AI_UnEquipWeapons`: `Npc::nextAiAction` → `Inventory::unequipWeapons` ([`npc.cpp:7512`](../../../OpenGothic/common/world/objects/npc.cpp), [`inventory.cpp:571`](../../../OpenGothic/common/game/inventory.cpp)). The bow is removed and the quiver is visible only while the bow is on. When the combat knockdown of the hero (stunning and punching) the bow remains.
+- **The knocked down and dead have no NPC quiver.** Gothic scripts perform unconsciousness and death `AI_UnEquipWeapons`: `Npc::nextAiAction` → `Inventory::unequipWeapons` ([`npc.cpp:7512`](../../../Jivat/common/world/objects/npc.cpp), [`inventory.cpp:571`](../../../Jivat/common/game/inventory.cpp)). The bow is removed and the quiver is visible only while the bow is on. When the combat knockdown of the hero (stunning and punching) the bow remains.
 - **Slow roll back in lats** now goes into the ground on 0 cm, to edit - 47 cm. There is no threshold for it: heavy rolls according to the plan of combat will be remade with their animations, the new one will be checked with this test bench.
 - **Snacking in `quiver-quick`** (valley at the Xardas Tower:)frames with a pipe deeper than 2 cm became less (2 / 8 / 3 against 16 / 19 / 27), but in single frames deeper - to 29 see (to be corrected 21). On the Onara field in this test bench — 0.
 - **Sitting by the fire**  NPC touches the pipe to 5,6 cm.

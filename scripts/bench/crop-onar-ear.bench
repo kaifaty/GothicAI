@@ -1,7 +1,7 @@
 # The rye's stalk and ear seen close (reports/content/2026-11-19-crop-fields/ear.md): the bend of the straw and the
 # ear's card with its grains and awns, and how the card passes into the plain strip with the distance. The second
 # strip of rye of Onar's north field of the set built with seed 7 (59060 2150 -9300, the strip runs along 0.05 0 -1).
-#   TEMPEST_WINDOW_SIZE=2560x1440 OPENGOTHIC_CONTENT=<set> scripts/bench.sh crop-onar-ear <out>
+#   TEMPEST_WINDOW_SIZE=2560x1440 JIVAT_CONTENT=<set> scripts/bench.sh crop-onar-ear <out>
 # @timeout 600
 seed 73013
 cheat god

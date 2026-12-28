@@ -85,7 +85,7 @@ def test_import_from_env(tmp_path):
         "GOTHIC_LAUGHTER_URL=http://gpu:47838\n"
         "GOTHIC_A2F_URL=http://gpu:47839\n"
         "GOTHIC_BODY_POLICY=service\n"
-        "OPENGOTHIC_BODY_NET=/nets/p30.bodynet\n"
+        "JIVAT_BODY_NET=/nets/p30.bodynet\n"
         "export GOTHIC_TTS_PROVIDER='voxcpm'\n"
         'INWORLD_API_KEY="iw"\n'
         "OPENAI_API_KEY=\n"

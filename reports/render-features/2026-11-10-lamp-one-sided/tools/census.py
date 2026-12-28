@@ -9,8 +9,8 @@ census.py bench OUT [N]                          -> OUT/lamp-census.bench, OUT/m
                                                    at the lamp's height, 2 3.3 m lower, under a floor)
 census.py verify OUT ranking.json SIDES...       -> OUT/verify.bench: the 40 views darkened most, 30 more at random,
                                                    the 10 brightened most; shots <view>-<sides> and <view>-pt
-Run the benches with TEMPEST_WINDOW_SIZE=960x540 OPENGOTHIC_LIGHT_FREEZE=1 OPENGOTHIC_TAA=0 OPENGOTHIC_GI=0
-(OPENGOTHIC_RT=1 for the tracer) BENCH_HOST=ryzen scripts/bench.sh <bench> <out>.
+Run the benches with TEMPEST_WINDOW_SIZE=960x540 JIVAT_LIGHT_FREEZE=1 JIVAT_TAA=0 JIVAT_GI=0
+(JIVAT_RT=1 for the tracer) BENCH_HOST=ryzen scripts/bench.sh <bench> <out>.
 """
 import json, math, random, sys
 

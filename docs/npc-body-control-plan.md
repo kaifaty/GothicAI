@@ -8,14 +8,14 @@ Without `--neural-body`, the server does not create `BodyPilot`, writes `neural 
 
 ### Drawing P30 to C++
 
- P30 output in C++ is connected to `BodyController`. `OpenGothic/common/game/bodypolicy.*`
+ P30 output in C++ is connected to `BodyController`. `Jivat/common/game/bodypolicy.*`
 loads a separate `.bodynet` v1, checks circuitry and weights, packs and rations
 184 the JSON input is used to use a mask and GRU-256. Immutable network common
 for NPC; `BodyPolicyRuntime` it stores their memory and repeats gates, resets, memory-only
 and arbitration of the NumPy standard. Dense layers, sigmoid and GRU, and reading float32 tensors
 carried out `common/nets/smallnet.*`; navigation is still using the previous code.
 
-When starting, the engine downloads a file from `OPENGOTHIC_BODY_NET` once, by default
+When starting, the engine downloads a file from `JIVAT_BODY_NET` once, by default
 `~/.local/share/gothic-ai/body/nets/p30.bodynet`. Error is recorded with cause,
 the game continues to work without the network. `hello.body_net` loading, SHA-256
 checkpoint mistake. `body_acquire`  `policy:"engine"` requires a loaded network
@@ -60,7 +60,7 @@ plug-in. Explicit `service` requires an address. Unit `gothic-body` on dev-ubunt
 only for experimentation and comparison. `--no-neural-body` shut off.
 The launcher does not transmit `--neural-body`, so it runs the game without P30. Save
  `llm.body_policy` is only valid when the server is running from `--neural-body`.
-Optional `llm.body_net` transfers the game `OPENGOTHIC_BODY_NET`; without him
+Optional `llm.body_net` transfers the game `JIVAT_BODY_NET`; without him
 default-engine.
 
 `check-bodypolicy` creates a random NumPy fixture from 1280 steps and compares inputs
@@ -79,7 +79,7 @@ acquire networkless, application of true NPC, watchdog of the owner and return n
 ### Training fee
 
 PPO he is also involved in lockstep: [`scripts/body_rl_collect.py`](../scripts/body_rl_collect.py) and `gothic-body-runner`
-with `--fork-reset`. The world outside the arena is frozen (`OPENGOTHIC_FREEZE_WORLD=1` and other flags `TRAINING_ENV`);
+with `--fork-reset`. The world outside the arena is frozen (`JIVAT_FREEZE_WORLD=1` and other flags `TRAINING_ENV`);
 each episode - fork of the loaded world. Wednesdays take the next duel from the overall queue. Samples come from streams
 duel itself (sampling grain and seed duel), so the lines do not depend on the number of workmen.
 Runner does not copy the database to the storage: the fork template needs one thread.  Ryzen 1024 duels at 24 workers `main`
@@ -131,7 +131,7 @@ analysis — [ 28 Report October](../reports/npc-body/2026-10-28-collect-speed/R
 -  `body_events` timeout for lease temporarily skips string processing, the next survey is via `EVENTS_INTERVAL`, heartbeat is independent; more 2 with no successful wall clock survey, another bridge error or loss of lease give `lease_lost`.  `loading`/`world_changed` is written as info; summary `neural-body end` contain `ownership_poll_timeouts` and `ownership_poll_max_gap_ms`.
 -  `body_heartbeat` (500 ms) timeout also does not end the fight: the engine extends lease when taken, its watchman waits for `LEASE_TIMEOUT_MS` on the wall clock. Heartbeat repeated at a normal interval, `lease_lost` occurs through 2 with no successful response; each timeout is written with a `neural-body heartbeat timeout` warning with a pause from the last extension. So the battle survives the retained footage - for example, the assembly of the near pieces of the world after the hero's teleport (0,6–0,7 with the help of the squirrel Ryzen).
 -  P30 Preparation Allows 500 ms on TCP connect and  `reset` with one repeat `reset` at timeout; `step` retains 100 ms. Lost capture response is checked to the end of the window: lease from event or status continues the fight, native without a request allows a new capture via `ACQUIRE_INTERVAL` even before the update roster; after `finish_deadline`, the undefined application is automatically cleared by the Manager, saving the subscription and the NPC place until confirmed. Summary and `neural-body end` contain `setup_timeouts` and `acquire_uncertain_recovered`.
-- There is a separate arena and [windowless](../OpenGothic/game/bodyrunner.cpp) for recording fights, training and evaluation; in a normal game, the pilot works in real time.
+- There is a separate arena and [windowless](../Jivat/game/bodyrunner.cpp) for recording fights, training and evaluation; in a normal game, the pilot works in real time.
 - The duels recorded with `--keep-journals` are shot by `scripts/body_replay_film.py`: `prepare` builds the scene, `render --size 1920x1080` on macOS uses Metal, combat sound without music and background sounds and writes `duel.mp4` + `duel.wav` (48 kHz). Jolt it works without background streams, like runner; Linux retain Xvfb/lavapipe. For shooting, each take is checked through `scripts/body_schedule_equivalence.py`: you need `identical_commands=1`, `same_outcome=1`, zero rejected commands and the same HP and battle time. `same_outcome` compares only the reason for completion, so HP and `elapsed_game_ms` are tested separately. Small numerical differences in Linux x86 and macOS arm64 physics are permissible; strict coincidence of observations and coordinates is not required ([number](../reports/npc-body/2026-10-19-replay-mac/README.md)).
 - `prepare --track-head` adds `track <primary> head` before recording. `labels DIR --output actions.json` reads repeat logs and builds data for signatures: `fps`, `frames`, `size`, head coordinates `track` (pixels, pixels, etc. `null` out of frame), HP of both `hp` participants, `actions` actions with frame, time from the beginning of the video, name from `gothic_body.schema` and `command_id`. The beginning of the action is taken from `started`, not from the `accepted`; playtime is compared to the frames `metrics.csv`. Linux-track can be used on top of the Mac-cream after checking the number of frames and playing time of each frame. [Reconciliation of eight duels P30](../reports/npc-body/2026-10-19-replay-track/README.md).
 -  Mac live combat shoots `scripts/body_live_capture.py`: scenes `live-takeover`, `live-group` (three bandits) and `live-passive` (hero without punches). It's a native assault in the ordinary world and the usual `GameServer` + `BodyPilot`; the hero's answers are set by the player's keys.  P30 address reads from `[llm].body_url` normal settings, service and weights do not change. LLM/ASR/TTS  `fake` must be used, and no clients are created for these models. By default, 25 is removed from 1920×1080/30 FPS with a separate WAV 48 kHz, only the sound of the game (`SOUND=1 MUSIC=0 WORLD_SOUNDS=0`). Hero is given immortality and 100000 HP, bandits — 1800 HP. Before launching, the tool checks that there is no other game on Mac. [Running](../scripts/bench/README.md#live-p30-capture-on-mac).
@@ -139,7 +139,7 @@ analysis — [ 28 Report October](../reports/npc-body/2026-10-28-collect-speed/R
 
 When shooting, the pilot is launched after NPC preparation and `rec` event: `fight` production commands cannot cancel lease issued before recording begins.
 
-**Modules:** [bodypilot.py](../server/src/gothic_ai/bodypilot.py), transportation of subscriptions and lease — [game.py](../server/src/gothic_ai/game.py), [BodyController](../OpenGothic/common/game/bodycontroller.cpp), [BodyObservations](../OpenGothic/common/game/bodyobservations.cpp), [body-service](../body-service/src/gothic_body/runtime.py).
+**Modules:** [bodypilot.py](../server/src/gothic_ai/bodypilot.py), transportation of subscriptions and lease — [game.py](../server/src/gothic_ai/game.py), [BodyController](../Jivat/common/game/bodycontroller.cpp), [BodyObservations](../Jivat/common/game/bodyobservations.cpp), [body-service](../body-service/src/gothic_body/runtime.py).
 
 **Libra:** the engine loads `.bodynet` on the way up; checkpoint SHA-256 visible `hello.body_net`. Spare [service](../body-service/deploy/run.sh) on dev-ubuntu use CPU and `BODY_CHECKPOINT`by default `~/gothic-ai/body/models/working/best.pt`. Weights are not included in git.
 
@@ -257,7 +257,7 @@ Step 5 accepted; live battle at Cavalorne (6 step) remains open.
 
 2 november 2026: No more staff retained. Their reason is not the synchronous construction of pieces of the world, but the reassembly of all PSO frames to Vulkan with each growth of bindless arrays ([world-streaming.md](world-streaming.md#twisting-frame-on-vulkan-from-the-growth-of-bindless-arrays-2026-11-02)). Pilot and combat didn't change.  `neural`, `neural-group` and `neural-soak` on Ryzen shots in combat - 34–81 ms `body_watch_timeout` and `lease_lost` no. Remains defects of the pilot and combat ([e2e.md](e2e.md#known-defects)): third fight `neural-group` ends `target_lost` near knockdown, capture in the `neural-soak` — 11/13.
 
-1 november 2026: heartbeat survives held frame. After #581 nearby pieces of the world are built synchronously after the teleport of the hero, and on the Ryzen the engine's responses were delayed 0,6–0,7 c (the break in wall time between the lines of the body 50–83 playfulms). The first heartbeat timeout in 500 ms ended the `lease_lost`: `neural` — 5 solutions, `neural-companion` — 1, both reproduced and on the Internet `d73a55aa7`. S `OPENGOTHIC_STREAMING=0` same `neural` pass 7/7 (129 decision-making).  heartbeat now abandons lease only via 2 with no successful answer like a possession survey;  `test_bodypilot.py` tests – single delay 0,7 with and 2 with no response.
+1 november 2026: heartbeat survives held frame. After #581 nearby pieces of the world are built synchronously after the teleport of the hero, and on the Ryzen the engine's responses were delayed 0,6–0,7 c (the break in wall time between the lines of the body 50–83 playfulms). The first heartbeat timeout in 500 ms ended the `lease_lost`: `neural` — 5 solutions, `neural-companion` — 1, both reproduced and on the Internet `d73a55aa7`. S `JIVAT_STREAMING=0` same `neural` pass 7/7 (129 decision-making).  heartbeat now abandons lease only via 2 with no successful answer like a possession survey;  `test_bodypilot.py` tests – single delay 0,7 with and 2 with no response.
 
 1  2026: `neural-soak` runs on `off` with a one-time line of a traveler between waves; `soak_talk` checks on delivery.  Mac checks add native RSS reading of the game and server without a separate surveillance process; thresholds maintained.
 
@@ -383,9 +383,9 @@ Numerical budgets are lower – **starting-point**, not the promised results. At
 
 `native`, `scripted`  `neural` selects the next primitive at one point and uses the same set of actions, mask and performer.  `scripted` provider software is needed for testing API; it's not a neural network.
 
-Now native `FightAlgo` chooses instructions, and `Npc::implAttack` can first rotate NPC instead of hitting, delay the start or turn the wait into a bounce. Before training, we share **intent**, **primitive**, **acceptance** and **beginning**. Transformations are made in general resolver, and not left only inside the path native AI. When recording, we record all of these stages. Refactor maintains native queue/combo order, `nextFromQueue`/`consumeAction`, delays and number RNG calls. Normalized primitives do not pass the second semantic transformation only in the neural path. [FightAlgo](../OpenGothic/common/game/fightalgo.cpp), [combat](../OpenGothic/common/world/objects/npc_attack.cpp).
+Now native `FightAlgo` chooses instructions, and `Npc::implAttack` can first rotate NPC instead of hitting, delay the start or turn the wait into a bounce. Before training, we share **intent**, **primitive**, **acceptance** and **beginning**. Transformations are made in general resolver, and not left only inside the path native AI. When recording, we record all of these stages. Refactor maintains native queue/combo order, `nextFromQueue`/`consumeAction`, delays and number RNG calls. Normalized primitives do not pass the second semantic transformation only in the neural path. [FightAlgo](../Jivat/common/game/fightalgo.cpp), [combat](../Jivat/common/world/objects/npc_attack.cpp).
 
-The request for frequent primitive does not go through the current `NpcController::action`: this path is designed for long actions and can clear the queue. GRU replaces the source of the next combat solution, retaining the execution of the current animation. [NpcController](../OpenGothic/ai_bridge/npccontroller.cpp).
+The request for frequent primitive does not go through the current `NpcController::action`: this path is designed for long actions and can clear the queue. GRU replaces the source of the next combat solution, retaining the execution of the current animation. [NpcController](../Jivat/ai_bridge/npccontroller.cpp).
 
 ### Identifiers and time
 
@@ -400,7 +400,7 @@ The request for frequent primitive does not go through the current `NpcControlle
 | `valid_for_ms` | The maximum age of observation for the team is checked by the engine by the saved local time of its creation |
 | `command_id`, `decision_id` | Link choice, confirmation and execution; the duplicate does not start the action again |
 
-`tickCount` the game is saved and loaded, can go backwards and depends on the scale of the game time. It is not a common monotonic clock for the server and Mac. TTL the watchdog on the local `steady_clock` engine and the monotonic measurements of each service are set separately. You can’t compare the monotonic timestamps of different machines. [GameSession](../OpenGothic/common/game/gamesession.cpp).
+`tickCount` the game is saved and loaded, can go backwards and depends on the scale of the game time. It is not a common monotonic clock for the server and Mac. TTL the watchdog on the local `steady_clock` engine and the monotonic measurements of each service are set separately. You can’t compare the monotonic timestamps of different machines. [GameSession](../Jivat/common/game/gamesession.cpp).
 
 In a regular game and realtime evaluation, the engine checks the relevance in the game scale and by the local age of the shot. Pause doesn't create new solutions; when resumed, a fresh picture is requested and waiting teams are disabled. Load always starting a new generation of management.
 
@@ -423,7 +423,7 @@ Names and fields are specified at the stage 1; the new version number is selecte
 
 ##  1 Stage Contract and Initial Measurements
 
-Artifacts of implementation: [battle-contract](npc-body-combat-contract.md), [configuration melee-v1](../evals/npc-body/melee-v1.json), [scripture](../scripts/bench/body-melee.bench), [launcher](../evals/npc-body/README.md) and [server-side launcher](../scripts/body-baseline-remote.sh). Trace it is only used in combination with bench and `OPENGOTHIC_BODY_TRACE=1`; stage 1 it does not add external management NPC.
+Artifacts of implementation: [battle-contract](npc-body-combat-contract.md), [configuration melee-v1](../evals/npc-body/melee-v1.json), [scripture](../scripts/bench/body-melee.bench), [launcher](../evals/npc-body/README.md) and [server-side launcher](../scripts/body-baseline-remote.sh). Trace it is only used in combination with bench and `JIVAT_BODY_TRACE=1`; stage 1 it does not add external management NPC.
 
 **Completed:** seeds 17/29/43, duration of 14 133 / 17 234 / 9 800 gaming MS terminal without timeout; all six participants have native choice/consume, animation hooks full and guard snapshots. p95 maximum interval of images - 66 ms, additional edges are present.  `complete` report, original trace/manifest stored on server and in ignored `data/`. Renderer lavapipe  Xvfb gave about 8% realtime  CPUQuota 200%; this is the original mechanics of the headless refactor, not the throughput of the future runner or latency model.
 
@@ -449,7 +449,7 @@ Full rendered/headless trace coincided for seeds 17/29/43 in lockstep, lockstep 
 
 **Scope achieved:** a separate Linux executable `gothic-body-runner` that uses real engine simulation and game data it does not create a `Tempest::Device`, window, swapchain, renderer or audio device. Hidden window, minimised game and `xvfb` do not close this stage.
 
-Runner it uses a general simulation of the engine. Do refactor graphic resources were created at the start `World` created vieweh simulation/animation updates were associated `MainWindow::render`. CPU the resources and functions of the world are now separated from GPU allocation and presentation. [Start of the game](../OpenGothic/game/main.cpp), [Resources](../OpenGothic/common/resources.cpp), [World](../OpenGothic/common/world/world.cpp), [MainWindow](../OpenGothic/common/mainwindow.cpp).
+Runner it uses a general simulation of the engine. Do refactor graphic resources were created at the start `World` created vieweh simulation/animation updates were associated `MainWindow::render`. CPU the resources and functions of the world are now separated from GPU allocation and presentation. [Start of the game](../Jivat/game/main.cpp), [Resources](../Jivat/common/resources.cpp), [World](../Jivat/common/world/world.cpp), [MainWindow](../Jivat/common/mainwindow.cpp).
 
 **Work accomplished:**
 
@@ -475,11 +475,11 @@ Runner it uses a general simulation of the engine. Do refactor graphic resources
 
 **First launch: one runner and one simulation at a time.** Process pools/multiple arenas are not included in this phase and are not automatically triggered; this is a separate subsequent solution, taking into account the rules of the project and the measured server stock.
 
-**Code:** the new CMake target/entry point,  simulation driver and CPU/headless adapters in total `OpenGothic`; scripts build/run on the server. Check out one `body_headless_parity` series with scripted/native episodes on `dev-ubuntu`. Before the next steps, headless and regular build must be collected, and existing gameplay and save/load must be retained.
+**Code:** the new CMake target/entry point,  simulation driver and CPU/headless adapters in total `Jivat`; scripts build/run on the server. Check out one `body_headless_parity` series with scripted/native episodes on `dev-ubuntu`. Before the next steps, headless and regular build must be collected, and existing gameplay and save/load must be retained.
 
 ##  3 phase Frequent observations
 
-**Completed:** general CPU builder [BodyObservations](../OpenGothic/common/game/bodyobservations.h), passive `body_watch/body_observations` in runner and ordinary bridge,  cache Python transport types/limited, numeric journal, validator and server series `stage3-v1`. [Scheme and launch](npc-body-observations.md), [configuration](../evals/npc-body/body-observe-v1.json), [measured-up](../reports/npc-body/2026-10-13-observations/body-observe.md), [checks and restrictions](../reports/npc-body/2026-10-13-observations/validation-notes.md).
+**Completed:** general CPU builder [BodyObservations](../Jivat/common/game/bodyobservations.h), passive `body_watch/body_observations` in runner and ordinary bridge,  cache Python transport types/limited, numeric journal, validator and server series `stage3-v1`. [Scheme and launch](npc-body-observations.md), [configuration](../evals/npc-body/body-observe-v1.json), [measured-up](../reports/npc-body/2026-10-13-observations/body-observe.md), [checks and restrictions](../reports/npc-body/2026-10-13-observations/validation-notes.md).
 
 For 600 633 game MS realtime received 52 812 shots four copies 48 008 periodic and 4 804 additional. The 20 Hz period is quantized by 30 Hz substeps: p95 66 gaming MS and 67,76 wall MS maximum wall of the 91,30 ms. No dropped rows/events, sequence gaps, missed period buckets and invalid numbers. Each NPC selected native actions and attacked in all ten minute intervals; real loss of HP confirmed trace. Events delivered in a picture of the same substep.
 
@@ -501,11 +501,11 @@ Periodic and event data are combined by a single sequence. The images have a `po
 - For four active NPC supplementation simulation thread - target p95 up to 2 ms, fall headless substeps/s up to 5%; the effect on the realtime step is measured relative to baseline. These are the initials budgets fixed in the stage contract 1measured after readiness headless;  frame time client is further verified during integration. If the rays are more expensive, reduce their budget and repeat the same scenario.
 - Subscription is turned off without changing behavior native AI; invisible goals do not give actual privileged features actor.
 
-**Code:** total builder observations for headless and `OpenGothic/ai_bridge/`; types in [protocol.py](../server/src/gothic_ai/protocol.py), transport of the usual game [game.py](../server/src/gothic_ai/game.py), local env API for runner.  schema/unit tests and one server script `body_observe`.
+**Code:** total builder observations for headless and `Jivat/ai_bridge/`; types in [protocol.py](../server/src/gothic_ai/protocol.py), transport of the usual game [game.py](../server/src/gothic_ai/game.py), local env API for runner.  schema/unit tests and one server script `body_observe`.
 
 ##  4 Combat API and Body Arbitrator
 
-**Completed 13 October 2026 of the year.** [API and runtime](npc-body-api.md), [report](../reports/npc-body/2026-10-13-body-api/validation-notes.md), [37 independent](../reports/npc-body/2026-10-13-body-api/body-api.md). The common arbitrator is located in `OpenGothic/common/game/bodycontroller`, headless and bridge use one parser/resolver/executor. Native-off this is the same as the 3 archive seeds 17/29/43. The first version controls melee for the current native target; strategic goals and other goals are still planned.
+**Completed 13 October 2026 of the year.** [API and runtime](npc-body-api.md), [report](../reports/npc-body/2026-10-13-body-api/validation-notes.md), [37 independent](../reports/npc-body/2026-10-13-body-api/body-api.md). The common arbitrator is located in `Jivat/common/game/bodycontroller`, headless and bridge use one parser/resolver/executor. Native-off this is the same as the 3 archive seeds 17/29/43. The first version controls melee for the current native target; strategic goals and other goals are still planned.
 
 **Do it:**  resolver/mask and source selector are shared near `FightAlgo`/`Npc::implAttack`; separate body controller in bridge. First, the commands are set scripted provider.
 
@@ -521,7 +521,7 @@ Mask it describes the really acceptable primitives. The contractor re-validates 
 - After losing provider, there is no perpetual freeze: in realtime watchdog returns native at the next permissible boundary maximum - set timeout plus remaining uninterrupted primitive;  lockstep ends emergency episode. The meaning and mode are visible in trace. A command accepted before lock, but no longer relevant to launch, does not receive a command `started`.
 -  body mode connection does not bypass weapon/animation/collision checks and does not replace `npc_act` with frequent long commands.
 
-**Verification:** pure protocol/arbiter test fake; one `body_api` e2e on a runner server with a scripted sequence and fault injection. Resolver  masks common to env API and bridge. Changes to existing [bodies.py](../server/src/gothic_ai/bodies.py), [npccontroller.cpp](../OpenGothic/ai_bridge/npccontroller.cpp) and [npcobserver.cpp](../OpenGothic/ai_bridge/npcobserver.cpp) are checked for owner conflict.
+**Verification:** pure protocol/arbiter test fake; one `body_api` e2e on a runner server with a scripted sequence and fault injection. Resolver  masks common to env API and bridge. Changes to existing [bodies.py](../server/src/gothic_ai/bodies.py), [npccontroller.cpp](../Jivat/ai_bridge/npccontroller.cpp) and [npcobserver.cpp](../Jivat/ai_bridge/npcobserver.cpp) are checked for owner conflict.
 
 ##  5 Headless Arena and runner episodes
 
@@ -529,7 +529,7 @@ Mask it describes the really acceptable primitives. The contractor re-validates 
 
 **Do it:** episode orchestration over headless runner on `dev-ubuntu`, reset from save/setup control with re-setting participants, characteristics, position, goal and seed. Add a series of short tasks: distance, block scripted attacks, own kick and native duel.  Mac episodes are not going to be.
 
-The existing fixed test bench with 30 fps and `seed` step is the source of scripts and reference, but remains a graphics game in itself. Use compatible commands/shared script data and new headless API; check the actual throughput with local provider and without video. [TestBench](../OpenGothic/common/testbench.cpp), [bench tools](../scripts/bench/README.md).
+The existing fixed test bench with 30 fps and `seed` step is the source of scripts and reference, but remains a graphics game in itself. Use compatible commands/shared script data and new headless API; check the actual throughput with local provider and without video. [TestBench](../Jivat/common/testbench.cpp), [bench tools](../scripts/bench/README.md).
 
 `terminated` means death/disablement or a terminal goal achieved; `truncated` — time limit or `control_lost` for loss of scripted target. Load, crash, disconnect the unsuccessful setup has a separate infrastructure status. Timeout loss of control is not marked by victory.
 
@@ -542,7 +542,7 @@ The existing fixed test bench with 30 fps and `seed` step is the source of scrip
 - The report contains episodes/s, the real policy transitions/s, reset latency and `число шагов / фактический throughput` Prediction for Training.
 - Decided whether the actual headless runner speed is enough for a small PPO run. If not, server runner optimization becomes a challenge before a lot of learning; transferring series to Mac is not a circumvention of this gate.
 
-**Code:** general melee scenario/setup, headless episode runner and reference adapter [testbench.cpp](../OpenGothic/common/testbench.cpp); reuse [scenarios/companions.py](../server/src/gothic_ai/scenarios/companions.py) and [bench_report.py](../scripts/bench_report.py) where they are suitable without GUI. Verification – one server series `body_arena`, pytest and simulation sequentially.
+**Code:** general melee scenario/setup, headless episode runner and reference adapter [testbench.cpp](../Jivat/common/testbench.cpp); reuse [scenarios/companions.py](../server/src/gothic_ai/scenarios/companions.py) and [bench_report.py](../scripts/bench_report.py) where they are suitable without GUI. Verification – one server series `body_arena`, pytest and simulation sequentially.
 
 ##  6 Stage Trajectories and Dataset
 
@@ -650,11 +650,11 @@ Imitation elevates the network to the level of native AI, along with its mistake
 
 ### 9.1 Simulation speed
 
-**Completed 15 October 2026 of the year:**  90 solutions/s with 16 parallel runner  Ryzen; tick one runner 2,0 ms instead of 21 with `OPENGOTHIC_FOOTIK_WATCHED_ONLY` and `OPENGOTHIC_ANIM_SKIP_FAR`, native parity Arena Full. Then `--fork-reset`: the episode goes to fork loaded world, reset 0,27 with instead of 1,23, the initial state and the entire native trajectory of tick to tick coincide with a full reboot; 16 runner — about 150 decisions/s/. Bottleneck now - collector. [Report](../reports/npc-body/2026-10-15-sim-throughput/README.md).
+**Completed 15 October 2026 of the year:**  90 solutions/s with 16 parallel runner  Ryzen; tick one runner 2,0 ms instead of 21 with `JIVAT_FOOTIK_WATCHED_ONLY` and `JIVAT_ANIM_SKIP_FAR`, native parity Arena Full. Then `--fork-reset`: the episode goes to fork loaded world, reset 0,27 with instead of 1,23, the initial state and the entire native trajectory of tick to tick coincide with a full reboot; 16 runner — about 150 decisions/s/. Bottleneck now - collector. [Report](../reports/npc-body/2026-10-15-sim-throughput/README.md).
 
 **Step to Decision (15 October):** runner it goes to the tick where NPC can solve (`arena_advance`), the collector makes one exchange for the solution. Episodes are the same (64/64 vs. realtime, 96/96 on short tasks). With model: 116 solutions/s on 16 work sites (was 92), ceiling around 120 on 24; further limits the tick of the world at parallel load and memory (0,7 GB per workman). Next Steps: Several Duels in One World and a Trimmed World. [Report](../reports/npc-body/2026-10-15-advance-to-decision/README.md).
 
-**The Frozen World (15 October):** the rest of Khorinis went about 85% tick. Simple freezing changed the fights: Combat AI, damage throws and `Hlp_Random` all NPC take numbers from one generator. Now the participants of the arena have their own flow (`OPENGOTHIC_BODY_SCRIPT_RNG=isolated`), and the rest of the world stands (`OPENGOTHIC_FREEZE_WORLD=1`, with the preparation of the arena). Episodes match the realtime of the living world with the same generator (64/64, short tasks 96/96). With model: 309 solutions/s on 16 workmen (was 116), about 340 on 24. Now limits Python: dual feature packaging, provenance hashes and copies torch. This is the next step, not multiple arenas in one world. The assessment that is compared to the training goes with the same generator. [Report](../reports/npc-body/2026-10-15-frozen-world/README.md).
+**The Frozen World (15 October):** the rest of Khorinis went about 85% tick. Simple freezing changed the fights: Combat AI, damage throws and `Hlp_Random` all NPC take numbers from one generator. Now the participants of the arena have their own flow (`JIVAT_BODY_SCRIPT_RNG=isolated`), and the rest of the world stands (`JIVAT_FREEZE_WORLD=1`, with the preparation of the arena). Episodes match the realtime of the living world with the same generator (64/64, short tasks 96/96). With model: 309 solutions/s on 16 workmen (was 116), about 340 on 24. Now limits Python: dual feature packaging, provenance hashes and copies torch. This is the next step, not multiple arenas in one world. The assessment that is compared to the training goes with the same generator. [Report](../reports/npc-body/2026-10-15-frozen-world/README.md).
 
 **Light Python (15 October):** the string features are packed once, by a fast packer (`scripts/body_fast_features.py`, bitwise equal to gate: 168 706 strings without discrepancies,) runtime in `lean` mode does not count hashes. Episodes (64/64 vs. realtime) and training data (64/64 files) are the same. 420  16 workspaces (was 309), 431 on 24. Now half the time of the episode is reset: 132 ms from ~135 go to the beginning of the script of the test bench (`set time` recalculates the schedule of the whole world). It should be done once in a template. [Report](../reports/npc-body/2026-10-15-lean-python/README.md).
 
@@ -718,7 +718,7 @@ character (`npc_character_virtual`, enabled by default, as in the game). Arena r
 therefore, the previous duel records are no longer reproduced: tick-to-tic matched 13 from 64 open and
 8  64 on the wall. The strength of the models has not changed: on 2048 duels P30 — 2048/2048 and HP 294,7 in the open
  2048/2048 and HP 284,1 at the wall; R3m — 2035 and 2044; P30 vs. R3m — 2046 of 2048. Runner
-considers the physics of Jolt in its stream (`OPENGOTHIC_PHYSICS_THREADS=0` by default), otherwise fork-reset
+considers the physics of Jolt in its stream (`JIVAT_PHYSICS_THREADS=0` by default), otherwise fork-reset
 impossible. New runner the scoring is determined by the fact that the scoring is the same fork coincides with
 restart. Lockstep makes the same decisions as realtime: none of 128 postponed duels P30
 not gone without realtime, the outcome was the same in all.  runner 's pitch to realtime is longer than ~4,6 ms
@@ -738,7 +738,7 @@ repeat the realtime and gate; threshold.
 [`body_runner_step_profile.py`](../scripts/body_runner_step_profile.py)) he showed that he had too much time to walk —
  +1,7 ms are foot IK rays that every NPC in the world sends to the ground every step of the way,
 +0,6 ms - pose (of which 0,4 ms - sight NPC), +1,0 ms - world (step physics, living bodies, objects). Jolt
-it was assembled under SSE2, and the rays of the tree were traversed through software plugs. Edit: option CMake `OPENGOTHIC_JOLT_X86=x86-64-v3`
+it was assembled under SSE2, and the rays of the tree were traversed through software plugs. Edit: option CMake `JIVAT_JOLT_X86=x86-64-v3`
 (AVX2, F16C, BMI1, LZCNT, without FMA). The runner (`body-api-remote.sh`) build includes it if the host is a
 skillful; default remains `portable`. Jolt it is built with `CROSS_PLATFORM_DETERMINISTIC`, so
 the result is the same 128 from 128 lockstep- The episodes matched the previous one runner bit-to-bit native-off coincident
@@ -1265,7 +1265,7 @@ New paths below – proposed locations, final names are selected before the code
 |---|---|
 | Headless engine | New `gothic-body-runner` CMake target/entry point, general simulation driver, CPU resource/view/audio adapters |
 | Headless env and collector | The new env/runner modules in `body-service/`, localhost/Unix socket IPC, common scenario/setup configs |
-| Body observation/controller | New `OpenGothic/ai_bridge/bodyobservation.{h,cpp}`, `bodycontroller.{h,cpp}` |
+| Body observation/controller | New `Jivat/ai_bridge/bodyobservation.{h,cpp}`, `bodycontroller.{h,cpp}` |
 | Common primitive resolver | Near `common/game/fightalgo` and `Npc::implAttack`; engine-assembly |
 | Gateway/body loop | New `server/src/gothic_ai/body/`; transport through existing `GameLink`, coordination with `Bodies`/talk/planner |
 | Remote inference/training | New package `body-service/`; `schema`, `dataset`, `model`, `bc`, `ppo`, `serve`, deploy scripts |

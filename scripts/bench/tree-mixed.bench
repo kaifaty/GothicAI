@@ -1,0 +1,61 @@
+# NW_FARM2. Load with and without the mixed grove overlay.
+seed 73013
+cheat god
+set time 12 0
+cadence normal
+overlay off
+ui off
+view full
+goto pos 23800 2820 15400
+clear 3000
+streaming wait
+grass wait
+cam at 23800 2920 15400 22731 3370 10719
+wait 4000
+perf sample perf-trees/view-1
+wait 4000
+perf stop
+shot clearing
+wait 300
+cam at 23500 2610 12900 22731 3250 10719
+wait 3000
+perf sample perf-trees/view-2
+wait 4000
+perf stop
+shot oak
+wait 300
+cam at 21500 2590 14500 19595 2990 15310
+wait 3000
+perf sample perf-trees/view-3
+wait 4000
+perf stop
+shot west
+wait 300
+cam at 26700 2520 14800 24997 2770 11842
+wait 3000
+perf sample perf-trees/view-4
+wait 4000
+perf stop
+shot east
+wait 300
+cam at 27600 2460 18000 29430 4500 21474
+wait 3000
+perf sample perf-trees/view-5
+wait 4000
+perf stop
+shot ridge
+wait 300
+cam at 28900 6700 20800 23500 3310 12500
+wait 4000
+perf sample perf-trees/view-6
+wait 4000
+perf stop
+shot high
+wait 300
+cam at 34900 13500 19400 24600 2500 15400
+wait 3500
+perf sample perf-trees/view-7
+wait 4000
+perf stop
+shot map
+wait 500

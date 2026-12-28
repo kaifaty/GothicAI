@@ -96,11 +96,11 @@ How the player sees (`-rt 0`, TAA), Ryzen:
 
 ### Mac
 
-M1 Pro, Metal, post-injection `main`. `-vsm 1` (`OPENGOTHIC_VSM=1`)  Metal - hard shadows of lamps in one sample (`vsm: lamp shadows = hard`);  1280×720 window, footage 2560×1440. Same angles: [sheet](8-mac.jpg).
+M1 Pro, Metal, post-injection `main`. `-vsm 1` (`JIVAT_VSM=1`)  Metal - hard shadows of lamps in one sample (`vsm: lamp shadows = hard`);  1280×720 window, footage 2560×1440. Same angles: [sheet](8-mac.jpg).
 - Shaders of the faces with the fifth cut-off plane work on Metal, there are no errors in the journal.
 - Bags are dark, the shadow of the hero from the candle in place, there are no "acne" on the walls and floor.
 - At the foot of the lamp, the shadow of its bottom is sharp: hard shadows do not blur it.
-- Pairs "up to | after" with hard shadows are filmed on Ryzen (`OPENGOTHIC_VSM_LAMP_SOFT=0`, same filter `omniGatherFace`): [bags](9-hard-sacks.jpg), [lamp](9-hard-harbour.jpg). Bags after editing are dark, as with soft shadows. The hexagonal shadow at the foot of the lantern with hard shadows was before editing, now it is wider.
+- Pairs "up to | after" with hard shadows are filmed on Ryzen (`JIVAT_VSM_LAMP_SOFT=0`, same filter `omniGatherFace`): [bags](9-hard-sacks.jpg), [lamp](9-hard-harbour.jpg). Bags after editing are dark, as with soft shadows. The hexagonal shadow at the foot of the lantern with hard shadows was before editing, now it is wider.
 
 ### The price of the frame
 
@@ -127,6 +127,6 @@ Before the test, I had to update `~/gothic-ai/game-base.json` to Ryzen (`scripts
 ## Looking at it
 
 Debugging build off-branch ( `lampdbg.patch` patch on storage):
-- `OPENGOTHIC_VSM_LAMP_EXP=why` paints the lamp pixel because the "light has"passed: the central texel of its face against the receiver;
+- `JIVAT_VSM_LAMP_EXP=why` paints the lamp pixel because the "light has"passed: the central texel of its face against the receiver;
 - `lampid` lamp-paint;
 -  `lights` and `lampprobe <id>` test bench teams give a list of lamps and physics beams from flames.

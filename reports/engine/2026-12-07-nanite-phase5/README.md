@@ -10,12 +10,12 @@ Date: 2026-12-07. Branch: `feat/nanite-phase5-1-disp-multipatch`.
 
 ### Goal and acceptance criteria
 - Eliminate 25 % recycling (`16/64` streams) at `max_subdiv = 4` in `vis_disp_hw_raster.mesh` (and symmetrical in `vsm_disp_raster.mesh`), packing up to **4 patches (`N ≤ 4`: `≤ 15` versh. and `≤ 16` microtriuges  `≤ 60` versh. and `≤ 64` approx. on the 64 streaming group)** into one Mesh Shader workgroup.
-- Target winnings on RTX 3080 (`2560×1440`, `highpoly-nanite.bench`, `view-1-closeup` on `4 м`, `OPENGOTHIC_DISPLACEMENT=1`): **`−1,5…2,0 мс`** on `VisBuffer-Disp-HW`.
--  `OPENGOTHIC_DISP_MULTIPATCH=1` vs `=0`: `MAE ≤ 0,001/255` on Metal GPU contract (`VisBuffer` + `VSM`) and bitwise matching of offset surfaces on RTX 3080 Vulkan, `0` holes at patch boundaries and group tails (`1..3` patch).
+- Target winnings on RTX 3080 (`2560×1440`, `highpoly-nanite.bench`, `view-1-closeup` on `4 м`, `JIVAT_DISPLACEMENT=1`): **`−1,5…2,0 мс`** on `VisBuffer-Disp-HW`.
+-  `JIVAT_DISP_MULTIPATCH=1` vs `=0`: `MAE ≤ 0,001/255` on Metal GPU contract (`VisBuffer` + `VSM`) and bitwise matching of offset surfaces on RTX 3080 Vulkan, `0` holes at patch boundaries and group tails (`1..3` patch).
 
 ### Implementation
-- **Switcher (`OpenGothic/common/graphics/displacement.h`):** `Displacement::multiPatchEnabled()` / `setMultiPatchEnabled()` (`OPENGOTHIC_DISP_MULTIPATCH=0|1`, default `1`).
-- **3-jockey `VisBuffer` (`OpenGothic/shader/materials/vis_disp_split.comp`, `OpenGothic/common/graphics/visbuffer.cpp`):**
+- **Switcher (`Jivat/common/graphics/displacement.h`):** `Displacement::multiPatchEnabled()` / `setMultiPatchEnabled()` (`JIVAT_DISP_MULTIPATCH=0|1`, default `1`).
+- **3-jockey `VisBuffer` (`Jivat/shader/materials/vis_disp_split.comp`, `Jivat/common/graphics/visbuffer.cpp`):**
   - Cluster Composite in shared memory (`sHw1Count`, `sSwCount`, `sMp4Count`) with **single-handed** global `atomicAdd` active queue per cluster (instead of the 64 of global atomists) which also stacks the 4 patch of one cluster in a row in `visDispIndexLists[2*patchCap..]` for high cache coherence L1/L2.
   - Triangles with `N ≤ 4` in broken clusters (`sMaxN > 1`) routed in line `mp4` (`visDispIndirect[12..15]`, 2D mesh dispatch `ceil(mp4Count / 4)` ); `sMaxN == 1` stays on the fast track `DISP_PATCH_WHOLE_CLUSTER`; `N ≥ 5` and top fallback (`!doMeshShading`) are in single queue.
 - **Packaged mesh shader (`vis_disp_hw_raster_mp4.mesh` — `vis_disp_hw_raster.vert` with `-S mesh -DMULTIPATCH4`):**
@@ -26,21 +26,21 @@ Date: 2026-12-07. Branch: `feat/nanite-phase5-1-disp-multipatch`.
 
 ### Measurements and checks
 
-#### 1. Apple M1 Pro Metal (`OPENGOTHIC_MS=1` — native Metal `[[mesh]]` shaders and vertex fallback `OPENGOTHIC_MS=0`)
+#### 1. Apple M1 Pro Metal (`JIVAT_MS=1` — native Metal `[[mesh]]` shaders and vertex fallback `JIVAT_MS=0`)
 - `gothic-cluster-lod-test` — **PASS** (`digest=0xdd9f85bc5ab1d0c3`, `512/512`).
 - `gothic-vsm-grid-test` — **PASS** (`74 364` check-up).
-- `gothic-mesh-impostor-test --gpu` (`3 048` with `OPENGOTHIC_MS=1`, and `=0`) — **PASS**:
+- `gothic-mesh-impostor-test --gpu` (`3 048` with `JIVAT_MS=1`, and `=0`) — **PASS**:
   - **`mp4NearMae = 0 (max = 0)`** (`3,6 м`, mixed `N`);
   - **`mp4MidMae = 0 (max = 0)`** (`6,5 м`, `N ≤ 4`);
   - **`vsmMp4Mae = 0 (max = 0)`** (VSM-shadow);
   - `hwVsSwMae = 0,000173`, `holes = 0`, `sweepMaxHoles = 0`, `vsmCacheMae = 0`.
 - `scripts/check.py run` (`6 passed`), `scripts/engine_layers.py` (`0` breach), `scripts/debt.py check --base origin/main` — **PASS**.
 
-#### 2. `ryzen-win` RTX 3080 (`2560×1440` Vulkan, `highpoly-nanite.bench`, `OPENGOTHIC_DISPLACEMENT=1`, `OPENGOTHIC_VSM_CACHE=1`)
+#### 2. `ryzen-win` RTX 3080 (`2560×1440` Vulkan, `highpoly-nanite.bench`, `JIVAT_DISPLACEMENT=1`, `JIVAT_VSM_CACHE=1`)
 
 Artifacts of runs (outside git): `D:\gothic-ai\nanite-phase0\runs\p51a-{det,hp}-mp{0,1}`.
 
-| Racource (`highpoly-nanite.bench`, 1440p, `Disp=1`) | `OPENGOTHIC_DISP_MULTIPATCH=0` (`p51a-hp-mp0`) | **`OPENGOTHIC_DISP_MULTIPATCH=1` (`p51a-hp-mp1`)** | Winning |
+| Racource (`highpoly-nanite.bench`, 1440p, `Disp=1`) | `JIVAT_DISP_MULTIPATCH=0` (`p51a-hp-mp0`) | **`JIVAT_DISP_MULTIPATCH=1` (`p51a-hp-mp1`)** | Winning |
 |---|---:|---:|---:|
 | **`view-1-closeup` (`4 м`): `VisBuffer-Disp-HW` P50** | `2,720 мс` | **`1,105 мс`** | **`−1,615 мс` (`2,46×` faster)** |
 | **`view-1-closeup` (`4 м`): GPU Total P50 / P95** | `11,456 / 11,827 мс` | **`10,140 / 10,314 мс`** | **`−1,316 мс` P50 / `−1,513 мс` P95** |
@@ -64,15 +64,15 @@ Date: 2026-12-07. Branch: `feat/nanite-phase5-1b-vsm-omni-cache`.
 ### Goal and acceptance criteria
 - Caching static faces (`1×1`, `2×2`, `4×4`) omni-lamp VSM growthless VRAM, eliminating the quarterly redrawing of static geometry under stationary and flickering in color / radius lamps.
 - Remove the unconditional complete cleaning of `8192×8192` `pageData` and excessive copying of pure static tiles through `vsmCacheCopy` (winning on both backends - Vulkan and the second one Apple Metal TBDR).
--  `OPENGOTHIC_VSM_OMNI_CACHE=1` vs `=0`: `MAE ≤ 0,5/255` at night urban angles (RTX 3080 `2560×1440`) and on a Metal GPU contract (`flicker`, lamp movement, input/output of dynamic blocker); 100 % hit on fixed/shimmering lamps without leakage of slots.
+-  `JIVAT_VSM_OMNI_CACHE=1` vs `=0`: `MAE ≤ 0,5/255` at night urban angles (RTX 3080 `2560×1440`) and on a Metal GPU contract (`flicker`, lamp movement, input/output of dynamic blocker); 100 % hit on fixed/shimmering lamps without leakage of slots.
 
 ### Implementation
-- **Separation of existing `staticPageData` `8192×8192` D16 (`+0 МиБ` VRAM, `OpenGothic/common/graphics/vsmcache.h`, `vsm_common.glsl`):**
+- **Separation of existing `staticPageData` `8192×8192` D16 (`+0 МиБ` VRAM, `Jivat/common/graphics/vsmcache.h`, `vsm_common.glsl`):**
   -  `0..31` (`2 048` ) lines: Solar static pages (`MaxSunPhysicalPages = 2048`).
   -  `32..51` (`1 280` ) lines: `80` `4×4` omni edge slots (`OmniSlots4 = 80`).
   -  `52..57` (`384` ) strings: `96` slots `2×2` (`OmniSlots2 = 96`).
   -  `58..63` (`384` ) lines: `384` of the `1×1` (`OmniSlots1 = 384`,  `560` slots with zero fragmentation).
-  -  `[INTERNAL] vsmOmniCache=0|1` / `OPENGOTHIC_VSM_OMNI_CACHE=0|1` (switch by default `1`).
+  -  `[INTERNAL] vsmOmniCache=0|1` / `JIVAT_VSM_OMNI_CACHE=0|1` (switch by default `1`).
 - **Tracking of spatial epochs and stable `shadowRange` (`lightgroup.{h,cpp}`, `scene.glsl`, `main.vert`, `light.frag`):**
   - `LightSource` / `LightSsbo` extended from 48 B to **64 B** (1 cache line GPU) with `shadowRange = clampRange(max(light.range(), light.currentRange()))`:  `range_animation_scale` torches and fires keep a constant shadow projection of VSM while live `range` attenuation animation in lighting.
   -  `lightSpatialEpoch` half-amp counter and 16 continuous tick window movements (`lightMoveStreak` → `publishedEpoch = 0` volatile bypass without cache thrashing) are published in the `lightSpatialEpochSsbo[]`.
@@ -85,14 +85,14 @@ Date: 2026-12-07. Branch: `feat/nanite-phase5-1b-vsm-omni-cache`.
 
 ### Measurements and checks
 
-#### 1. Apple M1 Pro Metal (`OPENGOTHIC_MS=1` and `OPENGOTHIC_MS=0`)
+#### 1. Apple M1 Pro Metal (`JIVAT_MS=1` and `JIVAT_MS=0`)
 - `gothic-vsm-grid-test` — **PASS** (`79 114` checks including `omniPageCacheContract`: 4096 tiled partition without overlaps, 100 % hit with color flickering in-place refresh shift, leak-free resize, volatile bypass, 4×4 overflow and wave LRU `age ≥ 2`).
 - `gothic-cluster-lod-test` — **PASS**.
 - `gothic-island-content-test` and `gothic-island-program-test` — **PASS**.
-- `gothic-mesh-impostor-test --gpu` (`OPENGOTHIC_MS=1`  `=0`, `3 050` checks, `time=0` night test with omni cache and persistence `pageData`) — **PASS**: `flickerMae = 0,000636`, `movedMae = 0,000666`, `dynInMae = 0,001195`, `dynOutMae = 0,001027` (`moveSignal = 6,43`, `dynSignal = 9,88`).
+- `gothic-mesh-impostor-test --gpu` (`JIVAT_MS=1`  `=0`, `3 050` checks, `time=0` night test with omni cache and persistence `pageData`) — **PASS**: `flickerMae = 0,000636`, `movedMae = 0,000666`, `dynInMae = 0,001195`, `dynOutMae = 0,001027` (`moveSignal = 6,43`, `dynSignal = 9,88`).
 - `scripts/check.py run` (`12 passed`), `scripts/engine_layers.py` (`0` breach), `scripts/debt.py check --base origin/main` — **PASS**.
 
-#### 2. `ryzen-win` RTX 3080 (`2560×1440` Vulkan, `OPENGOTHIC_VSM_CACHE=1`)
+#### 2. `ryzen-win` RTX 3080 (`2560×1440` Vulkan, `JIVAT_VSM_CACHE=1`)
 
 Artifacts of runs (outside git): `D:\gothic-ai\nanite-phase0\runs\p51b2-{det-off,det-on,harbour-night-on,house-night-on,hp-day-on}`.
 
@@ -109,7 +109,7 @@ Artifacts of runs (outside git): `D:\gothic-ai\nanite-phase0\runs\p51b2-{det-off
 | **`perf-house-night` `view-4`: GPU Total P50 / P95** | `10,063 / 10,431 мс` | **`6,912 / 7,208 мс`** | **`−3,152 / −3,224 мс` (`+21,6 %` staff)** |
 | **Peak VRAM (`nvidia-smi`, `highpoly-nanite`)** | `4 754 МиБ` | **`4 735 МиБ`** | **`−19 МиБ` (`+0 МиБ` satin)** |
 
-- **Cache statistics (`OPENGOTHIC_VSM_STATS=1`, `market-night` 22:05, 165 omni facets):** on an installed 11 camera from 12 frames give **`162..165 / 0` (`100 %` omni hit, `dirtyTiles = 0`)**, `140..185` tiles `pageData` skip copying and cleaning each frame (`clear = 0`).
+- **Cache statistics (`JIVAT_VSM_STATS=1`, `market-night` 22:05, 165 omni facets):** on an installed 11 camera from 12 frames give **`162..165 / 0` (`100 %` omni hit, `dirtyTiles = 0`)**, `140..185` tiles `pageData` skip copying and cleaning each frame (`clear = 0`).
 - **Strictly deterministic visual parity (`2560×1440`, `omniCache=1` vs `0`):**
   - `market-night` (22:05, 165 omni-) **`MAE = 0,000220 / 255`**, **`99,952 %`** are bitwise identical pixels (`0,0036 %` > 1).
   - `harbour-night` (00:00): **`MAE = 0,004164 / 255`**, `max = 1` (**`0,0000 %`** pixel > 1).
@@ -125,18 +125,18 @@ Date: 2026-12-08. Branch: `feat/nanite-phase5-4-vis-tile-binning` (executed befo
 ### Goal and acceptance criteria
 - Divide the full-screen `vis_resolve.frag` passageway into compact indirect lists of screen tiles: completely skip `TILE_EMPTY` (sky, water, legacy `GBuffer`), send simple static PBR/ORM materials c the lightweight shader `VIS_RESOLVE_LIGHT` (without the `vis_displacement`, `vis_tree_deform`, `parallax`, `antitile`, `projection`, `window_glow`, `hearth_fire`, `BK_FOLIAGE`/`BK_CROWN`/`BK_SSS` and without 13–15)descriptors, and complex materials and the /POM near-displayment are in the `VIS_RESOLVE_HEAVY`.
 - Keeping a single render pass `GBuffer` (on-chip TBDR tile memory on Apple Silicon Metal + hardware `2×2` quads for `dFdx/dFdy` in `SpecularAA`) and reserve `MaxTileBins = 4` (2 and 3 slots under `TILE_LANDSCAPE` and `TILE_ATEST` stages 5.2–5.3).
--  `OPENGOTHIC_VIS_TILE_BINNING=1` vs `=0`: `MAE ≤ 0,05/255` on a Metal GPU contract (`pureLight`, `pureHeavy`, `mixedSw`, incl. `drawIndirect` with `instanceCount == 0`) and parity within the frame noise on RTX 3080 `2560×1440` without seams at the boundaries of the tiles.
+-  `JIVAT_VIS_TILE_BINNING=1` vs `=0`: `MAE ≤ 0,05/255` on a Metal GPU contract (`pureLight`, `pureHeavy`, `mixedSw`, incl. `drawIndirect` with `instanceCount == 0`) and parity within the frame noise on RTX 3080 `2560×1440` without seams at the boundaries of the tiles.
 
 ### Implementation and engineering (find quadrotree `64×64 / 32×32 / 16×16`)
 - **Profiling of `8×8` Quads on RTX 3080:** the first prototype on `8×8`-tiles accelerated `VisBuffer-Resolve` on `−57 %…−60 %` in `view-2`/`view-3`, but on a solid close display (`view-1-closeup`) gave `+0,372 мс` (`+27 %`), because in each `8×8` quad (`4×4 = 16` hardware `2×2` quads) the diagonal divides the `4/16 = +25 %` quads with a double-call fragmentary shader.
 - **Hierarchical quadrotree (`vis_tile_classify.comp`, `vis_tile_quad.vert`, `visbuffer.cpp`):**
   - `vis_tile_classify{64,32}.comp` (`16×16` WG = one `64×64`, 16 coalesced 128 byte readings of `16×16`,  `atomicOr` non-impact filtering over `sSubMask[16]`): homogeneous zones fold one-way `64×64`-quad (`3,1 %` diagonal quads, in ~50× fewer triangles) mixed - in `32×32` (`6,25 %`) or `16×16` at the boundaries of the sky/materials; `tileCoords[]` packs `(x16, y16, sizeLog2)` into `uint32` (`225 КиБ` per 4 basket 1440p).
   - The classifier takes into account the linear depth of `viewZ` for POM (`1600 см`) and all-cluster `N=1` display (`dispFadeEnd + 600 см` with margin by the size of the roof triangles), so the remote display /POM-surfaces automatically go into the lightweight `VIS_RESOLVE_LIGHT`.
-  - V `VisBuffer::resolve()` carry out 2 call-in `cmd.drawIndirect(tileIndirect_, 0 / 16)` (`LIGHT`then `HEAVY`) inside the same render pass `GBuffer`. Switch: `OPENGOTHIC_VIS_TILE_BINNING=0|1` / `[INTERNAL] visTileBinning=0|1` (default `1`).
+  - V `VisBuffer::resolve()` carry out 2 call-in `cmd.drawIndirect(tileIndirect_, 0 / 16)` (`LIGHT`then `HEAVY`) inside the same render pass `GBuffer`. Switch: `JIVAT_VIS_TILE_BINNING=0|1` / `[INTERNAL] visTileBinning=0|1` (default `1`).
 
 ### Measurements and checks
 
-#### 1. Apple M1 Pro Metal (`OPENGOTHIC_MS=1` and `OPENGOTHIC_MS=0`)
+#### 1. Apple M1 Pro Metal (`JIVAT_MS=1` and `JIVAT_MS=0`)
 - `gothic-mesh-impostor-test --gpu` (`3 051` both `MS=1` modes and `MS=0`) — **PASS**:
   - **`pureLightMae = 0 (max = 0)`** (`heavyCount == 0`,  Metal `drawIndirect` with zero instances);
   - **`pureHeavyMae = 0 (max = 0)`** (`lightCount == 0`);
@@ -164,9 +164,9 @@ Artifacts of runs (outside git): `D:\gothic-ai\nanite-phase0\runs\p54-{det,hp}-{
 Date: 2026-12-08. Branch: `feat/nanite-phase5-2-landscape-visbuffer`.
 
 ### Goal and acceptance criteria
-- Connect 64 KIB compressed pages of the `.wcb v7` landscape directly to `ClusterPagePool` and `VisBuffer` (on-board. `landscape_blend.glsl`, `grass_ground.glsl`, `grass_track.glsl`, `L_LandscapeSeam = 16`, `L_GrassBorder = 17`, exact order of `SpecularAA` to `grassGround`, cut off SW landscape `≤ 12` px) behind the switch `OPENGOTHIC_LANDSCAPE_VISBUFFER=0|1` / `[INTERNAL] landscapeVisBuffer=0|1`.
+- Connect 64 KIB compressed pages of the `.wcb v7` landscape directly to `ClusterPagePool` and `VisBuffer` (on-board. `landscape_blend.glsl`, `grass_ground.glsl`, `grass_track.glsl`, `L_LandscapeSeam = 16`, `L_GrassBorder = 17`, exact order of `SpecularAA` to `grassGround`, cut off SW landscape `≤ 12` px) behind the switch `JIVAT_LANDSCAPE_VISBUFFER=0|1` / `[INTERNAL] landscapeVisBuffer=0|1`.
 - Eliminate the explosion of `ClusterPagePool` instances on the 403–463 buckets of the world and do not inflate the VGPR main baskets `VIS_RESOLVE_LIGHT`/`VIS_RESOLVE_HEAVY`.
-- Check the visual parity on Apple M1 Pro Metal (`OPENGOTHIC_MS=1` and `=0`) and on `ryzen-win` RTX 3080 (`2560×1440` Vulkan) on the base `base-x1-m3` (`473K` triug.) and `base-g16-m3` (`7,58M` triug.), make the default decision on the actual profile GPU.
+- Check the visual parity on Apple M1 Pro Metal (`JIVAT_MS=1` and `=0`) and on `ryzen-win` RTX 3080 (`2560×1440` Vulkan) on the base `base-x1-m3` (`473K` triug.) and `base-g16-m3` (`7,58M` triug.), make the default decision on the actual profile GPU.
 
 ### Implementation and Key Optimizations
 1. **Per-Chunk Material LUT in `ClusterPagePool` (`clusterpagepool.{h,cpp}`, `cluster_bvh_{traverse,eval}.comp`, `cluster_page_cull.comp`, `vis_hiz_retest.comp`):**
@@ -175,14 +175,14 @@ Date: 2026-12-08. Branch: `feat/nanite-phase5-2-landscape-visbuffer`.
 2. **Smart 3 basket classification (`vis_tile_classify.comp`, `vis_resolve.frag`, `visbuffer.cpp`, `shaders.{h,cpp}`):**
    - Simple `T_LANDSCAPE` architecture (walls, roofs, pavements of Khorinis without `landscapeMeta` and grass) goes into the lightweight **Bin 0 (`VIS_RESOLVE_LIGHT`)**; architecture with windows//POM/anti-tyling **Bin 1 (`VIS_RESOLVE_HEAVY`)**; natural relief (`landscapeMeta != 0` or `BK_GRASS|BK_GROUND|BK_VERGE|BK_TRACK`) – in a dedicated **Bin 2 (`VIS_RESOLVE_LANDSCAPE`)** without code and billings `parallax`/`antitile`/`projection`/`disp`/`tree`/`instanceMem`/`motion`.
    -  `vis_resolve.frag` `dFdx/dFdy(shadedNormal)` and `specularAaRoughness` computed in uniform control flow **up to** `grassOwnGround` / `applyLandscapeBlendAfterGrass` / `grassGround` (exact coincidence with the `main_gbuffer.frag:275,558-575`).
-3. **Universal acceleration of culling and rasterization working (and at the same time `OPENGOTHIC_LANDSCAPE_VISBUFFER=0`):**
+3. **Universal acceleration of culling and rasterization working (and at the same time `JIVAT_LANDSCAPE_VISBUFFER=0`):**
    - **Position decoder `pagedPullPosition()` (`cluster_page_decode.glsl`, `vis_hw_raster.vert`, `vis_sw_raster.comp`):** for the entire landscape and all rigid objects without deformation /fatness/leaf, decoding of the octahedral normal is skipped UV, Colors and Skin – Accelerated `VisBuffer-SW` to **`−35,8 %`** (`0,827 → 0,531 мс` to `view-3-dense-city`, **`−0,296 мс`**) and **`−17,3 %`** in `view-2` (`0,503 → 0,416 мс`).
    - **Dynamic size of `bvhLeavesGpu_` to `2M` leaves (`clusterpagepool.cpp`):** eliminated the multi-batch fallback quarter-frame on `base-g16-m3` (`−0,55 мс` total of `VisBuffer-Cull-P1`, `VSM-static-dirty` and QQ `VSM-dynamic-overlay`).
    - **Bit scan VSM (`cluster_bvh_traverse.comp`):** /omni sun words pass over `skipSun`/`skipOmni` in `VSM-static-dirty` and scan `~vsm.header.cachedBits[w]` for static instances in `VSM-dynamic-overlay` (`−0,097 мс` on `base-g16-m3`).
 
 ### Measurements and checks
 
-#### 1. Apple M1 Pro Metal (`OPENGOTHIC_MS=1` and `OPENGOTHIC_MS=0`)
+#### 1. Apple M1 Pro Metal (`JIVAT_MS=1` and `JIVAT_MS=0`)
 - `gothic-mesh-impostor-test --gpu` (`3 064` both `MS=1` modes and `MS=0`) — **PASS**:
   - `GPU landscape VisBuffer parity: hwVsLegacyMae = 0,03695 (max = 10), hwVsSwMae = 0,02291 (max = 7)`;
   - `GPU VisBuffer tile binning parity: pureLightMae = 0, pureHeavyMae = 0, mixedSwMae = 0 (max = 0)`.
@@ -202,7 +202,7 @@ Artifacts of runs (outside git): `D:\gothic-ai\nanite-phase0\runs\p52{opt,v2,v3,
 | `base-x1-m3` `view-1-closeup` | `−0,114 мс` | `+0,292 мс` | `+0,126 мс` | `−0,002 мс` | `−0,032 мс` | `10,251 → 10,748 мс` (`+0,497 мс`, `+4,8 %`) |
 
 - **Universal Winning on `OFF` from `pagedPullPosition()` + VSM bit-scan:** `VisBuffer-SW` decreased from **`0,827 → 0,531 мс` (`−0,296 мс`, `−35,8 %`)** in `view-3-dense-city` and from `0,503 → 0,416 мс` (`−0,087 мс`) in `view-2`, `VisBuffer-Resolve` held on `0,128–0,138 мс`.
-- **Default value decision:** on the original low-poly `NEWWORLD` (`473K` triug., large triangles `50–200` px without quad overdrow) hardware `GBuffer` is faster than decoding `VisBuffer` on the `+0,16…0,50 мс`;  `base-g16` (`7,58M` triug.) `GBuffer` already loses **`1,25 мс`**, and `VisBuffer` almost reaches parity (`+0,17 мс`) and scales `O(пикселей)` for a denser remaster landscape (`> 15M` triug.). Similar to the `OPENGOTHIC_DISPLACEMENT=0` switch, the `OPENGOTHIC_LANDSCAPE_VISBUFFER`  **`0` default** (opt-in via `OPENGOTHIC_LANDSCAPE_VISBUFFER=1` / `[INTERNAL] landscapeVisBuffer=1`), to keep net `−0,30 мс` gains on the current base without regression.
+- **Default value decision:** on the original low-poly `NEWWORLD` (`473K` triug., large triangles `50–200` px without quad overdrow) hardware `GBuffer` is faster than decoding `VisBuffer` on the `+0,16…0,50 мс`;  `base-g16` (`7,58M` triug.) `GBuffer` already loses **`1,25 мс`**, and `VisBuffer` almost reaches parity (`+0,17 мс`) and scales `O(пикселей)` for a denser remaster landscape (`> 15M` triug.). Similar to the `JIVAT_DISPLACEMENT=0` switch, the `JIVAT_LANDSCAPE_VISBUFFER`  **`0` default** (opt-in via `JIVAT_LANDSCAPE_VISBUFFER=1` / `[INTERNAL] landscapeVisBuffer=1`), to keep net `−0,30 мс` gains on the current base without regression.
 - **Deterministic parity (`landscape-det-p52v7.bench`, `2560×1440`, `TAA=0`):** `view-meadow-far` **`MAE = 0,169/255`**, `view-meadow` **`MAE = 0,397/255`**, `view-market` **`MAE = 0,521/255`** (zero color shift `signed_mean = −0,009`, fine ripples `±1/255` due to 0,6 mm  `floor(pos.xz * 16.0)` integer grid in `grassValueNoise` with 16-bit quantization of the Chunk coordinates; 0 seams at the junctions of 64 m chunks and tiles).
 
 ![Landscape parity in VisBuffer: OFF, ON and ×8 diff](landscape-visbuf-parity.jpg)
@@ -214,11 +214,11 @@ Artifacts of runs (outside git): `D:\gothic-ai\nanite-phase0\runs\p52{opt,v2,v3,
 ### Implemented features
 
 1. ** `BK2_ALPHA_TEST` flag and routing to `VisBuffer`:**
-   -  `OpenGothic/common/graphics/drawbuckets.{h,cpp}` and `OpenGothic/shader/scene.glsl` add `BK2_ALPHA_TEST = 0x200u` bits to materials `Material::AlphaTest`.
-   - `isVisBufferEligible()` (`OpenGothic/common/graphics/visualobjects.cpp`) allows static (`DrawCommands::Static`) `AlphaTest` materials when `OPENGOTHIC_VISBUFFER_ATEST` (`[INTERNAL] visBufferAlphaTest`, default `1`, without `antitile`/`projection`/`parallax`, leaving hair/skin/water and landscapes on track).
+   -  `Jivat/common/graphics/drawbuckets.{h,cpp}` and `Jivat/shader/scene.glsl` add `BK2_ALPHA_TEST = 0x200u` bits to materials `Material::AlphaTest`.
+   - `isVisBufferEligible()` (`Jivat/common/graphics/visualobjects.cpp`) allows static (`DrawCommands::Static`) `AlphaTest` materials when `JIVAT_VISBUFFER_ATEST` (`[INTERNAL] visBufferAlphaTest`, default `1`, without `antitile`/`projection`/`parallax`, leaving hair/skin/water and landscapes on track).
    -  `ClusterPagePool` is extended to `visDrawIndirect{,Pass2,Zero}Gpu_` (`32 → 48` uint: `[32..39]` = Unilateral `AT1`, `[40..47]` = double-sided `AT2`) and `visIndexListsGpu_` (`4× → 6×` `visPayloadCap_`). V `cluster_bvh_eval.comp`, `cluster_page_cull.comp` and `vis_hiz_retest.comp` cluster `BK2_ALPHA_TEST` march HW `AT1`/`AT2` (bypassing SW and display); `vis_hiz_retest.comp` filler Pass-2 disoccluded-clusters right into Pass-1 line `AT1`/`AT2`combining both passages into one late passage draw.
 2. **Late post-Hi-Z HW rasterizer `VisBuffer-HW-AlphaTest` (Vulkan + Metal):**
-   -  `OpenGothic/shader/CMakeLists.txt` and `OpenGothic/common/graphics/shaders.{h,cpp}` have been added to the 6 SPIR-V variants (`vis_hw_raster_at.{vert,mesh}`, `vis_hw_raster_at{64,_att}{,_mesh}.frag`) and 4 pipeline (`visHwRasterAt{,Mesh}{,TwoSided}`).
+   -  `Jivat/shader/CMakeLists.txt` and `Jivat/common/graphics/shaders.{h,cpp}` have been added to the 6 SPIR-V variants (`vis_hw_raster_at.{vert,mesh}`, `vis_hw_raster_at{64,_att}{,_mesh}.frag`) and 4 pipeline (`visHwRasterAt{,Mesh}{,TwoSided}`).
    - `vis_hw_raster.frag` (`-DATEST`) works without `early_fragment_tests`, computes `textureMain[tId]` with `texAnim`, conditional `uvScale`, `scene.mipBias`, `alphaWeight` and `visAlphaThreshold()` (bit parity `BK_HASHED_ALPHA` with `main_frag_common.glsl`).  Vulkan (`VISBUF_64`) uses `{zbuffer, Tempest::Readonly}` with `gl_FragCoord.z > texelFetch(zbuffer)` cut-off to `atomicMax(visBuf64)`;  Metal (`VISBUF_ATT`) is read `visDepth32` and if you win a close HW `AlphaTest` over SW pixel resets `visSwId32[pixIdx] = 0u` (no races; `vis_tile_classify.comp`  `vis_resolve.frag` is a choice for `visSwId32 == 0u`  `visIdTex`).
    -  `vis_resolve.frag` for `BK2_ALPHA_TEST` is a `ATEST` (`4/255` in `outDiffuse.a`, parity `encodeHintBits()`).
    - `VisBuffer::rasterizeAlphaTest()` it is executed at the very end of `runEarlyTwoPass()` **strictly**  `buildHiZFn(nullptr)` and `buildHiZFn(&prevImg)` (or after `rasterizeHw()` in fallback-ways `drawGBuffer()`), therefore, no translucent/diser `AlphaTest` pixel contaminates `hiz.hiZ`  `prevHiZ_`.
@@ -227,9 +227,9 @@ Artifacts of runs (outside git): `D:\gothic-ai\nanite-phase0\runs\p52{opt,v2,v3,
    -  `VisualObjects::preFrameUpdateLevels()` and `setAsGhost()` for paged statics (including `AlphaTest` trees `Resources::implLoadMeshImpostor` checks for `mat.isSolid()`, return `true` and for `AlphaTest`) enabled threshold switching of D6.6 over `ClusterPagePool::inst().setInstanceShadowOnly(obj.pagedInstanceId, level.impostor())` while saving shadow slices in VSM.
    - **The status of the remaining 7 tree species (`docs/trees-nanite-plan.md`):** the original Blender models of the remaining 7 breeds have not yet been created on the disk (only the `fir-a.firg` / `OWN_TREE_FIR_A` spruce is ready in the project), so offline conversion and acceptance clips of the remaining breeds are postponed until their models are ready; driveway `.clod` v4 ↔ D6.6 versatile.
 
-###  Apple M1 Pro (Metal, `OPENGOTHIC_MS=1` and QQ `OPENGOTHIC_MS=0`)
+###  Apple M1 Pro (Metal, `JIVAT_MS=1` and QQ `JIVAT_MS=0`)
 
-- `gothic-mesh-impostor-test --gpu` (**`3 077` check-up**, both `OPENGOTHIC_MS=1` modes and `OPENGOTHIC_MS=0` PASS):
+- `gothic-mesh-impostor-test --gpu` (**`3 077` check-up**, both `JIVAT_MS=1` modes and `JIVAT_MS=0` PASS):
   - `GPU AlphaTest VisBuffer parity`: `1sHwMae = 0,000137/255 (max=1)`, `1sSwMae = 0,000137/255 (max=1)`, `2sFrontSwMae = 0,000137/255 (max=1)`, `2sBackSwMae = 0,000097/255 (max=1)`, `greenCardPix = 13 284`, `holeBgSignal = 37,54` (checking through holes of cutout, `BK_HASHED_ALPHA` and deep priority of HW-AlphaTest over SW geometry).
   - `GPU .clod v4 AlphaTest tree <-> impostor`: `nearVsForceMae = 78,30` (confirmed substitution for impostor,) `nearVsBackMae = 0,111/255` (return to 3D `.clod` v4), `farGreen = 1 024` (distant card D6.6).
   - Regressions retained: `landscape VisBuffer parity` (`hwVsLegacyMae = 0,037`, `hwVsSwMae = 0,023`), `tile binning parity` (`MAE = 0, max = 0`).
@@ -252,7 +252,7 @@ Artifacts: `ryzen-win:D:\gothic-ai\nanite-phase0\runs\p53-{atest-off,atest-on,at
 | **`p41-forest-on`** (`492M`, `IMP=0`) — GPU P50 / trio. | `72,22 мс` / `253,0M` | `52,56 мс` / `163,3M` | `80,80 мс` / `305,3M` | `70,75 мс` / `308,3M` | `40,91 мс` / `93,8M` | — |
 | **`p53-492m-imp`** (`492M`, `IMP=1`) — GPU P50 / triuge. | `78,03 мс` / `254,1M` / `0` | `53,81 мс` / `161,8M` / `0` | `77,81 мс` / `271,1M` / `97` | **`9,07 мс`** / **`1,61M`** / **`1 024`** | `39,83 мс` / `88,4M` / `0` | `8 435 МиБ` |
 
-- **Disassembly of `AlphaTest` in `VisBuffer`:** the total geometry (`SumGeom = Cull-P1 + HW + SW + HW-AlphaTest + Resolve + GBuffer`) has accelerated to **all 5 cameras** (`−0,52 / −2,89 / −1,90 / −1,49 / −1,81 мс`); on `view-1/2/5` `GBuffer` fell `7,98 / 7,08 / 6,74 мс` up to **`0,51 / 1,38 / 0,30 мс`** (`main_canopy_clusters = 0`). Empty `VisBuffer-HW-AlphaTest` queue in the absence of `AlphaTest` clusters is worth it **`0,007 мс`** (`7 мкс`). On `view-1` small `+0,34 мс` in `Total GPU` due to thermal frequency drift RTX 3080 in non-geometric passages (`VSM-rendering 1,32 → 1,45 мс`, `GI-Lighting 1,52 → 1,65 мс`) with actual acceleration of the geometry itself `−0,52 мс`.  `OPENGOTHIC_VISBUFFER_ATEST=1` flag left behind **defaulted**.
+- **Disassembly of `AlphaTest` in `VisBuffer`:** the total geometry (`SumGeom = Cull-P1 + HW + SW + HW-AlphaTest + Resolve + GBuffer`) has accelerated to **all 5 cameras** (`−0,52 / −2,89 / −1,90 / −1,49 / −1,81 мс`); on `view-1/2/5` `GBuffer` fell `7,98 / 7,08 / 6,74 мс` up to **`0,51 / 1,38 / 0,30 мс`** (`main_canopy_clusters = 0`). Empty `VisBuffer-HW-AlphaTest` queue in the absence of `AlphaTest` clusters is worth it **`0,007 мс`** (`7 мкс`). On `view-1` small `+0,34 мс` in `Total GPU` due to thermal frequency drift RTX 3080 in non-geometric passages (`VSM-rendering 1,32 → 1,45 мс`, `GI-Lighting 1,52 → 1,65 мс`) with actual acceleration of the geometry itself `−0,52 мс`.  `JIVAT_VISBUFFER_ATEST=1` flag left behind **defaulted**.
 - **Discussion `.clod` v4 ↔ Impostor D6.6 (`view-4`, `300 м`):**
   - `45k AlphaTest` forest: **`16,08 → 7,57 мс`** (**`2,12×` faster, `−8,51 мс`**), `SumGeom 9,25 → 1,86 мс` (`4,98×`),  **`34,78M → 1,61M`** (`21,6×` less) all `1 024` ate switched to imposter.
   - `492M fir-a.firg` forest: **`70,75 → 9,07 мс`** (**`7,80×` faster, `−61,69 мс`**), `SumGeom 56,44 → 2,11 мс` (`26,7×`), triangles **`308,28M → 1,61M`** (**`191×` less**).
@@ -268,8 +268,8 @@ Artifacts: `ryzen-win:D:\gothic-ai\nanite-phase0\runs\p53-{atest-off,atest-on,at
 
 | Stage / PR | Key optimization | Confirmed winnings (RTX 3080 1440p Vulkan) | Flag status |
 |---|---|---|---|
-| **5.1a** (PR #2122) | 4× Multi-patch packing (`N ≤ 4`) in `vis_disp_hw_raster.mesh` / `vsm_disp_raster.mesh` | `VisBuffer-Disp-HW` **`2,720 → 1,105 мс`** (`2,46×`, `−1,615 мс`), GPU Total **`−1,316 мс`** (`+14,1 %` FPS) | `OPENGOTHIC_DISP_MULTIPATCH=1` (default ON) |
-| **5.1b** (PR #2125) | Static omni Lamp Cache VSM + Persistent `pageData` (`+0 МиБ` VRAM) | `VSM-rendering` **`2,05–7,59×`** faster, GPU Total **`−0,31…0,43 мс`** (`P95 −0,87 мс`), `MAE ≤ 0,004/255` | `OPENGOTHIC_VSM_OMNI_CACHE=1` (default ON) |
-| **5.4** (PR #2129) | Hierarchical Tile-based Material Binning `64/32/16`  `vis_resolve` | `VisBuffer-Resolve` **`−58…61 %`** (`Classify+Resolve −43,5…44,6 %`), `MAE = 0,057/255` (Metal `0`) | `OPENGOTHIC_VIS_TILE_BINNING=1` (default ON) |
-| **5.2** (PR #2133) | `T_LANDSCAPE` `.wcb v7` in `VisBuffer` (`MatLut`, `TILE_LANDSCAPE`) + `pagedPullPosition()` | `VisBuffer-SW` **`−35,8 %`** (`−0,296 мс`) everywhere; on `base-g16` `GBuffer −1,25 мс`, `VSM-dyn −0,10 мс` | `pagedPullPosition` always; `OPENGOTHIC_LANDSCAPE_VISBUFFER=0` (opt-in `>15M`) |
-| **5.3** | `AlphaTest` + `BK_HASHED_ALPHA`  `VisBuffer` + `.clod` v4   impostor D6.6 | `AlphaTest`  **`−1,57…2,82 мс`** (`−17,0 %` on `view-2`, `SumGeom` faster everywhere); `view-4` (`300 м`) with an imposter: **`16,08 → 7,57 мс`** (`2,12×`) and **`70,75 → 9,07 мс`** (`7,80×`, `308,3M → 1,61M` triugue.) | `OPENGOTHIC_VISBUFFER_ATEST=1` (default ON), `OPENGOTHIC_IMPOSTORS=1` (default ON) |
+| **5.1a** (PR #2122) | 4× Multi-patch packing (`N ≤ 4`) in `vis_disp_hw_raster.mesh` / `vsm_disp_raster.mesh` | `VisBuffer-Disp-HW` **`2,720 → 1,105 мс`** (`2,46×`, `−1,615 мс`), GPU Total **`−1,316 мс`** (`+14,1 %` FPS) | `JIVAT_DISP_MULTIPATCH=1` (default ON) |
+| **5.1b** (PR #2125) | Static omni Lamp Cache VSM + Persistent `pageData` (`+0 МиБ` VRAM) | `VSM-rendering` **`2,05–7,59×`** faster, GPU Total **`−0,31…0,43 мс`** (`P95 −0,87 мс`), `MAE ≤ 0,004/255` | `JIVAT_VSM_OMNI_CACHE=1` (default ON) |
+| **5.4** (PR #2129) | Hierarchical Tile-based Material Binning `64/32/16`  `vis_resolve` | `VisBuffer-Resolve` **`−58…61 %`** (`Classify+Resolve −43,5…44,6 %`), `MAE = 0,057/255` (Metal `0`) | `JIVAT_VIS_TILE_BINNING=1` (default ON) |
+| **5.2** (PR #2133) | `T_LANDSCAPE` `.wcb v7` in `VisBuffer` (`MatLut`, `TILE_LANDSCAPE`) + `pagedPullPosition()` | `VisBuffer-SW` **`−35,8 %`** (`−0,296 мс`) everywhere; on `base-g16` `GBuffer −1,25 мс`, `VSM-dyn −0,10 мс` | `pagedPullPosition` always; `JIVAT_LANDSCAPE_VISBUFFER=0` (opt-in `>15M`) |
+| **5.3** | `AlphaTest` + `BK_HASHED_ALPHA`  `VisBuffer` + `.clod` v4   impostor D6.6 | `AlphaTest`  **`−1,57…2,82 мс`** (`−17,0 %` on `view-2`, `SumGeom` faster everywhere); `view-4` (`300 м`) with an imposter: **`16,08 → 7,57 мс`** (`2,12×`) and **`70,75 → 9,07 мс`** (`7,80×`, `308,3M → 1,61M` triugue.) | `JIVAT_VISBUFFER_ATEST=1` (default ON), `JIVAT_IMPOSTORS=1` (default ON) |

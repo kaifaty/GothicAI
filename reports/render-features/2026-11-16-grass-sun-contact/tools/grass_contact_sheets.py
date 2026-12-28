@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Sheets of the sun's screen ray over the grass (../README.md) from two runs of grass-contact.bench, without it
-(OPENGOTHIC_GRASS_CONTACT=0) and with it: every view as a crop of its two shots and what the ray took away (the
+(JIVAT_GRASS_CONTACT=0) and with it: every view as a crop of its two shots and what the ray took away (the
 difference, brightened).
 
     uv run --no-project --with numpy --with pillow python grass_contact_sheets.py <without> <with> <out dir> [view ...]

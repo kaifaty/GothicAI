@@ -13,7 +13,7 @@
 #   bash scripts/nav-follow-remote.sh clean                    # remove ~/gothic-ai/nav-follow-trail on Ryzen;
 #                                                              # refuses while a job of this owner is not finished
 # Jobs run from immutable snapshots in ~/gothic-ai/nav-follow-trail/source/<hash>; the engine is built
-# once per OpenGothic snapshot. Results: /mnt/shared/gothic-ai/nav-follow-trail/. v5 weights are only read.
+# once per Jivat snapshot. Results: /mnt/shared/gothic-ai/nav-follow-trail/. v5 weights are only read.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 usage='Usage: bash scripts/nav-follow-remote.sh smoke|validation-{teacher,v5}-{trail,line}|diagnose-{teacher,v5}-{trail,line}|live-{trail,line}|report|clean'
@@ -69,14 +69,14 @@ for relative in sorted(files):
 print(digest.hexdigest()[:20])
 HASH
   }
-  engine="$(hash_tree OpenGothic)"
-  snapshot="$(hash_tree OpenGothic scripts)"
+  engine="$(hash_tree Jivat)"
+  snapshot="$(hash_tree Jivat scripts)"
   ssh "$queue_host" "mkdir -p '$task/source' '$archive/logs'"
   if ! ssh "$queue_host" "test -d '$task/source/$snapshot'"; then
     incoming="$task/source/$snapshot.incoming-$$"
     ssh "$queue_host" "mkdir -p '$incoming'"
     (cd "$ROOT" && rsync -aR --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ \
-      --exclude=.pytest_cache --exclude=.venv --exclude=.git OpenGothic scripts "$queue_host:$incoming/")
+      --exclude=.pytest_cache --exclude=.venv --exclude=.git Jivat scripts "$queue_host:$incoming/")
     ssh "$queue_host" "mv -T '$incoming' '$task/source/$snapshot' 2>/dev/null || rm -rf '$incoming'"
   fi
   case "$stage" in
@@ -106,8 +106,8 @@ export TMPDIR="$task/tmp/$stage" UV_CACHE_DIR="$task/uv-cache"
 export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 OPENGOTHIC_BODY_TRACE=0
-unset OPENGOTHIC_NAV_FORCE_PACE OPENGOTHIC_NAV_JOURNEY_MEMORY OPENGOTHIC_NAV_FAMILIAR_MAP
+export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 JIVAT_BODY_TRACE=0
+unset JIVAT_NAV_FORCE_PACE JIVAT_NAV_JOURNEY_MEMORY JIVAT_NAV_FAMILIAR_MAP
 cd "$source"
 df -h "$HOME" /mnt/shared
 python3 -c 'import pathlib,shutil; assert shutil.disk_usage(pathlib.Path.home()).free >= 26*1024**3, "Less than 26 GiB free"'
@@ -118,17 +118,17 @@ game_environment() { # The base resolved by smoke for this engine, read-only; ca
   [[ -f "$archive/smoke/$engine/game.env" ]] || stop "no $archive/smoke/$engine/game.env; run smoke first"
   # shellcheck disable=SC1090
   source "$archive/smoke/$engine/game.env"
-  export GOTHIC_DIR OPENGOTHIC_BASE_FINGERPRINT OPENGOTHIC_VIDEOS_FINGERPRINT
+  export GOTHIC_DIR JIVAT_BASE_FINGERPRINT JIVAT_VIDEOS_FINGERPRINT
   # The base folder named by its fingerprint never changes, so jobs point at it
   # directly. No shared link: replacing one under a running job is not atomic
   # (2026-11-04: a concurrent ln -sfn removed the base under a running validation).
   local base
-  OPENGOTHIC_BASE=
-  for base in "/mnt/shared/gothic-ai/base/$OPENGOTHIC_BASE_FINGERPRINT" "$HOME/.cache/gothic-ai/base/$OPENGOTHIC_BASE_FINGERPRINT"; do
-    if [[ -d "$base" ]]; then OPENGOTHIC_BASE="$base"; break; fi
+  JIVAT_BASE=
+  for base in "/mnt/shared/gothic-ai/base/$JIVAT_BASE_FINGERPRINT" "$HOME/.cache/gothic-ai/base/$JIVAT_BASE_FINGERPRINT"; do
+    if [[ -d "$base" ]]; then JIVAT_BASE="$base"; break; fi
   done
-  [[ -n "$OPENGOTHIC_BASE" ]] || stop "no ready base $OPENGOTHIC_BASE_FINGERPRINT"
-  export OPENGOTHIC_BASE OPENGOTHIC_BASE_CACHE="$task/base-cache" OPENGOTHIC_BASE_STORE="$task/base-store"
+  [[ -n "$JIVAT_BASE" ]] || stop "no ready base $JIVAT_BASE_FINGERPRINT"
+  export JIVAT_BASE JIVAT_BASE_CACHE="$task/base-cache" JIVAT_BASE_STORE="$task/base-store"
 }
 navmesh() { # WORKERS: the archived ordinary navmesh, one copy per worker
   local worker
@@ -148,7 +148,7 @@ validate() { # OUTPUT MODEL GUIDANCE [extra args]
   mkdir -p "$archive/validation/setup-rejections"
   cp -n "$rejections_source"/*.json "$archive/validation/setup-rejections/"
   "$python" -X faulthandler -B -I scripts/nav_follow_trail.py validation --model "$model" --guidance "$guidance" \
-    --output "$output" --runner "$build_dir/opengothic/gothic-body-runner" --assets "$GOTHIC_DIR" \
+    --output "$output" --runner "$build_dir/jivat/gothic-body-runner" --assets "$GOTHIC_DIR" \
     --save "$inputs/save.sav" --links "$inputs/accepted-links.txt" --roads "$inputs/places.json" \
     --cache "$task/navmesh" --manifest "$manifest" --rejections "$archive/validation/setup-rejections" "$@"
 }
@@ -157,16 +157,16 @@ if [[ "$stage" == smoke ]]; then
   # Later snapshots with the same engine reuse the published binaries.
   if [[ ! -f "$build_dir/built" ]]; then
     source "$source/scripts/ryzen-build.sh"
-    ryzen_cmake -S "$source/OpenGothic" -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-      "${RYZEN_CMAKE_FLAGS[@]}" -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+    ryzen_cmake -S "$source/Jivat" -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+      "${RYZEN_CMAKE_FLAGS[@]}" -DJIVAT_JOLT_X86=x86-64-v3 \
       -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
     ryzen_cmake --build "$build_dir" --target gothic-body-runner Gothic2Notr content-convert gothic-followtrail-contract --parallel 4
     printf '%s\n' "$snapshot" > "$build_dir/built"
   fi
   mkdir -p "$archive/smoke/$engine"
-  "$build_dir/opengothic/gothic-followtrail-contract" | tee "$archive/smoke/$engine/contract.txt"
+  "$build_dir/jivat/gothic-followtrail-contract" | tee "$archive/smoke/$engine/contract.txt"
   # Publish game.env whole: other stages of this engine may read it while smoke repeats.
-  "$python" -B -I scripts/ryzen_game.py --converter "$build_dir/opengothic/content-convert" > "$archive/smoke/$engine/game.env.$$"
+  "$python" -B -I scripts/ryzen_game.py --converter "$build_dir/jivat/content-convert" > "$archive/smoke/$engine/game.env.$$"
   mv -f "$archive/smoke/$engine/game.env.$$" "$archive/smoke/$engine/game.env"
   game_environment
   navmesh 2
@@ -248,7 +248,7 @@ if [[ "$stage" == live-* ]]; then
   cp -n "$navmesh_source"/*.navmesh "$task/live-navmesh/"
   suite="$("$python" -B -I -c 'import json; print(json.load(open("/mnt/shared/gothic-ai/nav-live/baseline/complete.json"))["suite_path"])')"
   "$python" -X faulthandler -B scripts/nav_follow_trail.py live --guidance "$guidance" --suite "$suite" \
-    --binary "$build_dir/opengothic/Gothic2Notr" --runtime "$task" --output "$archive/live" --weights "$weights" \
+    --binary "$build_dir/jivat/Gothic2Notr" --runtime "$task" --output "$archive/live" --weights "$weights" \
     --budget-seconds 3300
   exit
 fi

@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-04
 - **Branch:** `refactor/split-main-frag-shaders`
-- **Goal:** break the monolithic fragmentary Uberscheder `OpenGothic/shader/materials/main.frag` (1 560 strings, 196 variants SPIR-V) into independent modular entry points by type of passes remove the reassembly of all 729 shaders when editing any `.glsl` header and eliminate the inflating of `sprv/shader.cpp` to 570 MB.
+- **Goal:** break the monolithic fragmentary Uberscheder `Jivat/shader/materials/main.frag` (1 560 strings, 196 variants SPIR-V) into independent modular entry points by type of passes remove the reassembly of all 729 shaders when editing any `.glsl` header and eliminate the inflating of `sprv/shader.cpp` to 570 MB.
 
 ## 1. Audit and measurements before editing (standard)
 
@@ -10,14 +10,14 @@ Measurements on clean `origin/main` (Mac M1 Pro, `RelWithDebInfo`, Ninja, `glsla
 
 - **monolith `materials/main.frag`:** `1 560` lines `196` variant `main_*.frag.sprv` (iz `729` everyone `.sprv` draft).
 - **Unconditional `#include` in cap `main.frag`:** `specular_aa.glsl`, `foliage_wind.glsl`, `window_glow.glsl`, `hearth_fire.glsl`, `water/gerstner_wave.glsl`, `lighting/shadow_sampling.glsl`, `lighting/tonemapping.glsl`, `lighting/material_brdf.glsl`, `lighting/crown_light.glsl`. As a result, even an empty `main_lnd_d_bindless.frag` depth passage (without writing color) pulls 14 headers from which 10 is not used.
-- **It's a total addiction in `OpenGothic/shader/CMakeLists.txt:78`:**
+- **It's a total addiction in `Jivat/shader/CMakeLists.txt:78`:**
   `DEPENDS ${SOURCE_FILE} ${GLSL_SOURCES}` causes each of the `729` shaders (including `bink.frag`, `bloom_*.frag`, `cloth_gpu_sim.comp`, `vsm_*.comp`) reassemble when editing any `.glsl` file in a tree `shader/`.
 - **Error `-g` in Release/RelWithDebInfo (`CMakeLists.txt:60-64`):**
   both `if(Debug)` and `else()` branches add `-g`, inserting the full `OpSource`/`OpLine` source code into each of the two branches `729` `.sprv`:
   - blank `main_lnd_d_bindless.frag.sprv`: **188 KB** with `-g` vs. **10 KB** without `-g` (`18,8×` bloat; without `-g` `glslangValidator` retain `OpName` and `OpSourceExtension`,  `Tempest` is required in `shaderanalyzer.cpp` and `meshconverter.cpp`);
-  - `OpenGothic/build/shader/sprv`: **686 MB** disk-based;
-  - `OpenGothic/build/shader/sprv/shader.cpp`: **570 MB** generated C++ (114 million byte-literals `0xNN,`);
-  - `OpenGothic/build/shader/libGothicShaders.a`: **114 MB** (binary-stitch `Gothic2Notr`).
+  - `Jivat/build/shader/sprv`: **686 MB** disk-based;
+  - `Jivat/build/shader/sprv/shader.cpp`: **570 MB** generated C++ (114 million byte-literals `0xNN,`);
+  - `Jivat/build/shader/libGothicShaders.a`: **114 MB** (binary-stitch `Gothic2Notr`).
 - **Unconditional rewriting of `sprv/shader.h` in `link_shaders.cmake`:**
   each edit of the body of an existing shader updates mtime `shader.h` and causes reassembly 7 C++ engine files (`shaders.cpp`, `gpuparticles.cpp`, `grasscull.cpp`, `clothgpu.cpp`, `hairrenderer.cpp`, `treeboughrender.cpp`) + linking `libengine-platform.a`, `engine-platform-link`, `engine-rpg-link`.
 
@@ -52,7 +52,7 @@ Measurements on clean `origin/main` (Mac M1 Pro, `RelWithDebInfo`, Ninja, `glsla
 ### Size of artifacts and SPIR-V
 | Artifact | Do | After | Change of change |
 |---|---:|---:|---:|
-| `OpenGothic/build/shader/sprv/` | `686 МБ` | `130 МБ` | **−81 % (5,3×)** |
+| `Jivat/build/shader/sprv/` | `686 МБ` | `130 МБ` | **−81 % (5,3×)** |
 | `sprv/shader.cpp` | `570 МБ` | `96 МБ` | **−83 % (5,9×)** |
 | `libGothicShaders.a` | `114 МБ` | `32 МБ` | **−72 % (3,6×)** |
 | `main_lnd_d_bindless.frag.sprv` | `189 КБ` | `9,8 КБ` | **−95 % (19,3×)** |

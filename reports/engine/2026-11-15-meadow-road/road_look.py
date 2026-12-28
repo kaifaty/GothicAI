@@ -3,10 +3,10 @@
 
     uv run --no-project --with numpy python reports/engine/2026-11-15-meadow-road/road_look.py <table> <runs>
 
-<runs> holds one folder per run, f-<side>-<bench>: `off` is main with OPENGOTHIC_GRASS=0, `was` and `was2` two runs
+<runs> holds one folder per run, f-<side>-<bench>: `off` is main with JIVAT_GRASS=0, `was` and `was2` two runs
 of main with the set meadow-ground-1, `now` the branch with meadow-road-1, `same` the branch with meadow-ground-1,
-`nowoff` the branch with meadow-road-1 and OPENGOTHIC_GRASS=0, `now2` a second run of `now`; `waseye`, `waseye2`
-and `noweye` are `was`, `was2` and `now` with OPENGOTHIC_EYE=0 (landscape-meadow-variety only). The benches: landscape-meadow, landscape-meadow-road,
+`nowoff` the branch with meadow-road-1 and JIVAT_GRASS=0, `now2` a second run of `now`; `waseye`, `waseye2`
+and `noweye` are `was`, `was2` and `now` with JIVAT_EYE=0 (landscape-meadow-variety only). The benches: landscape-meadow, landscape-meadow-road,
 landscape-meadow-variety, landscape-meadow-parts. Linear light throughout; the helpers are scripts/grass_look.py's.
 
   tone    the road's own pixels (the cover's paint of the branch: `grass parts 256`, the track's crust blue and its
@@ -283,7 +283,7 @@ def cmd_away() -> None:
              ('5–8', 5, 8, 'от 2 м'), ('9 и дальше', 9, 99, 'от 4 м'))
     for view in ('game-verge-along', 'walk-mid', 'meadow-3', 'meadow-1', 'far'):
         ring, road = rings_of(view)
-        # the eye's adaptation off (OPENGOTHIC_EYE=0): with it the whole frame follows the road's look
+        # the eye's adaptation off (JIVAT_EYE=0): with it the whole frame follows the road's look
         was, was2, now = (frame(side, bench, f'{view}-0') for side in ('waseye', 'waseye2', 'noweye'))
         d_now = np.abs(now.astype(np.int32) - was).mean(axis=2)
         d_run = np.abs(was2.astype(np.int32) - was).mean(axis=2)
@@ -325,7 +325,7 @@ def cmd_same() -> None:
                  'track-path05', 'track-rock', 'track-sweet'):
         off = frame('off', bench, view)
         rows.append([f'`{view}`', num(mean_diff(frame('nowoff', bench, view), off), 2)])
-    table(['Вид', 'Ветка с `meadow-road-1` и `OPENGOTHIC_GRASS=0` к `main` с ним же'], rows)
+    table(['Вид', 'Ветка с `meadow-road-1` и `JIVAT_GRASS=0` к `main` с ним же'], rows)
 
 
 def main() -> int:

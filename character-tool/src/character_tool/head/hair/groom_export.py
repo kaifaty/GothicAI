@@ -188,7 +188,7 @@ def _glb_node_matrix(node):
 
 
 def _load_head_glb_logical(path):
-    """Load GltfHeadMesh logical vertices (engine cm) and skin triangles matching OpenGothic/common/gltfmesh.cpp."""
+    """Load GltfHeadMesh logical vertices (engine cm) and skin triangles matching Jivat/common/gltfmesh.cpp."""
     raw = open(path, 'rb').read()
     jlen = struct.unpack_from('<I', raw, 12)[0]
     gltf = json.loads(raw[20:20 + jlen].decode('utf-8'))
@@ -350,7 +350,7 @@ def _build_guides_group(eng_str, num_guides, tip_stiff, group_idx, guide_descs, 
 
 
 # ---- the file (GRM1 legacy or GRM2 compact 16 B/point + 8 B/strand)
-# GRM2 group kinds match HairGroupKind in OpenGothic/common/graphics/hair/hairformat.h
+# GRM2 group kinds match HairGroupKind in Jivat/common/graphics/hair/hairformat.h
 KIND_FADE = {0: (8.0, 11.0), 1: (8.0, 11.0), 2: (6.5, 9.5), 3: (3.2, 4.5), 4: (1.2, 1.6), 5: (2.5, 3.5)}
 
 if FORMAT_V2:

@@ -10,7 +10,7 @@ On Mac, the shadows of the VSM lamps are rigid by default, in one sample.  Unrea
 
 ## Outcome
 
-- **The setup is done.** `[INTERNAL] vsmLampSoft`: `0`  Metal, `1` on the remaining backends. There is `OPENGOTHIC_VSM_LAMP_SOFT=0|1` for the test benchs, it is the main one ini.  `1`, Vulkan and `-vsm 0` are the same frame.
+- **The setup is done.** `[INTERNAL] vsmLampSoft`: `0`  Metal, `1` on the remaining backends. There is `JIVAT_VSM_LAMP_SOFT=0|1` for the test benchs, it is the main one ini.  `1`, Vulkan and `-vsm 0` are the same frame.
 - **The hard filter itself is cheap.** In the interior, lighting lamps with it costs ≈0,2–0,4 ms in excess of lamps without shadows. Soft PCSS more expensive on 5,0 ms on encoder lighting and on 4,5 ms on `GPU mean`. On the market, a hard filter saves 1,7 ms, in the forest and night harbor - nothing: there are few lamps there.
 - **The fences don't pass at night. The reason is VSM itself, not the lamp filter.**
   -  VSM with hard shadows is more "expensive in" the 0,2 ms market and 0,3 ms in the forest: VSM pages replace the cascades.
@@ -21,7 +21,7 @@ On Mac, the shadows of the VSM lamps are rigid by default, in one sample.  Unrea
 
 ## Work completed
 
-- **Shayder** `shader/lighting/light.frag`. With a `-DVSM_LAMP_HARD` `omniShadow` for each pixel, the lamp takes one sample of `textureGather` of its edge with a bilinear weight of four texels: `omniGatherFace(u, hf, …)`. This is the same logic as `faint` and the measurement mode `OPENGOTHIC_VSM_LAMP=hard`. The rest of the PCSS code is not compiled in this version.
+- **Shayder** `shader/lighting/light.frag`. With a `-DVSM_LAMP_HARD` `omniShadow` for each pixel, the lamp takes one sample of `textureGather` of its edge with a bilinear weight of four texels: `omniGatherFace(u, hf, …)`. This is the same logic as `faint` and the measurement mode `JIVAT_VSM_LAMP=hard`. The rest of the PCSS code is not compiled in this version.
 - **Options** `light_vsm_hard.frag` and `light_vsm_hard_orm.frag` (`shader/CMakeLists.txt`). The `Shaders::lightsVsmHard` pipeline is a game shader, not a measurement shader: there are no meters and push constants in it.
 - **Choice** (`Renderer::setupSettings`):
   - VSM switch on and set the measurement switch → `light_vsm_probe` as before;
@@ -29,16 +29,16 @@ On Mac, the shadows of the VSM lamps are rigid by default, in one sample.  Unrea
   - otherwise → `light_vsm`.
 
   The bindings and push constants of the rigid version are the same as that of the `light_vsm`.
-- **Silence** — `Gothic::Gothic`: `defaults` `[INTERNAL] vsmLampSoft` = 0 bottom `__APPLE__` (always there Metal), 1 otherwise. `OPENGOTHIC_VSM_LAMP_SOFT` it is read in `setupSettings`, it is the most important ini.
-- **Log.** When VSM is turned on, one line is `vsm: lamp shadows = hard (one gather) by [INTERNAL] vsmLampSoft` or `soft (pcss) by OPENGOTHIC_VSM_LAMP_SOFT`.
-- **Measuring modes** `OPENGOTHIC_VSM_LAMP*`  `OPENGOTHIC_VSM_STATS` takes `light_vsm_probe` as before. Its filter is PCSS, if not given `OPENGOTHIC_VSM_LAMP=hard`, whichever `vsmLampSoft`.
+- **Silence** — `Gothic::Gothic`: `defaults` `[INTERNAL] vsmLampSoft` = 0 bottom `__APPLE__` (always there Metal), 1 otherwise. `JIVAT_VSM_LAMP_SOFT` it is read in `setupSettings`, it is the most important ini.
+- **Log.** When VSM is turned on, one line is `vsm: lamp shadows = hard (one gather) by [INTERNAL] vsmLampSoft` or `soft (pcss) by JIVAT_VSM_LAMP_SOFT`.
+- **Measuring modes** `JIVAT_VSM_LAMP*`  `JIVAT_VSM_STATS` takes `light_vsm_probe` as before. Its filter is PCSS, if not given `JIVAT_VSM_LAMP=hard`, whichever `vsmLampSoft`.
 - ** `-vsm` 's silence on Metal (0)**, soft PCSS, sun filter, page passages, TAA and upscale switch unaffected.
 
 ## The old shot is where he should stay
 
 - **SPIR-V.** `light_vsm`, `light_vsm_orm`, `light_vsm_probe`  `light_vsm_probe_orm` branches coincide with main bytes per byte without debugging information (`spirv-opt --strip-debug --strip-nonsemantic`). It does not match: `-g` puts line numbers and source text in the module. The CPU path at `vsmLampSoft=1` is the same: the `lightsVsm` pipeline, the same bindings and push constants. Therefore, on Vulkan, where `1` is silent, the frame is the same.  Ryzen was not raced: Brief does not require it.
 - **Immovable footage on Mac.** `scripts/bench/vsm-clips.bench`, window 960×540, `BENCH_VID_RES=1`, assembly `build-perf`:
-  - main (`9b3c8d1f`) with `-vsm 1` branch-side `OPENGOTHIC_VSM_LAMP_SOFT=1`;
+  - main (`9b3c8d1f`) with `-vsm 1` branch-side `JIVAT_VSM_LAMP_SOFT=1`;
   - main with `-vsm 0` branch-side `-vsm 0`.
 
   The test bench on the loaded Mac is not deterministic: two runs of one branch binary also diverge. So, in the table next to the noise "the same binary twice". Numbers – different pixels and the greatest difference, 8 bit:
@@ -62,12 +62,12 @@ On Mac, the shadows of the VSM lamps are rigid by default, in one sample.  Unrea
 M1 Pro, `scripts/perf.sh` with `BENCH_HOST=local`, assembly of `build-perf` branch:
 - default window: drawable 3456×1918 by default `metadata.json`;
 - `PERF_VID_RES=1` — 75 %, playerlike;
-- TAA default, `OPENGOTHIC_GPU_PASSES=1`.
+- TAA default, `JIVAT_GPU_PASSES=1`.
 
 Options:
 - "Current" — `-vsm 0`;
 - hard-line — `-vsm 1`;
-- soft - `-vsm 1` and `OPENGOTHIC_VSM_LAMP_SOFT=1`.
+- soft - `-vsm 1` and `JIVAT_VSM_LAMP_SOFT=1`.
 
 Clean runs went fine off, hard, soft, soft, hard, off, and then the third round of hard and off. The third circle was removed after editing the magazine: the filter line is now printed only when VSM is turned on, the render is the same.
 
@@ -75,7 +75,7 @@ Clean runs went fine off, hard, soft, soft, hard, off, and then the third round 
 - Before the run, we wait for 20 with no other game. During the run time in 2 with a look `pgrep -x Gothic2Notr`.
 - The place where the two games met does not count: it was repeated to the clean.
 - In the test series came out clean 33 places from the 41 launch.
-- The first two episodes are completely discarded. There, after checking `perf.sh`, 15 was preparing the base, and other people's games had time to start. In the test series, the base is set in advance (`OPENGOTHIC_BASE`), and the check is right before the launch.
+- The first two episodes are completely discarded. There, after checking `perf.sh`, 15 was preparing the base, and other people's games had time to start. In the test series, the base is set in advance (`JIVAT_BASE`), and the check is right before the launch.
 
 Lighting, pages and cascades – average per frame of encoder intervals Metal ([`vsm_passes.py`](vsm_passes.py)):
 - **lightning** —  `DirectSunLight(-VSM) | AmbientLight | Point lights | Sky` encoder: Sun, background, lamps and sky in one encoder;
@@ -119,7 +119,7 @@ Hard more expensive "off" in all three pairs of runs: in the interior at 2,7–6
 
 **On encoders**, interior (hard - off):
 -  +1,2 ms;
-  - the sun is VSM ≈+0,9: without the passage of the sun (`OPENGOTHIC_GPU_SKIP=DirectSunLight-VSM`) worth 2,18 opportunistic 3,37on `-vsm 0` sunless 1,81 against 2,15;
+  - the sun is VSM ≈+0,9: without the passage of the sun (`JIVAT_GPU_SKIP=DirectSunLight-VSM`) worth 2,18 opportunistic 3,37on `-vsm 0` sunless 1,81 against 2,15;
   - lamps with one sample — ≈+0,3;
 - page-marking ≈+2,1;
 - rendering of ≈+1,7 (pages together with the line above - "column pages VSM", 3,8);
@@ -132,7 +132,7 @@ In the harbor:
 - marking +1,4;
 - rendering +2,9: tops of 1,8 ms, pages of sun in open frame more.
 
-**Passages bypasses** (`OPENGOTHIC_GPU_SKIP`, one-way; difference from the average of three hard runs `GPU mean`). This is coarser than encoders: run noise to 2 ms. Runs "off" with the passage of the sun and lamps came out more expensive than the "off", so the table does not go.
+**Passages bypasses** (`JIVAT_GPU_SKIP`, one-way; difference from the average of three hard runs `GPU mean`). This is coarser than encoders: run noise to 2 ms. Runs "off" with the passage of the sun and lamps came out more expensive than the "off", so the table does not go.
 
 | Missed | interior | harbour-night |
 |---|---:|---:|
@@ -141,7 +141,7 @@ In the harbor:
 | epipolar fog VSM (`Fog-epipolar`, `VSM-pages-epipolar`, `VSM-epipolar-fog`, `VSM-trace`) | −0,3 | −4,3 |
 | `Point lights` (lamp-lamp) | −2,1 | −1,0 |
 
-**Pages of the sun at night.**  `OPENGOTHIC_VSM_STATS=1` counters (by type page list records, sun/lamps):
+**Pages of the sun at night.**  `JIVAT_VSM_STATS=1` counters (by type page list records, sun/lamps):
 - interior — 11–19 / 9–28;
 - harbor — 13–60 / 8–13; species — 16 / 99;
 - day-time — 86–111 / 22–30.
@@ -215,7 +215,7 @@ This is not my decision - the options for the host and the user.
 
 ## Checks
 
-- `~/.codex/checks/gothic/mac-contract.sh "$PWD" gothic-taa-test gothic-vob-layer-test`: `taa` 11315  `vob_layer` 1609 statements – passed. Then `cmake --build OpenGothic/build --target Gothic2Notr` -- assembled.
+- `~/.codex/checks/gothic/mac-contract.sh "$PWD" gothic-taa-test gothic-vob-layer-test`: `taa` 11315  `vob_layer` 1609 statements – passed. Then `cmake --build Jivat/build --target Gothic2Notr` -- assembled.
 - `python3 scripts/check.py plan` — Python-tests not selected.
 - SPIR-V without debugging information coincides with main - section above.
 
@@ -234,7 +234,7 @@ This is not my decision - the options for the host and the user.
 - **Right under the threshold, the fog is now like `-vsm 0`.** This is ≈13 of playing minutes after sunset (up to ≈21:48) and the same before dawn (from ≈4:17), about a minute of present time. There was a blue haze that came from VSM in main no. This is the rule "of fog like cascades". You need a decision by the host or user below.
 - **Prices were unchanged at night.** `GPU mean` interior: 25,6 ms vs. 25,7 y main. In the harbor - 26,0 vs 25,6. The spread of runs of one option - up to 2,7 ms.
   - Without the sun, the frame did not shorten. On the lines of encoders, it went to GPU at the same time as drawing pages of lamps.
-  - Night VSM Supplement Gives Drawing of Lamp Pages. Without it (`OPENGOTHIC_GPU_SKIP=VSM-rendering`) the frame of the branch on 4,2 ms is shorter in the interior and at 4,8 ms in the harbor.
+  - Night VSM Supplement Gives Drawing of Lamp Pages. Without it (`JIVAT_GPU_SKIP=VSM-rendering`) the frame of the branch on 4,2 ms is shorter in the interior and at 4,8 ms in the harbor.
 - **The fences don't pass:** +3,3 ms to `-vsm 0` in interior (3), +3,9 ms in harbour (threshold 2).
 
 ### Work completed
@@ -259,7 +259,7 @@ Below the threshold (`!sunCastsShadow`):
   - y I think the sun is `Sky::updateLight`: y = pulse/√(0,56² + pulse²).
   - Play time is ×14,5, waiting for 10 s is ≈2,4 game minute.
 
-**Assemblies.** `build-perf` main and branches, window 960×540, `BENCH_VID_RES=1` (frame 1440×810), `-vsm 1`, `OPENGOTHIC_VSM_STATS=1`.
+**Assemblies.** `build-perf` main and branches, window 960×540, `BENCH_VID_RES=1` (frame 1440×810), `-vsm 1`, `JIVAT_VSM_STATS=1`.
 
 **The "noise same binary twice"** — two-run binary. First run main was loading Mac 600–900 took 832 instead ≈100. With the second run main, it coincided to noise, and in the table - the second, during normal loading. Cells have different pixels and the largest difference (8 bit).
 
@@ -306,14 +306,14 @@ Below the threshold (`!sunCastsShadow`):
   - The smoke goes out when the planet's shadow covers the entire atmosphere (y ≈ −0,175): near 21:48 in the evening and 4:17 in the morning.
   - On the test bench views (22:00 and 0:00), the fog table gives an accurate 0, so there is the same view.
 
-**Counters** `OPENGOTHIC_VSM_STATS=1`, sun Records and All Pages of the Atlas:
+**Counters** `JIVAT_VSM_STATS=1`, sun Records and All Pages of the Atlas:
 - interior: 7–24 → 0 pages 240–484 → 228–464;
 - harbour at night: 14–61 → 0 pages 208–464 → 66–234;
 -  45–51 for both of them.
 
 ### Cost
 
-**Measurement.** M1 Pro, `scripts/perf.sh`, `BENCH_HOST=local`, default-box (drawable 3456×1918), `PERF_VID_RES=1`, `OPENGOTHIC_GPU_PASSES=1`. Shadows of lamps - silence Metal, hard. Options:
+**Measurement.** M1 Pro, `scripts/perf.sh`, `BENCH_HOST=local`, default-box (drawable 3456×1918), `PERF_VID_RES=1`, `JIVAT_GPU_PASSES=1`. Shadows of lamps - silence Metal, hard. Options:
 - `-vsm 0` — binary main;
 - main — binary main with `-vsm 1`;
 - branch — `-vsm 1`.
@@ -321,7 +321,7 @@ Below the threshold (`!sunCastsShadow`):
 **Runs.** Three laps mixed up:
 1. off, main, branch, branch, main, off;
 2. off, branch, main;
-3. page-line (`OPENGOTHIC_GPU_SKIP=VSM-rendering`).
+3. page-line (`JIVAT_GPU_SKIP=VSM-rendering`).
 
 Selection: by the method of this report (`guarded.sh`, `overlap.py`): the place where the two games met is not counted. The `-vsm 0` market gave one clean run of six in the second round, so it has two runs rather than three.
 
@@ -387,7 +387,7 @@ This is not my decision - the options for the host and the user.
   - `taa`: 11315 I've been through the claims.
   - `vob_layer`  `resolve-base` returned the temporary base of someone else’s contract (`gothic-basecontent-contract-…/audio-runtime-base`), its files were no longer.
   - Repeat with real cache database (`ccd39033…`): 1609 statements, passed.
-  - Then `cmake --build OpenGothic/build --target Gothic2Notr` -- assembled.
+  - Then `cmake --build Jivat/build --target Gothic2Notr` -- assembled.
 - **Linux.** `~/.codex/checks/gothic/engine-targets.sh`  `RUN_TARGETS=0 MAC_BUILD=0`: `Gothic2Notr` assembled on Ryzen under `gq quick`, queue for ≈30 min.
 - **Python.** `python3 scripts/check.py plan` — tests not selected.
 
@@ -405,18 +405,18 @@ On the vault — `/mnt/shared/gothic-ai/vsm-night-sun/`:
 
 ## Shadows of near lamps
 
-> **Research, engine editing is not fed** (user-generated 2026-11-12). It saves ≈1 ms from 7–12 ms VSM premium on Mac. The code lies in the closed PR [kaifaty/GothicAI#1243](https://github.com/kaifaty/GothicAI/pull/1243), the `codex/vsm-near-lamps` branch, the committ `b17a74a0e`. It has `[INTERNAL] vsmLampShadows` and `OPENGOTHIC_VSM_LAMP_SHADOWS` setting, choice of `vsm_select_lamps.comp` lamps with shadow retention ≥1 with smooth input and output, and in `light.frag` - mixing shadow with its share.
+> **Research, engine editing is not fed** (user-generated 2026-11-12). It saves ≈1 ms from 7–12 ms VSM premium on Mac. The code lies in the closed PR [kaifaty/GothicAI#1243](https://github.com/kaifaty/GothicAI/pull/1243), the `codex/vsm-near-lamps` branch, the committ `b17a74a0e`. It has `[INTERNAL] vsmLampShadows` and `JIVAT_VSM_LAMP_SHADOWS` setting, choice of `vsm_select_lamps.comp` lamps with shadow retention ≥1 with smooth input and output, and in `light.frag` - mixing shadow with its share.
 
 User decision 2026-11-05on Metal shadow VSM throw only N the most important lamps in the camera, the rest shine without shadow. The goal is to ensure that VSM on Mac passes the fence at night and can be turned on by default. Branch moved to `main` `594424a28` from 2026-11-12.
 
 ### Outcome
 
 - **The choice of lamps works.**
-  - On Vulkan (Ryzen) under N=2 shadows are cast by 2 lamps instead of 6–50. Lamp page records – 0–10 instead 1–58 (`OPENGOTHIC_VSM_STATS=1`).
+  - On Vulkan (Ryzen) under N=2 shadows are cast by 2 lamps instead of 6–50. Lamp page records – 0–10 instead 1–58 (`JIVAT_VSM_STATS=1`).
   - Primary N=0 frame coincides `main` within the noise "range of the same binary twice". Differences to 76 pixels and 5 levels – `main` with `main` have the same number of pixels.
 - **No N passes the fence.** On the fresh `main` VSM on Mac is more expensive than `-vsm 0` on the 7–12 ms GPU at any N and during the day. N=2 cheaper than all lamps at ≈1 ms: so much loses a line of pages.
 - **The price is the entire VSM chain, not the lamps.** If you miss all the passes of VSM, the frame is as `-vsm 0`. A pass on one aisle divides it between the passage of the sun, the epipolar fog, the drawing and marking of the pages (below).
-- **Why the premium has increased from 3–5 ms to 7–12.** Since 5 November, the `-vsm 0` frame has fallen in price on 7–10 ms a frame with VSM is not (`GPU mean`, ms, with `OPENGOTHIC_GPU_PASSES=1` as 5 November; VSM — lamp-lamp):
+- **Why the premium has increased from 3–5 ms to 7–12.** Since 5 November, the `-vsm 0` frame has fallen in price on 7–10 ms a frame with VSM is not (`GPU mean`, ms, with `JIVAT_GPU_PASSES=1` as 5 November; VSM — lamp-lamp):
 
   | Place | `-vsm 0`, 5 november now | VSM, 5 november now |
   |---|---|---|
@@ -425,13 +425,13 @@ User decision 2026-11-05on Metal shadow VSM throw only N the most important lamp
   | day-time | 26,1 → 16,0 | 26,4 → 24,4 |
 
   What is the cost of the scaling up, is not disassembled here. The tags show one part. encoder `Irradiance | Exposure | SSAO | Fog-LUTs` at `-vsm 0` worthless 3–4,5 ms. Now SSAO is a separate encoder (1,3–1,8 ms), fog tables - 0,4–0,6 ms.  VSM SSAO shares compute encoder with page markup.
-- **Not a profiler.** Without `OPENGOTHIC_GPU_PASSES`, the picture is the (same table below).
+- **Not a profiler.** Without `JIVAT_GPU_PASSES`, the picture is the (same table below).
 
 ### Cost
 
 M1 Pro, `scripts/perf.sh`, `BENCH_HOST=local`, `PERF_VID_RES=1` (75 %), default window (drawable 3456×1918), `build-perf` assembly, lamp shadows are (rigid silence Metal). Selection of runs - `guarded.sh` and `overlap.py`: runs crossed with someone else's game, repeated.
 
-**Po Po Po N**,  `OPENGOTHIC_GPU_PASSES=1`: `GPU mean`, the average of two (runs in brackets - page row VSM, [`vsm_passes.py`](vsm_passes.py)).
+**Po Po Po N**,  `JIVAT_GPU_PASSES=1`: `GPU mean`, the average of two (runs in brackets - page row VSM, [`vsm_passes.py`](vsm_passes.py)).
 
 | N | interior | harbor | day-time |
 |---|---:|---:|---:|
@@ -452,7 +452,7 @@ Allowance N=2 to `-vsm 0`: +11,4 in the interior (3), +7,5 in the harbor (2), +8
 | N=2 | 25,2 | 20,6 | 25,1 |
 | N=0 | 25,8 | 21,6 | 25,3 |
 
-**Layout of passageways** (`OPENGOTHIC_GPU_SKIP`, N=2, one-run). The difference is with the average N=2 table-by-table N. Passes are partly going to GPU at the same time, so their shares in the sum are more than the premium.
+**Layout of passageways** (`JIVAT_GPU_SKIP`, N=2, one-run). The difference is with the average N=2 table-by-table N. Passes are partly going to GPU at the same time, so their shares in the sum are more than the premium.
 
 | Missed | interior | harbor | day-time |
 |---|---:|---:|---:|
@@ -463,7 +463,7 @@ Allowance N=2 to `-vsm 0`: +11,4 in the interior (3), +7,5 in the harbor (2), +8
 
 - **Page marking and layout** (`VSM-pages`, `-alloc`, `-visibility`) — the rest of the page line without rendering: 2,5–3,4 ms.
 - **Page drawings in N=2 without `VSM-rendering`** bald 27,9 / 19,7 / 23,0. This run was on a loaded machine: a line of lighting in the interior of 5,46 ms vs. 4,1 in the rest. He's not on the table.
-- **The pixel-level of the sun as before 2026-11-11** (`OPENGOTHIC_VSM_STUDY=3`): 23,4 / 19,0 / 23,4,  −1,1 / −0,6 / −0,6 – within noise limits.  [face-slide](../2026-11-11-facet-shards/README.md) editing the passage of the sun did not significantly increase the cost.
+- **The pixel-level of the sun as before 2026-11-11** (`JIVAT_VSM_STUDY=3`): 23,4 / 19,0 / 23,4,  −1,1 / −0,6 / −0,6 – within noise limits.  [face-slide](../2026-11-11-facet-shards/README.md) editing the passage of the sun did not significantly increase the cost.
 - **At night in the harbor, the passage of the sun** it still stands ≈1 ms, although the sun is below the horizon: it restores normal depth to early exit Section Why (it is "more expensive at night").
 
 ### Why not infused
@@ -478,7 +478,7 @@ The premise "the night price gives lamps" from the section above was not confirm
 
 ### Branch checks
 
-- **Mac:** `mac-contract.sh "$PWD" gothic-taa-test gothic-vob-layer-test` passed. `cmake --build OpenGothic/build --target Gothic2Notr` — assembled.
+- **Mac:** `mac-contract.sh "$PWD" gothic-taa-test gothic-vob-layer-test` passed. `cmake --build Jivat/build --target Gothic2Notr` — assembled.
 - **Linux:** `engine-targets.sh`  `RUN_TARGETS=0 MAC_BUILD=0` to Ryzen under `gq quick` — `Gothic2Notr` collected.
 - **Vulkan:**  `vsm-stills.bench` stop frames, ×2 branch vs. `main` ×2 - within noise (above).
 - **Not done:**

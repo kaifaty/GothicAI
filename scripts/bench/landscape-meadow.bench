@@ -8,9 +8,9 @@
 # camera, across the track and along it (game-verge-across, game-verge-along), a spot of bare earth from 80 cm
 # over the ground (bare-low), the walk back along the track's edge from a low camera (meadow-verge).
 # Run it twice in the same window and put the halves side by side («выключено | включено»):
-#   OPENGOTHIC_GRASS=0 OPENGOTHIC_CONTENT=<set> TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh landscape-meadow
-#                      OPENGOTHIC_CONTENT=<set> TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh landscape-meadow
-# OPENGOTHIC_GRASS=ground: the ground's mark without the blades.
+#   JIVAT_GRASS=0 JIVAT_CONTENT=<set> TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh landscape-meadow
+#                      JIVAT_CONTENT=<set> TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh landscape-meadow
+# JIVAT_GRASS=ground: the ground's mark without the blades.
 # @timeout 900
 seed 73013
 cheat god

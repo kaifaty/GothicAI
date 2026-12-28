@@ -255,8 +255,8 @@ def run_case(args, mode, case):
     if args.generate_only:
         return {"status": "generated", "output": str(output)}
     if not args.analyze_only:
-        env = dict(os.environ, GOTHIC_AI="0", OPENGOTHIC_BODY_TRACE="0",
-                   OPENGOTHIC_BODY_ANIMATION_RNG="isolated",
+        env = dict(os.environ, GOTHIC_AI="0", JIVAT_BODY_TRACE="0",
+                   JIVAT_BODY_ANIMATION_RNG="isolated",
                    VK_DRIVER_FILES="/nonexistent", VK_ICD_FILENAMES="/nonexistent")
         env.pop("DISPLAY", None)
         env.pop("WAYLAND_DISPLAY", None)

@@ -60,8 +60,8 @@ async def call(c: Control, method: str, **params):
 def setup(tmp_path, monkeypatch):
     """A config with everything find_layout wants, and fake processes instead of the real services."""
     monkeypatch.setattr(sv, "STOP_GRACE_S", 1.0)
-    monkeypatch.delenv("OPENGOTHIC_BASE", raising=False)
-    monkeypatch.delenv("OPENGOTHIC_BASE_FINGERPRINT", raising=False)
+    monkeypatch.delenv("JIVAT_BASE", raising=False)
+    monkeypatch.delenv("JIVAT_BASE_FINGERPRINT", raising=False)
     repo = tmp_path / "repo"
     (repo / "server").mkdir(parents=True)
     (repo / "server" / "pyproject.toml").write_text("")
@@ -804,13 +804,13 @@ def test_up_prepares_before_starting_the_game(setup, monkeypatch, cached_russian
         save.writestr("header", commands.SAVE_TAG + commands.SAVE_VERSION.to_bytes(2, "little"))
         save.writestr("game/stock-program.sha256", profile.game_record)
     if cached_russian:
-        monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", str(old_cache / "cache"))
+        monkeypatch.setenv("JIVAT_BASE_CACHE", str(old_cache / "cache"))
         assert commands.prepared_game_base(root / "Gothic2Notr", source)[1] == commands.LEGACY_STOCK_PROGRAM
         with monkeypatch.context() as pinned:
             pinned.setattr(commands, "content_converter", lambda _: root / "missing-converter")
             with pytest.raises(LaunchError, match="cannot confirm the cached edition"):
                 commands.find_layout(config)
-            pinned.setenv("OPENGOTHIC_BASE", str(previous))
+            pinned.setenv("JIVAT_BASE", str(previous))
             assert commands.find_layout(config).stock_program == commands.LEGACY_STOCK_PROGRAM
             assert checks.game_folder(source)[-1].id == "russian"
         language = checks.game_folder(source)[-1]
@@ -830,7 +830,7 @@ def test_up_prepares_before_starting_the_game(setup, monkeypatch, cached_russian
         f"Path({str(trace)!r}).write_text(' '.join(sys.argv[1:]) + '\\n')\nprint({str(base)!r})\n"
     )
     (root / "Gothic2Notr").write_text(
-        f"#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$OPENGOTHIC_BASE\" \"$@\" >> '{trace}'\n"
+        f"#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$JIVAT_BASE\" \"$@\" >> '{trace}'\n"
         "printf 'Polish quicksave' > world-components/save_slot_0.sav\n"
     )
     monkeypatch.setattr(sys, "argv", ["gothic-launcher", "up", "--continue", "--smoke"])

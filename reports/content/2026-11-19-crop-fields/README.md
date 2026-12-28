@@ -224,7 +224,7 @@ Rye, bundles and stubble stand without collision (`collision: none`): hero and N
 
 ### Frame price (step 5)
 
-2026-11-19, by the user I ("accept, measure"). `PERF_ENV='OPENGOTHIC_GPU_PASSES=1' scripts/perf-content.sh crop-control crop-field-4 crops`:  [`perf-crops.bench`](../../../scripts/bench/perf-crops.bench) script, four pilot shots, noon, 8 from measurement to view, order A B B A with one application on one assembly. A – `crop-control`, a copy of the content from which the sample was collected (field as today, with bundles of the original); B — `crop-field-4`. Time - the entire frame interval, not one video card. Report: `.bench/perf-content-20261119T150420Z-70814/`, in storage `/mnt/shared/gothic-ai/perf-content-worktrees/runs/perf-content-20261119T150420Z-70814/`.
+2026-11-19, by the user I ("accept, measure"). `PERF_ENV='JIVAT_GPU_PASSES=1' scripts/perf-content.sh crop-control crop-field-4 crops`:  [`perf-crops.bench`](../../../scripts/bench/perf-crops.bench) script, four pilot shots, noon, 8 from measurement to view, order A B B A with one application on one assembly. A – `crop-control`, a copy of the content from which the sample was collected (field as today, with bundles of the original); B — `crop-field-4`. Time - the entire frame interval, not one video card. Report: `.bench/perf-content-20261119T150420Z-70814/`, in storage `/mnt/shared/gothic-ai/perf-content-worktrees/runs/perf-content-20261119T150420Z-70814/`.
 
 | Type | p50 today, ms | p50 sample, ms | Difference, Ms |
 |---|---:|---:|---:|
@@ -261,7 +261,7 @@ Footage: [`crop-onar.bench`](../../../scripts/bench/crop-onar.bench), full — `
 
 ### Price on Onara Field
 
-`PERF_ENV='OPENGOTHIC_GPU_PASSES=1' scripts/perf-content.sh crop-control crop-field-5 crops-onar`,  [`perf-crops-onar.bench`](../../../scripts/bench/perf-crops-onar.bench) script, order A B B A, p50 frame as a whole, the average of two repetitions. Report: `.bench/perf-content-20261119T163751Z-35819/`, in storage `/mnt/shared/gothic-ai/perf-content-worktrees/runs/perf-content-20261119T163751Z-35819/`.
+`PERF_ENV='JIVAT_GPU_PASSES=1' scripts/perf-content.sh crop-control crop-field-5 crops-onar`,  [`perf-crops-onar.bench`](../../../scripts/bench/perf-crops-onar.bench) script, order A B B A, p50 frame as a whole, the average of two repetitions. Report: `.bench/perf-content-20261119T163751Z-35819/`, in storage `/mnt/shared/gothic-ai/perf-content-worktrees/runs/perf-content-20261119T163751Z-35819/`.
 
 | Type | Tonight, ms | Bread, ms | Difference, Ms |
 |---|---:|---:|---:|

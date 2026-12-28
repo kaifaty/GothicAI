@@ -10,7 +10,7 @@ scripts/content-meshes.sh
 scripts/content-meshes.sh reports/content/2026-10-world-meshes
 ```
 
-`GOTHIC_DIR` it is the game that is (set by default `/Volumes/DevSSD/Dev/games/Gothic II`); non-binding argument - report catalog. The script uses a pre-made ZenKit library or collects only the target `zenkit`; binary — `OpenGothic/build/meshes/world-meshes`. Game, GPU and AI models don't run.
+`GOTHIC_DIR` it is the game that is (set by default `/Volumes/DevSSD/Dev/games/Gothic II`); non-binding argument - report catalog. The script uses a pre-made ZenKit library or collects only the target `zenkit`; binary — `Jivat/build/meshes/world-meshes`. Game, GPU and AI models don't run.
 
 ## Composition and method
 
@@ -19,7 +19,7 @@ scripts/content-meshes.sh reports/content/2026-10-world-meshes
 - The world's mess doesn't come in.  NPC, NPC hand and inventory items, hidden visuals, decals, particles, `.MDS`/`.MDL` and other animated/morph models are excluded; doors and chests on `.MDS` do not fall here. Missing interference, key collisions of different formats or ZenKit error interrupts the run.
 - Area - sum triangle-area (cm² / 10 000), for each instance with its own world transformation. Included vob already object-to-world transformation; parent not re-applying. It is the area of all surfaces, not the earth, not the visible pixels; transparency is not subtracted. `.MSH` triangulated by a fan with the same exception portal/ghost occluder/outdoor as in the Texture Census.
 - Local bbox is calculated from the positions of the vertices of the initial mesh; dimensions translated from cm to m. The local area and the number of triangles are one instance without a transform. Textures – non-empty names of materials, basename in uppercase, without repetition, alphabetically.
-- `movable`  `destructible` is the match of the visual key with the globe of the first column `OpenGothic/data/movable-vobs.csv` and `destructible-vobs.csv` (without register, `*` is any string, `?` is one character). These are signs of engine tables, not inference from a family name or type vob.
+- `movable`  `destructible` is the match of the visual key with the globe of the first column `Jivat/data/movable-vobs.csv` and `destructible-vobs.csv` (without register, `*` is any string, `?` is one character). These are signs of engine tables, not inference from a family name or type vob.
 
 ## Families and districts
 

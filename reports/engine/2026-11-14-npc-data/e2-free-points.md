@@ -42,7 +42,7 @@ Note to step E2 plan [d4-event-executor.md](d4-event-executor.md).  2026-11-20 u
 
 ## The E notes2.3
 
- `definitions/<SHA программы>/activities.json` file, version 3. The recording symbol represents Init, `_LOOP` and `_END` suffixes, the remaining phases.  [PointActivity](../../../OpenGothic/common/asset/activitydefinitions.h) and `parameters.form` field are given order below. Animation lines and dot names - bytes of the program. Import extracts arguments and checks questions, commands, stage appeals, story readings and Loop performance result DAT. The discrepancy preserves the cause in `uncaptured`. [Recognition and recording](../../../OpenGothic/common/import/activitydefinitions.cpp) · [Session reader](../../../OpenGothic/common/activitydefinitions.cpp).
+ `definitions/<SHA программы>/activities.json` file, version 3. The recording symbol represents Init, `_LOOP` and `_END` suffixes, the remaining phases.  [PointActivity](../../../Jivat/common/asset/activitydefinitions.h) and `parameters.form` field are given order below. Animation lines and dot names - bytes of the program. Import extracts arguments and checks questions, commands, stage appeals, story readings and Loop performance result DAT. The discrepancy preserves the cause in `uncaptured`. [Recognition and recording](../../../Jivat/common/import/activitydefinitions.cpp) · [Session reader](../../../Jivat/common/activitydefinitions.cpp).
 
 In the established "Night of the Raven" all four Init start `perceptions=PERCEPTION_SET_NORMAL` in VM, check the purpose of the gaze `AI_StopLookAt` with a valid purpose and `AI_RemoveWeapon`. All right Loop return `loop_result=0`. End always puts an output animation, including after waiting for a place.
 
@@ -61,9 +61,9 @@ In the tested Russian G2 Classic, the entrance, free-point operation and the out
 
 **Performer.** The `parameters.portal_event` field is required to `arms_crossed`.  `null` in Classic means switching from gesture to timer reset. The RNG consumption per such stroke is exactly one throw.  NotR requires a second toss and reading three conditions before reset, including bars with a blank gesture. The selection is taken from the recording of a specific program.
 
-This installation is a regular request `GOTHIC.DAT` in all nine variants of the language (−1…7) select one source from `_work/Data/Scripts/_compiled` with DAT NotR. The index includes eight programs, among which there are no SHA Classic. Her separate DAT is taken from `Data/ModVDF/g2_classic_ru.mod`. Staff selection of the database excludes MOD from the list of archives without a selected mod. Only this program and its schedules are used to check Classic. [Selection of the program by session](../../../OpenGothic/common/game/definitions/baseprogram.cpp) · [Installation of the database archives](../../../OpenGothic/common/resources_base.cpp).
+This installation is a regular request `GOTHIC.DAT` in all nine variants of the language (−1…7) select one source from `_work/Data/Scripts/_compiled` with DAT NotR. The index includes eight programs, among which there are no SHA Classic. Her separate DAT is taken from `Data/ModVDF/g2_classic_ru.mod`. Staff selection of the database excludes MOD from the list of archives without a selected mod. Only this program and its schedules are used to check Classic. [Selection of the program by session](../../../Jivat/common/game/definitions/baseprogram.cpp) · [Installation of the database archives](../../../Jivat/common/resources_base.cpp).
 
-When changing the print, `content-convert resolve-base` selects a compatible base or reimports the installation. Reader supports v2 section with guard. In the game, seven object classes and five verified forms at the points are available events.  v2 section contains only the guard record.  `OPENGOTHIC_ACTIVITY_EVENTS=0` switch returns script phases to point-based classes. [Selection of the base](../../../OpenGothic/common/basestore.cpp) · [Selection of game phases](../../../OpenGothic/common/game/activitydefinitionruntime.cpp) · [Contract](../../../OpenGothic/tests/npc_snapshot_contract.cpp).
+When changing the print, `content-convert resolve-base` selects a compatible base or reimports the installation. Reader supports v2 section with guard. In the game, seven object classes and five verified forms at the points are available events.  v2 section contains only the guard record.  `JIVAT_ACTIVITY_EVENTS=0` switch returns script phases to point-based classes. [Selection of the base](../../../Jivat/common/basestore.cpp) · [Selection of game phases](../../../Jivat/common/game/activitydefinitionruntime.cpp) · [Contract](../../../Jivat/tests/npc_snapshot_contract.cpp).
 
 ### Checking records Ryzen
 
@@ -74,7 +74,7 @@ Staffed `content-convert resolve-base` prepare NotR with `activities.json` v3 fo
 First game run #1721 used this published database.
 
 ```sh
-export OPENGOTHIC_BASE=/mnt/shared/gothic-ai/npc-events-e23-records/store/base/d0108a58763a6bfd14e85052571910906ba7ea2a6adcd1d35cede7b8cce66336
+export JIVAT_BASE=/mnt/shared/gothic-ai/npc-events-e23-records/store/base/d0108a58763a6bfd14e85052571910906ba7ea2a6adcd1d35cede7b8cce66336
 ```
 
 Selector opened the way.  `definitions/a1918ecb7239b6f48cb98dda5e6ff7eb7ab8099085b3d7adec603c1431de641c/activities.json` (22 668 byte) file matched in Ryzen cache and storage. His SHA-256 matched the result of fresh imports in a C++ contract. The clear choice of the accepted base E2.2 printlessly `base importer format differs`. The standard reading of its v2 section is verified separately in the same C++ contract.
@@ -164,7 +164,7 @@ With things in hand and with logic (9) in E2 they don’t get in; they need a di
 
 ## Testing of candidate E2.2, 2026-11-22
 
-The branch includes E2.1 from `main` (`cf93c5b6f`). In mergers `30e0a0139` everything 31 file2.2 in OpenGothic coincident `2101d98eb`. The contract for this version on NEWWORLD and OLDWORLD was passed with the code 0. Seven sessions1 gave 1428 events concurrent with VM. The journal is saved in `/mnt/shared/gothic-ai/npc-events-e22/contract-2101d98/`.
+The branch includes E2.1 from `main` (`cf93c5b6f`). In mergers `30e0a0139` everything 31 file2.2 in Jivat coincident `2101d98eb`. The contract for this version on NEWWORLD and OLDWORLD was passed with the code 0. Seven sessions1 gave 1428 events concurrent with VM. The journal is saved in `/mnt/shared/gothic-ai/npc-events-e22/contract-2101d98/`.
 
 Review finds loss of external `AI_GotoWP` when loading old queue. Game code correction — `6f8979c7e7548141370f0294697f31f241261f86`. The first contract required the next team to have a look immediately after downloading, and ended with a code 1. Simplified move is entitled to leave your team in the head of the queue. On `79e2aee7ed94f9b9c0c02c31fef262ca08aa386e`, the contract checks the place of the gaze. In two saves, before and after the start of the `FP_STAND_CITY_10`, NPC performed a look at the target point. After returning to the line, the former owner remained one lock. The full contract was held on two cards with the code 0, including 1428 matching events1. Both journals are stored in `/mnt/shared/gothic-ai/npc-events-e22/contract-6f8979c7e/` and `contract-79e2aee7e/`.
 
@@ -176,7 +176,7 @@ The assembly was used to receive the `79e2aee7ed94f9b9c0c02c31fef262ca08aa386e`.
 
 ### Canonical day 73106
 
-One screenless launch on Ryzen, gq `a5a736f73fe6`.  B candidate has events and records turned on by default. Control A - the accepted derivative E2.1 corrected `on_routine_wp` and `OPENGOTHIC_ACTIVITY_EVENTS=0`. Both sides started in fresh `NEWWORLD.ZEN` with `auto` and streaming. Candidate teams — `seed 73106`, `cheat god`, `world-check NEWWORLD.ZEN`, `goto NW_XARDAS_TOWER_VALLEY_091`, `npcday 1440 5 shared probe`. The control has the same sequence without `probe`.
+One screenless launch on Ryzen, gq `a5a736f73fe6`.  B candidate has events and records turned on by default. Control A - the accepted derivative E2.1 corrected `on_routine_wp` and `JIVAT_ACTIVITY_EVENTS=0`. Both sides started in fresh `NEWWORLD.ZEN` with `auto` and streaming. Candidate teams — `seed 73106`, `cheat god`, `world-check NEWWORLD.ZEN`, `goto NW_XARDAS_TOWER_VALLEY_091`, `npcday 1440 5 shared probe`. The control has the same sequence without `probe`.
 
 Both magazines ended at 1440,003 game minutes. In each 289 sample, 304317 strings and 1053 NPC with hero. For reconciliation, there are 304028 common marks without hero, one-way marks and missing at the end NPC — 0.  12264 candidate has events per 1049,723 s, insertions, deletions and deaths — 0.  `npc_day_parity.py` and its tests matched `bd34d1ef438e56304a5f753743495792cbceb89d`, all 12 thresholds of `points` profile matched in value.
 
@@ -289,7 +289,7 @@ The format fingerprint depends on all `activitydefinitions.h` bytes, including c
 | `gothic-body-runner` | `4531e477b6fb7186712689ccf4f8029bc23da1ee3c0ff63ae0c1fd3065446368` |
 | `gothic-placed-items-contract` with `b6d7c6625` checks and `927d87452` | `45f76b1975cfc5bb1bc3b6a54961b0bc2b66194206e096d4fb5acdd3f547aee3` |
 
-The short Ryzen game contract passed 357 s (gq `934d6c3f1db3`, code 0, NEWWORLD and OLDWORLD). The number of Loop calls coincided with the number of inputs to the VM. In order "bonfire, crossed arms, stand on WP, PEE" with `OPENGOTHIC_ACTIVITY_EVENTS=0` obtained **8 / 10 / 6 / 4**, with events included — **0 / 0 / 0 / 0**. In three forms with FP, release awakened the waiter once, at the stand on the back of the sack WP — 0. In both modes, the original story assistant caused one earthquake.
+The short Ryzen game contract passed 357 s (gq `934d6c3f1db3`, code 0, NEWWORLD and OLDWORLD). The number of Loop calls coincided with the number of inputs to the VM. In order "bonfire, crossed arms, stand on WP, PEE" with `JIVAT_ACTIVITY_EVENTS=0` obtained **8 / 10 / 6 / 4**, with events included — **0 / 0 / 0 / 0**. In three forms with FP, release awakened the waiter once, at the stand on the back of the sack WP — 0. In both modes, the original story assistant caused one earthquake.
 
 A typical window game was completed by `load_rewind` in one run (gq `85d6050241e8`, 4/4, code 0). Downloaded time back from 30 345 to 101 ms, to 30,244 from back. Restored performances NPC, story world and death NPC. The game process is checked SHA-256, base, key `-window`, `LLM=off`, `ASR=fake` and `TTS=fake`. Script log and process shot — `/mnt/shared/gothic-ai/npc-events-e23/load-rewind-64e410d3a/{e2e.log,process.txt}`.
 
@@ -297,7 +297,7 @@ Summary of two technical records `bauer965-campfire` captures 1200 frames for 40
 
 | Mode | Application gq | File in storage | SHA-256 MP4 |
 |---|---|---|---|
-| `OPENGOTHIC_ACTIVITY_EVENTS=0` | `5f206c396b27` | `/mnt/shared/gothic-ai/npc-events-e23-replay/off/bauer965-campfire.mp4` | `ec4be94ac9e1c5c41b2811e61d8e65703bd59c2d6050d101dc3bd848c46e74a2` |
+| `JIVAT_ACTIVITY_EVENTS=0` | `5f206c396b27` | `/mnt/shared/gothic-ai/npc-events-e23-replay/off/bauer965-campfire.mp4` | `ec4be94ac9e1c5c41b2811e61d8e65703bd59c2d6050d101dc3bd848c46e74a2` |
 | Default events | `43eb3e803907` | `/mnt/shared/gothic-ai/npc-events-e23-replay/default/bauer965-campfire.mp4` | `fff3c698d687bc738b2e2ed1b7c329303b75db097baab50add931c2f7f984724` |
 
 ### Daily reconciliation E2.3

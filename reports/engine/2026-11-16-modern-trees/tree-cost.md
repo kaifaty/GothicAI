@@ -24,7 +24,7 @@ Why: 5 [engine-plan](engine-plan.md) task – levels of detail, size cut-off and
    - **The review pyramid is working:**  30 m in the review falls 626 firs from 1 007.
    - **The ceiling is almost not working.** Inside the forest, `GBuffer` per spruce in the pyramid is even more expensive than with 300 m. With 300 m, the forest is half behind the hills, but drawn entirely: 66 million triangles in the frame. A single cluster of "all or nothing".
    - **There is no cut-off in size on the screen.** There are no cut-off items for meds.
-   - **Lack of meters:** how many instances and clusters have reached the drawing after the pyramid and `HiZ`, by species, and triangles by aisles.  VSM pair counter is available (`OPENGOTHIC_VSM_STATS=1`).
+   - **Lack of meters:** how many instances and clusters have reached the drawing after the pyramid and `HiZ`, by species, and triangles by aisles.  VSM pair counter is available (`JIVAT_VSM_STATS=1`).
 
 Proposal for the task 5 — [end-of-life](#what-this-implies-for-levels).
 
@@ -65,9 +65,9 @@ The basin is closed by cliffs, crowns of the original, large stones and farms. F
 
 Species: [`shots/tree-cost-views.jpg`](shots/tree-cost-views.jpg): without fir, 1 024 complete and 1 024  1/8. Footage of the passage on the sheet - from the first series, where the hero rested on the hut; pass measurements - only from the second series, with a corrected line.
 
-**Runs.** Ryzen, RTX 3080, 2560×1440, default trace, `OPENGOTHIC_GPU_PASSES=1`, quiet application `gq quiet`. All options were raced in one application interspersed, the second round - in reverse order. Starter – [`tree-cost/run.sh`](tree-cost/run.sh), each run — `perf.sh __run … trees`.
+**Runs.** Ryzen, RTX 3080, 2560×1440, default trace, `JIVAT_GPU_PASSES=1`, quiet application `gq quiet`. All options were raced in one application interspersed, the second round - in reverse order. Starter – [`tree-cost/run.sh`](tree-cost/run.sh), each run — `perf.sh __run … trees`.
 
-Engine - `main` on `c7b32f314`: there are no `OpenGothic/` edits in the branch, both series have one `1deec665add1…` binary and a source print `d232a241df6c…`. Controls removed in the same applications.
+Engine - `main` on `c7b32f314`: there are no `Jivat/` edits in the branch, both series have one `1deec665add1…` binary and a source print `d232a241df6c…`. Controls removed in the same applications.
 
 | Series | Entering Ryzen | Outcome |
 |---|---|---|
@@ -112,7 +112,7 @@ Average runs, MS; bracketed - the spread between runs; after the semicolon - tri
 | 1 024 windless | 28,19 (2,93); 73,2 | 20,24 (0,28); 70,5 | 18,67 (0,44); 64,9 | 16,72 (0,29); 69,2 | 26,86 (0,30); 52,5 |
 | 1 024 croonless | 31,13 (1,54); 80,5 | 23,91 (0,18); 78,9 | 22,95 (0,09); 72,8 | 20,74 (0,03); 70,4 | 28,96 (0,28); 57,0 |
 
-Switches: no rays - `OPENGOTHIC_RT=0`, no wind - `OPENGOTHIC_FOLIAGE=light` (light leaves), no light crowns — `OPENGOTHIC_CROWN_LIGHT=0`. No new switch was added to the engine.
+Switches: no rays - `JIVAT_RT=0`, no wind - `JIVAT_FOLIAGE=light` (light leaves), no light crowns — `JIVAT_CROWN_LIGHT=0`. No new switch was added to the engine.
 
 ### Forest minus aisle control, MS
 
@@ -243,7 +243,7 @@ Pairs of frames in the forest, not at a single spruce, not filmed: the move stop
 
 ### What the engine cuts off
 
-Counters are only such: triangles in the frame along all passages (`triangles`, `CLIPPING_INVOCATIONS`), drawings (`draw_calls`: 113–130 and the forest do not depend on - ate one mesh go indirect rendering) and pairs of pairs VSM (`OPENGOTHIC_VSM_STATS=1`).
+Counters are only such: triangles in the frame along all passages (`triangles`, `CLIPPING_INVOCATIONS`), drawings (`draw_calls`: 113–130 and the forest do not depend on - ate one mesh go indirect rendering) and pairs of pairs VSM (`JIVAT_VSM_STATS=1`).
 
 - **Pyramid of Survey** fir-fish. With 30 m in 626 review from 1 007 firs, inside — 670. S 300 m-all 1 007,  66 million triangles: 1 007 × 44,6 thousand. = 45 millions of main passageway plus shadows to the limit.
 - **Coverage (`HiZ`)** hardly ever cleans the spruce. `GBuffer` on spruce in view from the inside - 16,6 μs vs 10,4 s 300 m, although only nearby spruces are visible from the inside. With 300 m the forest is half behind the hills and `GBuffer` is the same as with 100 m. Causes by code ([audition](research/engine_audit.md#1-how-a-static-vob-mesh-is-drawn)): spruce is one "all-or-nothing cluster"; cluster frame runs across the ball of the entire spruce. Passage of the screeners himself draws spruce whole and costs 1,4–4,7 ms.
@@ -258,7 +258,7 @@ What kind of meters are missing:
 
 ## Interference: shadows of VSM blink
 
-On the test bench, the shadow of the sun blinks black on the pages VSM; this is done by the `tree-shadow-flicker` problem ( `claude/tree-shadow-flicker` branch: pair limit and its overflow). **2026-11-18:** the reason found and corrected – [analysis](shadow-flicker.md): cluster slots at the limit stored pairs of past frames. The real demand 1 024 fir on `near-30` — 2,9–3,2 million pairs (`OPENGOTHIC_VSM_PAIRS=4194304`): the counter understated when overflowing. Shadows are still not drawn above the limit, so the `VSM` string and after editing is not the price of shadows. The only run with a counter is `F1024` in the series 1. In all five types of pairs, the "meshlet-page" 1,5–2,3 million at the limit 524 288 (`OVERFLOW`). Excessive discarded.
+On the test bench, the shadow of the sun blinks black on the pages VSM; this is done by the `tree-shadow-flicker` problem ( `claude/tree-shadow-flicker` branch: pair limit and its overflow). **2026-11-18:** the reason found and corrected – [analysis](shadow-flicker.md): cluster slots at the limit stored pairs of past frames. The real demand 1 024 fir on `near-30` — 2,9–3,2 million pairs (`JIVAT_VSM_PAIRS=4194304`): the counter understated when overflowing. Shadows are still not drawn above the limit, so the `VSM` string and after editing is not the price of shadows. The only run with a counter is `F1024` in the series 1. In all five types of pairs, the "meshlet-page" 1,5–2,3 million at the limit 524 288 (`OVERFLOW`). Excessive discarded.
 
 - **It's been hit** all runs of the 1 024 forest full of firs: `F1024`, no rays, no wind, no light crown. Both approaches, all kinds.
 - **Probably hurt** everyone yard-drive. The `VSM` string is the same, +4,4…5,4 ms, even 64 firs and 1/8 are signs of work at the limit. The counter for these sets is not removed: the course is stopped. According to the proportion of mellets, 1/8 should give about 0,2–0,3 million pairs, that is, below the limit. But her `VSM` (3,5–5,4 ms) doesn't confirm that. So the smack score is incomplete.
@@ -311,7 +311,7 @@ rsync -a --link-dest=../tree-cost-0/ ~/.local/share/gothic-ai/remaster/trees-fir
 reports/engine/2026-11-16-modern-trees/tree-cost/run.sh /absolute/out          # все варианты, одна тихая заявка
 python3 reports/engine/2026-11-16-modern-trees/tree-cost/tables.py --old-pass <серия 1> <серия 3>
 python3 reports/engine/2026-11-16-modern-trees/tree-cost/screen.py ~/.local/share/gothic-ai/remaster/trees-fir/tree-cost-1024
-OPENGOTHIC_CONTENT=<набор> TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh tree-cost /absolute/out
+JIVAT_CONTENT=<набор> TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh tree-cost /absolute/out
 ```
 
 The Ryzen sets lie in `~/gothic-ai/tree-cost/content/`. Results of the new

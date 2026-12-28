@@ -215,7 +215,7 @@ Each edit closes its case. Repeating without going back hurts Pepe: the teacher 
 ```sh
 gothic-body-runner -g "$GOTHIC_DIR" --world NEWWORLD.ZEN --society-export "$PWD/world.json"
 python3 scripts/society_day_report.py --world world.json --config data/society/config.json \
-  --tool OpenGothic/build/opengothic/gothic-society-day --out reports/society/2026-11-05-teacher-day
+  --tool Jivat/build/jivat/gothic-society-day --out reports/society/2026-11-05-teacher-day
 ```
 
 The script itself runs `gothic-society-day`: 14 runs about 30 with Mac M1 Pro (2026-11-11 — 25 with loaded Mac). With `--check`, it comes with 1 code if the threshold is not passed.

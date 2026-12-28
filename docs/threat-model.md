@@ -8,11 +8,11 @@ The roller tool lives in a private repository `kaifaty/gothic-shorts`.
 
 ## System short
 
-Gothic AI — single-play.  OpenGothic engine with AI bridge and Python services work on the player’s computer, models – from external providers or on their GPU machine. Detailed map — [`docs/README.md`](README.md).
+Gothic AI — single-play.  Jivat engine with AI bridge and Python services work on the player’s computer, models – from external providers or on their GPU machine. Detailed map — [`docs/README.md`](README.md).
 
 | Part part | Where does he work | Connection |
 |---|---|---|
-| Game `Gothic2Notr` (OpenGothic + `ai_bridge/`) | player |  WebSocket client to AI server, `ws://127.0.0.1:47817` (`GOTHIC_AI_URL`) |
+| Game `Gothic2Notr` (Jivat + `ai_bridge/`) | player |  WebSocket client to AI server, `ws://127.0.0.1:47817` (`GOTHIC_AI_URL`) |
 | AI server `gothic-ai serve` (`server/`) | player | listener WebSocket `127.0.0.1:47817`; it is available for LLM, ASR, TTS and GPU services |
 | `asr-service/`, `tts-service/` | player | listen to WebSocket `127.0.0.1:47819` and `:47820`; clients to Inworld and OpenAI |
 | `libs/chatgpt-auth/` | player |  ChatGPT: OAuth PKCE, listens to the entrance `127.0.0.1:47818` |
@@ -112,9 +112,9 @@ Invariant: Everything the server can do with the game stays inside the game. The
 | What | Wherefore | Protection | Gap |
 |---|---|---|---|
 | Game Archives (VDF), Mods | player; later-pack mods GothicMOD | ZenKit, `..` in the ways rejected, mounted archives are checked against the index | ZenKit he's not phasing, his tests are not vendored |
-| Our content: `meshes.json`, `materials.json`, pieces of the world `.glb` | `OPENGOTHIC_CONTENT` or `~/.local/share/gothic-ai/content` | GLB: size, lengths of chunks, buffer and overflow protection accessor ranges, indices, limits MRM; external URI, pictures, skins, morphs, sparse, meshopt are prohibited. Ways in JSON without `..`, absolute paths and true extension | check the paths only lexical, links to the engine catalogs passes |
-| DDS and PNG | catalogue, `OPENGOTHIC_TEXTURES` | decoder `Tempest::Pixmap` | fumeless |
-|  `.bodynet` weights, navigation networks | `OPENGOTHIC_BODY_NET`, file next to the game | header up to 1–4 MB, size, overflow, lack of tail | `checkpoint_sha256` it is only checked by format, and data is not compared with |
+| Our content: `meshes.json`, `materials.json`, pieces of the world `.glb` | `JIVAT_CONTENT` or `~/.local/share/gothic-ai/content` | GLB: size, lengths of chunks, buffer and overflow protection accessor ranges, indices, limits MRM; external URI, pictures, skins, morphs, sparse, meshopt are prohibited. Ways in JSON without `..`, absolute paths and true extension | check the paths only lexical, links to the engine catalogs passes |
+| DDS and PNG | catalogue, `JIVAT_TEXTURES` | decoder `Tempest::Pixmap` | fumeless |
+|  `.bodynet` weights, navigation networks | `JIVAT_BODY_NET`, file next to the game | header up to 1–4 MB, size, overflow, lack of tail | `checkpoint_sha256` it is only checked by format, and data is not compared with |
 | Conservation | player-savings folder | zip via miniz, `readBytes` with border check | buffer grows to uncompressed size from the header zip, the length of the line from the file is applied before the border check (`serialize.cpp`), the result of unpacking is not checked |
 
 Fuzzing's gone. ASan  LSan is only included in Debug, engine tests in CI are not.
@@ -161,7 +161,7 @@ Fuzzing's gone. ASan  LSan is only included in Debug, engine tests in CI are not
   - `uv.lock` with hashes from `server`, services, launcher, `libs/chatgpt-auth`, `site`;
   -  `body-service` lock is not available;
   - `scripts/content/requirements.txt` fixed with `==` without hashes.
-- **Libraries C++** are in `OpenGothic/lib/` files, their commits are recorded in `VENDORED.md`.
+- **Libraries C++** are in `Jivat/lib/` files, their commits are recorded in `VENDORED.md`.
 - **Website** statically assemble. Markdown  `site/content` is without a sanitizer, but we write it ourselves. Third-party resources – Google Fonts and iframe YouTube (nocookie) by click.
 
 ### 10. Development machines and agents

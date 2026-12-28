@@ -63,11 +63,11 @@ STAGED = (["scripts/navsim/gpumem/" + n for n in ("bench.py", "gpumem.py", "capt
                                                   "memory_cuda.cu", "memory_host.cpp", "passage_kernels.h",
                                                   "passage_ref.cpp", "passage.py")]
           + ["scripts/nav_bc_model.py"]
-          + ["OpenGothic/" + n for n in REFERENCE_SOURCES[1:] + ["tests/navsim_memory_ref.cpp"]]
-          + ["OpenGothic/common/" + n for n in ("navpolicy.h", "navdemowriter.h", "navmemorycosttrace.h",
+          + ["Jivat/" + n for n in REFERENCE_SOURCES[1:] + ["tests/navsim_memory_ref.cpp"]]
+          + ["Jivat/common/" + n for n in ("navpolicy.h", "navdemowriter.h", "navmemorycosttrace.h",
                                                 "game/navigationeye.h", "game/navigationmemory.h", "game/navigationpassage.h",
                                                 "game/npckeys.h")]
-          + ["OpenGothic/lib/Tempest/Engine/include/Tempest/Vec", "OpenGothic/lib/Tempest/Engine/utility/utility.h"])
+          + ["Jivat/lib/Tempest/Engine/include/Tempest/Vec", "Jivat/lib/Tempest/Engine/utility/utility.h"])
 
 
 def write_json(path, value):
@@ -161,7 +161,7 @@ class Reference:
 
 def build_reference(source_root, output):
     """Compile the engine with the same non-contracting arithmetic as both ports."""
-    root = Path(source_root) / "OpenGothic"
+    root = Path(source_root) / "Jivat"
     command = ["g++", *REFERENCE_FLAGS, f"-I{root}/common", f"-I{root}/lib/Tempest/Engine/include",
                f"-I{root}/lib/Tempest/Engine", f"-I{root}/lib/rapidjson/include",
                str(HERE / "passage_ref.cpp"), *[str(root / s) for s in REFERENCE_SOURCES[1:]], "-o", str(output)]
@@ -508,7 +508,7 @@ def remote_command(args):
     src = f"{run}/src"  # per run: a concurrent launch must not replace a running job's code
     print(ssh(host, f"df -h ~ | tail -1; mkdir -p {src} {task}/captures {task}/weights").stdout, flush=True)
     archive = Path("/tmp") / f"navsim-gpumem-src-{stamp}.tar"
-    subprocess.run(["tar", "-cf", str(archive), "-C", str(ROOT), *STAGED, "OpenGothic/lib/rapidjson/include"], check=True)
+    subprocess.run(["tar", "-cf", str(archive), "-C", str(ROOT), *STAGED, "Jivat/lib/rapidjson/include"], check=True)
     subprocess.run(["scp", "-q", str(archive), f"{host}:{run}/src.tar"], check=True)
     archive.unlink()
     ssh(host, f"tar -xf {run}/src.tar -C {src} && rm {run}/src.tar")

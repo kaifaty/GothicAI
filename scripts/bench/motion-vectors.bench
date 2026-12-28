@@ -1,8 +1,8 @@
 # Motion vectors of objects (graphics plan 1b, reports/render-features/2026-11-10-motion-vectors): stills of the
 # debug view, which shows gbufMotion in place of the frame (hue the direction, brightness the length, black exactly 0).
-#   OPENGOTHIC_MOTION_VECTORS=1 OPENGOTHIC_MOTION_VIEW=1 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen \
+#   JIVAT_MOTION_VECTORS=1 JIVAT_MOTION_VIEW=1 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen \
 #     scripts/bench.sh scripts/bench/motion-vectors.bench <absolute out>
-# With OPENGOTHIC_MOTION_VECTORS=0 every still must be black. A bench step is 1/30 s, so a vector is the move of
+# With JIVAT_MOTION_VECTORS=0 every still must be black. A bench step is 1/30 s, so a vector is the move of
 # one such step. `where` lines in bench.log give the walker's speed.
 seed 73013
 cheat god

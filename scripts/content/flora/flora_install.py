@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Safe idempotent installer for staged flora assets into an OPENGOTHIC_CONTENT root.
+"""Safe idempotent installer for staged flora assets into an JIVAT_CONTENT root.
 
 Mirrors `character_tool/head/head_install.py`:
   - Merges `meshes/meshes.json` and `materials/materials.json` without clobbering unrelated entries
@@ -65,7 +65,7 @@ def install_flora(staged_root: Path, content_root: Path, *, dry: bool = False) -
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="Install staged flora assets into an OPENGOTHIC_CONTENT root")
+    p = argparse.ArgumentParser(description="Install staged flora assets into an JIVAT_CONTENT root")
     p.add_argument("staged", type=Path)
     p.add_argument("content", type=Path)
     p.add_argument("--dry", action="store_true", help="Print planned changes without writing")

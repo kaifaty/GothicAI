@@ -6,7 +6,7 @@
 
 ## Measurement method
 
-**Test setup.** M1 Pro, Metal, `scripts/perf.sh harbour-night market` (1728×1117 window, four views of 8 from the stage), `OPENGOTHIC_GPU_PASSES=1`.  `RelWithDebInfo` builds with FrameProfile as in `perf.sh`:
+**Test setup.** M1 Pro, Metal, `scripts/perf.sh harbour-night market` (1728×1117 window, four views of 8 from the stage), `JIVAT_GPU_PASSES=1`.  `RelWithDebInfo` builds with FrameProfile as in `perf.sh`:
 - **A** — `a545f43a4`, `main` mask;
 - **M** — `2f95a0c42`, current `main`;
 - **C**  **C2** — `M` with temporary [`probes/cycle-c.patch`](probes/cycle-c.patch) samples and [`probes/cycle-c2.patch`](probes/cycle-c2.patch).
@@ -23,7 +23,7 @@
 - **`span`** — from the beginning to the end of fragments. It's not the work of the passage: the tops of the encoder start early and wait for previous passes. Example: in the form of the `span` market of the Translucent — 4,3 ms, and its fragments - 0,02 ms. Therefore, the intervals `Translucent` and `TAA` in the previous tables added up the expectation of each other.  `TAA.span` growth at 0,4 ms is basically a shift in the end of Translucent: `TAA.fs` rises at 0,17 ms.
 
 **Cycle test.**
-- Assembling with a breakdown changes mode every 250 ms over `steady_clock`: eight phases in a circle, `OPENGOTHIC_PROBE_CYCLE=250`, function `Renderer::updateTaaProbe`.
+- Assembling with a breakdown changes mode every 250 ms over `steady_clock`: eight phases in a circle, `JIVAT_PROBE_CYCLE=250`, function `Renderer::updateTaaProbe`.
 - The phase of the frame analysis takes at the beginning of its line in `frameprofile.csv` (the same clock).
 - A frame is considered if it started no earlier than through 60 ms after the phase change and ended in the same phase. 60 ms is the 3–4 of the frame, by this time GPU has completed the frames of the previous phase.
 - The difference between the two phases is taken inside each species: the same camera, the same background load. Then it is averaged by the types of all runs. ± - Standard error by type.
@@ -209,7 +209,7 @@ Shaders, formulas, omissions, weight of materials, ceiling and `Lref` did not ch
 
 | What | Where and how | Outcome |
 |---|---|---|
-| View, stop frames, Metal | Mac, 1280×720, deterministic copy of `taa-reactive-stills` ([`probes/taa-reactive-stills-det.bench`](probes/taa-reactive-stills-det.bench)), mask 1, `OPENGOTHIC_VSM=0`; `main` double-run; frame | **all 12 frames match bytes to bytes** in all pairs: `main`–`main`, edit-edit, `main`-edit; frame |
+| View, stop frames, Metal | Mac, 1280×720, deterministic copy of `taa-reactive-stills` ([`probes/taa-reactive-stills-det.bench`](probes/taa-reactive-stills-det.bench)), mask 1, `JIVAT_VSM=0`; `main` double-run; frame | **all 12 frames match bytes to bytes** in all pairs: `main`–`main`, edit-edit, `main`-edit; frame |
 | View, stop frames, Vulkan | Ryzen, 1920×1080, same scenario and the same variables | **mask type: 12 from 12 bytes to bytes** four-way.  11 from 12 frames give 0 differences in at least one pair of `main`-edit. `waterfall-270` does not coincide in any pair (5–17 pixels, 1 level), but two runs of the same build also diverge: `main`–`main` 5 pixels, editing and editing 17 |
 | View, clips 1 and 3 | Ryzen, 1920×1080, `taa-reactive-clips`, `metrics.py`;  1 mask for `main` and editing two runs ([`probes/result-clips.txt`](probes/result-clips.txt)) | peak of 0,799 sparks in all four; sum 0,665; glimmer 1,134–1,135; water 1,248; rest 0,185–0,186. The difference between two `main` runs (up to 0,0009) is the same as between `main` and editing |
 | Synchronization, Vulkan | Ryzen, Khronos validation with synchronization check ([`probes/vk-validation.patch`](probes/vk-validation.patch)), `taa-reactive-stills` with 1, `main` and editing | both have the same types of messages: WAW depth when sent (469 and 469), RAW in `vkCmdDispatch` (367 and 209), one layout error when sending. **There are no color attachments, cleaning passage and semitransparent messages** |
@@ -218,7 +218,7 @@ Shaders, formulas, omissions, weight of materials, ceiling and `Lref` did not ch
 | `gothic-taa-test`, build-up Mac | check-up `engine-targets.sh . gothic-taa-test` | pass |
 
 **Stop frames before deterministic copy.**
-- The `taa-reactive-stills` scenario as is on Ryzen with `OPENGOTHIC_VSM=0` does not repeat two-run `main` diverge 12–1 105 pixels (1–7 levels)  10 frame 12. So the byte comparison on it proves nothing.
+- The `taa-reactive-stills` scenario as is on Ryzen with `JIVAT_VSM=0` does not repeat two-run `main` diverge 12–1 105 pixels (1–7 levels)  10 frame 12. So the byte comparison on it proves nothing.
 - Copy with `deterministic on` and `streaming wait` before each frame `streaming-shots`. On Mac it repeats itself completely Ryzen there's a trail of the test bench in 1–3 (level #946).
 - The copy is in `probes/` and is not included in `scripts/bench/`.
 
@@ -246,7 +246,7 @@ Each phase goes twice in a circle. Zero frame pairs: `F − F` −0,03 ± 0,05 a
 
 ### Price for Ryzen
 
-RTX 3080, Vulkan, 1920×1080, `scripts/perf.sh harbour-night market forest` with `OPENGOTHIC_GPU_PASSES=1`. Four `main` runs and interspersed edits (A B A B, twice). Average GPU frame, ms; ± — standard error run-off. Conclusion - [`probes/result-ryzen-perf.txt`](probes/result-ryzen-perf.txt), script — [`probes/ryzen_cmp.py`](probes/ryzen_cmp.py).
+RTX 3080, Vulkan, 1920×1080, `scripts/perf.sh harbour-night market forest` with `JIVAT_GPU_PASSES=1`. Four `main` runs and interspersed edits (A B A B, twice). Average GPU frame, ms; ± — standard error run-off. Conclusion - [`probes/result-ryzen-perf.txt`](probes/result-ryzen-perf.txt), script — [`probes/ryzen_cmp.py`](probes/ryzen_cmp.py).
 
 | | harbor | market | forest |
 |---|---|---|---|
@@ -277,7 +277,7 @@ RTX 3080, Vulkan, 1920×1080, `scripts/perf.sh harbour-night market forest` with
 - [`probes/analyze.py`](probes/analyze.py), [`probes/analyze_cycle.py`](probes/analyze_cycle.py), [`probes/clear_pass.py`](probes/clear_pass.py) — analysis. Their output: `result-series-A-M.txt`, `result-cycle-c.txt`, `result-cycle-c2.txt`, `result-clear-pass-c2.txt` in series s4; `result-cycle-fix.txt`, `result-clear-pass-fix.txt` series `fix`.
 - Acceptance of editing:
   - [`probes/cycle-fix.patch`](probes/cycle-fix.patch) — sample over-the-line; [`probes/start-fix.sh`](probes/start-fix.sh) — series `fix`;
-  - [`probes/vk-validation.patch`](probes/vk-validation.patch) — Khronos validation with a synchronization check on the Ryzen (`OPENGOTHIC_PROBE_VK_VALIDATION=1`, layer manifest - `~/gothic-ai/taa-reactive/vk-layer` on the Ryzen);
+  - [`probes/vk-validation.patch`](probes/vk-validation.patch) — Khronos validation with a synchronization check on the Ryzen (`JIVAT_PROBE_VK_VALIDATION=1`, layer manifest - `~/gothic-ai/taa-reactive/vk-layer` on the Ryzen);
   - [`probes/taa-reactive-stills-det.bench`](probes/taa-reactive-stills-det.bench) — deterministic;
   - [`probes/ryzen_cmp.py`](probes/ryzen_cmp.py) and `result-ryzen-perf.txt` - price Ryzen; `result-clips.txt` — `metrics.py` clip-wise.
 - Raw data from s4 and `fix` (`frameprofile.csv`, `.gpu.csv`, `gpumon.jsonl`, `status.json` for each run) – `/Volumes/DevSSD/Dev/tmp/taa-mac-cost/runs-s4.tar.xz` archive on Mac, outside git ( `fix` series – in it, folder `fix/`).

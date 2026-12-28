@@ -34,7 +34,7 @@ On the left is the frame to edit: dark triangles on the cheek and at the chin, t
 
 ## Reason: Sunshine
 
-Verification - `vsmSunShadow` in [`vsm_sun_shadow.glsl`](../../../OpenGothic/shader/virtual_shadow/vsm_sun_shadow.glsl). It takes the 4×4 of the texel card and each compares it to the reference depth extended from the receiver along its plane. The normal plane gives `depthNormal` in [`direct_light.frag`](../../../OpenGothic/shader/lighting/direct_light.frag): the difference of positions of neighboring pixels from the depth buffer, that is, the flat normal of one facet.
+Verification - `vsmSunShadow` in [`vsm_sun_shadow.glsl`](../../../Jivat/shader/virtual_shadow/vsm_sun_shadow.glsl). It takes the 4×4 of the texel card and each compares it to the reference depth extended from the receiver along its plane. The normal plane gives `depthNormal` in [`direct_light.frag`](../../../Jivat/shader/lighting/direct_light.frag): the difference of positions of neighboring pixels from the depth buffer, that is, the flat normal of one facet.
 
 Sizes, from code and from head file:
 
@@ -64,7 +64,7 @@ The plane of the smoothed normal everywhere is not suitable as an edit: in the G
 
 ## Reason: lamps
 
- `omniGatherFace` in [`light.frag`](../../../OpenGothic/shader/lighting/light.frag): depth of the receiver on the beam of each texel - intersection of the beam with the plane of the receiver. The normal plane is also flat, from the derivative position.
+ `omniGatherFace` in [`light.frag`](../../../Jivat/shader/lighting/light.frag): depth of the receiver on the beam of each texel - intersection of the beam with the plane of the receiver. The normal plane is also flat, from the derivative position.
 
 - The back of the lamp does not cross the plane; depth is clamped to zero, and no texel is considered a flap.
 - At the edge almost edge to the lamp, the plane is shifted to the lamp on 0,5 cm and texel (shift by the normal of the bilateral map), and along the beam it is centimeters: with cosine 0,05 - more 10 cm. At the edge of its own shadow of the head, the flap is closer.
@@ -132,7 +132,7 @@ There's no such map for lamps. Pairs "up to | after | before" measure the upper 
 
 ## Price in the frame
 
-One build, two sides: `OPENGOTHIC_VSM_STUDY=3` returns both previous checks (the sun reads the face plane one pixel, the lamps do not throw it away), `OPENGOTHIC_VSM_STUDY=0` - the current.  `scripts/perf.sh`, Ryzen with RTX 3080, 1920×1080 window, light frozen, two reps per side  `market` (sun above the whole frame) and `interior` (lamps in the harbor house).
+One build, two sides: `JIVAT_VSM_STUDY=3` returns both previous checks (the sun reads the face plane one pixel, the lamps do not throw it away), `JIVAT_VSM_STUDY=0` - the current.  `scripts/perf.sh`, Ryzen with RTX 3080, 1920×1080 window, light frozen, two reps per side  `market` (sun above the whole frame) and `interior` (lamps in the harbor house).
 
 The frame in both places is waiting for the processor (8–9 ms frame vs 2,5 ms graphics card), so the aisle editing is visible only in the own time of the graphics card:
 
@@ -149,15 +149,15 @@ Reproduce:
 
 ```
 NO_BUILD=1 BENCH_HOST=ryzen PERF_WINDOW=1920x1080 PERF_REPEAT=2 \
-  PERF_ENV='OPENGOTHIC_VSM_STUDY=3 OPENGOTHIC_LIGHT_FREEZE=1' scripts/perf.sh market interior
+  PERF_ENV='JIVAT_VSM_STUDY=3 JIVAT_LIGHT_FREEZE=1' scripts/perf.sh market interior
 NO_BUILD=1 BENCH_HOST=ryzen PERF_WINDOW=1920x1080 PERF_REPEAT=2 \
-  PERF_ENV='OPENGOTHIC_VSM_STUDY=0 OPENGOTHIC_LIGHT_FREEZE=1' scripts/perf.sh market interior
+  PERF_ENV='JIVAT_VSM_STUDY=0 JIVAT_LIGHT_FREEZE=1' scripts/perf.sh market interior
 python3 scripts/perf_report.py compare <папка STUDY=3> <папка STUDY=0>
 ```
 
 ## Limitations and what is not done
 
-- **The aisles are not laid out:**  `OPENGOTHIC_GPU_PASSES=1` runs are not cancelled, Ryzen queue is busy (nine applications, waiting in hours). From the sun, there is one edit, so 0,17 ms refer to it without indiscriminate passages.
+- **The aisles are not laid out:**  `JIVAT_GPU_PASSES=1` runs are not cancelled, Ryzen queue is busy (nine applications, waiting in hours). From the sun, there is one edit, so 0,17 ms refer to it without indiscriminate passages.
 - **Mac untested.** VSM on Mac by default turned off; the silk is checked by the assembly for Vulkan.
 - **The real self-shading of the folds remains.** The edges in the concave fold shadow each other in geometry; there are no such fragments on the frames of the face, but editing them does not exclude them.
 - **A wide step at the edge of the subject.** Next to the silhouette closer Texel is taken neighbor on one side; there are no defects in the pairs, and they are not measured separately.
@@ -169,7 +169,7 @@ python3 scripts/perf_report.py compare <папка STUDY=3> <папка STUDY=0>
 
 ```
 C=~/.local/share/gothic-ai/content-tests/hero-head-3a-skin1-nogroom
-TEMPEST_WINDOW_SIZE=1920x1080 OPENGOTHIC_LIGHT_FREEZE=1 BENCH_HOST=ryzen OPENGOTHIC_CONTENT=$C \
+TEMPEST_WINDOW_SIZE=1920x1080 JIVAT_LIGHT_FREEZE=1 BENCH_HOST=ryzen JIVAT_CONTENT=$C \
   scripts/bench.sh facet-shards <папка>
 server/.venv/bin/python reports/render-features/2026-11-11-facet-shards/tools/pairs.py <папка> <папка листов>
 ```

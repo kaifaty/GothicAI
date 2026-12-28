@@ -70,7 +70,7 @@ On 95, the 19 visuals in the triangle market area were about 158 thousand instea
 - **Models** — `scripts/content/mesh3d/blender/<item>.py` with `<item>.json` settings on the general `parts.py`.
 - **atlas** — total `bake_atlas.py`  `<item>-atlas.json`. After correction #334 each face has its own material, sound and physics, and the lower faces receive a strengthening of their zone. The whole set is overcooked on Ryzen in line `gq batch`.
 - **Party.** Wall objects (lamp, shield, wolf head, windows, cabinet, counter) face looks at +Y Blender (glTF −Z), wall - with a wall −Y. The shield was first built mirror and in the game drowned in the wall. It now reflects at the end of the assembly.
-- **Package** — `pack_prop.py` for each item, `market_pack.py` brings packets to one root `OPENGOTHIC_CONTENT`: `~/.local/share/gothic-ai/content-staging/market-set/content`, 21 mesh.
+- **Package** — `pack_prop.py` for each item, `market_pack.py` brings packets to one root `JIVAT_CONTENT`: `~/.local/share/gothic-ai/content-staging/market-set/content`, 21 mesh.
 
 ## In-game verification
 
@@ -80,7 +80,7 @@ The [`own-mesh-market.bench`](../../../scripts/bench/own-mesh-market.bench) scen
 - top-down;
 - 30 frame-rate.
 
-Two runs on the same assembly - `OPENGOTHIC_CONTENT=` (original) and with the root of the set.
+Two runs on the same assembly - `JIVAT_CONTENT=` (original) and with the root of the set.
 
 - **Inventory.** With the kit replaced all 21 mesh, and none of these 21 original `.MRM` is open. Without the set, all 21 originals are open, no replacements are available.
 - **FPS**  Ryzen unchanged. In a quiet classroom `gq` (`RYZEN_BENCH_CLASS=quiet`) without set 148,2, with a set 148,0ok 30 s Normal class runs are scattered from 100 to 153 due to nearby tasks on the machine. Measurement on Mac (M1 Pro) – a separate task.
@@ -215,7 +215,7 @@ python3 scripts/content/mesh3d/market_pack.py --output $ST/content $ST/packs/*
 In-game verification:
 
 ```sh
-BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN OPENGOTHIC_CONTENT=$ST/content OPENGOTHIC_CENSUS=<abs out>/census.json scripts/bench.sh own-mesh-market <abs out>
+BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN JIVAT_CONTENT=$ST/content JIVAT_CENSUS=<abs out>/census.json scripts/bench.sh own-mesh-market <abs out>
 ```
 
 Tiles before baking:

@@ -291,8 +291,8 @@ def _ready_base(tmp_path, monkeypatch, files=None, fingerprint="a" * 64):
         "manifest": {"path": "base-files.json", "size": len(manifest),
                      "sha256": hashlib.sha256(manifest).hexdigest()},
     }))
-    monkeypatch.setenv("OPENGOTHIC_BASE", str(directory))
-    monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("JIVAT_BASE", str(directory))
+    monkeypatch.setenv("JIVAT_BASE_CACHE", str(tmp_path / "cache"))
     return directory
 
 
@@ -302,7 +302,7 @@ def test_ready_base_contract_rejects_missing_foreign_or_corrupt_data(tmp_path, m
     game = tmp_path / "game"
     game.mkdir()
     if failure in ("missing", "foreign"):
-        monkeypatch.setenv("OPENGOTHIC_BASE", "")
+        monkeypatch.setenv("JIVAT_BASE", "")
         if failure == "foreign":
             pointer = tmp_path / "cache/current" / f"{hashlib.sha256(str(game).encode()).hexdigest()}.json"
             pointer.parent.mkdir(parents=True)
@@ -330,12 +330,12 @@ def test_ready_base_pointer_works_without_installation_and_explicit_base_wins(tm
         "version": 1, "gothic": str(game),
         "base": {"path": str(directory), "fingerprint": "a" * 64},
     }))
-    monkeypatch.setenv("OPENGOTHIC_BASE", "")
+    monkeypatch.setenv("JIVAT_BASE", "")
     with base.resolve(game) as selected:
         assert selected.path == directory and selected.fingerprint == "a" * 64
         assert selected.read("test.txt") == b"payload"
     pointer.write_text("invalid")
-    monkeypatch.setenv("OPENGOTHIC_BASE", str(directory))
+    monkeypatch.setenv("JIVAT_BASE", str(directory))
     with base.resolve(game) as selected:
         assert selected.read("test.txt") == b"payload"
 
@@ -362,7 +362,7 @@ def test_native_ou_boundary_decodes_legacy_and_preserves_unicode(native_ou, monk
 
     def read(cmd, **kwargs):
         assert cmd == [str(tool), str(game.parent / "base"), "--ou-messages"]
-        assert kwargs["env"]["OPENGOTHIC_BASE"] == str(game.parent / "base")
+        assert kwargs["env"]["JIVAT_BASE"] == str(game.parent / "base")
         assert kwargs["check"] and kwargs["capture_output"] and kwargs["timeout"] == 1800
         return subprocess.CompletedProcess(cmd, 0, json.dumps(exports.pop(0)).encode(), b"progress on stderr")
 

@@ -1,8 +1,8 @@
 # Reflected light (GI): shots and clips of the places where it shows, for the review of step 2 of the ray-tracing
 # revisit (reports/render-features/2026-11-08-rt-revisit/step-2.md). Run it once per variant, the same window:
-#   OPENGOTHIC_RT=0                  TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh gi-clips
-#   OPENGOTHIC_RT=1 OPENGOTHIC_GI=1  TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh gi-clips
-#   OPENGOTHIC_RT=1 OPENGOTHIC_GI=2  TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh gi-clips
+#   JIVAT_RT=0                  TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh gi-clips
+#   JIVAT_RT=1 JIVAT_GI=1  TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh gi-clips
+#   JIVAT_RT=1 JIVAT_GI=2  TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh gi-clips
 # gi-reference.bench is the path-traced reference of the same shots: change both together.
 # Every shot X is taken twice: as the player sees it, and X-bare without the hero, the npc and the particles
 # (view hide animated morph pfx), which the ray scene and so the reference lack (step 2b-2, step-2b.md). A shot is

@@ -706,7 +706,7 @@ def test_strict_point_example_contract_replays_readonly_and_requires_all_decisio
 
 def test_visible_uses_unchanged_retry_binaries(tmp_path):
     _, task, data = visible_fixture(tmp_path)
-    build = task / "build/opengothic"
+    build = task / "build/jivat"
     build.mkdir(parents=True)
     for name in ("gothic-body-runner", "gothic-navmemoryteacher-contract"):
         (build / name).write_bytes(b"unchanged binary")

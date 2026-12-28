@@ -326,10 +326,10 @@ def checked_paths(args, policy=False):
         preprocessing = json.loads(line).get("preprocessing", {})
         args.policy_input_variant = preprocessing.get("input_variant")
         args.navigation_memory_version = preprocessing.get("navigation_memory_version", 3)
-        journey_override = os.environ.get("OPENGOTHIC_NAV_JOURNEY_MEMORY")
+        journey_override = os.environ.get("JIVAT_NAV_JOURNEY_MEMORY")
         if journey_override is not None:
             if journey_override not in ("0", "1"):
-                raise ValueError("OPENGOTHIC_NAV_JOURNEY_MEMORY must be 0 or 1")
+                raise ValueError("JIVAT_NAV_JOURNEY_MEMORY must be 0 or 1")
             args.navigation_memory_version = 4 if journey_override == "1" else 3
         version = preprocessing.get("navdemo_version", 1)
         args.navdemo_version = 3 if version == 2 and args.navigation_memory_version == 4 else version
@@ -340,7 +340,7 @@ def checked_paths(args, policy=False):
                 raise ValueError("HD familiar policy input requires --familiar-map")
     args.output.mkdir(parents=True, exist_ok=True)
     args.cache.mkdir(parents=True, exist_ok=True)
-    os.environ["OPENGOTHIC_BODY_TRACE"] = "0"
+    os.environ["JIVAT_BODY_TRACE"] = "0"
 
 
 def new_runner(args, name):
@@ -486,16 +486,16 @@ def weight_format_version(path):
 
 def configure_forced_pace(args):
     """Pace is a key override for old weights and an input for .navbc v5; follow always runs."""
-    args.force_pace = getattr(args, "force_pace", None) or os.environ.get("OPENGOTHIC_NAV_FORCE_PACE") or None
+    args.force_pace = getattr(args, "force_pace", None) or os.environ.get("JIVAT_NAV_FORCE_PACE") or None
     if args.force_pace not in (None, "walk", "run"):
-        raise ValueError("OPENGOTHIC_NAV_FORCE_PACE must be walk or run")
+        raise ValueError("JIVAT_NAV_FORCE_PACE must be walk or run")
     weights = getattr(args, "weights", None)
     if args.force_pace is None and weights is not None and Path(weights).is_file() and weight_format_version(weights) == 5:
         raise ValueError("Pace-input weights (.navbc v5) need --force-pace walk|run; the stand never picks a pace by default")
     if args.force_pace is not None:
         if args.action_mode != "sample" or getattr(args, "dagger_scenarios", None) is not None:
             raise ValueError("Forced pace requires sampled evaluation drive")
-        os.environ["OPENGOTHIC_NAV_FORCE_PACE"] = args.force_pace
+        os.environ["JIVAT_NAV_FORCE_PACE"] = args.force_pace
 
 
 def drive(args):
@@ -980,7 +980,7 @@ def drive_dagger(args):
         values = [values[index] for index in selected]
     if any(value["family"] == "jump" for value in values) and getattr(args, "jump_links", None) is None:
         raise ValueError("Jump DAgger requires --jump-links from the frozen corpus inputs")
-    os.environ["OPENGOTHIC_NAV_JOURNEY_MEMORY"] = "1"
+    os.environ["JIVAT_NAV_JOURNEY_MEMORY"] = "1"
     checked_paths(args, policy=True)
     if args.navigation_memory_version != 4 or args.policy_input_variant != "hd":
         raise ValueError("DAgger requires the HD input without the familiar channel, on journey memory 4")
@@ -1224,7 +1224,7 @@ def drive_validation(args):
                                    weights=str(args.weights), forced_pace=args.force_pace)
                     if started is not None:
                         episode["collector_wall_s"] = time.monotonic() - started
-                        episode["base_fingerprint"] = os.environ.get("OPENGOTHIC_BASE_FINGERPRINT") or None
+                        episode["base_fingerprint"] = os.environ.get("JIVAT_BASE_FINGERPRINT") or None
                     write_json(directory / "episode.json", episode)
                     measured = (detour_episode_metrics(directory) if value["family"] == "detour" else
                                 lean_validation_episode_metrics(directory) if lean else validation_episode_metrics(directory))
@@ -1288,6 +1288,8 @@ def population_worker(args, worker_index, barrier=None):
             raise ValueError(f"Population output already exists: {directory}; choose a fresh --output")
         if barrier is not None:
             barrier.wait(timeout=720 + args.watchdog_seconds)
+            # Aborting after release can break peers still returning from wait().
+            barrier = None
         command = (f"navdemos population {args.npc} {pair_file} {args.limit_ms} {args.weights} "
                    f"{args.population} {worker.seed} {args.action_mode} {args.episodes} {int(args.record)} {args.hero} {args.run_ms}")
         started = time.monotonic()

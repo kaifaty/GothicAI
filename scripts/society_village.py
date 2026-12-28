@@ -1,0 +1,138 @@
+"""Run the paired village protocol in docs/society-sim.md with gothic-society-day."""
+
+import argparse
+import csv
+import hashlib
+import subprocess
+from pathlib import Path
+
+from society_worldgen import encode, generate
+
+SEEDS = (1, 41, 73)
+MODES = ("full", "no_exchange", "no_hiring", "no_memory")
+
+
+def village(seed, free, mode):
+    files = generate("village", seed, free=free)
+    world, config = files["world.json"], files["config.json"]
+    social = config["social"]
+    social.update(private_hiring=True, households=True, supply_orders=True, food_reserve=True,
+                  market_exchange=mode != "no_exchange", harvest_contracts=mode != "no_hiring",
+                  economic_memory=mode != "no_memory")
+    for key, skill in (("farming_skill", "farming"), ("trade_skill", "trade"),
+                       ("local_knowledge", "local_knowledge")):
+        social[key] = {npc: values[skill] for npc, values in files["skills.json"].items()}
+
+    config["needs"].append(dict(id="water", name="water", empty_hours=24, low=0.35,
+                                critical=0.1, start=1.0, awake_only=False))
+    config["decisions"]["teacher"]["weights"]["water"] = 1
+    drink = next(s for s in config["states"] if s["state"] == "ZS_STAND_DRINKING")
+    drink["fill_hours"] = {"water": 0.5}
+    config["object_kinds"].append(dict(kind="well", schemes=["WELL"], freepoints=[],
+                                       state=drink["state"], fill_hours=drink["fill_hours"],
+                                       capacity=2, minutes=30))
+    for i, hub in enumerate(world["waypoints"][:4]):
+        world["objects"].append(dict(id=len(world["objects"]), vob=f"WELL_{i}", scheme="WELL",
+                                     focus="", pos=hub["pos"], waypoint=i, owner_npc=None,
+                                     owner_guild=None, container=False, room=None))
+    del world["data_fingerprint"]
+    world["data_fingerprint"] = hashlib.sha256(encode(world).encode()).hexdigest()
+    return files
+
+
+def comparable(files):
+    world = files["world.json"]
+    social = files["config.json"]["social"]
+    return {**files, "world.json": {**world, "data_fingerprint": None,
+                                    "npcs": [dict(n, routine=None) for n in world["npcs"]]},
+            "config.json": {**files["config.json"], "social": dict(social, guild_roles=[], merchant_ids=[])}}
+
+
+def summarize(path, seed, layout, mode, days):
+    roles = {}
+    daily = []
+    with path.open(newline="") as stream:
+        for row in csv.DictReader(stream):
+            if row["scope"] == "role" and row["day"] == "0":
+                roles[row["name"]] = int(row["people"])
+            if row["scope"] == "world":
+                daily.append(row)
+    expected = ({"citizen": 30} if layout == "free" else
+                {"citizen": 19, "producer": 6, "merchant": 2, "salaried": 3})
+    if roles != expected or len(daily) != days + 1:
+        raise ValueError(f"{path}: unexpected roles {roles} or duration {len(daily)}")
+
+    low = recovered = first_hunger = None
+    work = forage = workers = hunger = previous = 0
+    for day, row in enumerate(daily):
+        coins = sum(int(row[k]) for k in ("gold", "treasury", "home_gold", "order_escrow"))
+        if coins != 10900 or int(row["day"]) != day or row["people"] != "30":
+            raise ValueError(f"{path}: invalid balance or population at day {day}")
+        if (mode == "no_exchange" and row["first_trade_sec"]) or (mode == "no_hiring" and row["first_hire_sec"]):
+            raise ValueError(f"{path}: disabled activity at day {day}")
+        if not day:
+            if (row["gold"], row["food"], row["merchant_food"]) != ("900", "120", "0"):
+                raise ValueError(f"{path}: unexpected initial endowment")
+            continue
+        stock = sum(int(row[k]) for k in ("food", "home_food", "merchant_food", "reserve_food"))
+        if stock < 30 and low is None:
+            low = day
+        if low and recovered is None and day - 1 <= low + 7 and min(previous, stock) >= 60:
+            recovered = day - 1 - low
+        previous = stock
+        work += int(row["work_sec"])
+        forage += int(row["forage_sec"])
+        workers += int(row["workers"])
+        hunger += int(row["critical_person_sec"])
+        if hunger and first_hunger is None:
+            first_hunger = day
+        if day in (7, 30, days):
+            yield dict(seed=seed, layout=layout, mode=mode, day=day, stock_days=round(stock / 60, 3),
+                       first_low_day=low, recovery_days=recovered, first_hunger_day=first_hunger,
+                       critical_hours=round(hunger / 3600, 2), workers_daily=round(workers / day, 2),
+                       work_hours=round(work / 3600, 2), forage_share=round(forage / (work + forage), 4)
+                       if work + forage else None,
+                       stable_producers=row["stable_producers"] if day >= 14 else None,
+                       **{k: row[k] for k in ("repeat_traders", "first_trade_sec",
+                                              "first_hire_sec", "first_reserve_sec", "hungry_now",
+                                              "first_hunger_sec", "hunger_npc", "hunger_ration", "hunger_funds",
+                                              "hunger_stock", "hunger_shelves", "hungry_without_ration", "gini", "home_work", "work_miss", "shift_miss")})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runner", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--seed", type=int, choices=SEEDS)
+    parser.add_argument("--days", type=int, default=365)
+    args = parser.parse_args()
+    if not 1 <= args.days <= 365:
+        parser.error("days must be in 1..365")
+    args.out.mkdir(parents=True, exist_ok=False)
+    with (args.out / "comparison.csv").open("w", newline="") as stream:
+        writer = None
+        for seed in SEEDS if args.seed is None else [args.seed]:
+            for mode in MODES:
+                assigned = village(seed, False, mode)
+                free = village(seed, True, mode)
+                if comparable(assigned) != comparable(free):
+                    raise ValueError(f"unpaired worlds for {seed} {mode}")
+                for layout, files in (("assigned", assigned), ("free", free)):
+                    folder = args.out / str(seed) / mode / layout
+                    folder.mkdir(parents=True)
+                    for name, value in files.items():
+                        (folder / name).write_text(encode(value), encoding="utf-8")
+                    subprocess.run([args.runner.resolve(), "--world", folder / "world.json", "--config",
+                                    folder / "config.json", "--policy", "teacher", "--seed", str(seed),
+                                    "--days", str(args.days), "--summary-only", "--flows", "--out", folder],
+                                   check=True)
+                    for result in summarize(folder / "society-flows.csv", seed, layout, mode, args.days):
+                        if writer is None:
+                            writer = csv.DictWriter(stream, fieldnames=result, lineterminator="\n")
+                            writer.writeheader()
+                        writer.writerow(result)
+                    stream.flush()
+
+
+if __name__ == "__main__":
+    main()

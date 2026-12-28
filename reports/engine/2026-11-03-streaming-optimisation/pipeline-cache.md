@@ -4,18 +4,18 @@ Paragraph 2 of the table [research](README.md#3-what-do-we-do-for-the-best). Con
 
 ## Work completed
 
-- **Vulkan.** One `VkPipelineCache` on the device (`gapi/vulkan/vpipelinecache.*`), it's all being taken `vkCreateGraphicsPipelines` and `vkCreateComputePipelines`.  `<OPENGOTHIC_BASE_CACHE>/derived/pipelines/vulkan-<vendor><device>.bin` file: its header (magic, vendor, device, driver version, API, `pipelineCacheUUID`, size, FNV-1a data), then the driver data, which is checked again `VkPipelineCacheHeaderVersionOne`. Mismatch, damage or driver failure – one `pipeline cache: ignored <файл>: <причина>` string and an empty cache.
+- **Vulkan.** One `VkPipelineCache` on the device (`gapi/vulkan/vpipelinecache.*`), it's all being taken `vkCreateGraphicsPipelines` and `vkCreateComputePipelines`.  `<JIVAT_BASE_CACHE>/derived/pipelines/vulkan-<vendor><device>.bin` file: its header (magic, vendor, device, driver version, API, `pipelineCacheUUID`, size, FNV-1a data), then the driver data, which is checked again `VkPipelineCacheHeaderVersionOne`. Mismatch, damage or driver failure – one `pipeline cache: ignored <файл>: <причина>` string and an empty cache.
 - **Metal.** One `MTLBinaryArchive` per device (`gapi/metal/mtpipelinecache.*`). Render-  compute-PSO is first created from an archive of `PipelineOptionFailOnBinaryArchiveMiss`; when the pipiline functions are missed, they are added to the archive, and the state is created from it.  `metal-<хеш>.bin` file name – hash name GPU, OS version string, MSL version and archive format constant. Inside the archive, Metal checks functions by hashing their compiled code, so the modified shader simply misses, and the OS update changes the file name. Mesh-PSO they're. Each record builds a **new** archive from copies of all PSO descriptors of that session; their binaries are taken from a downloaded archive. The archive downloaded from the disk is never re-seriesed (why in the pixel section). Therefore, PSO, which was not in the session, fall out of the file and the next meeting again misses. File larger than 64 MB is discarded at start-up – it is insurance. The journal writes `hits/misses/failures` and `pipelines/lost`.
 - **Recording.** Atomic: A temporary file next to you, then `rename`. The device writes cache when destroyed (net output) and once through 20 from the game after download (`common/mainwindow.cpp`) in the background stream so that after falling the cache remains. Unaltered Vulkan cache is not overwritten.
 - **Location.** The directory defines the game before the device is created (`game/main.cpp` → `Tempest::Device::setPipelineCacheDirectory`): next to the derivative collision and path height caches, but without a base print - the key depends on the GPU and driver, not on the game data.  Tempest tools without this cache call do not include.
-- **Disable switch.** `OPENGOTHIC_PIPELINE_CACHE=0` — without reading or writing (Vulkan again `VK_NULL_HANDLE`, Metal previous calls without archive). By default, enabled.
+- **Disable switch.** `JIVAT_PIPELINE_CACHE=0` — without reading or writing (Vulkan again `VK_NULL_HANDLE`, Metal previous calls without archive). By default, enabled.
 - **probe.** The new `convert` operation counts the conversion of SPIR-V → MSL to Metal, compare it to `library` (`newLibrary`) and `graphics`/`compute` (PSO).
 
 Shaders, materials, view, order of loading and previous formats have not changed.
 
 ## Ryzen: loader / cold / warm
 
-Ryzen 3950X / RTX 3080, Vulkan, `orig:NEWWORLD:par` via `scripts/loadprobe.sh ryzen` (`gq quiet` window 800×600), `RelWithDebInfo`.  `032e902a…` base, clear `OPENGOTHIC_BASE`; the cache roots are isolated: `~/gothic-ai/pipeline-cache/cache-1` … `cache-5`, each before the series is copied warm derivatives of the world (collision, path height), so the three conditions differ only by the piplein cache. Order in each repeat: off (`OPENGOTHIC_PIPELINE_CACHE=0`) → cold ( `derived/pipelines` directory removed) → warm (file recorded cold). The NVIDIA driver cache was not cleaned – as in the database, it was already warm, but time did not shorten. Median [ Minimum-Maximum ], **n=5** on condition; all 15 launches — exit 0. Data — [`pipeline-cache.csv`](pipeline-cache.csv).
+Ryzen 3950X / RTX 3080, Vulkan, `orig:NEWWORLD:par` via `scripts/loadprobe.sh ryzen` (`gq quiet` window 800×600), `RelWithDebInfo`.  `032e902a…` base, clear `JIVAT_BASE`; the cache roots are isolated: `~/gothic-ai/pipeline-cache/cache-1` … `cache-5`, each before the series is copied warm derivatives of the world (collision, path height), so the three conditions differ only by the piplein cache. Order in each repeat: off (`JIVAT_PIPELINE_CACHE=0`) → cold ( `derived/pipelines` directory removed) → warm (file recorded cold). The NVIDIA driver cache was not cleaned – as in the database, it was already warm, but time did not shorten. Median [ Minimum-Maximum ], **n=5** on condition; all 15 launches — exit 0. Data — [`pipeline-cache.csv`](pipeline-cache.csv).
 
 | | Off | Cold | Warm |
 |---|---|---|---|
@@ -35,7 +35,7 @@ Ryzen 3950X / RTX 3080, Vulkan, `orig:NEWWORLD:par` via `scripts/loadprobe.sh ry
 
 ## Frame: p99 run / fly, cache on and off.
 
-`scripts/bench.sh streaming-flythrough`  Ryzen (`gq quiet`, build with `OPENGOTHIC_ENABLE_FRAME_PROFILE=ON`), comparison — `scripts/perf_report.py series --tolerance-ms 1.0`. **Off n=5, on n=5.**
+`scripts/bench.sh streaming-flythrough`  Ryzen (`gq quiet`, build with `JIVAT_ENABLE_FRAME_PROFILE=ON`), comparison — `scripts/perf_report.py series --tolerance-ms 1.0`. **Off n=5, on n=5.**
 
 -  1 (2026-11-03) Series: Cache Root `cache-1`, off1 → on1 → off2 → on2 → off3 → on3. On1 downloaded `3267815 bytes` and completed PSO flight (`saved 3294695 bytes`); on2  on3 downloaded it and didn't write anything.
 -  2 (2026-11-04, in response to the review; final code:)cache root `fly`. First, warming up - flyby with an empty cache (`saved 3267800 bytes in 6 ms (play)`, `saved 3294680 bytes in 5 ms (exit)`), it does not count. Then off4 → on4 → off5 → on5. V on4 and on5 the cache did two checks over the entire flyby, both without a record `unchanged (play)` and `unchanged (exit)`.
@@ -56,7 +56,7 @@ Failure during the 1: Mac disk for a minute filled up to 0 bytes (`No space left
 
 ## Pixels: frame off and warm cache
 
-**How to compare.** Mac, Metal. The test bench of the first three `streaming-shots.bench` (`perf-market`, `perf-harbour`, `perf-forest`: `seed 73013`, 12:00, interface off, camera `cam hold`, `streaming wait` in front `shot`), 800×600, `NO_BUILD=1 BENCH_HOST=local scripts/bench.sh <стенд>`. Order: off1 (`OPENGOTHIC_PIPELINE_CACHE=0`), warm1 (archive downloaded  150 PSO hits,) off2 hits, and noise floor. PNG compared with Pillow/NumPy: SHA-256 RGBA and pixel maximum |Δ| via channels. LA1 in `session_begin`: 11.27 / 7.43 / 6.29.
+**How to compare.** Mac, Metal. The test bench of the first three `streaming-shots.bench` (`perf-market`, `perf-harbour`, `perf-forest`: `seed 73013`, 12:00, interface off, camera `cam hold`, `streaming wait` in front `shot`), 800×600, `NO_BUILD=1 BENCH_HOST=local scripts/bench.sh <стенд>`. Order: off1 (`JIVAT_PIPELINE_CACHE=0`), warm1 (archive downloaded  150 PSO hits,) off2 hits, and noise floor. PNG compared with Pillow/NumPy: SHA-256 RGBA and pixel maximum |Δ| via channels. LA1 in `session_begin`: 11.27 / 7.43 / 6.29.
 
 | Point | off1 ↔ warm1 | off1 ↔ off2 |
 |---|---|---|

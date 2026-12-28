@@ -17,7 +17,7 @@ Key Audit Simplification **a state that only renders (prep) preparation is safe 
 1. **Publishing layer (1a, no streams):** on the commit/prep of each frame, publish per-fId images of the tick-changeable draw state; record reads published. COW: cmd/ord/buckets change only when streaming/shifting visibility – if commit has not changed since the past, = publication reuses the previous image (ref-counted), no copy. clusters:  size (image the content of the record does not read outside bench). impostor-the list and pfx list are built in prep. buckets-the image copies texture handles by value (Tempest Texture2d ref-counted - old impl is alive until the release of the image). Serial-the path reads the same published identity.
 2. **Recycle-tag (1b):** `Resources::recycle` from the recording stream is tagged by the recording frame, not the global `recycledId`; bin released after fence of your frame. The order invariant submit is maintained.
 3. **Stream of recording (1c):**  std::thread (NOT Workers - pool is not reenterabel, postures of dispatch'at in it). Fork after prep+publish+commits; the recording stream writes commands, makes submit N and present N (all present in one recording stream, in frame order; the main stream of present does not). Main: join before prep N+1; fence/resetRecycled like. Latency not increasing: present N just after submit N, as it is today. Exclusion of swapchain from the recording stream is displayed by the main join. Offscreen — present pass through. UI/inventory: a picture of items on prep, or a separate buffer on the main one - to solve when implementing.
-4. **Disable switch:** `OPENGOTHIC_RENDER_PIPELINE=1`, default OFF (on for Vulkan since 2026-12-22, `=0` turns it off). Serial- = path current code.
+4. **Disable switch:** `JIVAT_RENDER_PIPELINE=1`, default OFF (on for Vulkan since 2026-12-22, `=0` turns it off). Serial- = path current code.
 5. **The order of the commands inside the record does not change** (one stream writes the same sequence – the track) of the record is the same in construction; checked by pixel control and parity, the full track is not built.
 
 ### Invariant violations (audit, ranked)
@@ -58,7 +58,7 @@ Daily parity OFF/ON and combat e2e m5b with ON – in the works, the results are
 Artifacts of runs: `/Users/kaifat/.local/share/gothic-ai-main/render-pipeline-bench/` (perf pairs offscreen shot, parity-off/on, parity-off2/on2, parity reports); on Ryzen `perf-stand/runs/` and `e2e/render-pipeline/runs/` corresponding labels.
 
 - Daily parity OFF (run 20261126T140753Z) / ON (run 20261126T142454Z), headless lockstep, seed 73106: 304 028 NPC samples 1052 NPC, same ZS/TA/HP/inventory 100%, position error 0,00 m, `--require-journal-identical true --require-done true --require-full-length true` + tolerances -6c → exit 0. The pipeline simulation is unchanged. Repeated at the final assembly after the third round of edits OFF run 20261126T154319Z / ON run 20261126T160959Z - Journals are identical, exit 0.
--  e2e `m5b` Combat with `OPENGOTHIC_RENDER_PIPELINE=1` to Mac (Ryzen base without program records for storygraph offline):  0 exit code, the case played out (entirely wolf, Xardas, escape, triggers DIR_M5B_PROTECT_HERO).
+-  e2e `m5b` Combat with `JIVAT_RENDER_PIPELINE=1` to Mac (Ryzen base without program records for storygraph offline):  0 exit code, the case played out (entirely wolf, Xardas, escape, triggers DIR_M5B_PROTECT_HERO).
 -  perf OFF (perf-20261126T141648Z) / ON (perf-20261126T143306Z):  p50 5,728→? (ON market/forest validated; shot windowed fell on caste swapchain - corrected: pipeline readback only offscreen, windowed capture serial). The pixels of the pipeline frame are checked by the offscreen pair shot.
 
 ## Editing the audit Codex (PR #1845)
@@ -88,7 +88,7 @@ Artifacts of runs: `/Users/kaifat/.local/share/gothic-ai-main/render-pipeline-be
 
 ## Joint recording with coverage LOD (P2a)
 
-27 november. In `OPENGOTHIC_RENDER_PIPELINE=1` mode, the record uses the same LOD kroner as the serial path. `Renderer::prepareFrame` updates the main-view fruit, then `preFrameUpdate` selects LOD and the imposto command. In `commit`, after the clusters are published on GPU, `TreeBoughRender` remembers the answer to the previous question: is there a non-empty cluster with a 3D command in sight of the crowns. The result is updated each frame, including when the table is empty, without a copy of the table. The record gets this signature and checks the history token just before the crown expansion. Before the next frame is prepared and before streaming, the main stream waits for the recording to be completed.
+27 november. In `JIVAT_RENDER_PIPELINE=1` mode, the record uses the same LOD kroner as the serial path. `Renderer::prepareFrame` updates the main-view fruit, then `preFrameUpdate` selects LOD and the imposto command. In `commit`, after the clusters are published on GPU, `TreeBoughRender` remembers the answer to the previous question: is there a non-empty cluster with a 3D command in sight of the crowns. The result is updated each frame, including when the table is empty, without a copy of the table. The record gets this signature and checks the history token just before the crown expansion. Before the next frame is prepared and before streaming, the main stream waits for the recording to be completed.
 
 **Prognosis, not frozen.** In the distance 10k archived [`d2`/`d3`](../2026-11-27-instance-management/README.md) the median of the frame-by-frame sum `encode_record + submit + present` — 0,969 / 0,997 ms tick - 2,536 / 2,637 ms, GPU — 2,86 / 2,85 ms. After the estimated costs of the pipeline 0,15–0,25 ms remains 0,72–0,85 ms until deduction of the transferred visibility check. In the worst of the two shoulders, she must take less than 0,22 ms to get a 0,5 ms full frame. Inside the forest, the limit is set GPU; the key is to keep coverage working without regression.
 
@@ -100,7 +100,7 @@ First-check budget confirmed: one CPU build from LTO to 7 minutes and two GPU ru
 
 ###  RTX 3080: 17 personnel check, route not completed
 
-One bench binary SHA-256 `0527124ee85b1fb73eea8d34d6f0e9169052422b342dced16d5d9460c6c6de10`, 10 000 trees 1280×720 of the internal render, TAAU and coverage are included in both shoulders. The route is determined, the order of visibility is canonical. It's different `OPENGOTHIC_RENDER_PIPELINE=0/1`.
+One bench binary SHA-256 `0527124ee85b1fb73eea8d34d6f0e9169052422b342dced16d5d9460c6c6de10`, 10 000 trees 1280×720 of the internal render, TAAU and coverage are included in both shoulders. The route is determined, the order of visibility is canonical. It's different `JIVAT_RENDER_PIPELINE=0/1`.
 
 | Application | Result | Waiting, with | Performance, with |
 |---|---|---:|---:|
@@ -190,13 +190,13 @@ Risk and labor intensity: 1 stage – main volume (publishing + order), assessed
 
 ## Limitations
 
-- v1 (implemented): `OPENGOTHIC_RENDER_PIPELINE=1`; the recording stream writes the commands of the frame, submit and present; main stream makes join before the prep of the next frame (after tick/finishStep/streaming/capture). Serial-sallback framed captureActive video, open inventory and not-Idle loading. Inventory/video not shot on stream (items written with UI stream) – a separate picture or buffer is postponed.
+- v1 (implemented): `JIVAT_RENDER_PIPELINE=1`; the recording stream writes the commands of the frame, submit and present; main stream makes join before the prep of the next frame (after tick/finishStep/streaming/capture). Serial-sallback framed captureActive video, open inventory and not-Idle loading. Inventory/video not shot on stream (items written with UI stream) – a separate picture or buffer is postponed.
 - **A change of the world while a frame is recorded is protected since 2026-12-22.** `Resources::waitRecord()` waits for the recording thread; `Gothic::clearGame`, `Gothic::setupSettings`, `~WorldView` and the render setting toggles call it before they touch what a frame reads. `Resources::waitIdle()` is the same wait followed by the wait for the GPU. On the recording thread itself both skip the join.
 - **What recording used to read from the next tick** is now taken in `prepareFrame`: visible water, cloth slots, GPU particle spawns, tree poses and cluster pages, the hair guide state, the lamp count of the GI light tree.
-- **The default is on with Vulkan since 2026-12-22**, `OPENGOTHIC_RENDER_PIPELINE=0` returns the serial path. Metal stays serial.
+- **The default is on with Vulkan since 2026-12-22**, `JIVAT_RENDER_PIPELINE=0` returns the serial path. Metal stays serial.
 - **Checked on an RTX 3080 (Windows, Vulkan, 1440p) on 2026-12-22:** five world changes with switches of shadows, GI and path tracing on the move (three runs, TAAU and DLSS), four quick saves and quick loads, the exit to the menu and the closing of the window, each asked while a frame was being recorded. No sanitizer run.
 - **The price is latency:** with time to spare in the frame the start of the tick to the present takes 8.6 ms against 4.8–6.3 ms serial, because the main thread starts the next tick without waiting for the display.
-- GPU-cull grass (`OPENGOTHIC_GRASS_GPU_CULL=1`, off by default): After transferring prepareGrass to prep, its cull-dispatch is written to buildHiZ and would read the pyramid of the previous frame. If you ever get a default, divide prepare/cull.
+- GPU-cull grass (`JIVAT_GRASS_GPU_CULL=1`, off by default): After transferring prepareGrass to prep, its cull-dispatch is written to buildHiZ and would read the pyramid of the previous frame. If you ever get a default, divide prepare/cull.
 - On history-frame grass prepare it is performed twice (prep + prepareHistory): the list is identical, the pixels are the same, only the cadence is shifted stats wasteFrame.
 - Metal: writing on another thread is acceptable, but synchronous upload expectations in encode_main (MtBuffer::update) will remain on the write stream - there is another fix; v1  Vulkan, Metal is not touched (serial is the default path).
 - Capture/bench-(shot/rec/treeProbe/captureLandscapeDepth) tracks read the frame synchronously – v1 leaves them on the serial path (Flag does not work with capture) or readPixels will wait for GPU inside the record.

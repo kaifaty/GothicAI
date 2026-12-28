@@ -25,7 +25,7 @@ Analysis of current sources shows that visual artifacts ("woodiness", "rubberine
 
 | # | Node and place in the code | What's happening now | Visible defect |
 |---|---|---|---|
-| 1 | Isolated chains of live impact (`OpenGothic/common/physics/ragdoll.cpp:780–825`, `startReaction`) | When hitting the torso, **only `SPINE`** (`torso && !named(..., "SPINE")`) goes into the dynamics, and the head and hands remain kinematic (their joints are turned off by `SetEnabled(activeParts[i])`) and are rigidly glued to the render (`followPhysicalParent`, `mdlvisual.cpp:242`). When struck in the arm/head, the spine remains a concrete pillar. | No head whip (whiplash) and shoulder/arm swing when hit in the chest; from a blow with a sword in the shoulder dangles only the hand without twisting the body. |
+| 1 | Isolated chains of live impact (`Jivat/common/physics/ragdoll.cpp:780–825`, `startReaction`) | When hitting the torso, **only `SPINE`** (`torso && !named(..., "SPINE")`) goes into the dynamics, and the head and hands remain kinematic (their joints are turned off by `SetEnabled(activeParts[i])`) and are rigidly glued to the render (`followPhysicalParent`, `mdlvisual.cpp:242`). When struck in the arm/head, the spine remains a concrete pillar. | No head whip (whiplash) and shoulder/arm swing when hit in the chest; from a blow with a sword in the shoulder dangles only the hand without twisting the body. |
 | 2 | Fake render return instead of physical (`ragdoll.cpp:827–851, 1598–1606`; `mdlvisual.cpp:92–120`) | `driveMotors`  parent-space springs (`4–6 Гц`) **without velocity feedforward** (the engine does not know the angular speed of the clip and is constantly lagging behind).  `120 мс` `finishKinematicStep` launches smoothstep-Fade `reactionWeight → 0` behind `1,1 с` on top of still-swinging physics. | "Rubber seeping" bones through physics back into the clip, arm/weapon divergence with physical pose. |
 | 3 | No world-space stabilization, gravity compensation and subtree accounting (`ragdoll.cpp:838–845, 923–925`) |  parent-space motors with `100%` gravity (`9.81 м/с²`). The limit of moment is calculated from the mass of the **single-handed** bone (`partMass * 8.f`), not the mass of the entire subtree with the lever. | The shoulder and back are underloaded in 3–5× (the chain sags down under gravity), and the small distal bones are twisted relative to their mass. |
 | 4 | 24-private ryth bulky `HitZones` (`ragdoll.cpp:544–552`) | Separate dynamic bodies on the fingers (`FINGER`) and socks (`TOE`) with masses from the capsule volume create a `> 30:1` mass ratio in the chain. We had to overstate `mInertiaMultiplier = 2.f` and `12/10` iterations of the solver. | Trembling and "jelly" wrists/stop, extra costs CPU solver. |
@@ -141,7 +141,7 @@ All character physics is assembled in **single 5 modular stack** over `SkeletonP
 
 ### 4.1.  1 module: Unified anatomical rig on `BoneRole` (15 tel)
 
-- **Source of roles:** existing `SkeletonProfile` (`OpenGothic/common/graphics/mesh/skeletonprofile.*`).  ~70 checks `named(name, "UPPERARM")`, `" R "`, etc  `ragdoll.cpp`, `ragdoll_brace.cpp` and `reach.cpp` are replaced by a query `BoneRole`.
+- **Source of roles:** existing `SkeletonProfile` (`Jivat/common/graphics/mesh/skeletonprofile.*`).  ~70 checks `named(name, "UPPERARM")`, `" R "`, etc  `ragdoll.cpp`, `ragdoll_brace.cpp` and `reach.cpp` are replaced by a query `BoneRole`.
 - **Body composition for humanoid (15 parts):**
   `Pelvis`, `Spine` (lower back), `Chest` (chest; clavicle capsules are added to compound `Chest`), `Neck` (optionally fused with `Head` in the absence of a neck bone), `Head`, `L/R UpperArm`, `L/R Forearm` (Capsules of the hand and fingers are included in compound `Forearm` or a separate `Hand` without `Finger` - choose from the collision tests of the palm support; in the basic configuration of **15 body `Forearm+Hand`** or **17 body `Hand` without `Finger`/`Toe`/`Clavicle`**; we fix **15–17 bodyless `Finger`/`Toe`/`Clavicle`**, the mass ratio ≤ 10:1).
 - **Non-humanoid creatures (beasts, insects, dragons):** maintain the previous universal pipeline from `HitZones` without regression.
@@ -216,7 +216,7 @@ All character physics is assembled in **single 5 modular stack** over `SkeletonP
 
 - **CPU-budget:**  Ryzen (and Mac M1 Pro) 4 active humanoid in combat must be in **≤ 1,5 ms** p95 at the step of physics (60 Hz). Reducing the number of bodies from 24 to 15–17 and reducing overrides of iterations from `12/10` to `8/6` (due to the normal mass ratio ≤ 10:1) should Active Ragdoll v2 **faster** current v1.
 - **Switching flag and backward compatibility:**
-  - New `OPENGOTHIC_ACTIVE_RAGDOLL_V2=0|1` flag (during 1–4 stages – for paired measurements and "before/after" clips on one test bench; after acceptance, the old code is turned on by default, the old code is deleted by a separate PR or at the end of the step 5).
+  - New `JIVAT_ACTIVE_RAGDOLL_V2=0|1` flag (during 1–4 stages – for paired measurements and "before/after" clips on one test bench; after acceptance, the old code is turned on by default, the old code is deleted by a separate PR or at the end of the step 5).
   - Ragdoll save format (`State v3`): Bodies loaded from an old save with 24 parts are either softly reset to `S_DEAD`/`S_WOUNDED` or remain compatible until the scheduled save version is changed.
   - All existing contracts (`gothic-physics-contract`, `gothic-ragdoll-contract`, `gothic-reach-contract`, `gothic-gltf-skin-test`) remain green at every stage.
 
@@ -224,7 +224,7 @@ All character physics is assembled in **single 5 modular stack** over `SkeletonP
 
 ## 6. Phased implementation plan and acceptance criteria
 
-Each stage is separate PR unit/contract test, measurement CPU visually **clip-on Ryzen** (before/after `OPENGOTHIC_ACTIVE_RAGDOLL_V2=0` vs `1`).
+Each stage is separate PR unit/contract test, measurement CPU visually **clip-on Ryzen** (before/after `JIVAT_ACTIVE_RAGDOLL_V2=0` vs `1`).
 
 | Stage | Contents PR | Check and clips | Budget Ryzen | Acceptance criteria |
 |---|---|---|---|---|
@@ -255,4 +255,4 @@ Each stage is separate PR unit/contract test, measurement CPU visually **clip-on
 | 2 | `LivePD` — connected upper body, `PositionAndVelocity` + World-Space PD, gravcompensation, physical return | #1974 | Ready |
 | 3 | `Reach v2` (`BoneRole` + `ForearmTwist`), `AAA Wall-Stop` (single-brake, pelvis + 2-bone IK leg, arm autoletting) and `NPC-Bump v2` (`ShoulderDip` + `LivePD`) | #1976, #1979 | Ready |
 | 4 | Procedural `RagdollFall` (Euphoria drop, predictor 2-bone IK, `Chin Tuck`high-altitude `knockOff`,  death fade) step-by-step + limit audit joints (`Foot`/`Hand`/`Neck`/`Head`, 10/8 iterations, `Gaze::clear()` at `BS_LIE`) | #1983, #1989 | Ready |
-| 5 | Physical `Pre-Getup` (0,18 with pull-up  0 `S_WOUNDED`/`S_WOUNDEDB` on `6 Гц, ζ=1.0`) and enable Active Ragdoll v2 by default (`OPENGOTHIC_ACTIVE_RAGDOLL_V2=0` left as rollback) | Stage 5 | Ready |
+| 5 | Physical `Pre-Getup` (0,18 with pull-up  0 `S_WOUNDED`/`S_WOUNDEDB` on `6 Гц, ζ=1.0`) and enable Active Ragdoll v2 by default (`JIVAT_ACTIVE_RAGDOLL_V2=0` left as rollback) | Stage 5 | Ready |

@@ -274,8 +274,8 @@ def test_windows_paths(tmp_path, monkeypatch):
     monkeypatch.delenv("STORYGRAPH_TOOL", raising=False)
     repo = tmp_path / "Gothic AI"
     assert commands.default_log_root() == tmp_path / "Local" / "GothicAI" / "Logs"
-    assert commands.default_game_bin(repo) == repo / "OpenGothic" / "build" / "opengothic" / "Gothic2Notr.exe"
-    tool = repo / "OpenGothic" / "ai_bridge" / "storygraph" / "build" / "storygraph.exe"
+    assert commands.default_game_bin(repo) == repo / "Jivat" / "build" / "jivat" / "Gothic2Notr.exe"
+    tool = repo / "Jivat" / "ai_bridge" / "storygraph" / "build" / "storygraph.exe"
     assert commands.storygraph_tool(repo) == tool
     layout = Layout(repo, Path("uv.exe"), commands.default_game_bin(repo), tmp_path / "G2", tmp_path / "home")
     procs = {p.name: p for p in services(Config.load(tmp_path), layout, Ports(1, 2, 3), tmp_path)}
@@ -293,9 +293,9 @@ def test_windows_paths(tmp_path, monkeypatch):
 
 def test_windows_preparation_runs_the_exe_converter_beside_the_game(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.delenv("OPENGOTHIC_BASE", raising=False)
-    monkeypatch.delenv("OPENGOTHIC_BASE_FINGERPRINT", raising=False)
-    build = tmp_path / "Мои игры" / "opengothic"
+    monkeypatch.delenv("JIVAT_BASE", raising=False)
+    monkeypatch.delenv("JIVAT_BASE_FINGERPRINT", raising=False)
+    build = tmp_path / "Мои игры" / "jivat"
     build.mkdir(parents=True)
     game_bin = build / "Gothic2Notr.exe"
     folder = tmp_path / "Gothic II"
@@ -321,16 +321,16 @@ def test_windows_launcher_hands_the_engines_base_cache_to_every_reader(tmp_path,
     cache.parent.mkdir(parents=True)
     (tmp_path / "cache").rename(cache)
     monkeypatch.setenv("LOCALAPPDATA", str(local))
-    monkeypatch.delenv("OPENGOTHIC_BASE_CACHE")
+    monkeypatch.delenv("JIVAT_BASE_CACHE")
     monkeypatch.setattr(cli.sys, "argv", ["gothic-launcher", "check", str(game_dir)])
     with pytest.raises(SystemExit) as result:
         cli.main()
     assert result.value.code == 0
     assert [item["id"] for item in json.loads(capsys.readouterr().out)] == ["base", "russian"]
-    assert child_env({})["OPENGOTHIC_BASE_CACHE"] == str(cache.resolve())
-    monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", "D:/own cache")
+    assert child_env({})["JIVAT_BASE_CACHE"] == str(cache.resolve())
+    monkeypatch.setenv("JIVAT_BASE_CACHE", "D:/own cache")
     assert commands.base_cache_env() == {}  # an explicit cache stays
-    monkeypatch.delenv("OPENGOTHIC_BASE_CACHE")
+    monkeypatch.delenv("JIVAT_BASE_CACHE")
     monkeypatch.setattr(sys, "platform", "darwin")
     assert commands.base_cache_env() == {}  # Linux and macOS keep the readers' own default
 
@@ -526,8 +526,8 @@ def test_preflight_names_the_windows_setup(setup_env, monkeypatch, capsys):
 
 def test_preflight_wants_a_prepared_base_or_the_converter(setup_env, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.delenv("OPENGOTHIC_BASE", raising=False)
-    build = tmp_path / "repo" / "OpenGothic" / "build" / "opengothic"
+    monkeypatch.delenv("JIVAT_BASE", raising=False)
+    build = tmp_path / "repo" / "Jivat" / "build" / "jivat"
     build.mkdir(parents=True)
     (build / "Gothic2Notr.exe").write_bytes(b"")
     setup_env.set("game.dir", str(_stock_installation(tmp_path / "Gothic II", monkeypatch)))

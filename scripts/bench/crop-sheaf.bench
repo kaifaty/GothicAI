@@ -1,6 +1,6 @@
 # Our own sheaf on Onar's north field (reports/content/2026-11-19-crop-fields/sheaf.md): a stook from 2.3 m and from 9 m,
 # a lying sheaf and the cart, of the set built with seed 7 and the fields of stalk.md.
-#   TEMPEST_WINDOW_SIZE=1920x1080 OPENGOTHIC_CONTENT=<set> scripts/bench.sh crop-sheaf <out>
+#   TEMPEST_WINDOW_SIZE=1920x1080 JIVAT_CONTENT=<set> scripts/bench.sh crop-sheaf <out>
 # @timeout 600
 seed 73013
 cheat god

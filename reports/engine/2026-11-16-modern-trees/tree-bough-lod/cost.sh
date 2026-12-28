@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The price of two bough schemes in the forest of 1 024 spruces, tree-bough-lod.md: perf-trees.bench on Ryzen in the
-# conditions of PR 1653 (Vulkan, 2560x1440, OPENGOTHIC_GPU_PASSES=1 OPENGOTHIC_VSM_STATS=frames), three states, one
-# run each, in one windowed quiet job: `off` (the forest of the second scheme, OPENGOTHIC_TREE_BOUGH_LOD=0), then
+# conditions of PR 1653 (Vulkan, 2560x1440, JIVAT_GPU_PASSES=1 JIVAT_VSM_STATS=frames), three states, one
+# run each, in one windowed quiet job: `off` (the forest of the second scheme, JIVAT_TREE_BOUGH_LOD=0), then
 # `s122` and `b` with the scheme on. The forests are those of `fir_set.py forest --hierarchy --label`; they go to
 # ~/gothic-ai/tree-bough-b-accept/content/ on Ryzen and their SHA-256 are compared with the local files before the
 # build. The card is warmed for 90 s, the least the stand's `auto` asks for, before the first run only: the stand's
@@ -31,7 +31,7 @@ COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
 DIRTY="$(git -C "$ROOT" status --porcelain | wc -l | tr -d ' ')"
 
 ssh -o BatchMode=yes "$HOST" "python3 -c $(printf %q "$(cat "$ROOT/scripts/ryzen_game.py")") --check"
-ssh "$HOST" "mkdir -p '$SOURCE/OpenGothic' '$SOURCE/scripts/bench' '$REMOTE_OUT' '$TASK/content'"
+ssh "$HOST" "mkdir -p '$SOURCE/Jivat' '$SOURCE/scripts/bench' '$REMOTE_OUT' '$TASK/content'"
 mkdir -p "$OUT"
 sums() { find . -type f -print0 | LC_ALL=C sort -z | xargs -0 "$@"; }
 link=()
@@ -45,7 +45,7 @@ for entry in "${SETS[@]}"; do
   echo "cost: forest-$name: $(wc -l <"$OUT/sha256-$name.txt" | tr -d ' ') files, SHA-256 equal on $HOST"
 done
 rsync -a --checksum --no-times --delete --exclude='build*/' --exclude='cmake-build-*/' --exclude='.git' \
-  "$ROOT/OpenGothic/" "$HOST:$SOURCE/OpenGothic/"
+  "$ROOT/Jivat/" "$HOST:$SOURCE/Jivat/"
 rsync -a "$ROOT"/scripts/{ryzen-build.sh,perf.sh,perf_report.py,perf_gpu_log.py,base-ensure.sh,ryzen_game.py} "$HOST:$SOURCE/scripts/"
 rsync -a --delete --exclude='/build*/' "$ROOT/scripts/convert/" "$HOST:$SOURCE/scripts/convert/"
 rsync -a "$ROOT"/scripts/bench/perf-*.bench "$HOST:$SOURCE/scripts/bench/"
@@ -63,7 +63,7 @@ fi
 JOB="set -u"$'\n'
 for state in "${STATES[@]}"; do
   IFS='|' read -r name forest switch warm extra <<<"$state"
-  JOB+="echo \"cost: $name\"; env ${ENV[*]} NO_BUILD=1 PERF_WARMUP=$warm PERF_ENV='OPENGOTHIC_CONTENT=$TASK/content/forest-$forest OPENGOTHIC_GPU_PASSES=1 OPENGOTHIC_VSM_STATS=frames OPENGOTHIC_TREE_BOUGH_LOD=$switch $extra' bash $SOURCE/scripts/perf.sh __run $REMOTE_OUT/$name trees || echo \"cost: $name FAILED\""$'\n'
+  JOB+="echo \"cost: $name\"; env ${ENV[*]} NO_BUILD=1 PERF_WARMUP=$warm PERF_ENV='JIVAT_CONTENT=$TASK/content/forest-$forest JIVAT_GPU_PASSES=1 JIVAT_VSM_STATS=frames JIVAT_TREE_BOUGH_LOD=$switch $extra' bash $SOURCE/scripts/perf.sh __run $REMOTE_OUT/$name trees || echo \"cost: $name FAILED\""$'\n'
 done
 "$ROOT/scripts/gq" --host "$HOST" run --class quiet --threads 4 --mem 5G --gpu-mem 4G --display --max "${COST_MAX:-20m}" \
   --wait-max 10800 --name "$TASK_NAME cost" --archive "$REMOTE_OUT" -- bash -c "$JOB" 2>&1 | tee "$OUT/ryzen.log"
