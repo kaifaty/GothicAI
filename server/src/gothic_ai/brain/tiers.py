@@ -1,4 +1,4 @@
-"""Tiers: who thinks how often. Boundaries follow the engine's own AI ranges (OpenGothic perceives within
+"""Tiers: who thinks how often. Boundaries follow the engine's own AI ranges (Jivat perceives within
 30 m and simplifies beyond); caps keep a crowd around the player from blowing the budget."""
 
 from __future__ import annotations

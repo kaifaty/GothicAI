@@ -16,7 +16,7 @@ Continuation [contact shadow measurement](../2026-11-15-night-interiors/README.m
  2026-11-15, RTX 3080, 2560×1440: Hero in the Evening Shadow of the Market.
 
 - The earth at the foot is the same brightness as a meter away from it. Leg "hangs".
-- With `OPENGOTHIC_GI=0`, the scattered light takes SSAO, and the ground at the foot is darker on the surface 5–17 %. This is not enough: SSAO considers the sphere 50–150 cm, the foot in it occupies a small fraction.
+- With `JIVAT_GI=0`, the scattered light takes SSAO, and the ground at the foot is darker on the surface 5–17 %. This is not enough: SSAO considers the sphere 50–150 cm, the foot in it occupies a small fraction.
 
 ## Real-world appearance
 
@@ -59,7 +59,7 @@ The SSAO pass with samples is considered, but with the sphere of 25 see: samples
 - **Leaves and grass do not take shading.** The blade of grass has its shading at the root (`grass.frag`), the leaf has its own in the crown; it would have been a second time on the cards in the depth buffer. The earth between the grasses is shaded.
 - **Nothing changes without trial:** meter sphere, weight of the former.
 
-Switch: `[INTERNAL] giContactAo=0`, `OPENGOTHIC_GI_CONTACT_AO=0|1` stronger.
+Switch: `[INTERNAL] giContactAo=0`, `JIVAT_GI_CONTACT_AO=0|1` stronger.
 
 ## Acceptance
 
@@ -73,7 +73,7 @@ Switch: `[INTERNAL] giContactAo=0`, `OPENGOTHIC_GI_CONTACT_AO=0|1` stronger.
 
 ## First round: what happened
 
-RTX 3080, 2560×1440, [`tools/contact-ambient.bench`](tools/contact-ambient.bench) two rounds, without shading (`OPENGOTHIC_GI_CONTACT_AO=0`) and with it. Leafs: left without shading, in the middle with it, on the right the difference ×4 ([`tools/contact_ambient_sheets.py`](tools/contact_ambient_sheets.py)).
+RTX 3080, 2560×1440, [`tools/contact-ambient.bench`](tools/contact-ambient.bench) two rounds, without shading (`JIVAT_GI_CONTACT_AO=0`) and with it. Leafs: left without shading, in the middle with it, on the right the difference ×4 ([`tools/contact_ambient_sheets.py`](tools/contact_ambient_sheets.py)).
 
 ### What do you see
 

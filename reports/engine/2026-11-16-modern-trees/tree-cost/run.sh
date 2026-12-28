@@ -14,10 +14,10 @@ variants=(
   "F1024h|"
   "F1024q|"
   "F1024e|"
-  "F1024-rt0|OPENGOTHIC_RT=0"
-  "C-rt0|OPENGOTHIC_RT=0"
-  "F1024-wind0|OPENGOTHIC_FOLIAGE=light"
-  "F1024-crown0|OPENGOTHIC_CROWN_LIGHT=0"
+  "F1024-rt0|JIVAT_RT=0"
+  "C-rt0|JIVAT_RT=0"
+  "F1024-wind0|JIVAT_FOLIAGE=light"
+  "F1024-crown0|JIVAT_CROWN_LIGHT=0"
 )
 variant() {
   local name="$1" set
@@ -31,7 +31,7 @@ variant() {
     F1024e) set=tree-cost-1024-e ;;
     *) echo "tree-cost: unknown forest variant: $name" >&2; return 2 ;;
   esac
-  printf '%s|OPENGOTHIC_CONTENT=%s OPENGOTHIC_GPU_PASSES=1%s\n' \
+  printf '%s|JIVAT_CONTENT=%s JIVAT_GPU_PASSES=1%s\n' \
     "$name" "'\${HOME}/gothic-ai/tree-cost/content/$set'" "${2:+ $2}"
 }
 timed() {
@@ -45,7 +45,7 @@ counters() {
   fi
   for name in "$@"; do
     [[ "$name" == *-vsmstats && "$seen" != *" $name "* ]] || continue
-    variant "$name" OPENGOTHIC_VSM_STATS=1 || return
+    variant "$name" JIVAT_VSM_STATS=1 || return
     seen+="$name "
   done
 }

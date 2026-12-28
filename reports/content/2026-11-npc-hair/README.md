@@ -45,7 +45,7 @@ The TT path is already R twice (β_TT = β_R/2) and looks almost straight in the
 ### Rows and sizes
 
 - **Hair thickness** on the head - 60–80 μm in Europeans, according to different samples up to 85 μm ([BioNumbers](https://bionumbers.hms.harvard.edu/bionumber.aspx?id=114258)). Cuticula – plates about 50 μm long and 0,5 μm thick ([BioNumbers](https://bionumbers.hms.harvard.edu/bionumber.aspx?id=114259)).
-- **Hair is smaller than a pixel at any distance.** The game's camera is about 67° vertically (`cameraFov` in [`gothic.h`](../../../OpenGothic/common/gothic.h), from the `VerticalFOV`). V 1080p on 40 see the close-up of the dialogue, pixel - about 0,5 mm: hair takes up 0,14 pixel. From the back with a 3–4 m pixel - about 4–5 mm. So, a single hair is never drawn. Texel card is the fraction of the coating of several hairs, and alpha is a partial coating. Hence the main difficulty: how to show the share of coverage without sorting.
+- **Hair is smaller than a pixel at any distance.** The game's camera is about 67° vertically (`cameraFov` in [`gothic.h`](../../../Jivat/common/gothic.h), from the `VerticalFOV`). V 1080p on 40 see the close-up of the dialogue, pixel - about 0,5 mm: hair takes up 0,14 pixel. From the back with a 3–4 m pixel - about 4–5 mm. So, a single hair is never drawn. Texel card is the fraction of the coating of several hairs, and alpha is a partial coating. Hence the main difficulty: how to show the share of coverage without sorting.
 - **Hairstyle of the game level – hundreds of cards.** The UE card generator puts on a beam usually three cards ([documentation](https://dev.epicgames.com/documentation/en-us/unreal-engine/hair-card-generator-for-grooms-in-unreal-engine)).  MetaHuman has a LOD0 card with about 15 thousand triangles LOD1 — 3–5 thousand, further than the cap-mesh on the 500 and 150 triangles ([forum Epic](https://forums.unrealengine.com/t/custom-npc-hair-fur-feathers-best-practice/2248563)). Master AAA-hairstyle builds volume three layers of bundles and another one or two layers of broken strands; a beard has three layers ([80.lv, Sosa](https://80.lv/articles/making-hair-and-beards-for-aaa-games/)).
 - **atlas** — 2048² or 4096², it 8–12 types of bundles: straight, wavy, thin strands along the edge. Beam maps: alpha, root → tip, strand number, depth, normal ([80.lv, Sosa](https://80.lv/articles/making-hair-and-beards-for-aaa-games/): `Alpha, ID, Depth, Root, Normal`). Advice from the "same: the fewer fully transparent seats, the better for the engine".
 
@@ -75,7 +75,7 @@ The TT path is already R twice (β_TT = β_R/2) and looks almost straight in the
 
 ### Traps under TAA
 
-- **Cutting history eats up the fine.** Our solution cuts the history of the 3×3 dispersion box in YCoCg (`VarianceGamma = 1.0`, [`taa_resolve.frag`](../../../OpenGothic/shader/antialiasing/taa_resolve.frag)). A thin, light strand on a dark background in part of the frames falls out of the box. Her story is cut and she's flickering. Therefore, the hash must change the **loop-frame TAA** threshold so that the strand is in the neighbor’s box and in "empty" frames. Then the box sees her scattering as legitimate.
+- **Cutting history eats up the fine.** Our solution cuts the history of the 3×3 dispersion box in YCoCg (`VarianceGamma = 1.0`, [`taa_resolve.frag`](../../../Jivat/shader/antialiasing/taa_resolve.frag)). A thin, light strand on a dark background in part of the frames falls out of the box. Her story is cut and she's flickering. Therefore, the hash must change the **loop-frame TAA** threshold so that the strand is in the neighbor’s box and in "empty" frames. Then the box sees her scattering as legitimate.
 - **Traffic brings back noise.** On the walking head, the story is re-projected worse, the weight of the current frame grows, and the hash is again visible in grain. Mera - clip of running from the back.
 - **Trail by edge.** The solution takes the vector of the nearest point in depth from 3×3. At the edge of the hairstyle, it's a head vector, and the background behind it is slightly stretching. This is permissible as long as the plume is not longer than 2–3 frames: the same limit as the one used for NPC in the frames is valid [study TAA](../../render-features/2026-11-03-taa/README.md#acceptance).
 - **Without TAA, the hash is just noise.**  `-taa 0` (CMAA2) requires the same threshold 0,5.
@@ -100,29 +100,29 @@ Verified by code 2026-11-10, branch from `98b818fc1`.
 
 ### G-buffer and bits
 
-[`Renderer`](../../../OpenGothic/common/graphics/renderer.cpp) (`gbufDiffuse` and neighbors, ~592–598) strings hold four attachments:
+[`Renderer`](../../../Jivat/common/graphics/renderer.cpp) (`gbufDiffuse` and neighbors, ~592–598) strings hold four attachments:
 
 | Investment | Format | What lies |
 |---|---|---|
 | `gbufDiffuse` | RGBA8 | colour; `a` — bit-tips |
-| `gbufNormal` | R32U | normal, octahedron 2×16 bit (`encodeNormal`, [`common.glsl`](../../../OpenGothic/shader/common.glsl)) |
+| `gbufNormal` | R32U | normal, octahedron 2×16 bit (`encodeNormal`, [`common.glsl`](../../../Jivat/shader/common.glsl)) |
 | `gbufOrm` | RGBA8, only with their own materials | `r` — shading `g` - roughness `b` - metal `a` - "his material" (>0,5) and the proportion of coal heat (`1 − 0,49·share`) |
 | `gbufMotion` | RG16F (or RGBA16F) | residue of object movement (stepping 1b) |
 
-Bits of hint writes `encodeHintBits()` in [`main.frag`](../../../OpenGothic/shader/materials/main.frag): bit 1 is a flat facet, bit 2 is an alpha test, bit 3 is (water back side). ** 0 and 4–7 bits are free.** Read them `decodeBits`/`isGBufFlat`/`isGBufWater` in `common.glsl` and passages of light, shadows and samples.
+Bits of hint writes `encodeHintBits()` in [`main.frag`](../../../Jivat/shader/materials/main.frag): bit 1 is a flat facet, bit 2 is an alpha test, bit 3 is (water back side). ** 0 and 4–7 bits are free.** Read them `decodeBits`/`isGBufFlat`/`isGBufWater` in `common.glsl` and passages of light, shadows and samples.
 
 **There is no tangent in the G buffer.** For hair, you need one value above normal. The tangent strand lies in a plane perpendicular to normal, so it is given by **corner** around the normal from the base built on the normal itself. 8 bits give a step of 1,4° - more precisely than it is necessary for a glare width 5–10°. Hair metal is always 0, so the angle falls into `orm.b`, without touching the format.
 
 ### Where there's already a strand direction
 
-There are no tangents in Gothic. `mappedNormal()`  `main.frag` builds the basis for derivatives and UV (cotangent frame):  `b` is the direction of growth of `v` on the surface. If the strands lie along `v` in the atlas, the direction of the strand has already been calculated, without new attributes of the vertices.  glTF `TANGENT` bootloader does not read ([`gltfmesh.cpp`](../../../OpenGothic/common/gltfmesh.cpp)) and is not required for hair. For curls, you can add a flow map by rotating `b` in the plane of the card.
+There are no tangents in Gothic. `mappedNormal()`  `main.frag` builds the basis for derivatives and UV (cotangent frame):  `b` is the direction of growth of `v` on the surface. If the strands lie along `v` in the atlas, the direction of the strand has already been calculated, without new attributes of the vertices.  glTF `TANGENT` bootloader does not read ([`gltfmesh.cpp`](../../../Jivat/common/gltfmesh.cpp)) and is not required for hair. For curls, you can add a flow map by rotating `b` in the plane of the card.
 
 ### Lighting
 
-The light is counted in three shaders, and all three take their material from `orm.a > 0,5` and `materialBrdf()`  [`material_brdf.glsl`](../../../OpenGothic/shader/lighting/material_brdf.glsl) (GGX):
-- sun - [`direct_light.frag`](../../../OpenGothic/shader/lighting/direct_light.frag), with `-DVIRTUAL_SHADOW` under VSM;
-- lamps - [`light.frag`](../../../OpenGothic/shader/lighting/light.frag), volumes of light;
-- diffuse light and sample — [`ambient_light.frag`](../../../OpenGothic/shader/lighting/ambient_light.frag).
+The light is counted in three shaders, and all three take their material from `orm.a > 0,5` and `materialBrdf()`  [`material_brdf.glsl`](../../../Jivat/shader/lighting/material_brdf.glsl) (GGX):
+- sun - [`direct_light.frag`](../../../Jivat/shader/lighting/direct_light.frag), with `-DVIRTUAL_SHADOW` under VSM;
+- lamps - [`light.frag`](../../../Jivat/shader/lighting/light.frag), volumes of light;
+- diffuse light and sample — [`ambient_light.frag`](../../../Jivat/shader/lighting/ambient_light.frag).
 
 So hair is a `hairBrdf()` branch next to `materialBrdf()` in the same three bits of "hair".
 
@@ -130,9 +130,9 @@ So hair is a `hairBrdf()` branch next to `materialBrdf()` in the same three bits
 
 ### Alpha test and transparency
 
-- `Material::Transparent` is drawn by straight passage with `SrcAlpha / OneMinusSrcAlpha` mixing, without depth recording ([`shaders.cpp`](../../../OpenGothic/common/graphics/shaders.cpp), assembly line selection by `alpha`). So no lamps, SSAO and vectors.
+- `Material::Transparent` is drawn by straight passage with `SrcAlpha / OneMinusSrcAlpha` mixing, without depth recording ([`shaders.cpp`](../../../Jivat/common/graphics/shaders.cpp), assembly line selection by `alpha`). So no lamps, SSAO and vectors.
 - `Material::AlphaTest` goes in G buffer variant `_g_at` and in the shadow options `_d_at`/`_v_at`. Threshold rigid: `if(t.a<0.5) discard;` in `main()` shader `main.frag`.
--  `MASK` material from glTF becomes alpha test ([`convertMaterial`, `gltfmesh.cpp`](../../../OpenGothic/common/gltfmesh.cpp), flag `mesh.alpha_test`). `BLEND` loader only lets for water.
+-  `MASK` material from glTF becomes alpha test ([`convertMaterial`, `gltfmesh.cpp`](../../../Jivat/common/gltfmesh.cpp), flag `mesh.alpha_test`). `BLEND` loader only lets for water.
 - All materials are drawn with one cut-off mode (`CullMode::Front` when choosing a pipeline), the material has no sign of bilaterality. Hair cards will have to be done with both sides in the grid or add a sign.
 
 **Eyebrows and eyelashes of the hero's head are already alpha test cards.** These are MPFB materials in `characters/hero/head.glb`, they have 22 and 32 forms ([head-note](../2026-11-hero-head/README.md)). Hashed alpha will improve them first.
@@ -140,19 +140,19 @@ So hair is a `hairBrdf()` branch next to `materialBrdf()` in the same three bits
 ### TAA and vectors
 
 - TAA default: Holton offset to 8 phase, depth history, variance trimming in YCoCg, luminance weight, RCAS 0,75, shifting meeps −0,5 ([schedule](../../../docs/graphics-plan.md#how-it-works-now)).
-- In the shader come `scene.taaFrame` (frame number TAA, they already rotate the pattern of lamp shadows) and `scene.taaActive` ([`scene.glsl`](../../../OpenGothic/shader/scene.glsl)). This is enough to have the hash change over the TAA cycle and fall to the threshold of 0,5 without the hash changing TAA.
-- Vectors of objects (stepping 1b) writes `motionResidual()` passway G-buffers. The head is tied to the `BIP01 HEAD` ([`MdlVisual::setVisualBody`](../../../OpenGothic/common/graphics/mdlvisual.cpp)) bone, so the cards that are in its glTF get the head vector without new work.
+- In the shader come `scene.taaFrame` (frame number TAA, they already rotate the pattern of lamp shadows) and `scene.taaActive` ([`scene.glsl`](../../../Jivat/shader/scene.glsl)). This is enough to have the hash change over the TAA cycle and fall to the threshold of 0,5 without the hash changing TAA.
+- Vectors of objects (stepping 1b) writes `motionResidual()` passway G-buffers. The head is tied to the `BIP01 HEAD` ([`MdlVisual::setVisualBody`](../../../Jivat/common/graphics/mdlvisual.cpp)) bone, so the cards that are in its glTF get the head vector without new work.
 - Semi-transparent without reactivity mask is the open step of 1 in. Hesh doesn't want him.
 
 ### Shadows
 
-- VSM default to Vulkan: 128 pages of texels, 32×32 page table to level, 16 levels ([`vsm_common.glsl`](../../../OpenGothic/shader/virtual_shadow/vsm_common.glsl)). The lamp shadows are soft (PCSS).
+- VSM default to Vulkan: 128 pages of texels, 32×32 page table to level, 16 levels ([`vsm_common.glsl`](../../../Jivat/shader/virtual_shadow/vsm_common.glsl)). The lamp shadows are soft (PCSS).
 -  Mac VSM is switched off by default: Sun – two 2048 cascade cards, lamp shadows are rigid in one sample ([schedule](../../../docs/graphics-plan.md)). There will be no shallow self-shading of strands on Mac from shadow maps: on Mac it is given only by baked depth of strands.
 - The cards cast shadows with an alpha test (`_v_at`, `_d_at`) with the same threshold 0,5. Under soft PCSS, the hash in the shadow map turns into a translucent shadow. When the shadow is hard on Mac - in noise, so there is a threshold in the shadows 0,5.
 
 ### My head from glTF
 
-- `Resources::loadCharacterHead` ([`resources.cpp`](../../../OpenGothic/common/resources.cpp)) build your head on the `characters/characters.json` recording `loadGltfHeadMesh` ([`gltfmesh.*`](../../../OpenGothic/common/gltfmesh.h)). Head parts are rigid primitives with morph targets, skin (`JOINTS_0`) deviates to step 8 ([`own-content.md`](../../../docs/own-content.md)).
+- `Resources::loadCharacterHead` ([`resources.cpp`](../../../Jivat/common/resources.cpp)) build your head on the `characters/characters.json` recording `loadGltfHeadMesh` ([`gltfmesh.*`](../../../Jivat/common/gltfmesh.h)). Head parts are rigid primitives with morph targets, skin (`JOINTS_0`) deviates to step 8 ([`own-content.md`](../../../docs/own-content.md)).
 - Hairstyle first sample - another primitive of the same `head.glb` material `MASK`. Hair on the skull from the shape of the face almost do not depend on. A beard needs mouth shapes like eyebrows and eyelashes: it attaches itself to skin triangles in the same way as it does to eyebrows and eyelashes.
 -  `materials/materials.json` connects its maps of material by texture name: `albedo`, `normal`, `orm` ([`own-content.md`](../../../docs/own-content.md)). The sign of "hair" is naturally put there: a new basket flag next to `BK_NORMAL`/`BK_ORM` (`scene.glsl`, free `0x200`).
 -  ORM attachment is only available with your content with materials (`Resources::materialMapsEnabled`). The hero's head is his content, but without it, the hair should fall on the regular Lambert.
@@ -165,7 +165,7 @@ So hair is a `hairBrdf()` branch next to `materialBrdf()` in the same three bits
 - Separate map of hair shadows and contact shadows.
 - Close-up locations in `scripts/perf.sh`: places there are `market harbour harbour-night forest interior combat shot`, the head on the whole screen is not removed.
 
-Finding along the way: Jolt, which is already in `lib/`, has a simulation of hair strands on it GPU ([`Jolt/Physics/Hair/Hair.h`](../../../OpenGothic/lib/JoltPhysics/Jolt/Physics/Hair/Hair.h)). The author marks it as "still in development": there is no LOD, wind, collisions with non-convex shells. For the tail of the 8 step is worth a look, but not now.
+Finding along the way: Jolt, which is already in `lib/`, has a simulation of hair strands on it GPU ([`Jolt/Physics/Hair/Hair.h`](../../../Jivat/lib/JoltPhysics/Jolt/Physics/Hair/Hair.h)). The author marks it as "still in development": there is no LOD, wind, collisions with non-convex shells. For the tail of the 8 step is worth a look, but not now.
 
 ## The method chosen
 
@@ -210,13 +210,13 @@ After the 1–6 steps and acceptance, the hairstyle library begins (4 stage of t
 
 ## Step 1: How to do it
 
-**What's in the code.** The alpha test threshold counts `alphaThreshold()` in [`main.frag`](../../../OpenGothic/shader/materials/main.frag). In the G buffer, the `BK_HASHED_ALPHA` basket under TAA has such a threshold:
+**What's in the code.** The alpha test threshold counts `alphaThreshold()` in [`main.frag`](../../../Jivat/shader/materials/main.frag). In the G buffer, the `BK_HASHED_ALPHA` basket under TAA has such a threshold:
 
 ```
 порог = fract(IGN(пиксель) + хеш(ячейка UV 1/256) + 0,618 · (taaFrame mod 64))
 ```
 
-- `IGN` — pixel noise (interleaved gradient noise, already in use [`common.glsl`](../../../OpenGothic/shader/common.glsl)). Neighboring pixels get different thresholds, so the 3×3 box of the TAA resol takes the scatter and doesn't crop history.
+- `IGN` — pixel noise (interleaved gradient noise, already in use [`common.glsl`](../../../Jivat/shader/common.glsl)). Neighboring pixels get different thresholds, so the 3×3 box of the TAA resol takes the scatter and doesn't crop history.
 - Step of the Golden Ratio for each frame TAA. One pixel has thresholds per frames laid evenly, and the story averages the edge to a texel coating.
 - The hash of a texture cell gives different cards over one pixel different thresholds. Without it, the front strand would close the back strand, and the coatings would not fold.
 
@@ -224,11 +224,11 @@ After the 1–6 steps and acceptance, the hairstyle library begins (4 stage of t
 - **Noise on screen, not in the coordinates of the object, as in the Wyman.** The fragmented version of the G buffer is common to all types of interference, and the top version of the `_g` is common to the opaque and alpha test. The coordinate of the object would have to be handed over to each object in the world for a few baskets. At the threshold step on each frame, the binding of noise to the surface gives almost nothing: the pattern is still new in each frame. The TAA masking process is done and UE (`DitherTemporalAA`).
 - **The Occluder Pass HiZ.** It draws in the same depth as the G buffer (`Renderer::drawHiZ`) before it. If he drew a card with a 0,5, G buffer would find its depth in front of the skin that the hash opened, and there would be a hole in the eyebrows. Therefore, in HiZ, hashed baskets write only alpha texels ≈1.
 - **Shadows remain on 0,5 threshold on step 1.** The shadow of the eyebrows and eyelashes is less than a pixel, they do not estimate the hash in the shadows. The solution is on the step 2, by the shadow of the hairstyle.
-- **There was a mistake in the field sense.** `scene.taaActive` it was not "frame smooths TAA" but "shadows of VSM lights rotate samples across the frame" (`OPENGOTHIC_VSM_LAMP_TAA`, default switched off). `taaFrame` it was 0, and the first hash run did not include it. Now the signs of the species lie in `scene.viewFlags` (`VF_HIZ`, `VF_TAA`), `taaFrame` goes on TAAeh `taaActive` it's still just lamps.
+- **There was a mistake in the field sense.** `scene.taaActive` it was not "frame smooths TAA" but "shadows of VSM lights rotate samples across the frame" (`JIVAT_VSM_LAMP_TAA`, default switched off). `taaFrame` it was 0, and the first hash run did not include it. Now the signs of the species lie in `scene.viewFlags` (`VF_HIZ`, `VF_TAA`), `taaFrame` goes on TAAeh `taaActive` it's still just lamps.
 
-**Flag.** `BK_HASHED_ALPHA` it is only used in `MASK` from glTF (`Material::isAlphaTestRequired`). Alpha test of the original, such as foliage, remains on 0,5. Switch: `-hashalpha 0`, for test benchs `OPENGOTHIC_HASHED_ALPHA=0`.
+**Flag.** `BK_HASHED_ALPHA` it is only used in `MASK` from glTF (`Material::isAlphaTestRequired`). Alpha test of the original, such as foliage, remains on 0,5. Switch: `-hashalpha 0`, for test benchs `JIVAT_HASHED_ALPHA=0`.
 
-**Shooting.** Stand [`hair-clips.bench`](../../../scripts/bench/hair-clips.bench): the hero's face at three lights (noon at the market, midnight on the harbour street, a house with a hearth and a candle), three angles.  `OPENGOTHIC_HASHED_ALPHA=0` runs and `=1`. Clips lie outside git: `~/.local/share/gothic-ai/remaster/npc-hair/step1/`, comparison — `compare/mac-brows-0.5-vs-hash.mp4`.
+**Shooting.** Stand [`hair-clips.bench`](../../../scripts/bench/hair-clips.bench): the hero's face at three lights (noon at the market, midnight on the harbour street, a house with a hearth and a candle), three angles.  `JIVAT_HASHED_ALPHA=0` runs and `=1`. Clips lie outside git: `~/.local/share/gothic-ai/remaster/npc-hair/step1/`, comparison — `compare/mac-brows-0.5-vs-hash.mp4`.
 
 ![Mac, 75 % with MetalFX: 0,5 threshold on left, hash on right; candle house, day, candle in three quarters](step1-mac-brows.jpg)
 
@@ -265,13 +265,13 @@ Made Together: A Hair Without Glare Sign Changes Nothing on Screen Other Than a 
 - Recording material in `materials.json` receives `"hair": true`; in the `orm` slot, she has a map of the satin hair (R - shading, G - strand number, B - strand depth). The basket gets the flag `BK_HAIR`.
 - In G buffer (`main.frag`), this basket has a 4 bit of clues, and in `orm.b` instead of metal, the angle of the strand around the normal is written. Direction of the strand – where on the surface `v` grows: the `b` vector of the same basis that builds `mappedNormal()`. The root in the satin is on top, so it's the direction from root to tip.
 - Basis around normal (`hairFrame`, `common.glsl`) - without branches Duff 2017. It flips where `n.z` changes sign, so the shader of the G buffer takes the normal as it decodes the passage of light, not the original.
--  `OPENGOTHIC_HAIR_DEBUG=1` - hair shows the direction of the strand with color instead of light (`VF_HAIR_DEBUG` in `scene.viewFlags`).
+-  `JIVAT_HAIR_DEBUG=1` - hair shows the direction of the strand with color instead of light (`VF_HAIR_DEBUG` in `scene.viewFlags`).
 
 ![Direction of strands in color: Xardas Tower in front and behind, market, house with candle](step3-direction.jpg)
 
 The color flows from the forehead and temples to the tail knot. In this frame, part of the curls of the upper layers is an additional color: the card, which is located from the surface of the hairstyle, the normal top looks slightly from the camera, and the basis for derivatives is turned over. Sign corrected (`dot(n, cross(dpdx, dpdy))`), the frame after editing will not be reshooted: Ryzen queue was occupied.
 
-**Blick (step 4)** — [`hair_brdf.glsl`](../../../OpenGothic/shader/lighting/hair_brdf.glsl),  Karis formulas for Unreal: R, TT, TRT and soft diffuse term.  `hairBrdf()` stands next to `materialBrdf()` in the passages of the sun (`direct_light.frag`) and lamps (`light.frag`). Sky and samples (`ambient_light.frag`, `probe_ambient.frag`) illuminate hair as a matte surface of their color: the ORM channels in the hair are their own, metal and baked shading in them there is no.
+**Blick (step 4)** — [`hair_brdf.glsl`](../../../Jivat/shader/lighting/hair_brdf.glsl),  Karis formulas for Unreal: R, TT, TRT and soft diffuse term.  `hairBrdf()` stands next to `materialBrdf()` in the passages of the sun (`direct_light.frag`) and lamps (`light.frag`). Sky and samples (`ambient_light.frag`, `probe_ambient.frag`) illuminate hair as a matte surface of their color: the ORM channels in the hair are their own, metal and baked shading in them there is no.
 
 How different is it Karis:
 - **The color of the card is the visible color of the hair, not the pigment.** The scattered member returns it as it is, and the paths through the hair (TT, TRT) take its square: in Karis, scattering is the root of the base color.
@@ -365,7 +365,7 @@ Normal map is not needed: Karis did not find any use for it in good shadows, and
 - 2026-11-10 — user answers: glare on clips on the eye, on Mac easier - suits, strands - with their script of curves, step 1 started.
 - 2026-11-10 —  1 step: hashed alpha of their `MASK` under TAA, `hair-clips.bench` test benchs and `perf-face.bench`. Found and corrected: `taaActive` meant VSM lamps, Mac hash not turned on.  Mac and Ryzen clips removed, flickering in numbers higher than when 0,5 (Ryzen ×1,3–1,6, Mac ×1,5–4); acceptance user-eye.
 - 2026-11-10 — the user took a hash and hairstyle on the cards (2, [cards.md](cards.md)) and asked for a glare. The price of the hash on Mac is not domeren (run without a hash fell on timeout); the price of hair is measured with glare.
-- 2026-11-10 —  3–4 steps: a sign of hair in the material and basket, a strand angle in `orm.b`, a bit of 4 clues, a glare over Karis in the passages of the sun and lamps;  `hair-light.bench` test bench, debugging view `OPENGOTHIC_HAIR_DEBUG=1`. Found: without limiting the surface of the hairstyle, a sliding reflection illuminates the back of the head with the light of the lamp in front.
+- 2026-11-10 —  3–4 steps: a sign of hair in the material and basket, a strand angle in `orm.b`, a bit of 4 clues, a glare over Karis in the passages of the sun and lamps;  `hair-light.bench` test bench, debugging view `JIVAT_HAIR_DEBUG=1`. Found: without limiting the surface of the hairstyle, a sliding reflection illuminates the back of the head with the light of the lamp in front.
 - 2026-11-10 — user rejected the look of the hairstyle on the frames of the 2 step and "glare: stitched over textures". Analysis of causes and review of technologies — [quality.md](quality.md); proposed hairstyle strands and strands in the game with tapes, the decision is up to the user.
 - 2026-11-10 — user selected strands.  1: [strand-hair](groom.md) in Blender and its render in Cycles next to the concept – the standard hair type; user-acceptance.
 - 2026-11-11 — the user took the form of hairstyle strands and pointed to the artifacts of the beard. [Beard, mustache and hair bristles](beard.md): `beard.py` grow them by the color of the skin map and the indentations of the model's beard, the sheath from the render is removed, the painted beard is removed from the skin map. Acceptance of the user.

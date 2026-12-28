@@ -9,14 +9,14 @@ TASK=gothic-ai/remaster-harbour-motion; HOST=ryzen; STAGING=~/.local/share/gothi
 GQ="env GQ_OWNER=remaster-harbour-motion $ROOT/scripts/gq --host $HOST run --class quick"
 case "$1" in
 prepare)
-  rsync -a --delete --exclude=.git --exclude=build --exclude=__pycache__ "$ROOT/OpenGothic/" "$HOST:gothic-ai/remaster-engine/source/OpenGothic/"
+  rsync -a --delete --exclude=.git --exclude=build --exclude=__pycache__ "$ROOT/Jivat/" "$HOST:gothic-ai/remaster-engine/source/Jivat/"
   rsync -a --delete --exclude='/build*/' "$ROOT/scripts/convert/" "$HOST:gothic-ai/remaster-engine/source/scripts/convert/"
   rsync -a "$ROOT/scripts/content/capture-quality-pilot.sh" "$ROOT/scripts/content/capture-quality-pilot.py" \
     "$ROOT/scripts/base-ensure.sh" "$ROOT/scripts/ryzen_game.py" "$HOST:$TASK/scripts/"
   # as capture-quality-pilot.sh --remote-prepare, but two compilers in 4 GB: it fits beside a 16 GB batch job
   build='eval "$(python3 gothic-ai/remaster-harbour-motion/scripts/ryzen_game.py)"; t=$HOME/gothic-ai/remaster-engine
     export VULKAN_SDK=$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0 PATH=$HOME/.local/bin:$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0/bin:$PATH
-    cmake -S $t/source/OpenGothic -B $t/build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+    cmake -S $t/source/Jivat -B $t/build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
       -DCMAKE_CXX_FLAGS=-I$VULKAN_SDK/include -DCMAKE_EXE_LINKER_FLAGS=-L$VULKAN_SDK/lib >$t/build/configure.log 2>&1 || { tail -40 $t/build/configure.log; exit 1; }
     cmake --build $t/build --target Gothic2Notr --parallel ${PARALLEL:-2} >$t/build/build.log 2>&1 || { tail -60 $t/build/build.log; exit 1; }
     tail -3 $t/build/build.log'

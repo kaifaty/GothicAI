@@ -9,7 +9,7 @@
 # 19 and 20), their takes with them. Content from scripts/content/anim/finish_set.py (strikes-finish.json); the look
 # is judged by Claude from the clips, anim_pop at the switches next to Gothic's own attacks. After a goto ~2 s on
 # the ground before `ani`.
-# WORLD=NEWWORLD.ZEN TIMEOUT=900 OPENGOTHIC_CONTENT=/abs/content
+# WORLD=NEWWORLD.ZEN TIMEOUT=900 JIVAT_CONTENT=/abs/content
 seed 73013
 cheat god
 set time 12 0

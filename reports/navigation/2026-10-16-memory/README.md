@@ -8,7 +8,7 @@ Minute Forgetting checked with neutral keys: **0,772924 → 0,096816**. Complete
 
 ## Device and channels
 
-[NavigationMemory](../../../OpenGothic/common/game/navigationmemory.h) he only takes `NavigationEye::samples()` and his own body posture: legs, direction, playing time. The module does not have access to the world, physics, navigation grid or path network. [Implementation](../../../OpenGothic/common/game/navigationmemory.cpp) stores world coordinates in two ring windows:
+[NavigationMemory](../../../Jivat/common/game/navigationmemory.h) he only takes `NavigationEye::samples()` and his own body posture: legs, direction, playing time. The module does not have access to the world, physics, navigation grid or path network. [Implementation](../../../Jivat/common/game/navigationmemory.cpp) stores world coordinates in two ring windows:
 
 | Scope | Size | cell | Rastrest |
 |---|---:|---:|---:|
@@ -36,11 +36,11 @@ For each testimony:
 
 All settings are collected in `NavigationMemory::Constants`: **τ fixed = 30 with**, **τ mobile = 5 with**, **λ = 30 m**, **step = 50 cm**, earth at `normalY ≥ 0,7`, wall at `|normalY| ≤ 0,3`, admission of denial of hit **25 cm**. These are the starting numbers for subsequent adjustment. The grids occupy about **2,37 MiB/NPC**, two arrays are issued - another **0,43 MiB/NPC**, without small time buffers and rays.
 
-[Stand teams](../../../OpenGothic/common/game/navigationmemorybench.cpp): `memory on|off <actor>`, `memory snapshot <tag> <actor>`, `memory measure begin <tag>` / `memory measure end`. Number indicates participant `eye setup`;  `id:<текущий world ID>` and instance name are also available. `all` includes the entire pool prepared. After `off → on`, memory begins again. `memory keys` it only transmits the command to the existing `keys` on the current one ID; the keyboardist himself hasn't changed. Images - `memory-snapshots.jsonl`, measurements - `memory-spans.jsonl` and `memory-timing.jsonl`. The bridge hasn't changed.
+[Stand teams](../../../Jivat/common/game/navigationmemorybench.cpp): `memory on|off <actor>`, `memory snapshot <tag> <actor>`, `memory measure begin <tag>` / `memory measure end`. Number indicates participant `eye setup`;  `id:<текущий world ID>` and instance name are also available. `all` includes the entire pool prepared. After `off → on`, memory begins again. `memory keys` it only transmits the command to the existing `keys` on the current one ID; the keyboardist himself hasn't changed. Images - `memory-snapshots.jsonl`, measurements - `memory-spans.jsonl` and `memory-timing.jsonl`. The bridge hasn't changed.
 
 ## Table 1. Contract without Assets
 
-Goal **`check-navigation-memory`**, [synthetic](../../../OpenGothic/tests/navigation_memory_contract.cpp), [check-out](raw/contract.txt).  Ryzen went all-in on.
+Goal **`check-navigation-memory`**, [synthetic](../../../Jivat/tests/navigation_memory_contract.cpp), [check-out](raw/contract.txt).  Ryzen went all-in on.
 
 | Verification | Result |
 |---|---|

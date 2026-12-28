@@ -1,5 +1,5 @@
 # Uncaptured normal app cadence: 30 seconds of walking to and fro in the tavern lane.
-# Requires OPENGOTHIC_ENABLE_APP_CADENCE=ON in CMake. Do not use video FPS as game FPS.
+# Requires JIVAT_ENABLE_APP_CADENCE=ON in CMake. Do not use video FPS as game FPS.
 seed 73013
 cheat god
 set time 12 0

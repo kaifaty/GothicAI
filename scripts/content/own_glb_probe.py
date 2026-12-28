@@ -2,7 +2,7 @@
 """A staging set that answers by one filming how the engine draws a card of an own GLB with an alpha mask.
 
     uv run --no-project --with numpy --with scipy --with pillow python scripts/content/own_glb_probe.py glb-probe-2
-    TEMPEST_WINDOW_SIZE=2560x1440 OPENGOTHIC_CONTENT=~/.local/share/gothic-ai/content-staging/glb-probe-2 \
+    TEMPEST_WINDOW_SIZE=2560x1440 JIVAT_CONTENT=~/.local/share/gothic-ai/content-staging/glb-probe-2 \
         scripts/bench.sh own-glb-probe <out>
 
 Panels of 40 cm hang in the air over the meadow of the `ledge` view (scripts/bench/own-glb-probe.bench shoots them

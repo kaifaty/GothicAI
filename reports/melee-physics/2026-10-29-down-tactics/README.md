@@ -23,7 +23,7 @@ scripts/melee-balance-remote.sh sync --run-name down-tactics-v1
 scripts/melee-balance-remote.sh build --run-name down-tactics-v1
 # A cold cache needs the base prepared with the matching converter first.
 scripts/gq run --class quick --threads 6 --mem 8G --max 1200 --name down-tactics-base -- \
-  bash -lc 'task_root="$HOME/gothic-ai/melee-balance"; OPENGOTHIC_BASE= OPENGOTHIC_BASE_CACHE="$task_root/base-cache" OPENGOTHIC_BASE_STORE=/mnt/shared/gothic-ai/melee-balance "$task_root/build/opengothic/content-convert" resolve-base "$HOME/gothic-ai/body-baseline/assets"'
+  bash -lc 'task_root="$HOME/gothic-ai/melee-balance"; JIVAT_BASE= JIVAT_BASE_CACHE="$task_root/base-cache" JIVAT_BASE_STORE=/mnt/shared/gothic-ai/melee-balance "$task_root/build/jivat/content-convert" resolve-base "$HOME/gothic-ai/body-baseline/assets"'
 scripts/melee-balance-remote.sh run --episodes 64 --seed 100000 --timeout-ms 60000 \
   --series native-posture-on-1h,native-posture-on-2h,p30-posture-on-1h --run-name down-tactics-v1
 scripts/melee-balance-remote.sh report \

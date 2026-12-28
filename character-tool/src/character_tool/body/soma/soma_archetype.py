@@ -3,7 +3,7 @@
 Bakes Gothic's heroic proportions (athletic deltoid/biceps/forearm/chest/thigh sculpt, masculine neck,
 monotonic diagonal trapezius slope, 55.8 cm Gothic arm length normalization, and Neck2 50% twist bone
 via reparenting Head -> Neck1) into a reusable base mesh/rig before garment fitting, weight transfer,
-or texture baking so Blender and OpenGothic stay strictly 1:1.
+or texture baking so Blender and Jivat stay strictly 1:1.
 """
 from __future__ import annotations
 

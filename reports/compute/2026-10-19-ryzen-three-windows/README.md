@@ -88,7 +88,7 @@ Screen — 1920×1080. Tempest now the `TEMPEST_WINDOW_SIZE` is observed and `Ma
 
 Launches: `LLM=fake`, `TIMEOUT=600`, three different `RYZEN_WORKTREE`. Used a copy of the new `gq` in the task directory. The general queue issued for each round of reservations **quiet, 12 streams, 15 GB RAM, 6 GB VRAM, all slots**; inside were three shared applications on 4 stream / 5 GB / 2 GB with life check armor. For measurement, the previous exceptions forced to divide slots only in the local SSH helper. This is three games in a quiet machine; the rules of `gq` classes have not changed.
 
-Duration – time of game order without downloading source, assembly and queue. FPS — sum of frames/sum of time of full 10-second intervals from the existing `OPENGOTHIC_FPS_LOG=1`  AppCadence; includes loading and time after completion of shorter adjacent games. Single launches below - on the same final binary. `memory_peak` — all cgroup, including page cache, in GB.
+Duration – time of game order without downloading source, assembly and queue. FPS — sum of frames/sum of time of full 10-second intervals from the existing `JIVAT_FPS_LOG=1`  AppCadence; includes loading and time after completion of shorter adjacent games. Single launches below - on the same final binary. `memory_peak` — all cgroup, including page cache, in GB.
 
 | Scenario | Mode | Result (code) | Seconds | Medium FPS | `memory_peak`, GiB | `oom_kill` | Application/slot |
 | --- | --- | --- | ---: | ---: | ---: | ---: | --- |

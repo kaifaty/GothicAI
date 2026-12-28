@@ -8,20 +8,20 @@
 #
 # scripts/fracture.sh [all|extract|cut|verify]
 # scripts/fracture.sh content <content-dir> [--verify]
-# env: GOTHIC_DIR (game installation), OPENGOTHIC_FRACTURE (cache directory),
+# env: GOTHIC_DIR (game installation), JIVAT_FRACTURE (cache directory),
 #      FRACTURE_SEED=601, FRACTURE_PIECES=12 (8–20).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 GOTHIC_DIR="${GOTHIC_DIR:-/Volumes/DevSSD/Dev/games/Gothic II}"
-FRACTURE_DIR="${OPENGOTHIC_FRACTURE:-$HOME/.local/share/gothic-ai/fracture}"
+FRACTURE_DIR="${JIVAT_FRACTURE:-$HOME/.local/share/gothic-ai/fracture}"
 
 extract() {
-  local bin="$FRACTURE_DIR/bin/fracture-extract" build="$ROOT/OpenGothic/build"
+  local bin="$FRACTURE_DIR/bin/fracture-extract" build="$ROOT/Jivat/build"
   mkdir -p "$FRACTURE_DIR/bin" "$FRACTURE_DIR/source"
   if [ ! -x "$bin" ] || [ "$ROOT/scripts/fracture/extract.cpp" -nt "$bin" ]; then
     if [ -f "$build/lib/ZenKit/libzenkit.a" ]; then
       c++ -std=c++20 -O2 -DZKNO_REM=1 -D_ZK_WITH_MMAP=1 \
-        -I"$ROOT/OpenGothic/lib/ZenKit/include" \
+        -I"$ROOT/Jivat/lib/ZenKit/include" \
         "$ROOT/scripts/fracture/extract.cpp" "$build/lib/ZenKit/libzenkit.a" \
         "$build/lib/ZenKit/vendor/libsquish/libsquish.a" "$build/libminiz.a" -o "$bin"
     else
@@ -30,7 +30,7 @@ extract() {
       cp "$FRACTURE_DIR/build/fracture-extract" "$bin"
     fi
   fi
-  "$bin" "$GOTHIC_DIR" "$FRACTURE_DIR/source" "$ROOT/OpenGothic/data/destructible-vobs.csv"
+  "$bin" "$GOTHIC_DIR" "$FRACTURE_DIR/source" "$ROOT/Jivat/data/destructible-vobs.csv"
 }
 
 cut() {
@@ -44,7 +44,7 @@ content() {
     echo "usage: scripts/fracture.sh content <content-dir> [--verify]" >&2
     exit 2
   fi
-  local build="$ROOT/OpenGothic/build/fracture-content"
+  local build="$ROOT/Jivat/build/fracture-content"
   cmake -S "$ROOT/scripts/fracture" -B "$build" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5
   cmake --build "$build" --target fracture-gltf-extract -j2

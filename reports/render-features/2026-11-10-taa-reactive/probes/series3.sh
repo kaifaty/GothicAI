@@ -11,7 +11,7 @@ mkdir -p "$RUNS"; echo $$ > "$RUNS/runner.pid"
 log() { echo "$(date +%H:%M:%S) $*" | tee -a "$RUNS/series.log"; }
 for item in "$@"; do
   tag="${item%%:*}"; rest="${item#*:}"; bin="${rest%%:*}"; envs="${rest#*:}"
-  penv="OPENGOTHIC_GPU_PASSES=1 ${envs//,/ }"
+  penv="JIVAT_GPU_PASSES=1 ${envs//,/ }"
   for attempt in 1 2 3; do
     [ -f "$RUNS/STOP" ] && { log "stop file"; exit 0; }
     (( $(date +%s) < DEADLINE )) || { log "deadline"; exit 0; }

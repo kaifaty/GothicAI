@@ -2,7 +2,7 @@
 
 First test of achievement with the real model (`--llm chatgpt`) and with the real artist (`codex exec` `image_gen`). Game on Mac, new game, frames shot by the engine itself test bench [`live.bench`](live.bench) (`ui on`, frame every 3 s a snippet of the game).
 
-The server started like this: `gothic-ai serve --llm chatgpt --no-tts --no-voice --no-quick --no-brain --no-showrunner --no-director`. The server console reads commands from fifo. The actions of the hero were caused by the team `debug kill instance=<npc> by=PLAYER`play-- `GOTHIC_AI_URL`, `OPENGOTHIC_BENCH` and `-window -devmode -nomenu -nointro`.
+The server started like this: `gothic-ai serve --llm chatgpt --no-tts --no-voice --no-quick --no-brain --no-showrunner --no-director`. The server console reads commands from fifo. The actions of the hero were caused by the team `debug kill instance=<npc> by=PLAYER`play-- `GOTHIC_AI_URL`, `JIVAT_BENCH` and `-window -devmode -nomenu -nointro`.
 
 ## Runs
 

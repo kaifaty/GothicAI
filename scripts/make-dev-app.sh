@@ -4,29 +4,29 @@
 # are picked up. The launcher runs the game from inside this bundle when it exists.
 #
 #   scripts/make-dev-app.sh
-#   open -n "OpenGothic/build/opengothic/OpenGothic Dev.app" --args -g "/path/to/Gothic II" -devmode
+#   open -n "Jivat/build/jivat/Jivat Dev.app" --args -g "/path/to/Gothic II" -devmode
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="$ROOT/OpenGothic/build/opengothic"
-APP="$OUT/OpenGothic Dev.app"
+OUT="$ROOT/Jivat/build/jivat"
+APP="$OUT/Jivat Dev.app"
 
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 ln -sf "../../../Gothic2Notr" "$APP/Contents/MacOS/Gothic2Notr"
 ln -sf "../../../content-convert" "$APP/Contents/MacOS/content-convert"
-# OpenGothic's own icon (a Windows .ico holding one 246x256 PNG), squared, in every size the Dock and
+# Jivat's own icon (a Windows .ico holding one 246x256 PNG), squared, in every size the Dock and
 # Finder ask for, as .icns
-if [ -f "$ROOT/OpenGothic/icon.ico" ]; then
+if [ -f "$ROOT/Jivat/icon.ico" ]; then
   TMP="$(mktemp -d)"
-  sips -s format png "$ROOT/OpenGothic/icon.ico" --out "$TMP/icon.png" >/dev/null
+  sips -s format png "$ROOT/Jivat/icon.ico" --out "$TMP/icon.png" >/dev/null
   sips -p 256 256 "$TMP/icon.png" --out "$TMP/square.png" >/dev/null
-  SET="$TMP/OpenGothic.iconset"
+  SET="$TMP/Jivat.iconset"
   mkdir "$SET"
   for size in 16 32 128 256 512; do
     sips -z "$size" "$size" "$TMP/square.png" --out "$SET/icon_${size}x${size}.png" >/dev/null
     sips -z "$((size * 2))" "$((size * 2))" "$TMP/square.png" --out "$SET/icon_${size}x${size}@2x.png" >/dev/null
   done
-  iconutil -c icns "$SET" -o "$APP/Contents/Resources/OpenGothic.icns"
+  iconutil -c icns "$SET" -o "$APP/Contents/Resources/Jivat.icns"
   rm -rf "$TMP"
 fi
 cat >"$APP/Contents/Info.plist" <<'PLIST'
@@ -34,11 +34,11 @@ cat >"$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>OpenGothic Dev</string>
-  <key>CFBundleDisplayName</key><string>OpenGothic Dev</string>
-  <key>CFBundleIdentifier</key><string>dev.gothic-ai.opengothic</string>
+  <key>CFBundleName</key><string>Jivat Dev</string>
+  <key>CFBundleDisplayName</key><string>Jivat Dev</string>
+  <key>CFBundleIdentifier</key><string>dev.gothic-ai.jivat</string>
   <key>CFBundleExecutable</key><string>Gothic2Notr</string>
-  <key>CFBundleIconFile</key><string>OpenGothic</string>
+  <key>CFBundleIconFile</key><string>Jivat</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1</string>
   <key>NSHighResolutionCapable</key><true/>

@@ -179,11 +179,11 @@ case "$1:$ISLAND_TEST_FAILURE" in
   -S:configure|--build:build) exit 9 ;;
 esac
 if [ "$1" = --build ]; then
-  mkdir -p "$2/opengothic" "$2/island"
-  binary="$2/opengothic/gothic-island-program-test"
+  mkdir -p "$2/jivat" "$2/island"
+  binary="$2/jivat/gothic-island-program-test"
   printf '%s\n' '#!/bin/sh' 'test "$ISLAND_TEST_FAILURE" != contract' > "$binary"
   chmod +x "$binary"
-  cp "$binary" "$2/opengothic/engine-island"
+  cp "$binary" "$2/jivat/engine-island"
 fi
 """, encoding='utf-8', newline='\n')
     cmake.chmod(0o755)
@@ -203,7 +203,7 @@ fi
     calls = (tmp_path / 'cmake.calls').read_text(encoding='utf-8').splitlines()
     assert calls == (['-S'] if failure == 'configure' else ['-S', '--build'])
     if not expected:
-        assert (state / 'run/runtime/opengothic/engine-island').is_file()
+        assert (state / 'run/runtime/jivat/engine-island').is_file()
         assert (state / 'run/runtime/island').is_dir()
         assert not (state / 'build').exists()
 
@@ -217,7 +217,7 @@ def windows_evidence(folder):
         platform='windows',
         trace_format='win-etw-v1',
         run_root=r'D:\gothic-ai\e2e\wt\island\run-1',
-        binary_dir=r'D:\gothic-ai\e2e\wt\island\build\opengothic',
+        binary_dir=r'D:\gothic-ai\e2e\wt\island\build\jivat',
         uid=0,
         root_pid=4242,
         program_exit=0,
@@ -236,10 +236,10 @@ def windows_evidence(folder):
     trace_lines = [
         dict(kind='meta', format='win-etw-v1', root_pid=4242, pids=[4242], device_map=device_map,
              lost=dict(events=0, buffers=0)),
-        dict(kind='process_start', pid=4242, ppid=100, image=r'\Device\HarddiskVolume4\gothic-ai\e2e\wt\island\build\opengothic\engine-island.exe'),
+        dict(kind='process_start', pid=4242, ppid=100, image=r'\Device\HarddiskVolume4\gothic-ai\e2e\wt\island\build\jivat\engine-island.exe'),
         dict(kind='file', id=12, pid=4242, path=r'\Device\HarddiskVolume3\Windows\System32\vulkan-1.dll'),
         dict(kind='file', id=12, pid=4242, path=r'\Device\HarddiskVolume4\gothic-ai\e2e\wt\island\run-1\data\sand.dds'),
-        dict(kind='file', id=12, pid=4242, path=r'\Device\HarddiskVolume4\gothic-ai\e2e\wt\island\build\opengothic\Tempest.dll'),
+        dict(kind='file', id=12, pid=4242, path=r'\Device\HarddiskVolume4\gothic-ai\e2e\wt\island\build\jivat\Tempest.dll'),
         dict(kind='process_exit', pid=4242, exit_code=0),
     ]
     with gzip.open(folder / 'etw-trace.jsonl.gz', 'wt', encoding='utf-8') as trace:

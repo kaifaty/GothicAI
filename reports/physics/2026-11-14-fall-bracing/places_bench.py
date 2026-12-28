@@ -6,7 +6,7 @@
 The pair of `look_bench.py` at two places. The victim stands between the hero's first spot and the attacker, who is
 `near` in front of the hero, and falls against the hero's first facing: `face uphill` makes it a fall downhill, a hero
 with his back to a wall a fall into it. Each fall is filmed twice from its side, the second time slowed three times.
-Run it with RAGDOLL_BRACE=0 OPENGOTHIC_BRACE_MEASURE=1 and with RAGDOLL_BRACE=1 and pair the takes by name.
+Run it with RAGDOLL_BRACE=0 JIVAT_BRACE_MEASURE=1 and with RAGDOLL_BRACE=1 and pair the takes by name.
 """
 import math
 from pathlib import Path

@@ -129,58 +129,20 @@ function Get-RunnerHashes([string]$Directory) {
     return $files
 }
 
-# The cache's current pointer names one base, so a build with another importer format would import the
-# installation again although its own base is still there. Returns that base's fingerprint, or nothing.
-function Find-RunnerBase([string]$Cache, [string]$Converter, [string]$GothicDir) {
-    if (!(Test-Path -LiteralPath $Cache -PathType Container)) { return }
-    $formats = & $Converter formats
-    if ($LASTEXITCODE -ne 0) { return }
-    $formats = $formats | ConvertFrom-Json
-    $installed = @(Get-ChildItem -LiteralPath (Join-Path $GothicDir 'Data') -File | Where-Object { $_.Extension -eq '.vdf' })
-    $ready = Get-ChildItem -LiteralPath $Cache -Directory |
-        Where-Object { $_.Name -match '^[a-f0-9]{64}$' } | Sort-Object LastWriteTime -Descending
-    foreach ($entry in $ready) {
-        $file = Join-Path $entry.FullName 'base.json'
-        if (!(Test-Path -LiteralPath $file -PathType Leaf)) { continue }
-        $base = [IO.File]::ReadAllText($file) | ConvertFrom-Json
-        if ($base.format_sha256 -ne $formats.base -or !$base.native_script_base -or
-            $base.native_script_base.catalog_version -ne $formats.catalog_version) { continue }
-        # A fingerprint selects without looking at the installation, so any change to it since the import
-        # leaves the choice to the converter.
-        $made = (Get-Item -LiteralPath $file).LastWriteTimeUtc
-        $same = @($base.archives).Count -eq $installed.Count
-        $sources = @($base.archives | ForEach-Object { @{ Path = "Data/$($_.name)"; Size = $_.size } }) +
-                   @($base.loose_files | ForEach-Object { @{ Path = $_.path; Size = $_.size } })
-        foreach ($source in $sources) {
-            if (!$same) { break }
-            $current = [IO.FileInfo]::new((Join-Path $GothicDir $source.Path))
-            $same = $current.Exists -and $current.Length -eq $source.Size -and $current.LastWriteTimeUtc -lt $made
-        }
-        if ($same) { return $entry.Name }
-    }
-}
-
 function Resolve-RunnerBase([string]$RunnerRoot, [string]$ExePath, [string]$GothicDir) {
     Assert-RunnerSpace $RunnerRoot
     $converter = Join-Path (Split-Path -Parent $ExePath) 'content-convert.exe'
     if (!(Test-Path -LiteralPath $converter -PathType Leaf)) { throw "Missing converter: $converter" }
     # Keep the runner's shared cache separate from the player's current pointers.
     # BaseStore owns fingerprint selection, .use leases and eviction.
-    $env:OPENGOTHIC_BASE_CACHE = Join-Path $RunnerRoot 'base-cache'
-    foreach ($key in 'OPENGOTHIC_BASE','OPENGOTHIC_BASE_FINGERPRINT','OPENGOTHIC_VIDEOS_FINGERPRINT','OPENGOTHIC_BASE_STORE') {
+    $env:JIVAT_BASE_CACHE = Join-Path $RunnerRoot 'base-cache'
+    foreach ($key in 'JIVAT_BASE','JIVAT_BASE_FINGERPRINT','JIVAT_VIDEOS_FINGERPRINT','JIVAT_BASE_STORE') {
         Remove-Item "Env:$key" -ErrorAction SilentlyContinue
     }
-    $selected = $null
-    $fingerprint = Find-RunnerBase $env:OPENGOTHIC_BASE_CACHE $converter $GothicDir
-    if ($fingerprint) {
-        $env:OPENGOTHIC_BASE_FINGERPRINT = $fingerprint
-        try { $selected = & $converter resolve $GothicDir } finally { Remove-Item Env:OPENGOTHIC_BASE_FINGERPRINT }
-        if ($LASTEXITCODE -ne 0) { $selected = $null }
-    }
-    if (!$selected) { $selected = & $converter resolve $GothicDir }
+    $selected = & $converter resolve $GothicDir
     if ($LASTEXITCODE -ne 0 -or !$selected) { throw "Ryzen: base resolution failed ($LASTEXITCODE)" }
     $selected = [IO.Path]::GetFullPath($selected.Trim())
-    if ((Split-Path -Parent $selected) -ne $env:OPENGOTHIC_BASE_CACHE -or
+    if ((Split-Path -Parent $selected) -ne $env:JIVAT_BASE_CACHE -or
         (Split-Path -Leaf $selected) -notmatch '^[a-f0-9]{64}$' -or
         !(Test-Path -LiteralPath (Join-Path $selected 'base.json') -PathType Leaf)) {
         throw "Ryzen: invalid converter result $selected"
@@ -265,7 +227,7 @@ function Get-RunnerRoot {
 
 function Get-RunnerOptions([string]$BuildType, [switch]$Benchmark) {
     "-DCMAKE_BUILD_TYPE=$BuildType"
-    if ($Benchmark) { '-DOPENGOTHIC_ENABLE_FRAME_PROFILE=ON', '-DOPENGOTHIC_ENABLE_APP_CADENCE=ON' }
+    if ($Benchmark) { '-DJIVAT_ENABLE_FRAME_PROFILE=ON', '-DJIVAT_ENABLE_APP_CADENCE=ON' }
 }
 
 function Get-RunnerConfig([string]$Slot) {
@@ -292,7 +254,7 @@ function Get-RunnerSlotOrder([string]$RunnerRoot, [string]$Source, [string[]]$Op
     foreach ($index in 1, 2) {
         $slot = Join-Path $RunnerRoot "island-pool\slot-$index"
         $build = Join-Path $slot 'build'
-        $tree = if ($Source) { $Source } else { Join-Path $slot 'source\OpenGothic' }
+        $tree = if ($Source) { $Source } else { Join-Path $slot 'source\Jivat' }
         try {
             Assert-RunnerPath $build $RunnerRoot
             $marker = Join-Path $slot '.island-slot'
@@ -369,6 +331,7 @@ function Get-RunnerCompilerFlags([string]$Slot) {
     @('-DCMAKE_POLICY_DEFAULT_CMP0141=NEW', '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded',
       '-DGENERATE_DEBUG_SYMBOLS=OFF', '-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON',
       "-DCMAKE_C_COMPILER_LAUNCHER=$launcher", "-DCMAKE_CXX_COMPILER_LAUNCHER=$launcher")
+    # Reuse the pre-rename dependency cache on the shared Windows runner.
     $deps = 'D:\Games\GothicAI\OpenGothic\build\_deps'
     foreach ($dep in 'ixwebsocket', 'directxshadercompiler') {
         $path = "$deps\$dep-src"
@@ -437,7 +400,7 @@ function Assert-RunnerDeps([string]$Build) {
 }
 
 function Copy-RunnerTarget([string]$Build, [string]$Target, [string]$Destination) {
-    $bin = Join-Path $Build 'opengothic'
+    $bin = Join-Path $Build 'jivat'
     [void][IO.Directory]::CreateDirectory($Destination)
     Copy-Item -LiteralPath "$bin\$Target.exe" -Destination $Destination -Force
     Copy-Item -Path "$bin\*.dll" -Destination $Destination -Force

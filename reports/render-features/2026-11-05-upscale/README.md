@@ -96,7 +96,7 @@ The traps that follow from this:
 | TAA | 1a in internal resolution: Halton 8 phase, history RGBA16F, resolution to the bloom, RCAS, reset on slices | `common/graphics/taa.*`, `shader/antialiasing/taa_resolve.frag`, `Renderer::drawTaa` |
 | Motion vectors | no texture. The camera vector is considered by depth (`Taa::reprojection`) inside itself | `taa_resolve.frag` |
 | Depth | `Depth32F`, (straight = 1,0) → `depthReversed = false` | `renderer.cpp`, `direct_light.frag` |
-| Measurement | encoder intervals (`OPENGOTHIC_GPU_PASSES=1`), `perf.sh` with `PERF_VID_RES`, frames and clips of the test bench | `scripts/perf.sh`, `scripts/bench.sh` |
+| Measurement | encoder intervals (`JIVAT_GPU_PASSES=1`), `perf.sh` with `PERF_VID_RES`, frames and clips of the test bench | `scripts/perf.sh`, `scripts/bench.sh` |
 
 ## Way: Steps
 

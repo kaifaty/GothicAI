@@ -82,7 +82,7 @@ Each phase is behind the switch (default switch), the default switch is the user
 
 ## Journal: Diagnostics of price by class (decisive)
 
-2026-11-27, dev-ubuntu, 10k, hero one, 45 frames, `OPENGOTHIC_FAR_CLASS_PROFILE=1` (Simplified-ticks by class of movement, helper `npcfarclass.cpp`):
+2026-11-27, dev-ubuntu, 10k, hero one, 45 frames, `JIVAT_FAR_CLASS_PROFILE=1` (Simplified-ticks by class of movement, helper `npcfarclass.cpp`):
 
 | Class class | ms/frame | Tikov | μ/NPC tick |
 |---|---:|---:|---:|
@@ -118,7 +118,7 @@ Floor bypass branch removed from code. The city couple didn't run for her. Artif
 
 ### Early Distance Checking: Measurement 10k
 
-The first `OPENGOTHIC_NPC_PAIR_BOUNDS_FIRST=1` version in `DynamicWorld::NpcBodyList::hasCollision` checked the geometric boundaries of the pair before the reference to the `PhysicsHost`. Contact formula, circumvention order and native walking in case of `WayHeights` failure remained the same. The number of couples that are being moved has not yet decreased. Measurement and daily reconciliation below refer to this version.
+The first `JIVAT_NPC_PAIR_BOUNDS_FIRST=1` version in `DynamicWorld::NpcBodyList::hasCollision` checked the geometric boundaries of the pair before the reference to the `PhysicsHost`. Contact formula, circumvention order and native walking in case of `WayHeights` failure remained the same. The number of couples that are being moved has not yet decreased. Measurement and daily reconciliation below refer to this version.
 
 **The result: the logic of the world is faster 21,5 times with the same physical tics.** One additional run of `society-npc-scale` on the dev-ubuntu. OFF control - saved `class-10k`, `0d4077295`; ON - same base plus only editing `dynamicworld.cpp` (`4d7e95197`).  `NEWWORLD.ZEN`, seed 73106, class profiling included, 11 053 NPC. ON assembly took 336 s, test bench 55 s, output 0.
 
@@ -137,7 +137,7 @@ Reconciliation: all 3090 messages about the transition to native movement coinci
 
 ### Daily reconciliation of the distance filter
 
-**Both magazines coincided by chance.** One `npc-day-parity` run on dev-ubuntu with `OPENGOTHIC_NPC_PAIR_BOUNDS_FIRST=1` (`4d7e95197`) was compared to a `parity-off` run on the same base, without bypassing the gender check. It is a regular world without clones: `NEWWORLD.ZEN`, `auto`, seed 73106,  RNG, 1440 game minutes. `npc_day_parity.py` with the `6c` and `--require-journal-identical true` tolerances passed.
+**Both magazines coincided by chance.** One `npc-day-parity` run on dev-ubuntu with `JIVAT_NPC_PAIR_BOUNDS_FIRST=1` (`4d7e95197`) was compared to a `parity-off` run on the same base, without bypassing the gender check. It is a regular world without clones: `NEWWORLD.ZEN`, `auto`, seed 73106,  RNG, 1440 game minutes. `npc_day_parity.py` with the `6c` and `--require-journal-identical true` tolerances passed.
 
 - 304 028  1052 NPC pairs without a hero; maximum difference of coordinates - 0 m.  SHA-256 matched the full `npc-day.csv`, including the hero, and separately `npc-day-events.csv`: all 12 262 events coincided time, order and content.
 - In both runs there were two failures to check the support and 1602 tick of native movement after failure. Time of day by magazine: 459 s OFF, 458 s ON; ×21,5 is measured on a mass spawn, not on a regular day.
@@ -156,7 +156,7 @@ Next measurement is **one `society-npc-scale` on dev-ubuntu, budget to 15 min qu
 
 ### Phase A - Prototype Walking
 
-`OPENGOTHIC_SOCIETY_WALK=1` (default off). The prototype does not depend on the unloading and shadow model. It marks the allowed segment after the native tick, uses the regular phase / time of movement and transfers the work to the short performer in the original position of the bypass NPC. In shorter steps, the controller reuses the term mask of the current dispatcher, rather than starting the second stage. With a normal lockstep 33 ms, positions are updated with the same steps; the gain should give a pass of the general tick, not a rarefaction of the trajectory.  `society_walk_steps`, `society_walk_actors`, `society_walk_returns`, `society_walk_deferred` counters are published in `npcscale stats`.
+`JIVAT_SOCIETY_WALK=1` (default off). The prototype does not depend on the unloading and shadow model. It marks the allowed segment after the native tick, uses the regular phase / time of movement and transfers the work to the short performer in the original position of the bypass NPC. In shorter steps, the controller reuses the term mask of the current dispatcher, rather than starting the second stage. With a normal lockstep 33 ms, positions are updated with the same steps; the gain should give a pass of the general tick, not a rarefaction of the trajectory.  `society_walk_steps`, `society_walk_actors`, `society_walk_returns`, `society_walk_deferred` counters are published in `npcscale stats`.
 
 In the tolerance only live Simplified/Far2 person in a calm walk or run, without a queue of actions, on a confirmed internal area; visibility, shadow and proximity are checked in the remaining segment. Tops, route opening/finishing, class dates, unconfirmed support, interactive activities and special states remain in the usual tick. In the short step, the previous position, walking layer and local animated events are saved; the entry into physics and spatial cells remains native and consistent. No tolerance marker retained. Moving in parallel is not counted yet: first you need to check that the reduction of the general tick really works and does not change the game.
 

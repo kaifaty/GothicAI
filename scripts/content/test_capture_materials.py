@@ -34,7 +34,7 @@ def test_waiting_captures_do_not_share_runtime(tmp_path):
     shutil.copy2(SCRIPT, script)
     shutil.copy2(SCRIPT.parents[1] / "base-ensure.sh", repo / "scripts/base-ensure.sh")
     shutil.copy2(SCRIPT.parents[1] / "ryzen_game.py", repo / "scripts/ryzen_game.py")
-    engine_source = repo / "OpenGothic/source.cpp"
+    engine_source = repo / "Jivat/source.cpp"
     engine_source.parent.mkdir()
     engine_source.write_bytes(b"fixture engine source")
     digest = hashlib.sha256(b"source.cpp\0" + hashlib.sha256(engine_source.read_bytes()).digest()).hexdigest()
@@ -110,7 +110,7 @@ raise SystemExit(subprocess.call(command, env=remote_env))
     try:
         for variant in ("A", "B"):
             # B changes every previously shared input while A waits for admission.
-            executable(binary, f"OPENGOTHIC_CONTENT engine-{variant}\n")
+            executable(binary, f"JIVAT_CONTENT engine-{variant}\n")
             executable(binary.with_name("content-convert"), "#!/bin/sh\nexit 0\n")
             (tools / "gpu-nvidia.py").write_text(f"gpu-{variant}")
             (tools / "discard-ffmpeg.sh").write_text(f"ffmpeg-{variant}")
@@ -128,13 +128,13 @@ import json
 from pathlib import Path
 import sys
 root = Path(sys.argv[1])
-files = ('build/opengothic/Gothic2Notr', 'save_slot_1.sav', 'gpu-nvidia.py', 'discard-ffmpeg.sh')
+files = ('build/jivat/Gothic2Notr', 'save_slot_1.sav', 'gpu-nvidia.py', 'discard-ffmpeg.sh')
 data = {name: (root / name).read_text() for name in files}
 data['runner'] = 'VARIANT'
 import os
 data['game'] = os.environ['GOTHIC_DIR']
-data['base'] = os.environ['OPENGOTHIC_BASE_FINGERPRINT']
-data['videos'] = os.environ['OPENGOTHIC_VIDEOS_FINGERPRINT']
+data['base'] = os.environ['JIVAT_BASE_FINGERPRINT']
+data['videos'] = os.environ['JIVAT_VIDEOS_FINGERPRINT']
 Path(sys.argv[2]).write_text(json.dumps(data))
 PY
 printf '0\n' >"$D/exit.txt"
@@ -142,11 +142,11 @@ printf 'fake screenshot\n' >"$D/city.png"
 printf 'materials: 1 entries from fixture\n[bench] goto NW_CITY_MERCHANT_SHOP01_FRONT_03\n[bench] shot city\n' >"$D/game.log"
 '''.replace("VARIANT", variant))
             env = {key: value for key, value in os.environ.items()
-                   if not key.startswith("OPENGOTHIC_BASE") and key != "OPENGOTHIC_VIDEOS_FINGERPRINT"}
+                   if not key.startswith("JIVAT_BASE") and key != "JIVAT_VIDEOS_FINGERPRINT"}
             env.update(HOME=str(home), RYZEN_HOST="test-runner", PATH=f"{fake_bin}:{os.environ['PATH']}",
                        SAVE=str(save), CAPTURE_TEST_STATE=str(tmp_path), GOTHIC_DIR="/Volumes/x")
             if variant == "A":
-                env.update(OPENGOTHIC_BASE_FINGERPRINT="c" * 64, OPENGOTHIC_VIDEOS_FINGERPRINT="d" * 64)
+                env.update(JIVAT_BASE_FINGERPRINT="c" * 64, JIVAT_VIDEOS_FINGERPRINT="d" * 64)
             processes.append(subprocess.Popen(
                 ["bash", str(script), "--content-root", str(tmp_path / "content"), "--output", str(output)],
                 env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -174,7 +174,7 @@ printf 'materials: 1 entries from fixture\n[bench] goto NW_CITY_MERCHANT_SHOP01_
         variant = data["runner"]
         seen.add(variant)
         assert data == {
-            "build/opengothic/Gothic2Notr": f"OPENGOTHIC_CONTENT engine-{variant}\n",
+            "build/jivat/Gothic2Notr": f"JIVAT_CONTENT engine-{variant}\n",
             "save_slot_1.sav": f"save-{variant}",
             "gpu-nvidia.py": f"gpu-{variant}",
             "discard-ffmpeg.sh": f"ffmpeg-{variant}",
@@ -196,8 +196,8 @@ def test_remote_capture_requires_setup_before_creating_run(tmp_path):
     home.mkdir()
     task = home / "gothic-ai/material-bakeoff"
     env = {key: value for key, value in os.environ.items()
-           if key != "GOTHIC_DIR" and not key.startswith("OPENGOTHIC_BASE")
-           and key != "OPENGOTHIC_VIDEOS_FINGERPRINT"}
+           if key != "GOTHIC_DIR" and not key.startswith("JIVAT_BASE")
+           and key != "JIVAT_VIDEOS_FINGERPRINT"}
     result = subprocess.run(["bash", str(script), "--remote", str(task), "missing-setup"],
                             env=dict(env, HOME=str(home)), capture_output=True, text=True)
     assert result.returncode != 0

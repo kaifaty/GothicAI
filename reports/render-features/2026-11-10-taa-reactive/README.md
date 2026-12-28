@@ -45,7 +45,7 @@ Code-checked `origin/main` (915a429e8).
 | Shader's exit | `mainForward`  `mainEmissive` is written `outColor = vec4(color, alpha)`; the color of the fire is multiplied by the exposure | `shader/materials/main.frag` |
 | Animation of material | texture frames (`hasFrameAnimation`) and scrolling UV (`hasUvAnimation`); the scroll period is in the basket data | `material.h`, `drawbuckets.cpp` |
 | Free Channel in History |  `taa.history` RGBA16F alpha is now written there 1 | `renderer.cpp`, `taa_resolve.frag` |
-| Debugging view patterned | `OPENGOTHIC_MOTION_VIEW`, `motion_view.frag` | `renderer_post.cpp` |
+| Debugging view patterned | `JIVAT_MOTION_VIEW`, `motion_view.frag` | `renderer_post.cpp` |
 | Input MetalFX Temporal | he doesn't take the mask: `upscaleTemporal(color, depth, motion, dst, desc)` | `gapi/metal/mtcommandbuffer.h` |
 | Shifting the mips to a reduced resolution | there's a temporary apscale (`Taa::upscaleMipBias`);  MetalFX Spatial Main view holds −0,5 | `taa.cpp`, `renderer_post.cpp` |
 
@@ -100,10 +100,10 @@ Expansion of the mask through the 3×3 window is not done: behind the past spark
 
 ### 3. Switch and debug
 
-- Included by default from acceptance 2026-11-10; `[INTERNAL] taaReactive=0` or `OPENGOTHIC_TAA_REACTIVE=0` is off. The line in the journal: `render: taa reactive = 0|1`.
+- Included by default from acceptance 2026-11-10; `[INTERNAL] taaReactive=0` or `JIVAT_TAA_REACTIVE=0` is off. The line in the journal: `render: taa reactive = 0|1`.
 - Disabled mask: the resolute does not read it, the frame coincides with `main` bytes per byte. The attachment remains in the aisle: pipelines write both exits.
-- `OPENGOTHIC_TAA_REACTIVE_VIEW=1` he shows a mask instead of a frame.
-- Ceiling and `Lref` — `OPENGOTHIC_TAA_REACTIVE_MAX`, `OPENGOTHIC_TAA_REACTIVE_LREF` for the test bench.
+- `JIVAT_TAA_REACTIVE_VIEW=1` he shows a mask instead of a frame.
+- Ceiling and `Lref` — `JIVAT_TAA_REACTIVE_MAX`, `JIVAT_TAA_REACTIVE_LREF` for the test bench.
 
 ### 4. What's not in
 
@@ -147,7 +147,7 @@ The first move code (2026-11-10) has departed from the design in such places; th
 
 - **How weight comes to the shader.** Meshings have a `reactive` field in the basket data (`Bucket` in `scene.glsl`, `BucketGpu`): it occupied free `padding2`, the basket size did not change. The basket particles do not have a shader, so the weight is transmitted by the 4 byte of the push fragment shader data `main_pfx_f`/`main_pfx_e` (`PfxBucket::drawCommon`). `Lref` it goes like `1/Lref` on the spot `motionPad0`. No new shader options.
 - **Sprites and decals of wobs.** They are drawn through baskets of particles, but these are fixed cards: crown of the torch, glare, inscriptions. According to the plan, the particles get 1, but then the smoothing would also lose the fixed sprites. So the sprites (`ParticleFx::isDecal`) take weight according to the rule of the mesh: 1 only with texture animation. In the torch frame, the crown gives 0, and with a forced unit - 51 642 extra pixel mask.
-- **Rain and snow are known by the name of the effect.** This is `SNOW` and all with `RAIN` without `FIRE`: `MFX_THUNDERSTORM_RAIN` gives 0, fire rain `MFX_FIRERAIN_*` — 1. Weather in the engine is not (`wld_israining` is not implemented), rain is only near the rune of a thunderstorm. Her spell works (`T_MAGRUN_2_STMSHOOT`), but drops OpenGothic does not draw: to take a shot of rain nothing.
+- **Rain and snow are known by the name of the effect.** This is `SNOW` and all with `RAIN` without `FIRE`: `MFX_THUNDERSTORM_RAIN` gives 0, fire rain `MFX_FIRERAIN_*` — 1. Weather in the engine is not (`wld_israining` is not implemented), rain is only near the rune of a thunderstorm. Her spell works (`T_MAGRUN_2_STMSHOOT`), but drops Jivat does not draw: to take a shot of rain nothing.
 - **There's always a mask.** The attachment is created without TAA: pipelines of the translucent always write two outputs. Debugging passes GI, which used to draw in the open passage of the translucent, now put the passage with one attachment.
 - **Ghosts** (`_x`)  0 without mixing: behind them you can see a copy of the scene before the fog, not fire.
 - **Resolution.** `rPrev` taken bilinearly from the alpha of history at a point `histUv`. When the mask is on, reset the story and go behind the screen write in alpha `r`not 1. Otherwise, the first frame after the reset would read `rPrev = 1` across the screen.

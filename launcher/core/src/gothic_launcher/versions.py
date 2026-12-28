@@ -1,6 +1,6 @@
 """Version requirements of `dependencies` in mod.json.
 
-The same rules as OpenGothic/common/modkit/modversion.cpp.
+The same rules as Jivat/common/modkit/modversion.cpp.
 """
 
 from __future__ import annotations

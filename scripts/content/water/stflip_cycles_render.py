@@ -132,7 +132,7 @@ def write_dds_dxt5_rgba(path: Path, rgba: np.ndarray) -> None:
 def encode_dxt5nm_rgba(normal_xyz: np.ndarray) -> np.ndarray:
     """Encode unit tangent-space normals (H, W, 3) into DXT5nm RGBA:
     A = nx * 0.5 + 0.5, G = ny * 0.5 + 0.5, R = 1.0 (255), B = 0.0 (0).
-    Matches OpenGothic main.frag:478,1209 `vec2 xy = tex.ag * 2.0 - 1.0`.
+    Matches Jivat main.frag:478,1209 `vec2 xy = tex.ag * 2.0 - 1.0`.
     """
     n = normal_xyz.astype(np.float32, copy=False)
     norms = np.linalg.norm(n, axis=2, keepdims=True)
@@ -346,7 +346,7 @@ def _setup_bright_sky_and_sun(sky_color=(0.82, 0.91, 0.98), sky_strength: float 
 
 
 def _make_camera_normal_override_material():
-    """Camera-space surface normal shader matching OpenGothic DXT5nm (+X right, +Y down, +Z toward cam)."""
+    """Camera-space surface normal shader matching Jivat DXT5nm (+X right, +Y down, +Z toward cam)."""
     import bpy
     mat = bpy.data.materials.new("CameraSpaceNormalOverride")
     nt = mat.node_tree

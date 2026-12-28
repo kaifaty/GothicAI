@@ -5,7 +5,7 @@ import numpy as np
 from classify import classify, strip
 world=sys.argv[1]
 RASTER=int(sys.argv[2]) if len(sys.argv)>2 else 1
-BASE=Path(os.environ.get('OPENGOTHIC_BASE') or max((p for p in (Path.home()/'.cache'/'gothic-ai'/'base').iterdir() if (p/'base.json').exists()),key=lambda p:(p/'base.json').stat().st_mtime))
+BASE=Path(os.environ.get('JIVAT_BASE') or max((p for p in (Path.home()/'.cache'/'gothic-ai'/'base').iterdir() if (p/'base.json').exists()),key=lambda p:(p/'base.json').stat().st_mtime))
 SEA=-7.0   # metres, NEWWORLD ocean plane
 wj=json.load(open(BASE/'worlds'/world/'world.json'))
 mats=wj['materials']

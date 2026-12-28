@@ -166,7 +166,7 @@ def test_discover_base_uses_current_pointer_not_mtime(tmp_path, monkeypatch):
         "base": {"path": str(old), "fingerprint": "1" * 64},
         "native_base": {"path": str(new), "fingerprint": "2" * 64},
     }), encoding="utf-8")
-    monkeypatch.delenv("OPENGOTHIC_BASE", raising=False)
+    monkeypatch.delenv("JIVAT_BASE", raising=False)
     found, errors = runner.discover_base(None, formats, game, cache)
     assert not errors and found == new.resolve()
 
@@ -212,7 +212,7 @@ def test_raw_log_hashes_cover_exact_bytes_and_result_dirs_never_overwrite(tmp_pa
 
 def test_run_scenario_reads_raw_logs_after_processes_close(tmp_path, monkeypatch):
     run_dir = tmp_path / "run"
-    monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", str(tmp_path / "shared-cache"))
+    monkeypatch.setenv("JIVAT_BASE_CACHE", str(tmp_path / "shared-cache"))
     game_install = tmp_path / "game-install"
     (game_install / "Data").mkdir(parents=True)
     raw_server = server_log(valid_values(), summary=(12, 0)).encode("utf-8")
@@ -261,8 +261,8 @@ def test_run_scenario_reads_raw_logs_after_processes_close(tmp_path, monkeypatch
         (run_dir / "game" / "world-components" / "save_slot_7.sav").write_bytes(raw_save)
 
     def start_child(command, cwd, env, log_path):
-        assert env["OPENGOTHIC_BASE"] == info["base"]
-        assert Path(env["OPENGOTHIC_BASE_CACHE"]) == run_dir.resolve() / "base-cache"
+        assert env["JIVAT_BASE"] == info["base"]
+        assert Path(env["JIVAT_BASE_CACHE"]) == run_dir.resolve() / "base-cache"
         if "serve" in command:
             return FakeProc(0), FakeJob(lambda: (run_dir / "server.log").write_bytes(raw_server))
         return game_proc, FakeJob(write_game_outputs)

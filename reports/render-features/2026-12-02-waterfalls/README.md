@@ -29,7 +29,7 @@ Related plans: [modern-level graphics](../../../docs/graphics-plan.md), [watersi
 
 ## 2. How the industry decides and what are the traps
 
-| The Trap (RDR2 / God of War / UE5 / GDC *RiME*) | How do we get around OpenGothic |
+| The Trap (RDR2 / God of War / UE5 / GDC *RiME*) | How do we get around Jivat |
 |---|---|
 | Waterfalls in Gothic 2 are painted as `Solid` ( `material.cpp:50` directly forced `Solid` for `OWODWFALL_WATERFALL_01`), hence the hard cardboard edges and "concrete" shadow | Classify all waterfall materials by texture (`Waterfalls::classify`: `Body`, `HitSurface`, `StoneSplash`) and translate `Body` (except for `*_COLLISION`) in `Material::Transparent` (`FORWARD` pass `drawTranslucent`), at `VF2_WATERFALLS = 0`, we keep the exact legacy rollback (`alpha = 1`). |
 | When `Body` is transferred from `Solid` to `Transparent`, the RT reflection of the waterfall disappears in the lake at its foot (`RtScene::isSupported` discards `Transparent`) | We clearly leave `mat.isWaterfallBody()` in `RtScene::isSupported` with `CM_Transparent` and `RtInstanceFlags::Opaque`: RT water reflection (`water_reflection.frag`,  `CM_Opaque \| CM_Transparent`) masks continue to reflect the waterfall in the lake, while `WetSurfaces` (`CM_Opaque`) does not see a solid roof in the stream. |
@@ -59,7 +59,7 @@ All worlds of the base cache are checked (`NEWWORLD`, `OLDWORLD`, `ADDONWORLD`, 
   - `Wetness::Push`: expand from `32` to `64` bytes (limit push constant 128 B): add a water dust capsule of the nearest waterfall (`sprayBottom.xyz + radiusCm`, `sprayTop.xyz + strength`).
 
 ### Control and rollback
-- `[INTERNAL] waterfalls=1` (default `1`), environment variable `OPENGOTHIC_WATERFALLS=0|1`, test bench command `waterfall on|off|default`.
+- `[INTERNAL] waterfalls=1` (default `1`), environment variable `JIVAT_WATERFALLS=0|1`, test bench command `waterfall on|off|default`.
 - When switched off: `VF2_WATERFALLS = 0`, `drawWaterfallMist` does not start, `sprayBottom.w = 0`, `mainForward` waterfalls are drawn by the previous legacy-path.
 
 ### Acceptance procedure
@@ -86,7 +86,7 @@ All worlds of the base cache are checked (`NEWWORLD`, `OLDWORLD`, `ADDONWORLD`, 
    - `evalWaterfallFoam` (`BK_WATERFALL_FOAM`): 3D-curling-foam of the impact bowl (`OWODWFALL_HITSURFACE_A0`) and spray on stones (`OWODWFALL_STONE_A0`, including `zCDecal`) with soft depth and edge dissolution.
 3. **Wet zone of water dust on rocks (`common/graphics/wetness.h`, `shader/lighting/wet_surface.frag`):**
    - `Wetness::Push` extended from `32` to `64` bytes (within the 128 B limit) transmits the 3D capsule of the nearest waterfall (`sprayBottom`, `sprayTop`), moisturizing the surrounding rocks boulder `7–14 м` around the waterfall even on a sunny day and automatically activate RT-reflections `SurfaceRefl` wet-stone.
-4. **Control and rollback:** `[INTERNAL] waterfalls=1`, `OPENGOTHIC_WATERFALLS=0|1`, stand-up `waterfall on|off|default`.
+4. **Control and rollback:** `[INTERNAL] waterfalls=1`, `JIVAT_WATERFALLS=0|1`, stand-up `waterfall on|off|default`.
 
 ### Visual analysis (1080p RTX 3080, 3 circle)
 - **Circle 1 Circle 2:** removed artifacts of "Swiss cheese" (Voronoi holes) on `HITSURFACE`, `STONE_A0` and bowl rings; corrected the `outDir` inversion due to the hourly circumvention of the Gothic triangles (the fog went sideways on one jet) and the clustering threshold (`3,8 м`) for paired jets.
@@ -97,7 +97,7 @@ All worlds of the base cache are checked (`NEWWORLD`, `OLDWORLD`, `ADDONWORLD`, 
   4. Balanced night light (`nightAmb = scene.ambient * 0.85 + NightAmbient * 0.075`): at night the waterfall is read by muted moon silver tone rocks and its RT reflection, without neon glow and without dipping into black.
 - Dynamics `t1` vs `t2` (600 shift ms at Xardas Falls): average difference in the **`12,95 / 255`** (Falls area live jet drop and fog clubs).
 
-### Productivity (2560×1440, RTX 3080, `OPENGOTHIC_GPU_PASSES=1`)
+### Productivity (2560×1440, RTX 3080, `JIVAT_GPU_PASSES=1`)
 
 | Scene (2560×1440, RT+GI+VSM+Clouds+Shore) | `waterfall off` (p50) | `waterfall on` (p50) | Delta |
 |---|---|---|---|
@@ -142,7 +142,7 @@ After the v1 review, the user noted that the waterfalls still do not look alive 
 - Cut 1080p comparisons (`OFF | v2 ON`, `v1 | v2`, close-up, bowl of impact, night `23:00`, second `NEWWORLD` waterfall, harbour control) and **two-way 1080p MP4- clip** (`xardas_live.mp4`, `second_live.mp4`, 72 frame).
 - The difference in `t1` vs `t2` movement in the waterfall area has increased to **`13,75 / 255`**; on both waterfalls there are no spokes, no splash points near, no veil hovering on dry stones, the night frame retains a calm lunar tone without neon.
 
-### Productivity v2 (2560×1440, RTX 3080, `OPENGOTHIC_GPU_PASSES=1`)
+### Productivity v2 (2560×1440, RTX 3080, `JIVAT_GPU_PASSES=1`)
 
 | Scene (2560×1440, RT+GI+VSM+Clouds+Shore+MotionBlur) | `waterfall off` (p50) | `waterfall on` v2 (p50) | Delta |
 |---|---|---|---|
@@ -191,7 +191,7 @@ After the v2 review, the user gave an accurate assessment: *"it's better, but st
 5. **Dark turbulent impact bowl lake (`shader/water/water_shore.glsl`):**
    - Instead of concentric target circles and pastel-turquoise pouring, 3 non-concentric interfering wave packets + two-phase `1024²` liquid ripples of normals and biphase-driven lace veins of spider foam with 3D-relief of normals over dark reflective water.
 
-### Productivity v3 (2560×1440, RTX 3080, `quiet` exclusive, `OPENGOTHIC_GPU_PASSES=1`)
+### Productivity v3 (2560×1440, RTX 3080, `quiet` exclusive, `JIVAT_GPU_PASSES=1`)
 
 | Scene (2560×1440, RT+GI+VSM+Clouds+Shore+MotionBlur) | `waterfall off` (p50) | `waterfall on` v3 (p50) | Delta |
 |---|---|---|---|
@@ -238,12 +238,12 @@ Research and calculation in [`flip-6way-research.md`](flip-6way-research.md).
    - `Resources::loadOptionalLinearTexture` (`common/resources.h`, `common/resources_textures.cpp`): quietly loads optional linear DXT5 (`TextureKind::Orm`,  sRGB and DXT5nm-swizzle free) from `materials/own-waterfall/`, returning `nullptr` error-free on clean builds / CI / `island.sh`.
    - `Waterfalls::FlipbookPush` (16 B, `std430`), `evalSixWay`, `flipbookCellUv`, `flipbookEnvOverride`, `resolveFlipbookEnabled` (`common/graphics/waterfalls.{h,cpp}`):  `WaterfallSystem::FlipbookParticles = 4096` budget (33 % less particles compared to `6144` in v3.1), automatic reset of the simulation when switching mode to `Renderer::prepareWaterfalls`, binding 6 textures to `binding = 11..16`  `Renderer::drawWaterfallMist` (`renderer_post.cpp`).
    - `shader/water/waterfall_particles.{vert,frag}`: bidirectional Optical Flow warp with clamping strictly inside the `[0,5/256 .. 255,5/256]` cell (zero seepage of neighbors) precise 6-sided volumetric lighting by the sun (with VSM shadow and `-Z` back-SSS), directional sky/rebound from the lake (`+Y / -Y`), mirrored GGX glares on baked Cycles `mv.ba` normals and soft organic elliptical envelope for `Kind 0` (`wfSurge`), `Kind 2` (`wfBoil`, zoom on the boiling comb `v = 0.30..0.86`) and `Kind 3` (fog);  `Kind 1` ballistic drops left on thin speed path drops.
-   - **Management:** `[INTERNAL] waterfallFlipbook=1|0` (default `1`), `OPENGOTHIC_WATERFALL_FLIPBOOK=0|1`, test bench command `waterfall flipbook on|off|default`.
+   - **Management:** `[INTERNAL] waterfallFlipbook=1|0` (default `1`), `JIVAT_WATERFALL_FLIPBOOK=0|1`, test bench command `waterfall flipbook on|off|default`.
 
 ### Visual analysis (1080p RTX 3080, 2 circle)
 - **Circle 1 Circle 2:** in the 1 circle, there were "brushes" in the impact bowl (because the `Kind 1` drops used a wide multi-jet `wfSurge`) and readable edges of individual cards in the close-up `Kind 0`. In the 2 circle, `Kind 1` returned to thin sparkling droplets, `Kind 0`/`Kind 2` received a soft organic elliptical mask and `wfBoil` zoom on an active boiling comb - the rectangular edges disappeared completely xardas Falls and the second `NEWWORLD` Falls received a natural grainy mass, deep volume self-shading and live 6-sided play of light. At night (`23:00`) light remains natural to the moon without neon glow.
 
-### Productivity v4 (2560×1440, RTX 3080, `quiet` exclusive, `OPENGOTHIC_GPU_PASSES=1`)
+### Productivity v4 (2560×1440, RTX 3080, `quiet` exclusive, `JIVAT_GPU_PASSES=1`)
 
 | Scene (2560×1440, RT+GI+VSM+Clouds+Shore+MotionBlur) | Footage `n` | GPU p50 | GPU p95 | Delta to `wf-off` |
 |---|---:|---:|---:|---:|

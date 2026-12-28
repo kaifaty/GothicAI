@@ -31,7 +31,7 @@ Output: `balance.json`, `balance.md`, tables in stdout. `--policy-only` excludes
 ## Verified source and inputs
 
 -  runner: `10b698d7b670462d5af685e5c588e0c230be699a` (engine changes — `453e4d832`). Report recalculated to current `melee_balance_report.py`; its exact diff is stored in the `report/provenance/source.patch`.
-- Runner: `~/gothic-ai/melee-balance/build/opengothic/gothic-body-runner`, SHA256 **`f8809af2d5ac846d46b0c14caf4c182ed36e77ca81900c351f7c3b4285eff04d`**.
+- Runner: `~/gothic-ai/melee-balance/build/jivat/gothic-body-runner`, SHA256 **`f8809af2d5ac846d46b0c14caf4c182ed36e77ca81900c351f7c3b4285eff04d`**.
 - Assets: `~/gothic-ai/body-baseline/assets`; save: `~/gothic-ai/body-baseline/runs/melee-reference-stage1-v4/run/save_slot_1.sav`; reference: `~/gothic-ai/body-baseline/runs/melee-reference-stage1-v4`; the script is `scripts/bench/body-arena.bench` from this branch.
 - P30: `~/gothic-ai/body/models/working/best.pt`, SHA256 `edcb77c36358a2d2646e78621c529d5efb818537c9f6bcbede476d9a4d67b97a`, temperature 0, fallback **0 / 0**.
 -  4 duels, `100000–100003` side, `0/1/0/1` side, 60 limit with. Native starts with a 400 cm; P30 —  `250/250/300/300` cm. Within each control, the inputs `vanilla` and `posture-on` are the same.

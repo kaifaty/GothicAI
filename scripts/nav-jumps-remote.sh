@@ -8,14 +8,14 @@ export GQ_OWNER=nav-jumps
 host="$("$ROOT/scripts/gq" resolve ryzen)"
 # Validate the shared settings before creating task directories or queue jobs.
 game_env=()
-for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
+for key in JIVAT_VIDEOS_FINGERPRINT ${!JIVAT_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 printf -v game_command '%q ' env ${game_env[@]+"${game_env[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")"
 game_settings="$(ssh -o ConnectTimeout=10 "$host" "$game_command")"
 eval "$game_settings"
 game_env=()
-for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
+for key in JIVAT_VIDEOS_FINGERPRINT ${!JIVAT_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 task="$(ssh -o ConnectTimeout=10 "$host" 'printf "%s/gothic-ai/nav-jumps" "$HOME"')"
@@ -57,7 +57,7 @@ if any(not (pilot/"episodes"/f"{row['route_index']:04d}"/"transition-frames.json
 print(f"Full recording admitted by {pilot}",flush=True)
 PY
 "$task/.venv/bin/python" -X faulthandler -I "$task/source/scripts/nav_jump_record.py" \
-  --runner "$task/build/opengothic/gothic-body-runner" --assets "$GOTHIC_DIR" \
+  --runner "$task/build/jivat/gothic-body-runner" --assets "$GOTHIC_DIR" \
   --save "$task/input/save.sav" --cache "$task/cache-transitions-cv" \
   --links "$task/accepted-links-cv.txt" --roads "$task/input/places.json" \
   --routes "$task/routes/routes.jsonl" --output "$HOME/gothic-ai/nav-demos-jumps/final" \
@@ -72,7 +72,7 @@ case "$stage" in
     fi
     ssh "$host" "mkdir -p '$source_dir' '$task/input'"
     rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ \
-      "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$host:$source_dir/"
+      "$ROOT/Jivat" "$ROOT/scripts" "$ROOT/AGENTS.md" "$host:$source_dir/"
     rsync -a "$ROOT/reports/navigation/2026-10-16-teacher/raw/accepted-links.txt" \
       "$host:$task/input/accepted-links-legacy.txt"
     rsync -a "$ROOT/server/src/gothic_ai/gamedata/places.json" "$host:$task/input/places.json"
@@ -93,10 +93,10 @@ if [[ ! -x "$task/.venv/bin/python" ]]; then
 fi
 uv pip install --python "$task/.venv/bin/python" numpy pytest
 source "$task/source/scripts/ryzen-build.sh"
-ryzen_cmake -S "$task/source/OpenGothic" -B "$task/build" -G Ninja \
+ryzen_cmake -S "$task/source/Jivat" -B "$task/build" -G Ninja \
   "${RYZEN_CMAKE_FLAGS[@]}" \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-  -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+  -DJIVAT_JOLT_X86=x86-64-v3 \
   -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
 targets=(gothic-body-runner check-navmesh)
 if [[ "${1:-}" == record-pilot ]]; then targets=(gothic-body-runner check-navkeyteacher); fi
@@ -113,7 +113,7 @@ fi
 "$task/.venv/bin/python" -m pytest -q "${tests[@]}"
 if [[ "${1:-}" == bootstrap ]]; then
   for phase in recheck candidates; do
-    args=(--runner "$task/build/opengothic/gothic-body-runner" --assets "$GOTHIC_DIR"
+    args=(--runner "$task/build/jivat/gothic-body-runner" --assets "$GOTHIC_DIR"
       --save "$task/input/save.sav" --cache "$task/cache-ground" --output "$task/$phase")
     if [[ "$phase" == recheck ]]; then
       args+=(--links "$task/input/accepted-links-legacy.txt")
@@ -124,7 +124,7 @@ if [[ "${1:-}" == bootstrap ]]; then
   done
 elif [[ "${1:-}" == pilot ]]; then
   "$task/.venv/bin/python" -X faulthandler -I "$task/source/scripts/nav_jumps.py" pilot \
-    --runner "$task/build/opengothic/gothic-body-runner" --assets "$GOTHIC_DIR" \
+    --runner "$task/build/jivat/gothic-body-runner" --assets "$GOTHIC_DIR" \
     --save "$task/input/save.sav" --cache "$task/cache-ground" --output "$task/pilot-grounded" \
     --links "$task/candidates/candidates.txt" --exclude-links "$task/recheck/accepted-links-cv.txt"
 elif [[ "${1:-}" == record-pilot || "${1:-}" == demo-pilot ]]; then
@@ -142,7 +142,7 @@ print(",".join(str(row["route_index"]) for row in episodes))
 PY
 )"
   "$task/.venv/bin/python" -X faulthandler -I "$task/source/scripts/nav_jump_record.py" \
-    --runner "$task/build/opengothic/gothic-body-runner" --assets "$GOTHIC_DIR" \
+    --runner "$task/build/jivat/gothic-body-runner" --assets "$GOTHIC_DIR" \
     --save "$task/input/save.sav" --cache "$task/cache-transitions-cv" \
     --links "$task/accepted-links-cv.txt" --roads "$task/input/places.json" \
     --routes "$task/routes/routes.jsonl" --indices "$pilot_indices" --count 30 --require-70pct \
@@ -159,7 +159,7 @@ BUILD
     output="$task/$stage"
     [[ "$stage" != discover ]] || output="$task/discover-grounded"
     args=("$task/.venv/bin/python" -X faulthandler -I "$source_dir/scripts/nav_jumps.py" "$stage"
-      --runner "$task/build/opengothic/gothic-body-runner"
+      --runner "$task/build/jivat/gothic-body-runner"
       --assets "$GOTHIC_DIR" --save "$task/input/save.sav"
       --cache "$task/cache-ground" --output "$output")
     if [[ "$stage" == recheck ]]; then
@@ -210,7 +210,7 @@ print(json.dumps(dict(verified_links=len(combined), old=len(old), new=len(new),
                       by_type=dict(Counter(probe.TYPES[row["type"]] for row in combined)))), flush=True)
 PY
 "$task/.venv/bin/python" -X faulthandler -I "$task/source/scripts/nav_jump_routes.py" run \
-  --runner "$task/build/opengothic/gothic-body-runner" --assets "$GOTHIC_DIR" \
+  --runner "$task/build/jivat/gothic-body-runner" --assets "$GOTHIC_DIR" \
   --save "$task/input/save.sav" --cache "$task/cache-transitions-cv" \
   --links "$task/accepted-links-cv.txt" --roads "$task/input/places.json" --places "$task/input/places.json" \
   --output "$task/routes" --per-link 3

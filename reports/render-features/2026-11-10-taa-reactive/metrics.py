@@ -1,6 +1,6 @@
 """The guards of the TAA reactive mask (step-1v.md) from the clips of taa-reactive-clips.bench.
 
-    uv run --no-project --with numpy python -I metrics.py <OPENGOTHIC_TAA=0 out> <mask 0 out> <mask 1 out> <view out>
+    uv run --no-project --with numpy python -I metrics.py <JIVAT_TAA=0 out> <mask 0 out> <mask 1 out> <view out>
 
 The four runs record the same moments (a bench step is 1/30 s); the particles' random draws differ between runs, so
 the measures are sums over zones and frames, not pixel pairs. Frames come from the clips (yuv420 H.264) as RGB.

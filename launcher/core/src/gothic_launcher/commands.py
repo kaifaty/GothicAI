@@ -54,10 +54,10 @@ def base_cache_env() -> dict[str, str]:
     """Windows: the engine's own base cache, %LOCALAPPDATA%\\gothic-ai\\base (common/basestore.cpp), named
     for this launcher and everything it starts; the Python base readers would look in ~/.cache. Resolved,
     so the game, the converter and the services get the folder's physical path also in a shell whose
-    AppData a packaged app redirects. An explicit OPENGOTHIC_BASE_CACHE takes precedence."""
-    if sys.platform != "win32" or "OPENGOTHIC_BASE_CACHE" in os.environ:
+    AppData a packaged app redirects. An explicit JIVAT_BASE_CACHE takes precedence."""
+    if sys.platform != "win32" or "JIVAT_BASE_CACHE" in os.environ:
         return {}
-    return {"OPENGOTHIC_BASE_CACHE": str((local_app_data() / "gothic-ai" / "base").resolve())}
+    return {"JIVAT_BASE_CACHE": str((local_app_data() / "gothic-ai" / "base").resolve())}
 
 
 # sharper textures of the characters, made from the game's own by scripts/hd-textures.sh (never in git)
@@ -77,11 +77,11 @@ UV_CANDIDATES_WINDOWS = (
 MANAGED_ENV = (
     "OPENAI_API_KEY",
     "INWORLD_API_KEY",
-    "OPENGOTHIC_BODY_NET",
-    "OPENGOTHIC_MODS",
-    "OPENGOTHIC_MODS_DISABLED",
-    "OPENGOTHIC_GAME",
-    "OPENGOTHIC_ENGINE_CORE",
+    "JIVAT_BODY_NET",
+    "JIVAT_MODS",
+    "JIVAT_MODS_DISABLED",
+    "JIVAT_GAME",
+    "JIVAT_ENGINE_CORE",
 )
 FOREIGN_ENV = ("VIRTUAL_ENV",)  # the launcher's own venv: `uv run` of a service would warn and ignore it
 SAVE_RE = re.compile(r"save_slot_(\d+)\.sav")
@@ -114,12 +114,12 @@ class Layout:
     game_bin: Path
     game_dir: Path
     game_home: Path
-    hd_textures: Path | None = None  # the game loads them instead of its own (OPENGOTHIC_TEXTURES)
-    fracture_cache: Path | None = None  # pre-cut breakable meshes (OPENGOTHIC_FRACTURE)
-    play_content: Path | None = None  # the personal Linux install's content (OPENGOTHIC_CONTENT)
+    hd_textures: Path | None = None  # the game loads them instead of its own (JIVAT_TEXTURES)
+    fracture_cache: Path | None = None  # pre-cut breakable meshes (JIVAT_FRACTURE)
+    play_content: Path | None = None  # the personal Linux install's content (JIVAT_CONTENT)
     game_env: dict[str, str] = field(default_factory=dict)
-    convex_parts_cache: Path | None = None  # offline furniture collision (OPENGOTHIC_CONVEX_PARTS)
-    mods_dir: Path | None = None  # installed Luau/content mods (OPENGOTHIC_MODS)
+    convex_parts_cache: Path | None = None  # offline furniture collision (JIVAT_CONVEX_PARTS)
+    mods_dir: Path | None = None  # installed Luau/content mods (JIVAT_MODS)
     standalone_game: Path | None = None  # standalone RPG package (--game <dir>)
     standalone_game_id: str | None = None
     world_pack: Path | None = None  # standalone AI WorldPack (--world-pack <dir>)
@@ -212,7 +212,7 @@ def find_layout(config: Config) -> Layout:
             game_dir = standalone_game
             engine_core = repo / "assets" / "engine-core"
             if engine_core.is_dir():
-                game_env["OPENGOTHIC_ENGINE_CORE"] = str(engine_core)
+                game_env["JIVAT_ENGINE_CORE"] = str(engine_core)
             try:
                 manifest = json.loads((standalone_game / "mod.json").read_text(encoding="utf-8"))
                 game_meta = manifest.get("game") if isinstance(manifest, dict) else None
@@ -246,8 +246,8 @@ def find_layout(config: Config) -> Layout:
             except subprocess.CalledProcessError as error:
                 raise LaunchError(error.stderr.strip()) from error
         can_prepare = converter.is_file() and os.access(converter, os.X_OK)
-        explicit = game_env.get("OPENGOTHIC_BASE") or os.environ.get("OPENGOTHIC_BASE")
-        pinned = not ryzen_settings and os.environ.get("OPENGOTHIC_BASE_FINGERPRINT")
+        explicit = game_env.get("JIVAT_BASE") or os.environ.get("JIVAT_BASE")
+        pinned = not ryzen_settings and os.environ.get("JIVAT_BASE_FINGERPRINT")
         installed = not (explicit or pinned) and _has_child(game_dir, "data")
         # Steam replaces files in place. Let the converter validate the installation snapshot
         # before choosing its game and save slots, even when the path has a cached native base.
@@ -259,12 +259,12 @@ def find_layout(config: Config) -> Layout:
 
                     if loose_stock_program(game_dir) != stock_program:
                         raise RuntimeError(f"cannot confirm the cached edition: add {converter} to prepare "
-                                           "this installation or select a prepared base with OPENGOTHIC_BASE")
-                game_env["OPENGOTHIC_BASE"] = str(selected)
+                                           "this installation or select a prepared base with JIVAT_BASE")
+                game_env["JIVAT_BASE"] = str(selected)
             except (OSError, RuntimeError) as error:
                 if explicit or pinned or not can_prepare:
                     problems.append(str(error))
-                elif not game_env.get("OPENGOTHIC_BASE_FINGERPRINT"):
+                elif not game_env.get("JIVAT_BASE_FINGERPRINT"):
                     problems.append(f"select an installed Gothic II folder once: {error}")
     if problems:
         raise LaunchError("\n".join(problems))
@@ -297,37 +297,37 @@ def find_layout(config: Config) -> Layout:
 
 def texture_env(layout: Layout) -> dict[str, str]:
     """The game's environment for the sharper textures, when they have been made."""
-    return {"OPENGOTHIC_TEXTURES": str(layout.hd_textures)} if layout.hd_textures is not None else {}
+    return {"JIVAT_TEXTURES": str(layout.hd_textures)} if layout.hd_textures is not None else {}
 
 
 def fracture_env(layout: Layout) -> dict[str, str]:
     """An explicit override, including empty, takes precedence over the generated cache."""
-    if "OPENGOTHIC_FRACTURE" in os.environ:
-        return {"OPENGOTHIC_FRACTURE": os.environ["OPENGOTHIC_FRACTURE"]}
-    return {"OPENGOTHIC_FRACTURE": str(layout.fracture_cache)} if layout.fracture_cache is not None else {}
+    if "JIVAT_FRACTURE" in os.environ:
+        return {"JIVAT_FRACTURE": os.environ["JIVAT_FRACTURE"]}
+    return {"JIVAT_FRACTURE": str(layout.fracture_cache)} if layout.fracture_cache is not None else {}
 
 
 def convex_parts_env(layout: Layout) -> dict[str, str]:
     """An explicit override, including empty, takes precedence over the generated cache."""
-    if "OPENGOTHIC_CONVEX_PARTS" in os.environ:
-        return {"OPENGOTHIC_CONVEX_PARTS": os.environ["OPENGOTHIC_CONVEX_PARTS"]}
+    if "JIVAT_CONVEX_PARTS" in os.environ:
+        return {"JIVAT_CONVEX_PARTS": os.environ["JIVAT_CONVEX_PARTS"]}
     if layout.convex_parts_cache is not None:
-        return {"OPENGOTHIC_CONVEX_PARTS": str(layout.convex_parts_cache)}
+        return {"JIVAT_CONVEX_PARTS": str(layout.convex_parts_cache)}
     return {}
 
 
 def content_env(layout: Layout) -> dict[str, str]:
     """An explicit override, including empty, takes precedence over the personal content set."""
-    if "OPENGOTHIC_CONTENT" in os.environ:
-        return {"OPENGOTHIC_CONTENT": os.environ["OPENGOTHIC_CONTENT"]}
+    if "JIVAT_CONTENT" in os.environ:
+        return {"JIVAT_CONTENT": os.environ["JIVAT_CONTENT"]}
     content = layout.play_content
     if content is not None and (content / "materials" / "materials.json").is_file():
-        return {"OPENGOTHIC_CONTENT": str(content)}
+        return {"JIVAT_CONTENT": str(content)}
     return {}
 
 
 def mods_env(config: Config, layout: Layout) -> dict[str, str]:
-    """Pass OPENGOTHIC_MODS / OPENGOTHIC_MODS_DISABLED when mods are enabled and present."""
+    """Pass JIVAT_MODS / JIVAT_MODS_DISABLED when mods are enabled and present."""
     if not config.settings.mods.enabled:
         return {}
     target = layout.mods_dir
@@ -337,9 +337,9 @@ def mods_env(config: Config, layout: Layout) -> dict[str, str]:
             target = candidate
     if target is None:
         return {}
-    env = {"OPENGOTHIC_MODS": str(target)}
+    env = {"JIVAT_MODS": str(target)}
     if config.settings.mods.disabled:
-        env["OPENGOTHIC_MODS_DISABLED"] = ",".join(config.settings.mods.disabled)
+        env["JIVAT_MODS_DISABLED"] = ",".join(config.settings.mods.disabled)
     return env
 
 
@@ -383,13 +383,13 @@ def uv_path(config: Config) -> Path | None:
 
 
 def default_game_bin(repo: Path) -> Path:
-    """The build's Gothic2Notr; from inside `OpenGothic Dev.app` (scripts/make-dev-app.sh) when that bundle
+    """The build's Gothic2Notr; from inside `Jivat Dev.app` (scripts/make-dev-app.sh) when that bundle
     exists, so the game has its own name and icon in the Dock. Windows: Gothic2Notr.exe, next to the
     Tempest and shader compiler DLLs of the build (scripts/build-engine.ps1)."""
-    build = repo / "OpenGothic" / "build" / "opengothic"
+    build = repo / "Jivat" / "build" / "jivat"
     if sys.platform == "win32":
         return build / "Gothic2Notr.exe"
-    bundled = build / "OpenGothic Dev.app" / "Contents" / "MacOS" / "Gothic2Notr"
+    bundled = build / "Jivat Dev.app" / "Contents" / "MacOS" / "Gothic2Notr"
     return bundled if sys.platform == "darwin" and os.access(bundled, os.X_OK) else build / "Gothic2Notr"
 
 
@@ -464,13 +464,13 @@ def prepared_game_environment(
 ) -> dict[str, str]:
     """Keep the game and its services on the same prepared native base."""
     selected, _ = prepared_game_base(game_bin, game_dir, env)
-    return {"OPENGOTHIC_BASE": str(selected)}
+    return {"JIVAT_BASE": str(selected)}
 
 
 def storygraph_tool(repo: Path) -> Path:
     """The story graph converter of the repository's build (the services look there by themselves)."""
     name = "storygraph.exe" if sys.platform == "win32" else "storygraph"
-    return repo / "OpenGothic" / "ai_bridge" / "storygraph" / "build" / name
+    return repo / "Jivat" / "ai_bridge" / "storygraph" / "build" / name
 
 
 def storygraph_env(layout: Layout) -> dict[str, str]:
@@ -594,7 +594,7 @@ def game(config: Config, layout: Layout, ports: Ports, save: str | None = None, 
     if s.chat_scale is not None:
         env["GOTHIC_AI_CHAT_SCALE"] = f"{s.chat_scale:g}"
     if config.settings.llm.body_net is not None:
-        env["OPENGOTHIC_BODY_NET"] = str(config.settings.llm.body_net)
+        env["JIVAT_BODY_NET"] = str(config.settings.llm.body_net)
     return Proc("game", argv, stock_game_home(layout.game_home, layout.stock_program), env,
                 restart=False, stamp=True)
 
@@ -606,12 +606,12 @@ def preparation(
     if (game_dir / "mod.json").is_file():
         return None  # standalone RPG package (kind="game") needs no Gothic II base conversion
     inherited = child_env(env or {})
-    if inherited.get("OPENGOTHIC_BASE") or inherited.get("OPENGOTHIC_ENGINE_CORE"):
+    if inherited.get("JIVAT_BASE") or inherited.get("JIVAT_ENGINE_CORE"):
         return None
     # Services read the game's current pointer before the engine starts. Resolve
     # the prepared Ryzen fingerprints to publish it, without an installation import.
     ryzen_settings = str(Path.home() / "gothic-ai/game-settings")
-    if inherited.get("OPENGOTHIC_BASE_FINGERPRINT") and inherited.get("GOTHIC_DIR") != ryzen_settings:
+    if inherited.get("JIVAT_BASE_FINGERPRINT") and inherited.get("GOTHIC_DIR") != ryzen_settings:
         return None
     converter = content_converter(game_bin)
     if not converter.is_file() or not os.access(converter, os.X_OK):
@@ -621,7 +621,7 @@ def preparation(
             build = "scripts/build-engine.ps1" if sys.platform == "win32" else "scripts/build-engine.sh"
             raise LaunchError(
                 f"{error}. Prepare the native base with the offline content-convert resolve tool "
-                f"and set OPENGOTHIC_BASE. For source builds, {build} installs the converter at {converter}"
+                f"and set JIVAT_BASE. For source builds, {build} installs the converter at {converter}"
             ) from error
         return None
     return Proc("prepare", [str(converter), "resolve", str(game_dir)], cwd, env or {}, restart=False)
@@ -690,8 +690,8 @@ def _service(
     cwd: Path,
 ) -> Proc:
     argv = [str(layout.uv), "run", "--project", str(layout.repo / project), script, "serve", *args]
-    if name in ("server", "tts") and (selected := layout.game_env.get("OPENGOTHIC_BASE")):
-        env = {**env, "OPENGOTHIC_BASE": selected}
+    if name in ("server", "tts") and (selected := layout.game_env.get("JIVAT_BASE")):
+        env = {**env, "JIVAT_BASE": selected}
     return Proc(name, argv, cwd, env, health=f"http://127.0.0.1:{port}/health")
 
 

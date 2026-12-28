@@ -12,25 +12,25 @@ distance samples counted on a saved run with a fixed camera.
    25 cm step, the next level doubles the step. The level selection depends on
   distance to the camera, internal resolution and viewing angle.
   The beam may request a new sample within a radius of 10 m from the camera.
-  [Sample grid](../../../../OpenGothic/shader/lighting/rt/probe_common.glsl#L167) ·
-  [Selection of scale](../../../../OpenGothic/common/graphics/sceneglobals.cpp#L351) ·
-  [Request at the point of hit](../../../../OpenGothic/shader/lighting/rt/probe_lighting.comp#L432)
+  [Sample grid](../../../../Jivat/shader/lighting/rt/probe_common.glsl#L167) ·
+  [Selection of scale](../../../../Jivat/common/graphics/sceneglobals.cpp#L351) ·
+  [Request at the point of hit](../../../../Jivat/shader/lighting/rt/probe_lighting.comp#L432)
 - The new sample traces 256 directions and retains the geometry of hits.
   The old one counts the light in part of these directions per frame. point
   the sun and the lamps are considered to be the rays of shadow and the reflected light is taken
   past-sample. Integration then re-curtails everything 256
   directions of nine coefficients per color channel. Outside-frame samples
-  less frequently served. [Tracing](../../../../OpenGothic/shader/lighting/rt/probe_trace.comp#L61) ·
-  [Re-lighting and integration](../../../../OpenGothic/shader/lighting/rt/probe_lighting.comp#L465) ·
-  [Recording of passages](../../../../OpenGothic/common/graphics/renderer_gi.cpp#L592)
+  less frequently served. [Tracing](../../../../Jivat/shader/lighting/rt/probe_trace.comp#L61) ·
+  [Re-lighting and integration](../../../../Jivat/shader/lighting/rt/probe_lighting.comp#L465) ·
+  [Recording of passages](../../../../Jivat/common/graphics/renderer_gi.cpp#L592)
 - The ray scene is already taking the roughest loaded spruce mesh. The cards
   the needle crossover candidate still requires reading indexes, UV and
   alpha. Primary beam of the sample is limited to 200 m, sunlight
   from the point of impact - 500 m. A tree in the distance or out of the frame may close
   sun for the near point at low sun.
-  [Mesh of the beam scene](../../../../OpenGothic/common/graphics/mesh/submesh/staticmesh.cpp#L274) ·
-  [Alpha test](../../../../OpenGothic/shader/lighting/rt/rt_common.glsl#L120) ·
-  [Ray to the sun](../../../../OpenGothic/shader/lighting/rt/probe_lighting.comp#L110)
+  [Mesh of the beam scene](../../../../Jivat/common/graphics/mesh/submesh/staticmesh.cpp#L274) ·
+  [Alpha test](../../../../Jivat/shader/lighting/rt/rt_common.glsl#L120) ·
+  [Ray to the sun](../../../../Jivat/shader/lighting/rt/probe_lighting.comp#L110)
 
 ## What the archive showed Ryzen
 

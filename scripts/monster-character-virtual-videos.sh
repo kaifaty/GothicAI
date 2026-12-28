@@ -21,7 +21,7 @@ for scene in scenes:
     (output / 'scenarios' / f'monster-character-virtual-{name}.bench').write_text(prelude + commands)
 PY
 wait_mac() {
-  if [[ "${NO_BUILD:-1}" != 0 && ! -x "${GAME_BIN:-$ROOT/OpenGothic/build/opengothic/Gothic2Notr}" ]]; then
+  if [[ "${NO_BUILD:-1}" != 0 && ! -x "${GAME_BIN:-$ROOT/Jivat/build/jivat/Gothic2Notr}" ]]; then
     echo 'Build Gothic2Notr before recording (or set NO_BUILD=0).' >&2
     return 2
   fi
@@ -39,14 +39,14 @@ for scene in "${SCENES[@]}"; do
     [[ "$HOST" == ryzen ]] || wait_mac
     rc=0
     env BENCH_HOST="$HOST" RYZEN_LOCK_WAIT="${RYZEN_LOCK_WAIT:-120}" WORLD=NEWWORLD.ZEN \
-      MOVABLE_VOBS=1 MONSTER_CHARACTER_VIRTUAL="$enabled" OPENGOTHIC_BENCH_TAKE="$take" \
+      MOVABLE_VOBS=1 MONSTER_CHARACTER_VIRTUAL="$enabled" JIVAT_BENCH_TAKE="$take" \
       NO_BUILD="${NO_BUILD:-1}" TEMPEST_WINDOW_SIZE="${TEMPEST_WINDOW_SIZE:-1280x720}" \
       TIMEOUT="${TIMEOUT:-600}" "$ROOT/scripts/bench.sh" "$scenario" "$destination" || rc=$?
     if [[ "$rc" == 75 ]]; then
       HOST=local
       wait_mac
       env BENCH_HOST=local WORLD=NEWWORLD.ZEN MOVABLE_VOBS=1 MONSTER_CHARACTER_VIRTUAL="$enabled" \
-        OPENGOTHIC_BENCH_TAKE="$take" NO_BUILD="${NO_BUILD:-1}" \
+        JIVAT_BENCH_TAKE="$take" NO_BUILD="${NO_BUILD:-1}" \
         TEMPEST_WINDOW_SIZE="${TEMPEST_WINDOW_SIZE:-1280x720}" TIMEOUT="${TIMEOUT:-600}" \
         "$ROOT/scripts/bench.sh" "$scenario" "$destination"
     elif [[ "$rc" != 0 ]]; then

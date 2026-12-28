@@ -49,7 +49,7 @@ The human eye has vernier visual acuity (~5–10 of angle seconds – an order o
 
 ---
 
-## 3. What our OpenGothic engine can do - code audit
+## 3. What our Jivat engine can do - code audit
 
 - **`packIndices(pack)` (`grasspack.h`):** index buffer `uint16_t` with `PackSizes.back() = 64`. Upper limit on the record - `65535 / 64 = 1023` vertices.
   - For **`Clump3MacroLink` (`3 × 14` segments)**: `3 × 29 = 87` vertices (`64 × 87 = 5 568 << 65 535`), `81` triangle.

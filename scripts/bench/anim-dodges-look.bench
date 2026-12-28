@@ -3,7 +3,7 @@
 # Back and forward from the side, left and right from the front; the rolls back, left and the heavy roll back again
 # slowed 3x. Content from scripts/content/anim/content_pack.py; the look is judged by Claude from the clips.
 # After an `ani` the hero idles in S_1H, so each take re-arms; after a goto ~2 s on the ground before `ani`.
-# WORLD=NEWWORLD.ZEN OPENGOTHIC_CONTENT=/abs/content
+# WORLD=NEWWORLD.ZEN JIVAT_CONTENT=/abs/content
 seed 73013
 cheat god
 set time 12 0

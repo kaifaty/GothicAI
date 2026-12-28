@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-15
 **Status:** Phase 1 (`society-core` S6-a) implemented on `feat/society-s6a-social-core`; roadmap expanded with Stage 1.5 (Society Lab) & Stage 1.6 (Macro Institutions & Emergent Quests); detailed research in [`economy-and-society-research.md`](economy-and-society-research.md)
-**Codebase foundation:** [`docs/society-sim.md`](../../../docs/society-sim.md), [`OpenGothic/common/society/`](../../../OpenGothic/common/society/README.md), [`OpenGothic/common/nets/smallnet.h`](../../../OpenGothic/common/nets/smallnet.h), [`reports/engine/2026-12-04-society-1m-scale/README.md`](../../engine/2026-12-04-society-1m-scale/README.md), [`decider-service/README.md`](../../../decider-service/README.md)
+**Codebase foundation:** [`docs/society-sim.md`](../../../docs/society-sim.md), [`Jivat/common/society/`](../../../Jivat/common/society/README.md), [`Jivat/common/nets/smallnet.h`](../../../Jivat/common/nets/smallnet.h), [`reports/engine/2026-12-04-society-1m-scale/README.md`](../../engine/2026-12-04-society-1m-scale/README.md), [`decider-service/README.md`](../../../decider-service/README.md)
 
 ---
 
@@ -53,7 +53,7 @@ flowchart TB
         Stim["Engine Stimuli<br/>noise, threat, enter_room, speech, trace_found"]
         ReactNet["ReactPolicy (.socnet v2)<br/>~15K params · < 15 µs SIMD<br/>(fully replaces Strands Decider 2B)"]
         Stim --> ReactNet
-        ReactNet -- "react / posture / gesture / interject" --> Body["OpenGothic Body Arbitrator"]
+        ReactNet -- "react / posture / gesture / interject" --> Body["Jivat Body Arbitrator"]
     end
 
     subgraph FrameLLM["Only When Player Is In Frame"]
@@ -81,7 +81,7 @@ flowchart TB
 
 ### 3.2. `SocPolicy` Forward Pass (`FiLM-SetPointer + minGRU`, `D = 64`)
 
-Feature encoding lives strictly in C++ (`OpenGothic/common/society/encode.cpp`, `feature_version = 2`), shared bit-for-bit by the engine, `gothic-society-day`, and `VecSociety`.
+Feature encoding lives strictly in C++ (`Jivat/common/society/encode.cpp`, `feature_version = 2`), shared bit-for-bit by the engine, `gothic-society-day`, and `VecSociety`.
 
 - **`x_self` (~52 floats):** time (`sin`, `cos`), `log1p(dt_minutes)` since last decision, 6–7 needs × 4 (`level`, `active`, `decay_h`, `rate_h`), `mood`, `safety_threat`, `log1p(gold)`, `food_stock / 4`, `goods_stock / 4`, affordability flag, guild/role encoding, current activity flags (`moving`, `chosen`, `elapsed`, `remaining`, `anchor`, `on_shift`, `shift_left`), active task urgency, last-3 action summary.
 - **`x_ctx` (~12 floats, fixed local summary — no quadratic entity attention):** `outdoors`, `night`, local crowd count, nearby acquaintances count, nearby guards count, nearby witnesses count, active local threat/fight flag, distance to nearest shelter.
@@ -121,7 +121,7 @@ Feature encoding lives strictly in C++ (`OpenGothic/common/society/encode.cpp`, 
 | Cold neural RAM for 1M NPCs | **128 MB** (`fp16`) / **64 MB** (`int8`) | **128 MB** (`int8`) | 0 MB |
 | CPU load at 1M NPCs (~5 000 dec/real-s) | ~60–80 ms/s total → **< 1% across 10 `PrepPool` threads**, **0 ms main thread** | ~70–90 ms/s total → **< 1% across 10 threads** | 1–4 full CPU cores |
 
-### 3.4. `SmallNet` Extensions (`OpenGothic/common/nets/smallnet.{h,cpp}`)
+### 3.4. `SmallNet` Extensions (`Jivat/common/nets/smallnet.{h,cpp}`)
 
 Keep zero external ML runtime dependencies:
 1. Replace heap-allocating `std::vector<float> linear(...)` with buffer-writing `linear(in, out, layer, relu)` over a stack `Scratch` (~8 KB).
@@ -233,7 +233,7 @@ All external writes from player dialogue, `Gemma`, `Sol`, or Director pass throu
 
 ## 7. Society Lab: Abstract Worlds, Multi-Year Viability & World-First Design
 
-Because `OpenGothic/common/society/` already operates purely on numeric graphs (`society-world` JSON v3 — points, rooms, edges, waypoints, objects, residents, roles, with zero engine or 3D dependencies), we can study **what makes a society structurally sustainable** and train policies across hundreds of synthetic worlds before transferring zero-shot to Khorinis.
+Because `Jivat/common/society/` already operates purely on numeric graphs (`society-world` JSON v3 — points, rooms, edges, waypoints, objects, residents, roles, with zero engine or 3D dependencies), we can study **what makes a society structurally sustainable** and train policies across hundreds of synthetic worlds before transferring zero-shot to Khorinis.
 
 ### 7.1. Abstract Procedural World Generator (`scripts/society_worldgen.py`)
 

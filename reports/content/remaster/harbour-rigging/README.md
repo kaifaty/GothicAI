@@ -179,7 +179,7 @@ The core in the frame was: this is the "smooth shell" in the middle `hut-yard`. 
   
   The first run, on `harbour-rigging-15`, gave +6,85 %, "over the threshold." ([report](../../../performance/2026-10-30-content-cost/lightfix-1-vs-harbour-rigging-15/report.md)). But it's got one B: p95 11,46 ms vs. 10,45 in second B and 10,40–10,44 in A. At that time, my filming was coming through the line. Repeat without her - in the noise.
 - **Tie-up.**
-  - `perf_content.py` it transmits `OPENGOTHIC_BASE_FINGERPRINT` to the caller in both remote steps, as does `perf.sh` and shooting. Without it, C1 base `game-base.json` on RyzenIt's a different format than the engine on this line, and it fell.
+  - `perf_content.py` it transmits `JIVAT_BASE_FINGERPRINT` to the caller in both remote steps, as does `perf.sh` and shooting. Without it, C1 base `game-base.json` on RyzenIt's a different format than the engine on this line, and it fell.
   -  Ryzen has run out of space twice (less than 20 GB, `gq` halts new applications). I've put my kits and runs away 1–14; I didn't touch anyone's files.
 
 ## Fourth round: after the third reception
@@ -240,7 +240,7 @@ Second Acceptance (`r5-*`, 27 from 28 verdicts): PASS  `pile-close/o1`, `crates-
 - **Gun** — substrate: the axis of the 6,5° barrel in the original, we have 9° on the side view. The treasury is a cone from the cone to the body. The trunk is thinner: 0,21 vs 0,255. Stan with one large ledge, behind a long wedge tail. Moss in stripes and streams.
 - **Stand.** The slats were replaced by pads on the racks. Bruss without light edges and with less contrast. Paintings with sagging in the middle. Smaller net is uneven (shift of nodes 0,22 cell, rope with sagging). Rings on 16 edges, with rounded bottom.
 - **Not done: the top drawer inclination `crate-close`.**  vob 20956 in `vobs.json` has a clean rotation around the vertical, no tilt, the mesh of the original is a flat cube. The tilt of the model would tilt all 105 boxes.
-- **Shooting.** After the merger of `main`, the shooting engine was reassembled. The base on Ryzen is clearly selected (`OPENGOTHIC_BASE_FINGERPRINT=3436f2…`, it gives `content-convert resolve-base` of this branch) `game-base.json` indicates the `ea8c…` base from `main` after d77df9b81, and the branch engine assembled before it. All the circles are shot on the same base; `main` the engine is reassembled after acceptance, before the final measurement.  `lightfix-1` frames on the new engine coincided with the old ones.
+- **Shooting.** After the merger of `main`, the shooting engine was reassembled. The base on Ryzen is clearly selected (`JIVAT_BASE_FINGERPRINT=3436f2…`, it gives `content-convert resolve-base` of this branch) `game-base.json` indicates the `ea8c…` base from `main` after d77df9b81, and the branch engine assembled before it. All the circles are shot on the same base; `main` the engine is reassembled after acceptance, before the final measurement.  `lightfix-1` frames on the new engine coincided with the old ones.
 
 ## Acceptance
 

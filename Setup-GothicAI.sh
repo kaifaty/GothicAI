@@ -65,14 +65,14 @@ fi
 
 # the game, its dialogue reader, and the offline converter in a source build
 built=1
-for file in OpenGothic/build/opengothic/Gothic2Notr OpenGothic/ai_bridge/storygraph/build/storygraph; do
+for file in Jivat/build/jivat/Gothic2Notr Jivat/ai_bridge/storygraph/build/storygraph; do
   [[ -x "$GOTHIC_ROOT/$file" ]] || built=0
 done
-if [[ -f "$GOTHIC_ROOT/OpenGothic/CMakeLists.txt" && ! -x "$GOTHIC_ROOT/OpenGothic/build/opengothic/content-convert" ]]; then
+if [[ -f "$GOTHIC_ROOT/Jivat/CMakeLists.txt" && ! -x "$GOTHIC_ROOT/Jivat/build/jivat/content-convert" ]]; then
   built=0
 fi
 if ((!built)); then
-  if [[ ! -f "$GOTHIC_ROOT/OpenGothic/CMakeLists.txt" ]]; then
+  if [[ ! -f "$GOTHIC_ROOT/Jivat/CMakeLists.txt" ]]; then
     # the release archive is prebuilt: without its game there is nothing to build
     say "В папке нет готовой игры: архив распакован не полностью. Скачайте архив из релиза Gothic AI заново и распакуйте его целиком."
   else

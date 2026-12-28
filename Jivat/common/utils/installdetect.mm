@@ -1,0 +1,44 @@
+#include "installdetect.h"
+
+#if __has_feature(objc_arc)
+#error "Objective C++ ARC is not supported"
+#endif
+
+#include <Tempest/TextCodec>
+
+#import <Foundation/Foundation.h>
+
+#if defined(OSX)
+#import <Cocoa/Cocoa.h>
+#endif
+
+std::u16string InstallDetect::applicationSupportDirectory() {
+  std::string ret;
+
+  @autoreleasepool {
+#if defined(__OSX__)
+    NSArray* paths = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
+#else
+    NSArray* paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+#endif
+    if(paths!=nil && [paths count]>0) {
+#if defined(__OSX__)
+      NSString* app = [[paths firstObject] stringByAppendingPathComponent:@"Jivat"];
+      NSFileManager* files = [NSFileManager defaultManager];
+      if(![files fileExistsAtPath:app]) {
+        NSString* legacy = [[paths firstObject] stringByAppendingPathComponent:@"OpenGothic"];
+        BOOL directory = NO;
+        if([files fileExistsAtPath:legacy isDirectory:&directory] && directory)
+          app = legacy;
+        }
+#else
+      NSString* app = [[paths firstObject] stringByAppendingPathComponent:@""];
+#endif
+      if(app!=nil) {
+        ret = [app cStringUsingEncoding:NSUTF8StringEncoding];
+        }
+      }
+    }
+
+  return Tempest::TextCodec::toUtf16(ret);
+  }

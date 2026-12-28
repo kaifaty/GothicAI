@@ -33,12 +33,12 @@ Build a single element bus in the `platform` layer "CPU → GPU without readback
 
 ## 3. Implementation plan
 
-- `OpenGothic/common/physics/elementalfield.{h,cpp}` (`platform`): rarefied CPU-grid of foci, fire spreading over `WorldWind`, ice melting, water quenching, freezing acceleration by moisture, statistics, switch `[INTERNAL] elementalField=1` / `OPENGOTHIC_ELEMENTAL_FIELD=0|1` / test bench `elemental`.
-- `OpenGothic/common/graphics/envfield.{h,cpp}` (`platform`): `128×128 RGBA8` clipmap, lazy secretion, `snapOrigin`, `rasterize` (tested for CPU), `SceneDesc::envField` pass and `SceneGlobals::envFieldTex`.
-- `OpenGothic/shader/common/env_field.glsl`: single sampler + procedural functions of burns/charcoal/ineum/ice crust.
+- `Jivat/common/physics/elementalfield.{h,cpp}` (`platform`): rarefied CPU-grid of foci, fire spreading over `WorldWind`, ice melting, water quenching, freezing acceleration by moisture, statistics, switch `[INTERNAL] elementalField=1` / `JIVAT_ELEMENTAL_FIELD=0|1` / test bench `elemental`.
+- `Jivat/common/graphics/envfield.{h,cpp}` (`platform`): `128×128 RGBA8` clipmap, lazy secretion, `snapOrigin`, `rasterize` (tested for CPU), `SceneDesc::envField` pass and `SceneGlobals::envFieldTex`.
+- `Jivat/shader/common/env_field.glsl`: single sampler + procedural functions of burns/charcoal/ineum/ice crust.
 - Integration into `wet_surface.frag`, `grass.vert` + `grass.frag`, `main.frag` + `water_reflection_apply.frag`, `cloth_gpu_sim.comp` + `cloth_gpu.frag`, `gpu_particles_sim.comp`.
-- Test setup `elemental` (`OpenGothic/common/testbench_elemental.cpp`): `on|off|default|clear|stats|fire|frost|water`.
--  `gothic-elemental-test` (`OpenGothic/tests/elemental_field_test.cpp`) contract: wind propagation, ice melting with steam, accelerated wet surface icing, water quenching, resting zeroing, `EnvField::rasterize` and switches.
+- Test setup `elemental` (`Jivat/common/testbench_elemental.cpp`): `on|off|default|clear|stats|fire|frost|water`.
+-  `gothic-elemental-test` (`Jivat/tests/elemental_field_test.cpp`) contract: wind propagation, ice melting with steam, accelerated wet surface icing, water quenching, resting zeroing, `EnvField::rasterize` and switches.
 
 ## 4. Acceptance criteria
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Merge packed props (pack_prop.py outputs) into one OPENGOTHIC_CONTENT root for the market set.
+"""Merge packed props (pack_prop.py outputs) into one JIVAT_CONTENT root for the market set.
 
     python3 scripts/content/mesh3d/market_pack.py --output <content-staging>/market-set/content \
         <packed root> [<packed root> ...]

@@ -364,7 +364,7 @@ def _preflight(config: Config) -> int:
                 prepared_game_environment(game_bin, s.game.dir)
             except RuntimeError:
                 missing.append("Подготовьте игровую базу отдельным content-convert resolve "
-                               "и задайте OPENGOTHIC_BASE.")
+                               "и задайте JIVAT_BASE.")
         if "STORYGRAPH_TOOL" not in os.environ and not storygraph_tool(repo).is_file():
             missing.append(f"Не собран граф сюжета, без него NPC не знают сюжета. Запустите {hint}.")
     providers = _providers_in_use(config)
@@ -386,7 +386,7 @@ def _setup_hint(config: Config | None = None) -> str:
         return "Setup-GothicAI.cmd"
     # the Linux release archive (scripts/linux/package.sh): its entry point, and no sources
     repo = repo_dir(config) if sys.platform == "linux" and config is not None else None
-    if repo and (repo / "Setup-GothicAI.sh").is_file() and not (repo / "OpenGothic/CMakeLists.txt").is_file():
+    if repo and (repo / "Setup-GothicAI.sh").is_file() and not (repo / "Jivat/CMakeLists.txt").is_file():
         return "./Setup-GothicAI.sh"
     return "gothic-launcher setup"
 

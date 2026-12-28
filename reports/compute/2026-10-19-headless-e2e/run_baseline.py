@@ -10,7 +10,7 @@ import time
 binary, game, save, bench, output = map(lambda x: str(Path(x).resolve()), sys.argv[1:])
 out = Path(output)
 out.mkdir(parents=True, exist_ok=True)
-env = dict(os.environ, OPENGOTHIC_BODY_TRACE="0", GOTHIC_AI="0")
+env = dict(os.environ, JIVAT_BODY_TRACE="0", GOTHIC_AI="0")
 with (out / "runner.log").open("w", buffering=1) as log:
     started = time.monotonic()
     proc = subprocess.Popen([

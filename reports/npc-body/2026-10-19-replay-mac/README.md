@@ -46,9 +46,9 @@ Shooting from the root worktree, separately for each seed:
 
 ```bash
 SOUND=1 MUSIC=0 WORLD_SOUNDS=0 \
-OPENGOTHIC_FOOTIK_WATCHED_ONLY=1 OPENGOTHIC_ANIM_SKIP_FAR=1 OPENGOTHIC_FREEZE_WORLD=1 \
+JIVAT_FOOTIK_WATCHED_ONLY=1 JIVAT_ANIM_SKIP_FAR=1 JIVAT_FREEZE_WORLD=1 \
 python3 scripts/body_replay_film.py render .bench/replay-mac/film/p30-$seed \
-  --game OpenGothic/build/opengothic/Gothic2Notr \
+  --game Jivat/build/jivat/Gothic2Notr \
   --assets '/Volumes/DevSSD/Dev/games/Gothic II' \
   --save .bench/replay-mac/save_slot_1.sav --size 1920x1080 \
   --textures /Users/kaifat/.local/share/gothic-ai/hd-textures/textures

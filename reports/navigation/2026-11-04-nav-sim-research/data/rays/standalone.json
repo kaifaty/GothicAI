@@ -3383,11 +3383,11 @@
   "jolt_added_to_optimized_median_ratio": 1.0033743168018752,
   "interpretation": "The measured runner cost is authoritative for that N=50 HD workload; replay is a different unstepped world. PhysicsSystem::Update rebuilds dirty broadphase trees through BroadPhaseQuadTree::UpdatePrepare even without OptimizeBroadPhase. Replay also times navigationEyePose and source-face refinements. Their separate numerical contributions cannot be isolated from NAVSTAT1's four-category mesh layout; no causal speedup is claimed.",
   "code": [
-   "OpenGothic/common/game/navperceptionbench.cpp:390",
-   "OpenGothic/common/game/navigationeye.cpp:146",
-   "OpenGothic/common/navdemos.cpp:1051",
-   "OpenGothic/lib/JoltPhysics/Jolt/Physics/PhysicsSystem.cpp:180",
-   "OpenGothic/lib/JoltPhysics/Jolt/Physics/Collision/BroadPhase/BroadPhaseQuadTree.cpp:106"
+   "Jivat/common/game/navperceptionbench.cpp:390",
+   "Jivat/common/game/navigationeye.cpp:146",
+   "Jivat/common/navdemos.cpp:1051",
+   "Jivat/lib/JoltPhysics/Jolt/Physics/PhysicsSystem.cpp:180",
+   "Jivat/lib/JoltPhysics/Jolt/Physics/Collision/BroadPhase/BroadPhaseQuadTree.cpp:106"
   ]
  },
  "character_input": {

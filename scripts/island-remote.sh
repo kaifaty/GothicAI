@@ -9,14 +9,14 @@ if [[ "$action" == build ]]; then
   for tool in cmake ninja gcc g++ glslangValidator python3; do
     command -v "$tool" >/dev/null || { echo "island: missing tool: $tool" >&2; exit 76; }
   done
-  ryzen_cmake -S "$state/source/OpenGothic" -B "$run/runtime" -G Ninja \
+  ryzen_cmake -S "$state/source/Jivat" -B "$run/runtime" -G Ninja \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     "${RYZEN_CMAKE_FLAGS[@]}" \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib" \
     >"$state/configure.log" 2>&1 || { rc=$?; tail -80 "$state/configure.log"; [[ "$rc" != 75 ]] || exit 75; exit 76; }
   ryzen_cmake --build "$run/runtime" --target engine-island gothic-island-program-test --parallel 12 \
     >"$state/build.log" 2>&1 || { tail -80 "$state/build.log"; exit 1; }
-  "$run/runtime/opengothic/gothic-island-program-test" || exit 1
+  "$run/runtime/jivat/gothic-island-program-test" || exit 1
   exit
 fi
 [[ "$action" == run ]] || exit 76
@@ -25,7 +25,7 @@ for tool in strace ffmpeg xdpyinfo gzip python3; do
 done
 mkdir -p "$run"/{home,output,frames}
 mv "$run/runtime/island" "$run/data"
-cp "$state/source/OpenGothic/island/scripts/route.txt" "$run/route.txt"
+cp "$state/source/Jivat/island/scripts/route.txt" "$run/route.txt"
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 display='' auth=''
 for candidate in "$XDG_RUNTIME_DIR"/.mutter-Xwaylandauth.* "$HOME/.Xauthority"; do
@@ -51,13 +51,13 @@ strace -f -yy -s 65535 -o "$run/output/strace.log" \
   DISPLAY="$display" XAUTHORITY="$run/home/Xauthority" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
   VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.json \
   VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/nvidia_icd.json \
-  OPENGOTHIC_CENSUS="$run/output/census.json" \
-  "$run/runtime/opengothic/engine-island" --data "$run/data" --script "$run/route.txt" \
+  JIVAT_CENSUS="$run/output/census.json" \
+  "$run/runtime/jivat/engine-island" --data "$run/data" --script "$run/route.txt" \
   --events "$run/output/events.jsonl" --capture "$run/frames" --capture-every 2 --size 1280x720 \
   >"$run/output/program.log" 2>&1
 rc=$?
 set -e
-python3 - "$run/output/report.json" "$run" "$run/runtime/opengothic" "$(id -u)" "$rc" <<'PY'
+python3 - "$run/output/report.json" "$run" "$run/runtime/jivat" "$(id -u)" "$rc" <<'PY'
 import json, sys
 from pathlib import Path
 p, root, binary, uid, code = sys.argv[1:]

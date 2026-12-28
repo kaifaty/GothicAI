@@ -59,7 +59,7 @@ Realistic "average" person – 7,5 of the head ([Proko, middle-figure](https://w
 
 ## What our engine and tools can do
 
-- **Bone lengths sewn into each animation.** The bone matrix in pose is built from the rotation and shift of the animation frame ([`pose.cpp`](../../../OpenGothic/common/graphics/mesh/pose.cpp), `implMkSkeleton`; [`animmath.cpp`](../../../OpenGothic/common/graphics/mesh/animmath.cpp), `mkMatrix`). Therefore, it is not possible to change `HUMANS.MDH`.
+- **Bone lengths sewn into each animation.** The bone matrix in pose is built from the rotation and shift of the animation frame ([`pose.cpp`](../../../Jivat/common/graphics/mesh/pose.cpp), `implMkSkeleton`; [`animmath.cpp`](../../../Jivat/common/graphics/mesh/animmath.cpp), `mkMatrix`). Therefore, it is not possible to change `HUMANS.MDH`.
 - **To lower the knee, the engine must replace the shifts.** For the nodes of the leg - thigh, shin, foot - shifts from the frame are replaced by the lengths of our skeleton, like the Skeleton mode in the scalp Unreal. The substitution is only necessary for visuals that are built on this skeleton. Original NPC Interferences are tied to old lengths and should stay on them.
 - **Legs then bring IK foot.** It is already in the engine (`footik.cpp`) and puts the foot on the ground. The length of the outstretched leg almost does not change: the knee falls, the thigh lengthens, the shin is shortened.
 - **body pipeline** (`mpfb_body.py`) can put the joints MPFB on any skeleton. With a human knee, fitting will become soft - move the joints by centimeters, rather than reshaping the legs.

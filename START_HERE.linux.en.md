@@ -17,7 +17,7 @@
 2. In a terminal, switch to the extracted `GothicAI-linux-x64-…-tools` directory. Prepare the game data using the path to your clean Gothic II installation.
 
    ```bash
-   ./OpenGothic/build/opengothic/content-convert resolve "/path/to/Gothic II"
+   ./Jivat/build/jivat/content-convert resolve "/path/to/Gothic II"
    ```
 
    This takes a few minutes. The prepared data and videos are stored in `~/.cache/gothic-ai/base`.

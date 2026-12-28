@@ -14,7 +14,7 @@ Project shader half of the 3 [grass-studies](../2026-11-13-grass/README.md#6-a-w
 6. **Shadows.** Same wind in the shadow passages.  VSM has no cache of pages, movable sheet does not reset anything; price-counting.
 7. **Light through the leaf.** Free bit 6 in G buffer prompts and lumen strength in metal (channel no metal sheet – so hair is already made). In the Sun's Passage: `t · saturate(dot(V,−L))⁴ · saturate(1 − 1,5·N·L)`, painted with leaf, cut with shadow. When the sun is not ahead of the camera, the additive is zero.
 8. **Tracing and GI** see the sheet fixed and without a lumen - written by limitation.
-9. **Switches.** By default, enabled; `OPENGOTHIC_FOLIAGE=0` for the test benchs, `[INTERNAL] foliage=0` for the player.
+9. **Switches.** By default, enabled; `JIVAT_FOLIAGE=0` for the test benchs, `[INTERNAL] foliage=0` for the player.
 10. **Acceptance.** Four clips "off | on": wind at `ledge-near`, lull from 14 m pass of the hero under the strip, the lumen in 20:15 (in 17:30 the sun is on 41° and the leaves do not shine through).
 
 ## Outcome
@@ -46,7 +46,7 @@ View accepted by the presenter and user by clips.
 | Wind of this and past frame in the scene data | `graphics/sceneglobals.*` (`setTime`) |
 | Bit foliage and lumen strength in G buffer | `shader/materials/main.frag`, `shader/common.glsl` |
 | Light in the sunshine | `shader/lighting/foliage_light.glsl`, `direct_light.frag` |
-| Disable switch | `[INTERNAL] foliage` (`settings.cpp`, `renderer.cpp`), `OPENGOTHIC_FOLIAGE=0\|wind\|light` |
+| Disable switch | `[INTERNAL] foliage` (`settings.cpp`, `renderer.cpp`), `JIVAT_FOLIAGE=0\|wind\|light` |
 | Stand team `foliage wait-gust\|wait-lull` | `testbench_foliage.cpp` |
 | Set with field from finished set | `scripts/content/landscape_grass_tufts.py --living` |
 
@@ -123,7 +123,7 @@ The rest is like in the project: the ceiling 0,30 is glad, the weight at the roo
 
 ### Clips
 
-Filmed on Ryzen in 2560×1440 with a `scripts/bench/landscape-rock-material.bench` script  `rock-grass-tufts-3` (copy of `rock-grass-tufts-2` with `"foliage": {}`): one run with `OPENGOTHIC_FOLIAGE=0`, one without. The pairs "off | on" lie outside git in `~/.local/share/gothic-ai/remaster/landscape-living-foliage/`. Each half is a full frame, reduced to 1920×1080. All five re-shot with the third rule.
+Filmed on Ryzen in 2560×1440 with a `scripts/bench/landscape-rock-material.bench` script  `rock-grass-tufts-3` (copy of `rock-grass-tufts-2` with `"foliage": {}`): one run with `JIVAT_FOLIAGE=0`, one without. The pairs "off | on" lie outside git in `~/.local/share/gothic-ai/remaster/landscape-living-foliage/`. Each half is a full frame, reduced to 1920×1080. All five re-shot with the third rule.
 
 | File | Length | Size | What's filmed |
 |---|---|---|---|
@@ -176,7 +176,7 @@ The measures are the same as on previous moves: the proportion of pixels of the 
 
 **I tried on the last move, before the rule change; with the third rule, no.** The third rule added to the apex of the foliage two sinuses, two cosines, a root and several rounds per passage. Under the condition of the move, the measurement is repeated only if the score has grown by more than a few sinuses. Numbers below - former.
 
-RTX 3080, 1920×1080, without screen, `gq quiet` request, median time of video card for 8 s (1007–1046 frames). Two rounds to the side, mixed up; two more with the passage time (`OPENGOTHIC_GPU_PASSES=1`).  1 — `road-3`, the form 2 - beams at the camera (`ledge-near`), added to the `scripts/bench/perf-rock.bench`.
+RTX 3080, 1920×1080, without screen, `gq quiet` request, median time of video card for 8 s (1007–1046 frames). Two rounds to the side, mixed up; two more with the passage time (`JIVAT_GPU_PASSES=1`).  1 — `road-3`, the form 2 - beams at the camera (`ledge-near`), added to the `scripts/bench/perf-rock.bench`.
 
 **Scene, Ms** (the first two numbers are without the time of passage, the second two with it):
 
@@ -228,11 +228,11 @@ Three views with a hero or a fire in the frame (`arch`, `eve-1`, `eve-3`) diverg
   - `foliageRecords` — omission, number boundaries, fieldless record, error record rejection, separate basket of material with field;
   - `foliageWindMaths` — rule on the processor: the root stands, the length of the shoulder is retained, the pressure, tilt, swing and trembling from the table above, the frequency of swinging along the length of the sheet and their beating, the neighbors are not in step the total ceiling 0,30 is rad, the supply of boxes covers the top in any wind, the wall does not let the leaf into the rock, equal tics give an equal response, the switch and packaging.
 - `glslangValidator`: 399 variants of affected shaders, no errors.
-- The path without mesh shaders and without VSM (`OPENGOTHIC_MS=0 OPENGOTHIC_VSM=0`), Ryzen, two stop frames at the peak of the gust: the leaves are tilted the same way as on the main path (on the leaf pixels, the average difference with the main path 6–7 from 255 vs. 31–38 with the foliage off), the clearance in 20:15 is.
+- The path without mesh shaders and without VSM (`JIVAT_MS=0 JIVAT_VSM=0`), Ryzen, two stop frames at the peak of the gust: the leaves are tilted the same way as on the main path (on the leaf pixels, the average difference with the main path 6–7 from 255 vs. 31–38 with the foliage off), the clearance in 20:15 is.
 - This path is checked before the rule change; the third rule is not resubscribed the (rule is called from the same general function of the vertex).
 - **Metal Tempest (2026-11-30, [issue #1317](https://github.com/kaifaty/GothicAI/issues/1317) closed):** Mac M1 Pro, build `main` (`550d6d4cd`), 1600×900, set `rock-grass-tufts-3`.
   - clip `ledge-wind` (300 c in)the sections of the calm (`1,0 с`) ↔ peak gust (`5,0 с`) the drooping leaves are markedly deflected to the right (13,30 % of pixels of the beam band differ more than 15 from 255, maximum 122), roots on the edge and rock are fixed, there are no TAA tails, the shadows of the leaves on the stone are shifted along with them.
-  - Light `eve-backlit` (20:15): paired with `OPENGOTHIC_FOLIAGE=0` against the foliage included (`render: foliage = 3`) the beams against the sun glow warm yellow-green as in bindlessSo, and `-bl 0`.
+  - Light `eve-backlit` (20:15): paired with `JIVAT_FOLIAGE=0` against the foliage included (`render: foliage = 3`) the beams against the sun glow warm yellow-green as in bindlessSo, and `-bl 0`.
   - The assembly line error-free magazine (`failures=0`).
 
 ![ Mac Metal: switched off and on](shots/mac-eve-backlit-pair.jpg)
@@ -268,7 +268,7 @@ The framework is set in advance and not discussed here:
 
 | What | Number | Wherefore |
 |---|---|---|
-| The wind of the world | 1,55–5,65 m/s at `scale` 1 (1–3 Beaufort score) | `OpenGothic/common/physics/worldwind.h:12` |
+| The wind of the world | 1,55–5,65 m/s at `scale` 1 (1–3 Beaufort score) | `Jivat/common/physics/worldwind.h:12` |
 | The surge of world | once in 32 s, above half the force around 8,5 s (in the test environment the wind period 6 s, gust once in 19,35 s — [came out](#what-happened-differently-than-in-the-project)) | ibid.: term `2,8·gust⁴`, period 10 s / 0,31 |
 | Directing the world | ±0,34 jolly aroundZperiod 141 and 73 s | there |
 | The tip of a blade of grass in a gust | 10–30 % her height | [light-and-wind](../2026-11-13-grass/research/grass_shading_lighting.md) |
@@ -287,7 +287,7 @@ The pressure in the gust is an order of magnitude greater than the weight of the
 | Leave misses the sheet | 10–15 % light at 550 nm, about the same amount reflects | note |
 | Color of the light that passed | more yellow and more intense than the reflected | there |
 | Formula Crysis | `saturate(dot(V,−L))⁴`, mixed with the light wrapped behind `saturate(dot(−N,L)·0,6+0,4)`, multiplied by shadow | GPU Gems 3,  16 chapter, as retold in the note |
-| Sun in 17:30 (view `eve` test bench) | 40,7° over-the-horizon | `OpenGothic/common/graphics/sky/sky.cpp:81-122` |
+| Sun in 17:30 (view `eve` test bench) | 40,7° over-the-horizon | `Jivat/common/graphics/sky/sky.cpp:81-122` |
 | Sunshine 20:00 / 20:15 / 20:30 | 18,2° / 15,4° / 12,6° | there |
 | Sunshine 6:15 / 6:45 | 17,7° / 23,0° | there |
 
@@ -308,42 +308,42 @@ The sum of sinuses instead of the texture of noise is chosen because it repeats 
 
 | What | Location |
 |---|---|
-| Disassembly of the recording: `albedo`, `normal`, `orm` | `OpenGothic/common/resources_textures.cpp:178` |
+| Disassembly of the recording: `albedo`, `normal`, `orm` | `Jivat/common/resources_textures.cpp:178` |
 | `hair`, `strand`, `eye` | there, `:231`, `:239`, `:247` |
 | `projection` | there, `:268-278` |
 | `fringe`; wrong field rejects the entire record | there, `:283-310` |
-| The recording falls on the material: only solid, not water, without animation of frames and UV | `OpenGothic/common/graphics/material.cpp:71-99` |
+| The recording falls on the material: only solid, not water, without animation of frames and UV | `Jivat/common/graphics/material.cpp:71-99` |
 | Comparison of materials takes into account the recording fields | there, `:133-135` |
-| Basket flags; last `BK_FRINGE = 0x4000`, `0x8000` free | `OpenGothic/common/graphics/drawbuckets.h:82` |
+| Basket flags; last `BK_FRINGE = 0x4000`, `0x8000` free | `Jivat/common/graphics/drawbuckets.h:82` |
 | Recycle Bin: 128 byte, `padding0` free at the end and `padding1` | there, `:111-114` |
 | Only scalars: the array in the basket dropped the video card on Metal | there, `:101` |
-| Filling the basket: box of a mesh, flags, edge | `OpenGothic/common/graphics/drawbuckets.cpp:260-263`, `:300`, `:326-335` |
-| Records test | `OpenGothic/tests/material_texture_test.cpp`, `fringeRecords` |
+| Filling the basket: box of a mesh, flags, edge | `Jivat/common/graphics/drawbuckets.cpp:260-263`, `:300`, `:326-335` |
+| Records test | `Jivat/tests/material_texture_test.cpp`, `fringeRecords` |
 
 ### Top of the mountain
 
 | What | Location |
 |---|---|
 | The GLB loader reads the position, normal and UV; no-top | [`docs/own-content-meshes.md`](../../../docs/own-content-meshes.md) |
-| General function of the top for all passes | `OpenGothic/shader/materials/vertex_process.glsl:205` |
+| General function of the top for all passes | `Jivat/shader/materials/vertex_process.glsl:205` |
 | The state of rest | there, `:214` |
 | The world situation | there, `:286` |
 | Motion vector: `(prevMat − obj.mat)·local + obj.mat·(local − v.pos)`, only when `scene.motionVectors` | there, `:350-378` |
-|  VSM shadow pass takes on the same function | `OpenGothic/shader/materials/main.vert:130-131` |
-| Motion vectors are included only in the main form | `OpenGothic/common/graphics/sceneglobals.cpp:248` |
+|  VSM shadow pass takes on the same function | `Jivat/shader/materials/main.vert:130-131` |
+| Motion vectors are included only in the main form | `Jivat/common/graphics/sceneglobals.cpp:248` |
 | Scene Time: `tickCount32` from the world's tick | there, `:225-228` |
-| The sphere of cutting off the object grows at the wave scale | `OpenGothic/common/graphics/drawclusters.cpp:45` |
+| The sphere of cutting off the object grows at the wave scale | `Jivat/common/graphics/drawclusters.cpp:45` |
 
 ### Wind
 
 | What | Location |
 |---|---|
-| The wind of the world is a pure function of the tick | `OpenGothic/common/physics/worldwind.h:12` |
+| The wind of the world is a pure function of the tick | `Jivat/common/physics/worldwind.h:12` |
 | Full-slant object: `legacy ? (0,0,4) : sample(...)` | there, `:22-42` |
-| Who receives it: original items from `anim_mode` | `OpenGothic/common/graphics/objvisual.cpp:354-362`, `visualobjects.cpp:819-826` |
-| Wind settings: enabled, 4 + 6 period with | `OpenGothic/common/settings.cpp:187-189`, `renderer.cpp:173-177` |
-| Wind force from fabric: 0…4, smoothed | `OpenGothic/common/physics/cloth.cpp:331`, `renderer.cpp:588` |
-| Stand team `cloth wind calm\|natural\|gust` → 0, 1, 2 | `OpenGothic/common/testbench_cloth.cpp:751-753` |
+| Who receives it: original items from `anim_mode` | `Jivat/common/graphics/objvisual.cpp:354-362`, `visualobjects.cpp:819-826` |
+| Wind settings: enabled, 4 + 6 period with | `Jivat/common/settings.cpp:187-189`, `renderer.cpp:173-177` |
+| Wind force from fabric: 0…4, smoothed | `Jivat/common/physics/cloth.cpp:331`, `renderer.cpp:588` |
+| Stand team `cloth wind calm\|natural\|gust` → 0, 1, 2 | `Jivat/common/testbench_cloth.cpp:751-753` |
 
 The beams of the `anim_mode` layer do not have, the slope does not affect them completely.
 
@@ -351,18 +351,18 @@ The beams of the `anim_mode` layer do not have, the slope does not affect them c
 
 | What | Location |
 |---|---|
-| Outputs: RGBA8 color, normal R32U, ORM RGBA8, movement RG16F | `OpenGothic/shader/materials/main.frag:32-39` |
-| Alpha color tips: 1 bit flat, 2 mask, 3 water | `OpenGothic/shader/common.glsl:140-156`, `main.frag:95-112` |
-|  4 bit – hair, 5 bit – eyes;  0, 6, 7 bits are free | `OpenGothic/shader/common.glsl:161`, `:171` |
-| Hair puts the direction of the strand in the channel of "metal: hair has no metal" | `OpenGothic/shader/materials/main.frag:543-545` |
+| Outputs: RGBA8 color, normal R32U, ORM RGBA8, movement RG16F | `Jivat/shader/materials/main.frag:32-39` |
+| Alpha color tips: 1 bit flat, 2 mask, 3 water | `Jivat/shader/common.glsl:140-156`, `main.frag:95-112` |
+|  4 bit – hair, 5 bit – eyes;  0, 6, 7 bits are free | `Jivat/shader/common.glsl:161`, `:171` |
+| Hair puts the direction of the strand in the channel of "metal: hair has no metal" | `Jivat/shader/materials/main.frag:543-545` |
 | `orm.a` = 1 pixel-side | there, `:461` |
-| Sun Passage: Signs of Hair and Eyes | `OpenGothic/shader/lighting/direct_light.frag:262-264` |
+| Sun Passage: Signs of Hair and Eyes | `Jivat/shader/lighting/direct_light.frag:262-264` |
 | A shadow is not sought if `N·L ≤ 0` | there, `:214-216` |
 | The following is `materialBrdf`, only with `light > 0` | there, `:318-326` |
 | Other readers of the signs and ORM | `lighting/light.frag:542-543`, `lighting/ambient_light.frag:104-154`, `lighting/rt/probe_ambient.frag:180`, `:216` |
-|  VSM page markup misses the pixel with `N·L ≤ 0` | `OpenGothic/shader/virtual_shadow/vsm_mark_pages.comp:197-199` |
-| The shaking mask of their GLB: the threshold from the UV cell and the frame number TAA | `OpenGothic/shader/materials/main.frag:912` |
-| The beam shader variant | `OpenGothic/shader/CMakeLists.txt:211` (`main_obj_g_at_orm`) |
+|  VSM page markup misses the pixel with `N·L ≤ 0` | `Jivat/shader/virtual_shadow/vsm_mark_pages.comp:197-199` |
+| The shaking mask of their GLB: the threshold from the UV cell and the frame number TAA | `Jivat/shader/materials/main.frag:912` |
+| The beam shader variant | `Jivat/shader/CMakeLists.txt:211` (`main_obj_g_at_orm`) |
 
 The cards are written on both sides with the same normals ([`glb_cards.py`](../../../scripts/content/glb_cards.py), `quad(..., both=True)`). Normal at 75 % looks from "the rock and up" (`landscape_grass_tufts.py:55-56`).
 
@@ -370,12 +370,12 @@ The cards are written on both sides with the same normals ([`glb_cards.py`](../.
 
 | What | Location |
 |---|---|
-| VSM each frame cleans the table, marks the pages from the screen and draws them again | `OpenGothic/common/graphics/renderer_vsm.cpp:67`, `:95`, `:162-166` |
-| VSM included everywhere except Apple | `OpenGothic/common/commandline.h:74` |
-| Tracing: BLAS is built on the resting mesh, the subject is the matrix | `OpenGothic/common/graphics/visualobjects.cpp:349` |
-| Mask in trace | `OpenGothic/common/graphics/rtscene.cpp:329` |
-| Variable test bench: sample | `OpenGothic/common/commandline.cpp:36-41`, `graphics/eyeshader.h:7-11` |
-| Player setting plus variable test bench: sample | `OpenGothic/common/graphics/renderer.cpp:298-304` (`taaReactive`) |
+| VSM each frame cleans the table, marks the pages from the screen and draws them again | `Jivat/common/graphics/renderer_vsm.cpp:67`, `:95`, `:162-166` |
+| VSM included everywhere except Apple | `Jivat/common/commandline.h:74` |
+| Tracing: BLAS is built on the resting mesh, the subject is the matrix | `Jivat/common/graphics/visualobjects.cpp:349` |
+| Mask in trace | `Jivat/common/graphics/rtscene.cpp:329` |
+| Variable test bench: sample | `Jivat/common/commandline.cpp:36-41`, `graphics/eyeshader.h:7-11` |
+| Player setting plus variable test bench: sample | `Jivat/common/graphics/renderer.cpp:298-304` (`taaReactive`) |
 
 ### Bundles
 
@@ -587,11 +587,11 @@ Only the sun. Lamps and background light do not shine through the foliage.
 ### 8. Switches
 
 - By default, enabled.
-- `OPENGOTHIC_FOLIAGE=0` — turns off both properties, for test benchs and the left half of clips.  `wind` and `light` leave one of the two to judge separately.
+- `JIVAT_FOLIAGE=0` — turns off both properties, for test benchs and the left half of clips.  `wind` and `light` leave one of the two to judge separately.
 - `[INTERNAL] foliage=0` in `Gothic.ini` - for the player; variable-board overlaps. Sample — `taaReactive`.
 - Line in [`docs/features/engine-render.md`](../../../docs/features/engine-render.md). File under the ratchet of debt, the line will be short with a link here.
 
-**What will remain untested.** There are no assemblies on Mac, therefore, they are not checked: the transfer of shaders to Metal, the path without mesh shaders and cascades as the main path of shadows. What partially closes this `glslangValidator` on all the affected options and one run on Ryzen with `OPENGOTHIC_MS=0 OPENGOTHIC_VSM=0`. The basket remains from the scalars – the known cause of the failure on Metal bypassed.
+**What will remain untested.** There are no assemblies on Mac, therefore, they are not checked: the transfer of shaders to Metal, the path without mesh shaders and cascades as the main path of shadows. What partially closes this `glslangValidator` on all the affected options and one run on Ryzen with `JIVAT_MS=0 JIVAT_VSM=0`. The basket remains from the scalars – the known cause of the failure on Metal bypassed.
 
 ### 9. Cost
 

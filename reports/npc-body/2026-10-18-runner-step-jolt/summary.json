@@ -7,7 +7,7 @@
   "source_patch_sha256": "fcd15eb49890afa72cc13260422d464fe34d66fc6f2c86973f47ca5c7417dcfb",
   "binary_sha256": "df94b627607201c7fc18181d24b55bf5720b9e5a8f239466d4de66b987253e16",
   "engine_library_sha256": "cf0b00972957e38071576f6295fe14f36ddd6bb032bc157244b93aeda88a3bba",
-  "opengothic_jolt_x86": "x86-64-v3",
+  "jivat_jolt_x86": "x86-64-v3",
   "jolt_cache": [
    "USE_AVX2:INTERNAL=ON",
    "USE_AVX512:INTERNAL=OFF",

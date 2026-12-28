@@ -584,7 +584,7 @@ def test_real_game_change_selects_server_importers(filename):
 
 
 def test_real_bridge_change_selects_only_text_references():
-    path = "OpenGothic/ai_bridge/aibridge.cpp"
+    path = "Jivat/ai_bridge/aibridge.cpp"
     expected = {
         test for tests in check.discover_tests(ROOT).values() for test in tests
         if path in (ROOT / test).read_text() or "aibridge.cpp" in (ROOT / test).read_text()

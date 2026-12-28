@@ -6,7 +6,7 @@
 
 ## What does the eye count
 
-Separate [NavigationEye](../../../OpenGothic/common/game/navigationeye.cpp), without changes to 16 rays of the body of combat, walking and bridge protocol. The rays begin in the applied scalp bone after animation, gaze and posture corrections; direction is taken from the same bone. The eye does not address the network of paths or the map: the points of the world use only the test bench to accommodate participants.
+Separate [NavigationEye](../../../Jivat/common/game/navigationeye.cpp), without changes to 16 rays of the body of combat, walking and bridge protocol. The rays begin in the applied scalp bone after animation, gaze and posture corrections; direction is taken from the same bone. The eye does not address the network of paths or the map: the points of the world use only the test bench to accommodate participants.
 
 Jolt checks physical forms of the world, static and mobile wobs, objects, bodies NPC and the surface of water. Visual duplicates of collisions are excluded;  NPC body is excluded by filter. A door or lift is defined as a movable wob by the actual type of physical body.
 
@@ -73,7 +73,7 @@ With 238 rays, 50 NPC gives **1,64–1,68 playtime** a Ryzen; with 500 — 0,97�
 
 - All the heavy Ryzen action was under `~/gothic-ai/body-simulation.lock`, in its own folder `~/gothic-ai/nav-eye/`; paths of withdrawal. Waiting for the castle is excluded from the figures. Sources of the measured eye — `6f43c618`; subsequent refinement of the calibration position did not change the eye calculation or measured scenes.
 - Noon, `NW_CITY_MERCHANT_PATH_01` Market and Field `NW_FARM1_PATH_01`. Different real ones NPC they are on the right foot, within 18,5 from the hero, with different directions of the body. Nearby residents are frozen equally for base and eye, far-flung parts of the world work normally.
-- Each window: 2 with warming and 10 with measuring. The renewal of the eye itself is measured, including obtaining a head posture and cache work. Timers accumulate in memory, JSONL is recorded after the timer stops; photos are called separately. Extra battle logs off `OPENGOTHIC_BODY_TRACE=0`; body-observations off.
+- Each window: 2 with warming and 10 with measuring. The renewal of the eye itself is measured, including obtaining a head posture and cache work. Timers accumulate in memory, JSONL is recorded after the timer stops; photos are called separately. Extra battle logs off `JIVAT_BODY_TRACE=0`; body-observations off.
 - **The engine and runner were built on Ryzen and Mac.** `check-navigation-eye` passed on both machines: 238/500/1036 rays, geometry of angles and distances, multiplier, water, static / mobile wob, wall in front of 105/256/508 hits and behind 0 in all layouts. The real wall is further inspected above.  pytest and e2e are not fully operational; `server/` unchanged.
 - After combining with `main` (`b9d7da98`, nav-mesh and NPC CharacterVirtual), the assembly of both executable files and the contract were re-passed on the project Mac.  Ryzen replay cancelled after more than 9 minutes of waiting for a busy lock;  Ryzen assembly and matrix are among the above measurement source. The calculation of the eye during the combination did not change, the conflicting commands and the reset of the test benchs were saved together.
 - **Mac M1 Pro, 32 GB:** this problem is missed: Mac was a game of another task. Separately filmed on the same day, below.

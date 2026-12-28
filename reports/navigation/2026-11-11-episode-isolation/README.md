@@ -4,7 +4,7 @@
 
 ## Change of change
 
-The old reset has already rebooted the world; between episodes, the state of the process was maintained. Common `scripts/navmesh_measure.py::Runner`, user-owned `nav_rl.new_runner`, `collect_nav_demos.runner_type` and the other side of the street, it's always going to be `--fork-reset --serial-workers` together `--stdio` and anchor `OPENGOTHIC_PHYSICS_THREADS=0`. The downloaded template does not simulate; each reset is played in its new fork. The navigation code, teachers, policies, awards and `episode.json` format have not changed.
+The old reset has already rebooted the world; between episodes, the state of the process was maintained. Common `scripts/navmesh_measure.py::Runner`, user-owned `nav_rl.new_runner`, `collect_nav_demos.runner_type` and the other side of the street, it's always going to be `--fork-reset --serial-workers` together `--stdio` and anchor `JIVAT_PHYSICS_THREADS=0`. The downloaded template does not simulate; each reset is played in its new fork. The navigation code, teachers, policies, awards and `episode.json` format have not changed.
 
 After the review, runner is launched in its own process group (`start_new_session=True`); when closed after the watchman, the whole group receives TERM, then KILL, even if the template has already been completed, so that the busy fork does not become an orphan; check after review – 168 passed, without re-starting the test benchs.
 
@@ -63,7 +63,7 @@ Gathering twenty: **+16,7%** at 6 runner and **−24,1%** at 12. Medium episode:
 ## Checks
 
 - `python3 scripts/check.py run` — **166 passed**, 10,85 s
-- Neighboring `test_nav_drive.py`, `test_nav_demos.py`, `test_body_runner_step_profile.py` — **76 passed**, 4,94 s The new `test_nav_rl.py` test checks the launch arguments, overlapping the external `OPENGOTHIC_PHYSICS_THREADS=8` with the 0 value and loading in tandem with each reset.
+- Neighboring `test_nav_drive.py`, `test_nav_demos.py`, `test_body_runner_step_profile.py` — **76 passed**, 4,94 s The new `test_nav_rl.py` test checks the launch arguments, overlapping the external `JIVAT_PHYSICS_THREADS=8` with the 0 value and loading in tandem with each reset.
 - `bash scripts/build-engine.sh`  Mac — exit 0, game assembled.
 - Build `gothic-body-runner` and `content-convert` on Ryzen — exit 0, `gq quick` **d6125709b745**.
 - Six arenas from `body_fork_reset_check.py`, its `play` and `canonical`: full reset, fork reset and fork reset with `--fork-prefix` — **18/18 episode**,  **2888 lineage** in each mode; initial states, final states and all lines coincide. `gq batch` **83dec97f7f18**, exit 0.

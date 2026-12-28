@@ -71,7 +71,7 @@ AMOUNT_KEYS = (
 )
 
 LOD_ABALATION_CONFOUND_NOTE = (
-    "OPENGOTHIC_CLUSTER_LOD=0 disables .wcb/.clod hierarchy loading "
+    "JIVAT_CLUSTER_LOD=0 disables .wcb/.clod hierarchy loading "
     "(CookedChunkSource::readHierarchy=false), changing both selectClusterLodCut "
     "and the V_HiZ workload inside Visibility#0. Under 0 render edits, "
     "Delta Visibility#0 is a paired visibility/hierarchy ablation rather than "
@@ -760,7 +760,7 @@ def summarize_run(run_dir, expected_resolution=EXPECTED_DEFAULT_RESOLUTION):
 
     gpu_path = find_gpu_passes_path(profile_path, run_dir)
     if gpu_path is None:
-        raise ValueError(f"{run_dir}: missing frameprofile.csv.gpu.csv (OPENGOTHIC_GPU_PASSES=1 required)")
+        raise ValueError(f"{run_dir}: missing frameprofile.csv.gpu.csv (JIVAT_GPU_PASSES=1 required)")
     gpu_data = read_gpu_passes(gpu_path)
 
     logs = read_logs(run_dir)
@@ -848,7 +848,7 @@ def summarize_run(run_dir, expected_resolution=EXPECTED_DEFAULT_RESOLUTION):
         raise ValueError(
             f"{gpu_path}: zero valid == 1 GPU pass rows for submitted attempts "
             f"(total_rows={gpu_data['total_rows']}, invalid_rows={gpu_data['invalid_rows']}; "
-            "verify OPENGOTHIC_GPU_PASSES=1)"
+            "verify JIVAT_GPU_PASSES=1)"
         )
 
     segments = {
@@ -943,7 +943,7 @@ def _ablate_section(on_sec, off_sec):
 
 
 def compare_lod_runs(lod_on_summary, lod_off_summary):
-    """Compare OPENGOTHIC_CLUSTER_LOD=1 vs 0 runs with explicit V_HiZ confound note."""
+    """Compare JIVAT_CLUSTER_LOD=1 vs 0 runs with explicit V_HiZ confound note."""
     on_segments = lod_on_summary["segments"]
     off_segments = lod_off_summary["segments"]
     on_keys = set(on_segments)
@@ -1107,7 +1107,7 @@ def render_markdown(report):
     if "lod_ablation" in report:
         ab = report["lod_ablation"]
         lines.extend([
-            "## Paired Visibility / Hierarchy Ablation (OPENGOTHIC_CLUSTER_LOD=1 vs 0)",
+            "## Paired Visibility / Hierarchy Ablation (JIVAT_CLUSTER_LOD=1 vs 0)",
             "",
             f"> **Confound Note:** {ab['confound_note']}",
             "",
@@ -1139,7 +1139,7 @@ def main(argv=None):
     subparsers = parser.add_subparsers(dest="command", required=True)
     sum_p = subparsers.add_parser("summarize", help="Summarize Phase 0 GPU pass and VRAM telemetry")
     sum_p.add_argument("run_dir", type=Path, help="Run directory containing frameprofile.csv and logs")
-    sum_p.add_argument("--lod-off-dir", type=Path, default=None, help="Optional OPENGOTHIC_CLUSTER_LOD=0 run dir for paired ablation")
+    sum_p.add_argument("--lod-off-dir", type=Path, default=None, help="Optional JIVAT_CLUSTER_LOD=0 run dir for paired ablation")
     sum_p.add_argument("--expected-resolution", default=EXPECTED_DEFAULT_RESOLUTION, help="Expected [bench] drawable WxH (default 2560x1440; empty disables)")
     sum_p.add_argument("--json", dest="json_out", type=Path, default=None, help="Write structured JSON summary to path")
     sum_p.add_argument("--md", dest="md_out", type=Path, default=None, help="Write Markdown report to path")

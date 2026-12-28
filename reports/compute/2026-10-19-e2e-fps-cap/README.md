@@ -7,9 +7,9 @@
 ## Settings
 
 - `scripts/e2e.sh` combines `[ENGINE] zMaxFps=30` with `[GAME]`, `[INTERNAL]`, `[SOUND]` settings in a `Gothic.ini` separate run. `E2E_MAX_FPS=60` target 60, `0` removes the restriction of an explicit record `zMaxFps=0`Deleting the key would inherit the baseline limit `Gothic.ini`.
-- The only assignment of `Gothic::options().fpsLimit` is to read `system/SystemPack.ini [PARAMETERS] FPS_Limit` in [gothic.cpp](../../../OpenGothic/common/gothic.cpp#L41); starting-point — 0. [MainWindow::onSettings](../../../OpenGothic/common/mainwindow.cpp#L409) first, they use it, then `zMaxFps`. The reading of the latter comes from the INI run, then the basic run INI ([settingsGetI](../../../OpenGothic/common/gothic.cpp#L820)). There are no other `fpsLimit` assignments in the source codes.
+- The only assignment of `Gothic::options().fpsLimit` is to read `system/SystemPack.ini [PARAMETERS] FPS_Limit` in [gothic.cpp](../../../Jivat/common/gothic.cpp#L41); starting-point — 0. [MainWindow::onSettings](../../../Jivat/common/mainwindow.cpp#L409) first, they use it, then `zMaxFps`. The reading of the latter comes from the INI run, then the basic run INI ([settingsGetI](../../../Jivat/common/gothic.cpp#L820)). There are no other `fpsLimit` assignments in the source codes.
 - Both shared files were checked: Mac `/Volumes/DevSSD/Dev/games/Gothic II/system/SystemPack.ini` and Ryzen `~/gothic-ai/game/system/SystemPack.ini`: **`FPS_Limit=0`**, the second test after taking gave 0 on both. Positive value exceeds local limit; e2e prints a warning and leaves the file unchanged.
-- `OPENGOTHIC_FPS_LOG=1` included in e2e by default. For these runs, both assemblies had `OPENGOTHIC_ENABLE_APP_CADENCE=ON`; Linux-binary taken from `b0e875916938…`, Mac assembled in this worktree. Bench and the live game keeps its settings.
+- `JIVAT_FPS_LOG=1` included in e2e by default. For these runs, both assemblies had `JIVAT_ENABLE_APP_CADENCE=ON`; Linux-binary taken from `b0e875916938…`, Mac assembled in this worktree. Bench and the live game keeps its settings.
 
 ## Ryzen
 

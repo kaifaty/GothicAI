@@ -1,6 +1,6 @@
 # The four standing views from perf-grass.bench, with blade pack sizes 1, 4, 16 and 64.
 # Run with scripts/perf.sh grass-pack and PERF_ENV containing the working-34 content path and
-# OPENGOTHIC_GPU_PASSES=1. Compare Grass and the sum of GBuffer, Grass, GrassContactMask and SSAO-depth.
+# JIVAT_GPU_PASSES=1. Compare Grass and the sum of GBuffer, Grass, GrassContactMask and SSAO-depth.
 seed 73013
 cheat god
 set time 12 0

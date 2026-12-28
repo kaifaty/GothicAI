@@ -3,7 +3,7 @@
 # walking, and a bandit's hit cuts a drink. Every take starts at the sunlit spot of melee-ai-look, 16 m into the
 # field from the fixture; the bandit waits 8 m away except in the hit take. Slow takes run the game 4x slower.
 # WORLD=NEWWORLD.ZEN BENCH_HOST=ryzen TIMEOUT=900 TEMPEST_WINDOW_SIZE=1280x720
-# OPENGOTHIC_CONTENT=/abs/content-staging/anim-uses-1
+# JIVAT_CONTENT=/abs/content-staging/anim-uses-1
 seed 73013
 set time 12 0
 release all

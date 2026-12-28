@@ -6,7 +6,7 @@
 
 ## Design
 
-[KnownRoads](../../../OpenGothic/common/game/knownroads.h) stores a common immutable graph and separate masks of familiar nodes and ribs on NPC. [Implementation](../../../OpenGothic/common/game/knownroads.cpp) does not address the world, physics or grid. Coordinates and lengths inside - centimeters, regular rib lengths are preserved.
+[KnownRoads](../../../Jivat/common/game/knownroads.h) stores a common immutable graph and separate masks of familiar nodes and ribs on NPC. [Implementation](../../../Jivat/common/game/knownroads.cpp) does not address the world, physics or grid. Coordinates and lengths inside - centimeters, regular rib lengths are preserved.
 
 - All TA per day is read by existing `Npc::forEachRoutine`, sorted by time; the transition from the last point to the first point is also taken into account. The free point TA is tied to the nearest real node of the network. Between the neighboring TA remembers the shortest path on the staff graph. Every TA is marked with nodes up to **40 m net** and the edges between them.
 - Large rib – both ends have `kind=road|street` through `places.json: points[name] → places[index]`. The radius of **300 m net** is considered to be from the entire 40-meter neighborhood TA; only large ribs and their nodes are added. The radius distance can pass through a small edge, but it itself does not become familiar from this.
@@ -84,13 +84,13 @@ Taken **50 different NPC with TA**, first by name instance, **20 repetition**, t
 
 By Average: Building Knowledge for All 50 — **20,20 ms**one request for each — **0,569 ms**. It is the price of this set of routines and goals, without movement, eye, or memory.  Mac was not started: for the price is enough Ryzen.
 
-A separate goal **`check-navigation-roads`** assembles only module and [graph](../../../OpenGothic/tests/navigation_roads_contract.cpp), without the engine and game assets. [Contract passed](raw/contract.txt): boundary 40/300 m over the network, short in a straight long-distance bypass, daily cycle, explicit and automatic stranger, adding space and long-distance connector, unfamiliar gap between large roads, disconnected familiar island, empty graph, **16 similarly**. Replacing unknown coordinates and edges with very profitable abbreviations does not change the response of the query.
+A separate goal **`check-navigation-roads`** assembles only module and [graph](../../../Jivat/tests/navigation_roads_contract.cpp), without the engine and game assets. [Contract passed](raw/contract.txt): boundary 40/300 m over the network, short in a straight long-distance bypass, daily cycle, explicit and automatic stranger, adding space and long-distance connector, unfamiliar gap between large roads, disconnected familiar island, empty graph, **16 similarly**. Replacing unknown coordinates and edges with very profitable abbreviations does not change the response of the query.
 
 Assemblies **`Gothic2Notr`  `gothic-body-runner` 's on the Ryzen have passed**. Final compilation of **`Gothic2Notr`  Mac passed through** (RelWithDebInfo, two build tasks, game not running).  pytest and e2e did not run: server Python and the common protocol did not change.
 
 ## Commands and repetition
 
-[Stand teams](../../../OpenGothic/common/game/knownroadsbench.cpp):
+[Stand teams](../../../Jivat/common/game/knownroadsbench.cpp):
 
 ```text
 roads load <absolute_places.json>
@@ -115,6 +115,6 @@ OUT="$HOME/gothic-ai/nav-roads/runs/repeat" \
   "$PWD/reports/navigation/2026-10-16-roads/acceptance.bench"
 ```
 
-Conclusions and inputs absolute; `OUT` must be new. `TASK`, `BUILD`, `SAVE`, `PLACES`, `GOTHIC_DIR` can be redefine. For the final compilation on Mac: `BUILD="$PWD/OpenGothic/build" bash reports/navigation/2026-10-16-roads/run.sh build`.
+Conclusions and inputs absolute; `OUT` must be new. `TASK`, `BUILD`, `SAVE`, `PLACES`, `GOTHIC_DIR` can be redefine. For the final compilation on Mac: `BUILD="$PWD/Jivat/build" bash reports/navigation/2026-10-16-roads/run.sh build`.
 
 Copy `roads-*` from output to `raw/`, then `uv run --no-project --with matplotlib python reports/navigation/2026-10-16-roads/render.py reports/navigation/2026-10-16-roads/raw`. The initial data together with the contract withdrawal are **457 783 byte**, less than 1 MB; [summaries](summary.json) and PNG is reproduced from them.

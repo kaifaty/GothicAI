@@ -258,10 +258,10 @@ def run_benches(paths, out, *, smoke=False):
         dest = out / path.stem
         env = {**os.environ, 'BENCH_HOST': 'ryzen', 'RYZEN_BENCH_CLASS': 'quick' if smoke else 'batch',
                'RYZEN_MAX': f'{max(1800, seconds)}s', 'TIMEOUT': str(seconds),
-               'OPENGOTHIC_TEXTURES': '', 'OPENGOTHIC_FRACTURE': '', 'OPENGOTHIC_CONVEX_PARTS': '',
-               'OPENGOTHIC_BASE': prepared['base'],
-               'OPENGOTHIC_BASE_CACHE': f'{remote_home}/gothic-ai/far-fight/base-cache',
-               'OPENGOTHIC_BASE_STORE': f'{remote_home}/gothic-ai/far-fight/base-store',
+               'JIVAT_TEXTURES': '', 'JIVAT_FRACTURE': '', 'JIVAT_CONVEX_PARTS': '',
+               'JIVAT_BASE': prepared['base'],
+               'JIVAT_BASE_CACHE': f'{remote_home}/gothic-ai/far-fight/base-cache',
+               'JIVAT_BASE_STORE': f'{remote_home}/gothic-ai/far-fight/base-store',
                'RYZEN_BENCH_ARCHIVE': f'{remote_home}/gothic-ai/far-fight/{out.name}/{path.stem}'}
         subprocess.run(['bash', str(ROOT/'scripts/bench.sh'), str(path), str(dest)], env=env, check=True)
         if 'gq: warning: archive ' in (dest/'ryzen.log').read_text():

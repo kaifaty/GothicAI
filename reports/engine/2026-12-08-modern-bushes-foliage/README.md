@@ -10,7 +10,7 @@ Continues research on [grass](../2026-11-13-grass/README.md), [leafy](../2026-11
 
 1. **Plants and bushes "are not little trees" or "tall grasses.".** They have a different load profile: the player looks at them with 0,3–3 m and **pass through**. The main enemies of bushes in the classic rasterizer are **overdraw near-alpha** (up to 10–15× layers per pixel), **quad overdraw** from small triangles / branches, **shadows in VSM/cascades** and the scaling of the scalp **ray-cycle GI**.
 2. **There is no universal silver bullet – there are two architectural camps in the 2024–2026 industry:**
-   - **Classic GPU-driven rasterizer (RTX 3080, consoles, ours OpenGothic):** tightly cropped branch/leaf cards (tight-cutout 6–8 vertices) + opaque branch frame/core in thick bushes + transferred spherical/hemispheric normals + baked depth AO at the top + general atlas on 4–8 species + aggressive LOD with density thinning and early disappearance of trifles (40–90 m instead of imposters) + contact shadows instead of VSM for trifles.
+   - **Classic GPU-driven rasterizer (RTX 3080, consoles, ours Jivat):** tightly cropped branch/leaf cards (tight-cutout 6–8 vertices) + opaque branch frame/core in thick bushes + transferred spherical/hemispheric normals + baked depth AO at the top + general atlas on 4–8 species + aggressive LOD with density thinning and early disappearance of trifles (40–90 m instead of imposters) + contact shadows instead of VSM for trifles.
    - **Micropolygonal/Voxel path (UE 5.6–5.7 Nanite Foliage / Assemblies / Voxelize,  *The Witcher 4* 60 FPS demo PS5):** each sheet is opaque geometry without `discard`, collapses in the distance into voluminous voxels. It gives up to 2–3× over GPU on huge forests compared to the old Nanite/HISM, but requires a complete software rasterizer of microtriangles and voxel backend - **our engine doesn't fit**, although the very idea of "opaque geometry without `discard` for large simple leaves (ferns, burdocks, sedge, reed)" can and should be taken away.
 3. **Maximum performance is not a single trick, but a stack of 7 levels:**
    - *Art/network:* division into **3 plant-plant** (small undergrowth / herbs / ferns, medium bushes 1–2,5 m, large bushes / hedges 3–11 m), a minimum of transparent void on the cards one general atlas on the biome, rigid triangle budget (200–1 500 for small 1 500–5 000 on medium 4 000–10 000 is a large).
@@ -113,7 +113,7 @@ Make a bush that doesn’t look like "crossed plywood from 2002 year" with six v
 
 ### 3.2. Comparison of architectural approaches (2024–2026)
 
-| Approach | Where applicable | Pluses | Cons/limitations | Is it right for us (OpenGothic, RTX 3080) |
+| Approach | Where applicable | Pluses | Cons/limitations | Is it right for us (Jivat, RTX 3080) |
 |---|---|---|---|---|
 | **1. Tightly cropped cards (Tight-cutout cards) + opaque skeleton + LOD** | KCD2, RDR2, Witcher 3, Far Cry, SpeedTree, our forest of oil | Low weight tops, flexible art, fits perfectly on VSM and TAA/TAAU, works on Vulkan and Metal | Overdraw near-pruning; you need coverage-mip and neat LOD | **Yes, the main way** for medium and large bushes with small foliage |
 | **2. Completely opaque geometry without `discard`** |  *Ghost of Tsushima* grass, our `GrassField`, ferns/sedge/large leaf plants | 100 % Early-Z, zero price alpha test on both Vulkan and Apple GPU, fair volume and highlights |  quad overdraw rises on small leaves further than 10–15 m | **Yes - for ferns, reeds, sedges, burdocks, grassy curtains** near-radius |
@@ -175,11 +175,11 @@ Below are the techniques ordered by the real contribution to (the frame from the
 
 ---
 
-## 4. Status of opportunities in OpenGothic
+## 4. Status of opportunities in Jivat
 
 Verified with the code after the implementation of the engine part (2026-12-08, PR #2158):
 
-| Possibility | The state in OpenGothic is now | Note for bushes and undergrowth |
+| Possibility | The state in Jivat is now | Note for bushes and undergrowth |
 |---|---|---|
 | Bilateral submissions (`same` / `flip`) | **There is** (`materials.json` `"two_sided"`), it's working in `GBuffer`, shadows, RT | For spherical normals of bushes take `"same"` |
 | `COLOR_0` at the top of GLB (4 byte without vertex growth) | **There is** (`R` stem/branch, `G` phase, `B` trembling, `A` openness/AO) | It is used directly in `anchor: "bush"` |
@@ -218,26 +218,26 @@ The engine subsystem of modern bushes and undergrowth adds a physically believab
 Incorrect type or output of any field beyond range rejects the recording of the entire material (with a message `materials: invalid entry ...`).
 
 ### Modules
-- **C++ (`OpenGothic/common/`):**
+- **C++ (`Jivat/common/`):**
   - `graphics/foliagebush.h` — constants, packing 32-bit options into a common `BucketGpu::dispFadePacked` slot (mutually exclusive to `BK2_DISPLACEMENT`), bush wind, early attenuation, conservative `travel` (`2 * reach * ActorMaxPushShare * fade.whole` for bending) and math actor-push.
   - `graphics/foliageactors.h` — capsule packing and selection of up to 12 nearest live characters (`MaxRangeCm = 1500` cm).
   - `graphics/foliagewind.h`, `graphics/foliagetree.h`, `graphics/foliagefadeinterval.h`, `graphics/crownlight.h`, `graphics/hizoccluders.h` — integration of `AnchorBush = 4` into wind dispatching, interval cache of spheres, crown light and screen filter.
   - `graphics/drawbuckets.{h,cpp}`, `graphics/rtscene.cpp`, `graphics/sceneglobals.{h,cpp}`, `graphics/visualobjects.cpp`, `graphics/meshobjects.cpp`, `graphics/worldview.h`, `world/world.cpp`, `resources_textures.cpp` —  JSON parsing, `BK2_NO_SHADOW` / `BK2_BUSH_OPT` packaging, collection of capsules in `World::updateAnimation` via `detectNpc` and transfer of current/previous capsule frame to `SceneDesc`.
-- **Shaders (`OpenGothic/shader/`):**
+- **Shaders (`Jivat/shader/`):**
   - `scene.glsl` — `BK2_NO_SHADOW`, `BK2_BUSH_OPT`, `FOLIAGE_ACTORS_MAX = 12`, `foliageActors[12]` / `foliageActorsPrev[12]`.
   - `materials/foliage_bush.glsl`, `materials/foliage_tree.glsl`, `materials/vertex_process.glsl`, `materials/vis_tree_deform.glsl`, `materials/tree_hiz_bounds.glsl` — wind, `treeFade.x` scale bending, precise `prevDelta` motion vectors, conservative boundaries in legacy and paged `.clod` pathways.
   - `materials/visibility_pass.comp`, `virtual_shadow/vsm_visibility_pass.comp`, `materials/cluster_page_cull.comp` — cut-offs by `BK2_NO_SHADOW`, `shadow_max_dist`, `cull_px` and `thin`.
   - `materials/main_gbuffer.frag`, `materials/main_depth.frag` — early `discard` for `BK_FOLIAGE`, `camera_fade` dither (with conservative exception from `VF_HIZ` prepass) and spatial `tint`.
 
 ### Switches
-- `OPENGOTHIC_FOLIAGE_OPT=0` — disable `cast_shadow: false`, `shadow_max_dist`, `cull_px`, `thin`, `camera_fade`, `tint` (packaged options are zeroed).
-- `OPENGOTHIC_FOLIAGE_RT=1` — forced returns `"rt": false` materials to the RT scene (for A/B measurements).
-- `OPENGOTHIC_FOLIAGE_INTERACT=0` — disables the collection of character capsules and interactive bending of bushes.
-- State switches `OPENGOTHIC_FOLIAGE=0|wind|light`, `OPENGOTHIC_TREE_WIND_FADE=0`, `OPENGOTHIC_CROWN_LIGHT=0`, `OPENGOTHIC_HIZ_SKIP_CROWNS=0` operate `AnchorBush` as well as `AnchorTree`.
+- `JIVAT_FOLIAGE_OPT=0` — disable `cast_shadow: false`, `shadow_max_dist`, `cull_px`, `thin`, `camera_fade`, `tint` (packaged options are zeroed).
+- `JIVAT_FOLIAGE_RT=1` — forced returns `"rt": false` materials to the RT scene (for A/B measurements).
+- `JIVAT_FOLIAGE_INTERACT=0` — disables the collection of character capsules and interactive bending of bushes.
+- State switches `JIVAT_FOLIAGE=0|wind|light`, `JIVAT_TREE_WIND_FADE=0`, `JIVAT_CROWN_LIGHT=0`, `JIVAT_HIZ_SKIP_CROWNS=0` operate `AnchorBush` as well as `AnchorTree`.
 
 ### Checks
-- `gothic-fade-interval-test` (`OpenGothic/tests/fade_interval_test.cpp`) — checking the interval cache of the `FoliageFadeInterval` spheres for trees and 1 000 random bushes `AnchorBush`.
-- `OpenGothic/tests/foliage_bush_test.h` ( `foliage_tree_test.h` / `gothic-material-texture-test`) — 179+ `packOpt` packaging/unpacking checks, stochastic thinning, `cameraCoverage`, wind, and early attenuation, conservative `travel` (including zero wind and maximum capsules), `FoliageActors`, `materials.json` parsing, and `RtScene::isSupported`.
+- `gothic-fade-interval-test` (`Jivat/tests/fade_interval_test.cpp`) — checking the interval cache of the `FoliageFadeInterval` spheres for trees and 1 000 random bushes `AnchorBush`.
+- `Jivat/tests/foliage_bush_test.h` ( `foliage_tree_test.h` / `gothic-material-texture-test`) — 179+ `packOpt` packaging/unpacking checks, stochastic thinning, `cameraCoverage`, wind, and early attenuation, conservative `travel` (including zero wind and maximum capsules), `FoliageActors`, `materials.json` parsing, and `RtScene::isSupported`.
 - `scripts/check.py run`, `scripts/debt.py check`, `scripts/large_files.py check`, `scripts/commit_identity.py check`.
 
 ### Limitations

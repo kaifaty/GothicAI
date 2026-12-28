@@ -60,7 +60,7 @@ data/
 !/data/content/particles.d/
 !/data/content/vobtrees.d/
 !/data/content/remaster/
-!OpenGothic/data/
+!Jivat/data/
 
 # OS
 .DS_Store
@@ -76,7 +76,11 @@ data/
 .claude/worktrees/
 .claude/settings.local.json
 
-# OpenGothic runtime files (written to the directory the game was started from)
+# Local builds left behind when the engine directory was renamed
+/OpenGothic/build/
+/OpenGothic/build-*/
+
+# Jivat runtime files (written to the directory the game was started from)
 Gothic.ini
 log.txt
 *.sav

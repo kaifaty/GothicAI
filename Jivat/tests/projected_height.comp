@@ -1,0 +1,81 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_nonuniform_qualifier : require
+#include "common.glsl"
+#include "scene.glsl"
+
+layout(local_size_x=35) in;
+layout(binding=0) uniform texture2D textureOrm[];
+layout(binding=1) uniform sampler samplerDisp;
+layout(binding=2,std430) writeonly buffer Result { vec4 samples[]; };
+SceneDesc scene;
+#define DISP_HAS_HEIGHT_SAMPLER 1
+#define DISP_HEIGHT_SAMPLER samplerDisp
+#include "materials/vis_displacement.glsl"
+
+void main() {
+  // SDK panel ABE / EBC. Both see five intervals on BE, with opposite winding.
+  const vec3 B = vec3(200,0,0), E = vec3(200,200,0);
+  const vec3 left = vec3(0,0,1), right = vec3(-0.6,0,0.8);
+  const vec3 seam = vec3(-0.3162,0,0.9487);
+  uint i = gl_LocalInvocationIndex;
+  if(i>=30u) {
+    // Invert the fourth power to probe raw plane shares on either side of each fade boundary.
+    const float shares[5] = float[](0.00099,0.00101,0.0055,0.00999,0.01001);
+    float t = shares[i-30u];
+    vec3 direction = sqrt(sqrt(vec3(1.0-t,t,0)));
+    samples[i] = vec4(dispWeights(normalize(direction)),t);
+    return;
+    }
+  if(i>=27u) {
+    vec3 diagonal = vec3(1);
+    diagonal[i-27u] = -1.0;
+    samples[i] = vec4(dispWeights(normalize(diagonal)),0);
+    return;
+    }
+  if(i>=24u) {
+    const vec3 point = vec3(2,3,5);
+    int axis = int(i-24u);
+    samples[i] = vec4(dispPlanes(point)[axis],dispPlanes(-point)[axis]);
+    return;
+    }
+  if(i>=17u) {
+    // Both sides of each plane, then the sloping underside of an arch.
+    int axis = i==23u ? 1 : int(i-17u)/2;
+    vec3 face = mat3(1)[axis] * (i%2u==1u ? 1.0 : -1.0);
+    if(i==23u)
+      face = vec3(0.6,-0.8,0);
+    const vec4 tex = vec4(0,0.26,1,0.68); // DXT5nm tangent vector (0.36,-0.48,0.8)
+    samples[i] = vec4(dispPlaneNormal(axis,face,tex),0);
+    return;
+    }
+  vec3 p, n, sn;
+  vec2 uv;
+  if(i<6u) {
+    dispEvalGridAttr(uvec2(5u-i,i),5u, 4u,5u,5u, vec3(0),B,E,
+                     left,left,left, left,seam,seam, vec2(0),vec2(1,0),vec2(1), p,n,sn,uv);
+    } else if(i<15u) {
+    dispEvalGridAttr(uvec2(i-6u,0),8u, 5u,6u,8u, E,B,vec3(360,0,120),
+                     right,right,right, seam,seam,right, vec2(1.25,0.5),vec2(0.25,0.5),vec2(0.25,1.5), p,n,sn,uv);
+    } else {
+    // The whole-cluster path consumes the original vertex without grid interpolation.
+    p = i==15u ? B : E;
+    sn = seam;
+    uv = vec2(1, i==15u ? 0 : 1);
+    }
+  scene.camPos = vec3(0);
+  scene.project = mat4(1);
+  Bucket b;
+  b.flags = BK_PROJECTION;
+  b.extraFlags = BK2_DISPLACEMENT;
+  b.fringeTex = 0u;
+  b.uvScale = 0.01;
+  b.dispScaleCm = 8.0;
+  b.dispParams = 32768u | (8u<<16u);
+  b.dispFadePacked = 800u | (1600u<<16u);
+  float offset = dispSampleOffsetCm(p,sn,uv,vec2(0),0u,b,1080.0);
+  b.flags = 0u;
+  b.uvScale = 1.0;
+  float control = dispSampleOffsetCm(p,sn,uv,vec2(0),0u,b,1080.0);
+  samples[i] = vec4(p + sn*offset,control);
+  }

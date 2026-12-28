@@ -49,18 +49,18 @@ Additionally, `common/daedalus/classes.cpp` remains **3 foreigner** (`NpcInstanc
 | **Textures and materials** | `BaseStore` + `content/materials.json` | Yes | Layer substitution | Bring `BaseStore` to the bottom layer of the stack |
 | **Meshes, models, heads, VOB overlays** | `BaseStore` + `content/{meshes,models,characters,worlds}` | Yes | Substitution/overlace | Allowing patches for individual VOB/placement records |
 | **Skeletons and glTF animations** | `SkeletonProfile` + `gltfskin` + `animretarget` + `animations/humanoid_base.*` | Yes (glTF) | Layer substitution | Unified redefinition of clips over the basic models G2 |
-| **Particles (PFX)** | `BaseStore` + `particles.d/*.json` ([`particlecontent.cpp`](../../../OpenGothic/common/game/definitions/particlecontent.cpp)) | Yes | Overdefinition of the file | Reference sample for VFX/SFX |
-| **Sounds and SFX** | Only `baseAudio` + [`SoundDefinitions`](../../../OpenGothic/common/game/definitions/sounddefinitions.cpp) | **No** | **No** | No `content/sounds/` and `data/sfx.json` on the stack |
-| **Music** | Only `baseMusic` + DirectMusic ([`MusicDefinitions`](../../../OpenGothic/common/game/definitions/musicdefinitions.cpp)) | **No** | **No** | There are no open tracks `.ogg`/`.opus` and `data/music.json` |
-| **VisualFX (VFX)** | Only [`VisualFxDefinitions`](../../../OpenGothic/common/game/definitions/visualfxdefinitions.cpp) from the `BaseStore` | **No** | **No** | No `content/vfx.d/*.json` (standalone is empty) |
-| **Cameras and battle tactics** | [`CameraDefinitions`](../../../OpenGothic/common/game/definitions/cameradefinitions.cpp), [`FightAi`](../../../OpenGothic/common/game/definitions/fightaidefinitions.cpp) from `BaseStore` | **No** | **No** | No `data/cameras.json` and `data/fight_ai.json` |
-| **Fonts and video/savers** | `BaseStore` + 1 satin `engine-core`; [`VideoWidget`](../../../OpenGothic/common/ui/videowidget.cpp) (Bink) | Partially | **No** | No `content/fonts/` stack and open video overlay |
-| **Objects, recipes, quests, dialogues, factions** | Two parallel systems: `BaseStore` (G2) and [`ContentRegistry`](../../../OpenGothic/common/modkit/contentregistry.h) | Yes (for mods) | Partially | Reduce to uniform schemes; run-down G2 |
+| **Particles (PFX)** | `BaseStore` + `particles.d/*.json` ([`particlecontent.cpp`](../../../Jivat/common/game/definitions/particlecontent.cpp)) | Yes | Overdefinition of the file | Reference sample for VFX/SFX |
+| **Sounds and SFX** | Only `baseAudio` + [`SoundDefinitions`](../../../Jivat/common/game/definitions/sounddefinitions.cpp) | **No** | **No** | No `content/sounds/` and `data/sfx.json` on the stack |
+| **Music** | Only `baseMusic` + DirectMusic ([`MusicDefinitions`](../../../Jivat/common/game/definitions/musicdefinitions.cpp)) | **No** | **No** | There are no open tracks `.ogg`/`.opus` and `data/music.json` |
+| **VisualFX (VFX)** | Only [`VisualFxDefinitions`](../../../Jivat/common/game/definitions/visualfxdefinitions.cpp) from the `BaseStore` | **No** | **No** | No `content/vfx.d/*.json` (standalone is empty) |
+| **Cameras and battle tactics** | [`CameraDefinitions`](../../../Jivat/common/game/definitions/cameradefinitions.cpp), [`FightAi`](../../../Jivat/common/game/definitions/fightaidefinitions.cpp) from `BaseStore` | **No** | **No** | No `data/cameras.json` and `data/fight_ai.json` |
+| **Fonts and video/savers** | `BaseStore` + 1 satin `engine-core`; [`VideoWidget`](../../../Jivat/common/ui/videowidget.cpp) (Bink) | Partially | **No** | No `content/fonts/` stack and open video overlay |
+| **Objects, recipes, quests, dialogues, factions** | Two parallel systems: `BaseStore` (G2) and [`ContentRegistry`](../../../Jivat/common/modkit/contentregistry.h) | Yes (for mods) | Partially | Reduce to uniform schemes; run-down G2 |
 | **Worlds, NPC, MOB, spells, statuses, rules** | `BaseStore` (G2) and SDK v2 (`data/{worlds,npcs,mobs,spells,statuses,rules}.json`) | Yes (standalone) | Partially | Make `base_gothic` a source for G2 + patches |
 | **Trade, trophies, accommodation, routines, activities** | Only `BaseStore` (`tradeinventorydata`, `deathtrophydefinitions`, `nativeworldplacement`, `activitydefinitionruntime`) | **No** | **No** | Take it out `ContentRegistry` + `patches/*.json` |
 | **Localization, `OU` lines and `SVM`** | `BaseStore` (`basescripts`, `svmdefinitions`) + `server/gamedata/ou.py` | **No** | **No** | Single table of rows/voices in a stack with overlays |
-| **Native UI (menu, HUD, inventory, diary, dialogues)** | `MENU.DAT` + hard-headed C++ ([`GameMenu`](../../../OpenGothic/common/ui/gamemenu.cpp) 1533, [`InventoryMenu`](../../../OpenGothic/common/ui/inventorymenu.cpp) 799, [`DialogMenu`](../../../OpenGothic/common/ui/dialogmenu.cpp) 640) | **No** | **No** | Translation to declarative `ui/*.json` over [`ModUiRenderer`](../../../OpenGothic/common/ui/moduirenderer.cpp) |
-| **Game logic Gothic II** | C++ [`GameScript`](../../../OpenGothic/common/game/gamescript.cpp) (**36 file / 17 133 string**) | **No** | Just hooks | Transfer to Tables + Luau inside `base_gothic` over [`ModGameRules`](../../../OpenGothic/common/modkit/modgamerules.cpp) |
+| **Native UI (menu, HUD, inventory, diary, dialogues)** | `MENU.DAT` + hard-headed C++ ([`GameMenu`](../../../Jivat/common/ui/gamemenu.cpp) 1533, [`InventoryMenu`](../../../Jivat/common/ui/inventorymenu.cpp) 799, [`DialogMenu`](../../../Jivat/common/ui/dialogmenu.cpp) 640) | **No** | **No** | Translation to declarative `ui/*.json` over [`ModUiRenderer`](../../../Jivat/common/ui/moduirenderer.cpp) |
+| **Game logic Gothic II** | C++ [`GameScript`](../../../Jivat/common/game/gamescript.cpp) (**36 file / 17 133 string**) | **No** | Just hooks | Transfer to Tables + Luau inside `base_gothic` over [`ModGameRules`](../../../Jivat/common/modkit/modgamerules.cpp) |
 | **AI server (`WorldPack`)** | [`worldpack.py`](../../../server/src/gothic_ai/worldpack.py) (`places`, `characters`, `lore`, `communities`) + remains `gamedata/` | Partially | overlay `ai/` | Expand `gates`, `bandit_bounty`, `stash`, `quest_rewards`, `far_fight`, `svm_events`, `storygraph`, `ou`, prompts and profiles TTS |
 
 ---
@@ -125,19 +125,19 @@ Additionally, `common/daedalus/classes.cpp` remains **3 foreigner** (`NpcInstanc
 
 **Volume of work:**
 1. **Sounds and SFX:**
-   - V [`Resources::implLoadSoundBuffer`](../../../OpenGothic/common/resources.cpp#L1308) search `.wav`/`.ogg` stacked `contentDirs()` (`content/sounds/`) in reverse order (last mod wins) before recourse to `baseAudio`.
-   - In [`SoundDefinitions`](../../../OpenGothic/common/game/definitions/sounddefinitions.cpp) download basic presets + multilayer overlays `content/sfx.d/*.json` (or `data/sfx.json`) with support for standalone mode.
+   - V [`Resources::implLoadSoundBuffer`](../../../Jivat/common/resources.cpp#L1308) search `.wav`/`.ogg` stacked `contentDirs()` (`content/sounds/`) in reverse order (last mod wins) before recourse to `baseAudio`.
+   - In [`SoundDefinitions`](../../../Jivat/common/game/definitions/sounddefinitions.cpp) download basic presets + multilayer overlays `content/sfx.d/*.json` (or `data/sfx.json`) with support for standalone mode.
 2. **Music ( `libdmusic` denial in the runtime):**
-   - Add an open streaming player `.ogg`/`.opus` in [`GameMusic`](../../../OpenGothic/common/gamemusic.cpp) (crossfeid, loop, binding to `MusicTags` tags and zones of the world).
-   - Transfer [`MusicDefinitions`](../../../OpenGothic/common/game/definitions/musicdefinitions.cpp) to the stack `data/music.json` / `content/music/`.
+   - Add an open streaming player `.ogg`/`.opus` in [`GameMusic`](../../../Jivat/common/gamemusic.cpp) (crossfeid, loop, binding to `MusicTags` tags and zones of the world).
+   - Transfer [`MusicDefinitions`](../../../Jivat/common/game/definitions/musicdefinitions.cpp) to the stack `data/music.json` / `content/music/`.
    - In the offline importer `gothic-base-import` render DirectMusic segments (`.sgt`/`.sty`) of the G2 base in the open audio tracks (`.ogg`/`.opus`) and remove/remove `libdmusic` from the game's runtime.
 3. **VisualFX, camera-and-battle tactics:**
-   - [`VisualFxDefinitions`](../../../OpenGothic/common/game/definitions/visualfxdefinitions.cpp) → multilayer loading of `content/vfx.d/*.json` according to the [`ParticleContent`](../../../OpenGothic/common/game/definitions/particlecontent.cpp) pattern (with cleaning of fields of the previous layer and working in the standalone).
-   - [`CameraDefinitions`](../../../OpenGothic/common/game/definitions/cameradefinitions.cpp) →  `data/cameras.json` stack (camera modes, displacement, FoV, distance).
-   - [`FightAi`](../../../OpenGothic/common/game/definitions/fightaidefinitions.cpp) →  `data/fight_ai.json` (stack tactics and probabilities of AI fighters’ receptions).
+   - [`VisualFxDefinitions`](../../../Jivat/common/game/definitions/visualfxdefinitions.cpp) → multilayer loading of `content/vfx.d/*.json` according to the [`ParticleContent`](../../../Jivat/common/game/definitions/particlecontent.cpp) pattern (with cleaning of fields of the previous layer and working in the standalone).
+   - [`CameraDefinitions`](../../../Jivat/common/game/definitions/cameradefinitions.cpp) →  `data/cameras.json` stack (camera modes, displacement, FoV, distance).
+   - [`FightAi`](../../../Jivat/common/game/definitions/fightaidefinitions.cpp) →  `data/fight_ai.json` (stack tactics and probabilities of AI fighters’ receptions).
 4. **Fonts, video (abandoning Bink in the Rentime) and redefining animations:**
    -  `Resources::implLoadFont` supports a multilayer `content/fonts/` (JSON UTF-8 atlases and TTF/PNG substitutions by font name).
-   - V `gothic-base-import` transcode `.bik`-rollers G2 in an open video container transfer [`VideoWidget`](../../../OpenGothic/common/ui/videowidget.cpp) to the `content/video/` stack and open decoder, removing `common/bink` from the gaming slot.
+   - V `gothic-base-import` transcode `.bik`-rollers G2 in an open video container transfer [`VideoWidget`](../../../Jivat/common/ui/videowidget.cpp) to the `content/video/` stack and open decoder, removing `common/bink` from the gaming slot.
    - Make sure that `meshes.json` / `animations/` in mods can redefine individual animation clips not only in standalone glTF rigs, but also on top of models G2.
 
 **Acceptance criteria M1:**
@@ -153,13 +153,13 @@ Additionally, `common/daedalus/classes.cpp` remains **3 foreigner** (`NpcInstanc
 **Volume of work:**
 1. **Direct output of `gothic-base-import` to package format `base_gothic` (`kind: "game"`):**
    - Transfer `gothic-base-import` to direct generation of the standard layout of the `base_gothic/{mod.json, data/, content/}` package with a one-time reimport of the local (base without a temporary virtual adapter `BaseStore`). The packet is mounted to the position `0` immediately after `assets/engine-core` by the same bootloader as the one that is used `ashvale_demo`.
-   - Remove the remaining **2 breach** `import → rpg` in `OpenGothic/common/import/activitydefinitions.cpp` and **3 foreigner** `*_Instance::register_` in `OpenGothic/common/daedalus/classes.cpp`.
+   - Remove the remaining **2 breach** `import → rpg` in `Jivat/common/import/activitydefinitions.cpp` and **3 foreigner** `*_Instance::register_` in `Jivat/common/daedalus/classes.cpp`.
 2. **Harmonization of data schemas in `ContentRegistry`:**
    - Reduce stock definitions of `BaseStore` and SDK v2 circuits to uniform canonical structures:
      - `items`, `npcs`, `spells`, `dialogs`, `quests`, `factions`, `recipes`, `statuses`, `rules`, `worlds`, `mobs`;
      - new domains in `ContentRegistry`: `trades` (assortment of merchants by chapter), `trophies` (loot / trophies from monsters and NPC), `placements` (placement of NPC//VOB items in ID), `routines` and `activities` (activity orders and parameters), `strings` / `ou` / `svm` (localization, lines and metadata voiceovers).
 3. **Universal Data Stage Pass 2 (`patches/*.json`):**
-   - Expand [`ContentRegistry::applyPatchesJson`](../../../OpenGothic/common/modkit/contentregistry.h#L130) on **everything** listed domains: operations `merge`, `set`, `remove`, `array_add`, `array_remove`, `disable` according to canonical ID (`base_gothic:itmw_1h_sld_sword`, `base_gothic:vlk_413_bosper`, etc.).
+   - Expand [`ContentRegistry::applyPatchesJson`](../../../Jivat/common/modkit/contentregistry.h#L130) on **everything** listed domains: operations `merge`, `set`, `remove`, `array_add`, `array_remove`, `disable` according to canonical ID (`base_gothic:itmw_1h_sld_sword`, `base_gothic:vlk_413_bosper`, etc.).
    - Write `patchProvenance` for each changed field, issue clear warnings in conflicts between two modes and give a summary in the Mod Hub.
 4. **Conservation compatibility `v59`:**
    - Provide transparent comparison of old ID numerical /NPC stock items/spells with `base_gothic:*` when loading existing saves `v57`–`v59`.
@@ -176,7 +176,7 @@ Additionally, `common/daedalus/classes.cpp` remains **3 foreigner** (`NpcInstanc
 
 **Volume of work:**
 1. **Single declarative layer `ui/*.json`:**
-   - Expand [`ModUiRenderer`](../../../OpenGothic/common/ui/moduirenderer.cpp) with the missing primitives of system screens: drag-and-drop slots grid with /3D preview (`ItemGrid`), HP/MP bands/endurance/experience data-referenced (`DataBind`), thumbnail save list, scrollable document with print/background, wheel/list of dialog lines.
+   - Expand [`ModUiRenderer`](../../../Jivat/common/ui/moduirenderer.cpp) with the missing primitives of system screens: drag-and-drop slots grid with /3D preview (`ItemGrid`), HP/MP bands/endurance/experience data-referenced (`DataBind`), thumbnail save list, scrollable document with print/background, wheel/list of dialog lines.
    - Introduce in `ContentRegistry` register `ui_screens` and `ui_themes` (`ui/*.json` + patches `patches/*.json`), allowing you to change the skin / font / location of the widgets, and completely replace the screen on the ID (`gothic:hud`, `gothic:inventory`, `gothic:journal`, `gothic:dialog`, `gothic:pause_menu`, `gothic:main_menu`, `gothic:document`, `gothic:chapter`).
 2. **Convert and replace old screens:**
    - `gothic-base-import` either translates `MenuDefinitions` (`MENU.DAT`) layouts into declarative `base_gothic/ui/*.json`, or `base_gothic` delivers a canonical set of layouts with visual parity Gothic II.
@@ -202,7 +202,7 @@ Additionally, `common/daedalus/classes.cpp` remains **3 foreigner** (`NpcInstanc
      - `prompts.json` (world tone, era, forbidden topics, pattern of system instructions for LLM).
    - Transfer Khorinis data from hard Python code defaults to the `base_gothic/ai/` package (with 100% parity at launch with a profile `base_gothic`).
 2. **The `ai_bridge` decoupling from the layer `gothic`:**
-   - Remove all **44 insertion `bridge → gothic`**: Translate the entire NPC, inventory, trades, story, quests, voice and world in `OpenGothic/ai_bridge/` to pure layer interfaces `rpg` (`GameRules`, `GameHost`, `ContentRegistry`, `ModHost`, `World`).
+   - Remove all **44 insertion `bridge → gothic`**: Translate the entire NPC, inventory, trades, story, quests, voice and world in `Jivat/ai_bridge/` to pure layer interfaces `rpg` (`GameRules`, `GameHost`, `ContentRegistry`, `ModHost`, `World`).
    - Consolidate the `bridge → gothic = 0` rule in [`scripts/engine_layers.py`](../../../scripts/engine_layers.py).
 
 **Acceptance criteria M4:**

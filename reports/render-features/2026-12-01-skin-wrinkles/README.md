@@ -39,7 +39,7 @@ Revive the facial skin microrelief during facial expressions (frowling, surprise
 
 ## 3. The capabilities and limitations of our engine
 
- `OpenGothic/common/graphics/` audit and `OpenGothic/shader/materials/`:
+ `Jivat/common/graphics/` audit and `Jivat/shader/materials/`:
 1. **Texture Slots (`DrawBuckets::fringeMaps` and `BucketGpu`, 144 bytes):**
    - `DrawBuckets` already keeps threes `(tex, normal, orm)` in `fringeMaps` single-handed bindless-indexed `BucketGpu::fringeTex` neither-bindless brining `L_FringeMain` / `L_FringeNormal` / `L_FringeOrm` (`fringeTexture(0|1|2, ...)`).
    - On the skin material (`BK_SSS`), the fields `fringeTex`, `fringeScale`, `fringeTop0`, `fringeTop1` are free skin (never uses any of the other fields `BK_FRINGE` / `BK_GROUND` / `BK_VERGE` / `BK_TRACK`).
@@ -54,7 +54,7 @@ Revive the facial skin microrelief during facial expressions (frowling, surprise
      - for `T_OBJ` (`GltfHeadMesh` + `FaceRig`) the word is stored in `InstanceDesc::animPtr`;  `T_SKINING` (future whole skinning characters) – in unused `InstanceDesc::deformPtr` (when `deformCount == 0`);
      - refreshment **4 byte** in `instanceMem` only in those shots when the packaged weights really changed;
      -  `main.vert` (and `meshShader`) at `defined(GBUFFER_MOTION) && defined(MATERIAL_MAPS) && !defined(TREE_BOUGH_CARDS)` (`MAT_WRINKLE`) one `layout(location = 6) flat uint wrinkleOut → wrinkleIn` is transmitted to `main.frag` (location 6 is free in all G-buffer variants of objects, up to `boughFadeIn` at the location 7).
-3. **Disable switch:** `OPENGOTHIC_WRINKLE_MAPS=0` (default-on;  `SkinWrinkle::setEnabled` software setter for tests).  `0` does not include a `BK_WRINKLE` flag and `setWrinkles` does not send an instance.
+3. **Disable switch:** `JIVAT_WRINKLE_MAPS=0` (default-on;  `SkinWrinkle::setEnabled` software setter for tests).  `0` does not include a `BK_WRINKLE` flag and `setWrinkles` does not send an instance.
 
 ---
 
@@ -88,7 +88,7 @@ Strictly parsing (as in the case of `fringe` / `eye` / `skin`):
 
 1. **CPU-test (`gothic-facerig-test`):**  4×7 bit packaging/unpacking (`(bits & 0xF0000000u) == 0`, exact `0` and `1`, clampprecision `< 0.005`), mathematics `blendNormalRnm` (identity in `w=0`, net delta in the absence of a baseline normal, unit length, monotony, cavity), strict `"wrinkle"` parser in `materials.json` (valid records and failures).
 2. **Live GPU contract without Gothic files (`gothic-skin-wrinkle-test`, Metal on Mac + Vulkan on the Internet Ryzen):** render of illuminated squared skin with synthetic DDS `mask` + `normal` + `orm` through the real `WorldView` + `Renderer`:
-   - `wrinkles = (0,0,0,0)` it is the same as `OPENGOTHIC_WRINKLE_MAPS=0` (zero shift at rest);
+   - `wrinkles = (0,0,0,0)` it is the same as `JIVAT_WRINKLE_MAPS=0` (zero shift at rest);
    - `wrinkles = (1,0,0,0)` changes the **only** lighting in the `R` mask area, the `G/B/A` zones are unchanged;
    - `wrinkles = (0,1,0,0)` changes the **only** lighting in the `G` mask area, the `R` zone is unchanged;
    - visualization staff (neutral vs zone0 vs zone1 vs off).
@@ -103,11 +103,11 @@ Strictly parsing (as in the case of `fringe` / `eye` / `skin`):
   - `gothic-facerig-test`: **1 793** checks passed (including 4×7-bit packaging, `(bits & 0xF0000000u) == 0`, RNM, cavity and strict parsing `materials.json`).
   - `gothic-taa-test`: **12 761** check passed (compatibility with `SkinSss` confirmed).
   - `gothic-gltf-skin-test`  `gothic-platform-draw-test` (22) tests are completed.
-  - `gothic-skin-wrinkle-test`: **50/50** check-ups passed (`zone0(R) Δluma = 115,5`, `zone1(G) Δluma = 117,0`, `zone3(A) Δluma = 116,7`; quiescent `≤ 0,11`; `OPENGOTHIC_WRINKLE_MAPS=0` — `≤ 0,04`; visually checked the gluing of 5 frames `.bench-out/skin-wrinkle-mac/skin_wrinkle_strip.png`).
+  - `gothic-skin-wrinkle-test`: **50/50** check-ups passed (`zone0(R) Δluma = 115,5`, `zone1(G) Δluma = 117,0`, `zone3(A) Δluma = 116,7`; quiescent `≤ 0,11`; `JIVAT_WRINKLE_MAPS=0` — `≤ 0,04`; visually checked the gluing of 5 frames `.bench-out/skin-wrinkle-mac/skin_wrinkle_strip.png`).
   - `scripts/check_ashvale_visual.py`: **9/9** staff 2560×1440 `ALL PASSED`.
   - Alive e2e Gothic II `SCENARIO=load_rewind scripts/e2e.sh`: **4/4 `done`**The base cache hasn't changed.
 - **Ryzen (Linux GCC 15 + NVIDIA GeForce RTX 3080 Vulkan, mesh shader path `meshlets = 1`, `ray query = 1`, `gi = 1`, `vsm = 1`, `skin sss = on`):**
   - `scripts/island.sh`: **`passed: true`, 835  1 488 tracks under the `strace`, `forbidden_paths: []`**.
   - `engine-platform-link`, `engine-rpg-link`, `gothic-facerig-test`, `gothic-taa-test`, `gothic-platform-draw-test` (22) — pass.
-  - `gothic-skin-wrinkle-test`: **50/50** check-ups passed (`zone0(R) Δluma = 122,3`, `zone1(G) Δluma = 118,8`, `zone3(A) Δluma = 111,2`; idle-zone `≤ 0,10`; `OPENGOTHIC_WRINKLE_MAPS=0` — **precise `diff = 0`** all 4 quadrants).
+  - `gothic-skin-wrinkle-test`: **50/50** check-ups passed (`zone0(R) Δluma = 122,3`, `zone1(G) Δluma = 118,8`, `zone3(A) Δluma = 111,2`; idle-zone `≤ 0,10`; `JIVAT_WRINKLE_MAPS=0` — **precise `diff = 0`** all 4 quadrants).
 - **Python and guards:** `scripts/check.py run` (30/30 passed), `engine_layers.py check` (0 new violations) `large_files.py check` (0 violations) `debt.py check` (0 growth).

@@ -67,23 +67,23 @@ def tree(tmp_path):
         write(root, relative, "#!/usr/bin/env bash\n")
         (root / relative).chmod(0o755)
     for relative in ("START_HERE.linux.ru.md", "START_HERE.linux.en.md", "LICENSE", "scripts/linux/common.sh",
-                     "scripts/linux/microphone_check.py", "OpenGothic/LICENSE",
-                     "OpenGothic/lib/VENDORED.md", "OpenGothic/lib/ZenKit/LICENSE", "assets/engine-core/fonts/OFL.txt",
-                     "OpenGothic/common/utils/Unicode-LICENSE.txt", "OpenGothic/build/_deps/ixwebsocket-src/LICENSE.txt"):
+                     "scripts/linux/microphone_check.py", "Jivat/LICENSE",
+                     "Jivat/lib/VENDORED.md", "Jivat/lib/ZenKit/LICENSE", "assets/engine-core/fonts/OFL.txt",
+                     "Jivat/common/utils/Unicode-LICENSE.txt", "Jivat/build/_deps/ixwebsocket-src/LICENSE.txt"):
         write(root, relative)
     for project in ("launcher/core", "server", "asr-service", "tts-service", "libs/chatgpt-auth", "libs/gothic-common"):
         for relative in ("pyproject.toml", "uv.lock", ".python-version", "src/pkg/__init__.py"):
             write(root, f"{project}/{relative}")
         write(root, f"{project}/tests/test_x.py")  # not packed
     write(root, "server/src/pkg/__pycache__/x.pyc")  # not packed
-    elf(root / "OpenGothic/build/opengothic/Gothic2Notr")
-    write(root, "OpenGothic/build/opengothic/native-catalog-version.txt", "7\n")
-    elf(root / "OpenGothic/build/opengothic/content-convert")
-    elf(root / "OpenGothic/build/opengothic/engine-platform-link")
-    elf(root / "OpenGothic/build/opengothic/engine-island")
-    elf(root / "OpenGothic/build/opengothic/gothic-body-runner")
-    elf(root / "OpenGothic/ai_bridge/storygraph/build/storygraph", offline=True)
-    elf(root / "OpenGothic/ai_bridge/storygraph/build/storygraph-ou", native_ou=True)
+    elf(root / "Jivat/build/jivat/Gothic2Notr")
+    write(root, "Jivat/build/jivat/native-catalog-version.txt", "7\n")
+    elf(root / "Jivat/build/jivat/content-convert")
+    elf(root / "Jivat/build/jivat/engine-platform-link")
+    elf(root / "Jivat/build/jivat/engine-island")
+    elf(root / "Jivat/build/jivat/gothic-body-runner")
+    elf(root / "Jivat/ai_bridge/storygraph/build/storygraph", offline=True)
+    elf(root / "Jivat/ai_bridge/storygraph/build/storygraph-ou", native_ou=True)
     uv = tmp_path / "uv"
     elf(uv / "uv-x86_64-unknown-linux-gnu/uv", needed=["libgcc_s.so.1", "libc.so.6"],
         versions={"libc.so.6": ["GLIBC_2.17"], "libgcc_s.so.1": ["GCC_4.2.0"]})
@@ -113,9 +113,9 @@ def test_packs_the_game_with_its_manifest_and_checksums(tree):
     dist = tree.parent / "dist"
     with tarfile.open(dist / "GothicAI-test.tar.gz") as archive:
         members = {m.name: m for m in archive.getmembers() if m.isfile()}
-        graph_reader = "GothicAI-test/OpenGothic/ai_bridge/storygraph/build/storygraph"
+        graph_reader = "GothicAI-test/Jivat/ai_bridge/storygraph/build/storygraph"
         assert json.loads(archive.extractfile(graph_reader).read()[4:])["native_ou"] is True
-        engine = "GothicAI-test/OpenGothic/build/opengothic/"
+        engine = "GothicAI-test/Jivat/build/jivat/"
         assert archive.extractfile(engine + "native-catalog-version.txt").read() == b"7\n"
     assert {name.removeprefix(engine) for name in members if name.startswith(engine)} == {
         "Gothic2Notr", "native-catalog-version.txt",
@@ -132,13 +132,13 @@ def test_packs_the_game_with_its_manifest_and_checksums(tree):
     assert {entry["path"] for entry in manifest["files"]} == {
         name.removeprefix("GothicAI-test/") for name in members
     }
-    game = next(f for f in manifest["files"] if f["path"] == "OpenGothic/build/opengothic/Gothic2Notr")
+    game = next(f for f in manifest["files"] if f["path"] == "Jivat/build/jivat/Gothic2Notr")
     assert game["needed"] == GOOD["needed"] and game["glibc"] == "2.34"
     tools_name = "GothicAI-test-tools"
     with tarfile.open(dist / f"{tools_name}.tar.gz") as archive:
         tools = {m.name.removeprefix(f"{tools_name}/"): m for m in archive.getmembers() if m.isfile()}
-        converter = "OpenGothic/build/opengothic/content-convert"
-        offline = "OpenGothic/ai_bridge/storygraph/build/storygraph"
+        converter = "Jivat/build/jivat/content-convert"
+        offline = "Jivat/ai_bridge/storygraph/build/storygraph"
         assert tools[converter].mode & 0o111 and tools[offline].mode & 0o111
         assert json.loads(archive.extractfile(tools[offline]).read()[4:])["offline"] is True
         assert "licenses/SOURCE.txt" in tools
@@ -152,18 +152,18 @@ def test_packs_the_game_with_its_manifest_and_checksums(tree):
 
 
 @pytest.mark.parametrize("spoil, refusal", [
-    (lambda root: write(root, "OpenGothic/build/opengothic/Gothic2Notr.log"),
-     "not for the archive: OpenGothic/build/opengothic/Gothic2Notr.log"),
-    (lambda root: elf(root / "OpenGothic/build/opengothic/content-convert", needed=["libfoo.so.1", "libc.so.6"]),
+    (lambda root: write(root, "Jivat/build/jivat/Gothic2Notr.log"),
+     "not for the archive: Jivat/build/jivat/Gothic2Notr.log"),
+    (lambda root: elf(root / "Jivat/build/jivat/content-convert", needed=["libfoo.so.1", "libc.so.6"]),
      "content-convert needs libfoo.so.1"),
-    (lambda root: elf(root / "OpenGothic/ai_bridge/storygraph/build/storygraph-ou",
+    (lambda root: elf(root / "Jivat/ai_bridge/storygraph/build/storygraph-ou",
                       versions={"libc.so.6": ["GLIBC_2.2.5", "GLIBC_2.36"]}),
      "storygraph needs GLIBC_2.36, newer than glibc 2.35"),
-    (lambda root: elf(root / "OpenGothic/build/opengothic/Gothic2Notr",
+    (lambda root: elf(root / "Jivat/build/jivat/Gothic2Notr",
                       versions={"libc.so.6": ["GLIBC_2.34"], "libstdc++.so.6": ["GLIBCXX_3.4.30"]}),
      "Gothic2Notr needs libstdc++ (GLIBCXX_3.4.30)"),
-    (lambda root: elf(root / "OpenGothic/build/opengothic/Gothic2Notr", machine="AArch64"),
-     "not an x86-64 binary: OpenGothic/build/opengothic/Gothic2Notr"),
+    (lambda root: elf(root / "Jivat/build/jivat/Gothic2Notr", machine="AArch64"),
+     "not an x86-64 binary: Jivat/build/jivat/Gothic2Notr"),
 ], ids=["forbidden-file", "foreign-library", "glibc-2.36", "glibcxx", "aarch64"])
 def test_refuses(tree, spoil, refusal):
     spoil(tree)

@@ -76,7 +76,7 @@ How games wear the edge of the cliff is not described anywhere: no source.
   - **The alpha mask is painted on one side.** All five of the top row panels are missing. In the lower row in front are "seen wound to the" camera "and both"sides, behind "- wound from the camera" "and both sides". So the grass card needs both sides of the model: a second winding with the same normals, twice as many triangles.
   - **Transparency at the threshold of its GLB is diffuse** (`alphaMode: MASK`): round holes cut cleanly, smooth decline of alpha gives a grain, not a step. The coating in the mips should be kept by yourself.
   - ** `rotation` matrix of the object layer** is used as "world = M · his": check box with strings (0,0,1), (1,0,0), (0,1,0) lay down a pole along the +Z world.
-  - **The color of the tops of the engine does not read:** loader GLB only `POSITION`, `NORMAL` and `TEXCOORD_0` (by code, `COLOR_0` string is not in `OpenGothic/game` ). Darkening at the root - only in texture.
+  - **The color of the tops of the engine does not read:** loader GLB only `POSITION`, `NORMAL` and `TEXCOORD_0` (by code, `COLOR_0` string is not in `Jivat/game` ). Darkening at the root - only in texture.
 
   | Front | Behind |
   |---|---|

@@ -2,7 +2,7 @@
 # makes clip.mp4 (its video and sound, "Реплика N" over each line), key.txt (for each line its text and voice, each
 # accent with its time, the word it falls on, the rise of the tone and whether the brows went up, down or stayed) and
 # sheet.jpg (for several moves the frame before and the frame at its apex). With --off only the clip, as clip-off.mp4
-# (the same bench with OPENGOTHIC_SPEECH_BROWS=0).
+# (the same bench with JIVAT_SPEECH_BROWS=0).
 #   uv run --with pillow python brows_clip.py <bench out dir> <out dir> [--off]
 # The lines are the watched npc's "output" events; the text of an AI line comes from its npc_line event, of an
 # original one from OU.BIN of GOTHIC_DIR. The accents come from the engine's "[face] accent" lines of game.log (ms of

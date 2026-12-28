@@ -37,7 +37,7 @@ SECRETS_FILE = "secrets.toml"
 ENV_KEYS = {
     "GOTHIC_DIR": "game.dir",
     "GAME_LANG": "game.language",
-    "OPENGOTHIC_GAME": "game.profile",
+    "JIVAT_GAME": "game.profile",
     "GOTHIC_AI_CHAT_SCALE": "game.chat_scale",
     "GOTHIC_AI_LLM": "llm.backend",
     "GOTHIC_DECIDER_URL": "llm.decider_url",
@@ -45,7 +45,7 @@ ENV_KEYS = {
     "GOTHIC_QUICK_LLM_URL": "llm.quick_url",
     "GOTHIC_BODY_URL": "llm.body_url",
     "GOTHIC_BODY_POLICY": "llm.body_policy",
-    "OPENGOTHIC_BODY_NET": "llm.body_net",
+    "JIVAT_BODY_NET": "llm.body_net",
     "GOTHIC_ASR_PROVIDER": "voice.provider",
     "GOTHIC_ASR_FALLBACK": "voice.fallback",
     "GOTHIC_VOXTRAL_URL": "voice.voxtral_url",
@@ -54,7 +54,7 @@ ENV_KEYS = {
     "GOTHIC_TTS_FALLBACK": "tts.fallback",
     "GOTHIC_VOXCPM_URL": "tts.voxcpm_url",
     "GOTHIC_A2F_URL": "tts.a2f_url",
-    "OPENGOTHIC_MODS": "mods.dir",
+    "JIVAT_MODS": "mods.dir",
     "OPENAI_API_KEY": "secrets.openai_api_key",
     "INWORLD_API_KEY": "secrets.inworld_api_key",
 }
@@ -201,7 +201,7 @@ class PathSettings(_Section):
     repo: Path | None = Field(None, title="Репозиторий", description="Пусто: тот, где лежит лаунчер")
     uv: Path | None = Field(None, title="Путь к uv", description="Пусто: найти самому")
     game_bin: Path | None = Field(
-        None, title="Исполняемый файл игры", description="Пусто: OpenGothic/build/opengothic/Gothic2Notr"
+        None, title="Исполняемый файл игры", description="Пусто: Jivat/build/jivat/Gothic2Notr"
     )
     game_home: Path | None = Field(
         None,
@@ -224,7 +224,7 @@ class ModsSettings(_Section):
     disabled: list[str] = Field(
         default_factory=list,
         title="Отключённые моды",
-        description="ID модов, пропускаемых при запуске (OPENGOTHIC_MODS_DISABLED)",
+        description="ID модов, пропускаемых при запуске (JIVAT_MODS_DISABLED)",
     )
     catalog_url: str | None = Field(
         None,

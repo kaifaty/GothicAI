@@ -109,8 +109,8 @@ def test_render_native_macos_with_game_audio_and_linux_xvfb(tmp_path, monkeypatc
     for name in ("VK_DRIVER_FILES", "VK_ICD_FILENAMES", "LP_NUM_THREADS", "ALSOFT_DRIVERS", "DISPLAY", "WAYLAND_DISPLAY"):
         monkeypatch.setenv(name, "inherited-linux-setting")
     monkeypatch.setenv("TEMPEST_AUDIO_LOOPBACK", "0")
-    monkeypatch.setenv("OPENGOTHIC_PHYSICS_THREADS", "8")
-    monkeypatch.delenv("OPENGOTHIC_BENCH_ENCODER", raising=False)
+    monkeypatch.setenv("JIVAT_PHYSICS_THREADS", "8")
+    monkeypatch.delenv("JIVAT_BENCH_ENCODER", raising=False)
     folder = tmp_path/"p30-100000"
     folder.mkdir()
     (folder/"scene.bench").write_text("rec duel\nwait 1000\nstop\n")
@@ -130,17 +130,17 @@ def test_render_native_macos_with_game_audio_and_linux_xvfb(tmp_path, monkeypatc
             return SimpleNamespace(returncode=0)
         assert cwd == folder/"run" and (cwd/"world-components/save_slot_1.sav").read_bytes() == b"arena save"
         assert env["TEMPEST_WINDOW_SIZE"] == ("960x540" if scale == 2 else "1920x1080")
-        assert env["OPENGOTHIC_BENCH_REALTIME"] == "1"
-        assert env["OPENGOTHIC_PHYSICS_THREADS"] == "0"
-        assert env["OPENGOTHIC_BENCH"] == str(folder/"scene.bench")
-        assert env["OPENGOTHIC_BENCH_OUT"] == str(folder)
+        assert env["JIVAT_BENCH_REALTIME"] == "1"
+        assert env["JIVAT_PHYSICS_THREADS"] == "0"
+        assert env["JIVAT_BENCH"] == str(folder/"scene.bench")
+        assert env["JIVAT_BENCH_OUT"] == str(folder)
         assert "DISPLAY" not in env and "WAYLAND_DISPLAY" not in env
         if platform == "darwin":
             assert argv[0] == str(args.game) and "xvfb-run" not in argv
             assert not any(name in env for name in ("VK_DRIVER_FILES", "VK_ICD_FILENAMES", "LP_NUM_THREADS", "ALSOFT_DRIVERS"))
             assert env["TEMPEST_AUDIO_LOOPBACK"] == "48000"
-            assert env["OPENGOTHIC_PHYSICS_THREADS"] == "0"
-            assert env["OPENGOTHIC_BENCH_ENCODER"] == "-c:v h264_videotoolbox -b:v 24M"
+            assert env["JIVAT_PHYSICS_THREADS"] == "0"
+            assert env["JIVAT_BENCH_ENCODER"] == "-c:v h264_videotoolbox -b:v 24M"
             config = (cwd/"Gothic.ini").read_text()
             assert "vidResIndex=0\n" in config
             for setting in ("soundVolume=1", "musicVolume=0", "musicEnabled=0", "worldSounds=0"):

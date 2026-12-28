@@ -73,19 +73,19 @@ Coded in `main` from 2026-11-15.
 
 **Where to get the signal.**
 
-- The movement of the hero and people close to him considers `DynamicWorld::NpcItem::moveVirtual` ([dynamicworld_npc.cpp:193](../../../OpenGothic/common/physics/dynamicworld_npc.cpp)), causes him to `MoveAlgo::tickCharacterVirtual` ([movealgo.cpp:739](../../../OpenGothic/common/game/movealgo.cpp)). The result of the move already carries the requested and accepted shift, the sign of "resisting", the normal of a steep contact and the person in whom they relied.
+- The movement of the hero and people close to him considers `DynamicWorld::NpcItem::moveVirtual` ([dynamicworld_npc.cpp:193](../../../Jivat/common/physics/dynamicworld_npc.cpp)), causes him to `MoveAlgo::tickCharacterVirtual` ([movealgo.cpp:739](../../../Jivat/common/game/movealgo.cpp)). The result of the move already carries the requested and accepted shift, the sign of "resisting", the normal of a steep contact and the person in whom they relied.
 - For the hero, the sign of "resisting" is not used at all: all branches are under the `!npc.isPlayer()`.
--  `onContact` ([collisionworld_character.cpp:333](../../../OpenGothic/common/physics/collisionworld_character.cpp)) contact listener works only with mobile bodies and considers them to be pushed. He doesn't report the wall of world.
-- People are not bodies to each other Jolt. Their collision considers an old ellipsoid in `clipNpc` ([dynamicworld_npc.cpp:220](../../../OpenGothic/common/physics/dynamicworld_npc.cpp)): stroke is cut, no pulses.
-- `steepContact` it is placed only for fixed bodies and only in the frame without climbing a step ([collisionworld_character.cpp:853](../../../OpenGothic/common/physics/collisionworld_character.cpp)).  52 kg table stopped the hero, and `steepContact` remained false.
+-  `onContact` ([collisionworld_character.cpp:333](../../../Jivat/common/physics/collisionworld_character.cpp)) contact listener works only with mobile bodies and considers them to be pushed. He doesn't report the wall of world.
+- People are not bodies to each other Jolt. Their collision considers an old ellipsoid in `clipNpc` ([dynamicworld_npc.cpp:220](../../../Jivat/common/physics/dynamicworld_npc.cpp)): stroke is cut, no pulses.
+- `steepContact` it is placed only for fixed bodies and only in the frame without climbing a step ([collisionworld_character.cpp:853](../../../Jivat/common/physics/collisionworld_character.cpp)).  52 kg table stopped the hero, and `steepContact` remained false.
 - Contact points do not fall into the result of the move, they are only in the diagnosis of the test bench.
 
 **How to answer.**
 
-- **The hero doesn't have a living frame.** `Npc::prepareLivingBody` builds a kinematic body from 24 capsules only when `!isPlayer()` ([npc_ragdoll.cpp:442](../../../OpenGothic/common/world/objects/npc_ragdoll.cpp)). `Ragdoll::queueHit` hero-inaccessible.
-- **`Flinch`** ([flinch.cpp](../../../OpenGothic/common/graphics/mesh/flinch.cpp)) — springs of the waist, chest and head on top of any animation, works for the hero and all people, is visible on the new body of the hero. The blade strikes through `Npc::hitReaction` ([npc_damage.cpp:659](../../../OpenGothic/common/world/objects/npc_damage.cpp)): `Flinch` gets everyone, and who has a live frame - also a chain on the engines (`queueMeleeReaction`).
+- **The hero doesn't have a living frame.** `Npc::prepareLivingBody` builds a kinematic body from 24 capsules only when `!isPlayer()` ([npc_ragdoll.cpp:442](../../../Jivat/common/world/objects/npc_ragdoll.cpp)). `Ragdoll::queueHit` hero-inaccessible.
+- **`Flinch`** ([flinch.cpp](../../../Jivat/common/graphics/mesh/flinch.cpp)) — springs of the waist, chest and head on top of any animation, works for the hero and all people, is visible on the new body of the hero. The blade strikes through `Npc::hitReaction` ([npc_damage.cpp:659](../../../Jivat/common/world/objects/npc_damage.cpp)): `Flinch` gets everyone, and who has a live frame - also a chain on the engines (`queueMeleeReaction`).
 - Core spring `Flinch` — 11 rad / s with 0,85 attenuation: peak around 140 ms, return around 0,5 s (calculation by spring numbers). The rule of plan for the hero is no longer than 300 ms. Hardness one for all blows, his own individual blow does not have.
-- **`LeanAccel`** ([leanaccel.cpp](../../../OpenGothic/common/graphics/mesh/leanaccel.cpp)) tilts the body to accelerate the body: to 5° back when braking, with delay 70 and 90 ms. He takes stopping against the wall for braking.
+- **`LeanAccel`** ([leanaccel.cpp](../../../Jivat/common/graphics/mesh/leanaccel.cpp)) tilts the body to accelerate the body: to 5° back when braking, with delay 70 and 90 ms. He takes stopping against the wall for braking.
 
 **What to take and measure.** The test bench teams are already in place: `hold forward`, `walkmode`, `arc`, `character prop table`, `cam follow`. `npccharacter trace player` writes every move of the hero controller in `events.jsonl`: request, accepted shift, contacts with points and normals, rise to a step.
 

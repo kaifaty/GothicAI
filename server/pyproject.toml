@@ -1,7 +1,7 @@
 [project]
 name = "gothic-ai-server"
 version = "0.1.0"
-description = "AI server that drives NPCs in Gothic 2 (OpenGothic fork) over WebSocket"
+description = "AI server that drives NPCs in Gothic 2 (Jivat fork) over WebSocket"
 authors = [
     { name = "Kaifat", email = "11953142+kaifaty@users.noreply.github.com" }
 ]

@@ -29,11 +29,11 @@ Basic measurements Ryzen 3950X + RTX 3080 (`Vulkan 1728×1117`, `quiet`, `.bench
 1. **Point-based disability of the plan `AnimationTail` (`worldobjects_animtail.cpp`, `npc_melee_shadow.cpp`)**:
    -  `combat` on each active swing frame (~80 frames with 200 FPS) `updateMeleeShadow()` and `resolveMeleeContacts()` certainly cause `AnimationTail::touch()`, even when there was no contact or any damage script. This resets the `tailPlan` plan and forces the `Shadow`, `Contacts` and `Logic` round out 1057 NPC world (`npc_tail_logic = 803,6`, p50 `1057`, `logical_body_sync = 0,137 мс`).
    - Solution: to cause `AnimationTail::touch()` only in real mutation (in `consumeMeleeContacts()` when `physicsHits` is triggered to stop against the wall/damage/block, and in `syncMeleeShadowSwing()` when `visual.setLayerSpeed()`). If `updateMeleeShadow()` just opened a new swing window, it would point out `tailPlan[idx] |= Contacts` and `tailAnyStep |= Contacts` without a global swing `touch()`.
-   - Trap: miss the hidden mutation of another NPC or `logicalBody`. Insurance – Built-in bit check `OPENGOTHIC_ANIM_TAIL_CHECK=1` (`mismatched=0`).
+   - Trap: miss the hidden mutation of another NPC or `logicalBody`. Insurance – Built-in bit check `JIVAT_ANIM_TAIL_CHECK=1` (`mismatched=0`).
 
 2. **`DynamicWorld::ReadOnlyQueryScope` round `Workers::parallelTasks` in `WorldObjects::updateAnimation`**:
-   - In the parallel animation passage, workflows do only reading physics (`ray`, `navigationRay`, `rayStatic`, `landRay`); `Ragdoll::moveKinematic` it does not address Jolt, but only spreads the matrix into a local buffer. The exception is the `OPENGOTHIC_MELEE_BENCH=blade|blade-motors` (`updateMeleeBlade` can create a sensory body).
-   - Solution: Enable `DynamicWorld::ReadOnlyQueryScope` for `Workers::parallelTasks` (when `OPENGOTHIC_MELEE_BENCH` is off). Removes all `BodyLockInterfaceLocking::LockRead` locks and `rayCount.fetch_add(1)` atomic competition between all 10–16 streams.
+   - In the parallel animation passage, workflows do only reading physics (`ray`, `navigationRay`, `rayStatic`, `landRay`); `Ragdoll::moveKinematic` it does not address Jolt, but only spreads the matrix into a local buffer. The exception is the `JIVAT_MELEE_BENCH=blade|blade-motors` (`updateMeleeBlade` can create a sensory body).
+   - Solution: Enable `DynamicWorld::ReadOnlyQueryScope` for `Workers::parallelTasks` (when `JIVAT_MELEE_BENCH` is off). Removes all `BodyLockInterfaceLocking::LockRead` locks and `rayCount.fetch_add(1)` atomic competition between all 10–16 streams.
 
 3. **Passing dead sock rays into `FootIk::mkGroundInput`**:
    - V `FootIk::update` sock-ray `toeY` it is used in only one formula `gy[i] += (in.ground[i].toeY - gy[i]) * (1.f - plant[i])` with `has[i]` (and `FootIk::probe` with `probing == true`).
@@ -54,14 +54,14 @@ Basic measurements Ryzen 3950X + RTX 3080 (`Vulkan 1728×1117`, `quiet`, `.bench
 
 6. **The fine balancing of `Workers::parallelFor` workbooks for `WorldObjects::updateAnimation`**:
    - After weeding out the sleeper NPC, the `nativePoseIndices` array contains ~400–520 elements with very different cost (full visible rigs next to the vs hero are delayed/simple NPC). In default `grain=64, step=16` pool `Workers` merely 6–8 from 16 flow Ryzen 3950X and he was giving out packs 16 NPC.
-   -  `Workers::parallelFor(vec, func, grain, step)` overload added (respecting explicit `OPENGOTHIC_WORKERS_GRAIN`, `64/16` default and `gothic-workers-test` unaltered); `WorldObjects::updateAnimation` uses `grain=24, step=4`, using up to 16 streams with dynamic stealing of small packs.
+   -  `Workers::parallelFor(vec, func, grain, step)` overload added (respecting explicit `JIVAT_WORKERS_GRAIN`, `64/16` default and `gothic-workers-test` unaltered); `WorldObjects::updateAnimation` uses `grain=24, step=4`, using up to 16 streams with dynamic stealing of small packs.
 
 ## 3. Acceptance criteria
 
 - Build on macOS (`Gothic2Notr`, `gothic-body-runner`, contracts) without errors.
 - All C++ contracts are green: `gothic-workers-test`, `gothic-anim-tail-test`, `gothic-physics-contract`, `gothic-ragdoll-contract --water`, `gothic-archery-contract`, `gothic-render-rig-test`.
-- `OPENGOTHIC_ANIM_TAIL_CHECK=1`  6-second battle with 8 bandits (`combat`, `gothic-body-runner --step-ms 5`) shows `mismatched=0`.
-- `OPENGOTHIC_MELEE_SHADOW_CHECK=1` ( `HitZones::posed`) test shows `mismatched=0`.
+- `JIVAT_ANIM_TAIL_CHECK=1`  6-second battle with 8 bandits (`combat`, `gothic-body-runner --step-ms 5`) shows `mismatched=0`.
+- `JIVAT_MELEE_SHADOW_CHECK=1` ( `HitZones::posed`) test shows `mismatched=0`.
 - Guards `engine_layers.py check --base origin/main` (+0), `debt.py check --base origin/main` (PASS), `scripts/check.py run --all` green.
 - Freeze on Ryzen (`BENCH_HOST=ryzen scripts/perf.sh market market-walk forest combat`) shows a marked decrease `finish_step`, `parallel_animation`, `animation_npc_pass`, `logical_body_sync` (`combat`) and `active_cpu` with zero visual changes.
 
@@ -69,8 +69,8 @@ Basic measurements Ryzen 3950X + RTX 3080 (`Vulkan 1728×1117`, `quiet`, `.bench
 
 ### Verification of accuracy and contracts
 - `gothic-workers-test` (9/9), `gothic-anim-tail-test`, `gothic-render-rig-test`, `gothic-archery-contract`, `gothic-physics-contract`, `gothic-ragdoll-contract --water`: **PASS**.
-- `OPENGOTHIC_ANIM_TAIL_CHECK=1` (8-gangster `combat`, 1201 tick × 5 ms): **4 559 101 check-up, `mismatched=0`**.
-- `OPENGOTHIC_MELEE_SHADOW_CHECK=1` (8-gangster `combat`): **800 000 check-up, `mismatched=0`**.
+- `JIVAT_ANIM_TAIL_CHECK=1` (8-gangster `combat`, 1201 tick × 5 ms): **4 559 101 check-up, `mismatched=0`**.
+- `JIVAT_MELEE_SHADOW_CHECK=1` (8-gangster `combat`): **800 000 check-up, `mismatched=0`**.
 - `scripts/engine_layers.py check --base origin/main`: **2 → 2 (+0)**; `scripts/debt.py check --base origin/main`: **PASS**; `scripts/check.py run --all`: **21 passed**.
 
 ### Freeze on Ryzen 3950X + RTX 3080 (`Vulkan 1728×1117`, `quiet`)

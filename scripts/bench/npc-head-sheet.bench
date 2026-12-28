@@ -3,7 +3,7 @@
 # game's lens bends a face little (the sheet's camera is orthographic), in the torch light of Xardas' tower and with
 # the noon sun in the face; then the same front from 70 and from 38 cm, the close-up of npc-head-look, for what the
 # lens does. The head is small at 120 cm: shoot in a large window.
-#   TEMPEST_WINDOW_SIZE=3840x2160 BENCH_HOST=ryzen OPENGOTHIC_CONTENT=<content root of the head> \
+#   TEMPEST_WINDOW_SIZE=3840x2160 BENCH_HOST=ryzen JIVAT_CONTENT=<content root of the head> \
 #     scripts/bench.sh npc-head-sheet <out dir>
 # @timeout 480
 seed 73013

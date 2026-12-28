@@ -26,7 +26,7 @@
 **Геометрия.** В обоих запусках активны 2663 экземпляра. При 384 МиБ пул выделил 128 МиБ,
 заняты 102.31 МиБ. Из 1280 слотов ограниченного пула 950 закреплены за корнями.
 Для остальных 687 страниц остаётся 330 мест. Повторные установки в пул составили 324.19 МиБ
-по 64 КиБ на страницу. [ClusterPageLru](../../../OpenGothic/common/graphics/clusterpagepool.h)
+по 64 КиБ на страницу. [ClusterPageLru](../../../Jivat/common/graphics/clusterpagepool.h)
 считает повторную установку страницы после вытеснения. Движок считает активные экземпляры
 при группировке для отрисовки. В CSV попадает число из последнего подготовленного кадра.
 Длина очереди `ioPending_` снята раз в кадр.
@@ -38,7 +38,7 @@
 При автоматическом бюджете текстур 3806.75 МиБ занято около 72.7 МиБ.
 В обоих запусках на третьем круге динамические текстуры добавили 3696 байт.
 Загрузок уровней, повышений и понижений за измеренные круги не было.
-[TextureFlow](../../../OpenGothic/common/textureflow.cpp) суммирует время с нехваткой хотя бы
+[TextureFlow](../../../Jivat/common/textureflow.cpp) суммирует время с нехваткой хотя бы
 одного видимого уровня. Оба коротких эпизода пришлись на ожидание слота загрузки.
 
 **Время кадра.** За 8054 интервала между отправленными кадрами на каждый бюджет
@@ -55,12 +55,12 @@ p99 составил 18.329 мс при 384 МиБ и 18.069 мс при 80 Ми
 ### Повторное включение мокрых поверхностей
 
 По пути к ратуше вода попадает в область 128 × 128 м вокруг камеры.
-[WaterShore](../../../OpenGothic/common/graphics/watershore.cpp) включает обработку мокрого
-берега. Для непрямого освещения [prepareGiAmbientHalf](../../../OpenGothic/common/graphics/renderer_gi.cpp)
+[WaterShore](../../../Jivat/common/graphics/watershore.cpp) включает обработку мокрого
+берега. Для непрямого освещения [prepareGiAmbientHalf](../../../Jivat/common/graphics/renderer_gi.cpp)
 создаёт `gi.halfFolCrown`, когда впервые нужна карта свойств материала (ORM).
 На сухом участке без ORM текстура остаётся в памяти и не привязывается к шейдеру.
-При повторном включении [шейдер](../../../OpenGothic/shader/lighting/rt/probe_ambient_half.comp)
-записывает все её пиксели заново. [resetViewport](../../../OpenGothic/common/graphics/renderer.cpp)
+При повторном включении [шейдер](../../../Jivat/shader/lighting/rt/probe_ambient_half.comp)
+записывает все её пиксели заново. [resetViewport](../../../Jivat/common/graphics/renderer.cpp)
 освобождает текстуру вместе с другими буферами освещения при перестройке области отрисовки.
 
 Раньше каждое включение требовало заново создавать текстуру. В исходных шести кадрах
@@ -73,12 +73,12 @@ p99 составил 18.329 мс при 384 МиБ и 18.069 мс при 80 Ми
 При переходе на 1920×1080 она заменилась на 960×540, при возврате — на 1280×720.
 Повторные переключения `wet 0` и `wet 1` при неизменном размере новых выделений не вызвали.
 Отключить весь проход освещения в половинном разрешении можно через
-`OPENGOTHIC_GI_AMBIENT_HALF_RES=0`.
+`JIVAT_GI_AMBIENT_HALF_RES=0`.
 
 ### Воспроизведение
 
 - Ревизия `c6eee5d198ba70ecdd94fb7f80879da26021f043` со счётчиками и исправлением из этой работы.
-  RelWithDebInfo, MSVC 19.44, `OPENGOTHIC_ENABLE_FRAME_PROFILE=ON`, `OPENGOTHIC_ENABLE_APP_CADENCE=ON`.
+  RelWithDebInfo, MSVC 19.44, `JIVAT_ENABLE_FRAME_PROFILE=ON`, `JIVAT_ENABLE_APP_CADENCE=ON`.
 - Windows 11, Ryzen 7 7800X3D, 64 ГиБ ОЗУ, RTX 5070 Ti 16 ГиБ, драйвер 621.47,
   Vulkan с трассировкой лучей. Окно 2560×1440, монитор 60 Гц, `zMaxFps=0`, без звука и интерфейса.
 - NEWWORLD g16, 7 576 032 треугольника, 463 ячейки `.wcb` v7, исходные меши и текстуры,
@@ -93,13 +93,13 @@ p99 составил 18.329 мс при 384 МиБ и 18.069 мс при 80 Ми
 
 В чистом PowerShell задать пути к игре, установке, базе g16, пустому каталогу замен и результатам вне Git.
 На общем стенде каждый запуск выполнять через [очередь](../../../docs/compute.md#queue-gq).
-[Скрипт запуска](../../../scripts/windows/run_perf_1440p.ps1) включает `OPENGOTHIC_CLUSTER_LOD=1` и `OPENGOTHIC_FAR_TILES=1`,
+[Скрипт запуска](../../../scripts/windows/run_perf_1440p.ps1) включает `JIVAT_CLUSTER_LOD=1` и `JIVAT_FAR_TILES=1`,
 проверяет физический размер окна и итоговое разрешение отрисовки.
 
 ```powershell
-$env:OPENGOTHIC_LANDSCAPE_VISBUFFER = '1'
+$env:JIVAT_LANDSCAPE_VISBUFFER = '1'
 foreach ($pool in 384, 80) {
-    $env:OPENGOTHIC_CLUSTER_POOL_MB = "$pool"
+    $env:JIVAT_CLUSTER_POOL_MB = "$pool"
     python3.12 scripts/gq --local run --class quiet --threads 12 --mem 12G --gpu-mem 8G --display `
       --max 600 --wait-max 300 --name "cluster-pages-$pool" -- powershell.exe -NoProfile `
       -ExecutionPolicy Bypass -File scripts/windows/run_perf_1440p.ps1 -ExePath $Game `
@@ -116,7 +116,7 @@ uv run --no-project --python 3.12 --with pillow python scripts/cluster_pages_rep
 
 Оба запуска дали около 60 FPS на мониторе 60 Гц. Проверить достижимость 120 FPS в этом режиме
 нельзя. В таблице приведена оценка памяти процесса `tex_device_usage_bytes` из `streaming.csv`.
-[Запрос к драйверу](../../../OpenGothic/common/texturebudget.h) обновляется раз в секунду и может
+[Запрос к драйверу](../../../Jivat/common/texturebudget.h) обновляется раз в секунду и может
 пропустить краткий пик. Три круга не исключают медленную утечку, а парные снимки — дефекты
 между снимками. Размер текстуры не определяет изменение всей занятой видеопамяти.
 В исходной паре запусков пики при 384 и 80 МиБ составляли 3378.70 и 3426.70 МиБ.
@@ -135,7 +135,7 @@ uv run --no-project --python 3.12 --with pillow python scripts/cluster_pages_rep
 и три измеренных круга. В первом запуске нашли задержку в подготовке освещения.
 В двух следующих на одной сборке меняли только срок жизни `gi.halfFolCrown`.
 Ожидание очереди для трёх запусков составило 0.439 с.
-[Запрос требований и выделение памяти](../../../OpenGothic/lib/Tempest/Engine/gapi/vulkan/vallocator.cpp)
+[Запрос требований и выделение памяти](../../../Jivat/lib/Tempest/Engine/gapi/vulkan/vallocator.cpp)
 под текстуру заняли 4.40–4.59 мс. При её сохранении время между G-buffer и тенями
 сократилось с 4.61–4.80 до 0.12–0.13 мс. Пик 53.45 мс с таймерами не повторился.
 Какая часть этого пика связана с выделением памяти, неизвестно.

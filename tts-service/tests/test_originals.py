@@ -23,7 +23,7 @@ def wav(fmt, data, fact=None):
 
 def test_ima_wave_matches_openal_reference():
     # Synthetic vectors evaluated with the vendored OpenAL Soft FmtIMA4 reference in
-    # OpenGothic/lib/Tempest/Engine/thirdparty/openal-soft/core/voice.cpp. Its integer
+    # Jivat/lib/Tempest/Engine/thirdparty/openal-soft/core/voice.cpp. Its integer
     # product rule, signed saturation, index updates and low-nibble-first order are
     # the reference; no audio decoder executable or game recording is needed here.
     encoded = bytes.fromhex("1032547698badcfeff77")
@@ -109,8 +109,8 @@ def test_prepare_reuses_matching_base_and_rebuilds_changes(tmp_path, monkeypatch
     }
     base_json = selected / "base.json"
     base_json.write_text(json.dumps(metadata))
-    monkeypatch.setenv("OPENGOTHIC_BASE", str(selected))
-    monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("JIVAT_BASE", str(selected))
+    monkeypatch.setenv("JIVAT_BASE_CACHE", str(tmp_path / "cache"))
     monkeypatch.setenv("STORYGRAPH_TOOL", __file__)
     messages = [["DIA_XARDAS_TEST_14_00.WAV", "Synthetic line."]]
     exports = []
@@ -118,7 +118,7 @@ def test_prepare_reuses_matching_base_and_rebuilds_changes(tmp_path, monkeypatch
     def export(argv, **kwargs):
         assert not list(out.glob(".snapshots-*"))
         assert argv[1] == str(selected)
-        assert kwargs["env"]["OPENGOTHIC_BASE"] == str(selected)
+        assert kwargs["env"]["JIVAT_BASE"] == str(selected)
         exports.append(argv)
         payload = {"format": "gothic-ou-messages", "version": 2, "messages": messages}
         return SimpleNamespace(stdout=json.dumps(payload).encode())

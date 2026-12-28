@@ -24,25 +24,25 @@ After three waves of `world_tick` (`world_logic` + `finish_step` + `physics`/`cl
 ## 2. Root reasons by code
 
 ### 2.1. `VAllocator::update` / `fill` / `read` / `commit` — `vkMapMemory` + `vkFlushMappedMemoryRanges` + `vkUnmapMemory` each upload
-- File: `OpenGothic/lib/Tempest/Engine/gapi/vulkan/vallocator.cpp` (`505–649`).
+- File: `Jivat/lib/Tempest/Engine/gapi/vulkan/vallocator.cpp` (`505–649`).
 - Each update of the host-visible buffer (50–100+ calls per frame all `PfxBucket::preFrameUpdate`, `DrawClusters::patchClusters`, `InstanceStorage::uploadMain`, 6 UBO in `SceneGlobals::commitUbo`, `LightGroup::prepareGlobals`, `GrassField`, `Impostors`, `Hair`, `BloodDecals`, `VSM`) takes `std::lock_guard(page.page->mmapSync)`, makes `vkMapMemory`, `memcpy`, unconditional `vkFlushMappedMemoryRanges` (even at `VK_MEMORY_PROPERTY_HOST_COHERENT_BIT`) and `vkUnmapMemory`.
 - On NVIDIA/AMD/Intel desktop Vulkan host-visible, pages can be permanently displayed once when a page is highlighted and smeared once when real `vkFreeMemory`.
 
 ### 2.2. `VCommandBuffer::implSetUniforms` + `VPushDescriptor::push` — allocation, recording and resetting of `VkDescriptorSet` to all non-Q-bindless draw/dispatch
-- Files: `OpenGothic/lib/Tempest/Engine/gapi/vulkan/vcommandbuffer.cpp` (`722–834`), `vpushdescriptor.cpp` (`180–205`), `vsetlayoutcache.cpp`, `vpipeline.cpp`.
+- Files: `Jivat/lib/Tempest/Engine/gapi/vulkan/vcommandbuffer.cpp` (`722–834`), `vpushdescriptor.cpp` (`180–205`), `vsetlayoutcache.cpp`, `vpipeline.cpp`.
 - Each non--bindless compute/graphics pass (`encode_post`, `encode_water`, `encode_shadows`, `lighting_prep`, `sky_prepare`, `PFX`, `impostors`, `patch` — 100+ calls per frame) calls `vkAllocateDescriptorSets`, nullifies the 3,3 KB stack (`WriteInfo[32]` + `VkWriteDescriptorSet[32]`), calls `vkUpdateDescriptorSets`, `vkCmdBindDescriptorSets`, and on the next frame `vkResetDescriptorPool`.
 - The `VK_KHR_push_descriptor` (`vkCmdPushDescriptorSetKHR`, supported on NVIDIA/AMD/Intel/MoltenVK) allows you to write descriptors directly into the command buffer without allocating sets, without `vkUpdateDescriptorSets` and without resetting pools, and with unchanged `VkPipelineLayout`, only fluff changed bindings (`dirtyMask`).
 - Additionally, in `VCommandBuffer::barrier`, each call zeroes the ~2 KB of `VkBufferMemoryBarrier[16]` stack arrays (unused) and `VkImageMemoryBarrier[16]`.
 
 ### 2.3. `InstanceStorage` — synchronous copying of `720 КБ – 1,2 МБ/кадр` on the main stream
-- File: `OpenGothic/common/graphics/instancestorage.cpp` (`325–452`, `564–582`).
+- File: `Jivat/common/graphics/instancestorage.cpp` (`325–452`, `564–582`).
 - Now the main stream in `planCommit()` copies `dataCpu → patchCpu` (`storage_plan_copy = 0.072–0.106 мс`), after which `uploadTh` copies the main stream `patchCpu → patchGpu[fId]` (`storage_upload_execution_elapsed = 0.072–0.103 мс`).
 - Between `VisualObjects::prepareGlobals` (`instanceMem.commit`) and `VisualObjects::postFrameupdate` (`instanceMem.join`), the `dataCpu` buffer is unchanged and the main stream is occupied `encode_record` (`0.535–0.651 мс`).
 - Transfer of `patchCpu` (`copySpans` + `Path`/`Copy`)  `uploadTh` removes `0.07–0.10 мс` from the main stream while maintaining the `StorageJoin ≈ 0.001 мс`.
 - Additionally, `InstanceStorage::join()` spins `while(true)` with overcapture of `sync` mutex instead of `std::condition_variable::wait`, which can starve at early entry into `join()`  `uploadTh`.
 
 ### 2.4. `PfxObjects` & `PfxBucket` — extra restructuring of static decals, empty buckets and copying `Material`
-- Files: `OpenGothic/common/graphics/pfx/pfxobjects.cpp`, `pfxbucket.cpp`.
+- Files: `Jivat/common/graphics/pfx/pfxobjects.cpp`, `pfxbucket.cpp`.
 - `PfxObjects::tick()` trigger `buildSsbo()` for all bakets, each frame, including static decals (`decl.isDecal()`) which do not move.
 - `PfxBucket::implTickCommon()` each frame calls string checks `isAutoHazeName`, `isFireEmitterName`, `shouldEmitAutoFireEmbers`, `classifyFireScale` for unchanged `decl`.
 - `PfxBucket::buildSsbo()` calls `std::log2`/`std::exp2`/`std::floor` to `packRgb9e5` and reassembles the `bits0` constant flags for each particle.
@@ -50,7 +50,7 @@ After three waves of `world_tick` (`world_logic` + `finish_step` + `physics`/`cl
 - `PfxObjects::syncAutoHaze()` scatters `std::vector` frame.
 
 ### 2.5. `PfxMotion::jitter` & `LightGroup::tick`
-- Files: `OpenGothic/common/graphics/pfx/pfxmotion.cpp`, `lightsource.cpp`, `lightgroup.cpp`.
+- Files: `Jivat/common/graphics/pfx/pfxmotion.cpp`, `lightsource.cpp`, `lightgroup.cpp`.
 - `PfxMotion::jitter` calculate `std::floor(t*hz)`, `i` and quintic fayd `s` **threefold** for the same `t*hz` (s X, Y, Z).
 - `LightSource::update` divide `float(rangeAniFPSInv)` / `float(colorAniListFpsInv)` for each animated source; `LightGroup::tick` builds a copy of `LightSsbo` and makes `memcmp` instead of directly comparing variable fields.
 

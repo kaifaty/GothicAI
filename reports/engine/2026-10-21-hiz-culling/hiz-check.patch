@@ -1,12 +1,12 @@
---- a/OpenGothic/common/graphics/renderer.cpp	2026-10-21 01:16:59
-+++ b/OpenGothic/common/graphics/renderer.cpp	2026-10-21 01:16:59
+--- a/Jivat/common/graphics/renderer.cpp	2026-10-21 01:16:59
++++ b/Jivat/common/graphics/renderer.cpp	2026-10-21 01:16:59
 @@ -613,7 +613,50 @@
      }
    }
  
 +// DIAG(hiz): every N frames compare each HiZ mip with the max of its 2x2 sources in the mip below
 +static void checkHiZ(const Tempest::StorageImage& hiZ) {
-+  static const int every = [](){ const char* e = std::getenv("OPENGOTHIC_HIZ_CHECK"); return e!=nullptr ? std::atoi(e) : 0; }();
++  static const int every = [](){ const char* e = std::getenv("JIVAT_HIZ_CHECK"); return e!=nullptr ? std::atoi(e) : 0; }();
 +  static uint64_t frame = 0;
 +  if(every<=0 || hiZ.isEmpty() || (++frame % uint64_t(every))!=0)
 +    return;

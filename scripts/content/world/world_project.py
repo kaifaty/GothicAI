@@ -17,15 +17,15 @@ NAME = 'local.gothic-ai.world-backup'
 
 def environment(home, tools, pin):
     base = home/'world-base'
-    env = dict(os.environ, OPENGOTHIC_BASE_CACHE=str(base/'cache'), OPENGOTHIC_BASE_STORE=str(base/'store'),
-               OPENGOTHIC_WATER_V2='1', WORLD='NEWWORLD.ZEN', BENCH_HOST='local', NO_BUILD='1',
+    env = dict(os.environ, JIVAT_BASE_CACHE=str(base/'cache'), JIVAT_BASE_STORE=str(base/'store'),
+               JIVAT_WATER_V2='1', WORLD='NEWWORLD.ZEN', BENCH_HOST='local', NO_BUILD='1',
                GAME_BIN=str(tools/'Gothic2Notr'))
     for binary, field in [('content-convert', 'converter'), ('Gothic2Notr', 'engine')]:
         if digest(tools/binary) != pin[field]:
             raise ValueError(f'Incompatible tool {binary}')
     game = read(home/'world-state/storage.json')['installation']
     env['GOTHIC_DIR'] = game
-    for name in ('OPENGOTHIC_BASE', 'OPENGOTHIC_BASE_FINGERPRINT', 'OPENGOTHIC_CONTENT'):
+    for name in ('JIVAT_BASE', 'JIVAT_BASE_FINGERPRINT', 'JIVAT_CONTENT'):
         env.pop(name, None)
     subprocess.run([tools/'content-convert', 'resolve', game], env=env, check=True, stdout=sys.stderr)
     path = base/'cache'/pin['base']
@@ -35,7 +35,7 @@ def environment(home, tools, pin):
     pointers = [read(p) for p in (base/'cache/current').glob('*.json')]
     if not any(p['gothic'] == game and Path(p['native_base']['path']) == path for p in pointers):
         raise ValueError('Installation did not resolve to the pinned base')
-    env['OPENGOTHIC_BASE'] = str(path)
+    env['JIVAT_BASE'] = str(path)
     return env
 
 
@@ -138,16 +138,16 @@ def main():
         blender = os.environ.get('BLENDER', '/Applications/Blender.app/Contents/MacOS/Blender')
         cmd = [blender, '--factory-startup', '--python-exit-code', '1', '--python',
                str(Path(__file__).with_name('world_editor.py')), '--', '--live',
-               '--base', env['OPENGOTHIC_BASE'], '--content', str(store.content),
+               '--base', env['JIVAT_BASE'], '--content', str(store.content),
                '--region', store.config['region'], '--project', str(store.project),
                '--converter', str(tools/'content-convert')]
     else:
         layer = cached_game(home, pin) if args.ref or args.lock else (store.previews/'latest').resolve(strict=True)
-        env['OPENGOTHIC_CONTENT'] = str(layer)
+        env['JIVAT_CONTENT'] = str(layer)
         env['TIMEOUT'] = '1200' if args.bench else '86400'
         if args.bench:
             env.pop('KEEP', None)
-            env.pop('OPENGOTHIC_BENCH_KEEP', None)
+            env.pop('JIVAT_BENCH_KEEP', None)
         else:
             env['KEEP'] = '1'
         out = args.out or home/'world-state'/('play-'+os.urandom(6).hex())

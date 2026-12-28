@@ -1,8 +1,8 @@
 # Profile and Optimization of the CPU Step of the World Outside `Npc::tick`
 
-## Source profile (`OPENGOTHIC_ENABLE_FRAME_PROFILE=ON`, Mac, lockstep 33 ms)
+## Source profile (`JIVAT_ENABLE_FRAME_PROFILE=ON`, Mac, lockstep 33 ms)
 
-After enabling `OPENGOTHIC_FAR_IDLE` and `OPENGOTHIC_FAR_MONSTER`, the full profile is removed by default CPU zone on `NEWWORLD.ZEN` (151 fixed frame after 90 frames warm-up):
+After enabling `JIVAT_FAR_IDLE` and `JIVAT_FAR_MONSTER`, the full profile is removed by default CPU zone on `NEWWORLD.ZEN` (151 fixed frame after 90 frames warm-up):
 
 | Zone CPU | `city` (1 053 NPC) | `tower` (1 053 NPC) | `city_scale` (2 553 NPC) | Reason |
 |---|---:|---:|---:|---|
@@ -86,8 +86,8 @@ Calm run (`after_final` vs. `baseline` on `8ed1fb7e4`):
   - `npc-day-events.csv`: **100,00% bit-matching**.
   - `Worst events`: `none`.
   - The normalized ratio of time outside `Npc::tick` to time `Npc::tick` (`(wall - npc_tick) / npc_tick`): **`2,366 → 1,802` (−23,8%)** (share outside `Npc::tick` downgraded `70,3%` up to `64,3%`; absolute wall 546,7 with was in background CPU load on `dev-ubuntu`).
-- **Mac `day30` (30 game minutes, determinism and `OPENGOTHIC_INTERACTIVE_LOD=0`):**
-  - Two consecutive runs are bit-identical; `OPENGOTHIC_INTERACTIVE_LOD=0` bit-identical.
+- **Mac `day30` (30 game minutes, determinism and `JIVAT_INTERACTIVE_LOD=0`):**
+  - Two consecutive runs are bit-identical; `JIVAT_INTERACTIVE_LOD=0` bit-identical.
 - **Linux GCC benches `ryzen` (`WORLD=NEWWORLD.ZEN`):**
   - `society-walk-handoff` — `exit 0`, `Worst events: none` (11 s).
   - `far-fight` — `exit 0`, `Worst events: none` (10 s).

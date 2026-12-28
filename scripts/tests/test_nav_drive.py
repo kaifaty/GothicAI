@@ -265,7 +265,7 @@ def test_policy_arguments_preserve_greedy_command_and_seed_sample_by_original_pa
 
 
 def test_sample_collection_passes_mode_to_drive_and_drive_current_and_checks_runner(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENGOTHIC_NAV_FORCE_PACE", "walk")
+    monkeypatch.setenv("JIVAT_NAV_FORCE_PACE", "walk")
     pool = [dict(index=0, split='validation', split_index=0, region='lobart', npc='NPC',
                  start='START', goal='GOAL', seed=7),
             dict(index=1, split='control', split_index=0, region='lobart', npc='NPC',
@@ -387,7 +387,7 @@ def test_live_trace_fixture_renders_and_keeps_metrics_factual(tmp_path, monkeypa
     rotated = dict(decisions[0], yaw_deg=90)
     world = live._world_map(memory, maps["near"], rotated, [0, 0], 1, (100, 100))
     assert world.getpixel((50, 80))[:3] == tuple(live.CLASS_COLORS[2])
-    monkeypatch.setenv("OPENGOTHIC_BASE_FINGERPRINT", "b" * 64)
+    monkeypatch.setenv("JIVAT_BASE_FINGERPRINT", "b" * 64)
     assert live.summarize(root, metadata, decisions)["base_fingerprint"] is None
     episode = json.loads((root / "episode.json").read_text())
     episode["base_fingerprint"] = "a" * 64
@@ -570,7 +570,7 @@ def test_live_qualification_keeps_place_failures_and_never_runs_learners(tmp_pat
         actors=[dict(instance='NPC', routines=[dict(point='GOAL')])])) + '\n')
     live.write_json(output / 'preparation/market-census.json', dict(peak=dict(time=[6, 59])))
     for name in ('gothic-body-runner', 'Gothic2Notr'):
-        path = runtime / 'build/opengothic' / name
+        path = runtime / 'build/jivat' / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(name)
     support = dict(supported=True, dry=True, capsule_clear=True, ground_known=True, height_delta_cm=0, ground_snap_cm=0)
@@ -664,7 +664,7 @@ def test_live_qualification_keeps_place_failures_and_never_runs_learners(tmp_pat
     # Eight accepted references remain on their original binary while four
     # numbered scenarios are replaced, splitting the door from rejected stairs.
     live_args = SimpleNamespace(suite=output / 'qualified-suite.json', output=output,
-        binary=runtime / 'build/opengothic/Gothic2Notr', input_sha256={name: live.sha256(path) for name, path in inputs.items()})
+        binary=runtime / 'build/jivat/Gothic2Notr', input_sha256={name: live.sha256(path) for name, path in inputs.items()})
     failed_cases.clear()
     frozen['scenarios'][6]['qualification_evidence'] = dict(probe=probe)
     cliff = next(case for case in live.suite_cases(frozen) if case['number'] == 7)
@@ -1131,13 +1131,13 @@ def test_live_game_gets_frozen_place_pace_only_for_pace_input_weights(tmp_path, 
                            inputs=dict(save="save", roads="roads", familiar="familiar", links="links", cache="cache"),
                            deadline=time.monotonic() + 300)
     args.binary.write_text("fixture binary")
-    monkeypatch.setenv("OPENGOTHIC_NAV_FORCE_PACE", "walk")  # The submitter's value never reaches the game.
+    monkeypatch.setenv("JIVAT_NAV_FORCE_PACE", "walk")  # The submitter's value never reaches the game.
     monkeypatch.setattr(live, "check_space", lambda unused: 0)
     seen = {}
 
     def run(command, env, **kwargs):
         directory = Path(command[-1])
-        seen[directory] = env.get("OPENGOTHIC_NAV_FORCE_PACE")
+        seen[directory] = env.get("JIVAT_NAV_FORCE_PACE")
         live.write_json(directory / "episode.json", dict(success=True, elapsed_ms=100, decisions=1))
         for name in ("actions.txt", "trajectory.txt"):
             (directory / name).write_text("0\n")

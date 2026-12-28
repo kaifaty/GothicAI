@@ -314,7 +314,7 @@ import sys
 variant = Path(sys.argv[2]).read_text().split()[0]
 root = Path(sys.argv[1]) / variant
 root.mkdir(parents=True)
-index = json.loads((Path(os.environ['OPENGOTHIC_CONTENT']) / 'materials/materials.json').read_text())
+index = json.loads((Path(os.environ['JIVAT_CONTENT']) / 'materials/materials.json').read_text())
 (root / 'exit.txt').write_text('0')
 (root / 'market.png').write_bytes(b'fixture')
 (root / 'game.log').write_text(f'materials: {len(index)} entries from fixture\\n'
@@ -322,7 +322,7 @@ index = json.loads((Path(os.environ['OPENGOTHIC_CONTENT']) / 'materials/material
 original = {'name': 'WALL.TGA', 'kind': 'texture', 'source': 'Textures.vdf', 'opens': 1}
 replacements = [{'name': name, 'kind': 'texture', 'opens': 1,
                  'replacement': 'materials/' + entry['albedo']} for name, entry in index.items()]
-Path(os.environ['OPENGOTHIC_CENSUS']).write_text(json.dumps({
+Path(os.environ['JIVAT_CENSUS']).write_text(json.dumps({
     'files': [original] if variant == 'before' else [], 'replacements': replacements}))
 PY
 ''')

@@ -1,4 +1,4 @@
-# RSS OpenGothic on Ryzen: free blocks glibc
+# RSS Jivat on Ryzen: free blocks glibc
 
 The accumulation creates **rebooting the World (`load`  `GameSession`/`World`)**: the game-free memory remains resident in the arenas glibc. The visible stage of wave preparation is on **`save`: +256,004 MiB**. When downloading simultaneously, an anonymous pile grows and RSS of NVIDIA displays drops, so total `VmRSS` hides most of the accumulation until the next save.
 
@@ -65,7 +65,7 @@ DynamicWorld::DynamicWorld → CollisionWorld::CollisionWorld
   → CollisionWorld::Impl::Impl → JPH::TempAllocatorImpl  192 МиБ
 ```
 
-First resize — [packedmesh.cpp:117](../../../OpenGothic/common/graphics/mesh/submesh/packedmesh.cpp#L117), Jolt 32 MiB World Reserve — [collisionworld.cpp:346](../../../OpenGothic/common/physics/collisionworld.cpp#L346). These are sources of large re-discharges; the released blocks are held glibc. [Excerpts jeprof](heap-profile.txt), [ten largest stacks](allocation-stacks.txt), [allocator](allocator-stats.csv).
+First resize — [packedmesh.cpp:117](../../../Jivat/common/graphics/mesh/submesh/packedmesh.cpp#L117), Jolt 32 MiB World Reserve — [collisionworld.cpp:346](../../../Jivat/common/physics/collisionworld.cpp#L346). These are sources of large re-discharges; the released blocks are held glibc. [Excerpts jeprof](heap-profile.txt), [ten largest stacks](allocation-stacks.txt), [allocator](allocator-stats.csv).
 
 ## Phase rerun
 
@@ -79,13 +79,13 @@ done
 
 Status removed after team confirmation and 0,5 for personnel; additional pauses correspond to phases. `GAME_EXTRA_ENV` takes a separate `NAME=value` per line and acts only on the game. For simple control: `GAME_EXTRA_ENV='LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libjemalloc.so.2'`. For dumps, a temporary preload stream with `mallctl("prof.dump")` is used, for glibc - with `malloc_info`/`malloc_trim`; `MEMPROBE_CYCLE_PAUSE=5` leaves time for the picture. Assistants don't change the engine. When symbolizing PIE, the path of the binary should coincide with the `MAPPED_LIBRARIES` dump – here it is a binary of the common cache Ryzen.
 
-On the version with the repair, page return is enabled by default. `GAME_EXTRA_ENV='OPENGOTHIC_MALLOC_TRIM=0'` turns it off for comparison; the initial measurements without repairing above were not restarted.
+On the version with the repair, page return is enabled by default. `GAME_EXTRA_ENV='JIVAT_MALLOC_TRIM=0'` turns it off for comparison; the initial measurements without repairing above were not restarted.
 
 Checks: **8  64 cycle, 8 results `done`, 0 script errors**;  import and `bash -n` are required.  pytest and e2e regression failed to start. The original JSONL and dumps remain locally in the `.ryzen/memprobe-*`; transferable data of all cycles – [cycles.csv](cycles.csv), all groups – [smaps.csv](smaps.csv), medians — [summary.csv](summary.csv).
 
 ## Fixing: Returning Pages After Downloading the World
 
- `Gothic::finishLoading()` adds `malloc_trim(0)` after `game = std::move(pendingGame)`, releases boot textures and `onWorldLoaded()`. By this time, the download stream has been completed and the old session has been destroyed. The type of operation is remembered in `implStartLoadSave`: trim is performed only after a successful download, including a new game and a change of world. Save and download errors do not cause it. `OPENGOTHIC_MALLOC_TRIM=0` switch off; each call writes duration in MS. The new code, field and `<malloc.h>` are closed to `#if defined(__GLIBC__)`, so on Apple clang they are excluded from compilation.
+ `Gothic::finishLoading()` adds `malloc_trim(0)` after `game = std::move(pendingGame)`, releases boot textures and `onWorldLoaded()`. By this time, the download stream has been completed and the old session has been destroyed. The type of operation is remembered in `implStartLoadSave`: trim is performed only after a successful download, including a new game and a change of world. Save and download errors do not cause it. `JIVAT_MALLOC_TRIM=0` switch off; each call writes duration in MS. The new code, field and `<malloc.h>` are closed to `#if defined(__GLIBC__)`, so on Apple clang they are excluded from compilation.
 
 After the merger of `origin/main` and (`34b89009`) repair, two separate games were played on the same Ryzen  `load` and `wave`, eight cycles each, `LLM=fake`, no preload and body URL. `RelWithDebInfo`,  640×360, `E2E_MAX_FPS=0` window retains the conditions of the initial measurement after the FPS limit appears in the main. SHA-256 source-engine: `d2e4674c73faa391655678fa3a7f2e1be03746e30c5202c780e92719ba7a64da`.
 

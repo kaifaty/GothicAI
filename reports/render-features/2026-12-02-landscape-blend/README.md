@@ -53,7 +53,7 @@ Source: [landscape-view](../../engine/2026-11-12-world-detail/research/terrain_m
 ## Switches
 
 - `[INTERNAL] landscapeBlend=1` (`0` / `off` — off, `1` / `on` – all enabled by default, `cliff` – only projection and anti-tiling of rocks, `seam` – only mixing seams and earth).
-- `OPENGOTHIC_LANDSCAPE_BLEND=0|1|off|on|cliff|seam` — redefinition.
+- `JIVAT_LANDSCAPE_BLEND=0|1|off|on|cliff|seam` — redefinition.
 - Stand Team: `landscapeblend on|off|cliff|seam|default` – Live Switching Without Restarting the Game for Accurate A/B Snapshots.
 - Flags in `SceneGlobals::ViewFlag2` / `scene.glsl`: `VF2_LANDSCAPE_BLEND = 0x8`, `VF2_LANDSCAPE_CLIFF = 0x10`.
 
@@ -73,7 +73,7 @@ Source: [landscape-view](../../engine/2026-11-12-world-detail/research/terrain_m
 
 ## Outcome
 
-Implemented in the `platform` (`OpenGothic/common/graphics/landscapeblend.h`, `landscapeseamfield.{h,cpp}`, `OpenGothic/shader/materials/landscape_blend.glsl`plus the task 3 V3 in `material_projection.glsl`).
+Implemented in the `platform` (`Jivat/common/graphics/landscapeblend.h`, `landscapeseamfield.{h,cpp}`, `Jivat/shader/materials/landscape_blend.glsl`plus the task 3 V3 in `material_projection.glsl`).
 
 ### Circles of inspection and correction
 1. **Circle 1:** HD-landscape textures (`RGBA8`/`DXT5`, not `DXT1`) are classified in `Material::loadAlphaFunc` as `Material::AlphaTest` (although completely opaque). The transition to `material.isSolid() && !material.isAlphaTestRequired()` and the removal of `!defined(ATEST)` from `LANDSCAPE_BLEND_PASS` / `L_LandscapeSeam` (while maintaining strict weeding of vegetation and decals by the classifier) included projection and seams on all HD- and vanilla landscape materials.

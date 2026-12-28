@@ -34,7 +34,7 @@ The converter outputs the 224 triangle GLB; the result contains the 1106 triangl
 
 Ryzen 3950X / RTX 3080, Vulkan, RelWithDebInfo, code `5c10f1fe`, engine digest `deca01517614`. [`own-mesh-fracture.bench`](../../../scripts/bench/own-mesh-fracture.bench) uses a ready-made `destruction2 setup barrel 1h` production from `destruction-step2-melee`: fresh NEWWORLD, seed 73013, noon, regular visual barrels in the open area near the `NW_PATH_TO_MONASTERY_08`. The power of 100 hero, damage to the staff sword 40; the breakdown goes through the events of the actual impact animation. There's no direct damage call by the test bench.
 
-Both final games are run sequentially via `BENCH_HOST=ryzen scripts/bench.sh` and `gq quick`, with absolute output and census paths. `GOTHIC_AI=0`, `OPENGOTHIC_TEXTURES=`, `MOVABLE_VOBS=1`, `DESTRUCTION=1`; the original cache was sent to launcher for read/copying only in isolated run. `RYZEN_CLEAN_IDLE_HOURS=0` shut off the catalogues. Launcher used his own staff catalogue `e2e/own-meshes-fracture`; the results are copied to `.bench/own-meshes-fracture/own-final` and `original`  worktree.
+Both final games are run sequentially via `BENCH_HOST=ryzen scripts/bench.sh` and `gq quick`, with absolute output and census paths. `GOTHIC_AI=0`, `JIVAT_TEXTURES=`, `MOVABLE_VOBS=1`, `DESTRUCTION=1`; the original cache was sent to launcher for read/copying only in isolated run. `RYZEN_CLEAN_IDLE_HOURS=0` shut off the catalogues. Launcher used his own staff catalogue `e2e/own-meshes-fracture`; the results are copied to `.bench/own-meshes-fracture/own-final` and `original`  worktree.
 
 | Verification | Ours GLB, `20261020T124112Z-67676` | No index, `20261020T124157Z-68873` |
 |---|---:|---:|
@@ -51,7 +51,7 @@ Both final games are run sequentially via `BENCH_HOST=ryzen scripts/bench.sh` an
 
 It's on his barrel `NW_HARBOUR_BARREL_01.MRM → meshes/test/nw_harbour_barrel_01.glb`, `opens=1`;  `OWN_TEST_BARREL_WOOD.TGA → materials/test/barrel_wood.dds`, `opens=13` (whole barrel and 12 parts).
 
-**Overall texture of the world.** Other NEWWORLD visuals are also used `NW_CITY_BARREL_01.TGA`. To ensure that the full game census has zero openings of this texture, only in the `materials.json` test this name is additionally directed to our procedural game `test/barrel_wood.dds`; census shows 15 references to this substitution. Own GLB and all its parts use a separate name `OWN_TEST_BARREL_WOOD.TGA`, which is verified in the file and engine tests. In the control game, `OPENGOTHIC_CONTENT=` disables both indexes, so the original gets its material. Generator and Work Content Unchanged.
+**Overall texture of the world.** Other NEWWORLD visuals are also used `NW_CITY_BARREL_01.TGA`. To ensure that the full game census has zero openings of this texture, only in the `materials.json` test this name is additionally directed to our procedural game `test/barrel_wood.dds`; census shows 15 references to this substitution. Own GLB and all its parts use a separate name `OWN_TEST_BARREL_WOOD.TGA`, which is verified in the file and engine tests. In the control game, `JIVAT_CONTENT=` disables both indexes, so the original gets its material. Generator and Work Content Unchanged.
 
 The `20261020T122946Z-46709` prep run has already smashed our barrel with two strikes on 12 parts, exit 0. He identified one discovery of the overall texture by other visuals and the absence of the last PNG: asynchronous `shot` did not have time to finish the script. Expectations for 100 ms after the images and the specified recording of the test material are added; both final couples are filmed with a new script. There were no failures of the destruction mechanics itself.
 
@@ -85,12 +85,12 @@ index['NW_CITY_BARREL_01.TGA'] = {'albedo': 'test/barrel_wood.dds'}
 path.write_text(json.dumps(index, indent=2) + '\n')
 PY
 BENCH_HOST=ryzen RYZEN_CLEAN_IDLE_HOURS=0 RYZEN_WORKTREE=own-meshes-fracture \
-  WORLD=NEWWORLD.ZEN MOVABLE_VOBS=1 DESTRUCTION=1 GOTHIC_AI=0 OPENGOTHIC_TEXTURES= \
-  OPENGOTHIC_CONTENT="$TASK_ROOT/content" \
-  OPENGOTHIC_CENSUS="$TASK_ROOT/own-final/census.json" \
+  WORLD=NEWWORLD.ZEN MOVABLE_VOBS=1 DESTRUCTION=1 GOTHIC_AI=0 JIVAT_TEXTURES= \
+  JIVAT_CONTENT="$TASK_ROOT/content" \
+  JIVAT_CENSUS="$TASK_ROOT/own-final/census.json" \
   scripts/bench.sh own-mesh-fracture "$TASK_ROOT/own-final"
 BENCH_HOST=ryzen RYZEN_CLEAN_IDLE_HOURS=0 RYZEN_WORKTREE=own-meshes-fracture \
-  WORLD=NEWWORLD.ZEN MOVABLE_VOBS=1 DESTRUCTION=1 GOTHIC_AI=0 OPENGOTHIC_TEXTURES= \
-  OPENGOTHIC_CONTENT= OPENGOTHIC_CENSUS="$TASK_ROOT/original/census.json" \
+  WORLD=NEWWORLD.ZEN MOVABLE_VOBS=1 DESTRUCTION=1 GOTHIC_AI=0 JIVAT_TEXTURES= \
+  JIVAT_CONTENT= JIVAT_CENSUS="$TASK_ROOT/original/census.json" \
   scripts/bench.sh own-mesh-fracture "$TASK_ROOT/original"
 ```

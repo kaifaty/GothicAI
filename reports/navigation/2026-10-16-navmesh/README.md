@@ -6,11 +6,11 @@ In 204 of the same pairs, a straight stroke was completed successfully 61 times 
 
 ## Geometry, parameters and cache
 
-Used by Recast and Detour v1.6.0, commit 6dc1667f580357e8a2154c28b7867bea7e8ad3a7, zlib; [ventor](../../../OpenGothic/lib/VENDORED.md). In the game, the grid is not yet built and loaded. All teams are in the test bench, [NavBench](../../../OpenGothic/common/navbench.cpp).
+Used by Recast and Detour v1.6.0, commit 6dc1667f580357e8a2154c28b7867bea7e8ad3a7, zlib; [ventor](../../../Jivat/lib/VENDORED.md). In the game, the grid is not yet built and loaded. All teams are in the test bench, [NavBench](../../../Jivat/common/navbench.cpp).
 
 Geometry is discharged from Jolt -created bodies via DynamicWorld: the world triangles of the static landscape and static C_Object with their scale and transformations, separately C_Water. Compound shapes reveal Jolt; rendering mixes are not used. Dynamic, kinematic and living bodies are not included in the grid. In both versions, the world is fixed before loading movable_vobs=0: the initial collisional mixtures of objects remain static C_Object. The rest of NPC continues the normal routines.
 
-The profile of the person is taken from BAU_954_MALETH from the actual legacy capsule [DynamicWorld](../../../OpenGothic/common/physics/dynamicworld.cpp), step and slope from guild values [MoveAlgo](../../../OpenGothic/common/game/movealgo.cpp). Radius formula: min(H/2, W, D)/2; cylinder max(H−2r−H/2, 0). The center of the capsule is on H/2 + H/4 + 15 cm above the legs. Therefore, Recast takes the height of the upper boundary of the capsule above the ground, conservatively filling the gap under it.
+The profile of the person is taken from BAU_954_MALETH from the actual legacy capsule [DynamicWorld](../../../Jivat/common/physics/dynamicworld.cpp), step and slope from guild values [MoveAlgo](../../../Jivat/common/game/movealgo.cpp). Radius formula: min(H/2, W, D)/2; cylinder max(H−2r−H/2, 0). The center of the capsule is on H/2 + H/4 + 15 cm above the legs. Therefore, Recast takes the height of the upper boundary of the capsule above the ground, conservatively filling the gap under it.
 
 | Parameter | Value |
 |---|---:|
@@ -81,7 +81,7 @@ The direct variant causes the same AiQueue::aiGoToPoint(FP) as npcgo. The minimu
 
 Success – the distance of the legs to the groundPos target is strictly less than 100 cm per 90 000 ms. Time Lower – Playing Seconds, Not Accelerated Wall Time runner; timeouts are included in the median of all as 90 s Median reached calculated on the successful moves of their version.
 
-Events - existing OPENGOTHIC_STUCK_LOG: less 50 cm progress beyond 3 s, recovery after movement over 1 m. Only sample of the measured pass and BAU_954_MALETH are taken into account, including episodes at the window boundary. One move can produce multiple episodes, so the frequency on 100 is higher 100. Lack of path is also a failure, even if the detector did not see active movement.
+Events - existing JIVAT_STUCK_LOG: less 50 cm progress beyond 3 s, recovery after movement over 1 m. Only sample of the measured pass and BAU_954_MALETH are taken into account, including episodes at the window boundary. One move can produce multiple episodes, so the frequency on 100 is higher 100. Lack of path is also a failure, even if the detector did not see active movement.
 
 | Place | Variant | Got it | Share | Stucks / 100 | Median all, with | Median come, with | No way |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -160,7 +160,7 @@ Market: NW_CITY_MERCHANT_PATH_20 center, frame width 100 m.
 Run from this repository to Ryzen. [run.sh](run.sh) takes the total body-simulation.lock for the entire series, runs on one runner and uses absolute paths.  75 return code means occupied Ryzen. The initial data and the assembly of this task are only in ~/gothic-ai/nav-mesh/.
 
 ```sh
-RUNNER=/absolute/build/opengothic/gothic-body-runner \
+RUNNER=/absolute/build/jivat/gothic-body-runner \
 SAVE=/absolute/save_slot_1.sav GOTHIC_DIR=/absolute/game \
 OUT=/absolute/navmesh-repeat bash reports/navigation/2026-10-16-navmesh/run.sh
 python3 scripts/navmesh_measure.py summarize \

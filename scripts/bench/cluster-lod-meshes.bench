@@ -1,5 +1,5 @@
 # The same harbour-market square for the dense set (1 px, default take)
-# and the working content (8 px, OPENGOTHIC_BENCH_TAKE=off).
+# and the working content (8 px, JIVAT_BENCH_TAKE=off).
 world-check NEWWORLD.ZEN
 seed 73013
 cheat god

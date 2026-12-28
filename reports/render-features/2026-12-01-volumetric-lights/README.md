@@ -29,7 +29,7 @@ Plan: [docs/graphics-plan.md](../../../docs/graphics-plan.md) (Phase 2 / Recoil 
 
 ## 2. How the industry decides and what are the traps
 
-| Approach | Pluses | Traps in OpenGothic |
+| Approach | Pluses | Traps in Jivat |
 |---|---|---|
 | **A. 3D Froxel-net** (Wronski 2014 AC4, Hillaire 2015 Frostbite: 160×90×64) | One passage on all lamps, one environment with the sun | Rough pitch XY (~12 px) and Z (0,5–2 m) → **leakage thin-walled**; temporary re-projection of 3D voxels leaves **trail behind moving and flickering torches/fire arrows**; you need a new GPU cluster lamp and a 15–25 MB constant 3D-VRAM. |
 | **B. Quarter-res lamp-volume level-march + depth-bilateral upsample** (path) | Completely reuses the ready-made `light.vert` + `cubeIbo` + `lightsSsbo` + `cookies`; **0 plume** flickering; fourth permit (art`640×360` with 1440p) + full-screen 3×3 joint-bilateral upsample with continuous subpixel Gaussian scales preserve 1-pixel silhouettes of columns, arches, counters and NPC; **0,000 ms** at 0 of visible lamps or `volfog off`. | Requires precise shadow at every step (otherwise light will seep through the wall), a retreat from the lantern's fittings and protection from the giant `R > 6,5 м` invisible ambient-fill lamps of Gothic 2 (`R^2/d^2`). |
@@ -53,18 +53,18 @@ Plan: [docs/graphics-plan.md](../../../docs/graphics-plan.md) (Phase 2 / Recoil 
 ## 3. What our engine and tools (code) and architecture plan can do
 
 ### Code-checked
-- `OpenGothic/shader/lighting/light.vert`: already makes frustum-cull lamps on GPU, draws cubes on `Resources::cubeIbo()` and translates near-facing lamps to FSQ, transmitting `cenPosition (pos, range)`, `color`, `lightId`, `cookie`, `nearLimit`.
-- `OpenGothic/common/graphics/lightgroup.h`: `LightSsbo` (48 B) already `pos`, `range`, `color`, `cookie`, `sourceSize`, `nearLimit`; `publishedCount()`  `publishedCookie(0..3)` is ready to read in the `Renderer`.
-- `OpenGothic/common/graphics/renderer.cpp:1169-1190`:  `drawFog` → `drawEyeMeter` → `drawLightFog` (new) → `drawTranslucent` → `drawTaa`.
-- `OpenGothic/common/graphics/wetness.h`: `wetness.state` (`rain`, `wetness`) already available directly to `Renderer`!
-- `OpenGothic/common/graphics/sceneglobals.h` & `shader/scene.glsl`: `viewFlags2` has a free bit `0x4` (but for `light_vol`, a push constant without edits is sufficient `UboGlobal`!).
+- `Jivat/shader/lighting/light.vert`: already makes frustum-cull lamps on GPU, draws cubes on `Resources::cubeIbo()` and translates near-facing lamps to FSQ, transmitting `cenPosition (pos, range)`, `color`, `lightId`, `cookie`, `nearLimit`.
+- `Jivat/common/graphics/lightgroup.h`: `LightSsbo` (48 B) already `pos`, `range`, `color`, `cookie`, `sourceSize`, `nearLimit`; `publishedCount()`  `publishedCookie(0..3)` is ready to read in the `Renderer`.
+- `Jivat/common/graphics/renderer.cpp:1169-1190`:  `drawFog` → `drawEyeMeter` → `drawLightFog` (new) → `drawTranslucent` → `drawTaa`.
+- `Jivat/common/graphics/wetness.h`: `wetness.state` (`rain`, `wetness`) already available directly to `Renderer`!
+- `Jivat/common/graphics/sceneglobals.h` & `shader/scene.glsl`: `viewFlags2` has a free bit `0x4` (but for `light_vol`, a push constant without edits is sufficient `UboGlobal`!).
 
 ### New modules and management
-- `OpenGothic/common/graphics/volumetriclights.h`: clean settings, calculation of the density of the medium (`computeDensity(sunY, fogSkyVis, rain, wetness)`), flag parsing, `Push`-structure for `light_vol` and `light_vol_apply`, equal-angle mathematics (mirror for unit tests).
-- `OpenGothic/shader/lighting/light_vol.frag` ( `light_vol_rt.frag.sprv`, `light_vol_vsm.frag.sprv`, `light_vol.frag.sprv`) — half-res additive march by lamp (volumes reuses `light.vert`).
-- `OpenGothic/shader/lighting/light_vol_apply.frag` — full-screen depth-bilateral upsample + soft energy ceiling (`volKnee`) `sceneLinear`.
+- `Jivat/common/graphics/volumetriclights.h`: clean settings, calculation of the density of the medium (`computeDensity(sunY, fogSkyVis, rain, wetness)`), flag parsing, `Push`-structure for `light_vol` and `light_vol_apply`, equal-angle mathematics (mirror for unit tests).
+- `Jivat/shader/lighting/light_vol.frag` ( `light_vol_rt.frag.sprv`, `light_vol_vsm.frag.sprv`, `light_vol.frag.sprv`) — half-res additive march by lamp (volumes reuses `light.vert`).
+- `Jivat/shader/lighting/light_vol_apply.frag` — full-screen depth-bilateral upsample + soft energy ceiling (`volKnee`) `sceneLinear`.
 - Management:
-  - `[INTERNAL] volumetricLights=1` (default-on), `OPENGOTHIC_VOLUMETRIC_LIGHTS=0|1`.
+  - `[INTERNAL] volumetricLights=1` (default-on), `JIVAT_VOLUMETRIC_LIGHTS=0|1`.
   - Stand team (`bench`): `volfog <off|on|default|density>` (allows instant A/B pairs `volfog off` | `volfog on` in one frame).
 
 ### Acceptance procedure
@@ -75,7 +75,7 @@ Plan: [docs/graphics-plan.md](../../../docs/graphics-plan.md) (Phase 2 / Recoil 
    - **Xardas Tower (23 torch):** `volfog off` | `volfog on` — warm haze and rays around the columns, without "white milk" and burnout.
    - **Controlling the absence of leakage through walls:** dark street outside of illuminated house / closed corner behind wall with torch - `0` leaking light through brick wall.
    - **Day control noon (on the market):** `volfog off` vs `volfog on` — (`mean_diff < 0.5`), a clear day does not become cloudy.
-3. **Measurement of GPU price in 2560×1440 by RTX 3080 (`quiet`, `OPENGOTHIC_ENABLE_FRAME_PROFILE=ON`):**  **`≤ +0,6 мс`** GPU at night market and Xardas Tower, **`≈ 0,0 мс`** at `volfog off`.
+3. **Measurement of GPU price in 2560×1440 by RTX 3080 (`quiet`, `JIVAT_ENABLE_FRAME_PROFILE=ON`):**  **`≤ +0,6 мс`** GPU at night market and Xardas Tower, **`≈ 0,0 мс`** at `volfog off`.
 4. **Platform validation (`scripts/island.sh`), `debt.py`, `engine_layers.py`, CI  GitHub.**
 
 ---
@@ -112,7 +112,7 @@ Plan: [docs/graphics-plan.md](../../../docs/graphics-plan.md) (Phase 2 / Recoil 
 | Xardas Room (23 torch) | `1,57` | `7,0` | `18,0` | `+0,80` | — | Cold gray-blue haze from 35 static fake -GI lamps completely removed; stone, moss and musicite retain the contrast |
 | Xardas Arch (stone-arch) | `0,85` | `4,0` | `12,0` | `−0,48` | — | Blue raid in the opening completely removed; **0,00 leakage** stonewall |
 
-### Price GPU on RTX 3080 (2560×1440, `quiet` exclusive, `OPENGOTHIC_GPU_PASSES=1`)
+### Price GPU on RTX 3080 (2560×1440, `quiet` exclusive, `JIVAT_GPU_PASSES=1`)
 | Scene (2560×1440) | `LightFog-march` p50 | `LightFog-apply` p50 | Summarized `LightFog` |
 |---|---:|---:|---:|
 | **Khorinis Market Night** | **`0,099 мс`** | `0,127 мс` | **`0,226 мс`** |
@@ -129,9 +129,9 @@ Plan: [docs/graphics-plan.md](../../../docs/graphics-plan.md) (Phase 2 / Recoil 
 
 The fallback quarter-resolution lamp pass limits normalization when the 3×3 kernel has little depth support. Sky and solid samples never substitute for each other. An isolated foreground pixel can lose valid haze in front of it when all nine anchors lie behind it. The grid path instead samples the cumulative light at each full-resolution pixel's own depth.
 
-With `OPENGOTHIC_FOG_GRID` unset or empty, the renderer uses compact (160×90×128) when VSM and radial fog are enabled and the GPU supports RGBA16F storage and sampling plus 16 KiB of shared memory. Otherwise it keeps the previous fog and lamp passes. Metal defaults to VSM off. Changing VSM or radial fog reevaluates the automatic selection and resets history when the layout changes.
+With `JIVAT_FOG_GRID` unset or empty, the renderer uses compact (160×90×128) when VSM and radial fog are enabled and the GPU supports RGBA16F storage and sampling plus 16 KiB of shared memory. Otherwise it keeps the previous fog and lamp passes. Metal defaults to VSM off. Changing VSM or radial fog reevaluates the automatic selection and resets history when the layout changes.
 
-Set `OPENGOTHIC_FOG_GRID=0` before launch to keep the previous path. Explicit `compact` or `quality` (256×144×128) requires the grid prerequisites. An invalid mode or an unsupported forced grid raises an error. The volumetric light switch still controls lamp scattering. The reference is [Epic's description of volumetric fog](https://dev.epicgames.com/documentation/unreal-engine/volumetric-fog-in-unreal-engine). Only the lamp volume uses temporal history.
+Set `JIVAT_FOG_GRID=0` before launch to keep the previous path. Explicit `compact` or `quality` (256×144×128) requires the grid prerequisites. An invalid mode or an unsupported forced grid raises an error. The volumetric light switch still controls lamp scattering. The reference is [Epic's description of volumetric fog](https://dev.epicgames.com/documentation/unreal-engine/volumetric-fog-in-unreal-engine). Only the lamp volume uses temporal history.
 
 `Renderer::resetSkyFog` allocates aligned volumes for direct sunlight, multiple scattering with transmittance and lamp radiance. Each slice ends at the square of its normalized index. The atmosphere integrates first. The grid uses 64 solar intervals along the visible ray in two stacked R32U planes. The fallback path keeps 32 intervals in one plane. Each grid sample stays within its interval. The composite reads cumulative scattering at the far boundary of each run, including the final interval. Translucent surfaces use both planes for their average sky visibility. Materials, particles and waterfalls use the same depth mapping.
 
@@ -149,7 +149,7 @@ At night the shared grid applies atmospheric transmittance to the sky. The moon 
 
 The night layer has a 9 m half-height above 2 m and tapers from 18 to 100 m along the view ray. Three warped waves move about 0.19 m/s in world space with the material clock. Low ground receives more mist below 1 m world elevation. This assumes a coastal plain and does not follow hills. The existing WaterShore map adds mist within 1.9 m of the water surface and fades out towards the edge of its window. When the map is inactive only the elevation approximation remains. Lamps use the same variations for scattering and attenuation along the source segment, with a gentler falloff at night.
 
-The moon tint is close to neutral at nearly unchanged luminance. With volumetric clouds enabled, stars lose contrast as the grid transmittance drops below 0.70, vanishing below 0.12. This additional fade only affects the separate star layer. The default grid night layer is light. For a dense test use `volfog on 6`. Values above one add 0.0115 per metre per unit at full night as well as increasing lamp scattering. Use `volfog default` to restore normal density. Set `OPENGOTHIC_FOG_GRID=0` before launch to disable the grid.
+The moon tint is close to neutral at nearly unchanged luminance. With volumetric clouds enabled, stars lose contrast as the grid transmittance drops below 0.70, vanishing below 0.12. This additional fade only affects the separate star layer. The default grid night layer is light. For a dense test use `volfog on 6`. Values above one add 0.0115 per metre per unit at full night as well as increasing lamp scattering. Use `volfog default` to restore normal density. Set `JIVAT_FOG_GRID=0` before launch to disable the grid.
 
 ### Plan and log
 

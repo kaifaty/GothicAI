@@ -7,7 +7,7 @@ Our content reaches the player like this. Player plays original Gothic II: Night
 ## How it works now
 
 - **We need an original game.** Before launch, the launcher prepares the base from the installation by the team `content-convert resolve`. The first time on Mac it takes about two minutes, then the base is taken from the cache on the fingerprint. Details - in [resource transfer](asset-migration.md#how-it-works-now).
-- **Our content is on top of the database,** in the content directory: `~/.local/share/gothic-ai/content` or `OPENGOTHIC_CONTENT`.
+- **Our content is on top of the database,** in the content directory: `~/.local/share/gothic-ai/content` or `JIVAT_CONTENT`.
   - `music/GAMESTART.opus` plays once at launch. The [music overlay](asset-migration.md#adaptive-music-p16) in `music.d/memory.json` binds the menu, loading and world themes. Use an Opus-enabled build for this set.
   - `sfx/WOL_*.WAV` supplies the [wolf calls](../scripts/content/sound-design/README.md#game-checks) on the project Mac. The engine resolves the existing presets by filename. Moving these 14 files out of the content directory restores the base calls on restart.
   - `materials/materials.json` name-substitute.

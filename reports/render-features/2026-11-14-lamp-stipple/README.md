@@ -23,7 +23,7 @@ Xardas Tower, hero in profile with 120 cm and behind the ear with 60 cm  3840×2
 
 - **Game:** on the back of the head under the tail and behind the ear - a frequent oblique net. The boundaries of the grid spots are straight: these are the edges of the neck of the head and the collar of the body under the cut.
 - **The shadow of lamps:** same grid in the shadow's answer. Light, textures and skin material have nothing to do with it.
-- **No lamp shadows** (`OPENGOTHIC_VSM=0`): flat-headed. You can see some dark dots near the hairline - they are in the skin map ([analysis](../../content/2026-11-npc-pipeline/likeness.md#blender-the-game-why-the-head-looks-different-2026-11-14)), do not belong to the grid.
+- **No lamp shadows** (`JIVAT_VSM=0`): flat-headed. You can see some dark dots near the hairline - they are in the skin map ([analysis](../../content/2026-11-npc-pipeline/likeness.md#blender-the-game-why-the-head-looks-different-2026-11-14)), do not belong to the grid.
 - **Head without hair:** occipital light and flat. So the shadow on it is from strands.
 - **Hard shadow** (one sample:)no grid, shadow torn, steps on 10 pixels of the frame. The pixel of the frame on the head is 0,74 mm, which means the shadow map texel is about 0,7 cm.
 - **Reference** (32 search and 64 filter samples, no early outputs:)smooth soft shadow. The map of shadows is correct - the rating on it makes noise.
@@ -33,41 +33,41 @@ Numbers - on the back of the neck, rectangle 56×50 pixels of the frame with 120
 | Variant | Switcher | Grain | Brightness |
 |---|---|---|---|
 | Game | — | 0,231 | 0,053 |
-| Same pattern in the shader of measurement | `OPENGOTHIC_VSM_LAMP_EXP=still` | 0,231 | 0,053 |
-| No time-aliasing | `OPENGOTHIC_TAA=0` | 0,207 | 0,052 |
-| Sample pattern changes by personnel | `OPENGOTHIC_VSM_LAMP_TAA=1` | 0,105 | 0,072 |
-| The lamps only keep the far side | `OPENGOTHIC_VSM_LAMP_SIDES=1` | 0,067 | 0,077 |
-| Hard shadow | `OPENGOTHIC_VSM_LAMP_SOFT=0` | 0,032 | 0,040 |
-| Reference | `OPENGOTHIC_VSM_LAMP=truth` | 0,027 | 0,041 |
-| Experience: Your own point in search | `OPENGOTHIC_VSM_LAMP_EXP=still,own` | 0,034 | 0,042 |
+| Same pattern in the shader of measurement | `JIVAT_VSM_LAMP_EXP=still` | 0,231 | 0,053 |
+| No time-aliasing | `JIVAT_TAA=0` | 0,207 | 0,052 |
+| Sample pattern changes by personnel | `JIVAT_VSM_LAMP_TAA=1` | 0,105 | 0,072 |
+| The lamps only keep the far side | `JIVAT_VSM_LAMP_SIDES=1` | 0,067 | 0,077 |
+| Hard shadow | `JIVAT_VSM_LAMP_SOFT=0` | 0,032 | 0,040 |
+| Reference | `JIVAT_VSM_LAMP=truth` | 0,027 | 0,041 |
+| Experience: Your own point in search | `JIVAT_VSM_LAMP_EXP=still,own` | 0,034 | 0,042 |
 | Head without hair | content `groom` | 0,027 | 0,090 |
-| No lamp shadows | `OPENGOTHIC_VSM=0` | 0,025 | 0,085 |
+| No lamp shadows | `JIVAT_VSM=0` | 0,025 | 0,085 |
 
 What follows:
 
 - **No smoothing or hashed alpha hair.** Without TAA, the hash is turned off and the grid remains: 0,207. With TAA, the grain is even higher - probably from its sharpness (0,75); it wasn't independently tested.
-- **The pattern is worth it.** In an eight-frame series via 0,3 s ([`tools/lamp-stipple-series.bench`](tools/lamp-stipple-series.bench)) a 0,30–0,31 grain, the frames match the first on 0,985–0,994 (correlation of brightness on the same rectangle). Frozen torch flicker (`OPENGOTHIC_LIGHT_FREEZE=1`) - same numbers. In the series, the grain is higher than in the table (0,23): the head there stands on a pixel to the side, and the rectangle covers a little different skin.
+- **The pattern is worth it.** In an eight-frame series via 0,3 s ([`tools/lamp-stipple-series.bench`](tools/lamp-stipple-series.bench)) a 0,30–0,31 grain, the frames match the first on 0,985–0,994 (correlation of brightness on the same rectangle). Frozen torch flicker (`JIVAT_LIGHT_FREEZE=1`) - same numbers. In the series, the grain is higher than in the table (0,23): the head there stands on a pixel to the side, and the rectangle covers a little different skin.
 - **The game is lighter than the standard 28 %:** 0,053 against 0,041. A grid is a pixel that the filter mistakenly thinks is illuminated.
 - **The pattern on the staff grid does not cure.** The grain falls by half, but the back of the head lightens to 0,072 at 0,041 at the reference: light flows into the shadow. The same result was in [ 5 parsing November](../2026-11-04-lamp-pcss/step-2d-why.md), so this mode is turned off.
 - **With the edges of "only the far side" the shadow of strands on the back of the head is not at all** (0,077 — almost as if without)shadows: the strand is turned to the lamp face, and such a face does not keep it. This is not an edit: this is how light leaks return through one-way surfaces corrected by [10](../2026-11-10-lamp-one-sided/README.md) and the stainless surfaces [11 november](../2026-11-11-lamp-objects-two-sided/README.md).
 
 ## Reason
 
-The lamp shadow counts `omniShadow` in [`light.frag`](../../../OpenGothic/shader/lighting/light.frag): search for the barrier, it is the width of the penumbra, then the filter. The grid gives three things together.
+The lamp shadow counts `omniShadow` in [`light.frag`](../../../Jivat/shader/lighting/light.frag): search for the barrier, it is the width of the penumbra, then the filter. The grid gives three things together.
 
 **1. Search looks far away from the point and rarely.** Search radius is `2·S/dist` from the lamp, where `S` is the size of the flame. On the surface is a circle with a radius of `2·S`: 12 cm with a flame 6 cm (silence), at whatever distance the lamp stands. The radius is designed to block in the fifth part of the way from the lamp. The first step takes four samples from eight, at 0,43–0,97 radius, that is, in 5–12 cm from the point; each reads four texes. If all sixteen are empty, the dot is considered illuminated and the rest of the sample is not readable. The first step does not read the first step.
 
-**2. The fence is small and lies close.** The rows cast shadows with tapes on 2 mm ([`vertex_process.glsl`](../../../OpenGothic/shader/materials/vertex_process.glsl), `strandShadowRibbon`), and the lamp card texel at the head is about 0,7 cm: the cube face is not larger than 512 texels, and the markup of the pages is not smaller than four pixels of the frame. A tape thinner than texel lies in the map with dotted. The tail and hair at the edge of the hairstyle are already searchable, so four samples either get in or out. Caught - the filter reaches the point and gives a shadow. Not hit - "lit up".
+**2. The fence is small and lies close.** The rows cast shadows with tapes on 2 mm ([`vertex_process.glsl`](../../../Jivat/shader/materials/vertex_process.glsl), `strandShadowRibbon`), and the lamp card texel at the head is about 0,7 cm: the cube face is not larger than 512 texels, and the markup of the pages is not smaller than four pixels of the frame. A tape thinner than texel lies in the map with dotted. The tail and hair at the edge of the hairstyle are already searchable, so four samples either get in or out. Caught - the filter reaches the point and gives a shadow. Not hit - "lit up".
 
 **3. Samples are rotated by pixel noise, and the rotation does not change in frames.** The angle is taken from `interleavedGradientNoise` by pixel coordinate. The neighboring pixels have different angles, so "caught" and "not hit" alternate from pixel to pixel, oblique rows of this noise. A pixel is about ten times smaller than a shadow texel, so the grid is frequent. The angle is the same, and the time smoothing averages the same frames.
 
 In the sun there is no grid: the sun filter has no search with early output, no turn of samples - 4×4 texel around the point. On Mac it should not be: VSM is turned off by default, and with `-vsm 1` the lamp shadows are rigid, in one sample.  Mac wasn't filmed.
 
-The kind of filter paths (`OPENGOTHIC_VSM_LAMP_EXP=still,paths`) that support, but it doesn't prove: dark grid pixels have a higher red channel than light (224 vs. 198 – they reached the filter), but the color of several lamps is added in the frame, and the path of one lamp cannot be read. Evidence - experience below.
+The kind of filter paths (`JIVAT_VSM_LAMP_EXP=still,paths`) that support, but it doesn't prove: dark grid pixels have a higher red channel than light (224 vs. 198 – they reached the filter), but the color of several lamps is added in the frame, and the path of one lamp cannot be read. Evidence - experience below.
 
 ## Experience: Your own point in search
 
-In the shader measurement (`light_vsm_probe`) was added the `own` experience to `OPENGOTHIC_VSM_LAMP_EXP`: the first step of the search reads four more texels of the point itself. "Lighted" means that they are empty and they are not visible. In the game, this shader does not work, it is turned on only by measurement variables. With editing in-game, experience is removed from the code: what he did became the behavior of the game.
+In the shader measurement (`light_vsm_probe`) was added the `own` experience to `JIVAT_VSM_LAMP_EXP`: the first step of the search reads four more texels of the point itself. "Lighted" means that they are empty and they are not visible. In the game, this shader does not work, it is turned on only by measurement variables. With editing in-game, experience is removed from the code: what he did became the behavior of the game.
 
 ![Game, experience and benchmark: the back of the head with 120 cm and the neck behind the ear with 60 cm](2-own.jpg)
 
@@ -86,15 +86,15 @@ In the shader measurement (`light_vsm_probe`) was added the `own` experience to 
 
 ## Editing in game
 
-The first step of searching for a screen in `omniShadow` ([`light.frag`](../../../OpenGothic/shader/lighting/light.frag)) reads five samples: four of the previous ones and the Texels of the point itself. "Lighted" means that all twenty Texels are empty, "in the shadows" - that all twenty are closed. The rest of the filter is old.
+The first step of searching for a screen in `omniShadow` ([`light.frag`](../../../Jivat/shader/lighting/light.frag)) reads five samples: four of the previous ones and the Texels of the point itself. "Lighted" means that all twenty Texels are empty, "in the shadows" - that all twenty are closed. The rest of the filter is old.
 
-- Previous search returns `vsm study 16` booth command, for the entire run — `OPENGOTHIC_VSM_STUDY=16`.
+- Previous search returns `vsm study 16` booth command, for the entire run — `JIVAT_VSM_STUDY=16`.
 - Hard shadow lamps (silence on Metal) editing does not apply: there and so one sample at the point.
 - The shadows of the sun is considered by another shader, their editing does not touch.
 
 ### Type
 
- [`tools/lamp-own.bench`](tools/lamp-own.bench) script, 2560×1440, Ryzen, light frozen. Each view is shot three times with one camera: former search, current, again old. The standard is the same run with `OPENGOTHIC_VSM_LAMP=truth`.
+ [`tools/lamp-own.bench`](tools/lamp-own.bench) script, 2560×1440, Ryzen, light frozen. Each view is shot three times with one camera: former search, current, again old. The standard is the same run with `JIVAT_VSM_LAMP=truth`.
 
 The world between the pictures of one kind is not worth it: flame, smoke, the breath of the hero. But two runs repeat each other in the picture, so each shot is compared with a reference shot of the same moment ([`tools/own_pairs.py`](tools/own_pairs.py)).
 
@@ -127,7 +127,7 @@ The proportion of pixels of a frame that differ from the reference more than on 
 
 ### Price in the frame
 
-One build, two sides: `OPENGOTHIC_VSM_STUDY=16` – former search, `0` – current search. Test setup `scripts/perf.sh`, Ryzen with RTX 3080window 2560×1440The lights are frozen two repetitions per side, the `interior` (harbour house) and `harbour-night`.
+One build, two sides: `JIVAT_VSM_STUDY=16` – former search, `0` – current search. Test setup `scripts/perf.sh`, Ryzen with RTX 3080window 2560×1440The lights are frozen two repetitions per side, the `interior` (harbour house) and `harbour-night`.
 
 The frame in both places is waiting for the processor (8,4 ms frame vs 2,5–4,3 ms graphics card), so the price is visible in the own time of the graphics card:
 
@@ -160,20 +160,20 @@ Measurement taken on a separate copy of the test bench. The `perf-stand` test be
 Discussion of the cause:
 
 ```bash
-TEMPEST_WINDOW_SIZE=3840x2160 BENCH_HOST=ryzen OPENGOTHIC_CONTENT=<контент головы> \
+TEMPEST_WINDOW_SIZE=3840x2160 BENCH_HOST=ryzen JIVAT_CONTENT=<контент головы> \
   scripts/bench.sh reports/render-features/2026-11-14-lamp-stipple/tools/lamp-stipple.bench .bench/clean-base
 ```
 
-Options – the same run with a switch from table to folder `.bench/clean-<вариант>` (`still`, `own`, `truth`, `hard`, `nohair`, `notaa`, `lamptaa`, `novsm`, `sides1`). Head content 3a — `~/.local/share/gothic-ai/mpfb/work/build/hero-3a/content`; "hairless" - its copy without the string `groom` in `characters.json`. The `own` variant was shot with an experience that is no longer in the code: with editing it is the game itself, and the previous search is a variant of `base` with a new version of the game `OPENGOTHIC_VSM_STUDY=16`. Sheets and numbers:
+Options – the same run with a switch from table to folder `.bench/clean-<вариант>` (`still`, `own`, `truth`, `hard`, `nohair`, `notaa`, `lamptaa`, `novsm`, `sides1`). Head content 3a — `~/.local/share/gothic-ai/mpfb/work/build/hero-3a/content`; "hairless" - its copy without the string `groom` in `characters.json`. The `own` variant was shot with an experience that is no longer in the code: with editing it is the game itself, and the previous search is a variant of `base` with a new version of the game `JIVAT_VSM_STUDY=16`. Sheets and numbers:
 
 ```bash
 ~/.local/share/gothic-ai/mpfb/venv/bin/python reports/render-features/2026-11-14-lamp-stipple/tools/stipple.py .bench reports/render-features/2026-11-14-lamp-stipple
 ```
 
-The second pair (of the two the second run of each pair `OPENGOTHIC_VSM_LAMP=truth`; playful — `~/.local/share/gothic-ai/content`):
+The second pair (of the two the second run of each pair `JIVAT_VSM_LAMP=truth`; playful — `~/.local/share/gothic-ai/content`):
 
 ```bash
-TEMPEST_WINDOW_SIZE=2560x1440 OPENGOTHIC_LIGHT_FREEZE=1 BENCH_HOST=ryzen OPENGOTHIC_CONTENT=<контент> \
+TEMPEST_WINDOW_SIZE=2560x1440 JIVAT_LIGHT_FREEZE=1 BENCH_HOST=ryzen JIVAT_CONTENT=<контент> \
   scripts/bench.sh reports/render-features/2026-11-14-lamp-stipple/tools/lamp-own.bench .bench/own-game
 ```
 
@@ -183,15 +183,15 @@ TEMPEST_WINDOW_SIZE=2560x1440 OPENGOTHIC_LIGHT_FREEZE=1 BENCH_HOST=ryzen OPENGOT
 
 Interior sheet – the same two runs with game content and views at the end of the team: `own_pairs.py .bench/own-game-full .bench/own-truth-full <папка> interior-3 interior-4`.
 
-Price (second side - `OPENGOTHIC_VSM_STUDY=0` and `NO_BUILD=1`; before you believe the numbers, check the `vsm: study bits = 16` string in `game.log` first-side):
+Price (second side - `JIVAT_VSM_STUDY=0` and `NO_BUILD=1`; before you believe the numbers, check the `vsm: study bits = 16` string in `game.log` first-side):
 
 ```bash
-PERF_WINDOW=2560x1440 PERF_REPEAT=2 BENCH_HOST=ryzen PERF_ENV='OPENGOTHIC_VSM_STUDY=16 OPENGOTHIC_LIGHT_FREEZE=1' scripts/perf.sh interior harbour-night
+PERF_WINDOW=2560x1440 PERF_REPEAT=2 BENCH_HOST=ryzen PERF_ENV='JIVAT_VSM_STUDY=16 JIVAT_LIGHT_FREEZE=1' scripts/perf.sh interior harbour-night
 ```
 
 ## Limitations
 
 - The reason: one scene, one head, two kinds. Editing shot in eleven views: tower, house in the harbor, night harbor. The city was not filmed in the day: the shadows of the sun is considered by another shader. The grid on the century at the candle from [hair-mark](../../content/2026-11-npc-hair/README.md) was not checked; according to the description, it is of the same kind.
-- On Ryzen without game content, the harbour lamps don’t burn: a layer of light lies in the content, and the default content folder isn’t there. The first run of the harbor pairs came out dark and will be reshooted from `OPENGOTHIC_CONTENT` with Mac.
+- On Ryzen without game content, the harbour lamps don’t burn: a layer of light lies in the content, and the default content folder isn’t there. The first run of the harbor pairs came out dark and will be reshooted from `JIVAT_CONTENT` with Mac.
 - The size of the tower torch flames is taken by default (6 cm); the layer of the world was untested.
 - **The first batch of footage was taken incorrectly.** The frame of the `shot` team is taken a few frames after it, and the switch in the script was immediately behind it - the footage came out with the already switched mode and a mixture with the history of smoothing. The grain "of the" game was on them 0,107 instead 0,23–0,31. The entire table is recalculated in the second batch, where after `shot` stands `wait`.

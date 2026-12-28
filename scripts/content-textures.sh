@@ -39,7 +39,7 @@ PYGUARD
 esac
 
 tool() {
-  local build="$ROOT/OpenGothic/build" src="$ROOT/scripts/content/world-textures.cpp"
+  local build="$ROOT/Jivat/build" src="$ROOT/scripts/content/world-textures.cpp"
   local library="$build/lib/ZenKit/libzenkit.a" squish="$build/lib/ZenKit/vendor/libsquish/libsquish.a"
   local bin="$build/content/world-textures" cmake_build intent_src="$ROOT/scripts/content/world-intent.inc"
 
@@ -51,7 +51,7 @@ tool() {
       # A standalone ZenKit configuration preserves the engine's usual library paths without
       # configuring or compiling the renderer, game, or other engine dependencies.
       cmake_build="$build/lib/ZenKit"
-      cmake -S "$ROOT/OpenGothic/lib/ZenKit" -B "$cmake_build" \
+      cmake -S "$ROOT/Jivat/lib/ZenKit" -B "$cmake_build" \
         -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
         -DZK_BUILD_TESTS=OFF -DZK_BUILD_EXAMPLES=OFF -DZK_BUILD_SHARED=OFF \
         -DZK_ENABLE_ASAN=OFF -DZK_ENABLE_DEPRECATION=OFF -DZK_ENABLE_MMAP=ON \
@@ -68,8 +68,8 @@ tool() {
     # Existing engine builds can also provide miniz (standalone ZenKit uses ordinary VDFs).
     if [ -f "$build/libminiz.a" ]; then libraries+=("$build/libminiz.a"); fi
     "${CXX:-c++}" -std=c++20 -O2 -DZKNO_REM=1 -D_ZK_WITH_MMAP=1 \
-      -I"$ROOT/OpenGothic/lib/ZenKit/include" -I"$build/lib/ZenKit/include" \
-      -I"$ROOT/OpenGothic/lib/ZenKit/vendor/libsquish" -I"$build/lib/ZenKit/vendor/libsquish" \
+      -I"$ROOT/Jivat/lib/ZenKit/include" -I"$build/lib/ZenKit/include" \
+      -I"$ROOT/Jivat/lib/ZenKit/vendor/libsquish" -I"$build/lib/ZenKit/vendor/libsquish" \
       "$src" "${libraries[@]}" -o "$bin" >&2 || return 1
   fi
   echo "$bin"
