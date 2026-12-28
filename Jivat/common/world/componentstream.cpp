@@ -101,10 +101,12 @@ struct ComponentStream::Impl {
     const Block* block;
     std::shared_ptr<std::atomic_uint64_t> bytes;
     uint64_t charge;
-    std::atomic_bool cancelled{false}, done{false};
+    std::atomic_bool cancelled{false};
+    bool ready=false;
+    uint64_t epoch=0;
     std::vector<Entry> entries;
     std::string error;
-    Clock::duration elapsed{};
+
     // Only the owner touches the subscription list, even during a read.
     std::map<Target,uint64_t> users;
 
@@ -163,7 +165,7 @@ struct ComponentStream::Impl {
     };
   uint64_t peakRetainedBytes=0, retentionMisses=0;
   std::map<std::string,Visual,std::less<>> visuals;
-  // One CPU pack at a time, independent of the catalogue's in-flight block.
+  // Model preparation cannot hold up an already promoted catalogue read.
   // Never send a view, a placement pointer or a graphics device to the worker.
   std::shared_ptr<ModelJob> modelJob,submittedModel;
   Ticket dispatching=0;
@@ -187,8 +189,44 @@ struct ComponentStream::Impl {
   std::mutex mutex;
   std::condition_variable changed;
   bool stopping=false;
-  std::shared_ptr<Job> submitted,flight;
+  // The owner builds one contiguous batch per lane. A support read never
+  // queues behind speculative I/O or mesh preparation. A lane owns its
+  // scratch until decode ends. Device fences retain only the decoded jobs.
+  struct Lane {
+    std::vector<std::shared_ptr<Job>> batch;
+    std::vector<Catalogue::ReadPart> parts;
+    std::unique_ptr<uint8_t[]> buffer;
+    size_t capacity=0, size=0;
+    size_t reserved=0; // Owner-side capacity, including a pending allocation.
+    uint64_t reads=0, transferred=0;
+    Clock::duration elapsed{};
+    std::thread reader;
+    bool submitted=false;
+    std::atomic_bool done=false;
+    };
+  Lane background, support;
+  uint64_t epoch=0;
   std::thread worker;
+
+  bool reading() const { return !background.batch.empty() || !support.batch.empty(); }
+
+  // Job reservations already cover the bytes being decoded. Keep the spare
+  // capacity reclaimable for later admissions, including collision support.
+  uint64_t activeSlack() const {
+    return (background.size ? background.reserved-background.size : 0)+
+           (support.size ? support.reserved-support.size : 0);
+    }
+
+  void trimPool(uint64_t cap) {
+    auto used=bytes->load()+counters.meshBytes+background.reserved+support.reserved-counters.bufferBytes;
+    for(auto* lane:{&background,&support}) {
+      if(used<=cap) break;
+      if(!lane->batch.empty()) continue;
+      used-=lane->reserved;
+      lane->buffer.reset();
+      lane->reserved=lane->capacity=0;
+      }
+    }
 
   Impl(Simulation& game, Limits limits, Owner owner, Read read)
     :game(game),limits(limits),owner(std::move(owner)),read(std::move(read)) {
@@ -196,52 +234,76 @@ struct ComponentStream::Impl {
        bool(this->owner.publish)!=bool(this->owner.release))
       throw std::invalid_argument("missing component owner or invalid budget");
     sync();
-    if(this->owner.publish) worker=std::thread([this]{ work(); });
     }
 
   ~Impl() {
     {
     std::lock_guard lock(mutex);
     stopping=true;
-    if(flight) flight->cancelled=true;
+    for(auto* lane:{&background,&support})
+      for(auto& job:lane->batch) job->cancelled=true;
     }
-    changed.notify_one();
+    changed.notify_all();
     clear(game.changes.lock()==feed);
     if(worker.joinable()) worker.join();
+    for(auto* lane:{&background,&support})
+      if(lane->reader.joinable()) lane->reader.join();
+    finish(support);
+    finish(background);
+    if(LoadProbe::enabled() && counters.ioRequests)
+      Tempest::Log::i("[component-io] requests=",counters.ioRequests," blocks=",counters.ioBlocks," reads=",counters.ioReads,
+                      " bytes=",counters.ioBytes," cancelled_bytes=",counters.ioExtraBytes," buffer_peak=",counters.bufferPeak,
+                      " pool_peak=",counters.poolPeak);
     }
 
   void work() {
     for(;;) {
       std::unique_lock lock(mutex);
-      changed.wait(lock,[&]{ return stopping || submitted || submittedModel; });
+      changed.wait(lock,[&]{ return stopping || submittedModel; });
       if(stopping) return;
-      if(!submitted) {
-        auto job=std::move(submittedModel);
-        lock.unlock();
-        try {
-          if(!job->cancelled) {
-            if(!job->mesh) job->mesh=std::make_unique<PreparedMesh>();
-            job->mesh->packed=Resources::prepareStaticMesh(job->name,job->mesh->source,"visual",&job->cancelled);
-            }
+      auto job=std::move(submittedModel);
+      lock.unlock();
+      try {
+        if(!job->cancelled) {
+          if(!job->mesh) job->mesh=std::make_unique<PreparedMesh>();
+          job->mesh->packed=Resources::prepareStaticMesh(job->name,job->mesh->source,"visual",&job->cancelled);
           }
-        catch(...) { job->error=std::current_exception(); }
-        lock.lock();
-        job->done=true;
-        changed.notify_all();
-        continue;
         }
-      auto job=std::move(submitted);
+      catch(...) { job->error=std::current_exception(); }
+      lock.lock();
+      job->done=true;
+      changed.notify_all();
+      }
+    }
+
+  void readWork(Lane& lane) {
+    for(;;) {
+      std::unique_lock lock(mutex);
+      changed.wait(lock,[&]{ return stopping || lane.submitted; });
+      if(stopping) return;
+      lane.submitted=false;
       lock.unlock();
       const auto begin=Clock::now();
-      const auto& b=*job->block;
       try {
-        if(!job->cancelled)
-          job->entries=read ? read(*job->catalogue,b,job->cancelled) :
-                            job->catalogue->read(b.kind,b.cell,&job->cancelled);
+        auto& first=*lane.batch.front();
+        if(read) {
+          if(!first.cancelled) first.entries=read(*first.catalogue,*first.block,first.cancelled);
+          }
+        else {
+          if(lane.capacity<lane.size) {
+            lane.buffer.reset();
+            lane.capacity=0;
+            lane.buffer=std::make_unique_for_overwrite<uint8_t[]>(lane.size);
+            lane.capacity=lane.size;
+            }
+          first.catalogue->readBatch(lane.parts,{lane.buffer.get(),lane.size},lane.reads,lane.transferred);
+          }
         }
-      catch(const std::exception& e) { job->error=e.what(); }
-      job->elapsed=Clock::now()-begin;
-      job->done.store(true,std::memory_order_release);
+      catch(const std::exception& e) {
+        for(auto& job:lane.batch) job->error=e.what();
+        }
+      lane.elapsed=Clock::now()-begin;
+      lane.done.store(true,std::memory_order_release);
       }
     }
 
@@ -265,7 +327,7 @@ struct ComponentStream::Impl {
     if(!job) return;
     job->users.erase(target);
     if(!job->users.empty()) return;
-    if(job==flight) job->cancelled=true;
+    if(!job->ready) job->cancelled=true;
     jobs.erase(job->block);
     }
 
@@ -313,7 +375,7 @@ struct ComponentStream::Impl {
     std::lock_guard lock(mutex);
     submittedModel=modelJob;
     }
-    changed.notify_one();
+    changed.notify_all();
     }
 
   std::set<std::string,std::less<>> attempted;
@@ -325,6 +387,12 @@ struct ComponentStream::Impl {
     }
 
   void clear(bool sameWorld) {
+    ++epoch;
+    for(auto* lane:{&background,&support})
+      if(lane->batch.empty()) {
+        lane->buffer.reset();
+        lane->reserved=lane->capacity=0;
+        }
     if(modelJob) cancelModel(modelJob->ticket);
     attempted.clear();
     meshes.clear();
@@ -392,8 +460,8 @@ struct ComponentStream::Impl {
 
   size_t consumers() const { return clients.size()+prepared.size(); }
 
-  bool admit(Reason reason) {
-    const size_t limit=limits.consumers-size_t(tier(reason)>2 && limits.consumers>1 && limits.requiredReserve>0);
+  bool admit(Reason reason,bool fileRequest=false) {
+    const size_t limit=limits.consumers-size_t(tier(reason)>(fileRequest ? 1u : 2u) && limits.consumers>1 && limits.requiredReserve>0);
     if(consumers()>=limit && reason!=Reason::Prefetch && !pending.empty() && std::get<0>(pending.rbegin()->first)==4)
       drop(pending.rbegin()->second,true);
     if(consumers()<limit) return true;
@@ -463,6 +531,8 @@ struct ComponentStream::Impl {
     const auto* row=catalogue ? catalogue->find(instance->prototype) : nullptr;
     if(!owner.publish || !row || !row->has(kind) || (tier(d.reason)<2 && kind!=Kind::Collision))
       throw std::invalid_argument("invalid component demand");
+    ++counters.ioRequests;
+    if(LoadProbe::enabled()) Tempest::Log::i("[io-request] kind=",int(kind));
     auto it=slots.find(target);
     if(it!=slots.end()) {
       auto& slot=it->second;
@@ -477,7 +547,7 @@ struct ComponentStream::Impl {
       }
     // A real request takes over a speculative read without restarting it.
     const bool promote=it!=slots.end() && std::get<0>(it->second.order())==4;
-    if(!promote && !admit(d.reason)) return 0;
+    if(!promote && !admit(d.reason,true)) return 0;
     const Ticket ticket=++serial;
     auto& slot=slots[target];
     if(!slot.block) {
@@ -517,18 +587,36 @@ struct ComponentStream::Impl {
     enqueue(target,slot);
     }
 
-  void finish() {
-    if(!flight || !flight->done.load(std::memory_order_acquire)) return;
-    auto job=std::move(flight);
-    auto& m=metrics(job->block->kind);
-    m.readTime+=job->elapsed;
-    if(job->cancelled || job->users.empty()) ++m.discarded;
-    else if(job->error.empty()) {
-      const auto latency=job->elapsed;
-      m.latency=m.latency.count()==0 ? latency : (3*m.latency+latency)/4;
+  void finish(Lane& lane) {
+    if(!lane.done.load(std::memory_order_acquire)) return;
+    lane.done=false;
+    counters.ioReads+=lane.reads;
+    counters.ioBytes+=lane.transferred;
+    counters.bufferBytes-=lane.size;
+    if(LoadProbe::enabled() && !read)
+      Tempest::Log::i("[io-range] blocks=",lane.batch.size()," reads=",lane.reads,
+                      " bytes=",lane.transferred," peak=",counters.bufferPeak);
+    for(const auto& part:lane.parts)
+      if(part.cancelled->load()) counters.ioExtraBytes+=part.transferred;
+    for(auto& job:lane.batch) {
+      auto& m=metrics(job->block->kind);
+      m.readTime+=lane.elapsed;
+      if(job->cancelled || job->users.empty() || job->epoch!=epoch) ++m.discarded;
+      else if(job->error.empty())
+        m.latency=m.latency.count()==0 ? lane.elapsed : (3*m.latency+lane.elapsed)/4;
+      job->ready=true;
+      job->catalogue.reset();
       }
-    // A device fence can retain the decoded block, never the entire old world.
-    job->catalogue.reset();
+    if(lane.batch.front()->epoch!=epoch) {
+      lane.buffer.reset();
+      lane.capacity=0;
+      }
+    lane.reserved=lane.capacity;
+    lane.batch.clear();
+    lane.parts.clear();
+    lane.size=0;
+    lane.reads=lane.transferred=0;
+    trimPool(limits.bytes);
     }
 
   void fail(Target target,Slot& slot,std::string error) {
@@ -542,10 +630,20 @@ struct ComponentStream::Impl {
   void start(Target target,Slot& slot,unsigned rank,Frame& budget) {
     const auto charge=reservation(*slot.block);
     if(charge>limits.bytes) { fail(target,slot,"component block exceeds memory limit"); return; }
-    if(flight || budget.readBytes<slot.block->size) return;
-    const auto cap=rank<=2 ? limits.bytes : limits.bytes-limits.requiredReserve;
+    auto& lane=rank<2 ? support : background;
+    if(!lane.batch.empty() || budget.readBytes<slot.block->size) return;
+    const auto cap=rank<2 ? limits.bytes : limits.bytes-limits.requiredReserve;
+    // Optional collision data may fit only in the support reserve. Drop the
+    // speculative demand without poisoning a future mandatory subscription.
+    if(charge>cap && target.second==Kind::Collision) {
+      ++counters.deferred;
+      drop(target,true);
+      return;
+      }
+    if(charge>cap) { fail(target,slot,"component block exceeds background budget"); return; }
+    const auto slack=activeSlack();
     // A cached source is reproducible. Make room for a file request first.
-    while(!meshes.empty() && charge+bytes->load()+counters.meshBytes>cap) {
+    while(!meshes.empty() && charge+bytes->load()+slack+counters.meshBytes>cap) {
       if(Clock::now()>=budget.until) return;
       auto largest=std::max_element(meshes.begin(),meshes.end(),[](const auto& a,const auto& b) {
         return a.second.charge<b.second.charge;
@@ -555,34 +653,79 @@ struct ComponentStream::Impl {
       ++counters.meshDiscarded;
       }
     // Evict unused look-ahead data before rejecting real demand.
-    while(rank<4 && charge+bytes->load()>cap && !pending.empty() && std::get<0>(pending.rbegin()->first)==4) {
+    while(rank<4 && charge+bytes->load()+slack>cap && !pending.empty() && std::get<0>(pending.rbegin()->first)==4) {
       if(Clock::now()>=budget.until) return;
       drop(pending.rbegin()->second,true);
       }
-    if(charge+bytes->load()>cap) { ++counters.deferred; return; }
-    budget.readBytes-=slot.block->size;
-    flight=std::make_shared<Job>(slot.catalogue,slot.block,bytes);
-    jobs.emplace(slot.block,flight);
-    counters.peakBytes=std::max(counters.peakBytes,bytes->load()+counters.meshBytes);
-    for(const auto& key:waiting.at(slot.block)) {
-      auto& other=slots.at(key);
-      flight->users.emplace(key,other.generation);
-      other.job=flight;
+    if(charge+bytes->load()+slack>cap) { ++counters.deferred; return; }
+    if(!lane.reader.joinable()) lane.reader=std::thread([this,&lane]{ readWork(lane); });
+    const auto& catalogue=*slot.catalogue;
+    const auto directory=catalogue.blocks();
+    auto first=slot.block;
+    auto last=first;
+    uint64_t total=slot.block->size, reserved=charge;
+    const auto extend=[&](const Block* block) {
+      if(total+block->size>budget.readBytes || reserved+reservation(*block)+bytes->load()+slack+counters.meshBytes>cap)
+        return false;
+      const auto it=waiting.find(block);
+      if(it==waiting.end()) return false;
+      // Do not admit speculative blocks using a mandatory reservation.
+      const auto now=Clock::now();
+      if(now>=budget.until || !std::any_of(it->second.begin(),it->second.end(),[&](const Target& key) {
+          const auto order=slots.at(key).order();
+          return std::get<0>(order)==rank && (rank!=4 || std::get<2>(order)>now);
+          })) return false;
+      total+=block->size;
+      reserved+=reservation(*block);
+      return true;
+      };
+    if(!read) {
+      while(last!=&directory.back() && catalogue.adjacent(*last,last[1]) && extend(last+1)) ++last;
+      while(first!=directory.data() && catalogue.adjacent(first[-1],*first) && extend(first-1)) --first;
       }
-    waiting.erase(slot.block);
-    auto& m=metrics(target.second);
-    ++m.reads;
-    m.queueTime+=Clock::now()-slot.queued;
+    budget.readBytes-=total;
+    for(auto* block=first;block<=last;++block) {
+      auto job=std::make_shared<Job>(slot.catalogue,block,bytes);
+      job->epoch=epoch;
+      jobs.emplace(block,job);
+      for(const auto& key:waiting.at(block)) {
+        auto& other=slots.at(key);
+        job->users.emplace(key,other.generation);
+        other.job=job;
+        }
+      waiting.erase(block);
+      auto& m=metrics(block->kind);
+      ++m.reads;
+      m.queueTime+=Clock::now()-slots.at(job->users.begin()->first).queued;
+      lane.parts.push_back({block,&job->cancelled,&job->entries,&job->error});
+      lane.batch.push_back(std::move(job));
+      }
+    // reservation() charges at least twice the encoded length. Thus each
+    // retained scratch allocation is bounded by half the stream byte limit.
+    lane.size=read ? 0 : size_t(total);
+    if(lane.capacity>lane.size && bytes->load()+counters.meshBytes+slack+(lane.capacity-lane.size)>cap) {
+      lane.buffer.reset();
+      lane.capacity=0;
+      }
+    if(lane.size && lane.size<=lane.capacity) ++counters.bufferReuses;
+    lane.reserved=std::max(lane.size,lane.capacity);
+    counters.ioBlocks+=lane.batch.size();
+    counters.bufferBytes+=lane.size;
+    trimPool(cap);
+    counters.poolPeak=std::max<uint64_t>(counters.poolPeak,background.reserved+support.reserved);
+    counters.bufferPeak=std::max(counters.bufferPeak,counters.bufferBytes);
+    counters.peakBytes=std::max(counters.peakBytes,bytes->load()+counters.meshBytes);
     {
     std::lock_guard lock(mutex);
-    submitted=flight;
+    lane.submitted=true;
     }
-    changed.notify_one();
+    changed.notify_all();
     }
 
   void pump(Frame budget) {
     sync();
-    finish();
+    finish(support);
+    finish(background);
     for(auto it=pending.begin();it!=pending.end();) {
       const auto [order,target]=*it;
       const bool required=budget.completeNear && std::get<0>(order)<=tier(Reason::NearView);
@@ -603,11 +746,11 @@ struct ComponentStream::Impl {
       if(!slot.job) {
         start(target,slot,rank,budget);
         }
-      else if(slot.job!=flight) {
+      else if(slot.job->ready) {
         const auto* obj=game.find(target.first);
         auto& job=*slot.job;
         if(!obj || obj->prototype!=slot.catalogue->identities()[slot.row].key ||
-           job.cancelled || job.users.at(target)!=slot.generation) {
+           job.epoch!=epoch || job.cancelled || job.users.at(target)!=slot.generation) {
           ++m.discarded;
           drop(target,false);
           }
@@ -622,7 +765,11 @@ struct ComponentStream::Impl {
             pending.erase(order);
             }
           catch(const std::exception& e) { fail(target,slot,e.what()); }
-          m.publishTime+=Clock::now()-begin;
+          const auto elapsed=Clock::now()-begin;
+          m.publishTime+=elapsed;
+          if(slot.resident && LoadProbe::enabled())
+            Tempest::Log::i("[io-publish] wait_ns=",std::chrono::duration_cast<std::chrono::nanoseconds>(begin-slot.queued).count(),
+                            " publish_ns=",std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count());
           }
         }
       it=pending.upper_bound(order);
@@ -666,7 +813,7 @@ void ComponentStream::retainMesh(std::string_view name,asset::StaticMeshSource&&
   // Only replacements need source triangles for optional levels and cluster sidecars.
   if(!packed || source.replaced) mesh->source=std::move(source);
   mesh->packed=std::move(packed);
-  const auto used=impl->bytes->load()+stats.meshBytes;
+  const auto used=impl->bytes->load()+impl->activeSlack()+stats.meshBytes;
   const auto cap=impl->limits.bytes-impl->limits.requiredReserve;
   auto charge=meshBytes(*mesh)+name.size()+1;
   if(used+charge>cap && mesh->packed) {
@@ -683,6 +830,7 @@ void ComponentStream::retainMesh(std::string_view name,asset::StaticMeshSource&&
   if(!impl->meshes.try_emplace(std::string(name),std::move(mesh),charge).second)
     throw std::logic_error("duplicate pending collision mesh");
   stats.meshBytes+=charge;
+  impl->trimPool(cap);
   stats.peakBytes=std::max(stats.peakBytes,used+charge);
   }
 
@@ -732,16 +880,17 @@ void ComponentStream::predictModels(std::span<const std::string_view> names) {
         auto& mesh=*done->mesh;
         if(!mesh.source.replaced) mesh.source={};
         const auto charge=meshBytes(mesh)+done->name.size()+1;
-        const auto total=impl->bytes->load()+stats.meshBytes+charge;
+        const auto total=impl->bytes->load()+impl->activeSlack()+stats.meshBytes+charge;
         if(total<=impl->limits.bytes-impl->limits.requiredReserve) {
           impl->meshes.try_emplace(done->name,std::move(done->mesh),charge,true);
           stats.meshBytes+=charge;
+          impl->trimPool(impl->limits.bytes-impl->limits.requiredReserve);
           stats.peakBytes=std::max(stats.peakBytes,total);
           } else ++stats.predictionDrops;
         } else ++stats.predictionDrops;
       }
     }
-  if(job || impl->flight || impl->bytes->load()+stats.meshBytes>=impl->limits.bytes-impl->limits.requiredReserve)
+  if(job || impl->reading() || impl->bytes->load()+impl->activeSlack()+stats.meshBytes>=impl->limits.bytes-impl->limits.requiredReserve)
     return;
   for(auto name:names) {
     if(impl->visuals.contains(name) || impl->meshes.contains(name) || impl->attempted.contains(name)) continue;
@@ -893,7 +1042,9 @@ ComponentStream::Stats ComponentStream::stats() const {
   result.bytes=impl->bytes->load()+result.meshBytes;
   result.consumers=impl->consumers();
   result.pending=impl->pending.size();
-  result.reading=bool(impl->flight);
+  result.reading=impl->reading();
+  result.openHandles=Catalogue::openHandles();
+  result.poolBytes=impl->background.reserved+impl->support.reserved;
   return result;
   }
 

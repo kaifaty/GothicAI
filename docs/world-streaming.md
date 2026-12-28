@@ -146,7 +146,38 @@ Answers to research questions, 2026-10-30. The user accepted the proposed option
 
 Irdorat remains a separate world, there they sail on a ship. Degradability in the future – hybrid: the original mesh until the place was hit, local SDF for funnels, pre-cut buildings. Streaming solutions should not close this path: a piece of 64 m remains a unit that can be rebuilt.
 
+## Component range reads
+
+[ComponentStream](../Jivat/common/world/componentstream.cpp) shares a single decoded
+job across subscribers to one source block. At the frame boundary it extends the
+highest eligible request in both directions across contiguous blocks of the same
+priority tier and file generation, within the read and memory budgets. A missing
+request breaks the range. Separate lazy workers handle mandatory collision,
+ordinary reads and CPU model preparation. The collision reserve applies to file
+demand even for nearby views. Already scheduled cell work follows the normal
+publication order. A promotion joins an existing read of the same block.
+
+[Archive reads](../Jivat/common/worldentityarchive.cpp) use independent offsets
+and at most 1 MiB per transfer. A short response can only supply fully received,
+CRC-checked blocks. Removing the last subscriber cancels that block. The owner
+checks the world epoch and subscription before publication. Shutdown drains
+workers before reporting totals. Each reader retains one reusable encoded buffer.
+Its capacity is at most half the stream byte limit because the reservation also
+charges decoded storage. Idle buffers yield to new reservations and world changes.
+Device fences can keep decoded data alive without pinning a buffer or file.
+
+**Checks and limits.** The world catalogue contract covers sharing, cancellation,
+split frame budgets, CRC failure, short reads and delayed completion across worlds.
+The process accepts up to 128 simultaneous component file handles, including
+temporary loose reads. Exhaustion fails explicitly to avoid reopening a different
+generation by name. Batching follows component streaming automatically.
+`JIVAT_LOADPROBE=1` reports requests, transfers, cancelled bytes and publication
+samples. In game, sound uses this file queue. Prepared mesh and terrain callbacks
+are separate from file reads.
+
 ## Plan and log
+
+2026-12-28 — [Stage 20.3](https://github.com/kaifaty/GothicAI/issues/2867) introduced [component range reads](#component-range-reads) and bounded buffer reuse.
 
 2026-12-28 — [Stage 20.2](https://github.com/kaifaty/GothicAI/issues/2866) added indexed component archives and validated package layers. The world catalogue and world base contracts check range isolation, damaged records and round trips.
 

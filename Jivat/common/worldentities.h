@@ -224,9 +224,23 @@ class Catalogue final {
     const Block* block(Kind kind, ChunkId cell) const;
     // A cancelled read returns no entries, never a partial block.
     std::vector<Entry> read(Kind kind, ChunkId cell, const std::atomic_bool* cancelled=nullptr) const;
+    struct ReadPart {
+      const Block* block;
+      const std::atomic_bool* cancelled;
+      std::vector<Entry>* entries;
+      std::string* error;
+      uint64_t transferred=0;
+      };
+    // Blocks belong to this catalogue, in ascending file order. Outputs own
+    // their decoded data and never borrow the worker's scratch space.
+    bool adjacent(const Block& left,const Block& right) const;
+    void readBatch(std::span<ReadPart> parts,std::span<uint8_t> buffer,uint64_t& reads,uint64_t& bytes) const;
+    static uint64_t openHandles();
 
   private:
     struct Archive;
+    const Archive* ownerOf(const Block& part) const;
+    std::vector<Entry> decodeBlock(const Block& part,std::span<const uint8_t> bytes,const std::atomic_bool* cancelled) const;
     static Catalogue decode(const std::filesystem::path& directory,const WorldChunkManifest& world,
                             std::span<const uint8_t> bytes,bool archived);
     std::vector<uint8_t> indexBytes() const;
