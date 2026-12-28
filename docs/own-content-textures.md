@@ -123,6 +123,11 @@ ground cover and `gothic-skin-normal-test` for skinned normals.
 
 #### Rock projection cost
 
+The [joint pilot](../reports/content/2026-11-landscape-pilot/b3-rock-material.md#joint-pilot-2764)
+kept the existing package. Check for an open edge against adjacent flat
+ground before enabling relief. Restore the original material records and
+restart to roll back both mapping and geometry.
+
 One exclusive RTX 3080 run (#2760), Vulkan, TAA, 2560×1440. Three modes
 used the same executable, route and 4K rock maps. Each used a 5.75 m period,
 24 cm displacement range, 0.5 center and subdivision cap 8. The temporary
