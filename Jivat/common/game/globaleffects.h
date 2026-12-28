@@ -80,8 +80,6 @@ class GlobalEffects {
     static Tempest::Vec3  parseVec3 (std::string_view c);
 
     World& owner;
-    Tempest::Texture2d transitLight;
-    uint64_t lastTransitFrame=0;
 
     std::vector<std::shared_ptr<SlowTime>>    timeEff;
     std::vector<std::shared_ptr<ScreenBlend>> scrEff;

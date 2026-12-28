@@ -1112,8 +1112,11 @@ std::optional<uint64_t> MainWindow::tick() {
     return 0;
     }
   else if(st!=Gothic::LoadState::Idle) {
-    if(st==Gothic::LoadState::Loading)
-      GameMusic::inst().setMusic(GameMusic::SysLoading); else
+    if(st==Gothic::LoadState::Loading) {
+      if(!Gothic::inst().portalTransit())
+        GameMusic::inst().setMusic(GameMusic::SysLoading);
+      }
+    else
       rootMenu.processMusicTheme();
     return 0;
     }
@@ -1730,6 +1733,14 @@ void MainWindow::render(){
       uiLayer.clear();
       PaintEvent p(uiLayer,atlas,this->w(),this->h());
       video.paintEvent(p);
+      }
+    else if(Gothic::inst().portalTransit()) {
+      uiLayer.clear();
+      numOverlay.clear();
+      PaintEvent event(uiLayer,atlas,w(),h());
+      Painter p(event);
+      systemHud.paintPortal(p,Rect(0,0,w(),h()),true);
+      update(); // Repaint the HUD on the first frame after transit.
       }
     else if(needToUpdate() || Gothic::inst().checkLoading()!=Gothic::LoadState::Idle) {
       dispatchPaintEvent(uiLayer,atlas);

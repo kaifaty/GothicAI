@@ -1,6 +1,8 @@
 #include "systemhud.h"
 
+#include <Tempest/Application>
 #include <Tempest/Brush>
+#include <Tempest/Pixmap>
 
 #include <algorithm>
 #include <cmath>
@@ -58,6 +60,30 @@ void normalizeCanvasNodes(std::vector<modkit::UiNode>& nodes, float refW, float 
     }
   }
 
+// Bake a soft spiral once. Two counter-rotating layers keep animating even
+// while the world has no playable camera. No game RNG or asset reads.
+Texture2d portalLight() {
+  constexpr int extent=192;
+  Pixmap pm(extent,extent,TextureFormat::RGBA8);
+  auto* dst=reinterpret_cast<uint8_t*>(pm.data());
+  for(int y=0;y<extent;++y)
+    for(int x=0;x<extent;++x) {
+      const float u=(float(x)+0.5f)*(2.f/extent)-1.f;
+      const float v=(float(y)+0.5f)*(2.f/extent)-1.f;
+      const float r=std::sqrt(u*u+v*v);
+      const float a=std::atan2(v,u)+2.6f*r;
+      const float w=std::sin(5*a+2.6f*std::sin(3*a+9*r)+std::cos(12*a-6*r));
+      const float filaments=0.5f+0.5f*std::cos(23*a+3*w-5*r);
+      const float mist=0.42f+0.19f*w+0.09f*filaments+0.16f*std::sin(2*a+13*r);
+      const float light=std::clamp(mist*(1.f-r)+0.87f*std::exp(-13.f*r),0.f,1.f);
+      *dst++=uint8_t(255*light*light);
+      *dst++=uint8_t(255*light);
+      *dst++=uint8_t(255*std::sqrt(light));
+      *dst++=255;
+      }
+  return Resources::loadTexturePm(pm);
+  }
+
 } // namespace
 
 SystemHud::SystemHud() {
@@ -72,6 +98,40 @@ SystemHud::SystemHud() {
 
 void SystemHud::clearBackground() {
   background = Texture2d();
+  }
+
+void SystemHud::paintPortal(Painter& p, const Rect& rect, bool inTransit) {
+  if(!inTransit && lastTransitFrame==0)
+    return;
+  // The world clock stops while the destination is built. Keep the same
+  // texture and animation phase across the handoff to the arrival world.
+  const auto frameTime=Application::tickCount();
+  if(inTransit)
+    lastTransitFrame=frameTime;
+  else if(frameTime-lastTransitFrame>=180) {
+    lastTransitFrame=0;
+    return;
+    }
+  if(transitLight.isEmpty())
+    transitLight=portalLight();
+  const float fade=inTransit ? 1.f : 1.f-float(frameTime-lastTransitFrame)/180.f;
+  const float t=float(frameTime%60000)*0.001f;
+  const float cx=0.5f*float(rect.w),cy=0.5f*float(rect.h);
+  const float radius=std::hypot(cx,cy);
+  p.pushState();
+  p.setBrush(Color(0.021f,0.015f,0.066f,fade));
+  p.drawRect(rect);
+  p.translate(rect.w/2,rect.h/2);
+  for(int layer=0;layer<2;++layer) {
+    p.pushState();
+    p.rotate(t*(layer==0 ? 36.f : -24.f));
+    const float r=radius*(1.15f+0.15f*std::cos(3.14159265f*t+float(layer)));
+    const auto tint=layer==0 ? Color(0.75f,0.94f,1.f,fade) : Color(0.84f,0.56f,0.94f,0.76f*fade);
+    p.setBrush(Brush(transitLight,tint,Painter::Add));
+    p.drawRect(-r,-r,2*r,2*r,0.f,0.f,float(transitLight.w()),float(transitLight.h()));
+    p.popState();
+    }
+  p.popState();
   }
 
 void SystemHud::paint(Painter& p, const Widget& owner, int w, int h,
@@ -95,10 +155,14 @@ void SystemHud::paint(Painter& p, const Widget& owner, int w, int h,
     }
 
   if(world != nullptr) {
-    world->globalFx()->scrBlend(p, Rect(0, 0, w, h));
-    if(world->teleporting())
+    const bool inTransit=world->teleporting();
+    paintPortal(p, Rect(0, 0, w, h), inTransit);
+    if(inTransit)
       return;
+    world->globalFx()->scrBlend(p, Rect(0, 0, w, h));
     }
+  else
+    lastTransitFrame=0;
 
   if(st != GameHost::LoadState::Idle && st != GameHost::LoadState::Finalize) {
     if(st == GameHost::LoadState::Saving) {

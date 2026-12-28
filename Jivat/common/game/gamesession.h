@@ -5,6 +5,7 @@
 #include <Tempest/SoundDevice>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <unordered_map>
@@ -20,6 +21,7 @@
 enum class PlayerId : uint32_t;
 class World;
 class WorldRegions;
+struct PreparedWorld;
 class WorldView;
 class Npc;
 class Serialize;
@@ -129,7 +131,8 @@ class GameSession final {
     void         leaveStoryWorld(std::string_view next, std::string_view waypoint);
     void         enterStoryWorld(bool firstTime, std::string_view waypoint);
     void         updateStoryRegion();
-    auto         implChangeWorld(std::unique_ptr<GameSession> &&game, std::string_view world, std::string_view wayPoint) -> std::unique_ptr<GameSession>;
+    auto         implChangeWorld(std::unique_ptr<GameSession> &&game, std::string_view world, std::string_view wayPoint,
+                                 std::shared_ptr<PreparedWorld> prepared) -> std::unique_ptr<GameSession>;
     auto         findStorage(std::string_view name) -> const WorldStateStorage&;
 
     std::unique_ptr<Tempest::SoundDevice> sound;
@@ -158,6 +161,15 @@ class GameSession final {
     std::vector<WorldStateStorage> visitedWorlds;
 
     ChWorld                        chWorld;
+    std::future<std::shared_ptr<PreparedWorld>> portalFiles;
+    std::string                    portalFrame;
+    uint64_t                       nextPortalCheck = 0;
+    bool                           preparePortal(std::string_view destination);
+    bool                           portalBlocked = false;
+    std::vector<uint8_t>           portalBackup;
+    static std::unique_ptr<GameSession> restorePortal(std::unique_ptr<GameSession>&& game);
+    void saveState(Serialize& fout,std::string_view name,const Tempest::Pixmap* screen);
+    bool                           allowPair(std::string_view destination,const WorldStateStorage& saved) const;
     std::string                    prevWorldName;
     bool                           exitSessionFlg=false;
 

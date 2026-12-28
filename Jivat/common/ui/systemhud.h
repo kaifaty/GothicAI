@@ -7,6 +7,8 @@
 #include <Tempest/Texture2d>
 #include <Tempest/Widget>
 
+#include <cstdint>
+
 #include "world/focus.h"
 
 class DialogMenu;
@@ -20,6 +22,7 @@ class SystemHud final {
     SystemHud();
 
     void clearBackground();
+    void paintPortal(Tempest::Painter& p, const Tempest::Rect& rect, bool inTransit);
 
     void paint(Tempest::Painter& p, const Tempest::Widget& owner, int w, int h,
                const PlayerControl& player, DialogMenu& dialogs,
@@ -50,6 +53,8 @@ class SystemHud final {
     int  barHeight(const Tempest::Widget& owner, int winW) const;
 
     Tempest::Texture2d        background;
+    Tempest::Texture2d        transitLight;
+    uint64_t                  lastTransitFrame = 0;
     const Tempest::Texture2d* loadBox  = nullptr;
     const Tempest::Texture2d* loadVal  = nullptr;
     const Tempest::Texture2d* barBack  = nullptr;

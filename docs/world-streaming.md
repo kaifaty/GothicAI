@@ -44,6 +44,8 @@ Status: step 1 (streaming one `NEWWORLD` over pieces 64 m) started 2026-10-30. [
 - **World entity catalogue.** [Base import](../Jivat/common/baseimport.cpp) writes start points, lights, sounds, static model and collision descriptions, interactions, signals, motion tracks and parent transforms alongside the existing game data. [WorldEntities](../Jivat/common/worldentities.h) reads one component kind and 64 m cell at a time. Standalone worlds can use `content-convert world-entities`. Gameplay still uses the existing tree. The catalogue has no runtime switch. See [format, limits and contracts](../reports/engine/2026-12-20-world-components/stage-1.md).
 - **At the terrain boundary.** [MoveAlgo](../Jivat/common/game/movealgo.cpp) tests detours from the NPC's world position. [Wet surfaces](../Jivat/common/graphics/renderer_post.cpp) keep the selected material buffers through drawing. The test camera treats rays outside prepared physics as occluded. See [stage 9](../reports/engine/2026-10-seamless-world/README.md#regional-stage-9).
 
+- **Jharkendar.** The [Adanos portal](../reports/engine/2026-10-seamless-world/README.md#jharkendar-portal) prepares the destination on approach. Its effect covers the switch between the active region and its saved counterpart until the floor and view are ready. Travel uses the original triggers and story gates. See the [outbound and return checks](../scripts/bench/README.md#how-it-works-now).
+
 - **Automatic pairing.** New Gothic II sessions in Khorinis or the Valley use one world when the selected content includes the [cooked pass](../reports/engine/2026-10-seamless-world/README.md#regional-stage-3) under `worlds/oretrail/` and the session supports terrain and physics streaming. Without the pair, each map keeps its original level changes. An incomplete or mismatched pair fails to load. Other maps and standalone projects are unaffected. The AI bridge sends NPC and player positions in the shared Khorinis frame and converts place commands back to session coordinates, including when starting in the Valley.
 
 - **One save for both regions.** [GameSession](../Jivat/common/game/gamesession.cpp) keeps both maps in one coordinate frame. The slot shows the hero's current region. [RegionalSave](../Jivat/common/game/worldstatestorage.cpp) checks the visit and the paired terrain catalogues before loading or replacing a slot. Use the same cooked pair for reloads. Single-region saves keep their original layout even when the pair is installed. See [regional stage 8](../reports/engine/2026-10-seamless-world/README.md#regional-stage-8).
@@ -139,6 +141,8 @@ Answers to research questions, 2026-10-30. The user accepted the proposed option
 Irdorat remains a separate world, there they sail on a ship. Degradability in the future – hybrid: the original mesh until the place was hit, local SDF for funnels, pre-cut buildings. Streaming solutions should not close this path: a piece of 64 m remains a unit that can be rebuilt.
 
 ## Plan and log
+
+2026-12-27 — Added [Jharkendar portal travel](../reports/engine/2026-10-seamless-world/README.md#jharkendar-portal) and fresh-process return coverage.
 
 2026-12-27 — [Walking recovery](../reports/engine/2026-12-20-world-components/implementation.md#walking-recovery). Run `gothic-worldcollision-chunks-contract --d4` to check failed page reads, corrupt geometry, budget limits and re-entry after repair.
 
