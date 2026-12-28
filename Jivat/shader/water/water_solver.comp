@@ -14,7 +14,7 @@ layout(push_constant, std430) uniform Push {
   ivec2 size;   // FILL: cells to write
   uint  offset; // FILL: the first column
   float drag;   // Manning n squared
-  float guide;  // share of the way to the map's current per step
+  float haste;  // how much steeper than it is a river runs
   float hold;   // share of the way to the level at rest per step, in standing water
   float level;  // the same in a river above that level
   float feed;   // and far below it
@@ -126,8 +126,10 @@ vec2 transport(int x, int z) {
   }
 
 // The face between cell a, behind it, and cell b.
-float face(float speed, float current, float pull, float depthA, float depthB, float bedA, float bedB) {
-  speed -= G*Dt/Cell*((bedB+depthB) - (bedA+depthA));
+float face(float speed, float current, float pull, float haste, float depthA, float depthB, float bedA, float bedB) {
+  const float drop  = (bedA+depthA) - (bedB+depthB);
+  // Deep water carries waves as fast as a step allows without any haste.
+  speed += G*Dt/Cell*drop*clamp(FlowDepth/max(max(depthA,depthB),Dry), 1.0, haste);
   const float donor = speed>0 ? depthA : depthB;
   if(donor<=Dry || (depthA<=Dry && bedA>bedB+depthB) || (depthB<=Dry && bedB>bedA+depthA))
     return 0;
@@ -147,9 +149,10 @@ void main() {
     const vec2  t    = transport(0,0);
     const float b0   = bedAt(p);
     const vec4  rest = texelFetch(restMap, at(p), 0);
-    const float pull = max(edge(p), rest.w>0.0 ? 0.0 : push.guide);
-    r.x = face(v[id(0,0)].x + 0.5*(t.x + transport(-1,0).x), rest.y, pull, dx, d0, bedAt(p-ex), b0);
-    r.y = face(v[id(0,0)].y + 0.5*(t.y + transport(0,-1).y), rest.z, pull, dz, d0, bedAt(p-ez), b0);
+    const float pull  = edge(p);
+    const float haste = rest.w>0.0 ? 1.0 : push.haste;
+    r.x = face(v[id(0,0)].x + 0.5*(t.x + transport(-1,0).x), rest.y, pull, haste, dx, d0, bedAt(p-ex), b0);
+    r.y = face(v[id(0,0)].y + 0.5*(t.y + transport(0,-1).y), rest.z, pull, haste, dz, d0, bedAt(p-ez), b0);
     }
   if(p.x==0) r.x = 0;
   if(p.y==0) r.y = 0;

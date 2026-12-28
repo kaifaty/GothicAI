@@ -1634,6 +1634,54 @@ builds or games and background CPU peaked at 9.56% or less. Local logs,
 `.bench-out/regions13/`. A denotes standard, B denotes components.
 Accepted runs were KA2/3/5, KB3/4/5, VA3/4/6 and VB2/3/5.
 
+## Jharkendar portal
+
+Stage 3 uses the original temple triggers. The package associates each direction
+with its destination and entry point in [regional routes](../../../Jivat/data/base_gothic/regional-routes.json).
+Older route overrides inherit the stock list. An explicit empty list restores
+the regular level transition. Other destinations, headless runs and benchmark
+mode retain their existing handling.
+
+Within 30 m of an enabled portal, the session starts reading the scene and
+terrain catalogue for the destination frame, including the Valley when paired.
+It releases a completed request beyond 45 m. Only entering the trigger starts
+travel. The portal effect runs on the application clock while the loader parks
+the old frame, binds the new scene and runs the normal entry scripts. The
+arrival gate checks collision coverage, the view and a safe floor before
+returning control. An in-memory checkpoint preserves the departure session
+until arrival succeeds. Saving is blocked during this handoff because a
+normal save does not contain the departure checkpoint.
+
+### Limitations
+
+Jharkendar retains its own coordinates. The parked frame is saved and inactive.
+The two sides cannot see or simulate each other across the portal. Preparing
+data and keeping a checkpoint temporarily cost memory. The effect can last
+longer on a cold visit. The [bench pair](../../../scripts/bench/README.md#how-it-works-now)
+targets travel behind the gate, save continuity and repeat visits. A full
+chapter playthrough and the temple puzzle require separate coverage.
+
+### Windows verification, 2026-12-28
+
+The first startup rejected an older importer fingerprint. Resolving a fresh
+base with the matching converter and checking both cooked maps and the pass
+pair allowed all three game processes to finish successfully.
+
+- Outbound travel reused prepared data. During the 500 ms view hold the hero
+  had no body or spatial presence. The hero landed at `START_ADDON` with 40 HP.
+- A new process loaded the save in Jharkendar, returned to `EXIT_ADDON` with
+  both journal entries and 1,766 NPCs in the paired world, then revisited
+  `START_ADDON`. The loader reused prepared data for both transitions.
+- For recovery, replace `teleport gate view` with `teleport gate failure` and
+  after the trigger wait 2,300 ms, open the gate and wait for streaming.
+  `world-check NEWWORLD.ZEN`, `teleport check here` and
+  `world-data story NEWWORLD.ZEN check` passed after checkpoint restoration.
+
+The load probe recorded 5.00 s on the first visit, 2.88 s returning and
+1.39 s on re-entry between `change_begin` and `change_end`. These single
+functional samples exclude preparation, checkpoint creation and final
+readiness. No video or frame pacing measurement was taken.
+
 ## Automatic regional streaming
 
 **2026-12-27.** New Gothic II sessions in Khorinis and the Valley use the

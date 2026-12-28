@@ -27,7 +27,8 @@
 #include <vector>
 
 #include "ui/crosshair.h"
-#include "resources.h"
+#include "resourcetypes.h"
+#include "texturestats.h"
 #include "game/constants.h"
 #include "game/meleedodge.h"
 #include "game/ragdollsave.h"
@@ -45,7 +46,7 @@
 #include "physics/physics.h"
 #include "physics/physicmesh.h"
 #include "physics/physicmeshshape.h"
-#include "physics/ragdoll.h"
+#include "physics/ragdollstate.h"
 #include "utils/keycodec.h"
 #include "world/waypoint.h"
 
@@ -59,6 +60,7 @@ class MoveTrigger;
 class Marvin;
 class Npc;
 class PlayerControl;
+class ProtoMesh;
 class Skeleton;
 class Sound;
 class World;
@@ -295,7 +297,7 @@ struct RagdollBench {
   struct SavedNpc {
     Npc* npc = nullptr;
     std::vector<uint8_t> bytes;
-    std::optional<Ragdoll::State> body;
+    std::optional<RagdollState> body;
     std::vector<std::pair<std::string,Tempest::Vec3>> bones;
     Tempest::Vec3 position;
     int hp = 0;
@@ -333,7 +335,7 @@ struct WorldBench {
   bool        deterministic = false;
   uint64_t streamingNearBefore = 0, streamingFarBefore = 0;
   uint64_t streamingPublishedBefore = 0, streamingReleasedBefore = 0;
-  Resources::TextureStats streamingTexturesBefore;
+  ResourceTypes::TextureStats streamingTexturesBefore;
   TextureFlow::Distributions streamingFlowBefore;
   uint64_t streamingVobCreatedBefore = 0, streamingVobReleasedBefore = 0;
   double streamingVobMissingBefore = 0;
@@ -613,7 +615,7 @@ struct Destruction {
   bool destructionSupportTrace=false;
   uint64_t destructionSupportNext=0;
   const Npc* destructionSkinRequest=nullptr;
-  std::unordered_map<const ProtoMesh*,std::vector<Resources::VertexA>> destructionSkinGeometry;
+  std::unordered_map<const ProtoMesh*,std::vector<ResourceTypes::VertexA>> destructionSkinGeometry;
   std::string destructionSkinSample="null";
   Npc* destructionMeleeActor=nullptr;
   Npc* destructionMeleeNpc=nullptr;
@@ -1662,7 +1664,7 @@ bool bodyImpactCommand(BodyImpact& state,const BodyImpactContext& context,const 
 void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl);
 
 void lookFrom(const Tempest::Vec3& org,const Tempest::Vec3& tgt);
-std::string ragdollNativePrecision(const Ragdoll::PartState& part);
+std::string ragdollNativePrecision(const RagdollState::PartState& part);
 std::string ragdollInventory(const Npc& npc,World& world,Inventory::IteratorType type=Inventory::T_Inventory);
 std::string noiseListenerRows(World& world);
 void noiseBegin(World& world,std::string_view phase,const Tempest::Vec3& source);
@@ -1993,7 +1995,7 @@ struct Bench : OverlayBench, CameraBench {
     std::vector<double> publicationTimesMs;
     uint64_t published = 0, released = 0;
     size_t pageUsedBytes = 0, pageFreeBytes = 0, pageRetiredBytes = 0, pageCount = 0;
-    Resources::TextureStats textures;
+    ResourceTypes::TextureStats textures;
     size_t vobNear = 0, vobFar = 0, vobOutside = 0, vobPending = 0, vobNearMissing = 0;
     uint64_t vobCreated = 0, vobReleased = 0;
     double vobPublicationMs = 0, vobNearMissingSeconds = 0;

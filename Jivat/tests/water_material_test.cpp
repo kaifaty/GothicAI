@@ -8,6 +8,7 @@
 #include "graphics/waterfallstream.h"
 #include "asset/worldmesh.h"
 #include "physics/dynamicworld.h"
+#include "physics/livewater.h"
 #include "physics/watervelocityfield.h"
 
 #include <rapidjson/document.h>
@@ -20,6 +21,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -210,6 +212,83 @@ void testWaterfallMaterialContract() {
   }
 }
 
+// The solver's water as the physics sees it: answers come late, the level never leaps, and a lost window fades out.
+void testLiveWater() {
+  LiveWater   live;
+  const float x = -1234.f, z = 5678.f;
+  uint64_t    time = 1000;
+  // A frame of 20 ms: the GPU answers what the frame before asked for.
+  const auto frame = [&](std::optional<float> offset, float speed = 0.f, float cameraX = -1234.f) {
+    if(offset) {
+      std::vector<LiveWater::Block> blocks(live.wanted().begin(), live.wanted().end());
+      LiveWater::Cells cell = {};
+      cell.offset.fill(*offset);
+      cell.rest.fill(300.f);
+      cell.speedX.fill(speed);
+      std::vector<LiveWater::Cells> cells(blocks.size(), cell);
+      live.answer(blocks, cells);
+      }
+    time += 20;
+    live.advance({cameraX, 0, z}, time, {});
+    };
+  require(!live.at(x, z) && live.revision(x, z)==0, "nothing is known before anyone asks");
+  live.ask(x, z);
+  frame({});
+  require(live.wanted().size()==9 && !live.at(x, z), "one asks for his block and those around it, and has the map until the answer");
+  float last = 0.f, most = 0.f;
+  for(int i=0; i<600; ++i) {
+    live.ask(x, z);
+    frame(40.f, 1.5f);
+    const auto s = live.at(x, z);
+    require(s.has_value(), "the answer is there a frame later");
+    most = std::max(most, std::abs(s->calm+s->wave-last));
+    last = s->calm+s->wave;
+    }
+  auto s = live.at(x, z);
+  require(most<=LiveWater::MaxRise*0.02f+1e-3f && std::abs(last-40.f)<0.01f, "the level goes to the solver's without a leap");
+  require(s->covers(300.f) && s->covers(360.f) && !s->covers(420.f), "it belongs to one sheet of water");
+  require(s->flows && std::abs(s->speed.x-1.5f)<1e-4f && live.revision(x, z)!=0, "and so does the current");
+  // The camera jumps away while someone swims there.
+  most = 0.f;
+  for(int i=0; i<600; ++i) {
+    live.ask(x, z);
+    frame({}, 0.f, 90000.f);
+    s = live.at(x, z);
+    require(s.has_value(), "who still asks keeps his water");
+    most = std::max(most, std::abs(s->calm+s->wave-last));
+    last = s->calm+s->wave;
+    }
+  require(most<=LiveWater::MaxRise*0.02f+1e-3f && std::abs(last)<0.01f && !s->flows, "a lost window returns to the map and its current without a leap");
+  for(int i=0; i<70; ++i)
+    frame({});
+  require(live.blocksHeld()==0 && !live.at(x, z), "what nobody asks for is forgotten");
+  // The nearest are asked for first.
+  for(int i=0; i<60; ++i)
+    for(int k=0; k<60; ++k)
+      live.ask(x+float(i-30)*200.f, z+float(k-30)*200.f);
+  frame({});
+  require(live.wanted().size()==LiveWater::MaxBlocks && live.revision(x, z)!=0, "the list is bounded and starts at the camera");
+  // All of them go on asking when the camera comes to another swimmer.
+  const float swimmer = x+4000.f;
+  for(int k=0; k<3; ++k) {
+    for(const auto& b : std::vector<LiveWater::Block>(live.wanted().begin(), live.wanted().end()))
+      live.ask((float(b.x)+0.5f)*LiveWater::BlockCm, (float(b.z)+0.5f)*LiveWater::BlockCm);
+    live.ask(swimmer, z);
+    frame({}, 0.f, swimmer);
+    }
+  require(live.wanted().size()==LiveWater::MaxBlocks && live.revision(swimmer, z)!=0, "a full list yields to the nearest");
+  // Bodies keep their volume in the column the solver gets.
+  for(float volume:{0.01f, 0.1f, 0.5f}) {
+    const auto  b = LiveWater::body({}, 0.f, 30.f, volume, {});
+    require(std::abs(b.height*b.radius*b.radius*3.14159f/3.f-volume)<volume*0.01f, "a body displaces its volume");
+    }
+  live.splash({x, 0, z});
+  require(!live.stirred({x+500.f, 0, z}), "a wave takes its time");
+  for(int i=0; i<150; ++i)
+    frame({});
+  require(live.stirred({x+500.f, 0, z}) && !live.stirred({x+900.f, 0, z}), "and reaches what floats nearby");
+  }
+
 void testWaterVelocityField() {
   namespace fs = std::filesystem;
   const fs::path tmpRoot = fs::temp_directory_path() / "gothic_water_field_unit_test";
@@ -248,7 +327,6 @@ void testWaterVelocityField() {
       "volumes": [
         {
           "name": "pilot",
-          "surface_current": true,
           "min_cm": [0, 0, 0],
           "max_cm": [300, 300, 300],
           "dims": [4, 4, 4],
@@ -265,6 +343,15 @@ void testWaterVelocityField() {
           "dims": [2, 2, 2],
           "max_speed_m_s": 5.0,
           "data": "../escape.wvf"
+        },
+        {
+          "name": "river",
+          "surface_current": true,
+          "min_cm": [0, 0, 0],
+          "max_cm": [300, 300, 300],
+          "dims": [4, 4, 4],
+          "max_speed_m_s": 10.0,
+          "data": "pilot.wvf"
         }
       ]
     })";
@@ -272,7 +359,7 @@ void testWaterVelocityField() {
 
   WaterMaterial::setEnabled(true);
   const auto field = WaterVelocityField::load(tmpRoot);
-  require(field!=nullptr && field->size()==1u, "loaded valid volume and skipped traversal entry");
+  require(field!=nullptr && field->size()==1u, "loaded valid volume and skipped the traversal and the river current");
 
   // Midpoint (150, 150, 150) -> exact trilinear midpoint (1.0, -6.0, 1.5)
   const auto mid = field->sample(Tempest::Vec3(150.f, 150.f, 150.f));
@@ -281,23 +368,6 @@ void testWaterVelocityField() {
           std::fabs(mid.velocityMs.z - 1.5f)<0.01f, "trilinear interpolation at midpoint");
   require(std::fabs(mid.npcScale - 0.75f)<1e-5f && std::fabs(mid.airDrag - 0.85f)<1e-5f,
           "volume npcScale and airDrag preserved");
-
-  // A flat channel has no slope. Moving the map window must not move its current.
-  using namespace RiverFlow;
-  const std::vector<Tri> flat = {
-    makeWaterTri({0,150,0},{300,150,0},{300,150,300},{},{},{},{},false,false),
-    makeWaterTri({0,150,0},{300,150,300},{0,150,300},{},{},{},{},false,false)
-    };
-  auto velocity = [&](int shift) {
-    std::vector<uint8_t> pixels;
-    std::vector<float> heights;
-    const float origin = 150.f-(64.5f+float(shift))*FlowCellSizeCm;
-    require(rasterizeFlowField(flat,{},origin,origin,pixels,heights,field.get()),"flat creek mask");
-    const auto cell = size_t(64+shift)*(size_t(FlowGridSize)+1u);
-    return decodeVel(pixels[cell*4u+1u]);
-    };
-  const float downstream = velocity(0);
-  require(downstream>0.f && downstream==velocity(12),"authored flat current follows world coordinates");
 
   // Outside AABB -> strictly zero
   const auto out = field->sample(Tempest::Vec3(-5.f, 150.f, 150.f));
@@ -544,7 +614,7 @@ void testWaterMap() {
 
   std::array<WaterMap::Cell,1> cell;
   cell[0].add(mesh);
-  const auto map = WaterMap::build(cell, nullptr);
+  const auto map = WaterMap::build(cell);
 
   // Heights.
   const auto level = [&](float x, float z, float from, bool backfaces=false) { return map->above(x, z, from, 20000.f, backfaces); };
@@ -712,7 +782,7 @@ void testWaterBed() {
   std::array<WaterMap::Cell,2> cells;
   cells[0].add(mesh[0]);
   cells[1].add(mesh[1]);
-  const auto  map    = WaterMap::build(cells, nullptr);
+  const auto  map    = WaterMap::build(cells);
   const auto& sheets = map->waterSheets();
   const auto& bodies = map->waterBodies();
   require(sheets.size() == 8 && bodies.size() == 9, "one body in every sheet but the parted one");
@@ -780,6 +850,7 @@ int main() {
     testGpuPackAndSwitch();
     testWaterfallMaterialContract();
     testWaterVelocityField();
+    testLiveWater();
     testWaterMap();
     testWaterBed();
     std::cout << "water_material_test: " << assertions << " assertions passed\n";

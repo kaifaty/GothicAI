@@ -1,4 +1,5 @@
 #include "testbench_internal.h"
+#include "physics/ragdoll.h"
 
 #include <algorithm>
 #include <cctype>
@@ -486,6 +487,35 @@ void waterTorch(Water& state,World& world,Npc& player) {
   state.items.push_back(item);state.ids.insert(id);state.labels[id]="torch";
   event("water_torch_inserted","\"id\":"+std::to_string(id)+",\"item_instance\":"+std::to_string(symbol)+
     ",\"torch_burning\":true,\"surface_cm\":"+ragdollVector(surface)+",\"bodies\":"+waterRows(state,world));
+  }
+
+// A crate falls three metres into the water beside the settled barrel.
+void waterDrop(Water& state,World& world) {
+  const auto bodies=world.physic()->waterBodySnapshot();
+  const auto barrel=std::ranges::find_if(bodies,[&](const auto& body) {
+    return state.labels[body.id]=="barrel" || state.labels[body.parentId]=="barrel";
+    });
+  if(state.caseName!="deep" || barrel==bodies.end()) {arenaAbort("water drop requires the deep-water fixture");return;}
+  const auto at=movablePosition(barrel->transform);
+  Vec3 surface;
+  for(unsigned angle=0;angle<32;++angle) {
+    const auto probe=at+Vec3(std::cos(float(angle)*float(M_PI)/16.f)*250.f,0,std::sin(float(angle)*float(M_PI)/16.f)*250.f);
+    if(!waterProbe(world,probe,220.f,6000.f,surface) || std::ranges::any_of(bodies,[&](const auto& body) {
+         auto delta=movablePosition(body.transform)-surface;delta.y=0;
+         return waterOwns(state,body) && delta.quadLength()<200.f*200.f;
+         }))continue;
+    const auto id=destructionAdd(world,"NW_HARBOUR_CRATE_01.3DS",surface+Vec3(0,300,0));
+    if(!id) {arenaAbort("water drop crate insertion failed");return;}
+    const auto wake=world.physic()->applyMovableVobImpulse(surface+Vec3(0,350,0),100.f,[](const Vec3&,float mass) {
+      return Vec3(0,-.1f*mass,0);
+      });
+    if(wake!=1) {arenaAbort("water drop crate did not fall alone");return;}
+    state.ids.insert(id);state.labels[id]="dropped";
+    lookFrom(at+Vec3(-420,260,-420),(at+surface)*.5f);
+    event("water_drop","\"surface_cm\":"+ragdollVector(surface)+",\"bodies\":"+waterRows(state,world));
+    return;
+    }
+  arenaAbort("water drop has no free water beside the barrel");
   }
 
 void prepareWaterFixture(Water& state,const WaterContext& context,World& world,Npc& player,std::string_view mode) {
@@ -1307,6 +1337,7 @@ bool waterCommand(Water& waterState,const WaterContext& context,const std::vecto
   else if(c=="water-bodies" && a.size()==3 && a[1]=="loot-ready")waterBodiesLootReady(waterState,w,pl,a[2]);
   else if(c=="water-bodies" && a.size()==2 && a[1]=="loot")waterBodiesLoot(waterState,context,w,pl,ctrl);
   else if(c=="water" && a.size()==2 && a[1]=="torch")waterTorch(waterState,w,pl);
+  else if(c=="water" && a.size()==2 && a[1]=="drop")waterDrop(waterState,w);
   else if(c=="water" && a.size()==3 && a[1]=="checkpoint")waterCheckpoint(waterState,context,w,a[2]);
   else if(c=="water" && a.size()==3 && a[1]=="initial")waterInitial(waterState,context,w,pl,ctrl,a[2]);
   else if(c=="water" && a.size()==2 && a[1]=="push-ready")prepareWaterSpell(waterState,context,w,pl,true);

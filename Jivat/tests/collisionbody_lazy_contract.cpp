@@ -390,7 +390,6 @@ std::shared_ptr<const WaterVelocityField> makeTestWaterVelocityField(const std::
       "volumes": [
         {
           "name": "channel",
-          "surface_current": true,
           "min_cm": [-500, -500, -500],
           "max_cm": [500, 500, 500],
           "dims": [2, 2, 2],

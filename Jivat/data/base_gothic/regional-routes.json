@@ -1,5 +1,9 @@
 {
   "southWorld": "OLDWORLD.ZEN", "boundaryZ": -45500, "margin": 100,
+  "portals": [
+    {"from":"NEWWORLD.ZEN", "to":"ADDONWORLD.ZEN", "entry":"START_ADDON"},
+    {"from":"ADDONWORLD.ZEN", "to":"NEWWORLD.ZEN", "entry":"EXIT_ADDON"}
+  ],
   "routes": [
     {
       "start": "NW_PASS_ORKS_12",

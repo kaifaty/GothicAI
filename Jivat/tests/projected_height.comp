@@ -30,7 +30,8 @@ void main() {
   if(i>=27u) {
     vec3 diagonal = vec3(1);
     diagonal[i-27u] = -1.0;
-    samples[i] = vec4(dispWeights(normalize(diagonal)),0);
+    const vec3 w = dispWeights(normalize(diagonal));
+    samples[i] = vec4(w, float(dispPlaneMask(w)));
     return;
     }
   if(i>=24u) {
@@ -46,7 +47,7 @@ void main() {
     if(i==23u)
       face = vec3(0.6,-0.8,0);
     const vec4 tex = vec4(0,0.26,1,0.68); // DXT5nm tangent vector (0.36,-0.48,0.8)
-    samples[i] = vec4(dispPlaneNormal(axis,face,tex),0);
+    samples[i] = vec4(dispPlaneNormal(axis,face,tex),float(dispPlaneMask(dispWeights(face))));
     return;
     }
   vec3 p, n, sn;

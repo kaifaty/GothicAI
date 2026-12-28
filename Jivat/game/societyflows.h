@@ -234,16 +234,22 @@ class FlowReport {
   std::map<std::string,std::vector<uint32_t>> roles, districts;
   std::vector<uint32_t> people;
 
-  static std::string district(const World& w, uint32_t i) {
-    auto point = w.npcs.startPoint[i];
+  static std::string district(const World& w, uint32_t point) {
     if(point>=w.points.size())
       return "unknown";
     point = w.points.graph[point];
     if(point>=w.points.size())
       return "unknown";
+    // Generated homes are each linked to a single public square.
+    if(w.points.name[point].starts_with("HOME_"))
+      for(auto e=w.edgeBegin[point]; e<w.edgeBegin[point+1]; ++e)
+        if(w.points.name[w.edgeTo[e]].starts_with("ZONE_")) {
+          point = w.edgeTo[e];
+          break;
+          }
     const auto& name = w.points.name[point];
     // Khorinis exports waypoint families, not district boundaries.
-    const auto key = name.substr(0,name.find('_',name.starts_with("NW_") ? 3 : 0));
+    const auto key = name.substr(0,name.find('_',name.starts_with("ZONE_") ? 5 : name.starts_with("NW_") ? 3 : 0));
     if(key.empty() || key.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")!=std::string::npos)
       return "unknown";
     return key;
@@ -293,7 +299,8 @@ class FlowReport {
     }
 
   void write(const Sim& sim, Time day, const char* scope, const std::string& name,
-             const std::vector<uint32_t>& ids, bool world=false, uint32_t retailer=NoNpc) {
+             const std::vector<uint32_t>& ids, bool world=false, uint32_t retailer=NoNpc,
+             const ShiftSeconds* shifts=nullptr) {
     const auto& s = sim.s.social;
     int64_t gold=0, food=0, goods=0, shop=0, broke=0, persistent=0;
     Time hungry=0, worst=0;
@@ -326,10 +333,15 @@ class FlowReport {
     out << day << ',' << scope << ',' << name << ',' << n << ',' << gold << ',' << food << ',' << goods << ',' << shop
         << ',' << broke << ',' << persistent << ',' << percentile(10) << ',' << percentile(50) << ',' << percentile(90)
         << ',' << (gold ? weighted/(double(n)*double(gold)) : 0.0) << ',' << hungry << ',' << worst;
-    if(world)
-      out << ',' << s.treasuryGold << ',' << durations.required << ',' << durations.covered << ',' << durations.vacant;
+    out << ',';
+    if(world) {
+      out << s.treasuryGold;
+      shifts = &durations;
+      }
+    if(shifts)
+      out << ',' << shifts->required << ',' << shifts->covered << ',' << shifts->vacant;
     else
-      out << ",,,,";
+      out << ",,,";
     for(auto c:columns)
       out << ',' << sum.*c.value;
     out << ',';
@@ -390,7 +402,7 @@ class FlowReport {
           continue;
         people.push_back(i);
         roles[names[s.socialRole[i]]].push_back(i);
-        districts[district(w,i)].push_back(i);
+        districts[district(w,w.npcs.startPoint[i])].push_back(i);
         }
       }
 
@@ -443,11 +455,19 @@ class FlowReport {
         if(expected!=sim.s.social.treasuryGold)
           throw std::runtime_error("treasury flow mismatch at day "+std::to_string(day));
         write(sim,day,"world","all",people,true);
-        if(day%30==0 || day==7 || day==365 || elapsed==end) {
+        if(day%30==0 || day==7 || day%365==0 || elapsed==end) {
           for(const auto& [name,ids]:roles)
             write(sim,day,"role",name,ids);
+          // A group can have alternative posts. Keep its demand at the first,
+          // even if all members leave or commute from other districts.
+          std::map<std::string,ShiftSeconds> shifts;
+          for(size_t g=0; g<durations.posts.size(); ++g) {
+            const auto key = district(*sim.world,sim.s.social.dutyGroups[g].workPoints[0]);
+            shifts[key].add(durations.posts[g]);
+            districts.try_emplace(key);
+            }
           for(const auto& [name,ids]:districts)
-            write(sim,day,"district",name,ids);
+            write(sim,day,"district",name,ids,false,NoNpc,&shifts[name]);
           for(auto i:people)
             if(sim.s.social.merchantFood.count(i))
               write(sim,day,"shop",std::to_string(i),{i},false,i);

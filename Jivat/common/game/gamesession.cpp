@@ -14,6 +14,8 @@
 #include <Tempest/Log>
 #include <Tempest/MemReader>
 #include <Tempest/MemWriter>
+#include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 
@@ -461,8 +463,19 @@ GameSession::~GameSession() {
   BodyController::reset("load_or_session_destroyed");
   }
 
-void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& screen) {
+void GameSession::requireSaveAllowed() const {
   wrld->requireSinglePlayer();
+  // The departure checkpoint exists only in memory until the landing commits.
+  if(!portalBackup.empty())
+    throw std::runtime_error("Wait for portal arrival before saving");
+  }
+
+void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& screen) {
+  requireSaveAllowed();
+  saveState(fout,name,&screen);
+  }
+
+void GameSession::saveState(Serialize& fout,std::string_view name,const Pixmap* screen) {
   SaveGameHeader hdr;
   hdr.version   = Serialize::Current;
   hdr.name      = name;
@@ -493,8 +506,10 @@ void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& scr
     fout.write(i.name);
   }
 
-  fout.setEntry("preview.jpg");
-  fout.write(std::tie(screen,"jpg"));
+  if(screen) {
+    fout.setEntry("preview.jpg");
+    fout.write(std::tie(*screen,"jpg"));
+    }
 
   fout.setEntry("game/session");
   fout.write(ticks,wrldTime,wrldTimePart,wrld->name());
@@ -874,6 +889,42 @@ const WorldRegions* GameSession::worldRegions() {
   return regions.get();
   }
 
+bool GameSession::allowPair(std::string_view destination,const WorldStateStorage& saved) const {
+  // A parked single-region snapshot keeps the other side separate.
+  if(!saved.isEmpty())
+    return saved.region.frame!=nullptr;
+  const auto* region=WorldRegions::find(destination);
+  return region && !isWorldKnown(WorldRegions::neighbour(*region).world);
+  }
+
+std::unique_ptr<GameSession> GameSession::restorePortal(std::unique_ptr<GameSession>&& game) {
+  auto backup=std::move(game->portalBackup);
+  game.reset();
+  Tempest::MemReader rd{backup};
+  Serialize archive{rd};
+  auto restored=Gothic::inst().createRpgSession(archive);
+  restored->portalBlocked=true;
+  Log::i("[portal] restored departure");
+  return restored;
+  }
+
+bool GameSession::preparePortal(std::string_view destination) {
+  const auto& saved=findStorage(destination);
+  const std::string_view frame=saved.isEmpty() ? destination : std::string_view(saved.name);
+  if(portalFiles.valid())
+    return portalFrame==frame;
+  try {
+    portalFrame=frame;
+    portalFiles=World::prepare(frame,allowPair(destination,saved));
+    if(portalFiles.valid())
+      Log::i("[portal] preparing ",portalFrame);
+    }
+  catch(const std::exception& e) {
+    Log::e("[portal] preparation unavailable: ",e.what());
+    }
+  return portalFiles.valid();
+  }
+
 void GameSession::changeWorld(std::string_view world, std::string_view wayPoint) {
   chWorld.zen = world;
   chWorld.wp  = wayPoint;
@@ -1074,6 +1125,14 @@ bool GameSession::step(uint64_t dt, const std::function<void()>* commands) {
   if(activeRules)
     activeRules->tick(dt);
   wrld->tick(dt,installed);
+  if(!portalBackup.empty()) {
+    if(wrld->returningFromTeleport()) {
+      Gothic::inst().startLoad("",restorePortal,true);
+      return true;
+      }
+    if(!wrld->teleporting())
+      std::vector<uint8_t>().swap(portalBackup);
+    }
   if(modRuntime.hasMods() && wrld!=nullptr) {
     wrld->syncModBindingsIfNeeded();
     modkit::RealWorldAdapter adapter(*wrld);
@@ -1096,6 +1155,23 @@ bool GameSession::step(uint64_t dt, const std::function<void()>* commands) {
     return true;
     }
 
+  // Only keep one approach resident. Never wait for an abandoned read on a game tick.
+  if(chWorld.zen.empty() && ticks>=nextPortalCheck && wrld->player() && !wrld->teleporting()) {
+    nextPortalCheck=ticks+250;
+    if(portalBlocked && wrld->nearbyPortal(wrld->player()->position(),200.f).empty())
+      portalBlocked=false;
+    const auto target=wrld->nearbyPortal(wrld->player()->position(),portalFiles.valid() ? 4500.f : 3000.f);
+    const auto* layout=target.empty() ? nullptr : worldRegions();
+    const auto* route=layout ? layout->portal(wrld->storyWorld(),target) : nullptr;
+    if(!portalFiles.valid()) {
+      if(route) preparePortal(route->to);
+      }
+    else if(!route && portalFiles.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
+      portalFiles={};
+      portalFrame.clear();
+      }
+    }
+
   if(!chWorld.zen.empty()) {
     try {
       wrld->requireSinglePlayer();
@@ -1107,7 +1183,7 @@ bool GameSession::step(uint64_t dt, const std::function<void()>* commands) {
       }
     for(auto& c:chWorld.zen)
       c = GothicText::asciiLower(c);
-    size_t beg = chWorld.zen.rfind('\\');
+    size_t beg = chWorld.zen.find_last_of("/\\");
     size_t end = chWorld.zen.rfind('.');
 
     std::string wname;
@@ -1122,11 +1198,47 @@ bool GameSession::step(uint64_t dt, const std::function<void()>* commands) {
     if(Resources::hasWorld(w)) {
       string_frm name("LOADING_",wname,".TGA"); // format load-screen name, like "LOADING_OLDWORLD.TGA"
 
-      Gothic::inst().startLoad(name,[this](std::unique_ptr<GameSession>&& game){
-        auto ret = implChangeWorld(std::move(game),chWorld.zen,chWorld.wp);
-        chWorld.zen.clear();
-        return ret;
-        });
+      const auto* layout=chWorld.wp.empty() ? nullptr : worldRegions();
+      const auto* route=layout ? layout->portal(wrld->storyWorld(),w) : nullptr;
+      if(route && route->entry==chWorld.wp && portalBlocked) {
+        chWorld={};
+        return true;
+        }
+      const bool portal=route && route->entry==chWorld.wp && preparePortal(route->to);
+      if(portal)
+        chWorld.zen=route->to;
+      Gothic::inst().startLoad(name,[this,portal](std::unique_ptr<GameSession>&& game){
+        auto request=std::move(chWorld);
+        chWorld={};
+        auto files=std::move(portalFiles);
+        portalFrame.clear();
+        std::shared_ptr<PreparedWorld> prepared;
+        if(portal) {
+          try {
+            prepared=files.get();
+            // The local teleport fallback cannot return across coordinate frames.
+            // Retain a session checkpoint only until the landing is committed.
+            Tempest::MemWriter writer{portalBackup};
+            Serialize archive{writer};
+            saveState(archive,"Portal",nullptr);
+            }
+          catch(const std::exception& e) {
+            // The old region is still intact. No leave or entry hooks have fired.
+            portalBackup.clear();
+            portalBlocked=true;
+            Log::e("[portal] cannot prepare destination: ",e.what());
+            return std::move(game);
+            }
+          }
+        try {
+          return implChangeWorld(std::move(game),request.zen,request.wp,std::move(prepared));
+          }
+        catch(const std::exception& e) {
+          if(!portal) throw;
+          Log::e("[portal] destination failed: ",e.what());
+          return restorePortal(std::move(game));
+          }
+        },portal);
       }
     }
   return true;
@@ -1137,8 +1249,9 @@ void GameSession::setTimeMultiplyer(float t) {
   }
 
 auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
-                                  std::string_view world, std::string_view wayPoint) -> std::unique_ptr<GameSession> {
-  size_t           cut = world.rfind('\\');
+                                  std::string_view world, std::string_view wayPoint,
+                                  std::shared_ptr<PreparedWorld> prepared) -> std::unique_ptr<GameSession> {
+  size_t           cut = world.find_last_of("/\\");
   std::string_view w   = world;
   if(cut!=std::string::npos)
     w = world.substr(cut+1);
@@ -1179,10 +1292,8 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
     Gothic::inst().setLoadingProgress(v);
     };
 
-  // A parked single-region snapshot also keeps the other side separate.
-  const bool allowPair=wss.isEmpty() ? destination && !isWorldKnown(WorldRegions::neighbour(*destination).world)
-                                     : wss.region.frame!=nullptr;
-  auto ret=std::make_unique<World>(*this,*activeRules,w,wss.isEmpty(),loadProgress,allowPair);
+  const bool portal=bool(prepared);
+  auto ret=std::make_unique<World>(*this,*activeRules,w,wss.isEmpty(),loadProgress,allowPair(w,wss),std::move(prepared));
   setWorld(std::move(ret));
 
   probeT = LoadProbe::now();
@@ -1195,7 +1306,11 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
     LoadProbe::mark("change_restore_state",LoadProbe::msSince(probeT),"bytes="+std::to_string(wss.storage.size()));
 
   // Hero placement uses the frame's waypoint namespace. Entry scripts keep the original name.
-  hdata.putToWorld(*wrld,wrld->portalTarget(destination,wayPoint));
+  const auto target=wrld->portalTarget(destination,wayPoint);
+  const auto* landing=portal ? wrld->findPoint(target,false) : nullptr;
+  if(portal && !landing)
+    throw std::runtime_error("Portal arrival point missing: "+target);
+  hdata.putToWorld(*wrld,target);
   if(auto hero = wrld->player())
     activeRules->setInstanceNPC("HERO",*hero);
 
@@ -1222,6 +1337,14 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
   resetWorldCamera(*cam,*wrld);
   wrld->updateLandscape(*cam);
   wrld->updateNpcSimTiers();
+  if(landing) {
+    // Prime the startup collision window before switching to the asynchronous
+    // teleport gate. It owns the hero until the near view and floor are ready.
+    uint64_t installed=0;
+    if(!wrld->preparePhysicsStep(0,installed) || !wrld->teleportPlayer(*landing))
+      throw std::runtime_error("Cannot begin portal arrival at "+target);
+    Log::i("[portal] arriving ",target);
+    }
   if(LoadProbe::enabled())
     LoadProbe::mark("change_end");
   Log::i("Done loading world[",world,"]");

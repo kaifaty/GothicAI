@@ -756,11 +756,11 @@ void main() {
       // must stay on the undisplaced surface throughout the distance fade.
       if((bFlags & BK_FRINGE) != 0u) {
         shInp.pos = basePositions * weights;
-        visProjectionPlanes(proj, shInp.pos, normal, basePositions * dx, basePositions * dy);
+        visProjectionPlanes(proj, shInp.pos, normal, basePositions * dx, basePositions * dy, true);
         }
       } else
 #endif
-      visProjectionPlanes(proj, pos, normal, dpdx, dpdy);
+      visProjectionPlanes(proj, pos, normal, dpdx, dpdy, false);
     }
   float pomHeight = 1.0;
   if(!skipPaint && (scene.viewFlags2 & VF2_PARALLAX) != 0u &&
@@ -811,17 +811,33 @@ void main() {
     const mat3x2 gx = dispPlanes((basePositions * dx) * (scale * scene.mipGradScale));
     const mat3x2 gy = dispPlanes((basePositions * dy) * (scale * scene.mipGradScale));
     nonuniformEXT uint mapId = bucketId;
-    for(int axis = 0; axis < 3; ++axis) {
-      if(w[axis] <= 0.0)
-        continue;
+    uint axes = dispPlaneMask(w);
+    const bool singlePlane = (axes & (axes - 1u)) == 0u;
+    const bool hasOrm = (bFlags & BK_ORM) != 0u;
+    const bool hasNormal = (bFlags & BK_NORMAL) != 0u;
+    // Visit active planes in XYZ order, even when neighbouring pixels use different axes.
+    while(axes != 0u) {
+      const int axis = findLSB(axes);
       const vec2 st = planes[axis], sx = gx[axis], sy = gy[axis];
-      t += w[axis] * textureGrad(sampler2D(textureMain[diffuseTexId], samplerMain), st, sx, sy);
-      if((bFlags & BK_ORM) != 0u)
-        reliefOrm += w[axis] * textureGrad(sampler2D(textureOrm[mapId], samplerMain), st, sx, sy).rgb;
-      if((bFlags & BK_NORMAL) != 0u) {
+      const vec4 color = textureGrad(sampler2D(textureMain[diffuseTexId], samplerMain), st, sx, sy);
+      vec3 orm = vec3(0.0), mapped = vec3(0.0);
+      if(hasOrm)
+        orm = textureGrad(sampler2D(textureOrm[mapId], samplerMain), st, sx, sy).rgb;
+      if(hasNormal) {
         const vec4 tex = textureGrad(sampler2D(textureNormal[mapId], samplerMain), st, sx, sy);
-        reliefNormal += w[axis] * dispPlaneNormal(axis, n, tex);
+        mapped = dispPlaneNormal(axis, n, tex);
         }
+      if(singlePlane) {
+        t = color;
+        reliefOrm = orm;
+        reliefNormal = mapped;
+        break;
+        }
+      const float weight = w[axis];
+      t += weight * color;
+      reliefOrm += weight * orm;
+      reliefNormal += weight * mapped;
+      axes &= axes - 1u;
       }
 #endif
     } else if(isAntitile) {

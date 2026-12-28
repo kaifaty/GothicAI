@@ -916,6 +916,7 @@ bool Gothic::finishLoading() {
     return false;
   if(loadingFlag.compare_exchange_strong(state,LoadState::Idle)){
     loaderTh.join();
+    inPortal=false;
     if(baseLoadError) std::rethrow_exception(std::exchange(baseLoadError,{}));
 #if defined(__GLIBC__)
     const bool loadedWorld = state==LoadState::Finalize && loadingWorld && pendingGame!=nullptr;
@@ -947,8 +948,10 @@ void Gothic::startSave(Tempest::Texture2d&& tex,
   }
 
 void Gothic::startLoad(std::string_view banner,
-                       const std::function<std::unique_ptr<GameSession>(std::unique_ptr<GameSession>&&)> f) {
-  implStartLoadSave(banner,true,f);
+                       const std::function<std::unique_ptr<GameSession>(std::unique_ptr<GameSession>&&)> f,bool portal) {
+  if(checkLoading()!=LoadState::Idle) return;
+  inPortal=portal;
+  implStartLoadSave(portal ? std::string_view{} : banner,true,f);
   }
 
 void Gothic::implStartLoadSave(std::string_view banner,
@@ -1023,6 +1026,7 @@ void Gothic::implStartLoadSave(std::string_view banner,
 void Gothic::cancelLoading() {
   if(loadingFlag.load()!=LoadState::Idle){
     loaderTh.join();
+    inPortal=false;
     loadingFlag.store(LoadState::Idle);
     // the loader may have finished a session: hand it over, so the caller unloads it
     // while Gothic::inst() is valid, not ~Gothic after the instance is gone

@@ -1,0 +1,68 @@
+# A crate falls beside a barrel at rest on deep water. Its wave must rock the barrel.
+seed 73013
+cheat god
+set time 12 0
+movable on
+destruction off
+water on
+overlay off
+view full
+water setup deep
+wait 45000
+water checkpoint calm
+rec water-wave
+wait 500
+water drop
+wait 200
+water checkpoint w1
+wait 200
+water checkpoint w2
+wait 200
+water checkpoint w3
+wait 200
+water checkpoint w4
+wait 200
+water checkpoint w5
+wait 200
+water checkpoint w6
+wait 200
+water checkpoint w7
+wait 200
+water checkpoint w8
+wait 200
+water checkpoint w9
+wait 200
+water checkpoint w10
+wait 200
+water checkpoint w11
+wait 200
+water checkpoint w12
+wait 200
+water checkpoint w13
+wait 200
+water checkpoint w14
+wait 200
+water checkpoint w15
+wait 200
+water checkpoint w16
+wait 200
+water checkpoint w17
+wait 200
+water checkpoint w18
+wait 200
+water checkpoint w19
+wait 200
+water checkpoint w20
+wait 200
+water checkpoint w21
+wait 200
+water checkpoint w22
+wait 200
+water checkpoint w23
+wait 200
+water checkpoint w24
+wait 200
+water checkpoint w25
+wait 5000
+water checkpoint after
+stop

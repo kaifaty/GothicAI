@@ -198,7 +198,9 @@ class Gothic final : public GameServices, public GameHost {
 
     LoadState    checkLoading() const;
     bool         finishLoading();
-    void         startLoad(std::string_view banner, const std::function<std::unique_ptr<GameSession>(std::unique_ptr<GameSession>&&)> f);
+    bool         portalTransit() const { return inPortal; }
+    void         startLoad(std::string_view banner, const std::function<std::unique_ptr<GameSession>(std::unique_ptr<GameSession>&&)> f,
+                           bool portal=false);
     void         startSave(Tempest::Texture2d&& tex, const std::function<std::unique_ptr<GameSession>(std::unique_ptr<GameSession>&&)> f);
     void         cancelLoading();
 
@@ -337,6 +339,7 @@ class Gothic final : public GameServices, public GameHost {
 
     Tempest::Texture2d                      loadTex;
     Tempest::Texture2d                      saveTex;
+    bool                                    inPortal = false;
     std::atomic_int                         loadProgress{0};
     std::thread                             loaderTh;
     std::exception_ptr                      baseLoadError;

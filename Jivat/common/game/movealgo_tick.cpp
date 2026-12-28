@@ -6,6 +6,7 @@
 #include "world/world.h"
 #include "world/benchhooks.h"
 
+#include <limits>
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -43,12 +44,14 @@ struct MoveAlgo::LegacyTickCtx final {
   };
 
 void MoveAlgo::applyWaterFlow(LegacyTickCtx& ctx) {
-  if(ctx.dead || canFlyOverWater() || ctx.dt==0)
+  if(ctx.dead || canFlyOverWater() || ctx.dt==0 || !(ctx.swim || ctx.dive || ctx.state==InWater || ctx.grav))
     return;
 
   const float chest = waterDepthChest();
-  const float immersed = ctx.state==InWater ? std::clamp(waterRay(ctx.pos0)-ctx.pos0.y,0.f,chest) : chest;
-  const auto wFlow = npc.world().physic()->waterVelocityAt(ctx.pos0 + Tempest::Vec3(0, immersed, 0));
+  const bool  wet   = ctx.swim || ctx.dive || ctx.state==InWater;
+  const float level = wet ? waterRay(ctx.pos0) : -std::numeric_limits<float>::infinity();
+  const float immersed = ctx.state==InWater ? std::clamp(level-ctx.pos0.y,0.f,chest) : chest;
+  const auto wFlow = npc.world().physic()->waterVelocityAt(ctx.pos0 + Tempest::Vec3(0, immersed, 0), level);
   if(wFlow.velocityMs.quadLength()<=1e-4f)
     return;
 
