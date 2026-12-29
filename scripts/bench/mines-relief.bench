@@ -1,0 +1,100 @@
+# Original wedge in regional-52 versus the local _05 colour match.
+# @timeout 1200
+# @world OLDWORLD.ZEN
+seed 73013
+cheat god
+overlay off
+ui off
+view full
+walkmode run
+watch player
+world-check OLDWORLD.ZEN
+set time 16 30
+cam game
+goto pos -31900 737 4856
+clear 3000
+cam lift off
+cam at -31900 897 4856 -31475 1135 4120
+streaming wait
+wait 4200
+shot ice-start
+wait 500
+rec ice-slide
+cam fly -31600 1027 5056 -31475 1135 4120 5000
+wait 5400
+stop
+wait 500
+shot ice
+wait 500
+cluster-lod base
+wait 1900
+shot ice-l0
+wait 500
+cluster-lod normal
+set time 12 0
+wait 3400
+shot ice-noon
+wait 500
+cam fly -32150 1500 5500 -31475 1135 4120 3200
+wait 3800
+shot ice-wide
+wait 500
+cam game
+set time 16 30
+goto pos 17254 5784 -36849
+clear 3000
+cam lift off
+cam at 17254 5944 -36849 17034 6182 -36028
+streaming wait
+wait 4000
+shot ridge
+wait 500
+rec panorama
+cam fly 17254 6300 -36849 17854 5950 -36028 3200
+wait 3600
+stop
+wait 500
+shot ridge-end
+wait 500
+cam game
+goto pos -11013 -859 4827
+clear 3000
+cam lift off
+cam at -11013 -699 4827 -11834 -461 5047
+streaming wait
+wait 4000
+shot mountain
+wait 500
+cam game
+goto FIREDRAGON
+clear 3000
+cam lift off
+cam at 4116 7280 -18799 4840 7590 -20100
+streaming wait
+wait 4100
+shot volcano
+wait 500
+cam game
+goto PLATEAU_ROUND_TO_HUT
+clear 3000
+cam lift off
+cam at 10191 7516 -26621 11691 8100 -26921
+streaming wait
+wait 4100
+shot plateau
+wait 500
+cam at 10191 7516 -26621 9200 7600 -27821
+wait 2400
+shot plateau-side
+wait 500
+cam game
+world NEWWORLD.ZEN
+world-check NEWWORLD.ZEN
+goto pos 23244 997.9 -10263.6
+clear 1200
+cam lift off
+cam at 23244 1150 -10264 23469 1129 -10208
+streaming wait
+wait 4100
+shot valley-control
+wait 500
