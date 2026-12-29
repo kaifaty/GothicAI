@@ -119,6 +119,34 @@ double since(Clock::time_point from) {
   return std::chrono::duration<double>(Clock::now()-from).count();
   }
 
+// A signed shift gives the permitted routine priority over discretionary
+// activities. Keep the Teacher's choice for urgent needs or unfinished work.
+void honorCounter(const Society::Sim& sim,const Society::DecisionBatch& batch,std::vector<Society::Choice>& choices) {
+  using namespace Society;
+  const auto& c = sim.counter;
+  const auto& w = *sim.world;
+  const auto now = sim.s.now;
+  const auto close = c.opening+4*3600;
+  if(!c.reserved || now<c.opening || now>=close)
+    return;
+  for(size_t row=0; row<batch.size(); ++row) {
+    auto& choice = choices[row];
+    if(choice.npc!=c.relief || choice.option==0)
+      continue;
+    const auto at = row*batch.stride;
+    const auto& routine = batch.menu[at];
+    if(!batch.mask[at] || routine.type!=OptionType::Routine || routine.point!=c.point ||
+       now+routine.travel>=close || sim.s.mode[c.relief]==uint8_t(Mode::Chosen))
+      return;
+    for(size_t k=0; k<needCount(w); ++k)
+      if(w.config.needs.id[k]!="work" && needLevel(sim,c.relief,k)<=w.config.needs.critical[k])
+        return;
+    choice.option = 0;
+    choice.by = Chooser::External;
+    return;
+    }
+  }
+
 // Change only the priority of existing allowed choices. Arrival and settlement
 // still run through the same simulation as the control.
 struct DutyTrial {
@@ -507,6 +535,8 @@ int main(int argc, char** argv) {
         if(policy=="teacher")
           Society::teacher(sim,batch,choices); else
           Society::randomPolicy(sim,batch,choices);
+        if(contracts)
+          honorCounter(sim,batch,choices);
         if(dutyTrial)
           trial.choose(sim,batch,choices,*dutyTrial=="meal");
         if(access)
