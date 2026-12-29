@@ -239,13 +239,14 @@
         }
       ]
     },
-    "positive_vec3": {
+    "coord_vec3": {
       "oneOf": [
         {
           "type": "array",
           "items": {
             "type": "number",
-            "exclusiveMinimum": 0
+            "minimum": -1000000,
+            "maximum": 1000000
           },
           "minItems": 3,
           "maxItems": 3
@@ -260,15 +261,57 @@
           "properties": {
             "x": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "minimum": -1000000,
+              "maximum": 1000000
             },
             "y": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "minimum": -1000000,
+              "maximum": 1000000
             },
             "z": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "minimum": -1000000,
+              "maximum": 1000000
+            }
+          }
+        }
+      ]
+    },
+    "positive_vec3": {
+      "oneOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        {
+          "type": "object",
+          "required": [
+            "x",
+            "y",
+            "z"
+          ],
+          "properties": {
+            "x": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000
+            },
+            "y": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000
+            },
+            "z": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000
             }
           }
         }
@@ -375,30 +418,40 @@
           ]
         },
         "center": {
-          "$ref": "#/$defs/vec3"
+          "$ref": "#/$defs/coord_vec3"
         },
         "half_extents": {
           "$ref": "#/$defs/positive_vec3"
         },
         "radius": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "exclusiveMinimum": 0,
+          "maximum": 1000000
         },
         "half_height": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "exclusiveMinimum": 0,
+          "maximum": 1000000
         },
         "default_level": {
-          "type": "number"
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
         },
         "level": {
-          "type": "number"
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
         },
         "min_level": {
-          "type": "number"
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
         },
         "max_level": {
-          "type": "number"
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
         },
         "viscosity": {
           "type": "number",
@@ -493,11 +546,12 @@
           "minLength": 1
         },
         "pos": {
-          "$ref": "#/$defs/vec3"
+          "$ref": "#/$defs/coord_vec3"
         },
         "radius": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "exclusiveMinimum": 0,
+          "maximum": 1000000
         },
         "rate": {
           "type": "number",

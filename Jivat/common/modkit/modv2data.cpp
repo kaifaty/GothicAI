@@ -2411,6 +2411,12 @@ bool validateWaterBodyDef(const WaterBodyDef& b, std::string_view fieldPrefix,
     error = formatWaterError(filePath, std::string(fieldPrefix) + ".center", "must be finite");
     return false;
     }
+  if(std::abs(b.center.x) > kMaxWaterCoordCm ||
+     std::abs(b.center.y) > kMaxWaterCoordCm ||
+     std::abs(b.center.z) > kMaxWaterCoordCm) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".center", "components must have |v| <= 1000000");
+    return false;
+    }
   switch(b.shape) {
     case WaterBodyShape::Box:
       if(!b.hasHalfExtents) {
@@ -2421,22 +2427,30 @@ bool validateWaterBodyDef(const WaterBodyDef& b, std::string_view fieldPrefix,
         error = formatWaterError(filePath, std::string(fieldPrefix) + ".half_extents", "components must be finite and > 0");
         return false;
         }
+      if(b.halfExtents.x > kMaxWaterCoordCm ||
+         b.halfExtents.y > kMaxWaterCoordCm ||
+         b.halfExtents.z > kMaxWaterCoordCm) {
+        error = formatWaterError(filePath, std::string(fieldPrefix) + ".half_extents", "components must be <= 1000000");
+        return false;
+        }
       break;
     case WaterBodyShape::Cylinder:
       if(!b.hasRadius) {
         error = formatWaterError(filePath, std::string(fieldPrefix) + ".radius", "required for shape 'cylinder'");
         return false;
         }
-      if(!std::isfinite(b.radius) || b.radius <= 0.f) {
-        error = formatWaterError(filePath, std::string(fieldPrefix) + ".radius", "must be finite and > 0");
+      if(!std::isfinite(b.radius) || b.radius <= 0.f || b.radius > kMaxWaterCoordCm) {
+        error = formatWaterError(filePath, std::string(fieldPrefix) + ".radius",
+                                 b.radius > kMaxWaterCoordCm ? "must be <= 1000000" : "must be finite and > 0");
         return false;
         }
       if(!b.hasHalfHeight) {
         error = formatWaterError(filePath, std::string(fieldPrefix) + ".half_height", "required for shape 'cylinder'");
         return false;
         }
-      if(!std::isfinite(b.halfHeight) || b.halfHeight <= 0.f) {
-        error = formatWaterError(filePath, std::string(fieldPrefix) + ".half_height", "must be finite and > 0");
+      if(!std::isfinite(b.halfHeight) || b.halfHeight <= 0.f || b.halfHeight > kMaxWaterCoordCm) {
+        error = formatWaterError(filePath, std::string(fieldPrefix) + ".half_height",
+                                 b.halfHeight > kMaxWaterCoordCm ? "must be <= 1000000" : "must be finite and > 0");
         return false;
         }
       break;
@@ -2445,8 +2459,9 @@ bool validateWaterBodyDef(const WaterBodyDef& b, std::string_view fieldPrefix,
         error = formatWaterError(filePath, std::string(fieldPrefix) + ".radius", "required for shape 'sphere'");
         return false;
         }
-      if(!std::isfinite(b.radius) || b.radius <= 0.f) {
-        error = formatWaterError(filePath, std::string(fieldPrefix) + ".radius", "must be finite and > 0");
+      if(!std::isfinite(b.radius) || b.radius <= 0.f || b.radius > kMaxWaterCoordCm) {
+        error = formatWaterError(filePath, std::string(fieldPrefix) + ".radius",
+                                 b.radius > kMaxWaterCoordCm ? "must be <= 1000000" : "must be finite and > 0");
         return false;
         }
       break;
@@ -2457,26 +2472,34 @@ bool validateWaterBodyDef(const WaterBodyDef& b, std::string_view fieldPrefix,
                              "either 'default_level' or 'level' is required");
     return false;
     }
-  if(!std::isfinite(b.minLevel)) {
-    error = formatWaterError(filePath, std::string(fieldPrefix) + ".min_level", "must be finite");
+  if(!std::isfinite(b.minLevel) || std::abs(b.minLevel) > kMaxWaterCoordCm) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".min_level",
+                             std::isfinite(b.minLevel) ? "must have |v| <= 1000000" : "must be finite");
     return false;
     }
-  if(!std::isfinite(b.maxLevel)) {
-    error = formatWaterError(filePath, std::string(fieldPrefix) + ".max_level", "must be finite");
+  if(!std::isfinite(b.maxLevel) || std::abs(b.maxLevel) > kMaxWaterCoordCm) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".max_level",
+                             std::isfinite(b.maxLevel) ? "must have |v| <= 1000000" : "must be finite");
     return false;
     }
   if(b.maxLevel < b.minLevel) {
     error = formatWaterError(filePath, std::string(fieldPrefix) + ".max_level", "must be >= min_level");
     return false;
     }
-  if(!std::isfinite(b.defaultLevel) || b.defaultLevel < b.minLevel || b.defaultLevel > b.maxLevel) {
+  if(!std::isfinite(b.defaultLevel) || std::abs(b.defaultLevel) > kMaxWaterCoordCm ||
+     b.defaultLevel < b.minLevel || b.defaultLevel > b.maxLevel) {
     error = formatWaterError(filePath, std::string(fieldPrefix) + ".default_level",
-                             "must be within [min_level, max_level]");
+                             (std::isfinite(b.defaultLevel) && std::abs(b.defaultLevel) > kMaxWaterCoordCm)
+                                 ? "must have |v| <= 1000000"
+                                 : "must be within [min_level, max_level]");
     return false;
     }
-  if(!std::isfinite(b.level) || b.level < b.minLevel || b.level > b.maxLevel) {
+  if(!std::isfinite(b.level) || std::abs(b.level) > kMaxWaterCoordCm ||
+     b.level < b.minLevel || b.level > b.maxLevel) {
     error = formatWaterError(filePath, std::string(fieldPrefix) + ".level",
-                             "must be within [min_level, max_level]");
+                             (std::isfinite(b.level) && std::abs(b.level) > kMaxWaterCoordCm)
+                                 ? "must have |v| <= 1000000"
+                                 : "must be within [min_level, max_level]");
     return false;
     }
   if(!std::isfinite(b.viscosity) || b.viscosity < 0.f || b.viscosity > kMaxWaterViscosity) {
@@ -2516,8 +2539,15 @@ bool validateWaterPortDef(const WaterPortDef& p, std::string_view fieldPrefix,
     error = formatWaterError(filePath, std::string(fieldPrefix) + ".pos", "must be finite");
     return false;
     }
-  if(!std::isfinite(p.radius) || p.radius <= 0.f) {
-    error = formatWaterError(filePath, std::string(fieldPrefix) + ".radius", "must be > 0");
+  if(std::abs(p.pos.x) > kMaxWaterCoordCm ||
+     std::abs(p.pos.y) > kMaxWaterCoordCm ||
+     std::abs(p.pos.z) > kMaxWaterCoordCm) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".pos", "components must have |v| <= 1000000");
+    return false;
+    }
+  if(!std::isfinite(p.radius) || p.radius <= 0.f || p.radius > kMaxWaterCoordCm) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".radius",
+                             p.radius > kMaxWaterCoordCm ? "must be <= 1000000" : "must be > 0");
     return false;
     }
   if(!std::isfinite(p.rate) || p.rate < 0.f || p.rate > kMaxWaterRateCmS) {

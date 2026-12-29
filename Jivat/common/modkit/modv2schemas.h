@@ -209,6 +209,7 @@ inline constexpr size_t kMaxWaterSinksPerWorld   = 512;
 inline constexpr float  kMaxWaterFlowCmS         = 1.0e5f;
 inline constexpr float  kMaxWaterRateCmS         = 1.0e5f;
 inline constexpr float  kMaxWaterViscosity       = 1.0e4f;
+inline constexpr float  kMaxWaterCoordCm         = 1.0e6f;
 
 struct WorldWaterDef final {
   std::vector<WaterBodyDef> bodies;

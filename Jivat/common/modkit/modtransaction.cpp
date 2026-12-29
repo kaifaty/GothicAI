@@ -16,11 +16,18 @@ namespace {
 constexpr float kMaxWaterFlowCmS   = 1.0e5f;
 constexpr float kMaxWaterRateCmS   = 1.0e5f;
 constexpr float kMaxWaterViscosity = 1.0e4f;
+constexpr float kMaxWaterCoordCm   = 1.0e6f;
 
 bool validateWaterOpBounds(const TxWaterOp& op, std::string& error) {
-  if(op.hasLevel && !std::isfinite(op.level)) {
-    error = "set_water_level: level must be finite";
-    return false;
+  if(op.hasLevel) {
+    if(!std::isfinite(op.level)) {
+      error = "set_water_level: level must be finite";
+      return false;
+      }
+    if(std::abs(op.level) > kMaxWaterCoordCm) {
+      error = "set_water_level: level magnitude exceeds max coordinate limit (1000000 cm)";
+      return false;
+      }
     }
   if(op.hasFlow) {
     if(!std::isfinite(op.flow.x) || !std::isfinite(op.flow.y) || !std::isfinite(op.flow.z)) {
@@ -54,9 +61,15 @@ bool validateWaterOpBounds(const TxWaterOp& op, std::string& error) {
       return false;
       }
     }
-  if(op.hasRadius && (!std::isfinite(op.radius) || op.radius <= 0.f)) {
-    error = "water port radius must be finite and > 0";
-    return false;
+  if(op.hasRadius) {
+    if(!std::isfinite(op.radius) || op.radius <= 0.f) {
+      error = "water port radius must be finite and > 0";
+      return false;
+      }
+    if(op.radius > kMaxWaterCoordCm) {
+      error = "water port radius exceeds max coordinate limit (1000000 cm)";
+      return false;
+      }
     }
   return true;
   }

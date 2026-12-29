@@ -755,6 +755,18 @@ bool applyWorldPath(WorldDef& w, const std::vector<PathSeg>& segs, std::string_v
         }
       return true;
       };
+    auto patchBoundedCoordVec3 = [&](Vec3f& vec, const std::vector<PathSeg>& s, size_t idx,
+                                    const rapidjson::Value& v, std::string_view fp, std::string& err) {
+      if(!patchFiniteVec3(vec, s, idx, v, fp, err))
+        return false;
+      if(std::abs(vec.x) > kMaxWaterCoordCm ||
+         std::abs(vec.y) > kMaxWaterCoordCm ||
+         std::abs(vec.z) > kMaxWaterCoordCm) {
+        err = std::string(fp) + ": components must have |v| <= 1000000";
+        return false;
+        }
+      return true;
+      };
     auto patchPortList = [&](std::vector<WaterPortDef>& ports, size_t maxCount) -> bool {
       if(segs.size() == 2) {
         if(op == "array_add" && ports.size() >= maxCount) {
@@ -776,7 +788,7 @@ bool applyWorldPath(WorldDef& w, const std::vector<PathSeg>& segs, std::string_v
             const rapidjson::Value& v, std::string_view fp, std::string& err) {
           if(s[idx].index.has_value()) { err = "Invalid water port field path '" + std::string(fp) + "'"; return false; }
           const std::string& fk = s[idx].key;
-          if(fk == "pos")  return patchFiniteVec3(p.pos, s, idx + 1, v, fp, err);
+          if(fk == "pos")  return patchBoundedCoordVec3(p.pos, s, idx + 1, v, fp, err);
           if(fk == "flow") return patchBoundedFlow(p.flow, s, idx + 1, v, fp, err);
           if(idx + 1 != s.size()) { err = "Invalid water port field path '" + std::string(fp) + "'"; return false; }
           if(fk == "id") {
@@ -791,7 +803,10 @@ bool applyWorldPath(WorldDef& w, const std::vector<PathSeg>& segs, std::string_v
             }
           if(fk == "radius") {
             if(!expectFloat(v, p.radius, fp, err)) return false;
-            if(!(p.radius > 0.f)) { err = std::string(fp) + ": must be > 0"; return false; }
+            if(!(p.radius > 0.f) || p.radius > kMaxWaterCoordCm) {
+              err = std::string(fp) + (p.radius > kMaxWaterCoordCm ? ": must be <= 1000000" : ": must be > 0");
+              return false;
+              }
             return true;
             }
           if(fk == "rate") {
@@ -829,13 +844,19 @@ bool applyWorldPath(WorldDef& w, const std::vector<PathSeg>& segs, std::string_v
             const rapidjson::Value& v, std::string_view fp, std::string& err) {
           if(s[idx].index.has_value()) { err = "Invalid water body field path '" + std::string(fp) + "'"; return false; }
           const std::string& fk = s[idx].key;
-          if(fk == "center") return patchFiniteVec3(b.center, s, idx + 1, v, fp, err);
+          if(fk == "center") return patchBoundedCoordVec3(b.center, s, idx + 1, v, fp, err);
           if(fk == "flow")   return patchBoundedFlow(b.flow, s, idx + 1, v, fp, err);
           if(fk == "half_extents") {
             if(!patchFiniteVec3(b.halfExtents, s, idx + 1, v, fp, err))
               return false;
             if(!(b.halfExtents.x > 0.f && b.halfExtents.y > 0.f && b.halfExtents.z > 0.f)) {
               err = std::string(fp) + ": components must be > 0";
+              return false;
+              }
+            if(b.halfExtents.x > kMaxWaterCoordCm ||
+               b.halfExtents.y > kMaxWaterCoordCm ||
+               b.halfExtents.z > kMaxWaterCoordCm) {
+              err = std::string(fp) + ": components must be <= 1000000";
               return false;
               }
             b.hasHalfExtents = true;
@@ -858,33 +879,55 @@ bool applyWorldPath(WorldDef& w, const std::vector<PathSeg>& segs, std::string_v
             }
           if(fk == "radius") {
             if(!expectFloat(v, b.radius, fp, err)) return false;
-            if(!(b.radius > 0.f)) { err = std::string(fp) + ": must be > 0"; return false; }
+            if(!(b.radius > 0.f) || b.radius > kMaxWaterCoordCm) {
+              err = std::string(fp) + (b.radius > kMaxWaterCoordCm ? ": must be <= 1000000" : ": must be > 0");
+              return false;
+              }
             b.hasRadius = true;
             return true;
             }
           if(fk == "half_height") {
             if(!expectFloat(v, b.halfHeight, fp, err)) return false;
-            if(!(b.halfHeight > 0.f)) { err = std::string(fp) + ": must be > 0"; return false; }
+            if(!(b.halfHeight > 0.f) || b.halfHeight > kMaxWaterCoordCm) {
+              err = std::string(fp) + (b.halfHeight > kMaxWaterCoordCm ? ": must be <= 1000000" : ": must be > 0");
+              return false;
+              }
             b.hasHalfHeight = true;
             return true;
             }
           if(fk == "default_level") {
             if(!expectFloat(v, b.defaultLevel, fp, err)) return false;
+            if(!std::isfinite(b.defaultLevel) || std::abs(b.defaultLevel) > kMaxWaterCoordCm) {
+              err = std::string(fp) + ": must be finite and have |v| <= 1000000";
+              return false;
+              }
             b.hasDefaultLevel = true;
             return true;
             }
           if(fk == "level") {
             if(!expectFloat(v, b.level, fp, err)) return false;
+            if(!std::isfinite(b.level) || std::abs(b.level) > kMaxWaterCoordCm) {
+              err = std::string(fp) + ": must be finite and have |v| <= 1000000";
+              return false;
+              }
             b.hasLevel = true;
             return true;
             }
           if(fk == "min_level") {
             if(!expectFloat(v, b.minLevel, fp, err)) return false;
+            if(!std::isfinite(b.minLevel) || std::abs(b.minLevel) > kMaxWaterCoordCm) {
+              err = std::string(fp) + ": must be finite and have |v| <= 1000000";
+              return false;
+              }
             b.hasMinLevel = true;
             return true;
             }
           if(fk == "max_level") {
             if(!expectFloat(v, b.maxLevel, fp, err)) return false;
+            if(!std::isfinite(b.maxLevel) || std::abs(b.maxLevel) > kMaxWaterCoordCm) {
+              err = std::string(fp) + ": must be finite and have |v| <= 1000000";
+              return false;
+              }
             b.hasMaxLevel = true;
             return true;
             }

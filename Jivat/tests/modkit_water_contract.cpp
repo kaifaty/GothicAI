@@ -647,6 +647,40 @@ void testPhysicsWaterVolumes() {
     CHECK(q1.submerged && std::fabs(q1.surfaceY - 120.f) < 1e-3f && std::fabs(q1.flowCmS.z - 200.f) < 1e-3f);
   }
 
+  // 1h. PRRT_kwDOVE4YF87KFq9W: WaterVolumes clamps/rejects 1e9 coords/levels at kMaxCoordCm (1e6)
+  //     and NpcItem::testMove / tryMove bounds huge vertical displacement subdivisions.
+  {
+    WaterVolumes boundVols;
+    WaterVolumes::Body b;
+    b.id           = "phys:coord_clamped";
+    b.shape        = WaterVolumes::Shape::Box;
+    b.center       = {1.0e9f, 0.f, 0.f};
+    b.halfExtents  = {1.0e9f, 100.f, 100.f};
+    b.minLevel     = -1.0e9f;
+    b.maxLevel     = 1.0e9f;
+    b.defaultLevel = 1.0e9f;
+    b.level        = 1.0e9f;
+    boundVols.setBodiesAndPorts({b}, {}, {});
+
+    const auto* clamped = boundVols.findBody("phys:coord_clamped");
+    CHECK(clamped != nullptr);
+    CHECK(std::fabs(clamped->center.x - WaterVolumes::kMaxCoordCm) < 1.f);
+    CHECK(std::fabs(clamped->halfExtents.x - WaterVolumes::kMaxCoordCm) < 1.f);
+    CHECK(std::fabs(clamped->maxLevel - WaterVolumes::kMaxCoordCm) < 1.f);
+    CHECK(std::fabs(clamped->level - WaterVolumes::kMaxCoordCm) < 1.f);
+    CHECK(!boundVols.setBodyLevel("phys:coord_clamped", 1.0e9f));
+    CHECK(std::fabs(clamped->level - WaterVolumes::kMaxCoordCm) < 1.f);
+
+    DynamicWorld moveDyn(nullptr, makeFlatFloorMesh(0.f, 500.f));
+    auto npc = moveDyn.addGhostObj(nullptr);
+    npc.setPosition({0.f, 50.f, 0.f});
+    DynamicWorld::CollisionTest moveCol;
+    CHECK(npc.testMove({0.f, 1.0e8f, 0.f}, moveCol));
+    const auto mc = npc.tryMove({0.f, 1.0e8f, 0.f}, moveCol);
+    CHECK(mc == DynamicWorld::MC_OK || mc == DynamicWorld::MC_Partial || mc == DynamicWorld::MC_Fail);
+    CHECK(std::isfinite(npc.position().y));
+  }
+
   std::cout << "PASS: physics WaterVolumes (waterRay, ceiling occlusion, flow, viscosity, sleep wake & sweep)\n";
   }
 
@@ -1332,6 +1366,28 @@ void testValidationErrorsFileAndField() {
       }
     }]
   })", "data/worlds.json", "worlds[0].water.sources[0].flow");
+
+  // Coordinate and level bounds (<= 1e6 cm)
+  expectLoadFail("excessive_body_max_level", R"({
+    "worlds": [{
+      "id": "wval:w",
+      "water": { "bodies": [{ "id": "wval:b", "shape": "box", "center": [0,0,0], "half_extents": [10,10,10], "min_level": 0, "max_level": 1e9, "level": 1e9 }] }
+    }]
+  })", "data/worlds.json", "worlds[0].water.bodies[0].max_level");
+
+  expectLoadFail("excessive_body_level", R"({
+    "worlds": [{
+      "id": "wval:w",
+      "water": { "bodies": [{ "id": "wval:b", "shape": "box", "center": [0,0,0], "half_extents": [10,10,10], "min_level": 0, "max_level": 200, "level": 1e9 }] }
+    }]
+  })", "data/worlds.json", "worlds[0].water.bodies[0].level");
+
+  expectLoadFail("excessive_body_center", R"({
+    "worlds": [{
+      "id": "wval:w",
+      "water": { "bodies": [{ "id": "wval:b", "shape": "box", "center": [1e9,0,0], "half_extents": [10,10,10], "level": 0 }] }
+    }]
+  })", "data/worlds.json", "worlds[0].water.bodies[0].center");
 
   // Per-world water count caps (bodies <= 256, sources <= 512, sinks <= 512)
   {

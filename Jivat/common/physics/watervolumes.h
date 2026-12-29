@@ -13,6 +13,7 @@
 class WaterVolumes final {
   public:
     static constexpr size_t kInvalidBodyIndex    = size_t(-1);
+    static constexpr float  kMaxCoordCm          = 1.0e6f;
     static constexpr float  kMaxFlowComponentCmS = 1.0e5f;
     static constexpr float  kMaxPortRateCmS      = 1.0e5f;
     static constexpr float  kMaxViscosity        = 1.0e4f;

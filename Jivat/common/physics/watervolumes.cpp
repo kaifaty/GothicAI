@@ -59,6 +59,19 @@ namespace {
       sanitizeFiniteClamp(v.z, -WaterVolumes::kMaxFlowComponentCmS, WaterVolumes::kMaxFlowComponentCmS, 0.f));
     }
 
+  Tempest::Vec3 sanitizeCoordVec3(const Tempest::Vec3& v) {
+    return Tempest::Vec3(
+      sanitizeFiniteClamp(v.x, -WaterVolumes::kMaxCoordCm, WaterVolumes::kMaxCoordCm, 0.f),
+      sanitizeFiniteClamp(v.y, -WaterVolumes::kMaxCoordCm, WaterVolumes::kMaxCoordCm, 0.f),
+      sanitizeFiniteClamp(v.z, -WaterVolumes::kMaxCoordCm, WaterVolumes::kMaxCoordCm, 0.f));
+    }
+
+  float sanitizeExtentCm(float v) {
+    if(!std::isfinite(v) || v <= 0.f)
+      return 0.f;
+    return std::min(v, WaterVolumes::kMaxCoordCm);
+    }
+
   bool horizContains(const WaterVolumes::Body& b, float xCm, float zCm, float& floorY, float& surfaceY) {
     switch(b.shape) {
       case WaterVolumes::Shape::Box: {
@@ -215,10 +228,20 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
   idToIndex.reserve(bodies_.size());
   for(size_t i = 0; i < bodies_.size(); ++i) {
     auto& b = bodies_[i];
+    b.center      = sanitizeCoordVec3(b.center);
+    b.halfExtents = Tempest::Vec3(sanitizeExtentCm(b.halfExtents.x),
+                                  sanitizeExtentCm(b.halfExtents.y),
+                                  sanitizeExtentCm(b.halfExtents.z));
+    b.radius      = sanitizeExtentCm(b.radius);
+    b.halfHeight  = sanitizeExtentCm(b.halfHeight);
+    b.minLevel    = sanitizeFiniteClamp(b.minLevel, -kMaxCoordCm, kMaxCoordCm, -kMaxCoordCm);
+    b.maxLevel    = sanitizeFiniteClamp(b.maxLevel, -kMaxCoordCm, kMaxCoordCm, kMaxCoordCm);
     if(b.maxLevel < b.minLevel)
       std::swap(b.minLevel, b.maxLevel);
-    b.defaultLevel = std::clamp(b.defaultLevel, b.minLevel, b.maxLevel);
-    b.level        = std::clamp(b.level, b.minLevel, b.maxLevel);
+    b.defaultLevel = std::clamp(sanitizeFiniteClamp(b.defaultLevel, -kMaxCoordCm, kMaxCoordCm, b.minLevel),
+                                b.minLevel, b.maxLevel);
+    b.level        = std::clamp(sanitizeFiniteClamp(b.level, -kMaxCoordCm, kMaxCoordCm, b.defaultLevel),
+                                b.minLevel, b.maxLevel);
     b.viscosity    = sanitizeFiniteClamp(b.viscosity, 0.f, kMaxViscosity, 1.f);
     b.recoveryRate = sanitizeFiniteClamp(b.recoveryRate, 0.f, kMaxPortRateCmS, 0.f);
     b.flow         = sanitizeFlowVec3(b.flow);
@@ -231,10 +254,10 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
   sourceBodyIndices_.assign(sources_.size(), size_t(-1));
   for(size_t i = 0; i < sources_.size(); ++i) {
     auto& p = sources_[i];
-    p.rate = sanitizeFiniteClamp(p.rate, 0.f, kMaxPortRateCmS, 0.f);
-    p.flow = sanitizeFlowVec3(p.flow);
-    if(!std::isfinite(p.radius) || p.radius <= 0.f)
-      p.radius = 0.f;
+    p.pos    = sanitizeCoordVec3(p.pos);
+    p.radius = sanitizeExtentCm(p.radius);
+    p.rate   = sanitizeFiniteClamp(p.rate, 0.f, kMaxPortRateCmS, 0.f);
+    p.flow   = sanitizeFlowVec3(p.flow);
     if(const auto it = idToIndex.find(OwnerKey{p.bodyId, p.ownerTag}); it != idToIndex.end()) {
       sourceBodyIndices_[i] = it->second;
       bodySourceIndices_[it->second].push_back(i);
@@ -244,10 +267,10 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
   sinkBodyIndices_.assign(sinks_.size(), size_t(-1));
   for(size_t i = 0; i < sinks_.size(); ++i) {
     auto& p = sinks_[i];
-    p.rate = sanitizeFiniteClamp(p.rate, 0.f, kMaxPortRateCmS, 0.f);
-    p.flow = sanitizeFlowVec3(p.flow);
-    if(!std::isfinite(p.radius) || p.radius <= 0.f)
-      p.radius = 0.f;
+    p.pos    = sanitizeCoordVec3(p.pos);
+    p.radius = sanitizeExtentCm(p.radius);
+    p.rate   = sanitizeFiniteClamp(p.rate, 0.f, kMaxPortRateCmS, 0.f);
+    p.flow   = sanitizeFlowVec3(p.flow);
     if(const auto it = idToIndex.find(OwnerKey{p.bodyId, p.ownerTag}); it != idToIndex.end()) {
       sinkBodyIndices_[i] = it->second;
       bodySinkIndices_[it->second].push_back(i);
@@ -677,9 +700,12 @@ bool WaterVolumes::setPortState(bool isSink, std::string_view id,
       changed = true;
       }
     }
-  if(radius.has_value() && p->radius != *radius) {
-    p->radius = *radius;
-    changed = true;
+  if(radius.has_value()) {
+    const float clampedRadius = std::min(*radius, kMaxCoordCm);
+    if(p->radius != clampedRadius) {
+      p->radius = clampedRadius;
+      changed = true;
+      }
     }
   if(persistent.has_value() && p->persistent != *persistent) {
     p->persistent = *persistent;

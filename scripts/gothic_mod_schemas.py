@@ -23,6 +23,7 @@ DEFAULT_MAX_ERRORS = 50
 MAX_WATER_BODIES_PER_WORLD = 256
 MAX_WATER_SOURCES_PER_WORLD = 512
 MAX_WATER_SINKS_PER_WORLD = 512
+MAX_WATER_COORD_CM = 1000000.0
 MAX_WATER_FLOW_CM_S = 100000.0
 MAX_WATER_RATE_CM_S = 100000.0
 MAX_WATER_VISCOSITY = 10000.0
@@ -402,6 +403,10 @@ def _is_finite_number(val: Any) -> bool:
     return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
 
 
+def _fmt_bound(val: float) -> str:
+    return f"{val:.0f}" if val.is_integer() else f"{val:g}"
+
+
 def _extract_vec3(
     val: Any,
     path: str,
@@ -427,10 +432,10 @@ def _extract_vec3(
                     errors.append(f"{label}: {path}[{idx}]: value {comp} must be > 0")
                     ok = False
                 elif min_value is not None and fval < min_value:
-                    errors.append(f"{label}: {path}[{idx}]: value {comp} must be >= {min_value:g}")
+                    errors.append(f"{label}: {path}[{idx}]: value {comp} must be >= {_fmt_bound(min_value)}")
                     ok = False
                 elif max_value is not None and fval > max_value:
-                    errors.append(f"{label}: {path}[{idx}]: value {comp} exceeds maximum {max_value:g}")
+                    errors.append(f"{label}: {path}[{idx}]: value {comp} exceeds maximum {_fmt_bound(max_value)}")
                     ok = False
                 else:
                     coords.append(fval)
@@ -455,10 +460,10 @@ def _extract_vec3(
                     errors.append(f"{label}: {path}.{axis}: value {comp} must be > 0")
                     ok = False
                 elif min_value is not None and fval < min_value:
-                    errors.append(f"{label}: {path}.{axis}: value {comp} must be >= {min_value:g}")
+                    errors.append(f"{label}: {path}.{axis}: value {comp} must be >= {_fmt_bound(min_value)}")
                     ok = False
                 elif max_value is not None and fval > max_value:
-                    errors.append(f"{label}: {path}.{axis}: value {comp} exceeds maximum {max_value:g}")
+                    errors.append(f"{label}: {path}.{axis}: value {comp} exceeds maximum {_fmt_bound(max_value)}")
                     ok = False
                 else:
                     coords_map[axis] = fval
@@ -505,12 +510,26 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
 
                 shape = body.get("shape")
                 center_vec = (
-                    _extract_vec3(body["center"], f"{b_path}.center", label, errors)
+                    _extract_vec3(
+                        body["center"],
+                        f"{b_path}.center",
+                        label,
+                        errors,
+                        min_value=-MAX_WATER_COORD_CM,
+                        max_value=MAX_WATER_COORD_CM,
+                    )
                     if "center" in body
                     else None
                 )
                 half_extents_vec = (
-                    _extract_vec3(body["half_extents"], f"{b_path}.half_extents", label, errors, positive=True)
+                    _extract_vec3(
+                        body["half_extents"],
+                        f"{b_path}.half_extents",
+                        label,
+                        errors,
+                        positive=True,
+                        max_value=MAX_WATER_COORD_CM,
+                    )
                     if "half_extents" in body
                     else None
                 )
@@ -532,6 +551,10 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
                                 errors.append(f"{label}: {b_path}.{pos_key}: value {num} must be finite")
                             elif num <= 0:
                                 errors.append(f"{label}: {b_path}.{pos_key}: value {num} must be > 0")
+                            elif float(num) > MAX_WATER_COORD_CM:
+                                errors.append(
+                                    f"{label}: {b_path}.{pos_key}: value {num} exceeds maximum {_fmt_bound(MAX_WATER_COORD_CM)}"
+                                )
 
                 for nonneg_key, max_bound in (
                     ("viscosity", MAX_WATER_VISCOSITY),
@@ -546,14 +569,24 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
                                 errors.append(f"{label}: {b_path}.{nonneg_key}: value {num} must be >= 0")
                             elif float(num) > max_bound:
                                 errors.append(
-                                    f"{label}: {b_path}.{nonneg_key}: value {num} exceeds maximum {max_bound:g}"
+                                    f"{label}: {b_path}.{nonneg_key}: value {num} exceeds maximum {_fmt_bound(max_bound)}"
                                 )
 
                 for lvl_key in ("default_level", "level", "min_level", "max_level"):
                     if lvl_key in body:
                         num = body[lvl_key]
-                        if isinstance(num, (int, float)) and not isinstance(num, bool) and not math.isfinite(float(num)):
-                            errors.append(f"{label}: {b_path}.{lvl_key}: value {num} must be finite")
+                        if isinstance(num, (int, float)) and not isinstance(num, bool):
+                            fnum = float(num)
+                            if not math.isfinite(fnum):
+                                errors.append(f"{label}: {b_path}.{lvl_key}: value {num} must be finite")
+                            elif fnum < -MAX_WATER_COORD_CM:
+                                errors.append(
+                                    f"{label}: {b_path}.{lvl_key}: value {num} must be >= {_fmt_bound(-MAX_WATER_COORD_CM)}"
+                                )
+                            elif fnum > MAX_WATER_COORD_CM:
+                                errors.append(
+                                    f"{label}: {b_path}.{lvl_key}: value {num} exceeds maximum {_fmt_bound(MAX_WATER_COORD_CM)}"
+                                )
 
                 if shape == "box" and "half_extents" not in body:
                     errors.append(f"{label}: {b_path}.half_extents: required for shape 'box'")
@@ -647,7 +680,14 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
                     elif body_ref not in body_ids:
                         errors.append(f"{label}: {p_path}.body_id: unknown water body '{body_ref}'")
                 if "pos" in port:
-                    _extract_vec3(port["pos"], f"{p_path}.pos", label, errors)
+                    _extract_vec3(
+                        port["pos"],
+                        f"{p_path}.pos",
+                        label,
+                        errors,
+                        min_value=-MAX_WATER_COORD_CM,
+                        max_value=MAX_WATER_COORD_CM,
+                    )
                 if "flow" in port:
                     _extract_vec3(
                         port["flow"],
@@ -664,6 +704,10 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
                             errors.append(f"{label}: {p_path}.radius: value {r_val} must be finite")
                         elif r_val <= 0:
                             errors.append(f"{label}: {p_path}.radius: value {r_val} must be > 0")
+                        elif float(r_val) > MAX_WATER_COORD_CM:
+                            errors.append(
+                                f"{label}: {p_path}.radius: value {r_val} exceeds maximum {_fmt_bound(MAX_WATER_COORD_CM)}"
+                            )
                 if "rate" in port:
                     rate_val = port["rate"]
                     if isinstance(rate_val, (int, float)) and not isinstance(rate_val, bool):
@@ -673,7 +717,7 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
                             errors.append(f"{label}: {p_path}.rate: value {rate_val} must be >= 0")
                         elif float(rate_val) > MAX_WATER_RATE_CM_S:
                             errors.append(
-                                f"{label}: {p_path}.rate: value {rate_val} exceeds maximum {MAX_WATER_RATE_CM_S:g}"
+                                f"{label}: {p_path}.rate: value {rate_val} exceeds maximum {_fmt_bound(MAX_WATER_RATE_CM_S)}"
                             )
 
     return errors
