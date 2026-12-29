@@ -12,6 +12,63 @@ export type Vec3 = { x: number, y: number, z: number }
 export type EntityPose = { x: number, y: number, z: number, yaw: number }
 export type TimeOfDay = { day: number, hour: number, minute: number }
 
+export type WaterSample = {
+  submerged: boolean,
+  surface_y: number?,
+  depth: number,
+  flow: Vec3,
+  viscosity: number,
+  body_id: string?,
+}
+
+export type WaterBodyState = {
+  id: string,
+  shape: "box" | "cylinder" | "sphere",
+  level: number,
+  default_level: number,
+  min_level: number,
+  max_level: number,
+  viscosity: number,
+  recovery_rate: number,
+  flow: Vec3,
+  persistent: boolean,
+}
+
+export type WaterPortState = {
+  id: string,
+  body_id: string,
+  pos: Vec3,
+  radius: number,
+  rate: number,
+  flow: Vec3,
+  enabled: boolean,
+  persistent: boolean,
+}
+
+export type WaterLevelOptions = {
+  persistent: boolean?,
+  world: string?,
+}
+
+export type WaterFlowOptions = {
+  persistent: boolean?,
+  world: string?,
+}
+
+export type WaterViscosityOptions = {
+  persistent: boolean?,
+  world: string?,
+}
+
+export type WaterPortOptions = {
+  enabled: boolean?,
+  rate: number?,
+  flow: Vec3?,
+  radius: number?,
+  persistent: boolean?,
+  world: string?,
+}
+
 export type ItemInstanceProps = {
   quality: number?,
   durability: number?,
@@ -285,6 +342,12 @@ export type TxContext = {
   play_video: (self: TxContext, video_name: string) -> boolean,
   call_story_ir: (self: TxContext, steps_json_or_fn: string, npc_symbol_or_self: (string | EntityId)?, other: EntityId?, int_args: { number }?) -> boolean,
   kill_npc: (self: TxContext, entity: EntityId) -> boolean,
+  set_water_level: (self: TxContext, body_id: string, level: number, opts: (WaterLevelOptions | boolean)?) -> boolean,
+  set_water_flow: (self: TxContext, body_id: string, flow: Vec3, opts: (WaterFlowOptions | boolean)?) -> boolean,
+  set_water_viscosity: (self: TxContext, body_id: string, viscosity: number, opts: (WaterViscosityOptions | boolean)?) -> boolean,
+  set_water_source: (self: TxContext, source_id: string, opts: WaterPortOptions | boolean) -> boolean,
+  set_water_sink: (self: TxContext, sink_id: string, opts: WaterPortOptions | boolean) -> boolean,
+  reset_water_body: (self: TxContext, body_id: string, world: string?) -> boolean,
 }
 
 -- Read-only synchronous hook (<= 0.25 ms CPU budget; world.transaction / state.set forbidden).
@@ -692,6 +755,10 @@ declare query: {
   string: (id: string) -> string,
   story_const: (name: string) -> number?,
   npc_alive: (symbol: string) -> boolean,
+  water_at: ((pos: Vec3) -> WaterSample) & ((x: number, y: number, z: number) -> WaterSample),
+  water_body: (body_id: string) -> WaterBodyState?,
+  water_source: (source_id: string) -> WaterPortState?,
+  water_sink: (sink_id: string) -> WaterPortState?,
 }
 
 declare bridge: {

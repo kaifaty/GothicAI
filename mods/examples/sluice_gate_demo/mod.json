@@ -1,0 +1,20 @@
+{
+  "id": "sluice_demo",
+  "version": "1.0.0",
+  "kind": "mod",
+  "title": "Sluice Gate Demo",
+  "description": "Zero-engine-code sluice gate demo showcasing water bodies, directional inflow sources, drain sinks, buoyancy currents, and transactional Luau water control.",
+  "author": "GothicAI",
+  "sdk_api": "^4.0",
+  "state_schema": 1,
+  "data": [
+    "data/worlds.json",
+    "data/items.json",
+    "data/triggers.json",
+    "data/placements.json"
+  ],
+  "patches": [],
+  "scripts": [
+    "scripts/main.luau"
+  ]
+}

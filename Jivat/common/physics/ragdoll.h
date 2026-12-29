@@ -180,6 +180,7 @@ class Ragdoll final {
       bool initialized = false, inWater = false, sleepDisabled = false, preserveSleep = false;
       float restTime = 0, waterY = 0, volume = 0, waterHeld = 0;
       uint64_t nextSplashStep = 0;
+      uint64_t flowProbeRev = 0;
       };
     struct Impl;
     Ragdoll(CollisionWorld& world, const Skeleton& skeleton, const HitZones& zones,

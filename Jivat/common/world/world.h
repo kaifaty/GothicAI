@@ -102,6 +102,8 @@ namespace modkit {
 class ContentRegistry;
 class ModHost;
 struct QuestRuntimeState;
+struct WaterOverrideState;
+struct WorldWaterDef;
 }
 
 struct ContainerQueryProbe final {
@@ -532,6 +534,19 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     ClothGpuCapes        clothGpuCapes() const;
     void                 saveElementalField(SaveArchive& fout) const;
     void                 loadElementalField(SaveArchive& fin);
+    void                       hydrateWaterVolumes(const modkit::WorldWaterDef& homeDef,
+                                                   const modkit::WorldWaterDef* neighbourDef = nullptr,
+                                                   const Tempest::Vec3& neighbourShift = {});
+    modkit::WaterOverrideState exportPersistentWaterState() const;
+    void                       exportPersistentWaterStateSplit(modkit::WaterOverrideState& homeOut,
+                                                               modkit::WaterOverrideState& neighbourOut) const;
+    void                       applyWaterOverrides(const modkit::WaterOverrideState& state,
+                                                   std::optional<uint32_t> ownerTag = std::nullopt);
+    std::string_view           pairedNeighbourWorld() const noexcept { return pairedNeighbourWorld_; }
+    Tempest::Vec3              pairedNeighbourShift() const noexcept { return pairedNeighbourShift_; }
+    uint32_t                   activeRegionOwnerTag() const noexcept { return storyInNeighbour ? 1u : 0u; }
+    bool                       hasBodyForOwner(std::string_view id, uint32_t ownerTag) const;
+    bool                       hasPortForOwner(std::string_view id, bool isSink, uint32_t ownerTag) const;
     void                 startSpellField(int32_t spellId, const Tempest::Vec3& point, Npc* caster, Npc* target);
     size_t               spellFieldCount() const { return spellFields.size(); }
 
@@ -732,6 +747,10 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     std::vector<BloodStains::Stain>      blood;
     uint32_t                             nextBloodStainId = 1;
     float                                weatherRain      = 0.f;
+    std::string                          pairedNeighbourWorld_;
+    Tempest::Vec3                        pairedNeighbourShift_{};
+    void                                 saveWaterState(SaveArchive& fout) const;
+    void                                 loadWaterState(SaveArchive& fin);
     void                                 sweepBodies();
     void                                 sweepBodiesAt(int64_t now);
     void                                 sweepBloodStains();
