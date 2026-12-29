@@ -149,6 +149,7 @@ void check(GetupRoom& room,World& world,const std::string& name,bool shut) {
     ",\"inside_cm\":"+ragdollNumber(room.inside)+",\"inside_blend_cm\":"+ragdollNumber(room.insideBlend)+
     ",\"inside_lying_cm\":"+ragdollNumber(room.insideLying)+",\"inside_part\":"+jsonStr(room.insidePart)+
     ",\"inside_at_ms\":"+std::to_string(room.insideAt)+
+    ",\"jump_cm\":"+ragdollNumber(room.jump)+",\"jump_at_ms\":"+std::to_string(room.jumpAt)+
     ",\"feet_gap_cm\":["+ragdollNumber(room.feetLow)+","+ragdollNumber(room.feetHigh)+"]"+
     ",\"body_height_cm\":"+ragdollNumber(npc.bBoxCol()!=nullptr ? npc.bBoxCol()[1].y-npc.bBoxCol()[0].y : 0.f)+
     ",\"head_cm\":"+ragdollNumber(room.head)+",\"walked_cm\":"+ragdollNumber(room.walked)+
@@ -170,6 +171,13 @@ void getupRoomFields(GetupRoom& room,World& world) {
   if(const bool down=npc.isUnconscious();down!=room.down) {
     room.faints+=down ? 1 : 0;room.down=down;
     }
+  // The way the body is shown to take from lying to standing, frame by frame.
+  const auto hips=npc.mapBone("BIP01 PELVIS");
+  if(room.released!=0 && room.walkAt==0)
+    if(const float step=(hips-room.hips).length();step>room.jump) {
+      room.jump=step;room.jumpAt=now-room.released;
+      }
+  room.hips=hips;
   if(npc.hasRagdoll()) {
     room.pelvis=pelvisOf(npc);room.onBack=npc.ragdollBody()->onBack();
     room.floor=floorUnder(world,room.pelvis);
@@ -177,7 +185,7 @@ void getupRoomFields(GetupRoom& room,World& world) {
     return;
     }
   if(room.released==0) {
-    room.released=now;room.up=npc.position();room.returned=npc.ragdollQuestReturnCount()!=room.returns;
+    room.released=now;room.jump=(hips-room.pelvis).length();room.up=npc.position();room.returned=npc.ragdollQuestReturnCount()!=room.returns;
     }
   const auto in=bodyDepth(room,npc);
   auto&      worst=npc.isRagdollBlending() ? room.insideBlend : room.inside;

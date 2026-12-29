@@ -768,6 +768,9 @@ struct GetupRoom {
   float    floor=0,inside=0,insideBlend=0,walked=0,head=0,insideLying=0; // cm
   const char* insidePart=""; // the part that went the deepest, and when after the body was let go, ms
   uint64_t insideAt=0;
+  Tempest::Vec3 hips; // as shown in the last frame
+  float    jump=0; // the longest way of the hips in a frame of the rise, cm, and when
+  uint64_t jumpAt=0;
   float    feetLow=1e6f,feetHigh=-1e6f;
   };
 
