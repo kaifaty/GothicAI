@@ -59,7 +59,7 @@ WaterSplash::Splash WaterSplash::of(const WaterImpact& impact, float depthCm, ui
   lumps.lifeMax  = std::max(0.35f, drops.lifeMax * 0.75f);
   lumps.sizeMin  = std::max(3.f, ground * 0.35f);
   lumps.sizeMax  = std::max(6.f, ground * (0.6f + 0.05f * down));
-  lumps.color    = {0.78f, 0.84f, 0.88f, 0.7f};
+  lumps.color    = {0.70f, 0.76f, 0.80f, 0.75f};
 
   const auto add = [&out](GpuPfx::SpawnParams p, float count) {
     p.count = uint32_t(count);
