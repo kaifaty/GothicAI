@@ -4,6 +4,7 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 
 | Feature | How to disable | Module | Verification | Document |
 |---|---|---|---|---|
+| Forge Trial co-op decision | Omit participant events | `mods/examples/forge_trial/scripts/main.luau` | `check-modkit-phase3` | [Harad](../modding.md#harads-shared-decision) |
 | Participant memory in NPC replies | Omit participant facts | `ai_bridge/sessionspeech.cpp`, `people_knowledge.py` | `tests.test_voice --memory` | [Participant memory](../architecture.md#what-an-npc-knows-about-a-participant) |
 | Co-op party rules in the standalone example | Omit party events | `mods/examples/empty_game/scripts/party.luau` | `check-standalone-game` | [Party rules](../../mods/examples/empty_game/README.md#co-op-party-rules) |
 | NPC conversation turns | Leave server speech unbound | `common/game/gamesession.cpp` | `check-standalone-game` | [Conversation turns](../architecture.md#npc-conversation-turns) |

@@ -258,6 +258,23 @@ Examples of references are in [`mods/examples/`](../mods/examples/):
 - [`forge_trial`](../mods/examples/forge_trial/) — native quests, Harad dialogues, faction reputation and `tx:emit_fact` facts for AI-NPC;
 - [`ember_combat`](../mods/examples/ember_combat/) — battle hooks/spells/loot/tultips + full Mod-UI v1.4 (3 tab `Forgemaster Codex`, HUD, 3D preview, settings and hotcake).
 
+### Harad's shared decision
+
+**How it works now.** In the headless contract, after the speaker accepts Harad's offer, the host
+dispatches `forge_trial:lead` once for that speaker, with Harad as the
+authorized target. The first accepted binding fixes the party and the
+speaker's persistent player ID for this quest. A new input route cannot
+take over the role. The host can send `forge_trial:plan` with
+`{plan = "escort"}` or `{plan = "intercept"}` for participants speaking
+to Harad. An early proposal stays personal. Only the speaker commits
+the route and adds a shared journal entry. Late answers cannot reopen it.
+Omit both events to keep the original solo trial.
+
+**Limits.** This first step records the decision. It does not yet spawn
+the encounter or distribute loot. The live dialogue and server still need to send these events.
+Run `check-modkit-phase3` for the solo quest, opposing proposals with
+two and four participants, and the saved package state.
+
 ---
 
 ### Component placement in SDK 4
@@ -486,6 +503,8 @@ Any author or community can keep their page in a separate repository: compile a 
 ---
 
 ## Plan and log
+
+- #2805 added the [shared route decision](#harads-shared-decision) to Forge Trial 1.0.1. Schema 2 preserves existing solo state.
 
 2026-12-26 — [#2290](https://github.com/kaifaty/GothicAI/issues/2290). `mod reload --check` [previews a reload](#preview-a-reload). The reload and the preview share one preparation step in `common/modkit/modhost_reload.cpp`. The M6c contract compares each preview with a real reload of a copy.
 

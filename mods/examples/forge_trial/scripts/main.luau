@@ -55,3 +55,40 @@ events.on("ember_smithing:blade_forged", function(_payload)
     end)
   end
 end)
+
+-- The host dispatches this for the speaker who accepted Harad's offer.
+local trial = "forge_trial:trial_of_embers"
+local function atHarad()
+  local c = query.participant()
+  if not c or not c.party or not c.object or query.npc_symbol(c.object) ~= "VLK_412_HARAD"
+    or query.is_dead(c.object) or query.quest_status(trial) ~= "running" then return nil end
+  return c
+end
+
+events.on("forge_trial:lead", function()
+  local c = atHarad()
+  if not c or state.get_scoped("world", "leader") then return end
+  assert(world.transaction(function(tx)
+    tx:set_scoped("world", "leader", c.player)
+    tx:set_scoped("world", "company", c.party)
+  end))
+end)
+
+local plans = {
+  escort = "We will escort Harad's steel shipment through the city gate.",
+  intercept = "We will intercept the thieves before they reach Harad's steel shipment.",
+}
+
+events.on("forge_trial:plan", function(request)
+  local c = atHarad()
+  if not c or state.get_scoped("world", "company") ~= c.party then return end
+  local entry = plans[request.plan]
+  if not entry or state.get_scoped("world", "plan") or state.get_scoped("player", "proposal") then return end
+  assert(world.transaction(function(tx)
+    tx:set_scoped("player", "proposal", request.plan)
+    if state.get_scoped("world", "leader") == c.player then
+      tx:set_scoped("world", "plan", request.plan)
+      tx:quest_entry(trial, entry)
+    end
+  end))
+end)

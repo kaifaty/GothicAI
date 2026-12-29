@@ -58,7 +58,7 @@ std::filesystem::path repoRoot() {
   return std::filesystem::path(MODKIT_REPO_ROOT);
   }
 
-void testQuestCampaignHeadless() {
+void testQuestCampaignHeadless(uint32_t partySize) {
   const auto modsDir = repoRoot() / "mods" / "examples";
 
   modkit::ContentRegistry reg;
@@ -100,6 +100,47 @@ void testQuestCampaignHeadless() {
           "trial_of_embers must be running after harad_offer");
   require(qState->entries.size() == 1, "initial_entry must be recorded on quest_start");
   require(host.stateStore().hasFact("forge_trial:accepted"), "forge_trial:accepted fact must be recorded");
+  if(partySize>0) {
+    auto dispatch = [&](uint32_t player, modkit::EntityId actor, modkit::EntityId target,
+                        const modkit::ModEvent& event) {
+      modkit::ModHost::Participant ctx{player,7,actor,target,{},{}};
+      host.emitEvent(world,event,0,&ctx);
+      };
+    const modkit::ModEvent lead{"forge_trial:lead",{}};
+    const modkit::ModEvent escort{"forge_trial:plan",{{"plan",std::string("escort")}}};
+    const modkit::ModEvent intercept{"forge_trial:plan",{{"plan",std::string("intercept")},{"player",int64_t(11)}}};
+    const bool guard = partySize==2;
+    const std::string choice = guard ? "escort" : "intercept";
+    const std::string suggestion = guard ? "intercept" : "escort";
+    auto read = [&](std::string_view scope, std::string_view key) {
+      return host.stateStore().getScoped("forge_trial",scope,key);
+      };
+    dispatch(22,hero,anvil,lead);
+    require(!read("world","leader"),"only Harad can offer the trial");
+    dispatch(11,hero,harad,lead);
+    for(uint32_t i=2;i<=partySize;++i) {
+      const auto companion = world.addActor("Companion"+std::to_string(i),false);
+      dispatch(i*11,companion,harad,lead);
+      dispatch(i*11,companion,harad,guard ? intercept : escort);
+      require(read("player:"+std::to_string(i*11),"proposal")==modkit::ItemPropValue(suggestion),
+              "each companion keeps a personal proposal");
+      }
+    require(!read("world","plan") && read("world","leader")==modkit::ItemPropValue(int64_t(11)),
+            "companions cannot impersonate the speaker");
+    dispatch(11,hero,harad,guard ? escort : intercept);
+    dispatch(11,hero,harad,guard ? intercept : escort);
+    const auto* journal = host.stateStore().questState("forge_trial:trial_of_embers");
+    require(read("world","plan")==modkit::ItemPropValue(choice) &&
+            journal && journal->entries.size()==2 && journal->entries.back().find(choice)!=std::string::npos,
+            "only one shared route can be committed");
+    modkit::ModStateStore restored;
+    require(restored.deserializeModJson("forge_trial",host.stateStore().serializeModJson("forge_trial"),err),err);
+    require(restored.getScoped("forge_trial","world","plan")==modkit::ItemPropValue(choice) &&
+            restored.getScoped("forge_trial","player:22","proposal")==modkit::ItemPropValue(suggestion),
+            "saved party decision must preserve personal disagreement");
+    std::cout << "PASS: Harad shared decision for " << partySize << " players\n";
+    return;
+    }
 
   // 3. Before crafting Ember Blade: harad_turnin is hidden by dialog.can_show hook
   choices.clear();
@@ -345,7 +386,9 @@ void testLiveWorldPhase3(const char* gameDir) {
 } // namespace
 
 int main(int argc, const char** argv) {
-  testQuestCampaignHeadless();
+  testQuestCampaignHeadless(0);
+  testQuestCampaignHeadless(2);
+  testQuestCampaignHeadless(4);
   testRoutineAndQueryBindingsHeadless();
   if(argc == 3 && std::string_view(argv[1]) == "--world") {
     testLiveWorldPhase3(argv[2]);
