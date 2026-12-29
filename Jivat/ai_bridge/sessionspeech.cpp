@@ -5,6 +5,7 @@
 #include "jsonread.h"
 #include "jsonwriter.h"
 #include "modbridge.h"
+#include "modkit/modhost.h"
 #include "utils/utf8.h"
 
 #include <atomic>
@@ -72,6 +73,7 @@ struct SessionSpeech::Impl {
   std::map<uint32_t,Pending> turns;
   uint32_t nextTurn = 1;
   std::string hello;
+  std::string lastCatalog;
   enum class Link { Connecting, Open, Ready, Closed };
   std::atomic<Link> link{Link::Connecting};
   std::mutex sync;
@@ -150,6 +152,18 @@ bool SessionSpeech::submit(uint32_t source, uint64_t sequence, modkit::EntityId 
   if(turn->witnesses.size()>64) {
     impl->cancel(request);
     return false;
+    }
+  // Snapshot the saved fact log before this turn, including removals and
+  // replacements. WebSocket ordering binds the snapshot to the next request.
+  JsonWriter catalog("mod_catalog");
+  catalog.raw("facts",impl->game.modHost().stateStore().serializeFactsJson());
+  auto facts=catalog.finish();
+  if(facts!=impl->lastCatalog) {
+    if(facts.size()>1024*1024 || !impl->ws.sendText(facts).success) {
+      impl->cancel(request);
+      return false;
+      }
+    impl->lastCatalog=std::move(facts);
     }
   JsonBuilder msg;
   msg.startObject().str("type","npc_turn").integer("turn",id).integer("participant",turn->participant)

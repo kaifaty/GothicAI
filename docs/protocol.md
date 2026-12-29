@@ -407,6 +407,9 @@ One game host connects to `/coop` for one live session. It sends `hello` with
 `client="coop"`, protocol 70, UTF-8 and the game's world pack. An invalid
 handshake closes this socket without replacing the interactive session.
 
+* On this connection a `mod_catalog` with only `facts` replaces the previous
+  snapshot before a turn. An empty list clears it. The package uses existing
+  [Mod Kit fields](#modkit-v66) for [participant observations](architecture.md#what-an-npc-knows-about-a-participant).
 * `npc_turn` carries a strictly increasing positive uint32 `turn` per socket,
   a positive uint32 `participant`, decimal strings `speaker` and `addressee`
   for distinct nonzero uint64 entity IDs, the persona symbol `npc`, display
