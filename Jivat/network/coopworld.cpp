@@ -117,7 +117,10 @@ void CoopWorld::save(const std::string& path) {
   Serialize in(reader,path);
   SaveGameHeader::load(in,nullptr).requireCompatible();
   GameSession::checkPackages(in);
-  if(!in.setEntry("game/session") || !in.setEntry("game/participants"))
+  bool hasPlayers = false;
+  for(const auto& member:impl->members)
+    hasPlayers |= member.bound;
+  if(!in.setEntry("game/session") || (hasPlayers && !in.setEntry("game/participants")))
     throw std::runtime_error("Missing co-op session or participants in save");
   publication.commit(bytes);
   }

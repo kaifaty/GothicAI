@@ -86,6 +86,34 @@ movement input, campaign selection, or saved-world browser. Re-entry
 works during the host's session. There is no live host handover.
 Closing the transport alone does not certify that a save was committed.
 
+### Dedicated server
+
+Build only `jivat-server` with `JIVAT_ENABLE_NETWORK=ON`. Its target has
+no dependency on the example game builder. Supply a prepared standalone
+package separately and run from a checkout with the engine resources.
+
+```text
+jivat-server PACKAGE NEW_SAVE IPv4:PORT
+```
+
+Use a reachable LAN address and keep the supervisor's input pipe open.
+The process runs the [same simulation and transport](../Jivat/network/coopruntime.cpp)
+as the launcher host, with four remote places and no local player.
+It continues advancing the same world when everyone leaves.
+
+Read lines starting with `COOP ` as JSON on a private output pipe. Wait
+for `hosting`, then send `INVITE 1 1` for character 1 and request 1.
+Use a fresh positive request number for each command. Deliver the returned
+invitation privately and keep it out of logs. Players join through the
+launcher with the same package and address. Disconnect both players,
+wait for both to go offline, then issue new invitations in reverse order.
+Check the original characters return and world time keeps increasing.
+
+Send `LEAVE` and wait for `closed` with reason `saved`. Keep the pipe open
+to retry after `save_failed`. EOF requests a final save. Startup errors
+go to stderr. This first step of #2807 supports fresh worlds only and
+rejects an existing save path. Restart from a save is pending.
+
 ### Joining a private game
 
 On a LAN, use the host's reachable IPv4 address and UDP port. The host
@@ -329,3 +357,5 @@ M8 (#2799) checks shared pickup, private replies and trade retries over UDP.
 M13a (#2806) distinguishes terminal guest outcomes locally. The two-bit admission decision stays unchanged.
 
 M13a (#2806) connects the launcher to a private Meadow session, rebinds players and publishes the host save before shutdown.
+
+M13b (#2807) separates the dedicated entry point and permits a world with no local participant.
