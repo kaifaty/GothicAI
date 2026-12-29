@@ -625,7 +625,8 @@ void World::updateLandscape(const Camera& camera) {
     std::array<RiverFlow::ActorInput, RiverFlow::MaxActors> riverActors;
     size_t riverActorCount = 0;
     std::vector<LiveWater::Body> wetActors;
-    std::vector<WaterActor>      nowInWater;
+    std::vector<WaterActor>      nowNear;
+    auto                         impacts = wdynamic->takeWaterImpacts();
     const float sinceLast = float(tickCount()-waterActorsTime)*.001f;
     const auto camOrigin = camera.originLwc();
     const float maxDistSq = RiverFlow::ActorQueryRadiusCm * RiverFlow::ActorQueryRadiusCm;
@@ -641,18 +642,24 @@ void World::updateLandscape(const Camera& camera) {
       dst.id       = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&npc));
       dst.pos      = p;
       dst.radiusCm = 38.f;
+      const float level = npc.waterLevel();
+      const bool  wet   = std::isfinite(level) && p.y<level;
+      Tempest::Vec3 speed;
+      const auto was = std::find_if(waterActors.begin(),waterActors.end(),[&](const WaterActor& a){ return a.id==dst.id; });
+      if(was!=waterActors.end() && sinceLast>0.f)
+        speed = (p-was->pos)*(.01f/sinceLast);
+      if(speed.length()>25.f)
+        speed = {}; // a teleport
+      nowNear.push_back({dst.id,p,speed,wet});
+      if(wet && was!=waterActors.end() && !was->wet) // the water may have caught him within this frame
+        impacts.push_back({{p.x,level,p.z},was->speed.y<speed.y ? was->speed : speed,dst.radiusCm,ActorMass});
       // A swimmer moves the water around, a diver far below it does not.
       const float share = npc.isDive() ? 0.f : npc.waterImmersion();
       if(share<=0.f)
         return;
-      Tempest::Vec3 speed;
-      for(const auto& was : waterActors)
-        if(was.id==dst.id && sinceLast>0.f)
-          speed = (p-was.pos)*(.01f/sinceLast);
       if(speed.length()>8.f)
-        speed = {}; // a teleport
+        speed = {}; // still falling
       wetActors.push_back(LiveWater::body(p,npc.waterLevel(),dst.radiusCm,ActorVolume*share,speed,LiveWater::SwimDrag));
-      nowInWater.push_back({dst.id,p});
       };
     if(npcPlayer!=nullptr)
       pushRiverActor(*npcPlayer);
@@ -662,11 +669,12 @@ void World::updateLandscape(const Camera& camera) {
       pushRiverActor(npc);
       });
     wview->setRiverActors(riverActors.data(), riverActorCount);
-    if(sinceLast>0.f || nowInWater.empty()) {
-      waterActors     = std::move(nowInWater);
+    wview->splashWater(impacts);
+    if(sinceLast>0.f || nowNear.empty()) {
+      waterActors     = std::move(nowNear);
       waterActorsTime = tickCount();
       }
-    { FrameProfile::Scope timing(FrameProfile::Zone::Water); wdynamic->advanceWater(camOrigin,tickCount(),std::move(wetActors)); }
+    { FrameProfile::Scope timing(FrameProfile::Zone::Water); wdynamic->advanceWater(camOrigin,tickCount(),std::move(wetActors),impacts); }
     }
   const bool hasFocus = npcPlayer || camera.isFree();
   if(!residency || !hasFocus) {

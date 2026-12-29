@@ -140,6 +140,21 @@ void WorldView::updateWaterRain(const Vec3& camera, uint64_t tickCount, float st
     }
   }
 
+void WorldView::splashWater(std::span<const WaterImpact> impacts) {
+  if(!gpuPfx || water==nullptr)
+    return;
+  uint32_t left = WaterSplash::FrameDrops;
+  for(const auto& i : impacts) {
+    const auto  ground = water->ground(i.pos.x, i.pos.z, i.pos.y);
+    const float depth  = ground && ground->bed ? i.pos.y - *ground->bed : 1000.f; // the open sea has no bed
+    const auto  splash = WaterSplash::of(i, depth, left);
+    for(const auto& drops : splash.all())
+      gpuPfx->emit(drops);
+    left -= splash.count();
+    solver.addFoam(splash.foam);
+    }
+  }
+
 void WorldView::setWaterOptics() {
   std::vector<std::string> errors;
   const auto entries = WaterOptics::load(worldContent, errors);

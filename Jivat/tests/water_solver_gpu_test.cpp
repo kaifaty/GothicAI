@@ -640,6 +640,17 @@ void testSolver(Tempest::Device& device, const Shaders& shaders) {
   require(foam == 0.f, "a lake at rest has no foam");
   require(moved < 0.002f && after.fastest < 0.005f, "a lake at rest stays at rest");
   require(std::abs(after.volume / before.volume - 1) < 1e-3, "a lake at rest keeps its water");
+  {
+    // Something falls in: its foam lies there at once, only there, and is gone half a minute later.
+    solver.addFoam({30.f, 30.f, 1.5f, 0.9f});
+    bench.stay(30.f, 30.f, 1);
+    const float at     = Bench::mean(bench.foam(), 29.f, 31.f, 29.f, 31.f);
+    const float beside = Bench::mean(bench.foam(), 33.f, 40.f, 20.f, 40.f);
+    bench.stay(30.f, 30.f, 1800);
+    const float later  = Bench::mean(bench.foam(), 29.f, 31.f, 29.f, 31.f);
+    std::printf("%-14s foam of a splash %.3f, beside it %.3f, after 30 s %.3f\n", "", double(at), double(beside), double(later));
+    require(at > 0.4f && beside == 0.f && later < 0.02f, "a splash leaves foam where it was, for a while");
+    }
 
   for(const auto& [name, x] : {std::pair("sloshing", 430.f), std::pair("sloshing, 22 m", 830.f)}) {
     bench.run(x, 30.f, 0);

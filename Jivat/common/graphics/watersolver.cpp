@@ -103,6 +103,7 @@ void WaterSolver::allocate() {
     f.asked  = device.ssbo(BufferHeap::Upload,   Uninitialized, LiveWater::MaxBlocks * sizeof(LiveWater::Block));
     f.cells  = device.ssbo(BufferHeap::Readback, Uninitialized, LiveWater::MaxBlocks * sizeof(LiveWater::Cells));
     f.spray  = device.ssbo(BufferHeap::Readback, Uninitialized, sizeof(SprayList));
+    f.splashes = device.ssbo(BufferHeap::Upload, Uninitialized, MaxSplashed * sizeof(WaterSplash::Foam));
     }
   listed     = false;
   stepId     = 16; // more than water_surface.glsl waits, so that zero is long ago
@@ -121,13 +122,14 @@ void WaterSolver::release() {
   pushed.clear();
   pushedKnown = false;
   for(auto& f : liveFrames) {
-    for(auto* b : {&f.bodies, &f.reach, &f.asked, &f.cells, &f.spray})
+    for(auto* b : {&f.bodies, &f.reach, &f.asked, &f.cells, &f.spray, &f.splashes})
       if(!b->isEmpty())
         Resources::recycle(std::move(*b));
     f.blocks.clear();
     f.hasSpray = false;
     }
   sprayed.clear();
+  splashed.clear();
   for(auto* i : {&depthImg[0], &depthImg[1], &velocityImg[0], &velocityImg[1], &bedImg, &restImg, &steadyImg, &lookImg,
                  &surfaceImg, &flowImg, &foamImg[0], &foamImg[1]})
     if(!i->isEmpty())
@@ -396,8 +398,16 @@ void WaterSolver::readSpray(uint8_t fId) {
   sprayed.assign(list.at, list.at + std::min(list.count, MaxSprays));
   }
 
+void WaterSolver::addFoam(const WaterSplash::Foam& foam) {
+  if(shown && foam.strength > 0.f && splashed.size() < MaxSplashed)
+    splashed.push_back(foam);
+  }
+
 void WaterSolver::moveFoam(Encoder<CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId, const StorageBuffer& scene, float passed) {
-  const struct { int32_t originX, originZ; float seconds; uint32_t stepId; } push = {x0, z0, passed, stepId};
+  const struct { int32_t originX, originZ; float seconds; uint32_t stepId, splashes; } push = {x0, z0, passed, stepId, uint32_t(splashed.size())};
+  if(!splashed.empty())
+    liveFrames[fId].splashes.update(splashed.data(), 0, splashed.size() * sizeof(splashed[0]));
+  splashed.clear();
   cmd.setDebugMarker("WaterSolver-foam");
   cmd.setBinding(0, foamImg[foamCur], Sampler::bilinear(ClampMode::Repeat));
   cmd.setBinding(1, foamImg[foamCur ^ 1u]);
@@ -407,6 +417,7 @@ void WaterSolver::moveFoam(Encoder<CommandBuffer>& cmd, const Shaders& shaders, 
   cmd.setBinding(5, sprays);
   cmd.setBinding(6, scene);
   cmd.setBinding(7, steadyImg, Sampler::nearest());
+  cmd.setBinding(8, liveFrames[fId].splashes);
   cmd.setPushData(push);
   cmd.setPipeline(shaders.waterFoam);
   cmd.dispatchIndirect(groups, 0);

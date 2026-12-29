@@ -262,13 +262,15 @@ class WorldView {
     // Shallow water around the camera on the bed of the water map.
     WaterSolver&           waterSolver()       { return solver; }
     const WaterSolver&     waterSolver() const { return solver; }
-    // The rivers beyond the solver's window.
     // Rings and splashes of rain (0..1) on the water near the camera.
     void                   updateWaterRain(const Tempest::Vec3& camera, uint64_t tickCount, float strength);
+    // Drops and foam where things and characters fall into the water.
+    void                   splashWater(std::span<const WaterImpact> impacts);
+    // The rivers beyond the solver's window.
     FarRiver&              farRiver()          { return farRivers; }
     const FarRiver&        farRiver() const    { return farRivers; }
     void                   setRiverActors(const RiverFlow::ActorInput* actors, size_t count) {
-      riverSys.setActors(actors, count);
+      riverSys.setActors(actors, solver.active() ? 0u : count); // the solver has their waves
       std::array<GrassBend::ActorInput, GrassBend::MaxActors> gActors;
       const size_t gn = std::min(count, gActors.size());
       for(size_t i = 0; i < gn; ++i) {
