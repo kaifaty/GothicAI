@@ -44,6 +44,9 @@ def build(base, installed, regional, output):
         shutil.copyfile(Path(temp) / arch, output / arch)
 
     root = output / "materials"
+    # Retain the original snow slopes until the streaks are resolved in #3140.
+    held = {key for key, palette in SETS.items() if palette == "ice"}
+    records = {key: value for key, value in records.items() if key not in held}
     paths = set(map_paths(records))
     for name in sorted(paths):
         dest = root / name
@@ -55,7 +58,7 @@ def build(base, installed, regional, output):
     package = prior | records
     (root / "materials.json").write_text(json.dumps(package, sort_keys=True, indent=2) + "\n",
                                          encoding="utf-8")
-    print(f"{len(SETS)} rock keys, {len(package)} records, {len(paths)} regional maps")
+    print(f"{len(package) - len(prior)} rock keys, {len(package)} records, {len(paths)} regional maps")
 
 
 if __name__ == "__main__":

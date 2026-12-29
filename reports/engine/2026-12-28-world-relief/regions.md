@@ -42,17 +42,17 @@ is needed. The working installation and distribution feed are unchanged.
 | World | Selected / inventory m² | Selected / sampled pixels | Static boulders |
 |---|---:|---:|---:|
 | Khorinis | 1,615,422 / 1,672,579 | 1,193,230 / 1,193,311 | 451 / 451 |
-| Valley of Mines | 1,086,518 / 1,096,450 | 414,856 / 414,858 | 729 / 729 |
+| Valley of Mines | 830,940 / 1,096,450 | 337,161 / 414,858 | 729 / 729 |
 | Jharkendar | 1,595,958 / 1,596,615 | 642,942 / 642,942 | 261 / 261 |
 
 The [inventory](README.md) counts L0 rock, cave, arch and boulder
-surfaces, including excluded fixtures. The 83 uncovered sample pixels
+surfaces, including excluded fixtures. Of the missed pixels, 77,695 are snow. The other 83
 belong to STEIN_06 at the arch and STONEDRAGON_RELIEF_02. Coverage
 measures key assignment, not visible depth or contact.
 
 The [57 assignments](../../../scripts/content/world/relief_sets.py)
 are global. Shared keys retain a single palette across regions.
-The Valley uses 8.60 m grey and snow beds, 13.60 m brown rock and
+The Valley uses 8.60 m grey beds, 13.60 m brown rock and
 4.76 m volcanic detail. Jharkendar uses 3.66 m canyon beds, 5.40 m
 temple stone and 16.28 m mossy slopes. Keep carved relief, ice cave
 walls, shared fixtures and unapproved transitions on their original
@@ -62,9 +62,34 @@ paving, water, plants and moving meshes retain their own rules.
 
 ## Plan and log
 
+### Accepted technical baseline
+
+The owner accepted `regional-52` as a staging baseline with the frame
+budget exceptions and the 24 unresolved original contacts described
+below. No installation or feed change. Keep the twelve [original
+exclusions](staging.md) and retain the original snow for
+`OW_ICEDRAGON_MOUNTAIN_02.TGA` through `_06.TGA` pending #3140.
+This leaves 52 new rock keys. The local pre-cook snapshot is
+`~/.local/share/gothic-ai/relief2938/2947/accepted/`. Use the cook
+steps above on a copy before launching it.
+
+Offline verification found 206 material records, 69 verified regional
+maps and 1,110 files. The material index SHA-256 is
+`54cdb45b4d59877220da33018e8994515b90492664bac3cc432748432d63c706`.
+It matches the measured index after removing only the five snow records.
+All 154 installed records and all other original files were preserved.
+The arch matches the measured version. The grass strip was visible at
+both ends of the ledge pan with the restored carpet layers.
+
+All GPU and visual observations below concern the **57-key** build.
+The accepted subset was not timed again. The earlier Valley coverage
+was 1,086,518 m² and 414,856 sampled pixels. No static boulder uses
+a held snow key.
+
+
 The installed snapshot has 154 records and 1,079 files. It includes
 16 additional `sfx/SCA_*.WAV` files outside the recorded installation.
-Preserve those files on both sides. Before cooking, the candidate has
+Preserve those files on both sides. Before cooking, the measured candidate has
 211 records and 1,114 files. All original files except the material index
 match byte for byte. All 73 regional map references passed size and SHA-256
 checks. The extra 35 files are 34 maps and the same arch chunk as #2946.
@@ -167,8 +192,7 @@ Prepared the two missing catalogues offline and verified both copies.
 Jharkendar has 371 cells and 331,888 collision triangles. The Valley
 has 429 cells and 87,963 collision triangles. The index and collision
 SHA-256 values match across packages for each region. Neither collision
-mesh was simplified. Keep the installation unchanged until the remaining
-geometry checks and the owner's decision.
+mesh was simplified.
 
 The original canyon and east shots started inside the player model.
 The committed route moves the player 4 m along both negative horizontal

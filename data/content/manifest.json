@@ -5578,6 +5578,17 @@
     }
   },
   "staging_only": {
+    "world_relief": {
+      "issue": 2947,
+      "version": "regional-52",
+      "decision": "accepted",
+      "scope": "Technical staging baseline only. Keep the 12 inventory exclusions and the five original snow slopes pending #3140.",
+      "installed": false,
+      "published": false,
+      "materials_index_sha256": "54cdb45b4d59877220da33018e8994515b90492664bac3cc432748432d63c706",
+      "verification": "52 added keys, 154 retained records, 69 regional maps checked offline. GPU measurements cover the 57-key candidate only.",
+      "evidence": "reports/engine/2026-12-28-world-relief/regions.md#accepted-technical-baseline"
+    },
     "licences": {
       "licences/hunyuan3d-omni/License.txt": [
         "ccfc4916da352ffc9d01e85e8b0a00ebf5c23b41b97e6ee489a6b34b02f93276",
