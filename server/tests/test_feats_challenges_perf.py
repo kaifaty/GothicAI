@@ -224,12 +224,23 @@ async def test_feats_parity_at_scale_and_fast_path() -> None:
     feats_opt = Feats(link_opt, chron_opt, OffBackend(), gather_s=60)  # type: ignore[arg-type]
     feats_ref = Feats(link_ref, chron_ref, OffBackend(), gather_s=60)  # type: ignore[arg-type]
     try:
+        async def cancel_bg() -> None:
+            # Cancel ALL tasks across both instances synchronously BEFORE yielding to the event loop,
+            # otherwise feats_ref._epilogue_work would execute during the await on feats_opt.
+            tasks: list[asyncio.Task[Any]] = []
+            for f_obj in (feats_opt, feats_ref):
+                if f_obj._epilogue_work is not None:
+                    f_obj._epilogue_work.cancel()
+                    tasks.append(f_obj._epilogue_work)
+                    f_obj._epilogue_work = None
+                for task in list(f_obj._toasts):
+                    task.cancel()
+                    tasks.append(task)
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+
         # Cancel background epilogue tasks from __init__ before deterministic sync comparisons.
-        for f_obj in (feats_opt, feats_ref):
-            if f_obj._epilogue_work is not None:
-                f_obj._epilogue_work.cancel()
-                await asyncio.gather(f_obj._epilogue_work, return_exceptions=True)
-                f_obj._epilogue_work = None
+        await cancel_bg()
 
         # 1. Exact parity on feats list, epilogue state, and mutation isolation.
         assert feats_opt.feats == feats_ref.feats
@@ -343,16 +354,7 @@ async def test_feats_parity_at_scale_and_fast_path() -> None:
         assert feats_opt._known_disclosures == feats_ref._known_disclosures
         assert disc_seq in feats_opt._known_disclosures
         # Cancel background epilogue/toast tasks spawned by hero_talk so later awaits stay deterministic.
-        for f_obj in (feats_opt, feats_ref):
-            if f_obj._epilogue_work is not None:
-                f_obj._epilogue_work.cancel()
-                await asyncio.gather(f_obj._epilogue_work, return_exceptions=True)
-                f_obj._epilogue_work = None
-            if f_obj._toasts:
-                tasks = list(f_obj._toasts)
-                for task in tasks:
-                    task.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
+        await cancel_bg()
 
         # Also test common-case hero_talk when no epilogues are pending (including None-quest rumor).
         feats_opt._epilogue_possible = feats_ref._epilogue_possible = False
