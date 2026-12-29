@@ -167,7 +167,7 @@ def main():
                     folder.mkdir(parents=True)
                     for name, value in files.items():
                         (folder / name).write_text(encode(value), encoding="utf-8")
-                    counter = (args.counter or "daily") if rules and layout == "assigned" else "off"
+                    counter = (args.counter or "rotate") if rules and layout == "assigned" else "off"
                     # Only the historical export trial forces delivery in both layouts.
                     inherited = bool(rules) and layout == "assigned" and inherit_shift
                     skilled = inherited or args.skilled_shift
