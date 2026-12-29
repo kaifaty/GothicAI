@@ -2,6 +2,28 @@
 
 ## How it works now
 
+[Regional save](regional-save.bench) and [restore](regional-restore.bench) exercise
+a door, an NPC, a relocated pickup and a deleted object in Khorinis and Jharkendar.
+Use the same stock base for both runs. In the first working directory the bench
+records the selected entity IDs and expected values outside the slot. Copy those
+files into the second working directory before starting the game.
+
+```sh
+export BENCH_HOST=local
+scripts/bench.sh scripts/bench/regional-save.bench "$A"
+mkdir -p "$B/run"
+cp "$A"/run/regional-*.txt "$B/run/"
+SAVE="$A/run/world-components/save_slot_2.sav" scripts/bench.sh scripts/bench/regional-restore.bench "$B"
+```
+
+Run both commands on the same host with fresh absolute output paths. The bench
+stages the sibling block directory. Check matching door keys and entity IDs in
+`world_data_door`, one surviving pickup UID in `placed_items_regional`, and the
+original NPC with strength increased by seven in `regional_npc`. The two
+`regional_story` events must show one journal entry and one note. The game log
+reports `[bench] slot` milliseconds from save or load request through the
+completion callback, including preview capture on save.
+
 [jharkendar-portal](jharkendar-portal.bench) enters the stock change-level volume behind the temple gate. Run in a window with the paired pass and stock story. Copy the resulting `session-jharkendar.sav` to an isolated slot and start [jharkendar-portal-return](jharkendar-portal-return.bench) with that slot in a new process. Verify both journal entries and a repeat visit. These scenarios bypass the puzzle.
 
 [teleport-streaming](teleport-streaming.bench) exercises a NEWWORLD portal, player AI transfer and seaport rune. `teleport gate physics` and `teleport gate view` hold independent readiness checks. Use `failure` for a failed read or `open` to release. Put the gate first when restoring an in-flight save. `teleport check away` and `teleport check here [waypoint]` assert body, spatial visibility and health. See [stage 8](../../reports/engine/2026-12-18-physics-streaming/stage-8.md) for the save cycle.

@@ -335,7 +335,8 @@ void Simulation::importPickup(State& into,const Key& key) {
   for(const auto& [name,from]:worlds) {
     const auto src=from.sources.find(key);
     if(src==from.sources.end() || !src->second.id || !src->second.pickup) continue;
-    if(from.bindings.contains(key) || from.definitions.contains(key))
+    if(from.bindings.contains(key) || from.definitions.contains(key) ||
+       std::ranges::any_of(from.triggers,[&](const auto& t){ return t.owner==key; }))
       throw std::invalid_argument("cannot transfer a pickup with world-local behavior");
     auto source=src->second;
     source.id={};

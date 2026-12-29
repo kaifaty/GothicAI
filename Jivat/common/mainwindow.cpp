@@ -1304,6 +1304,7 @@ void MainWindow::loadGame(std::string_view slot) {
   if(Gothic::inst().checkLoading()!=Gothic::LoadState::Idle)
     return;
 
+  const auto started=std::chrono::steady_clock::now();
   try {
     Tempest::RFile file(slot);
     Serialize      archive(file,slot);
@@ -1320,6 +1321,10 @@ void MainWindow::loadGame(std::string_view slot) {
     return;
     }
 
+  if(Bench::isActive()) {
+    slotStart=started;
+    slotOperation="restore";
+    }
   setGameImpl(nullptr);
   Gothic::inst().setBenchmarkMode(Benchmark::None);
   Gothic::inst().startLoad("LOADING.TGA",[slot=std::string(slot)](std::unique_ptr<GameSession>&& game){
@@ -1358,6 +1363,7 @@ void MainWindow::saveGame(std::string_view slot, std::string_view name) {
     return;
 
   const auto* profile=Gothic::inst().isStandaloneGame() ? nullptr : &baseStockProfile();
+  const auto started=std::chrono::steady_clock::now();
   try {
     if(auto* session = Gothic::inst().gameSession())
       session->requireSaveAllowed();
@@ -1397,6 +1403,10 @@ void MainWindow::saveGame(std::string_view slot, std::string_view name) {
   auto& thumb = lres.isEmpty() ? tex : lres;
   auto  pm    = device.readPixels(textureCast<const Texture2d&>(thumb));
 
+  if(Bench::isActive()) {
+    slotStart=started;
+    slotOperation="save";
+    }
   Gothic::inst().startSave(std::move(textureCast<Texture2d&>(tex)),[slot=std::string(slot),name=std::string(name),pm,profile](std::unique_ptr<GameSession>&& game){
     if(!game)
       return std::move(game);
@@ -1436,6 +1446,11 @@ void MainWindow::onStartLoading() {
   }
 
 void MainWindow::onWorldLoaded() {
+  if(slotOperation) {
+    const auto elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-slotStart);
+    Log::i("[bench] slot ",slotOperation," ms=",elapsed.count());
+    slotOperation=nullptr;
+    }
   crafting.onWorldChanged();
   modPanel.onWorldChanged();
   modHud  .onWorldChanged();

@@ -850,6 +850,19 @@ components.define("ruins:rune_lock", {
         } while(reader.stats().reading && Stream::Clock::now()<deadline);
       require(stopped && !published && reader.status(ticket)==Stream::Status::Missing,"stale item was published");
       }
+      {
+      WorldEntities::Scene bound[]={scenes[0],scenes[1]};
+      bound[0].triggers.push_back({key("cargo"),"CARGO",Handler::Forward,"CLICK"});
+      auto locked=Simulation::newGame("mechanisms",bound,"KEEP");
+      const auto carried=locked.takeItem(locked.placed(key("cargo")));
+      locked.enter("CELLAR");
+      bool refused=false;
+      try { locked.dropItem(carried,{}); } catch(const std::invalid_argument&) { refused=true; }
+      require(refused,"pickup left its world-local trigger behind");
+      locked.enter("KEEP");
+      const auto returned=locked.dropItem(carried,{});
+      require(locked.find(returned)->item==carried,"failed transfer lost inventory ownership");
+      }
       game.save(profile,8);
       game=Simulation::load(profile,8,"mechanisms",scenes);
       Attachment drop;
