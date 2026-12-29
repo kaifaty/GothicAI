@@ -4,8 +4,9 @@
 #include <cmath>
 
 // Where a person who lies with the pelvis at `pelvis` can stand up: right there if a standing body has room, else at the
-// nearest place around that a wall does not part from the body.
-DynamicWorld::NpcItem::GetupPlace DynamicWorld::NpcItem::getupPlace(const Tempest::Vec3& pelvis, float stepHeight) const {
+// nearest place around that a wall does not part from the body. First with room for the head too, and where there is none,
+// as in a low passage, with room for the body that moves.
+DynamicWorld::NpcItem::GetupPlace DynamicWorld::NpcItem::getupPlace(const Tempest::Vec3& pelvis, float stepHeight, float tall) const {
   constexpr float Above = 80.f, Below = 300.f; // the pelvis may have sunk into the floor, or hang over a ditch
   constexpr float Lying = 40.f; // the pelvis of a body that lies on a floor is no higher over it
   constexpr float Reach = 150.f, Ring = 15.f;
@@ -35,24 +36,30 @@ DynamicWorld::NpcItem::GetupPlace DynamicWorld::NpcItem::getupPlace(const Tempes
 
   // What is lower than a step does not hinder: the movement lifts the feet over it.
   const float lift = std::clamp(obj->h-2.f*obj->radius,0.f,stepHeight);
-  const auto  fits = [&](const Tempest::Vec3& feet) { return world.hasRoom(feet+Tempest::Vec3(0,lift,0),obj->radius,obj->h-lift); };
+  const auto  fits = [&](const Tempest::Vec3& feet, float height) {
+    return world.hasRoom(feet+Tempest::Vec3(0,lift,0),obj->radius,height-lift);
+    };
   const Tempest::Vec3 around(Reach,0,Reach);
-  if(!owner->terrainReady(pelvis-around,pelvis+around,obj->radius) || fits(ret.at))
+  const float full = std::max(obj->h,tall);
+  if(!owner->terrainReady(pelvis-around,pelvis+around,obj->radius) || fits(ret.at,full))
     return ret;
 
   const float eyes = std::min(std::max(pelvis.y,floor.point.y+10.f),top);
-  for(float r=Ring; r<=Reach; r+=Ring)
-    for(int i=0; i<Sides; ++i) {
-      const float a    = float(2.0*M_PI)*float(i)/float(Sides);
-      const float x    = pelvis.x+std::cos(a)*r, z = pelvis.z+std::sin(a)*r;
-      const auto  next = floorAt(x,z);
-      if(!next.hasHit || next.normal.y<=0.25f || std::abs(next.point.y-floor.point.y)>stepHeight || !fits(next.point))
-        continue;
-      if(world.rayCast({pelvis.x,eyes,pelvis.z},{x,next.point.y+eyes-floor.point.y,z},landscapeMask,true).hasHit)
-        continue;
-      ret.at = next.point;
-      return ret;
-      }
-  ret.room = false;
+  const auto  search = [&](float height) {
+    for(float r=Ring; r<=Reach; r+=Ring)
+      for(int i=0; i<Sides; ++i) {
+        const float a    = float(2.0*M_PI)*float(i)/float(Sides);
+        const float x    = pelvis.x+std::cos(a)*r, z = pelvis.z+std::sin(a)*r;
+        const auto  next = floorAt(x,z);
+        if(!next.hasHit || next.normal.y<=0.25f || std::abs(next.point.y-floor.point.y)>stepHeight || !fits(next.point,height))
+          continue;
+        if(world.rayCast({pelvis.x,eyes,pelvis.z},{x,next.point.y+eyes-floor.point.y,z},landscapeMask,true).hasHit)
+          continue;
+        ret.at = next.point;
+        return true;
+        }
+    return false;
+    };
+  ret.room = search(full) || (full>obj->h && (fits(ret.at,obj->h) || search(obj->h)));
   return ret;
   }

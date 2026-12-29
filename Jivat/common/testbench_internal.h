@@ -765,7 +765,7 @@ struct GetupRoom {
   uint64_t asked=0,released=0,walkAt=0; // ms
   int32_t  hp=0,hpLost=0;
   uint32_t faints=0,returns=0;
-  float    floor=0,inside=0,insideBlend=0,walked=0; // cm
+  float    floor=0,inside=0,insideBlend=0,walked=0,head=0; // cm
   float    feetLow=1e6f,feetHigh=-1e6f;
   };
 

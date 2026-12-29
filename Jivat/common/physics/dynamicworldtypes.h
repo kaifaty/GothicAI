@@ -198,7 +198,8 @@ class DynamicWorldTypes final {
           bool          floor = false; // something solid under the body
           bool          room  = true;  // for a standing one at this place
           };
-        GetupPlace getupPlace(const Tempest::Vec3& pelvis, float stepHeight) const;
+        // `tall`: how high the one who stands is seen, more than the body of the movement (125 cm of a man)
+        GetupPlace getupPlace(const Tempest::Vec3& pelvis, float stepHeight, float tall=0.f) const;
 
       private:
         DynamicWorld*       owner  = nullptr;

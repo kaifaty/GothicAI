@@ -86,7 +86,7 @@ void stand(GetupRoom& room,World& world,Npc& npc,const std::string& place,bool b
   const Vec3  ahead(std::cos(yaw),0,std::sin(yaw)), side(-ahead.z,0,ahead.x);
   const Vec3  way=back ? ahead*-1.f : ahead; // where the person falls
   Vec3        at=npc.position();
-  if(place=="wall" && !addBox(room,world,at+side*50.f-Vec3(0,20,0),ahead,{600,270,10}))
+  if(place=="wall" && !addBox(room,world,at+side*75.f-Vec3(0,20,0),ahead,{600,270,60}))
     return;
   if(place=="step") {
     // They fall over the edge: 30 cm of the step are left in front of them.
@@ -116,7 +116,8 @@ void close(GetupRoom& room,World& world) {
     addBox(room,world,at+axis*(s*(Long+Thick)*.5f)-Vec3(0,20,0),side,{Wide+2*Thick,LidHeight+20.f,Thick});
   addBox(room,world,at+Vec3(0,LidHeight,0),axis,{Long+2*Thick,Thick,Wide+2*Thick});
   addBox(room,world,at-side*((Wide+Thick)*.5f)-Vec3(0,20,0),axis,{Long,LidHeight+20.f,Thick});
-  // the last one is the door
+  // the last one is the door, they leave through it
+  room.way=side;
   addBox(room,world,at+side*((Wide+Thick)*.5f)-Vec3(0,20,0),axis,{Long,LidHeight+20.f,Thick});
   }
 
@@ -141,7 +142,7 @@ void check(GetupRoom& room,World& world,const std::string& name,bool shut) {
     ",\"over_floor_cm\":"+ragdollNumber(room.up.y-room.floor)+",\"way\":"+jsonStr(room.returned ? "quest return" : "getup place")+
     ",\"inside_cm\":"+ragdollNumber(room.inside)+",\"inside_blend_cm\":"+ragdollNumber(room.insideBlend)+
     ",\"feet_gap_cm\":["+ragdollNumber(room.feetLow)+","+ragdollNumber(room.feetHigh)+"]"+
-    ",\"walked_cm\":"+ragdollNumber(room.walked)+",\"now_cm\":"+ragdollVector(at)+",\"collides\":"+(npc.hasCollision()?"true":"false")+
+    ",\"body_height_cm\":"+ragdollNumber(npc.bBoxCol()!=nullptr ? npc.bBoxCol()[1].y-npc.bBoxCol()[0].y : 0.f)+",\"head_cm\":"+ragdollNumber(room.head)+",\"walked_cm\":"+ragdollNumber(room.walked)+",\"now_cm\":"+ragdollVector(at)+",\"collides\":"+(npc.hasCollision()?"true":"false")+
     ",\"hp_lost\":"+std::to_string(room.hpLost)+",\"faints\":"+std::to_string(room.faints)+",\"pass\":"+(pass?"true":"false"));
   }
 
@@ -170,6 +171,8 @@ void getupRoomFields(GetupRoom& room,World& world) {
   const float in=bodyDepth(room,npc);
   auto&       worst=npc.isRagdollBlending() ? room.insideBlend : room.inside;
   worst=std::max(worst,in);
+  if(!npc.isRagdollBlending())
+    room.head=std::max(room.head,npc.mapBone("BIP01 HEAD").y-npc.position().y);
   if(room.walkAt!=0 && now<room.walkAt+WalkTime) {
     npc.setAnim(Npc::Anim::Move);
     room.walked=std::max(room.walked,(npc.position()-room.from).length());
@@ -183,7 +186,7 @@ void getupRoomFields(GetupRoom& room,World& world) {
   }
 
 // Getting up in a tight place (#2401), with `down`, `waitragdoll` and `standup` of the scene:
-// getup-room stand <open|wall|step|canopy|shut> <front|back> <npc> | push <impulse> | close | open | rise | walk |
+// getup-room stand <open|wall|step|canopy|shut> <front|back> <npc> | topple | close | open | rise | walk |
 //            lies <case> | check <case> | verdict
 bool getupRoomCommand(GetupRoom& room,const std::vector<std::string>& a,World& w,Npc& pl) {
   if(a.size()<2 || a[0]!="getup-room")
@@ -203,8 +206,9 @@ bool getupRoomCommand(GetupRoom& room,const std::vector<std::string>& a,World& w
     }
   else if(room.npc==nullptr)
     arenaAbort("getup-room expects stand first");
-  else if(c=="push" && a.size()==3 && room.npc->ragdollBody()!=nullptr)
-    room.npc->addRagdollImpulse((room.way+Vec3(0,.2f,0))*float(std::atof(a[2].c_str())));
+  else if(c=="topple" && a.size()==2 && room.npc->ragdollBody()!=nullptr)
+    // as a heavy blow does; the body belongs to an Npc that is not const
+    const_cast<Ragdoll*>(room.npc->ragdollBody())->knockOff(room.way,60.f);
   else if(c=="close" && a.size()==2)
     close(room,w);
   else if(c=="open" && a.size()==2 && !room.boxes.empty())
@@ -216,14 +220,16 @@ bool getupRoomCommand(GetupRoom& room,const std::vector<std::string>& a,World& w
   else if(c=="walk" && a.size()==2) {
     auto& npc=*room.npc;
     npc.clearAiQueue();npc.clearState(true);npc.clearGoTo();npc.setExternalControl(true);
-    // Away from the nearest box, else straight on.
-    float near=0;
+    // Away from the nearest box, through the door, else straight on.
+    float closest=0;
+    if(room.place=="shut")
+      npc.setDirection(room.way); else
     for(const auto& b:room.boxes) {
       const Vec3 d(npc.position().x-b.at.x,0,npc.position().z-b.at.z), side(-b.along.z,0,b.along.x);
       const float x=Vec3::dotProduct(d,b.along), z=Vec3::dotProduct(d,side);
       const float dx=std::abs(x)-b.size.x*.5f, dz=std::abs(z)-b.size.z*.5f, gap=std::max(dx,dz);
-      if(near==0 || gap<near) {
-        near=gap;npc.setDirection(dx>dz ? b.along*(x<0 ? -1.f : 1.f) : side*(z<0 ? -1.f : 1.f));
+      if(closest==0 || gap<closest) {
+        closest=gap;npc.setDirection(dx>dz ? b.along*(x<0 ? -1.f : 1.f) : side*(z<0 ? -1.f : 1.f));
         }
       }
     npc.setWalkMode(WalkBit::WM_Run);npc.updateTransform();
@@ -238,7 +244,7 @@ bool getupRoomCommand(GetupRoom& room,const std::vector<std::string>& a,World& w
       }
     }
   else
-    arenaAbort("getup-room expects stand, push, close, open, rise, walk, lies, check or verdict");
+    arenaAbort("getup-room expects stand, topple, close, open, rise, walk, lies, check or verdict");
   return true;
   }
 

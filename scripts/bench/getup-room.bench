@@ -26,12 +26,12 @@ freeze SLD_815_SOELDNER
 stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
 wait 600
 watch SLD_815_SOELDNER
-cam follow 430 130 60
+cam follow 480 260 60
 getup-room stand open front SLD_815_SOELDNER
 wait 500
 cam hold
 down SLD_815_SOELDNER ko
-getup-room push 120
+getup-room topple
 waitragdoll SLD_815_SOELDNER sleep 12000
 shot open-front-lies
 getup-room rise
@@ -39,7 +39,7 @@ standup SLD_815_SOELDNER
 wait 700
 shot open-front-rises
 waitragdoll SLD_815_SOELDNER getup 12000
-wait 1800
+wait 4000
 shot open-front-up
 getup-room walk
 wait 300
@@ -59,12 +59,12 @@ freeze SLD_815_SOELDNER
 stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
 wait 600
 watch SLD_815_SOELDNER
-cam follow 430 130 60
+cam follow 480 260 60
 getup-room stand wall front SLD_815_SOELDNER
 wait 500
 cam hold
 down SLD_815_SOELDNER ko
-getup-room push 120
+getup-room topple
 waitragdoll SLD_815_SOELDNER sleep 12000
 shot wall-front-lies
 getup-room rise
@@ -72,7 +72,7 @@ standup SLD_815_SOELDNER
 wait 700
 shot wall-front-rises
 waitragdoll SLD_815_SOELDNER getup 12000
-wait 1800
+wait 4000
 shot wall-front-up
 getup-room walk
 wait 300
@@ -92,12 +92,12 @@ freeze SLD_815_SOELDNER
 stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
 wait 600
 watch SLD_815_SOELDNER
-cam follow 430 130 60
+cam follow 480 260 60
 getup-room stand step front SLD_815_SOELDNER
 wait 500
 cam hold
 down SLD_815_SOELDNER ko
-getup-room push 120
+getup-room topple
 waitragdoll SLD_815_SOELDNER sleep 12000
 shot step-front-lies
 getup-room rise
@@ -105,7 +105,7 @@ standup SLD_815_SOELDNER
 wait 700
 shot step-front-rises
 waitragdoll SLD_815_SOELDNER getup 12000
-wait 1800
+wait 4000
 shot step-front-up
 getup-room walk
 wait 300
@@ -125,12 +125,12 @@ freeze SLD_815_SOELDNER
 stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
 wait 600
 watch SLD_815_SOELDNER
-cam follow 430 130 60
+cam follow 480 260 60
 getup-room stand canopy front SLD_815_SOELDNER
 wait 500
 cam hold
 down SLD_815_SOELDNER ko
-getup-room push 120
+getup-room topple
 waitragdoll SLD_815_SOELDNER sleep 12000
 getup-room close
 wait 200
@@ -140,7 +140,7 @@ standup SLD_815_SOELDNER
 wait 700
 shot canopy-front-rises
 waitragdoll SLD_815_SOELDNER getup 12000
-wait 1800
+wait 4000
 shot canopy-front-up
 getup-room walk
 wait 300
@@ -160,12 +160,12 @@ freeze SLD_815_SOELDNER
 stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
 wait 600
 watch SLD_815_SOELDNER
-cam follow 430 130 60
+cam follow 480 260 60
 getup-room stand shut front SLD_815_SOELDNER
 wait 500
 cam hold
 down SLD_815_SOELDNER ko
-getup-room push 120
+getup-room topple
 waitragdoll SLD_815_SOELDNER sleep 12000
 getup-room close
 wait 200
@@ -178,7 +178,7 @@ getup-room open
 wait 700
 shot shut-front-rises
 waitragdoll SLD_815_SOELDNER getup 12000
-wait 1800
+wait 4000
 shot shut-front-up
 getup-room walk
 wait 300
@@ -198,12 +198,12 @@ freeze SLD_815_SOELDNER
 stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
 wait 600
 watch SLD_815_SOELDNER
-cam follow 430 130 60
+cam follow 480 260 60
 getup-room stand open back SLD_815_SOELDNER
 wait 500
 cam hold
 down SLD_815_SOELDNER ko
-getup-room push 120
+getup-room topple
 waitragdoll SLD_815_SOELDNER sleep 12000
 shot open-back-lies
 getup-room rise
@@ -211,7 +211,7 @@ standup SLD_815_SOELDNER
 wait 700
 shot open-back-rises
 waitragdoll SLD_815_SOELDNER getup 12000
-wait 1800
+wait 4000
 shot open-back-up
 getup-room walk
 wait 300
@@ -231,12 +231,12 @@ freeze SLD_815_SOELDNER
 stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
 wait 600
 watch SLD_815_SOELDNER
-cam follow 430 130 60
+cam follow 480 260 60
 getup-room stand wall back SLD_815_SOELDNER
 wait 500
 cam hold
 down SLD_815_SOELDNER ko
-getup-room push 120
+getup-room topple
 waitragdoll SLD_815_SOELDNER sleep 12000
 shot wall-back-lies
 getup-room rise
@@ -244,7 +244,7 @@ standup SLD_815_SOELDNER
 wait 700
 shot wall-back-rises
 waitragdoll SLD_815_SOELDNER getup 12000
-wait 1800
+wait 4000
 shot wall-back-up
 getup-room walk
 wait 300
@@ -264,12 +264,12 @@ freeze SLD_815_SOELDNER
 stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
 wait 600
 watch SLD_815_SOELDNER
-cam follow 430 130 60
+cam follow 480 260 60
 getup-room stand step back SLD_815_SOELDNER
 wait 500
 cam hold
 down SLD_815_SOELDNER ko
-getup-room push 120
+getup-room topple
 waitragdoll SLD_815_SOELDNER sleep 12000
 shot step-back-lies
 getup-room rise
@@ -277,7 +277,7 @@ standup SLD_815_SOELDNER
 wait 700
 shot step-back-rises
 waitragdoll SLD_815_SOELDNER getup 12000
-wait 1800
+wait 4000
 shot step-back-up
 getup-room walk
 wait 300
@@ -297,12 +297,12 @@ freeze SLD_815_SOELDNER
 stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
 wait 600
 watch SLD_815_SOELDNER
-cam follow 430 130 60
+cam follow 480 260 60
 getup-room stand canopy back SLD_815_SOELDNER
 wait 500
 cam hold
 down SLD_815_SOELDNER ko
-getup-room push 120
+getup-room topple
 waitragdoll SLD_815_SOELDNER sleep 12000
 getup-room close
 wait 200
@@ -312,7 +312,7 @@ standup SLD_815_SOELDNER
 wait 700
 shot canopy-back-rises
 waitragdoll SLD_815_SOELDNER getup 12000
-wait 1800
+wait 4000
 shot canopy-back-up
 getup-room walk
 wait 300
@@ -332,12 +332,12 @@ freeze SLD_815_SOELDNER
 stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
 wait 600
 watch SLD_815_SOELDNER
-cam follow 430 130 60
+cam follow 480 260 60
 getup-room stand shut back SLD_815_SOELDNER
 wait 500
 cam hold
 down SLD_815_SOELDNER ko
-getup-room push 120
+getup-room topple
 waitragdoll SLD_815_SOELDNER sleep 12000
 getup-room close
 wait 200
@@ -350,7 +350,7 @@ getup-room open
 wait 700
 shot shut-back-rises
 waitragdoll SLD_815_SOELDNER getup 12000
-wait 1800
+wait 4000
 shot shut-back-up
 getup-room walk
 wait 300
@@ -370,12 +370,12 @@ freeze SLD_815_SOELDNER
 stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
 wait 600
 watch SLD_815_SOELDNER
-cam follow 430 130 60
+cam follow 480 260 60
 getup-room stand shut front SLD_815_SOELDNER
 wait 500
 cam hold
 down SLD_815_SOELDNER ko
-getup-room push 120
+getup-room topple
 waitragdoll SLD_815_SOELDNER sleep 12000
 getup-room close
 wait 200
@@ -388,7 +388,7 @@ getup-room open
 wait 700
 shot shut-late-rises
 waitragdoll SLD_815_SOELDNER getup 12000
-wait 1800
+wait 4000
 shot shut-late-up
 getup-room walk
 wait 300
@@ -408,12 +408,12 @@ freeze SLD_815_SOELDNER
 stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
 wait 600
 watch SLD_815_SOELDNER
-cam follow 430 130 60
+cam follow 480 260 60
 getup-room stand open front SLD_815_SOELDNER
 wait 500
 cam hold
 down SLD_815_SOELDNER ko
-getup-room push 120
+getup-room topple
 waitragdoll SLD_815_SOELDNER sleep 12000
 ragdoll save watched open-loaded
 ragdoll restore watched open-loaded
@@ -424,7 +424,7 @@ standup SLD_815_SOELDNER
 wait 700
 shot open-loaded-rises
 waitragdoll SLD_815_SOELDNER getup 12000
-wait 1800
+wait 4000
 shot open-loaded-up
 getup-room walk
 wait 300
@@ -444,12 +444,12 @@ freeze SLD_815_SOELDNER
 stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
 wait 600
 watch SLD_815_SOELDNER
-cam follow 430 130 60
+cam follow 480 260 60
 getup-room stand wall front SLD_815_SOELDNER
 wait 500
 cam hold
 down SLD_815_SOELDNER ko
-getup-room push 120
+getup-room topple
 waitragdoll SLD_815_SOELDNER sleep 12000
 ragdoll save watched wall-loaded
 ragdoll restore watched wall-loaded
@@ -460,7 +460,7 @@ standup SLD_815_SOELDNER
 wait 700
 shot wall-loaded-rises
 waitragdoll SLD_815_SOELDNER getup 12000
-wait 1800
+wait 4000
 shot wall-loaded-up
 getup-room walk
 wait 300
@@ -480,12 +480,12 @@ freeze SLD_815_SOELDNER
 stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
 wait 600
 watch SLD_815_SOELDNER
-cam follow 430 130 60
+cam follow 480 260 60
 getup-room stand canopy front SLD_815_SOELDNER
 wait 500
 cam hold
 down SLD_815_SOELDNER ko
-getup-room push 120
+getup-room topple
 waitragdoll SLD_815_SOELDNER sleep 12000
 getup-room close
 wait 200
@@ -498,7 +498,7 @@ standup SLD_815_SOELDNER
 wait 700
 shot canopy-loaded-rises
 waitragdoll SLD_815_SOELDNER getup 12000
-wait 1800
+wait 4000
 shot canopy-loaded-up
 getup-room walk
 wait 300
@@ -515,12 +515,12 @@ wait 500
 clear 3000
 wait 600
 watch player
-cam follow 430 130 60
+cam follow 480 260 60
 getup-room stand open front player
 wait 500
 cam hold
 down player ko
-getup-room push 120
+getup-room topple
 waitragdoll player sleep 12000
 shot hero-open-lies
 getup-room rise
@@ -528,7 +528,7 @@ standup player
 wait 700
 shot hero-open-rises
 waitragdoll player getup 12000
-wait 1800
+wait 4000
 shot hero-open-up
 getup-room walk
 wait 300
@@ -545,12 +545,12 @@ wait 500
 clear 3000
 wait 600
 watch player
-cam follow 430 130 60
+cam follow 480 260 60
 getup-room stand wall front player
 wait 500
 cam hold
 down player ko
-getup-room push 120
+getup-room topple
 waitragdoll player sleep 12000
 shot hero-wall-lies
 getup-room rise
@@ -558,7 +558,7 @@ standup player
 wait 700
 shot hero-wall-rises
 waitragdoll player getup 12000
-wait 1800
+wait 4000
 shot hero-wall-up
 getup-room walk
 wait 300
@@ -575,12 +575,12 @@ wait 500
 clear 3000
 wait 600
 watch player
-cam follow 430 130 60
+cam follow 480 260 60
 getup-room stand canopy front player
 wait 500
 cam hold
 down player ko
-getup-room push 120
+getup-room topple
 waitragdoll player sleep 12000
 getup-room close
 wait 200
@@ -590,7 +590,7 @@ standup player
 wait 700
 shot hero-canopy-rises
 waitragdoll player getup 12000
-wait 1800
+wait 4000
 shot hero-canopy-up
 getup-room walk
 wait 300
