@@ -818,6 +818,12 @@ def _exceed_ports(section: str) -> Callable[[dict[str, Any]], None]:
     return _apply
 
 
+def _exceed_ports_per_body(doc: dict[str, Any]) -> None:
+    base = doc["worlds"][0]["water"]["sources"][0]
+    doc["worlds"][0]["water"]["sources"] = [{**base, "id": f"water_test:pb{i}"} for i in range(33)]
+    doc["worlds"][0]["water"]["sinks"] = []
+
+
 WATER_ERROR_CASES: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
     ("negative_viscosity", _mutate_body("viscosity", -0.5), "$.worlds[0].water.bodies[0].viscosity"),
     ("negative_recovery_rate", _mutate_body("recovery_rate", -1.0), "$.worlds[0].water.bodies[0].recovery_rate"),
@@ -942,6 +948,7 @@ WATER_ERROR_CASES: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
     ("too_many_bodies", _exceed_bodies, "$.worlds[0].water.bodies"),
     ("too_many_sources", _exceed_ports("sources"), "$.worlds[0].water.sources"),
     ("too_many_sinks", _exceed_ports("sinks"), "$.worlds[0].water.sinks"),
+    ("too_many_ports_per_body", _exceed_ports_per_body, "$.worlds[0].water.sources[32].body_id"),
     ("overlong_body_id", _mutate_body("id", "water_test:" + "a" * 260), "$.worlds[0].water.bodies[0].id"),
     ("overlong_port_id", _mutate_port("sources", "id", "water_test:" + "p" * 260), "$.worlds[0].water.sources[0].id"),
 ]

@@ -149,7 +149,8 @@ class WaterVolumes final {
       };
 
     struct BodyFlowIndex final {
-      static constexpr size_t kGridDim = 32;
+      static constexpr size_t kGridDimXZ = 16;
+      static constexpr size_t kGridDimY  = 8;
       std::vector<ActiveFlowPort> ports;
       std::vector<uint32_t>       globalIndices;
       std::vector<uint32_t>       cellOffsets;
@@ -157,6 +158,7 @@ class WaterVolumes final {
       Tempest::Vec3               minCm    = {};
       Tempest::Vec3               maxCm    = {};
       float                       invCellX = 0.f;
+      float                       invCellY = 0.f;
       float                       invCellZ = 0.f;
       bool                        hasGrid  = false;
       };

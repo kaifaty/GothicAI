@@ -23,6 +23,7 @@ DEFAULT_MAX_ERRORS = 50
 MAX_WATER_BODIES_PER_WORLD = 256
 MAX_WATER_SOURCES_PER_WORLD = 512
 MAX_WATER_SINKS_PER_WORLD = 512
+MAX_WATER_PORTS_PER_BODY = 32
 MAX_WATER_ID_LEN = 256
 MAX_WATER_COORD_CM = 1000000.0
 MAX_WATER_FLOW_CM_S = 100000.0
@@ -656,6 +657,7 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
                                 f"{label}: {b_path}.level: value {level_lvl} must be in [{min_lvl}, {max_lvl}]"
                             )
 
+        port_counts_by_body: dict[str, int] = {}
         for kind_key, singular, max_count in (
             ("sources", "source", MAX_WATER_SOURCES_PER_WORLD),
             ("sinks", "sink", MAX_WATER_SINKS_PER_WORLD),
@@ -692,6 +694,13 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
                         )
                     elif body_ref not in body_ids:
                         errors.append(f"{label}: {p_path}.body_id: unknown water body '{body_ref}'")
+                    else:
+                        next_count = port_counts_by_body.get(body_ref, 0) + 1
+                        port_counts_by_body[body_ref] = next_count
+                        if next_count > MAX_WATER_PORTS_PER_BODY:
+                            errors.append(
+                                f"{label}: {p_path}.body_id: water body '{body_ref}' exceeds maximum port count ({next_count} > {MAX_WATER_PORTS_PER_BODY})"
+                            )
                 if "pos" in port:
                     _extract_vec3(
                         port["pos"],

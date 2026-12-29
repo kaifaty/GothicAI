@@ -871,6 +871,30 @@ void testPhysicsWaterVolumes() {
     const auto sNet = overlapVols.sample({1000.f, 50.f, 0.f});
     // Net signedRate = 512 * (10 - 2) = 4096; weight at 1000/5000 = 0.8 -> 3276.8 cm/s
     CHECK(sNet.submerged && std::fabs(sNet.flowCmS.x - 3276.8f) < 1.f);
+
+    // PRRT_kwDOVE4YF87KJc1u: >16 distinct large-radius ports must never drop 17th port's flow.
+    std::vector<WaterVolumes::Port> overflowSources;
+    for(int i = 0; i < 16; ++i) {
+      WaterVolumes::Port p;
+      p.id      = "phys:high_" + std::to_string(i);
+      p.bodyId  = "phys:overlap_basin";
+      p.pos     = {float(i * 10), 2000.f, 0.f}; // vertically out of range of y=50
+      p.radius  = 1500.f;
+      p.flow    = {10.f, 0.f, 0.f};
+      p.enabled = true;
+      overflowSources.push_back(p);
+      }
+    WaterVolumes::Port p17;
+    p17.id      = "phys:low_17";
+    p17.bodyId  = "phys:overlap_basin";
+    p17.pos     = {0.f, 50.f, 0.f};
+    p17.radius  = 5000.f;
+    p17.flow    = {100.f, 0.f, 0.f};
+    p17.enabled = true;
+    overflowSources.push_back(p17);
+    overlapVols.setBodiesAndPorts({ob}, overflowSources, {});
+    const auto s17 = overlapVols.sample({0.f, 50.f, 0.f});
+    CHECK(s17.submerged && std::fabs(s17.flowCmS.x - 100.f) < 1e-2f);
   }
 
   std::cout << "PASS: physics WaterVolumes (waterRay, ceiling occlusion, flow, viscosity, sleep wake & sweep)\n";
@@ -1754,6 +1778,19 @@ void testValidationErrorsFileAndField() {
     CHECK(!okFreeze);
     CHECK(err.find("data/worlds.json") != std::string::npos);
     CHECK(err.find("worlds[0].water.bodies[0].max_level") != std::string::npos);
+  }
+
+  // Per-body water port cap (sources + sinks <= 32 on any single body)
+  {
+    std::string perBodyJson = R"({"worlds":[{"id":"wval:w","water":{"bodies":[{"id":"wval:b","shape":"box","center":[0,0,0],"half_extents":[10,10,10],"level":0}],"sources":[)";
+    for(int i = 0; i < 33; ++i) {
+      if(i > 0)
+        perBodyJson += ",";
+      perBodyJson += R"({"id":"wval:pb)" + std::to_string(i) +
+                     R"(","body_id":"wval:b","pos":[0,0,0],"radius":10,"rate":5})";
+      }
+    perBodyJson += R"(]}}]})";
+    expectLoadFail("too_many_ports_per_body", perBodyJson, "data/worlds.json", "worlds[0].water.sources[32].body_id");
   }
 
   std::cout << "PASS: validation errors report both file path and exact field path\n";

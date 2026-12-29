@@ -2590,6 +2590,7 @@ bool validateWorldWaterDef(const WorldWaterDef& w, size_t worldIdx,
       }
     }
 
+  std::unordered_map<std::string_view, size_t> portCountByBody;
   auto validatePortList = [&](const std::vector<WaterPortDef>& ports, std::string_view kind, size_t maxCount) -> bool {
     if(ports.size() > maxCount) {
       error = formatWaterError(
@@ -2610,6 +2611,12 @@ bool validateWorldWaterDef(const WorldWaterDef& w, size_t worldIdx,
         }
       if(bodyIds.find(p.bodyId) == bodyIds.end()) {
         error = formatWaterError(filePath, prefix + ".body_id", "unknown water body '" + p.bodyId + "'");
+        return false;
+        }
+      if(++portCountByBody[p.bodyId] > kMaxWaterPortsPerBody) {
+        error = formatWaterError(
+            filePath, prefix + ".body_id",
+            "water body '" + p.bodyId + "' exceeds maximum port count (" + std::to_string(kMaxWaterPortsPerBody) + ")");
         return false;
         }
       }

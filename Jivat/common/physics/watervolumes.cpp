@@ -346,6 +346,7 @@ void WaterVolumes::updateBodyFlowFlag(size_t bodyIdx) {
   idx.minCm    = {};
   idx.maxCm    = {};
   idx.invCellX = 0.f;
+  idx.invCellY = 0.f;
   idx.invCellZ = 0.f;
   idx.hasGrid  = false;
 
@@ -465,42 +466,53 @@ void WaterVolumes::updateBodyFlowFlag(size_t bodyIdx) {
   if(idx.ports.size() <= 8)
     return;
 
-  constexpr size_t kMaxLocalCellSpan    = 8;
-  constexpr size_t kMaxPortsPerFlowCell = 16;
-  constexpr size_t kMaxGlobalFlowPorts  = 16;
+  constexpr size_t kMaxLocalCellSpanXZ = 4;
+  constexpr size_t kMaxLocalCellSpanY  = 4;
   const float spanX = std::max(1.f, idx.maxCm.x - idx.minCm.x);
+  const float spanY = std::max(1.f, idx.maxCm.y - idx.minCm.y);
   const float spanZ = std::max(1.f, idx.maxCm.z - idx.minCm.z);
-  idx.invCellX = float(BodyFlowIndex::kGridDim) / spanX;
-  idx.invCellZ = float(BodyFlowIndex::kGridDim) / spanZ;
-  if(!std::isfinite(idx.invCellX) || !std::isfinite(idx.invCellZ))
+  idx.invCellX = float(BodyFlowIndex::kGridDimXZ) / spanX;
+  idx.invCellY = float(BodyFlowIndex::kGridDimY)  / spanY;
+  idx.invCellZ = float(BodyFlowIndex::kGridDimXZ) / spanZ;
+  if(!std::isfinite(idx.invCellX) || !std::isfinite(idx.invCellY) || !std::isfinite(idx.invCellZ))
     return;
 
-  const size_t totalCells = BodyFlowIndex::kGridDim * BodyFlowIndex::kGridDim;
-  auto cellRange = [&](const ActiveFlowPort& ap, size_t& cx0, size_t& cx1, size_t& cz0, size_t& cz1) {
-    const int maxC = int(BodyFlowIndex::kGridDim - 1);
-    const int x0 = std::clamp(int(std::floor((ap.pos.x - ap.radius - idx.minCm.x) * idx.invCellX)), 0, maxC);
-    const int x1 = std::clamp(int(std::floor((ap.pos.x + ap.radius - idx.minCm.x) * idx.invCellX)), 0, maxC);
-    const int z0 = std::clamp(int(std::floor((ap.pos.z - ap.radius - idx.minCm.z) * idx.invCellZ)), 0, maxC);
-    const int z1 = std::clamp(int(std::floor((ap.pos.z + ap.radius - idx.minCm.z) * idx.invCellZ)), 0, maxC);
+  const size_t totalCells = BodyFlowIndex::kGridDimXZ * BodyFlowIndex::kGridDimY * BodyFlowIndex::kGridDimXZ;
+  auto cellRange = [&](const ActiveFlowPort& ap,
+                       size_t& cx0, size_t& cx1,
+                       size_t& cy0, size_t& cy1,
+                       size_t& cz0, size_t& cz1) {
+    const int maxXZ = int(BodyFlowIndex::kGridDimXZ - 1);
+    const int maxY  = int(BodyFlowIndex::kGridDimY - 1);
+    const int x0 = std::clamp(int(std::floor((ap.pos.x - ap.radius - idx.minCm.x) * idx.invCellX)), 0, maxXZ);
+    const int x1 = std::clamp(int(std::floor((ap.pos.x + ap.radius - idx.minCm.x) * idx.invCellX)), 0, maxXZ);
+    const int y0 = std::clamp(int(std::floor((ap.pos.y - ap.radius - idx.minCm.y) * idx.invCellY)), 0, maxY);
+    const int y1 = std::clamp(int(std::floor((ap.pos.y + ap.radius - idx.minCm.y) * idx.invCellY)), 0, maxY);
+    const int z0 = std::clamp(int(std::floor((ap.pos.z - ap.radius - idx.minCm.z) * idx.invCellZ)), 0, maxXZ);
+    const int z1 = std::clamp(int(std::floor((ap.pos.z + ap.radius - idx.minCm.z) * idx.invCellZ)), 0, maxXZ);
     cx0 = size_t(x0);
     cx1 = size_t(std::max(x0, x1));
+    cy0 = size_t(y0);
+    cy1 = size_t(std::max(y0, y1));
     cz0 = size_t(z0);
     cz1 = size_t(std::max(z0, z1));
     };
 
   std::vector<uint32_t> counts(totalCells, 0u);
   for(size_t pi = 0; pi < idx.ports.size(); ++pi) {
-    size_t cx0 = 0, cx1 = 0, cz0 = 0, cz1 = 0;
-    cellRange(idx.ports[pi], cx0, cx1, cz0, cz1);
-    if((cx1 - cx0 + 1) > kMaxLocalCellSpan || (cz1 - cz0 + 1) > kMaxLocalCellSpan) {
-      if(idx.globalIndices.size() < kMaxGlobalFlowPorts)
-        idx.globalIndices.push_back(uint32_t(pi));
+    size_t cx0 = 0, cx1 = 0, cy0 = 0, cy1 = 0, cz0 = 0, cz1 = 0;
+    cellRange(idx.ports[pi], cx0, cx1, cy0, cy1, cz0, cz1);
+    if((cx1 - cx0 + 1) > kMaxLocalCellSpanXZ ||
+       (cy1 - cy0 + 1) > kMaxLocalCellSpanY ||
+       (cz1 - cz0 + 1) > kMaxLocalCellSpanXZ) {
+      idx.globalIndices.push_back(uint32_t(pi));
       continue;
       }
-    for(size_t cz = cz0; cz <= cz1; ++cz) {
-      const size_t row = cz * BodyFlowIndex::kGridDim;
-      for(size_t cx = cx0; cx <= cx1; ++cx) {
-        if(counts[row + cx] < kMaxPortsPerFlowCell)
+    for(size_t cy = cy0; cy <= cy1; ++cy) {
+      const size_t slice = cy * BodyFlowIndex::kGridDimXZ * BodyFlowIndex::kGridDimXZ;
+      for(size_t cz = cz0; cz <= cz1; ++cz) {
+        const size_t row = slice + cz * BodyFlowIndex::kGridDimXZ;
+        for(size_t cx = cx0; cx <= cx1; ++cx)
           ++counts[row + cx];
         }
       }
@@ -513,16 +525,18 @@ void WaterVolumes::updateBodyFlowFlag(size_t bodyIdx) {
   idx.cellPortIds.assign(idx.cellOffsets[totalCells], 0u);
   std::vector<uint32_t> cursors = idx.cellOffsets;
   for(size_t pi = 0; pi < idx.ports.size(); ++pi) {
-    size_t cx0 = 0, cx1 = 0, cz0 = 0, cz1 = 0;
-    cellRange(idx.ports[pi], cx0, cx1, cz0, cz1);
-    if((cx1 - cx0 + 1) > kMaxLocalCellSpan || (cz1 - cz0 + 1) > kMaxLocalCellSpan)
+    size_t cx0 = 0, cx1 = 0, cy0 = 0, cy1 = 0, cz0 = 0, cz1 = 0;
+    cellRange(idx.ports[pi], cx0, cx1, cy0, cy1, cz0, cz1);
+    if((cx1 - cx0 + 1) > kMaxLocalCellSpanXZ ||
+       (cy1 - cy0 + 1) > kMaxLocalCellSpanY ||
+       (cz1 - cz0 + 1) > kMaxLocalCellSpanXZ)
       continue;
-    for(size_t cz = cz0; cz <= cz1; ++cz) {
-      const size_t row = cz * BodyFlowIndex::kGridDim;
-      for(size_t cx = cx0; cx <= cx1; ++cx) {
-        const size_t cell = row + cx;
-        if(cursors[cell] < idx.cellOffsets[cell + 1])
-          idx.cellPortIds[cursors[cell]++] = uint32_t(pi);
+    for(size_t cy = cy0; cy <= cy1; ++cy) {
+      const size_t slice = cy * BodyFlowIndex::kGridDimXZ * BodyFlowIndex::kGridDimXZ;
+      for(size_t cz = cz0; cz <= cz1; ++cz) {
+        const size_t row = slice + cz * BodyFlowIndex::kGridDimXZ;
+        for(size_t cx = cx0; cx <= cx1; ++cx)
+          idx.cellPortIds[cursors[row + cx]++] = uint32_t(pi);
         }
       }
     }
@@ -571,10 +585,12 @@ Tempest::Vec3 WaterVolumes::computeFlowAt(size_t bodyIdx, const Tempest::Vec3& p
   for(const uint32_t pi : idx.globalIndices)
     evalPort(idx.ports[pi]);
 
-  const int maxC = int(BodyFlowIndex::kGridDim - 1);
-  const size_t cx = size_t(std::clamp(int(std::floor((posCm.x - idx.minCm.x) * idx.invCellX)), 0, maxC));
-  const size_t cz = size_t(std::clamp(int(std::floor((posCm.z - idx.minCm.z) * idx.invCellZ)), 0, maxC));
-  const size_t cell = cz * BodyFlowIndex::kGridDim + cx;
+  const int maxXZ = int(BodyFlowIndex::kGridDimXZ - 1);
+  const int maxY  = int(BodyFlowIndex::kGridDimY - 1);
+  const size_t cx = size_t(std::clamp(int(std::floor((posCm.x - idx.minCm.x) * idx.invCellX)), 0, maxXZ));
+  const size_t cy = size_t(std::clamp(int(std::floor((posCm.y - idx.minCm.y) * idx.invCellY)), 0, maxY));
+  const size_t cz = size_t(std::clamp(int(std::floor((posCm.z - idx.minCm.z) * idx.invCellZ)), 0, maxXZ));
+  const size_t cell = (cy * BodyFlowIndex::kGridDimXZ + cz) * BodyFlowIndex::kGridDimXZ + cx;
   const uint32_t begin = idx.cellOffsets[cell];
   const uint32_t end   = idx.cellOffsets[cell + 1];
   for(uint32_t k = begin; k < end; ++k)
