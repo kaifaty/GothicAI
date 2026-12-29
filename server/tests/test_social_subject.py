@@ -2,10 +2,14 @@ from collections import defaultdict
 from dataclasses import replace
 from types import SimpleNamespace
 
+from gothic_ai.chronicle import Chronicle
 from gothic_ai.identity import Identities
-from gothic_ai.people_knowledge import SOURCES, PeopleKnowledge
+from gothic_ai.memory import MemoryStore
+from gothic_ai.people_knowledge import SOURCES, PeopleKnowledge, participant_deed
+from gothic_ai.protocol import Session
 from gothic_ai.social import DAY, Rumor, Rumors, Social
 from tests.fake_game import FakeGame, connected
+from tests.test_chronicle import Link
 from tests.test_cover import SAID, VOUCH, CoverWorld
 from tests.test_people_knowledge import HILDA, LOBART, VINO, _exposed
 
@@ -150,3 +154,37 @@ async def test_no_cover_has_neither_exposure_nor_cover_rumor():
         assert world.chronicle.facts("exposed") == []
         assert all(r.kind != "cover" for r in rumors.rumors.values())
         assert PeopleKnowledge(world.chronicle).context(LOBART) is None
+
+
+async def test_participant_deeds_require_a_source_and_follow_the_save_branch():
+    store = MemoryStore(":memory:")
+    journal = Chronicle(Link(), store)
+    people = PeopleKnowledge(journal)
+    merchant = {"target": LOBART, "target_name": "Лобарт", "day": 1}
+    journal.record(participant_deed("delivery", 11, "Иво", "помог торговцу",
+                                    witnesses={LOBART: "Лобарт"}, **merchant))
+    saved = store.head("A")
+    journal.record(participant_deed("ring", 22, "Ян", "украл кольцо", witnesses={}, **merchant))
+    journal.record(participant_deed("cup", 22, "Ян", "украл кубок", witnesses={VINO: "Вино"}, **merchant))
+    assert [f["actor"] for f in journal.facts("participant_deed")] == [
+        "PARTICIPANT:11", "PARTICIPANT:22", "PARTICIPANT:22",
+    ]
+    help_line = people.context(LOBART, participant=11)
+    assert help_line and "помог торговцу" in help_line and "ты видел это сам" in help_line
+    assert people.context(LOBART, participant=22) is None
+    desk = _rumors(journal.facts())
+    desk.chronicle = journal
+    [theft] = [r for r in desk.rumors.values() if r.subject == "PARTICIPANT:22"]
+    assert theft.known == {VINO: 0}
+    assert desk.tell(theft, HILDA, LOBART) == "no"
+    assert desk.tell(theft, VINO, LOBART) == "told"
+    journal._on_message(Session(type="session", branch="A", reason="connect"))
+    heard = people.context(LOBART, participant=22)
+    assert heard and "украл кубок" in heard and "со слов: Вино" in heard
+    assert "кольцо" not in heard and "Иво" not in heard
+    assert people.context(LOBART, participant=11) == help_line
+    journal._on_message(Session(type="session", branch="B", parent="A", parent_seq=saved, reason="load"))
+    assert people.context(LOBART, participant=11) == help_line
+    assert people.context(LOBART, participant=22) is None
+    assert people.context(VINO, participant=22) is None
+    assert len(journal.facts("participant_deed")) == 1

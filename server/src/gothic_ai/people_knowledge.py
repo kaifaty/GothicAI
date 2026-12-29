@@ -56,7 +56,37 @@ class Source:
     alternatives: tuple[Source, ...] = ()
 
 
+def _participant_subject(participant: int) -> str:
+    if type(participant) is not int or not 1 <= participant <= 0xFFFFFFFF:
+        raise ValueError("Expected a nonzero uint32 participant")
+    return f"PARTICIPANT:{participant}"
+
+
+def participant_deed(
+    event_id: str, participant: int, actor_name: str, action: str, *,
+    target: str, target_name: str, witnesses: Mapping[str, str], day: int,
+) -> Fact:
+    """Build a Chronicle fact from host identity and package-supplied action and NPC witnesses."""
+    if not all(value.strip() for value in (event_id, actor_name, action, target, target_name)):
+        raise ValueError("Incomplete participant deed")
+    names = {npc.upper(): name for npc, name in witnesses.items()}
+    return {
+        "fact": "participant_deed", "id": event_id, "actor": _participant_subject(participant),
+        "actor_name": actor_name, "title": action, "target": target.upper(), "target_name": target_name,
+        "witnesses": list(names), "witness_names": names, "day": day,
+    }
+
+
 SOURCES = {
+    "participant_deed": Source(
+        kind="participant_deed", subject="actor", observer="witnesses", key="id", context="",
+        subject_name="actor_name", observer_name="witness_names",
+        about_field="target", about_name_field="target_name",
+        text="{subject_name} — {title}",
+        warning_direct="{subject_name} — {title}",
+        warning_heard="{subject_name} — {title} (со слов: {source_name})",
+        direct_context="ты видел это сам",
+    ),
     "challenge_hint": Source(
         kind="challenge_hint_no_blood", subject="npc", observer="witnesses", key="id", context="",
         subject_name="name", observer_name="witness_names",
@@ -539,9 +569,13 @@ class PeopleKnowledge:
             known[key] = entry
         return list(reversed(known.values()))
 
-    def context(self, npc: str) -> str | None:
+    def context(self, npc: str, *, participant: int | None = None) -> str | None:
+        entries = self.of(npc)
+        if participant is not None:
+            subject = _participant_subject(participant)
+            entries = [entry for entry in entries if entry.subject == subject]
         lines = []
-        for entry in self.of(npc)[:SHOWN]:
+        for entry in entries[:SHOWN]:
             source = source_kind(entry.kind)
             how = (
                 source.direct_context if entry.direct and source is not None
@@ -554,7 +588,7 @@ class PeopleKnowledge:
                     description = "ты считаешь, что " + description.removeprefix(prefix)
             lines.append(f"- {description} ({how})")
         blocks = ["Что ты знаешь о людях вокруг:\n" + "\n".join(lines)] if lines else []
-        if fame := self._fame_context(npc):
+        if participant is None and (fame := self._fame_context(npc)):
             blocks.append(fame)
         return "\n".join(blocks) if blocks else None
 

@@ -103,6 +103,29 @@ pair. The server sends a delayed reply after participant 11 reconnects, then
 disconnects during turn four. Neither reply reaches a player and simulation
 ticks continue. No audio devices or external model services are required.
 
+### What an NPC knows about a participant
+
+**How it works now.** For a deed on the current save branch, pass the
+[participant_deed](../server/src/gothic_ai/people_knowledge.py) fact to
+`Chronicle.record`. Use the host's persistent participant number, a stable
+event ID and the package's description and NPC witnesses. The target only
+learns the deed if listed as a witness or told through `Rumors`. An empty
+witness list leaves the action in the journal without starting a rumor.
+
+`PeopleKnowledge.context(npc, participant=...)` selects the speaker's deeds
+before applying the display limit. It distinguishes direct observations from
+named reports and omits the single-player hero's fame. Omit the participant
+argument for the existing general view.
+
+**Limits.** This is the journal API. The cooperative host still needs to
+supply events and save boundaries and use the result in dialogue. Packages
+that do not record participant deeds produce no such memories.
+
+**Plan and log.** #2803 starts with `server/tests/test_social_subject.py`.
+A merchant remembers help, learns about one theft from a witness and never
+hears about another. Loading the save made after the help removes both later
+events and the report.
+
 ### Rejoining a server world
 
 **How it works now.** The first successful server binding reserves an NPC's
