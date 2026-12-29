@@ -169,7 +169,7 @@ void iceFields(Ice& state,World& world) {
     std::to_string(world.physic()->elementalStats().iceSlabs)+iceLoads(state,world));
   }
 
-// Ice under a load (#2405): ice setup <min depth> <max depth> | freeze | place <class> <offset> | melt <cell of row 1> |
+// Ice under a load (#2405): ice setup <min depth> <max depth> | freeze | place <class> <offset> | melt <cell> <row> |
 // supports <label> | look <dist> <height>
 bool iceCommand(Ice& state,Destruction& destruction,CamMode& cam,const std::vector<std::string>& a,World& w,Npc& pl) {
   if(a.size()<2 || a[0]!="ice")
@@ -182,11 +182,11 @@ bool iceCommand(Ice& state,Destruction& destruction,CamMode& cam,const std::vect
     destruction.destructionFixtures.clear();destruction.destructionIds.clear();
     icePlace(state,w,a[2],number(3));
     }
-  else if(a[1]=="melt" && a.size()==3) {
+  else if(a[1]=="melt" && a.size()==4) {
     // A small fire on one cell. It has nothing to burn, so the next cells stay as they are.
-    w.view()->elementalField().addFire(iceCell(state,int(number(2)),1),50.f,1.f,0.f);
+    w.view()->elementalField().addFire(iceCell(state,int(number(2)),int(number(3))),50.f,1.f,0.f);
     state.traceStart=w.tickCount();state.traceUntil=state.traceStart+6000;
-    event("ice_melt","\"cell\":"+a[2]+",\"offset_cm\":"+ragdollNumber(state.offset));
+    event("ice_melt","\"cell\":["+a[2]+","+a[3]+"]"+",\"offset_cm\":"+ragdollNumber(state.offset));
     }
   else if(a[1]=="supports" && a.size()==3)iceSupports(state,w,a[2]);
   else if(a[1]=="look" && a.size()==4) {

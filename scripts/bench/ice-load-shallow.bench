@@ -2,8 +2,9 @@
 # 3 and 5 of a bridge 7 x 4 m over open water. A small fire melts one cell at a time. `ice_supports` in events.jsonl gives
 # the slab and the lowest solid thing under every cell before and after, `ice_trace` the loads and the person on every tick
 # of the 6 s after a fire, `physics_noise` the splashes; heights are from the water. Expected: one slab fewer a fire and the
-# bottom under the melted cell; a barrel wakes, dives and floats; a crate, wider than a cell, stays on the next slabs until
-# the one beside melts too; the person comes down on the bottom and stands there; the control load sleeps on.
+# bottom under the melted cell; a barrel wakes, dives and floats; the person comes down on the bottom and stands there; both stay on
+# the next cell if they stand more on it; the control load sleeps on. Frozen again, the cells of the barrel and the person in
+# the water stay open. A crate is wider than a cell: it stays on the next slabs until six cells have melted.
 # Water 45 to 110 cm deep; the deep water is in ice-load.bench. A new game in NEWWORLD.ZEN.
 # @timeout 400
 seed 73013
@@ -26,7 +27,7 @@ wait 300
 ice supports middle-frozen
 shot middle-frozen
 wait 200
-ice melt 1
+ice melt 1 1
 wait 100
 shot middle-load-1
 wait 200
@@ -39,7 +40,7 @@ wait 4500
 ice supports middle-load-melted
 shot middle-load-after
 wait 300
-ice melt 3
+ice melt 3 1
 wait 60
 shot middle-npc-1
 wait 100
@@ -67,9 +68,9 @@ ice freeze
 wait 1500
 ice supports again-frozen-1
 wait 100
-ice melt 1
+ice melt 1 1
 wait 1500
-ice melt 3
+ice melt 3 1
 wait 3000
 ice supports again-melted-1
 wait 200
@@ -77,9 +78,9 @@ ice freeze
 wait 1500
 ice supports again-frozen-2
 wait 100
-ice melt 1
+ice melt 1 1
 wait 1500
-ice melt 3
+ice melt 3 1
 wait 3000
 ice supports again-melted-2
 wait 200
@@ -87,9 +88,9 @@ ice freeze
 wait 1500
 ice supports again-frozen-3
 wait 100
-ice melt 1
+ice melt 1 1
 wait 1500
-ice melt 3
+ice melt 3 1
 wait 3000
 ice supports again-melted-3
 wait 200
@@ -101,12 +102,12 @@ wait 2500
 ice supports edge-frozen
 shot edge-frozen
 wait 200
-ice melt 1
+ice melt 1 1
 wait 4500
 ice supports edge-load-melted
 shot edge-load-after
 wait 300
-ice melt 3
+ice melt 3 1
 wait 60
 shot edge-npc-1
 wait 100
@@ -137,12 +138,12 @@ wait 2500
 ice supports joint-frozen
 shot joint-frozen
 wait 200
-ice melt 1
+ice melt 1 1
 wait 4500
 ice supports joint-load-melted
 shot joint-load-after
 wait 300
-ice melt 3
+ice melt 3 1
 wait 60
 shot joint-npc-1
 wait 100
@@ -173,12 +174,16 @@ wait 2500
 ice supports crate-frozen
 shot crate-frozen
 wait 200
-ice melt 1
+ice melt 1 1
 wait 3000
 ice supports crate-one-melted
 shot crate-one-melted
 wait 200
-ice melt 0
+ice melt 0 1
+ice melt 2 1
+ice melt 0 0
+ice melt 1 0
+ice melt 2 0
 wait 300
 shot crate-falls-1
 wait 200
@@ -186,6 +191,6 @@ shot crate-falls-2
 wait 300
 shot crate-falls-3
 wait 5000
-ice supports crate-two-melted
+ice supports crate-six-melted
 shot crate-after
 wait 300

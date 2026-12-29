@@ -9,9 +9,11 @@
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 
+#include "asset/modeltypes.h"
 #include "asset/worldmesh.h"
 #include "graphics/bounds.h"
 #include "graphics/envfield.h"
+#include "graphics/mesh/skeleton.h"
 #include "graphics/watermap.h"
 #include "physics/collisionworld.h"
 #include "physics/itemwakepath.h"
@@ -432,6 +434,39 @@ void testIceMeltsUnderLoad() {
       dyn.tick(17);
       }
     check(sunk.position().y > -40.f && sunk.position().y < -30.f, "a wooden box comes up against the ice from below");
+    }
+
+  // No ice through a person in the water. It closes when they have left, dive under it or stand on it, and a cell beside
+  // them freezes.
+  {
+    DynamicWorld   dyn(nullptr, makeWaterBasinMesh(true));
+    ElementalField field;
+    // The size of HUMANS.MDH: the box of a person ends 154 cm above the feet, a swimmer's feet are 140 cm deep.
+    asset::ModelHierarchy human{};
+    human.collision_bbox.min = {-17.2f, -71.2f, -8.5f};
+    human.collision_bbox.max = { 17.2f,  54.0f,  7.9f};
+    human.root_translation   = {0.f, 99.95f, 0.f};
+    const Skeleton skeleton(human, nullptr, "HUMANS.MDH");
+    auto           person = dyn.addGhostObj(&skeleton);
+    const auto     slabs  = [&](const Vec3& at) {
+      dyn.clearElemental();
+      person.setPosition(at);
+      freeze(field, {0, 1, 2});
+      dyn.tickElemental(field, 0.016f, at, true);
+      return dyn.elementalStats().iceSlabs;
+      };
+    check(slabs({150.f, -140.f, 50.f}) == 2u, "no ice through a swimmer");
+    check(dyn.landRay({150.f, 150.f, 50.f}, 1000.f).v.y < -100.f && dyn.landRay({50.f, 150.f, 50.f}, 1000.f).v.y > 0.f,
+          "only the cell of the swimmer stays open");
+    person.setPosition({150.f, -140.f, 500.f});
+    dyn.tickElemental(field, 0.016f, {150.f, 0.f, 50.f}, true);
+    check(dyn.elementalStats().iceSlabs == 3u, "the ice closes when they have left");
+    person.setPosition({150.f, -140.f, 50.f});
+    dyn.tickElemental(field, 0.016f, {150.f, 0.f, 50.f}, true);
+    check(dyn.elementalStats().iceSlabs == 3u, "ice that is there stays");
+    check(slabs({180.f, -140.f, 50.f}) == 1u, "nor through a shoulder in the next cell");
+    check(slabs({150.f, -300.f, 50.f}) == 3u, "a diver is under the ice");
+    check(slabs({150.f, 2.f, 50.f}) == 3u, "someone at the surface stands on the ice");
     }
 
   // A slab is also taken away while its ice is there: the observer has left, or a game is loaded and it is made anew. Then
