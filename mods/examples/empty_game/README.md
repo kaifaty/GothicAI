@@ -26,9 +26,9 @@ Omit party events for single-player play.
   `empty_game:party_leave` before an orderly exit. Movement, crossing cells
   and returning are independent. Menus stop local input only. The server
   continues advancing the world. The package offers no group fast travel.
-- Friendly hits deal zero damage. A kill of a non-player by a member splits
-  120 XP equally between standing members within 30 m of the attacker.
-  An isolated attacker keeps the full reward. Leaving ends protection.
+- Friendly hits deal zero damage. The killer keeps normal RPG victory XP. A member killing a non-player splits
+  120 bonus XP equally between standing members within 30 m of the attacker.
+  An isolated attacker keeps the full bonus. Leaving ends protection.
 - With a standing ally, lethal combat damage leaves the victim at 1 HP.
   This is a package wound, not engine death. Wounded players can still move
   but cannot help, earn XP or sleep. Another hit can kill them. For
@@ -56,6 +56,7 @@ Real inter-region streaming belongs to #3221.
 **Plan and log.** #2804 replaced travel consent with sleep consent. Run
 `check-standalone-game`. Its server scenario drives two actors across the
 meadow cell boundary and back, tests the local pause flag, inventory and
-progress, injects hits at the damage hooks, and checks consent with two
+progress, uses native ranged hits, and checks consent with two
 and four participants. The `[party]` rows report stage, both X/Z pairs
-in centimetres, XP, HP and absolute world minutes.
+in centimetres, XP, HP, absolute world minutes and both HP limits.
+Version 0.2.0 preserves schema 1 saves through an identity migration.

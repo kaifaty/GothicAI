@@ -615,7 +615,8 @@ void testParty(Gothic& gothic) {
   auto record = [&](const char* stage) {
     std::cout << "[party] " << stage << ' ' << a->position().x << ' ' << a->position().z
               << ' ' << b->position().x << ' ' << b->position().z << ' ' << a->experience()
-              << ' ' << b->experience() << ' ' << hp(a) << ' ' << hp(b) << ' ' << minutes() << std::endl;
+              << ' ' << b->experience() << ' ' << hp(a) << ' ' << hp(b) << ' ' << minutes()
+              << ' ' << adapter.attribute(first,"hp_max") << ' ' << adapter.attribute(second,"hp_max") << std::endl;
     };
   auto send = [&](uint32_t route, const modkit::ModEvent& request, std::string_view expected={},
                   int64_t vote=0, size_t count=0, modkit::EntityId object={}) {
@@ -632,16 +633,10 @@ void testParty(Gothic& gothic) {
   auto answer = [](int64_t id, bool accept) {
     return modkit::ModEvent{"empty_game:answer_sleep",{{"id",id},{"accept",accept}}};
     };
-  auto hit = [&](Npc* attacker, Npc* victim, int damage) {
-    modkit::DamageHookInput input;
-    input.attacker = attacker->entityId();
-    input.victim = victim->entityId();
-    input.kind = "ranged";
-    input.baseDamage = damage;
-    const auto result = host.evaluateDamageCalculate(adapter,input);
-    const int before = hp(victim);
-    CHECK(adapter.modifyAttr(input.victim,"hp",-result.damage));
-    host.dispatchCombatHit(adapter,input,before-hp(victim),false,hp(victim)==0,victim->isUnconscious());
+  auto hit = [](Npc* attacker, Npc* victim, int amount) {
+    Damage damage{};
+    damage[DamageType::POINT] = amount;
+    return victim->applyFarCombatHit(*attacker,damage,COLL_DOEVERYTHING,-1,false,true,0);
     };
   auto advance = [&](int steps) {
     for(int i=0;i<steps;++i)
@@ -657,10 +652,15 @@ void testParty(Gothic& gothic) {
   send(one,sleep);
   send(two,join);
   record("join");
-  hit(a,b,25);
+  CHECK(!hit(a,b,25));
   CHECK(hp(b)==100);
-  hit(a,spawn(-600.f,600.f),100);
-  CHECK(a->experience()==60 && b->experience()==60);
+  auto victory = [&](Npc* target) {
+    CHECK(hit(a,target,1000));
+    advance(30);
+    CHECK(target->isDead());
+    };
+  victory(spawn(-600.f,600.f));
+  CHECK(a->experience()==70 && b->experience()==60);
   record("near");
 
   PlayerCommand run;
@@ -683,8 +683,8 @@ void testParty(Gothic& gothic) {
     };
   walk(true);
   CHECK(separation()>12000.f && b->position().x>0.f);
-  hit(a,spawn(-4200.f,-3800.f),100);
-  CHECK(a->experience()==180 && b->experience()==60);
+  victory(spawn(-4200.f,-3800.f));
+  CHECK(a->experience()==200 && b->experience()==60);
   record("apart");
   const auto posA = a->position(), posB = b->position();
   const auto time = session.time();
@@ -731,7 +731,7 @@ void testParty(Gothic& gothic) {
   CHECK(separation()<250.f && b->position().x<0.f);
   CHECK(a->entityId()==first && b->entityId()==second);
   CHECK(a->itemCount(herb)==3 && b->itemCount(herb)==7);
-  CHECK(a->experience()==180 && b->experience()==60);
+  CHECK(a->experience()==200 && b->experience()==60);
   record("together");
   send(two,sleep,"empty_game:sleep_vote",4,2);
   send(one,{"empty_game:party_leave",{}},"empty_game:sleep_cancelled",4,2);
@@ -776,7 +776,7 @@ void testParty(Gothic& gothic) {
   CHECK(hp(b)==50);
   record("help");
   hit(enemy,b,100);
-  hit(enemy,a,99); // Both reach exactly one HP. Neither can help.
+  hit(enemy,a,hp(a)-1); // Both reach exactly one HP. Neither can help.
   CHECK(hp(a)==0 && hp(b)==0);
   CHECK(host.stateStore().get("empty_game","party_defeated")==modkit::ItemPropValue(true));
   record("defeat");

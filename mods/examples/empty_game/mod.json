@@ -1,12 +1,12 @@
 {
   "id": "empty_game",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "kind": "game",
   "title": "Empty RPG Template",
   "description": "Minimal standalone Action-RPG package running on engine-core + engine-rpg with zero Gothic II files.",
   "author": "GothicAI",
   "sdk_api": "^4.0",
-  "state_schema": 1,
+  "state_schema": 2,
   "game": {
     "title": "Empty RPG Template",
     "entry_world": "meadow.zen",
