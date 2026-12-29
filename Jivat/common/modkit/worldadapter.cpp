@@ -1521,7 +1521,7 @@ bool RealWorldAdapter::applyWaterOp(const TxWaterOp& op, const ContentRegistry& 
   return applyWaterOpCommon(
       vols, registry, wrld.name(), wrld.storyWorld(), nbWorld, ownerTag, activeRef, op,
       [&](std::string_view w, const WaterBodyOverride& ov) {
-        if(activeTarget && isNb && ov.hasLevel && !ov.reset) {
+        if(activeTarget && isNb && ov.hasLevel) {
           WaterBodyOverride unshifted = ov;
           unshifted.level -= nbShiftY;
           session.setWaterBodyOverride(w, unshifted);

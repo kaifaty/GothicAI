@@ -1928,7 +1928,7 @@ void GameSession::applyWaterOverridesForWorld(World& world) const {
       modkit::WaterOverrideState shifted = *nbOv;
       const float dy = world.pairedNeighbourShift().y;
       for(auto& b : shifted.bodies) {
-        if(b.hasLevel && !b.reset)
+        if(b.hasLevel)
           b.level += dy;
         }
       world.applyWaterOverrides(shifted, 1u);
