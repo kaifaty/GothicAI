@@ -58,7 +58,7 @@ ClothGpuCfg::CapsuleGpu makeCapeCapsule(const Vec3& a, const Vec3& b, float radi
   return c;
   }
 
-void updateLiveNpcCape(const Npc& npc, ClothGpu::Item& item, const ElementalField* elemField, float backOffsetCm) {
+void updateLiveNpcCape(const Npc& npc, ClothGpu::Item& item, const ElementalField* elemField, float backOffsetCm, bool fresh) {
   const Vec3  pos = npc.position();
   const float yaw = npc.rotationRad();
   Vec3 fwd, right;
@@ -137,7 +137,10 @@ void updateLiveNpcCape(const Npc& npc, ClothGpu::Item& item, const ElementalFiel
 
   // Clasp high at collar/shoulder-blade line, clearing bulky plate pauldrons and hooded robes.
   const Vec3 anchorPos = neck + up * 2.f - fwd * backOffsetCm;
-  item.setAnchor(makeCapeBasis(right, up, -fwd, anchorPos));
+  Vec3 capeUp = up, capeBack = -fwd;
+  if(fresh)
+    ClothGpuCfg::capeAlongSpine(neck, pelvis, capeUp, capeBack); // later only the pinned upper edge follows the anchor
+  item.setAnchor(makeCapeBasis(right, capeUp, capeBack, anchorPos));
   item.setFloorY(pos.y, true);
 
   const float torsoRad = backOffsetCm >= 20.f ? 21.f : 18.f;
@@ -197,6 +200,13 @@ Capes loadCapes() {
   return result;
   }
 
+bool canHangCape(const Npc& npc) {
+  const Skeleton* sk = npc.visualSkeleton();
+  Vec3 neck, pelvis;
+  return !boneWorldPos(npc,sk,BoneRole::Neck,neck) || !boneWorldPos(npc,sk,BoneRole::Pelvis,pelvis) ||
+         ClothGpuCfg::capeCanHang(neck,pelvis);
+  }
+
 // The cape of what the npc wears now, none when it has to go without.
 const ClothGpuCfg::ClothDesc* capeOf(const Capes& capes, Npc& npc, size_t& armorClsId) {
   if(!npc.isHuman() || npc.isDead() || npc.isDown() || npc.isSwim() || npc.isDive())
@@ -230,7 +240,7 @@ World::ClothGpuCapes World::clothGpuCapes() const {
   if(clothGpuLive == nullptr)
     return {};
   const auto& live = clothGpuLive->live;
-  return {uint32_t(live.wearers()), uint32_t(live.size()), live.contains(player())};
+  return {uint32_t(live.wearers()), uint32_t(live.size()), live.contains(player()), live.given()};
   }
 
 void World::tickClothGpu(uint64_t /*dt*/) {
@@ -264,7 +274,8 @@ void World::tickClothGpu(uint64_t /*dt*/) {
         return;
       }
     size_t armorClsId = 0u;
-    if(const auto* desc = capeOf(clothGpuLive->capes, npc, armorClsId))
+    const auto* desc = capeOf(clothGpuLive->capes, npc, armorClsId);
+    if(desc != nullptr && (live.contains(&npc) || canHangCape(npc)))
       live.ask(npc, armorClsId, *desc, dist2, &npc == pl);
     };
   if(pl != nullptr)
@@ -273,9 +284,11 @@ void World::tickClothGpu(uint64_t /*dt*/) {
     if(npc != nullptr && npc != pl)
       ask(*npc);
 
+  bool fresh = false; // settle updates a cape right after it has added it
   live.settle(
-    [&](const ClothGpuCfg::ClothDesc& desc) { return cg->add(desc, Matrix4x4::mkIdentity()); },
+    [&](const ClothGpuCfg::ClothDesc& desc) { fresh = true; return cg->add(desc, Matrix4x4::mkIdentity()); },
     [&](Npc& npc, ClothGpu::Item& item, const ClothGpuCfg::ClothDesc& desc) {
-      updateLiveNpcCape(npc, item, elem, desc.preset == ClothGpuCfg::Preset::SilkCape ? 21.f : 18.f);
+      updateLiveNpcCape(npc, item, elem, desc.preset == ClothGpuCfg::Preset::SilkCape ? 21.f : 18.f, fresh);
+      fresh = false;
       });
   }

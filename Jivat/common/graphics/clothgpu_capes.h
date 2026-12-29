@@ -11,6 +11,23 @@
 
 namespace ClothGpuCfg {
 
+// A new cape has to start behind the back. A body that is still level (it comes out of the water, gets up from the
+// ground) waits for one, a leaning one gets it along its spine: hanging straight down from the neck it would start in
+// front of the hips and the body would rise through it.
+inline bool capeCanHang(const Tempest::Vec3& neck, const Tempest::Vec3& pelvis) {
+  const auto spine = neck-pelvis;
+  return spine.y>=0.8f*spine.length(); // about 37 degrees from upright
+  }
+
+// Up and back of a new cape, from the horizontal back of the shoulders.
+inline void capeAlongSpine(const Tempest::Vec3& neck, const Tempest::Vec3& pelvis, Tempest::Vec3& up, Tempest::Vec3& back) {
+  const auto spine = neck-pelvis;
+  if(spine.length()<1.f)
+    return;
+  up   = Tempest::Vec3::normalize(spine);
+  back = Tempest::Vec3::normalize(back-up*Tempest::Vec3::dotProduct(back,up));
+  }
+
 // Who wears a simulated cape. Every tick all the wearers ask anew. When there are more of them than places, the hero
 // comes first, then the nearest. The places of those who no longer ask are free before anybody new gets one.
 template<class Owner, class Item>
@@ -56,6 +73,7 @@ class CapeOwners final {
           if(item.isEmpty())
             continue;
           it = entries.emplace(w.owner,Entry{w.armor,stamp,std::move(item)}).first;
+          ++made;
           }
         update(*w.owner,it->second.item,*w.desc);
         }
@@ -64,6 +82,7 @@ class CapeOwners final {
     void   clear()                         { entries.clear(); asked = 0; }
     size_t size() const                    { return entries.size(); }
     size_t wearers() const                 { return asked; } // of the last settle, with and without a place
+    size_t given() const                   { return made; }  // capes since the start: grows when one changes hands
     bool   contains(const Owner* o) const  { return entries.contains(const_cast<Owner*>(o)); }
 
   private:
@@ -75,6 +94,7 @@ class CapeOwners final {
 
     const size_t                      limit;
     size_t                            asked = 0;
+    size_t                            made  = 0;
     uint64_t                          stamp = 0;
     std::vector<Wish>                 wishes;
     std::unordered_map<Owner*,Entry>  entries;

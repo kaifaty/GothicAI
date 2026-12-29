@@ -62,6 +62,14 @@ bool npcCommandsCommand(const NpcCommandsContext& context,const std::string& lin
     healingObserve(context.healing,w,pl);
     say(c + " " + name);
     }
+  else if(c=="unequip") {
+    // unequip <item>: the hero takes it off and keeps it
+    const std::string name = a.size()>1 ? a[1] : "";
+    const auto id=w.rules().findItemInstance(name);
+    if(id)
+      pl.unequipItem(*id);
+    say(id ? "unequip " + name : "unequip: no item " + name);
+    }
   else if(c=="disarm") {
     // disarm: deterministic bench setup, with no weapon-key toggle or holstering animation.
     ctrl.clearInput();

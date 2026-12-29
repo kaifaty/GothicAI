@@ -15,7 +15,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from .chronicle import Fact
-from .crime_law import CrimeLaw
+from .crime_law import CrimeLaw, crime_law_index
 from .crimes import Crimes
 from .game import GameError, GameLink
 from .people_knowledge import rumor_subject
@@ -28,15 +28,21 @@ POLL_SECONDS = 1.0
 
 def _memory_cases(crimes: Crimes, npc: str, *, law: CrimeLaw | None = None) -> list[Fact]:
     npc = npc.upper()
-    if any(str(f.get("npc", "")).upper() == npc for f in crimes.chronicle.facts("died")):
-        return []
-    absolved = {
-        crime for fact in crimes.chronicle.facts("absolved") for crime in fact.get("crimes", [])
-    }
-    law_absolved = {
-        (fact.get("community"), crime)
-        for fact in crimes.chronicle.facts("absolved") for crime in fact.get("crimes", [])
-    }
+    if (idx := crime_law_index(crimes.chronicle)) is not None:
+        if npc in idx.dead_npcs:
+            return []
+        absolved = idx.absolved_all
+        law_absolved = idx.absolved_pairs
+    else:
+        if any(str(f.get("npc", "")).upper() == npc for f in crimes.chronicle.facts("died")):
+            return []
+        absolved = {
+            crime for fact in crimes.chronicle.facts("absolved") for crime in fact.get("crimes", [])
+        }
+        law_absolved = {
+            (fact.get("community"), crime)
+            for fact in crimes.chronicle.facts("absolved") for crime in fact.get("crimes", [])
+        }
     return [
         k.crime for k in crimes.known(npc)
         if k.degree != "suspects"
@@ -134,13 +140,16 @@ class CrimeMemoryRuntime:
                 await self.project(npc)
 
     async def tick(self) -> None:
-        recipients = {
-            str(f.get("npc") or f.get("to")).upper()
-            for f in self.chronicle.facts()
-            if f.get("fact") in {"crime_seen", "rumor", "testimony"}
-            and (f.get("npc") or f.get("to"))
-            and (f.get("fact") != "rumor" or (f.get("crime") and rumor_subject(f) == "PLAYER"))
-        }
+        if (idx := crime_law_index(self.chronicle)) is not None:
+            recipients = idx.memory_recipients
+        else:
+            recipients = {
+                str(f.get("npc") or f.get("to")).upper()
+                for f in self.chronicle.facts()
+                if f.get("fact") in {"crime_seen", "rumor", "testimony"}
+                and (f.get("npc") or f.get("to"))
+                and (f.get("fact") != "rumor" or (f.get("crime") and rumor_subject(f) == "PLAYER"))
+            }
         for npc in sorted(recipients | self._projection.keys()):
             try:
                 await self.project(npc)

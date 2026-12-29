@@ -26,9 +26,10 @@ import json
 import logging
 import re
 from collections.abc import Callable, Coroutine, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
+from weakref import WeakKeyDictionary
 
 from .chronicle import Chronicle
 from .deal_text import GUILDS, term
@@ -395,6 +396,71 @@ class Contract:
         return f"{', '.join(task.parts())} ({task.when()})"
 
 
+@dataclass
+class _StashIndex:
+    branch: str | None = None
+    deal_seq: int = 0
+    contract_paid_seq: int = 0
+    npc_later_paid_seq: int = 0
+    spent_by_npc: dict[str, dict[str, int]] = field(default_factory=dict)
+    has_negative: bool = False
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.deal_seq = 0
+        self.contract_paid_seq = 0
+        self.npc_later_paid_seq = 0
+        self.spent_by_npc.clear()
+        self.has_negative = False
+
+
+_STASH_INDEX: WeakKeyDictionary[Chronicle, _StashIndex] = WeakKeyDictionary()
+_STASH_SOURCES = (
+    ("deal", "deal_seq", "npc_gives"),
+    ("contract_paid", "contract_paid_seq", "gives"),
+    ("npc_later_paid", "npc_later_paid_seq", "gives"),
+)
+
+
+def _sync_stash_index(chronicle: Chronicle) -> _StashIndex:
+    idx = _STASH_INDEX.get(chronicle)
+    if idx is None:
+        idx = _StashIndex()
+        _STASH_INDEX[chronicle] = idx
+    if idx.branch != chronicle.branch:
+        idx.reset(chronicle.branch)
+
+    def _ingest(entries: list[tuple[int, dict[str, Any]]], key: str) -> None:
+        for _, f in entries:
+            who = f.get("npc")
+            if not isinstance(who, str):
+                continue
+            for g in f.get(key, ()):
+                raw = g.get("stash")
+                item = g.get("item")
+                if raw and isinstance(item, str):
+                    amount = int(raw)
+                    if amount < 0:
+                        idx.has_negative = True
+                    bucket = idx.spent_by_npc.setdefault(who, {})
+                    bucket[item] = bucket.get(item, 0) + amount
+
+    for kind, attr, gives_key in _STASH_SOURCES:
+        cur_seq = getattr(idx, attr)
+        branch, head, entries = chronicle.entries_since(cur_seq, kind)
+        if branch != idx.branch or head < cur_seq:
+            idx.reset(branch)
+            for rk, rattr, rkey in _STASH_SOURCES:
+                rbranch, rhead, rentries = chronicle.entries_since(0, rk)
+                idx.branch = rbranch
+                _ingest(rentries, rkey)
+                setattr(idx, rattr, rhead)
+            return idx
+        _ingest(entries, gives_key)
+        setattr(idx, attr, head)
+    return idx
+
+
 class Stash:
     """What npc's keep but don't carry (gamedata/stash.json), less what the chronicle says they gave."""
 
@@ -421,9 +487,17 @@ class Stash:
 
     def left(self, npc: str) -> dict[str, int]:
         npc = npc.upper()
-        out = dict(self.base.get(npc, {}))
-        if not out:
-            return out
+        base = self.base.get(npc)
+        if not base:
+            return {}
+        if isinstance(self.chronicle, Chronicle):
+            idx = _sync_stash_index(self.chronicle)
+            if not idx.has_negative:
+                spent = idx.spent_by_npc.get(npc)
+                if not spent:
+                    return {i: c for i, c in base.items() if c > 0}
+                return {i: rem for i, c in base.items() if (rem := c - spent.get(i, 0)) > 0}
+        out = dict(base)
         for f in self.chronicle.facts():
             gives: list[dict[str, Any]] = []
             if f.get("fact") == "deal" and f.get("npc") == npc:
@@ -518,9 +592,9 @@ class Contracts:
     def situation(self, npc: str) -> str | None:
         npc = npc.upper()
         lines = []
-        if self.stash.left(npc):
+        if stash := self.stash.text(npc):
             lines.append(
-                f"Your stash contains items you can offer by ID in npc_gives: {self.stash.text(npc)}."
+                f"Your stash contains items you can offer by ID in npc_gives: {stash}."
             )
         mine = [c for c in self.of(npc) if c.state in ("open", "done", "broken", "void", "unpaid")]
         if mine:

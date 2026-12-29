@@ -95,10 +95,15 @@ class PolicySession:
         sequence = previous[1] + 1 if previous is not None and previous[0] == identity else 1
         eligible = (row.get("can_decide") is True and row.get("action_mask_valid") is True and
                     request.get("memory_only") is not True)
-        processed = self.runtime.process({"stream_seq": sequence, "observation": row,
-            "source": "periodic_observer", "now_game_ms": now,
+        processed = self.runtime.process({
+            "stream_seq": sequence,
+            "observation": row,
+            "source": "periodic_observer",
+            "now_game_ms": now,
             "checkpoint_sha256": self.runtime.checkpoint_sha256,
-            "command_enabled": eligible, "memory_only": not eligible})
+            "command_enabled": eligible,
+            "memory_only": not eligible,
+        })
         # A new generation owns a fresh recurrent sequence. Rejected old
         # generations/epochs must not displace the current actor's counter.
         if self.runtime.active.get(entity) == identity:
@@ -106,7 +111,11 @@ class PolicySession:
         arbitration = None
         # A process fallback must keep its original cause, and cannot use old scores.
         if processed["status"] != "fallback" and eligible:
-            arbitration = self.runtime.arbitrate(row, stream_seq=sequence)
+            arbitration = self.runtime.arbitrate(
+                row,
+                stream_seq=sequence,
+                _observation_sha256=processed.get("observation_sha256"),
+            )
         result = arbitration or processed
         return {"process": {key: value for key, value in processed.items()
                             if key not in ("inference_ms", "backend_timing")},

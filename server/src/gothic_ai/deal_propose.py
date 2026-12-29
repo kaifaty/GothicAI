@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
+from .chronicle import Chronicle
 from .contracts import Give, Reward, Task, carried, parse_kills, parse_teach, split
 from .deal_items import APPRAISE_TOOL, DealItemLookup, appraise_deal, format_appraisal, parse_items
 from .deal_models import (
@@ -61,6 +64,76 @@ if TYPE_CHECKING:
     from .protocol import Snapshot
 
 log = logging.getLogger("gothic_ai.deals")
+
+
+@dataclass
+class _LiesIndex:
+    branch: str | None = None
+    seq: int = 0
+    known_by_npc: dict[str, dict[str, LieRef]] = field(default_factory=dict)
+    forgiven_by_npc: dict[str, set[str]] = field(default_factory=dict)
+    silence_deals_by_npc: dict[str, list[tuple[Any, tuple[Any, ...]]]] = field(default_factory=dict)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.known_by_npc.clear()
+        self.forgiven_by_npc.clear()
+        self.silence_deals_by_npc.clear()
+
+
+_LIES_INDEX: WeakKeyDictionary[Chronicle, _LiesIndex] = WeakKeyDictionary()
+
+
+def _sync_lies_index(chronicle: Chronicle) -> _LiesIndex:
+    idx = _LIES_INDEX.get(chronicle)
+    if idx is None:
+        idx = _LiesIndex()
+        _LIES_INDEX[chronicle] = idx
+    if idx.branch != chronicle.branch:
+        idx.reset(chronicle.branch)
+    branch, head, entries = chronicle.entries_since(idx.seq)
+    if branch != idx.branch or head < idx.seq:
+        idx.reset(branch)
+        branch, head, entries = chronicle.entries_since(0)
+        idx.branch = branch
+    for _, f in entries:
+        kind = f.get("fact")
+        if kind == "rumor" and rumor_subject(f) != "PLAYER":
+            continue
+        if kind in {"found_out", "caught"}:
+            npc = f.get("npc")
+            if isinstance(npc, str):
+                key = f"{kind}:{npc}:{f.get('quest', '')}"
+                ref = LieRef(key, _title(f), npc, f.get("name") or npc, said=bool(f.get("said")))
+                idx.known_by_npc.setdefault(npc, {}).setdefault(key, ref)
+        elif kind == "rumor":
+            rkind = f.get("kind", "found_out")
+            to = f.get("to")
+            if rkind in LIE_KINDS and isinstance(to, str):
+                about = f.get("about") or f.get("from", "")
+                key = f"{rkind}:{about}:{f.get('quest', '')}"
+                ref = LieRef(
+                    key, _title(f), about, f.get("about_name") or about, said=bool(f.get("said"))
+                )
+                idx.known_by_npc.setdefault(to, {}).setdefault(key, ref)
+        elif kind == "deal":
+            npc = f.get("npc")
+            if isinstance(npc, str):
+                if forgive := f.get("forgive"):
+                    idx.forgiven_by_npc.setdefault(npc, set()).update(forgive)
+                if silence := f.get("silence"):
+                    idx.silence_deals_by_npc.setdefault(npc, []).append(
+                        (f.get("deal", ""), tuple(silence))
+                    )
+        elif kind == "amends" and (lie := f.get("lie")):
+            seen: set[str] = set()
+            for target in (f.get("npc"), f.get("to")):
+                if isinstance(target, str) and target not in seen:
+                    seen.add(target)
+                    idx.forgiven_by_npc.setdefault(target, set()).add(lie)
+    idx.seq = head
+    return idx
 
 
 class DealProposeMixin:
@@ -384,9 +457,20 @@ class DealProposeMixin:
         if not self._active_sync():
             return {}, set(), set()
         npc = npc.upper()
-        known: dict[str, LieRef] = {}
-        forgiven: set[str] = set()
-        silent: set[str] = set()
+        if isinstance(self.chronicle, Chronicle):
+            idx = _sync_lies_index(self.chronicle)
+            known = dict(idx.known_by_npc.get(npc, ()))
+            forgiven = set(idx.forgiven_by_npc.get(npc, ()))
+            silent = {
+                key
+                for deal_id, keys in idx.silence_deals_by_npc.get(npc, ())
+                if keeps(self.chronicle, deal_id, "silence")
+                for key in keys
+            }
+            return known, forgiven, silent
+        known = {}
+        forgiven = set()
+        silent = set()
         for f in self.chronicle.facts():
             if f.get("fact") == "rumor" and rumor_subject(f) != "PLAYER":
                 continue
