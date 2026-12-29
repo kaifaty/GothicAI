@@ -11,6 +11,7 @@ import re
 from collections.abc import Coroutine
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from .chronicle import Chronicle, Fact
 from .crimes import HERO, SUSPECT_MIN, Crimes
@@ -45,18 +46,218 @@ BLAME_TOOL = Tool(
 )
 
 
+_DEFAULT_CRIMES_FACTS = Crimes.facts
+_DEFAULT_NPC_CRIMES_FACTS = NpcCrimes.facts
+_ELIGIBLE_KINDS = frozenset({"theft", "attack", "murder", "sheep"})
+_RESOLUTION_KINDS = frozenset({"npc_crime_defense", "npc_crime_restitution"})
+
+
+def _is_default_method(obj: Any, cls: type, name: str, default: Any) -> bool:
+    if not isinstance(obj, cls):
+        return False
+    if getattr(type(obj), name, None) is not default:
+        return False
+    if name not in obj.__dict__:
+        return True
+    bound = obj.__dict__[name]
+    return getattr(bound, "__self__", None) is obj and getattr(bound, "__func__", None) is default
+
+
+def _hashable(value: Any) -> bool:
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
+
+
 @dataclass
 class _BlameIndex:
     branch: str | None = None
     seq: int = 0
-    latest: dict[tuple[str, str], Fact] = field(default_factory=dict)
-    latest_by_npc: dict[str, dict[str, Fact]] = field(default_factory=dict)
+    dirty: bool = False
+    eligible_dirty: bool = False
+    next_order: int = 0
+    blamed_count: int = 0
+    latest: dict[tuple[Any, Any], Fact] = field(default_factory=dict)
+    latest_by_npc: dict[Any, dict[Any, Fact]] = field(default_factory=dict)
+    blamed_order: dict[tuple[Any, Any], int] = field(default_factory=dict)
+    active_by_crime_culprit: dict[tuple[Any, Any], dict[tuple[Any, Any], Fact]] = field(
+        default_factory=dict
+    )
+    blamed_entries_by_key: dict[tuple[Any, Any], list[tuple[int, Fact]]] = field(default_factory=dict)
+    first_blamed_by_id: dict[Any, Fact] = field(default_factory=dict)
+    refuted_facts: list[Fact] = field(default_factory=list)
+    refuted_blamed_ids: set[Any] = field(default_factory=set)
+    resolution_facts: list[tuple[int, Fact]] = field(default_factory=list)
+    resolution_by_crime_culprit: dict[tuple[Any, Any], list[tuple[int, Fact]]] = field(
+        default_factory=dict
+    )
+    dead_npcs: set[str] = field(default_factory=set)
+    suspected_by_npc: dict[str, set[Any]] = field(default_factory=dict)
+    npc_testimony_crimes_by_npc: dict[str, set[Any]] = field(default_factory=dict)
+    testimonies_by_npc_about: dict[tuple[str, str], list[Fact]] = field(default_factory=dict)
+    hero_eligible_by_victim: dict[str, list[Fact]] = field(default_factory=dict)
+    npc_eligible_by_victim: dict[str, list[Fact]] = field(default_factory=dict)
+    caught_quests: set[Any] = field(default_factory=set)
+    claim_quests: set[Any] = field(default_factory=set)
 
     def reset(self, branch: str | None) -> None:
         self.branch = branch
         self.seq = 0
+        self.dirty = False
+        self.eligible_dirty = False
+        self.next_order = 0
+        self.blamed_count = 0
         self.latest.clear()
         self.latest_by_npc.clear()
+        self.blamed_order.clear()
+        self.active_by_crime_culprit.clear()
+        self.blamed_entries_by_key.clear()
+        self.first_blamed_by_id.clear()
+        self.refuted_facts.clear()
+        self.refuted_blamed_ids.clear()
+        self.resolution_facts.clear()
+        self.resolution_by_crime_culprit.clear()
+        self.dead_npcs.clear()
+        self.suspected_by_npc.clear()
+        self.npc_testimony_crimes_by_npc.clear()
+        self.testimonies_by_npc_about.clear()
+        self.hero_eligible_by_victim.clear()
+        self.npc_eligible_by_victim.clear()
+        self.caught_quests.clear()
+        self.claim_quests.clear()
+
+    def ingest(self, seq: int, fact: Fact) -> None:
+        kind = fact.get("fact")
+        if not isinstance(kind, str):
+            return
+        if kind == "blamed":
+            self.blamed_count += 1
+            npc_raw = fact.get("npc", "")
+            crime_raw = fact.get("crime", "")
+            culprit_raw = fact.get("culprit")
+            bid = fact.get("id")
+            if not (
+                _hashable(npc_raw)
+                and _hashable(crime_raw)
+                and _hashable(culprit_raw)
+                and _hashable(bid)
+            ):
+                self.dirty = True
+                return
+            key = (npc_raw, crime_raw)
+            self.blamed_entries_by_key.setdefault(key, []).append((seq, fact))
+            self.first_blamed_by_id.setdefault(bid, fact)
+            prev = self.latest.get(key)
+            if prev is not None:
+                prev_cc = (prev.get("crime"), prev.get("culprit"))
+                prev_bucket = self.active_by_crime_culprit.get(prev_cc)
+                if prev_bucket is not None:
+                    prev_bucket.pop(key, None)
+                    if not prev_bucket:
+                        self.active_by_crime_culprit.pop(prev_cc, None)
+            else:
+                self.blamed_order[key] = self.next_order
+                self.next_order += 1
+            self.latest[key] = fact
+            self.latest_by_npc.setdefault(npc_raw, {})[crime_raw] = fact
+            self.active_by_crime_culprit.setdefault((fact.get("crime"), culprit_raw), {})[key] = fact
+        elif kind == "blame_refuted":
+            self.refuted_facts.append(fact)
+            bid = fact.get("blamed")
+            npc_raw = fact.get("npc", "")
+            crime_raw = fact.get("crime", "")
+            if not (_hashable(bid) and _hashable(npc_raw) and _hashable(crime_raw)):
+                self.dirty = True
+                return
+            self.refuted_blamed_ids.add(bid)
+            key = (npc_raw, crime_raw)
+            previous = self.latest.get(key)
+            if previous is not None and Blame._same(previous, fact):
+                self.latest.pop(key)
+                self.blamed_order.pop(key, None)
+                by_npc = self.latest_by_npc.get(npc_raw)
+                if by_npc is not None:
+                    by_npc.pop(crime_raw, None)
+                prev_cc = (previous.get("crime"), previous.get("culprit"))
+                prev_bucket = self.active_by_crime_culprit.get(prev_cc)
+                if prev_bucket is not None:
+                    prev_bucket.pop(key, None)
+                    if not prev_bucket:
+                        self.active_by_crime_culprit.pop(prev_cc, None)
+        elif kind in _RESOLUTION_KINDS:
+            self.resolution_facts.append((seq, fact))
+            crime_raw = fact.get("crime")
+            culprit_raw = fact.get("culprit")
+            if _hashable(crime_raw) and _hashable(culprit_raw):
+                self.resolution_by_crime_culprit.setdefault((crime_raw, culprit_raw), []).append(
+                    (seq, fact)
+                )
+            else:
+                self.dirty = True
+        elif kind == "died":
+            npc_raw = fact.get("npc")
+            if isinstance(npc_raw, str):
+                self.dead_npcs.add(npc_raw)
+        elif kind == "npc_crime_suspected":
+            npc_raw = fact.get("npc")
+            if isinstance(npc_raw, str):
+                cid = fact.get("crime")
+                if _hashable(cid):
+                    self.suspected_by_npc.setdefault(npc_raw, set()).add(cid)
+                else:
+                    self.eligible_dirty = True
+        elif kind == "testimony":
+            npc_raw = fact.get("npc")
+            about = fact.get("about")
+            if isinstance(npc_raw, str) and isinstance(about, str):
+                self.testimonies_by_npc_about.setdefault((npc_raw, about), []).append(fact)
+                if about.upper() not in HERO:
+                    crime_told = fact.get("crime_told", ())
+                    if isinstance(crime_told, (list, tuple, set)):
+                        if crime_told:
+                            bucket = self.npc_testimony_crimes_by_npc.setdefault(npc_raw, set())
+                            for cid in crime_told:
+                                if _hashable(cid):
+                                    bucket.add(cid)
+                                else:
+                                    self.eligible_dirty = True
+                    elif crime_told:
+                        self.eligible_dirty = True
+        elif kind == "crime":
+            crime_kind = fact.get("kind")
+            if isinstance(crime_kind, str):
+                if crime_kind in _ELIGIBLE_KINDS:
+                    target = fact.get("victim") or fact.get("owner")
+                    if isinstance(target, str):
+                        self.hero_eligible_by_victim.setdefault(target, []).append(fact)
+            elif not _hashable(crime_kind):
+                self.eligible_dirty = True
+        elif kind == "npc_crime":
+            crime_kind = fact.get("kind")
+            if isinstance(crime_kind, str):
+                if crime_kind in _ELIGIBLE_KINDS:
+                    target = fact.get("victim") or fact.get("owner")
+                    if isinstance(target, str):
+                        self.npc_eligible_by_victim.setdefault(target, []).append(fact)
+            elif not _hashable(crime_kind):
+                self.eligible_dirty = True
+        elif kind == "caught":
+            quest = fact.get("quest")
+            if _hashable(quest):
+                self.caught_quests.add(quest)
+            else:
+                self.dirty = True
+        elif kind == "claim":
+            quest = fact.get("quest")
+            if _hashable(quest):
+                self.claim_quests.add(quest)
+            else:
+                self.dirty = True
+
+
+_BLAME_INDEX: WeakKeyDictionary[Chronicle, _BlameIndex] = WeakKeyDictionary()
 
 
 class Blame:
@@ -99,9 +300,10 @@ class Blame:
     def _sync_index(self) -> _BlameIndex | None:
         if not isinstance(self.chronicle, Chronicle):
             return None
-        idx = getattr(self, "_index", None)
+        idx = _BLAME_INDEX.get(self.chronicle)
         if idx is None:
-            idx = self._index = _BlameIndex()
+            idx = _BlameIndex()
+            _BLAME_INDEX[self.chronicle] = idx
         if idx.branch != self.chronicle.branch:
             idx.reset(self.chronicle.branch)
         branch, head, entries = self.chronicle.entries_since(idx.seq)
@@ -109,22 +311,15 @@ class Blame:
             idx.reset(branch)
             branch, head, entries = self.chronicle.entries_since(0)
             idx.branch = branch
-        for _, fact in entries:
-            kind = fact.get("fact")
-            if kind == "blamed":
-                key = (fact.get("npc", ""), fact.get("crime", ""))
-                idx.latest[key] = fact
-                idx.latest_by_npc.setdefault(key[0], {})[key[1]] = fact
-            elif kind == "blame_refuted":
-                key = (fact.get("npc", ""), fact.get("crime", ""))
-                previous = idx.latest.get(key)
-                if previous is not None and self._same(previous, fact):
-                    idx.latest.pop(key)
-                    by_npc = idx.latest_by_npc.get(key[0])
-                    if by_npc is not None:
-                        by_npc.pop(key[1], None)
+        if entries:
+            try:
+                for seq, fact in entries:
+                    idx.ingest(seq, fact)
+            except BaseException:
+                idx.reset(None)
+                raise
         idx.seq = head
-        return idx
+        return None if idx.dirty else idx
 
     def beliefs(self, npc: str | None = None) -> list[Fact]:
         if not self.enabled:
@@ -168,6 +363,27 @@ class Blame:
         if not self.enabled:
             return []
         npc = npc.upper()
+        idx = self._sync_index()
+        if (
+            idx is not None
+            and not idx.eligible_dirty
+            and _is_default_method(self.crimes, Crimes, "facts", _DEFAULT_CRIMES_FACTS)
+            and _is_default_method(self.npc_crimes, NpcCrimes, "facts", _DEFAULT_NPC_CRIMES_FACTS)
+            and self.crimes.chronicle is self.chronicle
+            and self.npc_crimes.chronicle is self.chronicle
+        ):
+            hero_cands = idx.hero_eligible_by_victim.get(npc, ())
+            npc_cands = idx.npc_eligible_by_victim.get(npc, ())
+            if not hero_cands and not npc_cands:
+                return []
+            known = {k.crime["id"] for k in self.crimes.known(npc)}
+            known.update(f["id"] for f in self.npc_crimes.seen(npc))
+            known.update(idx.suspected_by_npc.get(npc, ()))
+            known.update(idx.npc_testimony_crimes_by_npc.get(npc, ()))
+            for entry in self.people.of(npc):
+                if entry.kind in {"npc_theft", "npc_attack"} and entry.key.startswith("npc_crime_seen:"):
+                    known.add(entry.key.removeprefix("npc_crime_seen:"))
+            return [f for f in (*hero_cands, *npc_cands) if f.get("id") in known]
         known = {k.crime["id"] for k in self.crimes.known(npc)}
         known.update(f["id"] for f in self.npc_crimes.seen(npc))
         known.update(f.get("crime") for f in self.chronicle.facts("npc_crime_suspected")
@@ -180,7 +396,7 @@ class Blame:
                 known.add(entry.key.removeprefix("npc_crime_seen:"))
         return [f for f in [*self.crimes.facts(), *self.npc_crimes.facts()]
                 if f.get("id") in known and (f.get("victim") or f.get("owner")) == npc
-                and f.get("kind") in {"theft", "attack", "murder", "sheep"}]
+                and f.get("kind") in _ELIGIBLE_KINDS]
 
     def _title(self, crime: Fact) -> str:
         if crime.get("kind") == "theft":
@@ -279,16 +495,35 @@ class Blame:
             return ToolOutcome("Отклонено: who — другой человек из обстановки, не герой.", "rejected")
         if self.npc_crimes._human(culprit) is False:
             return ToolOutcome("Отклонено: who — человек.", "rejected")
-        if any(f.get("npc") == culprit for f in self.chronicle.facts("died")):
+        idx = self._sync_index()
+        is_dead = (
+            culprit in idx.dead_npcs
+            if idx is not None
+            else any(f.get("npc") == culprit for f in self.chronicle.facts("died"))
+        )
+        if is_dead:
             return ToolOutcome("Отклонено: этот человек мёртв.", "rejected")
         existing = self.active(npc, cid)
         if existing is not None and existing["culprit"] == culprit:
             return ToolOutcome("Ты уже считаешь его виновным в этом деле.", "accepted")
-        testimony = next((f for f in reversed(self.chronicle.facts("testimony"))
-                          if f.get("npc") == npc and f.get("about") == culprit
-                          and (cid in f.get("crime_told", []) or self._trace_matches(
-                              [Sighting.of(row) for row in f.get("told", [])], culprit, crime,
-                          ))), None)
+        testimony_rows = (
+            idx.testimonies_by_npc_about.get((npc, culprit), ())
+            if idx is not None
+            else [
+                f
+                for f in self.chronicle.facts("testimony")
+                if f.get("npc") == npc and f.get("about") == culprit
+            ]
+        )
+        testimony = next(
+            (
+                f
+                for f in reversed(testimony_rows)
+                if cid in f.get("crime_told", [])
+                or self._trace_matches([Sighting.of(row) for row in f.get("told", [])], culprit, crime)
+            ),
+            None,
+        )
         culprit_name, name = self.crimes.names(culprit), self.crimes.names(npc)
         said = self._words(conv, culprit_name)
         because = (
@@ -296,7 +531,7 @@ class Blame:
             else "own" if self._own_trace(npc, culprit, crime)
             else "hero_words" if said else "hunch"
         )
-        number = 1 + len(self.chronicle.facts("blamed"))
+        number = 1 + (idx.blamed_count if idx is not None else len(self.chronicle.facts("blamed")))
         action = self._title(crime)
         fact = {
             "fact": "blamed", "id": f"BLAME_{number}", "npc": npc,
@@ -327,6 +562,55 @@ class Blame:
             self._spawn(self._resolve(fact))
 
     async def _resolve(self, fact: Fact) -> None:
+        if not self.enabled:
+            return
+        idx = self._sync_index()
+        crime_raw = fact.get("crime")
+        culprit_raw = fact.get("culprit")
+        if idx is not None and _hashable(crime_raw) and _hashable(culprit_raw):
+            cc_key = (crime_raw, culprit_raw)
+            bucket = idx.active_by_crime_culprit.get(cc_key)
+            if not bucket:
+                return
+            ordered = sorted(
+                (
+                    (idx.blamed_order[key], key, belief)
+                    for key, belief in bucket.items()
+                    if self._same(belief, fact)
+                ),
+                key=lambda item: item[0],
+            )
+            if not ordered:
+                return
+            if not fact.get("blamed"):
+                fact_seq = next(
+                    (seq for seq, row in idx.resolution_by_crime_culprit.get(cc_key, ()) if row == fact),
+                    None,
+                )
+                fallback_facts: list[Fact] | None = None
+                to_process: list[Fact] = []
+                for _, key, belief in ordered:
+                    belief_seq = next(
+                        (seq for seq, row in idx.blamed_entries_by_key.get(key, ()) if row == belief),
+                        None,
+                    )
+                    if fact_seq is not None and belief_seq is not None:
+                        if fact_seq < belief_seq:
+                            continue
+                    else:
+                        if fallback_facts is None:
+                            fallback_facts = self.chronicle.facts()
+                        if fallback_facts.index(fact) < fallback_facts.index(belief):
+                            continue
+                    to_process.append(belief)
+            else:
+                to_process = [belief for _, _, belief in ordered]
+            for belief in to_process:
+                if fact.get("outcome") == "no_goods":
+                    await self.refute(belief, "no_goods")
+                elif fact.get("fact") == "npc_crime_restitution" or fact.get("outcome") == "reclaimed":
+                    await self.confirm(belief)
+            return
         facts = self.chronicle.facts()
         for belief in self.beliefs():
             if not self._same(belief, fact):
@@ -341,9 +625,24 @@ class Blame:
                 await self.confirm(belief)
 
     async def _recover(self) -> None:
-        for fact in self.chronicle.facts():
-            if fact.get("fact") in {"npc_crime_defense", "npc_crime_restitution"}:
-                await self._resolve(fact)
+        idx = self._sync_index()
+        if idx is not None:
+            resolutions = [fact for _, fact in idx.resolution_facts]
+        else:
+            resolutions = [
+                fact for fact in self.chronicle.facts() if fact.get("fact") in _RESOLUTION_KINDS
+            ]
+        for fact in resolutions:
+            await self._resolve(fact)
+        idx = self._sync_index()
+        if idx is not None:
+            refuted = list(idx.refuted_facts)
+            for fact in refuted:
+                bid = fact.get("blamed")
+                belief = idx.first_blamed_by_id.get(bid) if _hashable(bid) else None
+                if belief is not None:
+                    await self.refute(belief, str(fact.get("how") or "no_goods"))
+            return
         for fact in self.chronicle.facts("blame_refuted"):
             belief = next((b for b in self.chronicle.facts("blamed") if b["id"] == fact.get("blamed")), None)
             if belief is not None:
@@ -354,10 +653,17 @@ class Blame:
             return
         self._resolving.add(belief["id"])
         try:
-            if not any(f.get("blamed") == belief["id"] for f in self.chronicle.facts("blame_refuted")):
+            idx = self._sync_index()
+            bid = belief["id"]
+            already_refuted = (
+                bid in idx.refuted_blamed_ids
+                if idx is not None and _hashable(bid)
+                else any(f.get("blamed") == bid for f in self.chronicle.facts("blame_refuted"))
+            )
+            if not already_refuted:
                 self.chronicle.record({
                     "fact": "blame_refuted", "npc": belief["npc"], "culprit": belief["culprit"],
-                    "crime": belief["crime"], "blamed": belief["id"], "how": how,
+                    "crime": belief["crime"], "blamed": bid, "how": how,
                 })
                 self.dialogue.remember(
                     belief["npc"], belief["name"],
@@ -365,13 +671,19 @@ class Blame:
                 )
             if belief["because"] != "hero_words" or belief["truth"]:
                 return
-            quest = f"SAID_{belief['id']}"
-            if any(f.get("quest") == quest for f in self.chronicle.facts("caught")):
+            quest = f"SAID_{bid}"
+            idx = self._sync_index()
+            already_caught = (
+                quest in idx.caught_quests
+                if idx is not None
+                else any(f.get("quest") == quest for f in self.chronicle.facts("caught"))
+            )
+            if already_caught:
                 return
             lie = Lie(quest, belief["npc"], belief["name"], belief["said"], "", said=True)
             await caught(self.link, self.dialogue, self.chronicle, self.journal, lie,
                          f"узнал, что у {belief['culprit_name']} вещи не оказалось",
-                         extra={"blamed": belief["id"], "blame_crime": belief["crime"]})
+                         extra={"blamed": bid, "blame_crime": belief["crime"]})
         finally:
             self._resolving.discard(belief["id"])
 
@@ -379,7 +691,13 @@ class Blame:
         if not self.enabled or self._loading or not belief["truth"] or belief["because"] != "hero_words":
             return
         quest = f"SAID_{belief['id']}"
-        if any(f.get("quest") == quest for f in self.chronicle.facts("claim")):
+        idx = self._sync_index()
+        already_claimed = (
+            quest in idx.claim_quests
+            if idx is not None
+            else any(f.get("quest") == quest for f in self.chronicle.facts("claim"))
+        )
+        if already_claimed:
             return
         self.chronicle.record({
             "fact": "claim", "quest": quest, "npc": belief["npc"], "name": belief["name"],

@@ -40,6 +40,7 @@ import time
 from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from .budget import Budget
 from .characters import Card
@@ -91,6 +92,286 @@ WAIT_S = 20.0  # for the witness's words
 STATE_S = 2.5  # story_state in prepare: within the turn's PREPARE_S
 TICK_S = 5.0
 Token = tuple[int, int, str | None, int]
+
+_DEFAULT_CHRONICLE_FACTS = Chronicle.facts
+_DEFAULT_CHRONICLE_ENTRIES_SINCE = Chronicle.entries_since
+
+
+def _is_default_method(obj: Any, cls: type, name: str, default: Any) -> bool:
+    if not isinstance(obj, cls):
+        return False
+    if getattr(type(obj), name, None) is not default:
+        return False
+    if name not in obj.__dict__:
+        return True
+    bound = obj.__dict__[name]
+    return getattr(bound, "__self__", None) is obj and getattr(bound, "__func__", None) is default
+
+
+def _hashable(value: Any) -> bool:
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
+
+
+@dataclass
+class _WitnessIndex:
+    branch: str | None = None
+    seq: int = 0
+    inquiries_dirty: bool = False
+    concerns_dirty: bool = False
+    exposed_dirty: bool = False
+    npc_crime_dirty: bool = False
+    case_dirty: bool = False
+    covers_dirty: bool = False
+    closed_inquiries: set[Any] = field(default_factory=set)
+    open_inquiries: dict[Any, Fact] = field(default_factory=dict)
+    dead_npcs: set[str] = field(default_factory=set)
+    testimonies_by_npc: dict[str, list[tuple[int, int | None, bool, Fact]]] = field(default_factory=dict)
+    last_testimony_seq_by_id: dict[str, int] = field(default_factory=dict)
+    far_telling_testimonies: list[tuple[Any, str, int | None, Fact]] = field(default_factory=list)
+    covered_testimonies_by_npc: dict[str, list[tuple[Fact, frozenset[str]]]] = field(default_factory=dict)
+    covered_testimonies_by_witness: dict[str, list[tuple[int | None, bool, Fact]]] = field(
+        default_factory=dict
+    )
+    initiative_occasions_by_npc: dict[str, set[Any]] = field(default_factory=dict)
+    caught_testimonies_by_npc: dict[str, set[Any]] = field(default_factory=dict)
+    caught_said_roots_by_npc: dict[str, set[frozenset[str]]] = field(default_factory=dict)
+    exposed_pairs: set[tuple[str, Any]] = field(default_factory=set)
+    npc_crime_seen_ids_by_witness: dict[str, set[Any]] = field(default_factory=dict)
+    npc_crimes_by_id: dict[Any, list[tuple[int, Fact]]] = field(default_factory=dict)
+    case_known_by_npc: dict[str, set[Any]] = field(default_factory=dict)
+    cases_by_target: dict[str, list[Fact]] = field(default_factory=dict)
+    applied_cover_deals: set[Any] = field(default_factory=set)
+    cover_candidates: list[tuple[bool, Fact]] = field(default_factory=list)
+    cover_candidates_by_npc: dict[str, list[tuple[bool, Fact]]] = field(default_factory=dict)
+    cover_deals_by_npc: dict[str, list[Fact]] = field(default_factory=dict)
+    ordinary_silences_by_pair: dict[tuple[str, str], list[tuple[int, Any]]] = field(default_factory=dict)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.inquiries_dirty = False
+        self.concerns_dirty = False
+        self.exposed_dirty = False
+        self.npc_crime_dirty = False
+        self.case_dirty = False
+        self.covers_dirty = False
+        self.closed_inquiries.clear()
+        self.open_inquiries.clear()
+        self.dead_npcs.clear()
+        self.testimonies_by_npc.clear()
+        self.last_testimony_seq_by_id.clear()
+        self.far_telling_testimonies.clear()
+        self.covered_testimonies_by_npc.clear()
+        self.covered_testimonies_by_witness.clear()
+        self.initiative_occasions_by_npc.clear()
+        self.caught_testimonies_by_npc.clear()
+        self.caught_said_roots_by_npc.clear()
+        self.exposed_pairs.clear()
+        self.npc_crime_seen_ids_by_witness.clear()
+        self.npc_crimes_by_id.clear()
+        self.case_known_by_npc.clear()
+        self.cases_by_target.clear()
+        self.applied_cover_deals.clear()
+        self.cover_candidates.clear()
+        self.cover_candidates_by_npc.clear()
+        self.cover_deals_by_npc.clear()
+        self.ordinary_silences_by_pair.clear()
+
+    def ingest(self, seq: int, f: Fact) -> None:
+        kind = f.get("fact")
+        if not isinstance(kind, str):
+            return
+        if kind == "inquiry":
+            qid = f.get("id")
+            if _hashable(qid):
+                if qid not in self.closed_inquiries:
+                    self.open_inquiries[qid] = f
+            else:
+                self.inquiries_dirty = True
+        elif kind == "inquiry_lapsed":
+            qid = f.get("id")
+            if _hashable(qid):
+                self.closed_inquiries.add(qid)
+                self.open_inquiries.pop(qid, None)
+            else:
+                self.inquiries_dirty = True
+        elif kind == "died":
+            self.dead_npcs.add(str(f.get("npc", "")).upper())
+        elif kind == "testimony":
+            qid = f.get("id")
+            if _hashable(qid):
+                self.closed_inquiries.add(qid)
+                self.open_inquiries.pop(qid, None)
+            else:
+                self.inquiries_dirty = True
+            npc_upper = str(f.get("npc", "")).upper()
+            try:
+                minute: int | None = int(f.get("minute", 0))
+            except (TypeError, ValueError):
+                minute = None
+            about = f.get("about")
+            is_hero_about = (str(about or HERO).upper() == HERO) if isinstance(about, str) else True
+            self.testimonies_by_npc.setdefault(npc_upper, []).append((seq, minute, is_hero_about, f))
+            self.last_testimony_seq_by_id[str(f.get("id", ""))] = seq
+            if f.get("tier") == "far" and (f.get("told") or f.get("crime_told")):
+                self.far_telling_testimonies.append((qid, npc_upper, minute, f))
+            if f.get("cover"):
+                npc_raw = f.get("npc")
+                if isinstance(npc_raw, str):
+                    self.covered_testimonies_by_npc.setdefault(npc_raw, []).append(
+                        (f, frozenset(roots(str(f.get("said", "")))))
+                    )
+                witness_raw = f.get("witness")
+                if isinstance(witness_raw, str):
+                    self.covered_testimonies_by_witness.setdefault(witness_raw, []).append(
+                        (minute, bool(f.get("crime_saw")), f)
+                    )
+            crime_told = f.get("crime_told", ())
+            if isinstance(crime_told, (list, tuple, set)):
+                if crime_told:
+                    bucket = self.case_known_by_npc.setdefault(npc_upper, set())
+                    for cid in crime_told:
+                        if _hashable(cid):
+                            bucket.add(cid)
+                        else:
+                            self.case_dirty = True
+            elif crime_told:
+                self.case_dirty = True
+        elif kind == "initiative":
+            npc_raw = f.get("npc")
+            if isinstance(npc_raw, str):
+                occ = f.get("occasion")
+                if _hashable(occ):
+                    self.initiative_occasions_by_npc.setdefault(npc_raw, set()).add(occ)
+                else:
+                    self.concerns_dirty = True
+        elif kind == "caught":
+            npc_raw = f.get("npc")
+            if isinstance(npc_raw, str) and f.get("said"):
+                tid = f.get("testimony")
+                if _hashable(tid):
+                    self.caught_testimonies_by_npc.setdefault(npc_raw, set()).add(tid)
+                else:
+                    self.concerns_dirty = True
+                self.caught_said_roots_by_npc.setdefault(npc_raw, set()).add(
+                    frozenset(roots(str(f.get("title", ""))))
+                )
+        elif kind == "exposed":
+            npc_raw = f.get("npc")
+            if isinstance(npc_raw, str):
+                tid = f.get("testimony")
+                if _hashable(tid):
+                    self.exposed_pairs.add((npc_raw, tid))
+                else:
+                    self.exposed_dirty = True
+        elif kind == "npc_crime_seen":
+            w = str(f.get("npc", "")).upper()
+            cid = f.get("crime")
+            if _hashable(cid):
+                self.npc_crime_seen_ids_by_witness.setdefault(w, set()).add(cid)
+                self.case_known_by_npc.setdefault(w, set()).add(cid)
+            else:
+                self.npc_crime_dirty = True
+                self.case_dirty = True
+        elif kind == "npc_crime_suspected":
+            w = str(f.get("npc", "")).upper()
+            cid = f.get("crime")
+            if _hashable(cid):
+                self.case_known_by_npc.setdefault(w, set()).add(cid)
+            else:
+                self.case_dirty = True
+        elif kind == "rumor":
+            to = str(f.get("to", "")).upper()
+            cid = f.get("crime")
+            if _hashable(cid):
+                self.case_known_by_npc.setdefault(to, set()).add(cid)
+            else:
+                self.case_dirty = True
+        elif kind in {"crime", "npc_crime"}:
+            if kind == "npc_crime":
+                cid = f.get("id")
+                if _hashable(cid):
+                    self.npc_crimes_by_id.setdefault(cid, []).append((seq, f))
+                else:
+                    self.npc_crime_dirty = True
+            victim = f.get("victim")
+            owner = f.get("owner")
+            if isinstance(victim, str):
+                self.cases_by_target.setdefault(victim, []).append(f)
+            elif victim is not None and not _hashable(victim):
+                self.case_dirty = True
+            if isinstance(owner, str) and owner != victim:
+                self.cases_by_target.setdefault(owner, []).append(f)
+            elif owner is not None and not _hashable(owner):
+                self.case_dirty = True
+        elif kind == "covered":
+            deal = f.get("deal")
+            if _hashable(deal):
+                self.applied_cover_deals.add(deal)
+            else:
+                self.covers_dirty = True
+            entry = (True, f)
+            self.cover_candidates.append(entry)
+            self.cover_candidates_by_npc.setdefault(str(f.get("npc", "")).upper(), []).append(entry)
+        elif kind == "silenced":
+            if not f.get("cover"):
+                pair = (str(f.get("npc", "")).upper(), str(f.get("crime")))
+                self.ordinary_silences_by_pair.setdefault(pair, []).append((seq, f.get("deal", "")))
+        elif kind == "deal":
+            npc_upper = str(f.get("npc", "")).upper()
+            promise = f.get("cover")
+            if isinstance(promise, dict):
+                if not _hashable(f.get("deal")):
+                    self.covers_dirty = True
+                self.cover_deals_by_npc.setdefault(npc_upper, []).append(f)
+                entry = (False, f)
+                self.cover_candidates.append(entry)
+                raw_cover_npc = promise["npc"] if "npc" in promise else f.get("npc")
+                self.cover_candidates_by_npc.setdefault(str(raw_cover_npc).upper(), []).append(entry)
+            silence_keys = f.get("silence", ())
+            if isinstance(silence_keys, (list, tuple, set)):
+                deal_str = str(f.get("deal", ""))
+                for key in silence_keys:
+                    if isinstance(key, str) and key.startswith("crime:"):
+                        pair = (npc_upper, key.removeprefix("crime:"))
+                        self.ordinary_silences_by_pair.setdefault(pair, []).append((seq, deal_str))
+
+
+_WITNESS_INDEX: WeakKeyDictionary[Chronicle, _WitnessIndex] = WeakKeyDictionary()
+
+
+def _sync_witness_index(chronicle: Any) -> _WitnessIndex | None:
+    if not (
+        _is_default_method(chronicle, Chronicle, "facts", _DEFAULT_CHRONICLE_FACTS)
+        and _is_default_method(chronicle, Chronicle, "entries_since", _DEFAULT_CHRONICLE_ENTRIES_SINCE)
+    ):
+        return None
+    idx = _WITNESS_INDEX.get(chronicle)
+    if idx is None:
+        idx = _WitnessIndex()
+        _WITNESS_INDEX[chronicle] = idx
+    if idx.branch != chronicle.branch:
+        idx.reset(chronicle.branch)
+    branch, head, entries = chronicle.entries_since(idx.seq)
+    if branch != idx.branch or head < idx.seq:
+        idx.reset(branch)
+        branch, head, entries = chronicle.entries_since(0)
+        idx.branch = branch
+    if not entries:
+        idx.seq = head
+        return idx
+    try:
+        for seq, fact in entries:
+            idx.ingest(seq, fact)
+    except BaseException:
+        idx.reset(None)
+        raise
+    idx.seq = head
+    return idx
 
 
 def _link_closed(link: Any) -> bool:
@@ -466,6 +747,13 @@ class Witnesses:
         self._shown.clear()
         self._npc_rows.clear()
         self._expired.clear()
+        idx = _sync_witness_index(self.chronicle)
+        if idx is not None and not idx.inquiries_dirty:
+            for f in idx.open_inquiries.values():
+                q = _inquiry(f)
+                if q.about == HERO or self.npc_crimes_enabled:
+                    self.inquiries[q.id] = q
+            return
         done = {
             f.get("id") for f in self.chronicle.facts() if f.get("fact") in ("testimony", "inquiry_lapsed")
         }
@@ -509,7 +797,12 @@ class Witnesses:
             if o.kind == "human" and self.desk.knows(npc, o):
                 seen.append(o.id.upper())
                 names.setdefault(o.id.upper(), o.name)
-        dead = {str(f.get("npc", "")).upper() for f in self.chronicle.facts("died")}
+        idx = _sync_witness_index(self.chronicle)
+        dead = (
+            idx.dead_npcs
+            if idx is not None
+            else {str(f.get("npc", "")).upper() for f in self.chronicle.facts("died")}
+        )
         known = [n for n in dict.fromkeys([*seen, *sorted(ties)]) if n not in (npc, HERO) and n not in dead]
         if not known:
             return []
@@ -563,7 +856,8 @@ class Witnesses:
         waiting = [q for q in self.inquiries.values() if q.npc == npc]
         trigger = conv.trigger if (conv := self.dialogue.conversations.get(npc)) is not None else None
         phrase = trigger.content if trigger is not None and trigger.role == "user" else ""
-        asked = {q.witness for q in waiting} | {t.witness for t in self.testimonies(npc)}
+        recent = self.testimonies(npc)
+        asked = {q.witness for q in waiting} | {t.witness for t in recent}
         if offered := [c.name for c in _named(near, phrase) if c.npc not in asked]:
             # 2026-10-29 live: on «спроси Ватраса» Lobart said «Встречу Ватраса — спрошу» and called nothing
             parts.append(
@@ -580,7 +874,7 @@ class Witnesses:
             parts.append("Pending questions for your next meeting:\n" + "\n".join(lines))
         shown: dict[str, Told] = {}
         self._npc_rows = {row for row in self._npc_rows if row[0] != npc}
-        for t in self.testimonies(npc):
+        for t in recent:
             first = len(shown)
             if t.cover:
                 shown[f"С{len(shown) + 1}"] = Told(
@@ -591,11 +885,11 @@ class Witnesses:
             deeds = self._deeds(t)
             for crime in [str(f["id"]) for f in deeds]:
                 shown[f"С{len(shown) + 1}"] = Told(
-                    t.witness, t.witness_name, [], self._told(t, crime), t.said, t.id, crime
+                    t.witness, t.witness_name, [], self._told(t, crime, deeds=deeds), t.said, t.id, crime
                 )
             if t.told or (not deeds and not t.cover):
                 shown[f"С{len(shown) + 1}"] = Told(
-                    t.witness, t.witness_name, t.told, self._told(t, ""), t.said, t.id
+                    t.witness, t.witness_name, t.told, self._told(t, "", deeds=deeds), t.said, t.id
                 )
             if t.about != HERO:
                 self._npc_rows.update((npc, sid) for sid in list(shown)[first:])
@@ -759,10 +1053,18 @@ class Witnesses:
         npc = npc.upper()
         if not self._now():
             return []  # the clock is not known yet (a load): nothing is fresh or stale
-        spoken = {f.get("occasion") for f in self.chronicle.facts("initiative") if f.get("npc") == npc}
-        caught = [f for f in self.chronicle.facts("caught") if f.get("npc") == npc and f.get("said")]
-        settled = {f.get("testimony") for f in caught}
-        words = {frozenset(roots(str(f.get("title", "")))) for f in caught}
+        idx = _sync_witness_index(self.chronicle)
+        if idx is not None and not idx.concerns_dirty:
+            spoken: set[Any] | tuple[Any, ...] = idx.initiative_occasions_by_npc.get(npc, ())
+            settled: set[Any] | tuple[Any, ...] = idx.caught_testimonies_by_npc.get(npc, ())
+            words: set[frozenset[str]] | tuple[frozenset[str], ...] = idx.caught_said_roots_by_npc.get(
+                npc, ()
+            )
+        else:
+            spoken = {f.get("occasion") for f in self.chronicle.facts("initiative") if f.get("npc") == npc}
+            caught = [f for f in self.chronicle.facts("caught") if f.get("npc") == npc and f.get("said")]
+            settled = {f.get("testimony") for f in caught}
+            words = {frozenset(roots(str(f.get("title", "")))) for f in caught}
         out = []
         for t in self.testimonies(npc, CONCERN_MIN):
             key = f"witness:{t.id}"
@@ -1104,28 +1406,71 @@ class Witnesses:
         return (person.npc, person.name) if person else None
 
     def _npc_seen(self, witness: str) -> list[Fact]:
-        seen = {f.get("crime") for f in self.chronicle.facts("npc_crime_seen")
-                if str(f.get("npc", "")).upper() == witness}
-        return [f for f in self.chronicle.facts("npc_crime") if f.get("id") in seen]
+        idx = _sync_witness_index(self.chronicle)
+        if idx is not None and not idx.npc_crime_dirty:
+            seen = idx.npc_crime_seen_ids_by_witness.get(witness)
+            if not seen:
+                return []
+            matched = [entry for cid in seen for entry in idx.npc_crimes_by_id.get(cid, ())]
+            matched.sort(key=lambda pair: pair[0])
+            return [f for _, f in matched]
+        seen_ids = {
+            f.get("crime")
+            for f in self.chronicle.facts("npc_crime_seen")
+            if str(f.get("npc", "")).upper() == witness
+        }
+        return [f for f in self.chronicle.facts("npc_crime") if f.get("id") in seen_ids]
 
     def _case(self, t: Testimony) -> Fact | None:
         """The asker's known case the words concern. Hidden crimes do not narrow a witness's answer."""
-        facts = self.chronicle.facts()
-        known = {f.get("crime") for f in facts
-                 if str(f.get("npc", "")).upper() == t.npc
-                 and f.get("fact") in {"npc_crime_seen", "npc_crime_suspected"}}
-        known.update(f.get("crime") for f in facts
-                     if f.get("fact") == "rumor" and str(f.get("to", "")).upper() == t.npc)
-        known.update(crime for f in facts
-                     if f.get("fact") == "testimony" and str(f.get("npc", "")).upper() == t.npc
-                     for crime in f.get("crime_told", []))
-        known.update(k.key.removeprefix("npc_crime_seen:") for k in self.people_knowledge.of(t.npc)
-                     if k.key.startswith("npc_crime_seen:"))
-        if self.crimes is not None:
-            known.update(k.crime["id"] for k in self.crimes.known(t.npc))
-        cases = [f for f in facts if f.get("fact") in {"crime", "npc_crime"}
-                 and f.get("id") in known and t.npc in {f.get("victim"), f.get("owner")}
-                 and _crime_minute(f) <= t.at]
+        idx = _sync_witness_index(self.chronicle)
+        if idx is not None and not idx.case_dirty:
+            candidates = idx.cases_by_target.get(t.npc)
+            if not candidates:
+                return None
+            known: set[Any] = set(idx.case_known_by_npc.get(t.npc, ()))
+            known.update(
+                k.key.removeprefix("npc_crime_seen:")
+                for k in self.people_knowledge.of(t.npc)
+                if k.key.startswith("npc_crime_seen:")
+            )
+            if self.crimes is not None:
+                known.update(k.crime["id"] for k in self.crimes.known(t.npc))
+            cases = [f for f in candidates if f.get("id") in known and _crime_minute(f) <= t.at]
+        else:
+            facts = self.chronicle.facts()
+            known = {
+                f.get("crime")
+                for f in facts
+                if str(f.get("npc", "")).upper() == t.npc
+                and f.get("fact") in {"npc_crime_seen", "npc_crime_suspected"}
+            }
+            known.update(
+                f.get("crime")
+                for f in facts
+                if f.get("fact") == "rumor" and str(f.get("to", "")).upper() == t.npc
+            )
+            known.update(
+                crime
+                for f in facts
+                if f.get("fact") == "testimony" and str(f.get("npc", "")).upper() == t.npc
+                for crime in f.get("crime_told", [])
+            )
+            known.update(
+                k.key.removeprefix("npc_crime_seen:")
+                for k in self.people_knowledge.of(t.npc)
+                if k.key.startswith("npc_crime_seen:")
+            )
+            if self.crimes is not None:
+                known.update(k.crime["id"] for k in self.crimes.known(t.npc))
+            cases = [
+                f
+                for f in facts
+                if f.get("fact") in {"crime", "npc_crime"}
+                and f.get("id") in known
+                and t.npc in {f.get("victim"), f.get("owner")}
+                and _crime_minute(f) <= t.at
+            ]
         words = roots(t.said)
         return max(cases, key=lambda f: (
             str(f.get("id", "")).lower() in t.said.lower(),
@@ -1156,12 +1501,15 @@ class Witnesses:
         action = f"взял {item}{where}" if crime.get("kind") == "theft" else f"напал {victim}"
         return f"{t.about_name} {action} ({self._day(_crime_minute(crime), t.minute)}; дело {crime['id']})"
 
-    def _npc_told(self, t: Testimony, crime: str | None, now: int) -> str:
+    def _npc_told(
+        self, t: Testimony, crime: str | None, now: int, *, deeds: list[Fact] | None = None
+    ) -> str:
         parts = []
         if crime != "":
-            deeds = [f for f in self._deeds(t) if not crime or f["id"] == crime]
-            if deeds:
-                parts.append("witnessed firsthand: " + "; ".join(self._describe(t, f) for f in deeds))
+            src = self._deeds(t) if deeds is None else deeds
+            matched = [f for f in src if not crime or f["id"] == crime]
+            if matched:
+                parts.append("witnessed firsthand: " + "; ".join(self._describe(t, f) for f in matched))
         if not crime:
             parts.extend(f"saw {t.about_name} — {self.sightings.words(s, now)}" for s in t.told)
         what = "; ".join(parts) or f"did not see {t.about_name} then"
@@ -1170,7 +1518,7 @@ class Witnesses:
     def _cover(self, t: Testimony) -> None:
         """Accepted promises, then fear. Neither changes the witness's actual evidence."""
         covers = []
-        for f in self._covers():
+        for f in self._covers(t.witness):
             if str(f.get("npc", "")).upper() != t.witness:
                 continue
             day = f.get("day")
@@ -1205,22 +1553,71 @@ class Witnesses:
     def _afraid(self, npc: str) -> bool:
         return afraid(npc, self.cards, self.crimes, courage=2)
 
-    def _covers(self) -> list[Fact]:
+    def _covers(self, npc: str | None = None) -> list[Fact]:
         """Read kept promises from both their applied facts and the original accepted deal."""
+        idx = _sync_witness_index(self.chronicle)
+        if idx is not None and not idx.covers_dirty:
+            candidates = (
+                idx.cover_candidates
+                if npc is None
+                else idx.cover_candidates_by_npc.get(npc.upper(), ())
+            )
+            covers: list[Fact] = []
+            for is_covered, f in candidates:
+                if not is_covered and f.get("deal") in idx.applied_cover_deals:
+                    continue
+                if not keeps(self.chronicle, str(f.get("deal", "")), "cover"):
+                    continue
+                if is_covered:
+                    covers.append(f)
+                else:
+                    covers.append({"npc": f.get("npc"), "deal": f.get("deal"), **f["cover"]})
+            return covers
         facts = self.chronicle.facts()
         applied = {f.get("deal") for f in facts if f.get("fact") == "covered"}
+        npc_upper = npc.upper() if npc is not None else None
         covers = []
         for f in facts:
             if not keeps(self.chronicle, str(f.get("deal", "")), "cover"):
                 continue
             if f.get("fact") == "covered":
-                covers.append(f)
+                if npc_upper is None or str(f.get("npc", "")).upper() == npc_upper:
+                    covers.append(f)
             elif (
-                f.get("fact") == "deal" and
-                isinstance(f.get("cover"), dict) and f.get("deal") not in applied
+                f.get("fact") == "deal"
+                and isinstance(f.get("cover"), dict)
+                and f.get("deal") not in applied
             ):
-                covers.append({"npc": f.get("npc"), "deal": f.get("deal"), **f["cover"]})
+                merged = {"npc": f.get("npc"), "deal": f.get("deal"), **f["cover"]}
+                if npc_upper is None or str(merged.get("npc", "")).upper() == npc_upper:
+                    covers.append(merged)
         return covers
+
+    def cover_stakes(self, npc: str) -> float:
+        """Deception stakes for `npc` from active cover promises or recent covered testimonies."""
+        if not self.cover_enabled:
+            return 0.0
+        stakes = 0.0
+        now = self._now()
+        idx = _sync_witness_index(self.chronicle)
+        if idx is not None:
+            for minute, has_crime_saw, fact in idx.covered_testimonies_by_witness.get(npc, ()):
+                if not now or now - (
+                    minute if minute is not None else int(fact.get("minute", 0))
+                ) <= KEPT_MIN:
+                    stakes = max(stakes, 1.5 if has_crime_saw else 1.0)
+        else:
+            for fact in self.chronicle.facts("testimony"):
+                if (
+                    fact.get("witness") == npc
+                    and fact.get("cover")
+                    and (not now or now - int(fact.get("minute", 0)) <= KEPT_MIN)
+                ):
+                    stakes = max(stakes, 1.5 if fact.get("crime_saw") else 1.0)
+        for cover in self._covers(npc):
+            if cover.get("npc") == npc:
+                stakes = max(stakes, 1.5 if cover.get("crime") else 1.0)
+        return stakes
 
     def _betrayal(self, t: Testimony) -> None:
         """Only evidence actually disclosed reveals a broken silence or cover in the Chronicle."""
@@ -1232,7 +1629,13 @@ class Witnesses:
             )
         }
         if self.cover_enabled:
-            for f in self.chronicle.facts("deal"):
+            idx = _sync_witness_index(self.chronicle)
+            cover_deals = (
+                idx.cover_deals_by_npc.get(t.witness, ())
+                if idx is not None
+                else self.chronicle.facts("deal")
+            )
+            for f in cover_deals:
                 promise = f.get("cover")
                 deal = str(f.get("deal", ""))
                 if (
@@ -1260,11 +1663,49 @@ class Witnesses:
             return
         npc = str(f.get("npc", "")).upper()
         words = roots(str(f.get("title", "")))
+        if not words:
+            return
         by = f.get("quest", "")
+        idx = _sync_witness_index(self.chronicle)
+        if idx is not None and not idx.exposed_dirty:
+            candidates = list(idx.covered_testimonies_by_npc.get(npc, ()))
+            for fact, said_roots in candidates:
+                if not words <= said_roots:
+                    continue
+                t = Testimony.of(fact)
+                lied = (
+                    bool(t.vouch)
+                    or any(s.record() not in [r.record() for r in t.told] for s in t.saw)
+                    or bool(set(t.crime_saw) - set(t.crime_told))
+                )
+                if not lied or f.get("testimony") == t.id:
+                    continue
+                idx = _sync_witness_index(self.chronicle)
+                if idx is not None and not idx.exposed_dirty:
+                    if (npc, t.id) in idx.exposed_pairs:
+                        continue
+                elif any(
+                    e.get("npc") == npc and e.get("testimony") == t.id
+                    for e in self.chronicle.facts("exposed")
+                ):
+                    continue
+                now = self._now()
+                self.chronicle.record({
+                    "fact": "exposed", "npc": npc, "liar": t.witness, "testimony": t.id,
+                    "by": by, "cover": t.cover, "name": t.name, "subject_name": t.witness_name,
+                    "day": now // DAY, "at": now,
+                })
+                what = (
+                    f"{t.witness_name} побоялся(ась) сказать правду"
+                    if t.cover == "fear"
+                    else f"{t.witness_name} тебя обманул(а), покрывая героя"
+                )
+                self.dialogue.remember(npc, t.name, what)
+            return
         for fact in self.chronicle.facts("testimony"):
             if (
                 fact.get("npc") != npc or not fact.get("cover")
-                or not words or not words <= roots(str(fact.get("said", "")))
+                or not words <= roots(str(fact.get("said", "")))
             ):
                 continue
             t = Testimony.of(fact)
@@ -1340,7 +1781,12 @@ class Witnesses:
         await self._state()
         if not self._valid(token):
             return
-        dead = {str(f.get("npc", "")).upper() for f in self.chronicle.facts("died")}
+        idx = _sync_witness_index(self.chronicle)
+        dead = (
+            set(idx.dead_npcs)
+            if idx is not None
+            else {str(f.get("npc", "")).upper() for f in self.chronicle.facts("died")}
+        )
         for q in sorted(self.inquiries.values(), key=lambda q: q.meets):
             if not self._valid(token):
                 return  # a load: the new branch's questions are taken at the next tick
@@ -1373,6 +1819,9 @@ class Witnesses:
 
     def _windows(self) -> bool:
         """Far answers still on someone's mind (their concern ends with time, which nobody else notices)."""
+        idx = _sync_witness_index(self.chronicle)
+        if idx is not None:
+            return any(raw_id not in self._expired for raw_id, _, _, _ in idx.far_telling_testimonies)
         return any(
             f.get("tier") == "far"
             and (f.get("told") or f.get("crime_told"))
@@ -1383,6 +1832,17 @@ class Witnesses:
     def _expire(self) -> list[str]:
         """The askers whose far answer has been on their mind long enough."""
         out = []
+        idx = _sync_witness_index(self.chronicle)
+        if idx is not None:
+            for raw_id, npc_upper, minute, f in idx.far_telling_testimonies:
+                if raw_id in self._expired:
+                    continue
+                if self.now and self.now - (
+                    minute if minute is not None else int(f.get("minute", 0))
+                ) > CONCERN_MIN:
+                    self._expired.add(str(raw_id))
+                    out.append(npc_upper)
+            return list(dict.fromkeys(out))
         for f in self.chronicle.facts("testimony"):
             if (
                 f.get("tier") != "far"
@@ -1412,6 +1872,35 @@ class Witnesses:
             return []
         npc = npc.upper()
         now = self._now()
+        idx = _sync_witness_index(self.chronicle)
+        if idx is not None:
+            matched: list[tuple[int, Fact]] = []
+            for _, minute, is_hero_about, f in idx.testimonies_by_npc.get(npc, ()):
+                if minute is None:
+                    Testimony.of(f)  # preserve exact TypeError/ValueError on malformed minute
+                    continue
+                if (not now or now - minute <= within) and (self.npc_crimes_enabled or is_hero_about):
+                    matched.append((minute, f))
+            matched.sort(key=lambda item: item[0], reverse=True)
+            out = [Testimony.of(f) for _, f in matched[:n]]
+            if not self.cover_enabled:
+                for t in out:
+                    if t.cover:
+                        cutoff = idx.last_testimony_seq_by_id.get(t.id)
+                        t.told = list(t.saw)
+                        t.crime_told = [
+                            c
+                            for c in t.crime_saw
+                            if not (
+                                cutoff is not None
+                                and any(
+                                    s_seq < cutoff and keeps(self.chronicle, deal, "silence")
+                                    for s_seq, deal in idx.ordinary_silences_by_pair.get((t.witness, c), ())
+                                )
+                            )
+                        ]
+                        t.cover = t.vouch = ""
+            return out
         out = [
             Testimony.of(f) for f in self.chronicle.facts("testimony") if str(f.get("npc", "")).upper() == npc
         ]
@@ -1456,12 +1945,12 @@ class Witnesses:
         witnessed = {str(f["id"]): f for f in self.crimes.seen(t.witness)}
         return [witnessed[crime] for crime in t.crime_told if crime in witnessed]
 
-    def _told(self, t: Testimony, crime: str | None = None) -> str:
+    def _told(self, t: Testimony, crime: str | None = None, *, deeds: list[Fact] | None = None) -> str:
         """«Хильда, сегодня в 09:35, о его словах «…»: героя видели сегодня 08:10–08:30 — у сарая; без
         доспеха»; when the hero said them, if it was not then."""
         now = max(self._now(), t.minute)
         if t.about != HERO:
-            return self._npc_told(t, crime, now)
+            return self._npc_told(t, crime, now, deeds=deeds)
         if t.gate_claim:
             return (
                 f"{t.witness_name}, {self._day(t.minute, now)}, "
@@ -1470,9 +1959,9 @@ class Witnesses:
         spoke = f" (he said this {self._day(t.at, now)})" if t.minute - t.at > 30 else ""
         seen = "; ".join(self.sightings.words(s, now) for s in t.told)
         parts = [f"saw the hero {seen}"] if seen and not crime else []
-        if crime != "" and self.crimes is not None and (deeds := self._deeds(t)):
-            deeds = [f for f in deeds if not crime or f["id"] == crime]
-            parts.append("witnessed firsthand: " + "; ".join(self.crimes.describe(f) for f in deeds))
+        if crime != "" and self.crimes is not None and (src := self._deeds(t) if deeds is None else deeds):
+            matched = [f for f in src if not crime or f["id"] == crime]
+            parts.append("witnessed firsthand: " + "; ".join(self.crimes.describe(f) for f in matched))
         if t.cover and crime is None:
             parts.insert(0, self._cover_words(t))
         what = "; ".join(parts) or "did not see the hero in the preceding day"
