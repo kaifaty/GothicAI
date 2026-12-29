@@ -82,8 +82,16 @@ directory, select it via `JIVAT_BASE` with a fresh `JIVAT_BASE_CACHE` and run `r
 
 On Linux, two local stores supplied the new native base and the previous video set to an empty cache
 with only settings available. The regenerated packed and world caches matched all 1,522 file hashes
-from the clean import. Both selections then worked with the stores disabled. This exercise covers the
-store layout and offline reuse. Direct NAS recovery remains pending.
+from the clean import. Both selections then worked with the stores disabled. The Linux replay used this cache.
+
+On macOS, the reference converter pinned by the world lock restored the native base
+(`b4cd92ddc588…`) from a separate NAS directory and the videos from the existing NAS video store.
+The cache started empty. We supplied an empty directory in place of the original game and selected
+each part by fingerprint, changing `JIVAT_BASE_STORE` between the two stores. With the store then
+disabled, both selections returned the same local paths. All 37,085 native files matched the
+verified source inventory and identity, and all 21 videos and their index matched by SHA-256.
+For the inventory comparison only, we excluded macOS `._` sidecars after checking their AppleDouble
+magic. This recovery used the pinned reference tools, separate from the Linux archive replay.
 
 ## World pin
 
@@ -99,6 +107,11 @@ python3 scripts/content/world/world_project.py restore --home "$PROJECT_HOME" --
 The [world lock](../../../data/content/world.lock.json) selects its own reference native base.
 Do not substitute the clean import fingerprint. The Linux and Windows build headers passed
 `python3 scripts/content/world/world_lock.py HEAD --build-format "$HEADER" --out "$PLATFORM"`.
-Both confirmations matched the tracked lock byte for byte. The release check rejected the pair
+Both confirmations matched the tracked lock byte for byte. On macOS, both world commands above
+passed against the same revision in an isolated project home. The permanent restore populated a
+new destination directly from the NAS. The verification used the reference installation and returned
+the tracked lock. No pin change was needed.
+
+The release check rejected the pair
 without signed restore evidence. The two synthetic history and signing checks passed with a test key.
 No production attestation or release was issued.
