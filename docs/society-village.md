@@ -214,3 +214,154 @@ Read current → shift using [the same units as version 1](#by-world). First com
 **Largest loss.** Free 1/26 was the employer. Shop wages doubled from seven to fourteen coins. Retail margin rose from 1,233 to 1,320, but household food draws fell from 276 to 176 and critical hunger rose from 1,861.67 to 2,561.42 hours. On day 228 this resident worked 31,800 seconds without a sale and spent the entire day critical. Both closes showed two coins and zero personal or shared portions. None of the year's 6,219 critical menus without rations showed a meal quote. A profitable annual margin cannot establish access at the moment of need. Household changes and trading feedback prevent assigning the loss to the seven extra coins.
 
 **Next.** Keep hourly work available for #3129 and #3130. Compare coin and ration pay with the same finite budget and record which workers would otherwise have no meal offer. If the binding constraint is recurring vacancies, changing payment form alone cannot provide late income. Test recurring service demand separately from field restocking.
+
+## Cash, food and mixed shifts (#3129)
+
+**Prediction.** A ready ration handed over in the field should reduce critical hunger in the next seven full days if workers cannot buy food after a shift. Compare the same recipients on the same calendar days. A stocked household or very rare employment could erase the benefit. Reject on accounting or replay failure, more severe cases, an individual setback of at least 365 additional hours or losing a previous annual pass. Check gains against current and the frozen reference. These are development worlds, with transfer reserved for #3131.
+
+At `2c03247ea3d35cb63cc8723f1853714f15fed64c` run current and #3128 as above. Add these three matched arms.
+
+```sh
+for pay in cash food mixed
+do
+  python3 scripts/society_village.py --runner "$DAY" --out "$pay" --profile experimental --field-shift --shift-pay "$pay"
+done
+```
+
+**Agreement and custody.** Same Teacher, 30 residents, strict accounting, two slots at 12 coins each and the #3128 field hour. Fix one portion at the base meal price of six, independent of the later retail quote. Offer 12 coins, two portions or six coins plus one portion. The seven-coin shift and current delivery are comparators at different terms. Only the three 12-coin arms isolate payment form. The Teacher values a portion at 0.60 without ration access and 0.10 with access versus 0.06 per coin. Workers can choose another action. They do not jointly negotiate a rate.
+
+The shop locks 24 coins per order, then physically removes the agreed ready portions from its **personal** stores when signing. This adds an inventory constraint even at equal face value. No shelf, raw cargo or shared food is pledged. At settlement floor the earned coin value once. Hand over affordable whole portions on site, paying the remainder in cash, including when a ration expired or the worker lacks space. Refund unused coins and return unearned fresh portions with their dates subject to capacity. No second trip. The contract test covers cancellation, shortage, partial work, dated expiry and full payment. Standard worlds use ordinary daily losses.
+
+**What happened.** Six years per row. Menu counts show offers / not selected at that instant / rejected starts. Repeated offers are possible. A missing selection does not prove a preference. Short counts missing-stock checks before signing. Pay shows coins + portions, then realized value. Shelf is mean merchant stock at daily close. Eaten tracks the worker / others using FIFO tags in personal and shared stores. A home withdrawal can be followed by consumption and must not be added again.
+
+| Layout | Pay | Menu | Short | Completed | Workers paid | Coins + portions | Value | Home withdrawals | Eaten | Shelf |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| assigned | cash | 30/6/0 | 0 | 24 | 12 | 288 + 0 | 288 | 0 | – | 40.32 |
+| assigned | food | 85/72/0 | 0 | 13 | 9 | 0 + 26 | 156 | 7 | 12/6 | 39.20 |
+| assigned | mixed | 39/16/0 | 0 | 23 | 12 | 138 + 23 | 276 | 9 | 14/6 | 38.55 |
+| free | cash | 22/5/5 | 0 | 12 | 12 | 144 + 0 | 144 | 0 | – | 10.38 |
+| free | food | 36/29/0 | 78 | 7 | 7 | 0 + 14 | 84 | 2 | 9/1 | 12.41 |
+| free | mixed | 20/5/4 | 41 | 11 | 11 | 66 + 11 | 132 | 2 | 6/2 | 10.15 |
+
+In society-jobs.csv read ration_paid.wage as portions and shift_paid.wage as coins. For ration_eaten and ration_home the worker is the payee and shop identifies the consumer or withdrawing resident. Of 74 portions, 41 reached the payee's stomach and 15 another resident's. Daily partner IDs near the meal linked one of seven other eaters' meals in food and five of eight in mixed to a partner. The remaining 18 untraced portions cannot be counted as meals or classified as spoilage from this trace alone.
+
+Assigned seed 1 diverged at second 3,806. NPC 13 accepted cash at shop 6, delayed mixed until 3,926 and passed on food. NPC 19 signed the food contract at 4,335 and received two portions at 8,148. Cash versus food or mixed first differed in common daily counters on day one assigned and day two free. All matched payments arrived by day two. Every first subsequent menu showed food at home or on hand. Of 36 cash payments only eight saw a meal offer, all affordable with the wage. Of 34 mixed payments six saw one, all affordable with available funds but none with the cash component alone.
+
+| Recipients | Critical hours in current / cash / own arm over next week | Closes with ration in cash → own | Closes with base price funds in cash → own |
+|---|---:|---:|---:|
+| assigned food | 0 / 0 / 0 | 63 → 63 | 62 → 62 |
+| free food | 0.08 / 0 / 0.17 | 48 → 49 | 45 → 49 |
+| assigned mixed | 0 / 0.33 / 0.67 | 84 → 82 | 83 → 84 |
+| free mixed | 0.17 / 0.33 / 0 | 77 → 77 | 77 → 77 |
+
+**Decision.** Keep version 1. Food failed the near-term prediction. Mixed saved 20 minutes in free versus cash and lost 20 in assigned. The annual changes reflect different hires and subsequent paths. They cannot establish that the rations relieved hunger directly.
+
+| Layout and pay | Annual hours | Difference from reference | Severe | Worse than current | Worse by ≥365 h | Fewer purchases with more hunger | Annual passes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| assigned cash | 7,982 | −31,067.58 | 3 | 85 | 0 | 12 | 1 (1) |
+| assigned food | 8,041.25 | −31,008.33 | 2 | 87 | 0 | 14 | 1 (102) |
+| assigned mixed | 7,228.08 | −31,821.50 | 2 | 86 | 0 | 18 | 0 |
+| free cash | 109,328.75 | −701,683.33 | 140 | 87 | 4 | 5 | 0 |
+| free food | 121,843 | −689,169.08 | 151 | 108 | 9 | 12 | 0 |
+| free mixed | 101,146.83 | −709,865.25 | 127 | 63 | 3 | 10 | 0 |
+
+The purchase proxy follows current buyers of more portions than twice their local lots sold. It cannot identify a specific denied sale. In free 101, shopkeeper 27 paid four portions instead of seven coins. Work rose from 1,873 to 2,142 hours, purchases fell from 394 to 316, household receipts fell from 223 to 79 and hunger rose 1,450.83 hours. In free 73, employer 19 lost 1,035.17 hours under mixed despite fewer poor days (238 → 221). Assigned 1 failed the mixed trend test (6.92 first month, 26.33 last). Eight of twelve assigned mixed recipients lost ground over the year. Eight of eleven free recipients improved.
+
+Daily wallet, treasury, escrow, stocks and weekly cash reconciled. No unpaid earnings. All five arms used identical world, config, cards and skills per pair. Current and shift reproduced #3128 files. Mixed seed 101 reproduced both layouts byte for byte including on the export build. See [units](#by-world) above.
+
+| Seed | Pay | Hunger h 7/30/365 | Poor % | Gini | Gross | Loss | Work h | Price | Lots | Other needs h (sleep/social/water/work/leisure/safety/faith) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| assigned 1 | current | 2.0/40.1/512.1 | 2.85 | 0.665 | 45096.2 | 12078 | 58157 | 6.15 | 15282 | 191.1/13.2/24.3/8252.2/1.4/0.0/0.0 |
+| assigned 1 | shift | 1.5/5.2/411.7 | 2.93 | 0.655 | 45451.5 | 12679 | 57866 | 6.20 | 15193 | 234.2/1.9/27.2/6668.3/0.6/0.0/0.0 |
+| assigned 1 | cash | 1.4/57.0/825.7 | 4.83 | 0.647 | 44774.9 | 12377 | 58015 | 6.09 | 14807 | 210.7/3.9/34.7/9466.5/2.1/0.0/0.0 |
+| assigned 1 | food | 0.8/32.2/931.1 | 3.86 | 0.684 | 44521.6 | 11758 | 58182 | 6.08 | 14879 | 230.1/10.2/28.4/10317.7/7.0/0.0/0.0 |
+| assigned 1 | mixed | 0.7/6.9/615.0 | 4.28 | 0.683 | 44954.5 | 11809 | 58141 | 6.26 | 15300 | 212.2/17.0/25.2/8238.3/3.1/0.0/0.0 |
+| assigned 41 | current | 1.8/70.2/937.6 | 9.91 | 0.741 | 43223.1 | 11345 | 58111 | 6.29 | 13837 | 180.9/1.0/26.7/7984.5/2.9/0.0/0.0 |
+| assigned 41 | shift | 0.8/281.9/2090.5 | 13.25 | 0.748 | 42610.8 | 10842 | 58412 | 6.25 | 13197 | 171.8/0.2/24.2/10940.2/5.1/0.0/0.0 |
+| assigned 41 | cash | 0.8/76.3/728.2 | 9.34 | 0.748 | 43092.9 | 10996 | 58202 | 6.22 | 13832 | 155.6/1.3/22.3/8231.8/6.1/0.0/0.0 |
+| assigned 41 | food | 0.7/44.7/741.2 | 7.89 | 0.757 | 42678.1 | 10815 | 57996 | 6.40 | 13954 | 171.6/0.1/25.5/7324.8/3.4/0.0/0.4 |
+| assigned 41 | mixed | 0.4/96.2/835.8 | 8.12 | 0.723 | 44074.3 | 12106 | 58076 | 6.16 | 13848 | 193.1/2.5/22.2/8066.0/4.9/0.0/0.0 |
+| assigned 73 | current | 2.2/74.8/992.1 | 7.33 | 0.712 | 44518.5 | 11964 | 58420 | 6.23 | 13742 | 214.3/5.3/27.0/7991.9/3.2/0.0/0.0 |
+| assigned 73 | shift | 0.9/94.0/980.9 | 8.60 | 0.716 | 44525.7 | 12728 | 58375 | 6.26 | 13226 | 217.8/3.0/29.7/7980.3/1.8/0.0/0.0 |
+| assigned 73 | cash | 0.3/53.7/816.1 | 8.19 | 0.704 | 44757.2 | 12369 | 58361 | 6.20 | 13930 | 200.1/3.7/26.3/8032.3/1.8/0.0/0.0 |
+| assigned 73 | food | 0.6/3.9/959.3 | 8.50 | 0.697 | 44449.6 | 12567 | 58490 | 6.28 | 13297 | 234.9/4.7/30.1/7761.6/4.5/0.0/0.0 |
+| assigned 73 | mixed | 4.2/35.2/928.8 | 8.83 | 0.713 | 44290.6 | 12152 | 58459 | 6.30 | 13756 | 247.0/3.8/25.4/7438.2/10.2/0.0/0.0 |
+| assigned 101 | current | 1.2/177.7/3428.6 | 13.43 | 0.713 | 44172.4 | 11846 | 58956 | 6.03 | 12678 | 163.8/4.2/51.8/10790.2/1.3/0.0/0.0 |
+| assigned 101 | shift | 0.6/118.7/2916.2 | 10.67 | 0.712 | 44482.8 | 11739 | 59099 | 6.05 | 12889 | 161.2/5.5/47.3/11692.9/2.8/0.0/0.0 |
+| assigned 101 | cash | 1.2/123.5/2979.9 | 10.96 | 0.701 | 44590.6 | 12058 | 58970 | 6.05 | 12855 | 178.9/7.4/43.1/10487.4/2.4/0.0/0.0 |
+| assigned 101 | food | 2.0/193.8/2791.5 | 11.12 | 0.701 | 44738.7 | 11831 | 58940 | 6.06 | 13587 | 159.4/13.4/48.4/11134.5/1.4/0.0/0.0 |
+| assigned 101 | mixed | 0.4/83.2/2603.2 | 11.86 | 0.701 | 44743.1 | 12307 | 59002 | 6.04 | 12799 | 158.6/10.1/45.5/10888.5/3.0/0.0/0.0 |
+| assigned 102 | current | 0.1/44.2/699.1 | 3.58 | 0.667 | 44090.9 | 11595 | 58123 | 6.37 | 14437 | 128.5/57.7/31.9/7477.7/2.3/0.0/0.0 |
+| assigned 102 | shift | 0.0/16.5/865.8 | 3.34 | 0.680 | 44215.4 | 11754 | 58242 | 6.35 | 14209 | 120.7/33.0/33.6/7489.2/1.3/0.0/0.0 |
+| assigned 102 | cash | 1.4/64.1/908.6 | 4.14 | 0.661 | 44192.1 | 11971 | 57953 | 6.32 | 13976 | 132.2/59.0/37.8/7140.9/2.2/0.0/0.0 |
+| assigned 102 | food | 1.8/52.2/808.3 | 4.28 | 0.652 | 44232.5 | 12018 | 57857 | 6.31 | 14031 | 138.7/146.1/41.9/7774.7/3.2/0.0/0.0 |
+| assigned 102 | mixed | 3.2/40.7/1008.9 | 4.91 | 0.672 | 44825.9 | 12365 | 58090 | 6.29 | 14224 | 139.2/59.3/39.1/7108.1/2.2/0.0/0.0 |
+| assigned 103 | current | 0.9/77.2/2064.8 | 11.75 | 0.697 | 43436.7 | 12327 | 58672 | 6.03 | 12458 | 152.3/7.7/63.1/10493.1/2.8/0.0/0.0 |
+| assigned 103 | shift | 0.4/27.0/1263.4 | 9.62 | 0.721 | 43058.9 | 11194 | 58635 | 6.16 | 13464 | 164.1/3.5/70.6/8881.4/1.2/0.0/0.0 |
+| assigned 103 | cash | 0.5/95.7/1723.6 | 9.48 | 0.675 | 44165.0 | 12911 | 58489 | 6.04 | 12958 | 164.8/5.3/83.0/10960.7/4.6/0.0/0.0 |
+| assigned 103 | food | 1.8/45.8/1809.8 | 10.79 | 0.690 | 43886.7 | 12490 | 58530 | 6.03 | 12829 | 153.4/7.1/54.2/10364.4/5.0/0.0/0.0 |
+| assigned 103 | mixed | 1.3/29.3/1236.2 | 9.76 | 0.714 | 43236.5 | 11864 | 58545 | 6.23 | 12665 | 187.9/4.8/86.7/7478.6/3.2/0.0/0.0 |
+
+| Seed | Pay | Hunger h 7/30/365 | Poor % | Gini | Gross | Loss | Work h | Price | Lots | Other needs h (sleep/social/water/work/leisure/safety/faith) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| free 1 | current | 0.2/6.2/17939.2 | 65.66 | 0.807 | 36241.8 | 9822 | 49268 | 6.24 | 3648 | 5.7/5.6/20.0/15618.1/1.7/0.0/0.0 |
+| free 1 | shift | 0.2/1.2/17413.3 | 62.47 | 0.800 | 36545.8 | 9738 | 49297 | 6.38 | 4124 | 7.0/1.0/18.3/14520.2/2.0/0.0/0.0 |
+| free 1 | cash | 0.2/1.2/16331.5 | 64.43 | 0.821 | 36656.8 | 9999 | 49304 | 6.26 | 3811 | 7.4/5.6/16.7/14615.9/4.5/0.0/0.0 |
+| free 1 | food | 0.8/1.6/19289.4 | 61.19 | 0.793 | 36080.5 | 9802 | 49257 | 6.22 | 3963 | 4.7/4.8/11.8/15074.4/1.5/0.0/0.0 |
+| free 1 | mixed | 0.2/6.1/17822.3 | 66.77 | 0.801 | 36281.4 | 9828 | 49406 | 6.21 | 3559 | 3.7/2.0/16.4/16125.7/2.5/0.0/0.0 |
+| free 41 | current | 0.0/62.1/17443.8 | 60.03 | 0.868 | 35183.6 | 9592 | 49398 | 6.14 | 3996 | 10.9/1.2/11.8/19699.0/1.5/0.0/0.0 |
+| free 41 | shift | 0.6/40.5/15384.9 | 59.73 | 0.795 | 35645.3 | 9419 | 49344 | 6.14 | 3888 | 6.1/0.0/16.8/16489.9/0.1/0.0/0.0 |
+| free 41 | cash | 0.5/72.9/17177.8 | 60.91 | 0.812 | 35406.9 | 9483 | 49443 | 6.12 | 3936 | 10.1/0.7/14.1/19591.1/1.0/0.0/0.0 |
+| free 41 | food | 0.1/55.1/18501.3 | 63.66 | 0.820 | 35319.6 | 9702 | 49377 | 6.13 | 3564 | 5.4/0.2/15.3/19112.0/0.8/0.0/0.0 |
+| free 41 | mixed | 0.2/97.1/13331.2 | 59.31 | 0.819 | 36212.3 | 9684 | 49173 | 6.15 | 4661 | 5.9/0.0/7.3/15354.3/0.3/0.0/0.0 |
+| free 73 | current | 0.8/30.0/17774.0 | 60.08 | 0.752 | 35378.7 | 9082 | 49480 | 6.25 | 4444 | 7.1/3.7/19.8/17032.6/4.4/0.0/0.0 |
+| free 73 | shift | 0.4/9.8/16524.8 | 56.19 | 0.787 | 35747.8 | 9211 | 49492 | 6.30 | 4482 | 3.1/4.6/14.2/15968.0/0.4/0.0/0.0 |
+| free 73 | cash | 0.2/6.9/17707.8 | 60.19 | 0.743 | 35460.8 | 8989 | 49484 | 6.25 | 4696 | 7.1/3.9/16.4/16508.0/0.7/0.0/0.0 |
+| free 73 | food | 0.7/22.1/19071.2 | 61.76 | 0.776 | 35140.5 | 8933 | 49498 | 6.25 | 4188 | 3.1/10.1/11.6/16705.5/0.4/0.0/0.0 |
+| free 73 | mixed | 0.9/22.0/17928.1 | 55.10 | 0.735 | 35364.4 | 8830 | 49393 | 6.17 | 4780 | 7.3/6.1/16.6/16008.7/1.9/0.0/0.0 |
+| free 101 | current | 0.6/1.5/20358.3 | 64.32 | 0.798 | 35577.7 | 8785 | 49476 | 6.30 | 3962 | 3.5/6.7/14.8/16217.3/1.0/0.0/0.0 |
+| free 101 | shift | 0.8/8.8/20558.4 | 65.79 | 0.811 | 35557.8 | 8759 | 49545 | 6.18 | 3969 | 7.5/12.5/15.6/16871.5/1.2/0.0/0.0 |
+| free 101 | cash | 0.3/5.8/20085.4 | 66.30 | 0.789 | 35666.8 | 8839 | 49460 | 6.18 | 3560 | 5.8/12.7/16.7/15131.8/1.1/0.0/0.0 |
+| free 101 | food | 0.3/1.7/24091.6 | 64.39 | 0.805 | 35023.7 | 8822 | 49455 | 6.10 | 3558 | 3.8/14.2/19.7/18285.3/0.8/0.0/0.0 |
+| free 101 | mixed | 0.9/9.1/12913.5 | 61.12 | 0.753 | 37332.0 | 9129 | 49279 | 6.29 | 4542 | 2.2/26.3/10.2/10545.3/3.7/0.0/0.0 |
+| free 102 | current | 0.2/6.0/19300.2 | 63.42 | 0.770 | 35791.9 | 9159 | 49505 | 6.10 | 3527 | 5.7/17.0/17.9/16984.5/0.2/0.0/0.0 |
+| free 102 | shift | 0.3/5.6/19752.8 | 68.86 | 0.768 | 35495.3 | 9048 | 49502 | 6.15 | 3041 | 7.0/45.0/16.1/14958.3/3.4/0.0/0.0 |
+| free 102 | cash | 0.2/1.9/20213.1 | 67.45 | 0.826 | 35552.4 | 9116 | 49585 | 6.10 | 3272 | 4.2/16.5/13.9/17219.3/3.8/0.0/0.0 |
+| free 102 | food | 0.8/14.2/21069.7 | 64.36 | 0.769 | 35239.5 | 8974 | 49532 | 6.13 | 3190 | 7.2/38.2/16.4/16605.6/2.3/0.0/0.0 |
+| free 102 | mixed | 0.1/2.5/21163.4 | 69.94 | 0.788 | 35139.7 | 9052 | 49545 | 6.13 | 2922 | 5.7/36.3/16.0/16714.5/4.2/0.0/0.0 |
+| free 103 | current | 0.7/1.6/20122.3 | 70.71 | 0.806 | 34698.2 | 9437 | 49525 | 6.11 | 2994 | 5.1/11.1/15.9/19333.9/1.6/0.0/0.0 |
+| free 103 | shift | 0.7/6.2/18680.0 | 67.90 | 0.810 | 35115.0 | 9516 | 49400 | 6.12 | 3229 | 9.9/16.9/24.2/19080.0/1.2/0.0/0.0 |
+| free 103 | cash | 0.6/5.8/17813.2 | 70.20 | 0.809 | 35260.6 | 9706 | 49485 | 6.15 | 3265 | 10.8/7.2/14.7/19425.8/3.6/0.0/0.0 |
+| free 103 | food | 0.2/8.4/19819.8 | 68.05 | 0.812 | 34786.1 | 9601 | 49496 | 6.08 | 2956 | 9.4/5.7/12.6/19948.2/0.4/0.0/0.0 |
+| free 103 | mixed | 0.8/3.5/17988.2 | 68.86 | 0.779 | 35147.6 | 9573 | 49425 | 6.14 | 3043 | 8.4/11.5/24.6/17794.2/0.6/0.0/0.0 |
+
+## Weekly export of surplus
+
+At `e320eb04d57310c1f2ecd4388f147bbfba1057a3` isolate the effect of an outside buyer on current delivery contracts. Expect sales before spoilage to reduce waste and potentially open later orders. Apply the same harm limits as #3129. A pickup cannot test [advance orders or retention](society-employment.md).
+
+```sh
+python3 scripts/society_village.py --runner "$DAY" --out export --profile experimental --export-market
+```
+
+Every seventh day before ordinary losses, rotate the first producer by one position. Buy one raw lot each from up to four active residents holding at least two lots and two personal portions, skipping private jobs and cooking. Automatic collection pays 6, 5, 4 and 3 coins net in sequence from a separate 600-coin purse per world. Less than six remaining prevents the next visit. The retained lot can spoil that same day. No freight, dates, imports, checkpoints, simulated destination or forward commitment. Keep #2964 separate.
+
+`export_lots` and `export_revenue` are subsets of goods sold and revenue. No local ready output. The first trade timestamp still describes local exchange. Check every market export against the visit cap, distinct sellers, retained stock, bids and cumulative flows. Daily village money equals 10,900 plus export receipts. Including the buyer it stays 11,500. Both seed 101 layouts replayed byte for byte. Inputs matched current. Zero days below mean no sale.
+
+| World | Lots / coins | First / last sale day | Jobs done | Hunger h 7 30 365 | Severe | Raw cargo lost | Meal price | Work h | Poor % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| assigned 1 | 49 / 278 | 7 / 357 | 2 | 2.0 14.92 745.17 | 0 | 4539 | 6.18 | 58134 | 4.25 |
+| assigned 41 | 47 / 260 | 7 / 364 | 2 | 1.75 76.33 1511.58 | 0 | 4403 | 6.11 | 58399 | 10.17 |
+| assigned 73 | 72 / 398 | 7 / 364 | 2 | 2.25 106.58 1201.92 | 0 | 5035 | 6.26 | 58519 | 8.76 |
+| assigned 101 | 37 / 208 | 7 / 364 | 1 | 1.17 125.83 3003.92 | 3 | 4618 | 6.05 | 58998 | 10.58 |
+| assigned 102 | 45 / 256 | 7 / 364 | 2 | 0.08 11.67 1033.67 | 1 | 4480 | 6.33 | 58201 | 4.13 |
+| assigned 103 | 52 / 293 | 7 / 350 | 1 | 0.92 48.33 918.58 | 0 | 4571 | 6.17 | 58450 | 9.35 |
+| free 1 | 4 / 24 | 7 / 56 | 1 | 0.17 0.75 17584.42 | 23 | 4580 | 6.23 | 49301 | 65.5 |
+| free 41 | 2 / 12 | 7 / 21 | 1 | 0.0 34.33 16069.92 | 22 | 4411 | 6.10 | 49334 | 60.37 |
+| free 73 | 0 / 0 | 0 / 0 | 2 | 0.83 30.0 17774.0 | 25 | 4223 | 6.25 | 49480 | 60.08 |
+| free 101 | 1 / 6 | 49 / 49 | 1 | 0.58 1.5 19953.25 | 24 | 4119 | 6.16 | 49443 | 67.01 |
+| free 102 | 0 / 0 | 0 / 0 | 2 | 0.17 6.0 19300.17 | 25 | 4281 | 6.10 | 49505 | 63.42 |
+| free 103 | 1 / 6 | 35 / 35 | 2 | 0.67 1.58 20062.42 | 23 | 4415 | 6.13 | 49498 | 68.34 |
+
+**Do not promote.** Assigned exported 302 lots for 1,693 coins but lost 27,646 raw lots versus 27,404. Free exported eight for 48 and lost 26,029 versus 26,089. Nobody exhausted the purse. Completed contracts stayed at ten and nine respectively. Hunger fell to 8,414.83 and 110,744.17 hours (about 30,635 and 700,268 below reference). Severe counts became four and 142. No annual passes. In free three residents lost at least 365 additional hours, worst 103/27 at +797.42.
+
+Without a local bid, independent harvest normally stops after one speculative lot. A buyer requiring two sees little of that production. Next measure paid service gaps (#3130) and compare advance external orders against pickup at equal volume. Let skilled staff accumulate more progress per hour and compare renewal against replacement and shorter hours at equal saleable demand. Test lost local meals, margin after logistics and recovery when the buyer leaves before changing current.

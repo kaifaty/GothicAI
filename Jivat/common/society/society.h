@@ -1328,7 +1328,13 @@ struct Cooking {
   };
 
 struct Sim {
+  static constexpr int64_t ExportPurse = 600;
+  int64_t exportBudget=-1; // Village trial: the visiting buyer never replenishes this purse.
   bool fieldShift=false; // Village trial: the shop owns the output of a paid field hour.
+  bool matchedPay=false;
+  uint8_t shiftRations=0;
+  std::map<uint32_t,std::vector<FoodUnit>> shiftEscrow; // worker -> portions held until settlement
+  std::map<std::pair<FoodStore,uint32_t>,std::vector<uint32_t>> rationOwners;
   bool pantryTrial=false, soloPantry=false;
   uint16_t hearthKind=NoKind;
   std::vector<Cooking> cooking;

@@ -139,7 +139,7 @@ struct DutyTrial {
 int usage() {
   std::fprintf(stderr,"usage: gothic-society-day --world <export.json> --out <dir> [--days N] [--seed S] [--config <config.json>] "
                       "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only "
-                      "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] [--field-shift] "
+                      "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] [--export-market] [--field-shift [--shift-pay cash|food|mixed]] "
                       "[--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
   }
@@ -159,9 +159,9 @@ int main(int argc, char** argv) {
   std::optional<std::string> shock, dutyTrial, priceTrial, mealTrip;
   bool summaryOnly = false, flows = false, access = false, workTrial = false;
   bool reliefTrial = false;
-  bool fieldShift = false;
+  bool fieldShift = false, exportMarket = false;
   bool mealAid = false;
-  std::optional<std::string> civicSeller, hearth, pantry;
+  std::optional<std::string> civicSeller, hearth, pantry, shiftPay;
   unsigned long days = 1;
   unsigned long long seed = 0;
   for(int i=1; i<argc; ++i) {
@@ -198,6 +198,10 @@ int main(int argc, char** argv) {
       mealTrip = argv[++i];
     else if(std::strcmp(argv[i],"--work-trial")==0 && !workTrial)
       workTrial = true;
+    else if(std::strcmp(argv[i],"--shift-pay")==0 && hasValue && !shiftPay)
+      shiftPay = argv[++i];
+    else if(std::strcmp(argv[i],"--export-market")==0 && !exportMarket)
+      exportMarket = true;
     else if(std::strcmp(argv[i],"--field-shift")==0 && !fieldShift)
       fieldShift = true;
     else if(std::strcmp(argv[i],"--duty-trial")==0 && hasValue && !dutyTrial)
@@ -266,11 +270,16 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--price-trial needs direct, shelf or both, legacy losses, --access and no shock or duty trial");
     if(workTrial && (!access || !w.config.social.economicMemory || !w.config.social.privateHiring || dutyTrial))
       throw std::runtime_error("--work-trial requires --access, economic_memory, private_hiring and no duty trial");
-    if(fieldShift && (!access || w.npcs.size()!=30 || w.people!=30 || !w.config.social.marketExchange ||
+    if(shiftPay && (!fieldShift || (*shiftPay!="cash" && *shiftPay!="food" && *shiftPay!="mixed") ||
+                    w.config.social.baseMealPrice<1 || w.config.social.baseMealPrice>(Society::HireMax-Society::HireBase)/2))
+      throw std::runtime_error("--shift-pay requires cash, food or mixed, --field-shift and a representable two-meal wage");
+    if(exportMarket && (fieldShift || w.config.social.foodLifetime))
+      throw std::runtime_error("--export-market requires undated goods and delivery contracts");
+    if((fieldShift || exportMarket) && (!access || w.npcs.size()!=30 || w.people!=30 || !w.config.social.marketExchange ||
                       !w.config.social.economicMemory || !w.config.social.privateHiring || !w.config.social.harvestContracts ||
                       !w.config.social.supplyOrders || shock || dutyTrial || priceTrial || workTrial || mealTrip ||
                       civicSeller || mealAid || reliefTrial))
-      throw std::runtime_error("--field-shift requires --access, 30 residents, exchange, memory, private hiring, "
+      throw std::runtime_error("Field and export trials require --access, 30 residents, exchange, memory, private hiring, "
                                "harvest contracts, supply orders and no unrelated trials");
     if(dutyTrial && (!flows || policy!="teacher" || !w.config.social.strictEconomy || shock ||
                      (*dutyTrial!="meal" && *dutyTrial!="handoff")))
@@ -315,7 +324,11 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--pantry requires control or solo, --access, village households, exchange and memory");
     const auto hearthKind = hearth ? addHearths(w) : Society::NoKind;
     auto sim = Society::makeSim(w,config);
+    if(exportMarket)
+      sim.exportBudget = Society::Sim::ExportPurse;
     sim.fieldShift = fieldShift;
+    sim.matchedPay = shiftPay.has_value();
+    sim.shiftRations = shiftPay=="food" ? 2 : shiftPay=="mixed" ? 1 : 0;
     sim.pantryTrial = pantry.has_value();
     sim.soloPantry = pantry=="solo";
     sim.hearthKind = hearthKind;
@@ -416,6 +429,8 @@ int main(int argc, char** argv) {
             throw std::runtime_error("negative household gold at day "+std::to_string(day));
           total += home.gold;
           }
+        if(exportMarket)
+          total += sim.exportBudget-Society::Sim::ExportPurse;
         if(ss.treasuryGold<0 || total!=initialMoney)
           throw std::runtime_error("strict economy balance mismatch at day "+std::to_string(day));
         }

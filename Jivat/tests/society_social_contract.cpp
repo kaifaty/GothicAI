@@ -2852,6 +2852,64 @@ int main() {
             check(shift.flows[0].orderPaid==bid && shift.flows[5].jobCoinIn==bid && !shift.flows[5].workPay &&
                   ledger.foodCargo[5]==1 && ledger.goodsStock[5]==1 && ledger.merchantFood.at(0)==2,
                   "a stale delivery cannot spend personal cargo or collect a second payment");
+            // Same prepaid hour, with zero, one or two ready portions in the quote.
+            for(uint8_t portions=0; portions<=2; ++portions) {
+              auto village = market;
+              auto& terms = village.config.social;
+              terms.uniformStart = true;
+              terms.startFood = 2;
+              terms.foodLifetime = 3*3600;
+              auto paid = Society::makeSim(village,cfg);
+              paid.fieldShift = paid.matchedPay = true;
+              paid.shiftRations = portions;
+              paid.flows.resize(village.npcs.size());
+              auto& stocks = paid.s.social;
+              const int rate = 2*terms.baseMealPrice;
+              const auto hire = uint8_t(Society::HireBase+rate);
+              const int opening = stocks.gold[5];
+              paid.s.now += 3600;
+              Society::detail::onSocialEvent(paid,0);
+              check(paid.flows[0].orderLocked==2*rate,"every payment form backs both hours with the same budget");
+              if(portions==2) {
+                auto shortShop = paid;
+                Society::detail::takeFood(shortShop,Society::FoodStore::Personal,0);
+                --shortShop.s.social.foodStock[0];
+                actAtShop(shortShop,sell,hire);
+                check(shortShop.s.social.privateJobs.empty() && shortShop.s.social.foodStock[0]==1 &&
+                      shortShop.shiftEscrow.empty(),"one portion cannot fund a two-portion job");
+                }
+              actAtShop(paid,sell,hire);
+              check(stocks.privateJobs.count(5) && stocks.foodStock[0]==2-portions && stocks.foodStock[5]==2,
+                    "reserve the promised portions without advancing wages");
+              if(portions==2) {
+                auto stopped = paid;
+                Society::syncActor(stopped,0,{1,true});
+                check(stopped.shiftEscrow.empty() && stopped.s.social.foodStock[0]==2 &&
+                      stopped.flows[0].orderRefund==2*rate,"cancelling before work releases cash and food");
+                auto partial = paid;
+                partial.s.now += 45*60;
+                Society::detail::socialOnNeedFilled(partial,5,field,45*60);
+                Society::syncActor(partial,0,{1,true});
+                check(partial.s.social.foodStock[0]==1 && partial.s.social.foodStock[5]==3 &&
+                      partial.s.social.gold[5]==opening+3 && !partial.flows[5].harvested &&
+                      partial.shiftEscrow.empty(),"three quarters of an hour pay one portion and three coins");
+                auto aged = paid;
+                aged.s.now = village.startTime()+terms.foodLifetime;
+                Society::detail::expireFood(aged);
+                Society::detail::socialOnNeedFilled(aged,5,field,3600);
+                check(aged.s.social.foodStock[5]==0 && aged.s.social.gold[5]==opening+rate &&
+                      aged.shiftEscrow.empty(),"expired wages are replaced from reserved coins");
+                Society::validateFoodDates(aged.s.social,aged.s.now,terms.foodLifetime);
+                }
+              paid.s.now += 3600;
+              Society::detail::socialOnNeedFilled(paid,5,field,3600);
+              const int coins = rate-portions*terms.baseMealPrice;
+              check(stocks.gold[5]==opening+coins && stocks.foodStock[5]==2+portions &&
+                    paid.flows[5].jobFoodIn==portions && paid.flows[0].jobFoodOut==portions &&
+                    paid.flows[0].orderPaid==coins && stocks.merchantFood.at(0)==2 &&
+                    paid.shiftEscrow.empty(),"each payment mix buys one harvest and pays the same total value");
+              Society::validateFoodDates(stocks,paid.s.now,terms.foodLifetime);
+              }
             }
           for(int lot=0; lot<2; ++lot) {
             actAtShop(town,sell,uint8_t(Society::HireBase+bid));
@@ -3049,6 +3107,26 @@ int main() {
                 f.jobFoodIn==scenario && f.jobFoodIn==jobs.flows[0].jobFoodOut &&
                 f.learned==1 && ledger.careers[5].experience==2,"settle agreed terms once and gain experience");
           }
+        {
+          auto village = Society::makeSim(wMage,cfg);
+          village.flows.resize(wMage.npcs.size());
+          auto& stock = village.s.social;
+          village.exportBudget = 6;
+          stock.goodsStock[5] = stock.foodCargo[5] = 3;
+          stock.foodStock[5] = 2;
+          stock.gold[5] = 0;
+          village.s.now = wMage.startTime()+7*Society::DaySeconds;
+          Society::detail::onSocialEvent(village,0);
+          const auto& sales = village.flows[5];
+          check(!village.exportBudget && stock.gold[5]==6 && sales.exportRevenue==6 && sales.goodsRevenue==6 &&
+                sales.exportLots==1 && sales.goodsSold==1 && !sales.cargoSold && sales.cargoSpoiled==1 &&
+                stock.foodCargo[5]==1 && stock.goodsStock[5]==1 && stock.foodStock[5]==2,
+                "collection pays once for raw surplus before ordinary spoilage");
+          stock.goodsStock[5] = stock.foodCargo[5] = 3;
+          village.s.now += 7*Society::DaySeconds;
+          Society::detail::onSocialEvent(village,0);
+          check(stock.foodCargo[5]==2 && sales.exportLots==1,"an empty outside purse cannot buy another lot");
+        }
         auto replacement = Society::makeSim(wMage,cfg);
         replacement.flows.resize(wMage.npcs.size());
         for(auto shop:{0u,1u})

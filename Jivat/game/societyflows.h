@@ -258,6 +258,8 @@ class FlowReport {
       if(key.first==FoodStore::Shelf)
         d.shelfAge = sim.s.now-units.front().born;
       }
+    for(const auto& held:sim.shiftEscrow)
+      portions -= int64_t(held.second.size());
     if(portions || losses!=classified || converted)
       throw std::runtime_error("food balance mismatch at day "+std::to_string(day));
     for(uint32_t i=0; i<sim.flows.size(); ++i) {
@@ -290,6 +292,8 @@ class FlowReport {
         const auto& f = sim.flows[i];
         residents << ',' << f.soloWork << ',' << f.splitFood << ',' << f.splitGold << ',' << s.homes[i].partner;
         }
+      if(sim.exportBudget>=0)
+        residents << ',' << sim.flows[i].exportLots << ',' << sim.flows[i].exportRevenue;
       residents << '\n';
       }
     }
@@ -402,6 +406,8 @@ class FlowReport {
       balances.push_back(s.gold[i]);
       for(auto c:columns)
         sum.*c.value += sim.flows[i].*c.value;
+      sum.exportLots += sim.flows[i].exportLots;
+      sum.exportRevenue += sim.flows[i].exportRevenue;
       }
     std::sort(balances.begin(),balances.end());
     const auto n = int64_t(balances.size());
@@ -427,6 +433,11 @@ class FlowReport {
       out << ',' << sum.*c.value;
     if(sim.fieldShift)
       out << ',' << sum.jobDone;
+    if(sim.exportBudget>=0) {
+      if(world && sum.exportRevenue+sim.exportBudget!=Sim::ExportPurse)
+        throw std::runtime_error("external balance mismatch at day "+std::to_string(day));
+      out << ',' << sum.exportLots << ',' << sum.exportRevenue;
+      }
     out << ',';
     if(world)
       out << s.treasuryGold-treasury-sum.treasuryDelta(sim.world->config.social.strictEconomy);
@@ -496,6 +507,8 @@ class FlowReport {
           residents << ",critical_cargo_sec";
         if(sim.pantryTrial)
           residents << ",solo_work,split_food,split_gold,partner";
+        if(sim.exportBudget>=0)
+          residents << ",export_lots,export_revenue";
         residents << '\n';
         market << "elapsed,npc,kind,gold,home_gold,food,home_food,cargo,critical,anchored,shops,closed,"
                   "hostile,remote,no_route,too_far,stocked,price,travel,meal_offers,sale_offers,full,broke,"
@@ -507,6 +520,8 @@ class FlowReport {
         out << ',' << c.name;
       if(sim.fieldShift)
         out << ",field_lots";
+      if(sim.exportBudget>=0)
+        out << ",export_lots,export_revenue";
       out << ",outside_treasury_delta,home_members,no_gold_with_home,home_gold,home_food,"
              "order_escrow,reserve_food,shortage_at,detected_at,delivered_at,restored_at,"
              "paid_order_at,paid_hire_at,paid_walk_at,paid_recovery_at,"
@@ -567,6 +582,12 @@ class FlowReport {
           }
         if(homeGold!=0 || homeFood!=0)
           throw std::runtime_error("household flow mismatch at day "+std::to_string(day));
+        for(const auto& [key,owners]:sim.rationOwners) {
+          const auto& ss = sim.s.social;
+          const auto stock = key.first==FoodStore::Personal ? ss.foodStock.at(key.second) : ss.homes.at(key.second).food;
+          if(owners.size()!=stock)
+            throw std::runtime_error("ration trace mismatch at day "+std::to_string(day));
+          }
         if(jobs!=int64_t(sim.s.social.privateJobs.size()) || wages!=0 || rations!=0)
           throw std::runtime_error("private employment mismatch at day "+std::to_string(day));
         int64_t pending = 0;
@@ -579,7 +600,13 @@ class FlowReport {
         for(uint32_t i=0; i<sim.flows.size(); ++i) {
           const auto& f = sim.flows[i];
           const auto& before = opening[i];
-          const Stocks now(sim.s.social,i);
+          Stocks now(sim.s.social,i);
+          // A withheld ration still belongs to the employer until payday.
+          if(sim.shiftRations) {
+            const auto& hired = sim.s.social.hiredWorker;
+            if(auto it=hired.find(i); it!=hired.end())
+              now.food += int64_t(sim.shiftEscrow.at(it->second).size());
+            }
           if(config.supplyOrders) {
             const SupplyTotals actual(sim.s.social,i);
             if(f.orderLocked-f.orderRefund-f.orderPaid!=actual.escrow || f.orderPaid>f.jobCoinOut ||
@@ -587,7 +614,7 @@ class FlowReport {
               throw std::runtime_error("supply order mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
             }
           if(now.gold!=before.gold+f.goldDelta() || now.food!=before.food+f.foodDelta() ||
-             now.cargo!=before.cargo+f.harvested-(sim.fieldShift ? f.jobDone : 0)-f.cooked-f.cargoSold-f.cargoSpoiled-f.peerSold-f.deposited+f.returned || now.cargo>now.goods ||
+             now.cargo!=before.cargo+f.harvested-(sim.fieldShift ? f.jobDone : 0)-f.exportLots-f.cooked-f.cargoSold-f.cargoSpoiled-f.peerSold-f.deposited+f.returned || now.cargo>now.goods ||
              now.goods!=before.goods+f.goodsDelta() || now.shop!=before.shop+f.shopDelta())
             throw std::runtime_error("flow mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
           expected += f.treasuryDelta(config.strictEconomy);
