@@ -587,6 +587,206 @@ void checkHeroQuery(GameSession& session, modkit::EntityId expected) {
   CHECK(host.stateStore().get("empty_game", "observed_hero") == modkit::ItemPropValue(int64_t(expected.raw)));
   }
 
+void testParty(Gothic& gothic) {
+  GameSession session("meadow.zen", gothic.createStandaloneRules(), GameSession::Mode::Server);
+  auto& world = *session.world();
+  auto& host = session.modHost();
+  modkit::RealWorldAdapter adapter(world);
+  const auto symbol = session.rules()->findSymbolIndex("PC_HERO");
+  const auto herb = session.rules()->findSymbolIndex("empty_game:meadow_herb");
+  auto spawn = [&](float x, float z) {
+    auto* npc = world.addNpc(symbol, Tempest::Vec3{x,160.f,z});
+    if(!npc)
+      throw std::runtime_error("Missing party actor");
+    const auto id = npc->entityId();
+    CHECK(adapter.modifyAttr(id,"hp_max",100-adapter.attribute(id,"hp_max")));
+    CHECK(adapter.modifyAttr(id,"hp",100-adapter.attribute(id,"hp")));
+    return npc;
+    };
+  auto *a = spawn(-400.f,-400.f), *b = spawn(-100.f,-100.f);
+  const auto first = a->entityId(), second = b->entityId();
+  CHECK(world.assignPlayer(PlayerId(2),*a) && world.assignPlayer(PlayerId(3),*b));
+  CHECK(a->addItem(herb,3) && b->addItem(herb,7));
+  const auto one = session.bindInput(PlayerId(2),11,7);
+  auto two = session.bindInput(PlayerId(3),22,7);
+  CHECK(one && two);
+  auto minutes = [&] { return session.time().toInt()/60000; };
+  auto hp = [&](Npc* npc) { return adapter.attribute(npc->entityId(),"hp"); };
+  auto record = [&](const char* stage) {
+    std::cout << "[party] " << stage << ' ' << a->position().x << ' ' << a->position().z
+              << ' ' << b->position().x << ' ' << b->position().z << ' ' << a->experience()
+              << ' ' << b->experience() << ' ' << hp(a) << ' ' << hp(b) << ' ' << minutes()
+              << ' ' << adapter.attribute(first,"hp_max") << ' ' << adapter.attribute(second,"hp_max") << std::endl;
+    };
+  auto send = [&](uint32_t route, const modkit::ModEvent& request, std::string_view expected={},
+                  int64_t vote=0, size_t count=0, modkit::EntityId object={}) {
+    std::vector<uint32_t> recipients;
+    CHECK(session.dispatchModEvent(route,object,request,[&](uint32_t dst,const modkit::ModEvent& reply) {
+      CHECK(reply.name==expected && reply.payload.at("value")==modkit::ItemPropValue(vote));
+      CHECK(count==4 || dst==one || dst==two);
+      CHECK(std::find(recipients.begin(),recipients.end(),dst)==recipients.end());
+      recipients.push_back(dst);
+      }));
+    CHECK(recipients.size()==count);
+    };
+  const modkit::ModEvent join{"empty_game:party_join",{}}, sleep{"empty_game:propose_sleep",{}};
+  auto answer = [](int64_t id, bool accept) {
+    return modkit::ModEvent{"empty_game:answer_sleep",{{"id",id},{"accept",accept}}};
+    };
+  auto hit = [](Npc* attacker, Npc* victim, int amount) {
+    Damage damage{};
+    damage[DamageType::POINT] = amount;
+    return victim->applyFarCombatHit(*attacker,damage,COLL_DOEVERYTHING,-1,false,true,0);
+    };
+  auto advance = [&](int steps) {
+    for(int i=0;i<steps;++i)
+      CHECK(session.advanceServer(16,{})==1);
+    };
+  advance(90);
+  session.setTime(gtime(21,0));
+  CHECK(b->position().x<0.f);
+  const auto soloTime = minutes();
+  send(one,sleep);
+  CHECK(minutes()==soloTime);
+  send(one,join);
+  send(one,sleep);
+  send(two,join);
+  record("join");
+  CHECK(!hit(a,b,25));
+  CHECK(hp(b)==100);
+  auto victory = [&](Npc* target) {
+    CHECK(hit(a,target,1000));
+    advance(30);
+    CHECK(target->isDead());
+    };
+  victory(spawn(-600.f,600.f));
+  CHECK(a->experience()==70 && b->experience()==60);
+  record("near");
+
+  PlayerCommand run;
+  run.forward = 1.f;
+  run.run = true;
+  auto distance = [](auto delta) { return std::hypot(delta.x,delta.z); };
+  auto separation = [&] { return distance(a->position()-b->position()); };
+  auto walk = [&](bool outward) {
+    for(int i=0;i<1800 && (outward ? separation()<12200.f : separation()>200.f);++i) {
+      const auto direction = outward ? a->position()-b->position() : b->position()-a->position();
+      a->setDirection(direction);
+      b->setDirection(direction * -1.f);
+      CHECK(session.submitInput(one,session.nextInputStep(),run));
+      CHECK(session.submitInput(two,session.nextInputStep(),run));
+      if(i%20==0)
+        record(outward ? "outbound" : "return");
+      advance(1);
+      }
+    advance(30);
+    };
+  walk(true);
+  CHECK(separation()>12000.f && b->position().x>0.f);
+  victory(spawn(-4200.f,-3800.f));
+  CHECK(a->experience()==200 && b->experience()==60);
+  record("apart");
+  const auto posA = a->position(), posB = b->position();
+  const auto time = session.time();
+  gothic.pushPause();
+  CHECK(gothic.isPaused());
+  b->setDirection(a->position()-posB);
+  for(int i=0;i<90;++i) {
+    CHECK(session.submitInput(two,session.nextInputStep(),run));
+    if(i%5==0)
+      record("moving");
+    advance(1);
+    }
+  gothic.popPause();
+  CHECK(session.time().toInt()>time.toInt());
+  CHECK(distance(a->position()-posA)<5.f && distance(b->position()-posB)>100.f);
+  record("menu");
+
+  auto* enemy = spawn(4000.f,3000.f);
+  hit(enemy,b,10);
+  const auto beforeFight = session.time();
+  send(one,sleep);
+  CHECK(hp(b)==90 && session.time()==beforeFight);
+  record("combat");
+  advance(320);
+  const auto beforeSleep = minutes();
+  send(one,sleep,"empty_game:sleep_vote",1,2);
+  send(two,answer(1,false),"empty_game:sleep_cancelled",1,2);
+  record("refused");
+  send(one,sleep,"empty_game:sleep_vote",2,2);
+  CHECK(session.disconnectInput(two));
+  send(one,answer(2,true),"empty_game:sleep_cancelled",2,1);
+  two = session.reconnectInput(PlayerId(3),22,7);
+  CHECK(two && world.player(PlayerId(3))==b);
+  send(two,join);
+  record("disconnected");
+  send(one,sleep,"empty_game:sleep_vote",3,2);
+  send(two,answer(2,true));
+  CHECK(minutes()==beforeSleep);
+  send(two,answer(3,true),"empty_game:slept",3,2);
+  send(two,answer(3,true));
+  CHECK(minutes()==beforeSleep+480);
+  record("sleep");
+  walk(false);
+  CHECK(separation()<250.f && b->position().x<0.f);
+  CHECK(a->entityId()==first && b->entityId()==second);
+  CHECK(a->itemCount(herb)==3 && b->itemCount(herb)==7);
+  CHECK(a->experience()==200 && b->experience()==60);
+  record("together");
+  send(two,sleep,"empty_game:sleep_vote",4,2);
+  send(one,{"empty_game:party_leave",{}},"empty_game:sleep_cancelled",4,2);
+  send(two,sleep);
+  hit(a,b,5);
+  CHECK(hp(b)==85);
+  send(one,join);
+
+  // Changing the binding before the next tick must not strand the old vote.
+  advance(320);
+  send(one,sleep,"empty_game:sleep_vote",5,2);
+  CHECK(session.disconnectInput(two));
+  two = session.reconnectInput(PlayerId(3),22,8);
+  send(two,join);
+  send(one,sleep);
+  CHECK(session.disconnectInput(two));
+  two = session.reconnectInput(PlayerId(3),22,7);
+  send(two,join);
+  send(one,sleep,"empty_game:sleep_vote",6,2);
+  const auto pending = session.time();
+  hit(enemy,b,5);
+  send(two,answer(6,true));
+  CHECK(session.time()==pending);
+  advance(320);
+  auto* third = spawn(500.f,500.f);
+  auto* fourth = spawn(600.f,600.f);
+  CHECK(world.assignPlayer(PlayerId(4),*third) && world.assignPlayer(PlayerId(5),*fourth));
+  const auto three = session.bindInput(PlayerId(4),33,7), four = session.bindInput(PlayerId(5),44,7);
+  send(three,join);
+  send(four,join);
+  send(one,sleep,"empty_game:sleep_vote",7,4);
+  send(two,answer(7,true));
+  send(three,answer(7,true));
+  send(four,answer(7,false),"empty_game:sleep_cancelled",7,4);
+  send(three,{"empty_game:party_leave",{}});
+  send(four,{"empty_game:party_leave",{}});
+  CHECK(session.disconnectInput(three) && session.disconnectInput(four));
+  hit(enemy,b,100);
+  CHECK(hp(b)==2 && !b->isDown());
+  record("wounded");
+  send(one,{"empty_game:assist",{}},{},0,0,second);
+  CHECK(hp(b)==50 && !b->isDown());
+  record("help");
+  CHECK(adapter.modifyAttr(second,"hp",5-hp(b)));
+  CHECK(b->applyFarCombatHit(*enemy,{},COLL_DOEVERYTHING,-1,false,false,0));
+  CHECK(hp(b)==2 && !b->isDown());
+  send(one,{"empty_game:assist",{}},{},0,0,second);
+  CHECK(hp(b)==50 && !b->isDown());
+  hit(enemy,b,100);
+  hit(enemy,a,hp(a)-2); // Both reach the wound threshold. Neither can help.
+  CHECK(hp(a)==0 && hp(b)==0);
+  CHECK(host.stateStore().get("empty_game","party_defeated")==modkit::ItemPropValue(true));
+  record("defeat");
+  }
+
 void testServerInputs(Gothic& gothic) {
   GameSession session("meadow.zen", gothic.createStandaloneRules(), GameSession::Mode::Server);
   auto* world = session.world();
@@ -1108,6 +1308,7 @@ void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpG
     return;
   testServerSession(gothic);
   testServerInputs(gothic);
+  testParty(gothic);
   testServerRegions(gothic);
 
   // Boot GameSession with ModGameRules — zero Gothic II files!
@@ -1206,6 +1407,9 @@ int main(int argc, char** argv) {
     testStandaloneMenu();
     prepareStandalonePackage(repoRoot, tmpDir, "examples/empty_game");
     std::ofstream(tmpDir / "scripts" / "main.luau", std::ios::app) << R"(
+events.on("empty_game:party_defeated", function()
+  state.set("party_defeated", true)
+end)
 events.on("empty_game:query_hero", function()
   assert(query.participant() == nil)
   assert(not pcall(state.get_scoped, "player", "flag"))
