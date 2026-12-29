@@ -163,6 +163,19 @@ class WaterVolumes final {
       bool                        hasGrid  = false;
       };
 
+    struct BodyCellBounds final {
+      uint8_t cx0 = 0, cx1 = 0;
+      uint8_t cy0 = 0, cy1 = 0;
+      uint8_t cz0 = 0, cz1 = 0;
+      bool    valid = false;
+      };
+
+    static constexpr size_t kRevGridDimXZ = 16;
+    static constexpr size_t kRevGridDimY  = 8;
+
+    void          rebuildRevisionGrid();
+    void          mixBodyRevision(size_t bodyIdx, uint64_t bodyRev);
+    void          updateBodyRevision(size_t bodyIdx, uint64_t prevRev, uint64_t nextRev);
     void          updateBodyFlowFlag(size_t bodyIdx);
     Tempest::Vec3 computeFlowAt(size_t bodyIdx, const Tempest::Vec3& posCm) const;
 
@@ -176,6 +189,13 @@ class WaterVolumes final {
     std::vector<std::vector<size_t>> bodySinkIndices_;
     std::vector<uint8_t>             bodyMayFlow_;
     std::vector<BodyFlowIndex>       bodyFlowIndices_;
+    std::vector<BodyCellBounds>      bodyCellBounds_;
+    std::vector<uint64_t>            cellRevisions_;
+    Tempest::Vec3                    paddedMinCm_  = {};
+    Tempest::Vec3                    paddedMaxCm_  = {};
+    float                            bodyGridInvX_ = 0.f;
+    float                            bodyGridInvY_ = 0.f;
+    float                            bodyGridInvZ_ = 0.f;
     std::vector<double>              stepNetRates_;
     std::vector<uint8_t>             stepPersistentDrivers_;
     uint64_t                         revision_          = 0;

@@ -129,48 +129,67 @@ namespace {
            sanitizeFiniteClamp(port.rate, 0.f, WaterVolumes::kMaxPortRateCmS, 0.f) > 0.f;
     }
 
-  bool containsPadded(const WaterVolumes::Body& b, const Tempest::Vec3& posCm) {
+  bool computePaddedBounds(const WaterVolumes::Body& b, Tempest::Vec3& outMin, Tempest::Vec3& outMax) {
     constexpr float padXZ = 100.f;
     constexpr float padY  = 200.f;
-    float minY = 0.f;
-    float maxY = 0.f;
     switch(b.shape) {
       case WaterVolumes::Shape::Box: {
         if(b.halfExtents.x <= 0.f || b.halfExtents.y <= 0.f || b.halfExtents.z <= 0.f)
           return false;
-        if(std::abs(posCm.x - b.center.x) > b.halfExtents.x + padXZ ||
-           std::abs(posCm.z - b.center.z) > b.halfExtents.z + padXZ)
-          return false;
-        minY = std::min(b.center.y - b.halfExtents.y, b.minLevel) - padY;
-        maxY = std::max(b.center.y + b.halfExtents.y, b.maxLevel) + padY;
-        return posCm.y >= minY && posCm.y <= maxY;
+        outMin = {
+          b.center.x - b.halfExtents.x - padXZ,
+          std::min(b.center.y - b.halfExtents.y, b.minLevel) - padY,
+          b.center.z - b.halfExtents.z - padXZ
+          };
+        outMax = {
+          b.center.x + b.halfExtents.x + padXZ,
+          std::max(b.center.y + b.halfExtents.y, b.maxLevel) + padY,
+          b.center.z + b.halfExtents.z + padXZ
+          };
+        return true;
         }
       case WaterVolumes::Shape::Cylinder: {
         if(b.radius <= 0.f || b.halfHeight <= 0.f)
           return false;
-        const float dx = posCm.x - b.center.x;
-        const float dz = posCm.z - b.center.z;
         const float rPad = b.radius + padXZ;
-        if(dx * dx + dz * dz > rPad * rPad)
-          return false;
-        minY = std::min(b.center.y - b.halfHeight, b.minLevel) - padY;
-        maxY = std::max(b.center.y + b.halfHeight, b.maxLevel) + padY;
-        return posCm.y >= minY && posCm.y <= maxY;
+        outMin = {
+          b.center.x - rPad,
+          std::min(b.center.y - b.halfHeight, b.minLevel) - padY,
+          b.center.z - rPad
+          };
+        outMax = {
+          b.center.x + rPad,
+          std::max(b.center.y + b.halfHeight, b.maxLevel) + padY,
+          b.center.z + rPad
+          };
+        return true;
         }
       case WaterVolumes::Shape::Sphere: {
         if(b.radius <= 0.f)
           return false;
-        const float dx = posCm.x - b.center.x;
-        const float dz = posCm.z - b.center.z;
         const float rPad = b.radius + padXZ;
-        if(dx * dx + dz * dz > rPad * rPad)
-          return false;
-        minY = std::min(b.center.y - b.radius, b.minLevel) - padY;
-        maxY = std::max(b.center.y + b.radius, b.maxLevel) + padY;
-        return posCm.y >= minY && posCm.y <= maxY;
+        outMin = {
+          b.center.x - rPad,
+          std::min(b.center.y - b.radius, b.minLevel) - padY,
+          b.center.z - rPad
+          };
+        outMax = {
+          b.center.x + rPad,
+          std::max(b.center.y + b.radius, b.maxLevel) + padY,
+          b.center.z + rPad
+          };
+        return true;
         }
       }
     return false;
+    }
+
+  uint64_t hashBodyRevisionTag(size_t bodyIdx, uint64_t bodyRev) noexcept {
+    uint64_t x = bodyRev ^ (uint64_t(bodyIdx + 1) * 0x9e3779b97f4a7c15ull);
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+    x ^= (x >> 31);
+    return x;
     }
   }
 
@@ -187,6 +206,13 @@ void WaterVolumes::clear() {
   bodySinkIndices_.clear();
   bodyMayFlow_.clear();
   bodyFlowIndices_.clear();
+  bodyCellBounds_.clear();
+  cellRevisions_.clear();
+  paddedMinCm_  = {};
+  paddedMaxCm_  = {};
+  bodyGridInvX_ = 0.f;
+  bodyGridInvY_ = 0.f;
+  bodyGridInvZ_ = 0.f;
   stepNetRates_.clear();
   stepPersistentDrivers_.clear();
   ++structureRevision_;
@@ -268,6 +294,7 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
 
   for(size_t i = 0; i < bodies_.size(); ++i)
     updateBodyFlowFlag(i);
+  rebuildRevisionGrid();
   }
 
 void WaterVolumes::step(float dtSec) {
@@ -325,8 +352,11 @@ void WaterVolumes::step(float dtSec) {
         }
       }
 
-    if(b.level != oldLevel || b.persistent != oldPersistent)
+    if(b.level != oldLevel || b.persistent != oldPersistent) {
+      const uint64_t prevRev = b.revision;
       b.revision = ++revision_;
+      updateBodyRevision(bodyIdx, prevRev, b.revision);
+      }
     }
   }
 
@@ -860,8 +890,11 @@ bool WaterVolumes::setBodyLevel(std::string_view id, float level,
     b->persistent = *persistent;
     changed = true;
     }
-  if(changed)
+  if(changed) {
+    const uint64_t prevRev = b->revision;
     b->revision = ++revision_;
+    updateBodyRevision(size_t(b - bodies_.data()), prevRev, b->revision);
+    }
   return true;
   }
 
@@ -879,8 +912,11 @@ bool WaterVolumes::setBodyFlow(std::string_view id, const Tempest::Vec3& flow,
     changed = true;
     }
   if(changed) {
+    const size_t idx = size_t(b - bodies_.data());
+    const uint64_t prevRev = b->revision;
     b->revision = ++revision_;
-    updateBodyFlowFlag(size_t(b - bodies_.data()));
+    updateBodyFlowFlag(idx);
+    updateBodyRevision(idx, prevRev, b->revision);
     }
   return true;
   }
@@ -898,8 +934,11 @@ bool WaterVolumes::setBodyViscosity(std::string_view id, float viscosity,
     b->persistent = *persistent;
     changed = true;
     }
-  if(changed)
+  if(changed) {
+    const uint64_t prevRev = b->revision;
     b->revision = ++revision_;
+    updateBodyRevision(size_t(b - bodies_.data()), prevRev, b->revision);
+    }
   return true;
   }
 
@@ -967,8 +1006,10 @@ bool WaterVolumes::setPortState(bool isSink, std::string_view id,
   if(changed) {
     const uint64_t nextRev = ++revision_;
     if(bodyIdx < bodies_.size()) {
+      const uint64_t prevRev = bodies_[bodyIdx].revision;
       bodies_[bodyIdx].revision = nextRev;
       updateBodyFlowFlag(bodyIdx);
+      updateBodyRevision(bodyIdx, prevRev, nextRev);
       }
     }
   return true;
@@ -1011,10 +1052,97 @@ bool WaterVolumes::resetBody(std::string_view id, bool immediate, std::optional<
     changed = true;
     }
   if(changed) {
+    const uint64_t prevRev = b.revision;
     b.revision = ++revision_;
     updateBodyFlowFlag(i);
+    updateBodyRevision(i, prevRev, b.revision);
     }
   return true;
+  }
+
+void WaterVolumes::rebuildRevisionGrid() {
+  bodyCellBounds_.assign(bodies_.size(), BodyCellBounds{});
+  cellRevisions_.clear();
+  paddedMinCm_  = {};
+  paddedMaxCm_  = {};
+  bodyGridInvX_ = 0.f;
+  bodyGridInvY_ = 0.f;
+  bodyGridInvZ_ = 0.f;
+  if(bodies_.empty())
+    return;
+
+  std::vector<Tempest::Vec3> mins(bodies_.size());
+  std::vector<Tempest::Vec3> maxs(bodies_.size());
+  bool anyValid = false;
+  for(size_t i = 0; i < bodies_.size(); ++i) {
+    if(!computePaddedBounds(bodies_[i], mins[i], maxs[i]))
+      continue;
+    bodyCellBounds_[i].valid = true;
+    if(!anyValid) {
+      paddedMinCm_ = mins[i];
+      paddedMaxCm_ = maxs[i];
+      anyValid = true;
+      } else {
+      paddedMinCm_.x = std::min(paddedMinCm_.x, mins[i].x);
+      paddedMinCm_.y = std::min(paddedMinCm_.y, mins[i].y);
+      paddedMinCm_.z = std::min(paddedMinCm_.z, mins[i].z);
+      paddedMaxCm_.x = std::max(paddedMaxCm_.x, maxs[i].x);
+      paddedMaxCm_.y = std::max(paddedMaxCm_.y, maxs[i].y);
+      paddedMaxCm_.z = std::max(paddedMaxCm_.z, maxs[i].z);
+      }
+    }
+  if(!anyValid)
+    return;
+
+  bodyGridInvX_ = float(kRevGridDimXZ) / std::max(1.f, paddedMaxCm_.x - paddedMinCm_.x);
+  bodyGridInvY_ = float(kRevGridDimY)  / std::max(1.f, paddedMaxCm_.y - paddedMinCm_.y);
+  bodyGridInvZ_ = float(kRevGridDimXZ) / std::max(1.f, paddedMaxCm_.z - paddedMinCm_.z);
+
+  const size_t totalCells = kRevGridDimXZ * kRevGridDimY * kRevGridDimXZ;
+  cellRevisions_.assign(totalCells, structureRevision_);
+
+  const int maxXZ = int(kRevGridDimXZ - 1);
+  const int maxY  = int(kRevGridDimY - 1);
+  for(size_t i = 0; i < bodies_.size(); ++i) {
+    if(!bodyCellBounds_[i].valid)
+      continue;
+    const int x0 = std::clamp(int(std::floor((mins[i].x - paddedMinCm_.x) * bodyGridInvX_)), 0, maxXZ);
+    const int x1 = std::clamp(int(std::floor((maxs[i].x - paddedMinCm_.x) * bodyGridInvX_)), 0, maxXZ);
+    const int y0 = std::clamp(int(std::floor((mins[i].y - paddedMinCm_.y) * bodyGridInvY_)), 0, maxY);
+    const int y1 = std::clamp(int(std::floor((maxs[i].y - paddedMinCm_.y) * bodyGridInvY_)), 0, maxY);
+    const int z0 = std::clamp(int(std::floor((mins[i].z - paddedMinCm_.z) * bodyGridInvZ_)), 0, maxXZ);
+    const int z1 = std::clamp(int(std::floor((maxs[i].z - paddedMinCm_.z) * bodyGridInvZ_)), 0, maxXZ);
+    auto& cb = bodyCellBounds_[i];
+    cb.cx0 = uint8_t(x0);
+    cb.cx1 = uint8_t(std::max(x0, x1));
+    cb.cy0 = uint8_t(y0);
+    cb.cy1 = uint8_t(std::max(y0, y1));
+    cb.cz0 = uint8_t(z0);
+    cb.cz1 = uint8_t(std::max(z0, z1));
+    mixBodyRevision(i, bodies_[i].revision);
+    }
+  }
+
+void WaterVolumes::mixBodyRevision(size_t bodyIdx, uint64_t bodyRev) {
+  if(bodyIdx >= bodyCellBounds_.size() || cellRevisions_.empty() || !bodyCellBounds_[bodyIdx].valid)
+    return;
+  const auto& cb = bodyCellBounds_[bodyIdx];
+  const uint64_t tag = hashBodyRevisionTag(bodyIdx, bodyRev);
+  for(size_t cy = cb.cy0; cy <= cb.cy1; ++cy) {
+    const size_t slice = cy * kRevGridDimXZ * kRevGridDimXZ;
+    for(size_t cz = cb.cz0; cz <= cb.cz1; ++cz) {
+      const size_t row = slice + cz * kRevGridDimXZ;
+      for(size_t cx = cb.cx0; cx <= cb.cx1; ++cx)
+        cellRevisions_[row + cx] ^= tag;
+      }
+    }
+  }
+
+void WaterVolumes::updateBodyRevision(size_t bodyIdx, uint64_t prevRev, uint64_t nextRev) {
+  if(prevRev == nextRev)
+    return;
+  mixBodyRevision(bodyIdx, prevRev);
+  mixBodyRevision(bodyIdx, nextRev);
   }
 
 std::string_view WaterVolumes::bodyIdAt(size_t idx) const noexcept {
@@ -1022,15 +1150,16 @@ std::string_view WaterVolumes::bodyIdAt(size_t idx) const noexcept {
   }
 
 uint64_t WaterVolumes::revisionAt(const Tempest::Vec3& posCm) const {
-  uint64_t rev = structureRevision_;
-  if(bodies_.empty() || !isFiniteVec3(posCm))
-    return rev;
-  for(size_t i = 0; i < bodies_.size(); ++i) {
-    const auto& b = bodies_[i];
-    if(!containsPadded(b, posCm))
-      continue;
-    const uint64_t tag = b.revision ^ (uint64_t(i + 1) * 0x9e3779b97f4a7c15ull);
-    rev ^= tag + 0x9e3779b97f4a7c15ull + (rev << 6) + (rev >> 2);
-    }
-  return rev;
+  if(bodies_.empty() || cellRevisions_.empty() || !isFiniteVec3(posCm))
+    return structureRevision_;
+  if(posCm.x < paddedMinCm_.x || posCm.x > paddedMaxCm_.x ||
+     posCm.y < paddedMinCm_.y || posCm.y > paddedMaxCm_.y ||
+     posCm.z < paddedMinCm_.z || posCm.z > paddedMaxCm_.z)
+    return structureRevision_;
+  const int maxXZ = int(kRevGridDimXZ - 1);
+  const int maxY  = int(kRevGridDimY - 1);
+  const size_t cx = size_t(std::clamp(int(std::floor((posCm.x - paddedMinCm_.x) * bodyGridInvX_)), 0, maxXZ));
+  const size_t cy = size_t(std::clamp(int(std::floor((posCm.y - paddedMinCm_.y) * bodyGridInvY_)), 0, maxY));
+  const size_t cz = size_t(std::clamp(int(std::floor((posCm.z - paddedMinCm_.z) * bodyGridInvZ_)), 0, maxXZ));
+  return cellRevisions_[(cy * kRevGridDimXZ + cz) * kRevGridDimXZ + cx];
   }
