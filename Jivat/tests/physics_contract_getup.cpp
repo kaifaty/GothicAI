@@ -130,6 +130,19 @@ void testGetupRoom() {
         require(place.room && place.at.length()>100.f,"with a head at 180 cm he gets up beside the canopy"); else
         require(place.room && place.at==Vec3(0,0,0),"in a low passage he gets up where he lies");
       }
+    // The foot that pushes off reaches farther than the body: a little aside from a wall, but not between two.
+    for(const bool both:{false,true}) {
+      DynamicWorld world(nullptr,movableFloor());
+      const auto wall = shape({20,300,600});
+      auto a = world.addStaticObj(wall.get(),at(50,150,0)), b = DynamicWorld::Item();
+      if(both)
+        b = world.addStaticObj(wall.get(),at(-50,150,0));
+      world.tick(17);
+      const auto place = world.addGhostObj(&man).getupPlace({0,15,0},Step,180);
+      if(both)
+        require(place.room && place.at==Vec3(0,0,0),"between two walls he gets up where he lies"); else
+        require(place.room && place.at.x<=-15.f && place.at.length()<=45.1f,"40 cm from a wall he moves a little aside");
+      }
   }
 
   // Nothing under the body, and a face too steep to stand on.
