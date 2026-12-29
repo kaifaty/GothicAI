@@ -195,6 +195,9 @@ def test_tie_occasions_and_rumors_spread_parity_and_dynamic_callbacks(monkeypatc
         _person("NPC_D", "Г", 12, (_h(12), _h(18), "ZS_STAND_WP", "WP4", [2800, 0, 0])),
         _person("NPC_E", "Д", 12, (_h(14), _h(20), "ZS_STAND_WP", "WP5", [4800, 0, 0])),
         _person("NPC_Z", "З", 12, (_h(10), _h(11), "ZS_STAND_WP", "WP2", [500, 0, 0])),
+        # Disconnected pair far from A..Z: never receives Q4, so baseline never schedules meetings for U1.
+        _person("NPC_U1", "У1", 12, (_h(14), _h(16), "ZS_STAND_WP", "WP_U", [90000, 0, 0])),
+        _person("NPC_U2", "У2", 12, (_h(14), _h(16), "ZS_STAND_WP", "WP_U", [90000, 0, 0])),
     ]
     bonds = {
         "NPC_A": {"NPC_D": "торгуют"},
@@ -269,8 +272,8 @@ def test_tie_occasions_and_rumors_spread_parity_and_dynamic_callbacks(monkeypatc
     monkeypatch.undo()
 
     # 4. Re-entrant callback adding a new rumor for both an already-active knower (NPC_B) and an
-    # unscheduled knower (NPC_E) must match baseline parity exactly: NPC_B tells NPC_C on its own
-    # scheduled meeting, while NPC_E does NOT receive extra meetings that baseline never scheduled!
+    # unscheduled knower (NPC_U1, disconnected from Q4) must match baseline parity exactly: NPC_B tells
+    # NPC_C on its own scheduled meeting, while NPC_U1 does NOT receive extra meetings to NPC_U2!
     monkeypatch.setattr(social, "_chance", lambda *_parts: 0.0)
     reentrant_results: dict[str, tuple[int, list[Fact], dict[str, int], dict[str, int]]] = {}
     for label, use_ref in (("opt", False), ("ref", True)):
@@ -288,11 +291,17 @@ def test_tie_occasions_and_rumors_spread_parity_and_dynamic_callbacks(monkeypatc
                 r_b = Rumor(
                     "Q_NEW_B", "found_out", "NPC_B", "Б", "Новость Б", known={"NPC_B": 0}, since={"NPC_B": 5}
                 )
-                r_e = Rumor(
-                    "Q_NEW_E", "found_out", "NPC_E", "Д", "Новость Д", known={"NPC_E": 0}, since={"NPC_E": 5}
+                r_u = Rumor(
+                    "Q_NEW_U",
+                    "found_out",
+                    "NPC_U1",
+                    "У1",
+                    "Новость У",
+                    known={"NPC_U1": 0},
+                    since={"NPC_U1": 5},
                 )
                 _rm.rumors[r_b.key] = r_b
-                _rm.rumors[r_e.key] = r_e
+                _rm.rumors[r_u.key] = r_u
 
         ch_dyn.on_fact.append(on_fact)
         cnt = (
@@ -305,11 +314,11 @@ def test_tie_occasions_and_rumors_spread_parity_and_dynamic_callbacks(monkeypatc
             cnt,
             ch_dyn.facts("rumor"),
             dict(rm_dyn.rumors["found_out:NPC_B:Q_NEW_B"].known),
-            dict(rm_dyn.rumors["found_out:NPC_E:Q_NEW_E"].known),
+            dict(rm_dyn.rumors["found_out:NPC_U1:Q_NEW_U"].known),
         )
     assert reentrant_results["opt"] == reentrant_results["ref"]
     assert "NPC_C" in reentrant_results["opt"][2]
-    assert reentrant_results["opt"][3] == {"NPC_E": 0}
+    assert reentrant_results["opt"][3] == {"NPC_U1": 0}
     monkeypatch.undo()
 
     # 5. _new_to short-circuits on crime kind & teller excuse before scanning crimes.known(listener).
