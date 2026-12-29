@@ -6,6 +6,7 @@ The [#2857 method](../../content/2026-11-landscape-pilot/b3-rock-material.md#sha
 allows **+0.200 ms per view** for median surface cost on the road, ledge
 and slide. The road passes. The other three views are diagnostic.
 The ledge exceeds the limit by 0.022176 ms and the slide by 0.021120 ms.
+The owner accepted these two exceptions for #2946. The limit stays unchanged.
 The dense view references more maps than the ledge but costs less.
 All six views already exceed 8.33 ms at full GPU p95 in A.
 
