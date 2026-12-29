@@ -530,10 +530,8 @@ void GameSession::saveState(Serialize& fout,std::string_view name,const Pixmap* 
   saveCamera(fout,cam ? cam->saveState() : Camera::SaveState{});
   Gothic::inst().setLoadingProgress(5);
 
-  for(auto& i:visitedWorlds) {
-    fout.setEntry("worlds/",i.name);
+  for(const auto& i:visitedWorlds)
     i.save(fout);
-    }
   Gothic::inst().setLoadingProgress(25);
 
   wrld->save(fout);
@@ -1274,7 +1272,7 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
   if(LoadProbe::enabled()) {
     size_t stored = 0;
     for(auto& i:visitedWorlds)
-      stored += i.storage.size();
+      stored += i.storedBytes();
     LoadProbe::mark("change_store_old",LoadProbe::msSince(probeT),"stored_bytes="+std::to_string(stored));
     }
 
@@ -1298,13 +1296,10 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
   setWorld(std::move(ret));
 
   probeT = LoadProbe::now();
-  if(!wss.isEmpty()) {
-    Tempest::MemReader rd {wss.storage.data(),wss.storage.size()};
-    Serialize          fin{rd};
-    wrld->load(fin);
-    }
+  if(!wss.isEmpty())
+    wss.restore(*wrld);
   if(LoadProbe::enabled())
-    LoadProbe::mark("change_restore_state",LoadProbe::msSince(probeT),"bytes="+std::to_string(wss.storage.size()));
+    LoadProbe::mark("change_restore_state",LoadProbe::msSince(probeT),"bytes="+std::to_string(wss.storedBytes()));
 
   // Hero placement uses the frame's waypoint namespace. Entry scripts keep the original name.
   const auto target=wrld->portalTarget(destination,wayPoint);

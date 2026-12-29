@@ -8,6 +8,7 @@
 
 #include <vector>
 #include <optional>
+#include <span>
 #include <unordered_set>
 #include <cstdint>
 #include <type_traits>
@@ -46,6 +47,8 @@ class SaveArchive {
       return implDirectorySize(s);
       }
 
+    void copyEntryFrom(SaveArchive& source,const std::string& name);
+    std::span<const uint8_t> readBlob(const std::string& name);
     std::optional<uint64_t> entrySize(const char* name);
     std::vector<std::string> entryNames(); // of an archive opened for reading
 

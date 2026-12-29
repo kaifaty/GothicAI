@@ -38,11 +38,16 @@ class WorldStateStorage final {
     bool                 isEmpty() const { return storage.empty(); }
     void                 save(Serialize& fout) const;
     void                 load(Serialize& fin);
+    void                 restore(World& world) const;
+    size_t               storedBytes() const { return storage.size(); }
 
     bool                 compareName(std::string_view name) const;
     bool                 owns(std::string_view world) const;
 
     std::string          name;
-    std::vector<uint8_t> storage;
     RegionalSave         region;
+
+  private:
+    std::string entry() const { return "worlds/"+name+".zip"; }
+    std::vector<uint8_t> storage; // Single-member archive ready for verbatim copy.
   };

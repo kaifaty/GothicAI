@@ -38,6 +38,7 @@
 #include "world/objects/npc.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "game/gamesession.h"
+#include "game/worldstatestorage.h"
 #include "game/serialize.h"
 #include "gamemusic.h"
 #include "graphics/mesh/protomesh.h"
@@ -1299,6 +1300,77 @@ components.define("ruins:rune_lock", {
       }
     const auto deadline=gothic.world()->tickCount()+1000;
     gothic.world()->execTriggerEvent({"CONTRACT_PENDING","contract",deadline,TriggerEvent::T_Trigger});
+    if(!profile.empty()) {
+      // The visited member survives closing the original device and saving
+      // again. Compare the inner archive, independent of outer ZIP timestamps.
+      auto writeParked=[](const WorldStateStorage& state) {
+        std::vector<uint8_t> slot;
+        {
+        Tempest::MemWriter writer(slot);
+        Serialize out(writer);
+        state.save(out);
+        out.setEntry("next");
+        out.write(uint32_t(42));
+        }
+        return slot;
+        };
+      WorldStateStorage reloaded;
+      std::vector<uint8_t> expected;
+      {
+      WorldStateStorage parked(*gothic.world());
+      reloaded.name=parked.name;
+      const auto slot=writeParked(parked);
+      Tempest::MemReader reader(slot);
+      Serialize in(reader);
+      reloaded.load(in);
+      const auto blob=in.readBlob("worlds/"+parked.name+".zip");
+      expected.assign(blob.begin(),blob.end());
+      }
+      const auto slot=writeParked(reloaded);
+      Tempest::MemReader reader(slot);
+      Serialize in(reader);
+      const auto blob=in.readBlob("worlds/"+reloaded.name+".zip");
+      require(std::ranges::equal(blob,expected),"parked world changed on resave");
+
+      // A stored member over the compression threshold detects accidental
+      // recompression. Force ZIP64 separately without a 65k-entry fixture.
+      const auto path="worlds/"+reloaded.name+".zip";
+      const auto length=uint32_t(expected.size());
+      expected.insert(expected.begin(),sizeof(length),0);
+      std::memcpy(expected.data(),&length,sizeof(length));
+      for(const bool large:{false,true}) {
+        mz_zip_archive zip{};
+        void* raw=nullptr;
+        size_t size=0;
+        require(mz_zip_writer_init_heap_v2(&zip,0,0,large ? MZ_ZIP_FLAG_WRITE_ZIP64 : 0) &&
+                mz_zip_writer_add_mem(&zip,path.c_str(),expected.data(),expected.size(),MZ_NO_COMPRESSION) &&
+                mz_zip_writer_finalize_heap_archive(&zip,&raw,&size),"cannot make parked ZIP fixture");
+        mz_zip_writer_end(&zip);
+        std::unique_ptr<void,decltype(&mz_free)> owner(raw,mz_free);
+        Tempest::MemReader src(static_cast<const uint8_t*>(raw),size);
+        Serialize input(src);
+        reloaded.load(input);
+        const auto copied=writeParked(reloaded);
+        Tempest::MemReader dst(copied);
+        Serialize output(dst);
+        require(std::ranges::equal(output.readBlob(path),blob) && output.setEntry("next"),"parked slot lost its payload");
+        if(!large) require(copied.size()>=expected.size(),"stored world was recompressed");
+        }
+      std::vector<uint8_t> invalid;
+      {
+      Tempest::MemWriter writer(invalid);
+      Serialize out(writer);
+      out.setEntry("worlds/ADDONWORLD.ZEN.zip");
+      out.write(std::vector<uint8_t>{1,2,3});
+      }
+      Tempest::MemReader bad(invalid);
+      Serialize damaged(bad);
+      WorldStateStorage other;
+      other.name="ADDONWORLD.ZEN";
+      bool rejected=false;
+      try { other.load(damaged); } catch(const std::runtime_error&) { rejected=true; }
+      require(rejected && other.isEmpty(),"invalid inner archive accepted");
+      }
     std::vector<uint8_t> bytes;
     {
     Tempest::MemWriter writer(bytes);

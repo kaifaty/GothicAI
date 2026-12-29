@@ -101,30 +101,57 @@ RegionalSave RegionalSave::checkSlot(Serialize& fin) {
 
 WorldStateStorage::WorldStateStorage(World &w)
   :name(w.name()),region(w.regionalSave()){
-  Tempest::MemWriter wr{storage};
-  Serialize          sr{wr};
-  w.save(sr);
+  std::vector<uint8_t> snapshot;
+  {
+  Tempest::MemWriter writer{snapshot};
+  Serialize inner{writer};
+  w.save(inner);
+  }
+  Tempest::MemWriter writer{storage};
+  SaveArchive packed{writer};
+  packed.setEntry(entry());
+  packed.write(snapshot);
   }
 
 void WorldStateStorage::save(Serialize &fout) const {
   region.save(fout);
-  fout.setEntry("worlds/",name,".zip");
-  fout.write(storage);
+  Tempest::MemReader reader{storage};
+  SaveArchive packed{reader};
+  fout.copyEntryFrom(packed,entry());
   }
 
 void WorldStateStorage::load(Serialize& fin) {
-  if(!fin.setEntry("worlds/",name,".zip"))
-    throw std::runtime_error("Missing visited world snapshot");
-  fin.read(storage);
+  std::vector<uint8_t> next;
+  {
+  Tempest::MemWriter writer{next};
+  SaveArchive packed{writer};
+  packed.copyEntryFrom(fin,entry());
+  }
+  Tempest::MemReader reader{next};
+  SaveArchive packed{reader};
+  const auto snapshot=packed.readBlob(entry());
+  Tempest::MemReader rd{snapshot.data(),snapshot.size()};
+  Serialize inner{rd};
+  if(!inner.setEntry("worlds/",name,"/world"))
+    throw std::runtime_error("Missing visited world state: "+name);
+  RegionalSave saved;
   if(const auto* frame=WorldRegions::find(name)) {
-    Tempest::MemReader rd{storage.data(),storage.size()};
-    Serialize inner{rd};
-    region=RegionalSave::read(inner,*frame);
+    saved=RegionalSave::read(inner,*frame);
     const auto outer=RegionalSave::read(fin,*frame);
-    // Stage 7 stored the visit record only inside the parked snapshot.
-    if(region!=outer && (outer.frame || inner.entrySize(storyEntry(*frame).c_str())!=2))
+    if(saved!=outer && (outer.frame || inner.entrySize(storyEntry(*frame).c_str())!=2))
       throw std::runtime_error("Conflicting regional save records");
     }
+  region=saved;
+  storage=std::move(next);
+  }
+
+void WorldStateStorage::restore(World& world) const {
+  Tempest::MemReader reader{storage};
+  SaveArchive packed{reader};
+  const auto snapshot=packed.readBlob(entry());
+  Tempest::MemReader rd{snapshot.data(),snapshot.size()};
+  Serialize inner{rd};
+  world.load(inner);
   }
 
 bool WorldStateStorage::owns(std::string_view world) const {

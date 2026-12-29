@@ -216,6 +216,13 @@ supported. If a process dies during staging, the previous manifest remains reada
 Remove the stale `.wcs.tmp` directory only after the writer exits. The offline
 simulation still builds the full logical roster. RPG v65 continues to embed
 visited worlds in the portable game archive and rejects damaged ZIP entries.
+[WorldStateStorage](../Jivat/common/game/worldstatestorage.cpp) keeps each visited
+world as one compressed ZIP member. A paired story region retains one shared
+snapshot. On load the engine checks the outer checksum and opens each inner
+world record in turn before retaining it. Only the destination is restored into
+live objects. Repeated saves and portal checkpoints copy compressed members
+without recompressing them. A ZIP64 input is repacked once when entering the
+ZIP32 cache. Replacing a portable slot still writes the bytes of every member.
 Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 

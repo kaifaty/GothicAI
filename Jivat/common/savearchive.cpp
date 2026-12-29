@@ -104,6 +104,37 @@ void SaveArchive::closeEntry() {
     throw std::runtime_error("unable to write entry in game archive");
   }
 
+// Copy an immutable member verbatim, including its compression and checksum.
+// The destination owns all bytes even after the source slot is replaced.
+void SaveArchive::copyEntryFrom(SaveArchive& source,const std::string& name) {
+  mz_uint32 id=0;
+  if(!fout || !source.fin || !mz_zip_reader_locate_file_v2(&source.impl,name.c_str(),nullptr,MZ_ZIP_FLAG_CASE_SENSITIVE,&id))
+    throw std::runtime_error("missing game archive entry: "+name);
+  implSetEntry(name);
+  // miniz cannot clone a member from a ZIP64 slot into a ZIP32 cache.
+  // Normalize this one member once, even when only the entry count required ZIP64.
+  if(mz_zip_is_zip64(&source.impl) && !mz_zip_is_zip64(&impl)) {
+    if(!source.implSetEntry(name))
+      throw std::runtime_error("expected a validated game archive entry: "+name);
+    writeBytes(source.entryBuf.data(),source.entryBuf.size());
+    return;
+    }
+  if(!mz_zip_writer_add_from_zip_reader(&impl,&source.impl,id))
+    throw std::runtime_error("cannot copy game archive entry: "+name);
+  }
+
+// A serialized byte vector occupies this entire entry. The view is valid
+// until the next entry is opened on this archive.
+std::span<const uint8_t> SaveArchive::readBlob(const std::string& name) {
+  if(!fin || !implSetEntry(name))
+    throw std::runtime_error("missing game archive entry: "+name);
+  uint32_t size=0;
+  read(size);
+  if(size==0 || size!=entryBuf.size()-readOffset)
+    throw std::runtime_error("invalid game archive blob: "+name);
+  return std::span<const uint8_t>(entryBuf).subspan(readOffset);
+  }
+
 std::optional<uint64_t> SaveArchive::entrySize(const char* name) {
   const int id=mz_zip_reader_locate_file(&impl,name,nullptr,0);
   if(id<0)
