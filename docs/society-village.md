@@ -1347,3 +1347,9 @@ repeatable time, food, coin and escrow accounting. Stop on new severe
 hunger or an individual loss of 365 hours. Accept smaller explained local
 losses for better overall access. Inspect the prior buyer cohort and both
 shops even when total hunger improves.
+
+**Control before the second run.** The first sweep changed notice reach
+and the number of offers together. Expect the one-hop single-offer control
+to reproduce most of the damage, and multiple nearby offers to preserve
+v7. A change between single and compare would isolate competition. Give
+the job group one economic menu allowance in every arm.

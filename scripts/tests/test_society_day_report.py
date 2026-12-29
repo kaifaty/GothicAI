@@ -240,7 +240,7 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
     monkeypatch.setattr(village.subprocess, "run", lambda cmd, check: calls.append(cmd))
     monkeypatch.setattr(village, "summarize", lambda path, seed, layout, mode, days: [{"layout": layout}])
     policies = ("closed", "spot", "spot-open", "advance", "advance-open")
-    offers = ("first", "compare", "counter")
+    offers = ("first", "single", "nearby", "compare", "counter")
     for name, options, expected in (
         ("default", [], "rotate"),
         ("current", ["--profile", "current"], "rotate"),

@@ -123,7 +123,7 @@ def main():
     parser.add_argument("--skilled-shift", action="store_true", help="scale field output with farming practice")
     parser.add_argument("--mentoring", action="store_true", help="allow mentoring on skilled field shifts")
     parser.add_argument("--shift-pay", choices=("cash", "food", "mixed"), help="compare two-meal wages")
-    parser.add_argument("--local-offers", choices=("first", "compare", "counter"),
+    parser.add_argument("--local-offers", choices=("first", "single", "nearby", "compare", "counter"),
                         help="show the first local job, compare bids or allow a retention bid")
     args = parser.parse_args()
     if args.export_market and args.field_shift:

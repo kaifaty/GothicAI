@@ -1366,6 +1366,8 @@ struct ShopDemand {
     }
   };
 
+enum class LocalOffers { First, Single, Nearby, Compare, Counter };
+
 struct Sim {
   bool trackDemand=false, planDemand=false;
   std::map<uint32_t,ShopDemand> demand;
@@ -1379,7 +1381,7 @@ struct Sim {
   bool fieldShift=false; // Village trial: the shop owns the output of a paid field hour.
   bool skilledShift=false;
   bool mentoring=false;
-  bool compareOffers=false, counterOffers=false;
+  LocalOffers localOffers=LocalOffers::First;
   struct Renewal {
     uint32_t worker;
     bool quoted=false;

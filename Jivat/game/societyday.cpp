@@ -223,7 +223,7 @@ int usage() {
                       "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only "
                       "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] "
                       "[--export-market | --export-policy closed|spot|spot-open|advance|advance-open] "
-                      "[--field-shift [--skilled-shift [--mentoring]] [--shift-pay cash|food|mixed]] [--local-offers first|compare|counter] "
+                      "[--field-shift [--skilled-shift [--mentoring]] [--shift-pay cash|food|mixed]] [--local-offers first|single|nearby|compare|counter] "
                       "[--demand-plan shelf|history] [--civic-seller <npc_key> [--counter solo|relay|daily|weekly|rotate] [--meal-aid]] "
                       "[--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
@@ -373,9 +373,10 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--skilled-shift requires --field-shift");
     if(mentoring && (!skilledShift || (shiftPay && *shiftPay!="cash")))
       throw std::runtime_error("--mentoring requires --skilled-shift and cash wages");
-    if(localOffers && ((*localOffers!="first" && *localOffers!="compare" && *localOffers!="counter") ||
+    if(localOffers && ((*localOffers!="first" && *localOffers!="single" && *localOffers!="nearby" &&
+                        *localOffers!="compare" && *localOffers!="counter") ||
                        (shiftPay && *shiftPay!="cash")))
-      throw std::runtime_error("--local-offers requires first, compare or counter and cash wages");
+      throw std::runtime_error("--local-offers requires first, single, nearby, compare or counter and cash wages");
     if(shiftPay && (!fieldShift || (*shiftPay!="cash" && *shiftPay!="food" && *shiftPay!="mixed") ||
                     w.config.social.baseMealPrice<1 || w.config.social.baseMealPrice>(Society::HireMax-Society::HireBase)/2))
       throw std::runtime_error("--shift-pay requires cash, food or mixed, --field-shift and a representable two-meal wage");
@@ -453,8 +454,14 @@ int main(int argc, char** argv) {
     sim.fieldShift = fieldShift;
     sim.skilledShift = skilledShift;
     sim.mentoring = mentoring;
-    sim.compareOffers = localOffers=="compare" || localOffers=="counter";
-    sim.counterOffers = localOffers=="counter";
+    if(localOffers=="single")
+      sim.localOffers = Society::LocalOffers::Single;
+    else if(localOffers=="nearby")
+      sim.localOffers = Society::LocalOffers::Nearby;
+    else if(localOffers=="compare")
+      sim.localOffers = Society::LocalOffers::Compare;
+    else if(localOffers=="counter")
+      sim.localOffers = Society::LocalOffers::Counter;
     sim.trackDemand = demandPlan.has_value();
     sim.planDemand = demandPlan=="history";
     sim.matchedPay = shiftPay.has_value();
