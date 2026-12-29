@@ -7,13 +7,13 @@ entry in SOURCES; the rumor desk, the situation and witness warnings use that sa
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
 
 from .chronicle import Chronicle, Fact
 from .llm import Tool, ToolCall
-from .protocol import Snapshot
+from .protocol import ModFactEntry, Snapshot
 from .turn import ToolOutcome
 from .worldpack import default_bounty
 
@@ -569,11 +569,8 @@ class PeopleKnowledge:
             known[key] = entry
         return list(reversed(known.values()))
 
-    def context(self, npc: str, *, participant: int | None = None) -> str | None:
-        entries = self.of(npc)
-        if participant is not None:
-            subject = _participant_subject(participant)
-            entries = [entry for entry in entries if entry.subject == subject]
+    @staticmethod
+    def _lines(entries: list[PersonKnowledge], names: tuple[str, ...]) -> list[str]:
         lines = []
         for entry in entries[:SHOWN]:
             source = source_kind(entry.kind)
@@ -582,11 +579,72 @@ class PeopleKnowledge:
                 else f"со слов: {entry.source_name}"
             )
             description = entry.description()
-            if entry.kind == "blamed" and entry.direct and entry.about in self._names(npc):
+            if entry.kind == "blamed" and entry.direct and entry.about in names:
                 prefix = f"{entry.about_name} считает, что "
                 if description.startswith(prefix):
                     description = "ты считаешь, что " + description.removeprefix(prefix)
             lines.append(f"- {description} ({how})")
+        return lines
+
+    @staticmethod
+    def participant_context(addressee: str, participant: int, facts: tuple[ModFactEntry, ...]) -> str:
+        """Project one host snapshot without writing anything to the single-player journal."""
+        subject = _participant_subject(participant)
+        shared: list[str] = []
+        personal: list[PersonKnowledge] = []
+        disposition = "neutral"
+        for fact in facts:
+            if fact.scope == "global":
+                shared.append(fact.text)
+                continue
+            if fact.scope != "npc" or fact.subject != subject:
+                continue
+            tags: dict[str, str] = {}
+            witnesses: dict[str, str] = {}
+            reports: list[tuple[str, str]] = []
+            for tag in fact.tags:
+                key, _, value = tag.partition(":")
+                if key == "witness" and value:
+                    entity, _, name = value.partition(":")
+                    if not entity.isdecimal() or not 0 < int(entity) < 2**64:
+                        raise ValueError("Invalid witness entity")
+                    witnesses[entity] = name or entity
+                elif key == "report":
+                    sender, _, receiver = value.partition(":")
+                    reports.append((sender, receiver))
+                elif key in ("actor", "target", "attitude"):
+                    if key in tags:
+                        raise ValueError("Duplicate participant deed tag")
+                    tags[key] = value
+            target = tags.get("target", "")
+            deed = participant_deed(
+                fact.fact_id, participant, tags.get("actor", ""), fact.text,
+                target=target, target_name=target, witnesses=witnesses, day=fact.t // 86_400_000,
+            )
+            observed = {event.source: event for event in source_events(deed)}
+            entry = observed.get(addressee)
+            if entry is None:
+                # A report has to name an actual witness of this very deed.
+                entry = next((replace(observed[src], direct=False) for src, dst in reports
+                              if src in observed and dst == addressee), None)
+            if entry is None:
+                continue
+            personal.append(entry)
+            disposition = tags.get("attitude", "neutral")
+            if disposition not in ("positive", "negative", "neutral"):
+                raise ValueError("Invalid participant disposition")
+        personal.reverse()
+        lines = [f"Disposition: {disposition}"]
+        lines.extend(f"Shared fact: {text}" for text in shared[-SHOWN:])
+        lines.extend(PeopleKnowledge._lines(personal, (addressee,)))
+        return "\n".join(lines)
+
+    def context(self, npc: str, *, participant: int | None = None) -> str | None:
+        entries = self.of(npc)
+        if participant is not None:
+            subject = _participant_subject(participant)
+            entries = [entry for entry in entries if entry.subject == subject]
+        lines = self._lines(entries, self._names(npc))
         blocks = ["Что ты знаешь о людях вокруг:\n" + "\n".join(lines)] if lines else []
         if participant is None and (fame := self._fame_context(npc)):
             blocks.append(fame)

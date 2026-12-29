@@ -6,7 +6,7 @@ from gothic_ai.chronicle import Chronicle
 from gothic_ai.identity import Identities
 from gothic_ai.memory import MemoryStore
 from gothic_ai.people_knowledge import SOURCES, PeopleKnowledge, participant_deed
-from gothic_ai.protocol import Session
+from gothic_ai.protocol import ModFactEntry, Session
 from gothic_ai.social import DAY, Rumor, Rumors, Social
 from tests.fake_game import FakeGame, connected
 from tests.test_chronicle import Link
@@ -188,3 +188,21 @@ async def test_participant_deeds_require_a_source_and_follow_the_save_branch():
     assert people.context(LOBART, participant=22) is None
     assert people.context(VINO, participant=22) is None
     assert len(journal.facts("participant_deed")) == 1
+
+
+def test_participant_snapshot_respects_identity_and_requires_a_real_reporter():
+    merchant = "3"
+    shared = ModFactEntry(fact_id="market", text="Market open")
+    theft = ModFactEntry(
+        fact_id="cup", scope="npc", subject="PARTICIPANT:22", text="took a cup",
+        tags=["actor:Jan", "target:3", "attitude:negative", "witness:4:GUARD", "report:5:3"],
+    )
+    project = PeopleKnowledge.participant_context
+    assert project(merchant, 22, (shared, theft)) == "Disposition: neutral\nShared fact: Market open"
+    assert "ты видел это сам" in project("4", 22, (theft,))
+    reported = theft.model_copy(update={"tags": [*theft.tags, "report:4:3"]})
+    heard = project(merchant, 22, (reported,))
+    assert "Disposition: negative" in heard and "took a cup" in heard and "со слов: GUARD" in heard
+    assert project("5", 22, (reported,)) == "Disposition: neutral"
+    assert project(merchant, 11, (reported,)) == "Disposition: neutral"
+    assert project(merchant, 22, ()) == "Disposition: neutral"
