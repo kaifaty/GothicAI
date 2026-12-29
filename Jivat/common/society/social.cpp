@@ -10,6 +10,10 @@
 #include <string_view>
 
 namespace Society {
+namespace detail {
+int32_t bestSupplyBid(const Sim& sim, uint32_t npc, bool tools);
+}
+
 namespace {
 
 constexpr int32_t MoodMin = -10000;
@@ -1258,31 +1262,70 @@ void reviewSupply(Sim& sim, uint32_t shop, Time deadline) {
   recordFlow(sim,shop,&SocialFlows::orderLocked,2*wage);
   }
 
-// Weekly collection at the producer. Keep one lot before the ordinary spoilage pass.
+// A bid reserves the buyer's money and one pickup slot. Local demand can
+// still consume the crop before collection, in which case there is no payout.
 void collectExports(Sim& sim) {
   const auto day = (sim.s.now-sim.world->startTime())/DaySeconds;
-  if(day<=0 || day%7!=0)
-    return;
   auto& ss = sim.s.social;
-  const auto n = uint32_t(sim.world->npcs.size());
-  for(uint32_t offset=0, bid=6; offset<n && bid>=3 && sim.exportBudget>=bid; ++offset) {
-    const auto i = uint32_t((day/7-1+offset)%n);
-    if(ss.foodCargo[i]<2 || ss.foodStock[i]<2 || !isHumanActive(sim,i) || ss.privateJobs.count(i))
-      continue;
+  const auto eligible = [&](uint32_t i) {
+    if(!isHumanActive(sim,i) || ss.foodStock[i]<2 || ss.privateJobs.count(i))
+      return false;
     const auto* act = chosenActivity(sim.s,i);
-    if(act && !sim.cooking.empty() && act->kind==sim.hearthKind)
-      continue;
+    return !act || sim.cooking.empty() || act->kind!=sim.hearthKind;
+    };
+  const auto trace = [&](uint32_t i, const char* event, int bid) {
+    if(sim.traceMarket)
+      marketEvent(sim,i,event,NoNpc,1).price = bid;
+    };
+  const auto collect = [&](uint32_t i, int bid) {
     takeFood(sim,Store::Cargo,i);
     --ss.foodCargo[i];
     --ss.goodsStock[i];
     sim.exportBudget -= bid;
-    ss.gold[i] += int32_t(bid);
+    ss.gold[i] += bid;
     recordFlow(sim,i,&SocialFlows::goodsSold);
     recordFlow(sim,i,&SocialFlows::goodsRevenue,bid);
     recordFlow(sim,i,&SocialFlows::exportLots);
     recordFlow(sim,i,&SocialFlows::exportRevenue,bid);
-    if(sim.traceMarket)
-      marketEvent(sim,i,"export",NoNpc,1).price = bid;
+    trace(i,"export",bid);
+    };
+  if(sim.advanceExport && sim.exportDue && sim.s.now>=sim.exportDue) {
+    for(const auto& [i,bid]:sim.exportOrders) {
+      if(sim.s.now!=sim.exportDue || ss.foodCargo[i]<=sim.keepExportLot)
+        trace(i,"export_expire",bid);
+      else if(!eligible(i))
+        trace(i,"export_cancel",bid);
+      else
+        collect(i,bid);
+      }
+    sim.exportOrders.clear();
+    sim.exportWorked.clear();
+    sim.exportDue = 0;
+    }
+  const auto pickup = day+int(sim.advanceExport);
+  if(pickup<=0 || pickup%7!=0 || sim.exportDue)
+    return;
+  const auto n = uint32_t(sim.world->npcs.size());
+  auto available = sim.exportBudget;
+  int bid = 6;
+  for(uint32_t offset=0; offset<n && bid>=3 && available>=bid; ++offset) {
+    const auto i = uint32_t((pickup/7-1+offset)%n);
+    if(sim.advanceExport) {
+      if(!ss.foodCargo[i] && (i>=sim.flows.size() || !sim.flows[i].harvested))
+        continue;
+      if(!eligible(i) || detail::bestSupplyBid(sim,i,false)>bid) {
+        trace(i,"export_refuse",bid);
+        continue;
+        }
+      sim.exportOrders.emplace(i,bid);
+      sim.exportDue = sim.s.now+DaySeconds;
+      trace(i,"export_accept",bid);
+      } else {
+      if(ss.foodCargo[i]<=sim.keepExportLot || !eligible(i))
+        continue;
+      collect(i,bid);
+      }
+    available -= bid;
     --bid;
     }
   }
@@ -3403,7 +3446,14 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
         // A producer buffers one speculative lot. Extra output needs a funded bid.
         const auto bid = bestSupplyBid(sim,npc,!harvest);
         const int lots = harvest ? ss.foodCargo[npc] : ss.goodsStock[npc]-ss.foodCargo[npc];
-        if(lots>=(bid ? 4 : 1) || ss.goodsStock[npc]>=16) {
+        // An outside order justifies one extra lot, never faster harvesting.
+        // Count only time after acceptance and stop backing production once
+        // this order has used its one extra block, even if sold locally.
+        const bool extra = harvest && !bid && lots<2 && sim.keepExportLot &&
+                           sim.exportOrders.count(npc) && !sim.exportWorked.count(npc) &&
+                           sim.s.now<=sim.exportDue && sim.s.now-durationSec>=sim.exportDue-DaySeconds;
+        const int limit = bid ? 4 : extra ? 2 : 1;
+        if(lots>=limit || ss.goodsStock[npc]>=16) {
           recordFlow(sim,npc,&SocialFlows::supplyFull);
           return;
           }
@@ -3427,8 +3477,13 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
           durationSec += pending.seconds;
           ss.fieldProgress.erase(npc);
           }
-        const int room = std::min((bid ? 4 : 1)-lots,16-int(ss.goodsStock[npc]));
+        const int room = std::min(limit-lots,16-int(ss.goodsStock[npc]));
         const auto made = uint8_t(std::min<Time>(room,durationSec/perLot));
+        if(extra && lots+made>1) {
+          sim.exportWorked.insert(npc);
+          if(sim.traceMarket)
+            marketEvent(sim,npc,"export_work",NoNpc,perLot).price = sim.exportOrders.at(npc);
+          }
         ss.goodsStock[npc] += made;
         recordFlow(sim,npc,&SocialFlows::goodsMade,made);
         if(harvest) {

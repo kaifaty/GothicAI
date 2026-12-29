@@ -3247,6 +3247,57 @@ int main() {
           Society::detail::onSocialEvent(village,0);
           check(stock.foodCargo[5]==2 && sales.exportLots==1,"an empty outside purse cannot buy another lot");
         }
+        {
+          auto village = Society::makeSim(wMage,cfg);
+          village.flows.resize(wMage.npcs.size());
+          village.advanceExport = true;
+          village.exportBudget = 6;
+          auto& stock = village.s.social;
+          stock.gold[0] = stock.gold[1] = stock.gold[5] = 0;
+          stock.goodsStock[5] = stock.foodCargo[5] = 2;
+          stock.foodStock[5] = 2;
+          village.s.now = wMage.startTime()+6*Society::DaySeconds;
+          Society::detail::onSocialEvent(village,0);
+          const auto due = village.s.now+Society::DaySeconds;
+          check(village.exportOrders.size()==1 && village.exportOrders.count(5) && village.exportOrders.at(5)==6 &&
+                village.exportDue==due && village.exportBudget==6 && !stock.gold[5] && stock.foodCargo[5]==1,
+                "one funded pickup reserves the purse without paying or preventing daily spoilage");
+          auto shortfall = village;
+          shortfall.s.now = due;
+          Society::detail::onSocialEvent(shortfall,0);
+          check(shortfall.exportOrders.empty() && shortfall.exportBudget==6 && !shortfall.flows[5].exportLots &&
+                shortfall.flows[5].cargoSpoiled==2,"an unmet order leaves the last lot to local spoilage");
+          auto open = village;
+          open.keepExportLot = false;
+          open.s.now = due;
+          Society::detail::onSocialEvent(open,0);
+          check(open.flows[5].exportLots==1 && !open.s.social.foodCargo[5] && !open.exportBudget,
+                "without a local reserve the same pickup can buy the last lot");
+          village.s.now += 3600;
+          Society::detail::socialOnNeedFilled(village,5,crop,3600);
+          check(stock.foodCargo[5]==2 && village.flows[5].harvested==1 && !stock.gold[5],
+                "advance demand supports a second lot only after real unpaid field work");
+          for(bool late:{false,true}) {
+            auto failed = village;
+            if(!late)
+              failed.s.social.foodStock[5] = 1;
+            failed.s.now = due+(late ? Society::DaySeconds : 0);
+            Society::detail::onSocialEvent(failed,0);
+            check(failed.exportOrders.empty() && failed.exportBudget==6 && !failed.s.social.gold[5] &&
+                  !failed.flows[5].exportLots && failed.s.social.foodCargo[5]==1,
+                  "cancellation or missed pickup releases the bid without taking goods");
+            }
+          village.s.now = due;
+          Society::detail::onSocialEvent(village,0);
+          check(village.exportOrders.empty() && !village.exportBudget && stock.gold[5]==6 &&
+                village.flows[5].exportLots==1 && !stock.foodCargo[5] && village.flows[5].cargoSpoiled==2,
+                "pickup pays exactly once before the retained lot spoils");
+          village.s.now += 6*Society::DaySeconds;
+          stock.goodsStock[5] = stock.foodCargo[5] = 2;
+          Society::detail::onSocialEvent(village,0);
+          check(village.exportOrders.empty() && village.flows[5].exportLots==1,
+                "an exhausted buyer cannot place next week's order");
+        }
         auto replacement = Society::makeSim(wMage,cfg);
         replacement.flows.resize(wMage.npcs.size());
         for(auto shop:{0u,1u})
