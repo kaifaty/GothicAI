@@ -141,12 +141,11 @@ class WaterVolumes final {
       };
 
     struct ActiveFlowPort final {
-      Tempest::Vec3 pos    = {};
-      float         radius = 0.f;
-      float         radSq  = 0.f;
-      Tempest::Vec3 flow   = {};
-      float         rate   = 0.f;
-      float         sign   = 1.f;
+      Tempest::Vec3 pos        = {};
+      float         radius     = 0.f;
+      float         radSq      = 0.f;
+      Tempest::Vec3 flow       = {};
+      float         signedRate = 0.f;
       };
 
     struct BodyFlowIndex final {

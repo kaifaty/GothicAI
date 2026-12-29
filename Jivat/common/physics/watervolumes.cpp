@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <unordered_map>
 
 namespace {
@@ -348,24 +349,101 @@ void WaterVolumes::updateBodyFlowFlag(size_t bodyIdx) {
   idx.invCellZ = 0.f;
   idx.hasGrid  = false;
 
-  auto appendPort = [&](const Port& p, float sign) {
+  struct CoincidentPortKey final {
+    uint32_t px = 0;
+    uint32_t py = 0;
+    uint32_t pz = 0;
+    uint32_t r  = 0;
+    bool operator==(const CoincidentPortKey& o) const noexcept {
+      return px == o.px && py == o.py && pz == o.pz && r == o.r;
+      }
+    };
+
+  struct CoincidentPortKeyHash final {
+    size_t operator()(const CoincidentPortKey& k) const noexcept {
+      size_t h = std::hash<uint32_t>{}(k.px);
+      auto mix = [&](uint32_t v) {
+        h ^= std::hash<uint32_t>{}(v) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+        };
+      mix(k.py);
+      mix(k.pz);
+      mix(k.r);
+      return h;
+      }
+    };
+
+  uint32_t floatBitsNormZero(float v) noexcept {
+    if(v == 0.f)
+      v = 0.f;
+    uint32_t bits = 0;
+    std::memcpy(&bits, &v, sizeof(bits));
+    return bits;
+    }
+
+  struct AccumFlowPort final {
+    Tempest::Vec3 pos        = {};
+    float         radius     = 0.f;
+    double        flowX      = 0.0;
+    double        flowY      = 0.0;
+    double        flowZ      = 0.0;
+    double        signedRate = 0.0;
+    };
+
+  std::vector<AccumFlowPort> mergedPorts;
+  std::unordered_map<CoincidentPortKey, size_t, CoincidentPortKeyHash> coincidentMap;
+
+  auto appendPort = [&](const Port& p, double sign) {
     if(!portCanFlow(p))
       return;
-    ActiveFlowPort ap;
-    ap.pos    = p.pos;
-    ap.radius = p.radius;
-    ap.radSq  = p.radius * p.radius;
-    ap.flow   = sanitizeFlowVec3(p.flow);
-    ap.rate   = sanitizeFiniteClamp(p.rate, 0.f, kMaxPortRateCmS, 0.f);
-    ap.sign   = sign;
-    if(std::isfinite(ap.radSq) && ap.radSq > 0.f)
-      idx.ports.push_back(ap);
+    const float radSq = p.radius * p.radius;
+    if(!std::isfinite(radSq) || radSq <= 0.f)
+      return;
+    const Tempest::Vec3 portFlow = sanitizeFlowVec3(p.flow);
+    const double addRate = (portFlow.quadLength() > 0.f)
+        ? 0.0
+        : sign * double(sanitizeFiniteClamp(p.rate, 0.f, kMaxPortRateCmS, 0.f));
+
+    const CoincidentPortKey key{
+      floatBitsNormZero(p.pos.x),
+      floatBitsNormZero(p.pos.y),
+      floatBitsNormZero(p.pos.z),
+      floatBitsNormZero(p.radius)
+      };
+    const auto [it, inserted] = coincidentMap.emplace(key, mergedPorts.size());
+    if(inserted) {
+      AccumFlowPort ap;
+      ap.pos        = p.pos;
+      ap.radius     = p.radius;
+      ap.flowX      = double(portFlow.x);
+      ap.flowY      = double(portFlow.y);
+      ap.flowZ      = double(portFlow.z);
+      ap.signedRate = addRate;
+      mergedPorts.push_back(ap);
+      } else {
+      auto& ap = mergedPorts[it->second];
+      ap.flowX      += double(portFlow.x);
+      ap.flowY      += double(portFlow.y);
+      ap.flowZ      += double(portFlow.z);
+      ap.signedRate += addRate;
+      }
     };
 
   for(const size_t srcIdx : bodySourceIndices_[bodyIdx])
-    appendPort(sources_[srcIdx], 1.f);
+    appendPort(sources_[srcIdx], 1.0);
   for(const size_t snkIdx : bodySinkIndices_[bodyIdx])
-    appendPort(sinks_[snkIdx], -1.f);
+    appendPort(sinks_[snkIdx], -1.0);
+
+  idx.ports.reserve(mergedPorts.size());
+  for(const auto& mp : mergedPorts) {
+    ActiveFlowPort ap;
+    ap.pos        = mp.pos;
+    ap.radius     = mp.radius;
+    ap.radSq      = mp.radius * mp.radius;
+    ap.flow       = Tempest::Vec3(float(mp.flowX), float(mp.flowY), float(mp.flowZ));
+    ap.signedRate = float(mp.signedRate);
+    if(ap.flow.quadLength() > 0.f || (std::isfinite(ap.signedRate) && ap.signedRate != 0.f))
+      idx.ports.push_back(ap);
+    }
 
   const bool hasAmbient = sanitizeFlowVec3(bodies_[bodyIdx].flow).quadLength() > 0.f;
   bodyMayFlow_[bodyIdx] = (hasAmbient || !idx.ports.empty()) ? 1u : 0u;
@@ -387,7 +465,9 @@ void WaterVolumes::updateBodyFlowFlag(size_t bodyIdx) {
   if(idx.ports.size() <= 8)
     return;
 
-  constexpr size_t kMaxLocalCellSpan = 8;
+  constexpr size_t kMaxLocalCellSpan    = 8;
+  constexpr size_t kMaxPortsPerFlowCell = 16;
+  constexpr size_t kMaxGlobalFlowPorts  = 16;
   const float spanX = std::max(1.f, idx.maxCm.x - idx.minCm.x);
   const float spanZ = std::max(1.f, idx.maxCm.z - idx.minCm.z);
   idx.invCellX = float(BodyFlowIndex::kGridDim) / spanX;
@@ -413,13 +493,16 @@ void WaterVolumes::updateBodyFlowFlag(size_t bodyIdx) {
     size_t cx0 = 0, cx1 = 0, cz0 = 0, cz1 = 0;
     cellRange(idx.ports[pi], cx0, cx1, cz0, cz1);
     if((cx1 - cx0 + 1) > kMaxLocalCellSpan || (cz1 - cz0 + 1) > kMaxLocalCellSpan) {
-      idx.globalIndices.push_back(uint32_t(pi));
+      if(idx.globalIndices.size() < kMaxGlobalFlowPorts)
+        idx.globalIndices.push_back(uint32_t(pi));
       continue;
       }
     for(size_t cz = cz0; cz <= cz1; ++cz) {
       const size_t row = cz * BodyFlowIndex::kGridDim;
-      for(size_t cx = cx0; cx <= cx1; ++cx)
-        ++counts[row + cx];
+      for(size_t cx = cx0; cx <= cx1; ++cx) {
+        if(counts[row + cx] < kMaxPortsPerFlowCell)
+          ++counts[row + cx];
+        }
       }
     }
 
@@ -436,8 +519,11 @@ void WaterVolumes::updateBodyFlowFlag(size_t bodyIdx) {
       continue;
     for(size_t cz = cz0; cz <= cz1; ++cz) {
       const size_t row = cz * BodyFlowIndex::kGridDim;
-      for(size_t cx = cx0; cx <= cx1; ++cx)
-        idx.cellPortIds[cursors[row + cx]++] = uint32_t(pi);
+      for(size_t cx = cx0; cx <= cx1; ++cx) {
+        const size_t cell = row + cx;
+        if(cursors[cell] < idx.cellOffsets[cell + 1])
+          idx.cellPortIds[cursors[cell]++] = uint32_t(pi);
+        }
       }
     }
   idx.hasGrid = true;
@@ -468,13 +554,11 @@ Tempest::Vec3 WaterVolumes::computeFlowAt(size_t bodyIdx, const Tempest::Vec3& p
       return;
     const float dist   = std::sqrt(distSq);
     const float weight = 1.f - dist / ap.radius;
-    if(ap.flow.quadLength() > 0.f) {
+    if(ap.flow.quadLength() > 0.f)
       accum += ap.flow * weight;
-      return;
-      }
-    if(dist > 1e-4f && ap.rate > 0.f) {
-      const Tempest::Vec3 dir = delta * (ap.sign / dist);
-      accum += dir * (ap.rate * weight);
+    if(dist > 1e-4f && ap.signedRate != 0.f) {
+      const Tempest::Vec3 dir = delta * (1.f / dist);
+      accum += dir * (ap.signedRate * weight);
       }
     };
 

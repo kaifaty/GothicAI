@@ -830,6 +830,49 @@ void testPhysicsWaterVolumes() {
     CHECK(!emptyDyn.waterRay({0.f, 50.f, 0.f}, {0.f, -50.f, 0.f}, queriedSurf));
   }
 
+  // 1l. PRRT_kwDOVE4YF87KJCdZ: Coincident port collapsing & overlap bounds.
+  {
+    WaterVolumes overlapVols;
+    WaterVolumes::Body ob;
+    ob.id           = "phys:overlap_basin";
+    ob.shape        = WaterVolumes::Shape::Box;
+    ob.center       = {0.f, 100.f, 0.f};
+    ob.halfExtents  = {10000.f, 100.f, 10000.f};
+    ob.defaultLevel = 80.f;
+    ob.level        = 80.f;
+    ob.minLevel     = 0.f;
+    ob.maxLevel     = 200.f;
+
+    std::vector<WaterVolumes::Port> oSources(512);
+    std::vector<WaterVolumes::Port> oSinks(512);
+    for(size_t i = 0; i < 512; ++i) {
+      oSources[i].id      = "phys:osrc_" + std::to_string(i);
+      oSources[i].bodyId  = "phys:overlap_basin";
+      oSources[i].pos     = {0.f, 50.f, 0.f};
+      oSources[i].radius  = 5000.f;
+      oSources[i].rate    = 10.f;
+      oSources[i].enabled = true;
+
+      oSinks[i].id        = "phys:osnk_" + std::to_string(i);
+      oSinks[i].bodyId    = "phys:overlap_basin";
+      oSinks[i].pos       = {0.f, 50.f, 0.f};
+      oSinks[i].radius    = 5000.f;
+      oSinks[i].rate      = 10.f;
+      oSinks[i].enabled   = true;
+      }
+
+    overlapVols.setBodiesAndPorts({ob}, oSources, oSinks);
+    CHECK(!overlapVols.bodyMayFlow(0));
+
+    for(auto& sk : oSinks)
+      sk.rate = 2.f;
+    overlapVols.setBodiesAndPorts({ob}, oSources, oSinks);
+    CHECK(overlapVols.bodyMayFlow(0));
+    const auto sNet = overlapVols.sample({1000.f, 50.f, 0.f});
+    // Net signedRate = 512 * (10 - 2) = 4096; weight at 1000/5000 = 0.8 -> 3276.8 cm/s
+    CHECK(sNet.submerged && std::fabs(sNet.flowCmS.x - 3276.8f) < 1.f);
+  }
+
   std::cout << "PASS: physics WaterVolumes (waterRay, ceiling occlusion, flow, viscosity, sleep wake & sweep)\n";
   }
 
