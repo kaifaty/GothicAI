@@ -61,6 +61,52 @@ uint16_t addHearths(Society::World& w) {
   return kind;
   }
 
+// The final resident has one home entry. Appending a second entry leaves every
+// other resident's offsets intact and uses ordinary travel to reach the square.
+constexpr uint32_t ReliefNpc = 29;
+
+uint32_t prepareCounter(Society::World& w,const std::string& seller,bool relay) {
+  using namespace Society;
+  auto& n = w.npcs;
+  auto& r = w.routines;
+  const auto idle = w.offDutyState;
+  uint32_t shop = NoNpc;
+  for(uint32_t i=0; i<n.size(); ++i)
+    if(n.key[i]==seller)
+      shop = i;
+  if(n.size()!=ReliefNpc+1 || w.people!=n.size() || shop>=ReliefNpc || w.entryCount(shop)!=2 ||
+     idle==NoState || w.stateNames[idle]!="ZS_STAND_WP" || !w.npcNeeds[shop])
+    throw std::runtime_error("--counter needs an assigned 30-person village with a scheduled seller");
+  const auto k = n.routineBegin[shop];
+  const auto point = r.point[k];
+  if(point>=w.points.size() || !w.points.name[point].ends_with("_SQUARE") || r.state[k]!=idle ||
+     r.start[k]!=8*60 || r.end[k]!=18*60 || r.state[k+1]!=idle || r.point[k+1]!=n.startPoint[shop] ||
+     r.start[k+1]!=18*60 || r.end[k+1]!=8*60)
+    throw std::runtime_error("--counter needs a seller scheduled on the square from 08:00 to 18:00");
+  if(!relay)
+    return shop;
+  if(w.entryCount(ReliefNpc)!=1 || !decides(w,ReliefNpc) || !w.npcNeeds[ReliefNpc] ||
+     r.start.back()!=0 || r.end.back()!=0 || r.state.back()!=idle || r.point.back()!=n.startPoint.back() ||
+     r.point.back()>=w.points.size() || !w.points.name[r.point.back()].starts_with("HOME_"))
+    throw std::runtime_error("--counter relay needs a free final resident with one home entry");
+  r.start.back() = 22*60;
+  r.end.back() = 18*60;
+  r.start.push_back(18*60);
+  r.end.push_back(22*60);
+  r.state.push_back(idle);
+  r.point.push_back(point);
+  r.pointName.push_back(w.points.name[point]);
+  ++w.peopleEntries;
+  ++n.routineBegin.back();
+  // Before the first transition, entryAt wraps to the previous day's home entry.
+  n.timelineMinute.back() = 18*60;
+  n.timelineEntry.back() = 1;
+  n.timelineMinute.push_back(22*60);
+  n.timelineEntry.push_back(0);
+  ++n.timelineBegin.back();
+  return shop;
+  }
+
 double since(Clock::time_point from) {
   return std::chrono::duration<double>(Clock::now()-from).count();
   }
@@ -140,6 +186,7 @@ int usage() {
   std::fprintf(stderr,"usage: gothic-society-day --world <export.json> --out <dir> [--days N] [--seed S] [--config <config.json>] "
                       "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only "
                       "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] [--export-market] [--field-shift [--shift-pay cash|food|mixed]] "
+                      "[--civic-seller <npc_key> [--counter solo|relay] [--meal-aid]] "
                       "[--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
   }
@@ -161,7 +208,7 @@ int main(int argc, char** argv) {
   bool reliefTrial = false;
   bool fieldShift = false, exportMarket = false;
   bool mealAid = false;
-  std::optional<std::string> civicSeller, hearth, pantry, shiftPay;
+  std::optional<std::string> civicSeller, counter, hearth, pantry, shiftPay;
   unsigned long days = 1;
   unsigned long long seed = 0;
   for(int i=1; i<argc; ++i) {
@@ -184,6 +231,8 @@ int main(int argc, char** argv) {
       flows = true;
     else if(std::strcmp(argv[i],"--civic-seller")==0 && hasValue && !civicSeller)
       civicSeller = argv[++i];
+    else if(std::strcmp(argv[i],"--counter")==0 && hasValue && !counter)
+      counter = argv[++i];
     else if(std::strcmp(argv[i],"--relief-trial")==0 && !reliefTrial)
       reliefTrial = true;
     else if(std::strcmp(argv[i],"--pantry")==0 && hasValue && !pantry)
@@ -322,6 +371,9 @@ int main(int argc, char** argv) {
                   !w.config.social.marketExchange || !w.config.social.economicMemory || w.npcs.size()!=30 ||
                   reliefTrial || priceTrial || workTrial || dutyTrial || mealTrip || shock))
       throw std::runtime_error("--pantry requires control or solo, --access, village households, exchange and memory");
+    if(counter && ((*counter!="solo" && *counter!="relay") || !civicSeller || !access || !traceNpc.empty() || reliefTrial))
+      throw std::runtime_error("--counter needs solo or relay, --civic-seller and --access without tracing or relief trial");
+    const auto shopId = counter ? prepareCounter(w,*civicSeller,*counter=="relay") : Society::NoNpc;
     const auto hearthKind = hearth ? addHearths(w) : Society::NoKind;
     auto sim = Society::makeSim(w,config);
     if(exportMarket)
@@ -364,6 +416,15 @@ int main(int argc, char** argv) {
           }
       if(!found)
         throw std::runtime_error("unknown --civic-seller shop key: "+*civicSeller);
+      }
+    if(counter) {
+      sim.counter.shop = shopId;
+      sim.counter.point = w.routines.point[w.npcs.routineBegin[shopId]];
+      if(*counter=="relay") {
+        if(Society::SocialRole(sim.s.social.socialRole[ReliefNpc])!=Society::SocialRole::Citizen)
+          throw std::runtime_error("--counter relay requires an unassigned citizen");
+        sim.counter.relief = ReliefNpc;
+        }
       }
     if(mealTrip=="visit")
       sim.mealTrips.resize(w.npcs.size());

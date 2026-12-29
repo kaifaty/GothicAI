@@ -1828,3 +1828,7 @@ The [village log](society-village.md#paid-field-hours-3128) compares a funded ho
 ### Wages and external sales (#3129)
 
 [Matched shifts and weekly exports](society-village.md#cash-food-and-mixed-shifts-3129) remained experimental after the annual comparison. See [recurring employment](society-employment.md) for skill, training and demand tests.
+
+### Evening service (#3130)
+
+[Counter experiment](society-village.md#evening-municipal-counter-3130) compares the same municipal shelf with and without a paid evening clerk and checkout aid.
