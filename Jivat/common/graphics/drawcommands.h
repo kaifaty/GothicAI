@@ -81,6 +81,8 @@ class DrawCommands {
     void     commit(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     uint16_t commandId(const Material& m, Type type, uint32_t bucketId, bool shadowOnly = false);
     void     addClusters(uint16_t cmdId, uint32_t meshletCount);
+    void     setStreamingPayload() { streamingPayload=true; }
+    void     setPendingPayload(size_t count) { pendingPayload=count; }
     void     addBough(const StaticMesh& mesh, uint32_t cluster, uint16_t main, uint16_t impostor,
                       uint32_t first, uint32_t count);
     void     removeBough(uint32_t cluster);
@@ -251,6 +253,9 @@ class DrawCommands {
     DrawClusters&            clusters;
     const SceneGlobals&      scene;
     size_t                   maxPayload = 0;
+    size_t                   pendingPayload = 0;
+    bool                     streamingPayload = false;
+    size_t                   visibilityBytes() const;
 
     std::vector<DrawCmd>     cmd;
     std::vector<DrawCmd*>    ord;
@@ -265,6 +270,7 @@ class DrawCommands {
       EncodeBatchOpt::BakedDrawTable           baked;
       std::array<EncodeBatchOpt::BakedSlice,2> shadowSlices = {};
       size_t                                   maxPayload   = 0;
+      size_t                                   pendingPayload = 0;
       size_t                                   clusterCount = 0;
       bool                                     hasLevels    = false;
       bool                                     batchBuilt   = false;

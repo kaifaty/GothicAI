@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <stdexcept>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -116,6 +117,72 @@ void VisualObjects::Item::setRootSlope(uint32_t packedSlope) {
   owner->clustersMem[obj.clusterId].r += 250.f;
   owner->clustersMem.markClusters(obj.clusterId);
   owner->updateInstance(id);
+  }
+
+void VisualObjects::Item::updateCrownSector(std::vector<Item>& crowns, std::span<const Matrix4x4> transforms,
+                                             uint32_t capacity, uint8_t amount, bool prefetch, const Vec3& center, float radius) {
+  // Keep the proxy, shadow ownership and member lifetimes in one publication.
+  std::lock_guard<std::recursive_mutex> guard(owner->textureSync);
+  const auto& proxy = owner->objects[id];
+  const auto* mesh = proxy.bucketId->staticMesh;
+  if(!proxy.sectorCrown || mesh==nullptr || amount>64 || (prefetch && amount!=64))
+    throw std::logic_error("invalid crown sector");
+  const auto before = owner->vsmStaticRev();
+  const bool drawMembers = amount<64;
+  const bool shown = !crowns.empty() && owner->objects[crowns.front().id].visible;
+  const bool switchCaster = drawMembers!=shown;
+  const bool visibility = (amount!=0)!=proxy.visible;
+  const bool resident = drawMembers || prefetch;
+  const bool resize = resident==crowns.empty();
+  if(resident && crowns.empty()) {
+    const auto& part = mesh->sub.at(1);
+    for(const auto& at:transforms) {
+      auto crown = owner->get(*mesh,part.material,part.iboOffset,part.iboLength,true,1,&at,nullptr,capacity);
+      if(crown.isEmpty())
+        throw std::runtime_error("missing paged crown");
+      if(prefetch)
+        crown.setVisible(false);
+      crowns.push_back(std::move(crown));
+      }
+    }
+  else if(!resident)
+    crowns.clear();
+  else if(switchCaster)
+    for(auto& crown: crowns)
+      crown.setVisible(drawMembers);
+  for(auto& crown: crowns)
+    crown.setCrownFade(amount);
+  setCrownFade(amount);
+  if(visibility)
+    setVisible(amount!=0);
+
+  // Only fold the exact, known set of static revisions into the spatial
+  // invalidation. An unrelated revision preserves the full-cache fallback.
+  auto& pending = owner->pendingVsm;
+  // Creating hidden members first registers and then hides them. Waking a
+  // prepared member only changes visibility. Cancelling one only frees it.
+  const unsigned edits = resize ? (prefetch ? 2u : 1u) : unsigned(switchCaster);
+  const uint64_t expected = before + edits*transforms.size() + uint64_t(visibility);
+  if(pending.rev!=before || owner->vsmStaticRev()!=expected || !(radius>0.f && std::isfinite(radius)))
+    return;
+  if(switchCaster) {
+    const double pos[] = {center.x,center.y,center.z};
+    for(size_t k=0;k<3;++k) {
+      if(!std::isfinite(pos[k]))
+        return;
+      pending.lo[k] = pending.hasBounds ? std::min(pending.lo[k],pos[k]-radius) : pos[k]-radius;
+      pending.hi[k] = pending.hasBounds ? std::max(pending.hi[k],pos[k]+radius) : pos[k]+radius;
+      }
+    pending.hasBounds = true;
+    }
+  pending.rev = expected;
+  }
+
+void VisualObjects::Item::setCrownFade(uint8_t amount) {
+  if(owner==nullptr)
+    return;
+  auto& obj = owner->objects[id];
+  ClusterPagePool::inst().setCrownFade(obj.pagedInstanceId,amount,obj.sectorCrown);
   }
 
 void VisualObjects::Item::setWind(asset::AnimationType m, float intensity) {

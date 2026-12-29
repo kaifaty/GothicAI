@@ -12,6 +12,68 @@ This opt-in Windows benchmark renders 1,024 instances of spruce A and the same t
 
 Both paths use 2560 × 1440 at 100% scale, 67.5° vertical FOV, a 10 cm near plane, a 384 MiB geometry streaming budget and virtual sun shadows. Wind is off unless [requested](#wind). Frame caps, VSync, upscaling, AA, GI, hardware ray tracing, screen-space reflections, SSAO, motion blur and bloom are off. The scene contains no foliage cards. Each renderer applies its own one-pixel detail criterion.
 
+## Crown sectors
+
+The native Forest59 probe can substitute one paged voxel crown for a group of
+4 × 4 hybrid spruces. It keeps the 16 trunks. The game and UE scenes keep
+their existing representations. Use the fixed hybrid spruce and the
+`tree-cost-X-Y` placement keys from the 32 × 32 comparison scene.
+With NumPy installed, run the offline packer once for this scene.
+
+```powershell
+python scripts/bench/forest59/pack_sectors.py fir.clod range.json sectors.gpu
+$env:FIR_SECTORS = (Resolve-Path sectors.gpu).Path
+```
+
+Pass the same scene through `FOREST_SCENE`. Without `FIR_SECTORS` the
+native probe uses individual firs throughout. FGP2 contains per-material
+cluster counts and the baked page data. Use a matching cache from trusted
+local output. Regenerate it after changing placements. FGP1 lacks the
+material counts and ground anchors and is incompatible.
+
+At 1440p the 40 cm grid reaches 2.5 pixels at about 172 m from the nearest
+point of the sector envelope. A 32 m band centred there uses complementary
+pixel masks in the voxel visibility passes. Individual crowns cast shadows
+through the overlap. At its far edge the owners release their draw
+reservations and instance slots. On approach, restore them from saved
+transforms up to three updates ahead, limited to 18 m of predicted camera
+travel. A hidden group reserves instance and draw storage without replacing
+its proxy or casting shadows. Stopping, reversing or cutting the camera
+cancels the prediction. Rebuild the 64 priorities every frame. Update
+resident groups first, then restore missing groups in the camera cone
+nearest first, other demanded groups and finally speculative groups.
+Keep a whole unmasked proxy for a delayed group. Stop starting releases
+after 250 µs and creations after 520 µs from the start of the update.
+These are soft limits. A group of 16 is indivisible and its final cost
+can exceed the remaining time. Hide deferred releases immediately.
+
+Size the visibility buffers for resident crowns and queued demand.
+Count retiring storage once, since new groups can reuse its capacity.
+While releases are pending, keep the previous capacity if it is larger.
+Once the queue drains, let the allocator shrink the buffers. The hint is
+part of the draw snapshot and never adds draw commands or instances.
+This avoids holding several generations of large buffers while the GPU
+finishes the previous two frames.
+
+Shared model pages, trunks, transform records and the 64
+sector hierarchies stay resident. The page pool and instance allocators can
+retain capacity. A single GPU shear per sector follows the world wind
+around the mean ground height. It cannot reproduce independent branch
+motion or the elevation of every root.
+
+Use `check` to capture matching poses with and without wind. The probe
+reports live individual crowns, overlap, allocations and releases.
+Check that live crowns equal 16 × (64 − active + overlap + hidden).
+Across frames, prepared minus used and cancelled equals predicted hidden
+groups. Hidden also counts groups awaiting release (retiring).
+The waiting counter tracks demanded groups still drawn as proxies.
+The lead counter sums frames between preparation and use.
+The prepareUs counter sums CPU microseconds spent on new reservations.
+Count cold arrivals separately on cuts and during continuous travel.
+Inspect the incoming and outgoing switch. Use separate interleaved `run` launches
+for GPU time, frame intervals and board memory. See the [experiment
+log](../../../docs/trees-plan.md#log).
+
 ## Wind
 
 `FOREST_WIND=1` turns on the game's wind in Jivat, `-ForestWind` plants the swaying spruce in UE. Both clocks advance 33 ms a frame, whatever the frame costs, so a slow frame does not make the crowns jump further.

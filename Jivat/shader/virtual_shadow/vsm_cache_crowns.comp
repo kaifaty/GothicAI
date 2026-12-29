@@ -106,9 +106,12 @@ mat3 objectAxes(CrownState state) {
   return mat3(a.xyz,vec3(a.w,b.xy),vec3(b.zw,c.x));
   }
 
-ivec4 worldBox(CrownState state, float radius) {
+ivec4 worldBox(CrownState state, uint sphere) {
+  const float radius = float(sphere & 65535u);
+  const float lift = float(int(sphere) >> 16);
   const mat3 axes = objectAxes(state);
-  const vec2 center = (scene.viewProject*vec4(uintBitsToFloat(state.c.yzw),1.0)).xy;
+  const vec3 origin = uintBitsToFloat(state.c.yzw) + axes[1]*lift;
+  const vec2 center = (scene.viewProject*vec4(origin,1.0)).xy;
   const mat3 sun = transpose(mat3(scene.viewProject)*axes);
   const vec2 extent = radius*vec2(length(sun[0]),length(sun[1]));
   // Pad a mip-0 page for rounding at the world grid boundary.
@@ -135,6 +138,11 @@ void main() {
       cur.a = objects[4u*inst.y];
       cur.b = objects[4u*inst.y+1u];
       cur.c = objects[4u*inst.y+2u];
+      // A separate world-wind shear changes the local Y axis after the
+      // rig pose. Keep its envelope centred at the root as before.
+      uint sphere = job.y;
+      if((objects[4u*inst.y+3u].z & GpuWindMask)==GpuWindTag)
+        sphere = (sphere & 65535u) + uint(abs(int(sphere) >> 16));
       int flag = VSM_CROWN_DIRTY;
       if(had && history[i].key.xy==cur.key.xy &&
          history[i].a==cur.a && history[i].b==cur.b && history[i].c==cur.c) {
@@ -146,13 +154,13 @@ void main() {
           return;
         // The light's space turns with the sun: keep the crown's place in it. The pages follow the sun by their own
         // epoch. Marking them here too redrew a page of a thick forest once for every crown above it.
-        history[i].box = worldBox(cur,float(job.y));
+        history[i].box = worldBox(cur,sphere);
         if(sways)
           dirtyTurn(history[i].box);
         if(history[i].key.zw==cur.key.zw)
           return;
         }
-      cur.box = worldBox(cur,float(job.y));
+      cur.box = worldBox(cur,sphere);
       if(had && history[i].box!=cur.box)
         dirtyPages(history[i].box,flag);
       dirtyPages(cur.box,flag);

@@ -238,6 +238,14 @@ void writeVoxelPixel(const int px, const int py, const uint rowBase, const float
   const float zLimit    = (existingZ < 1.0) ? uintBitsToFloat(floatBitsToUint(existingZ) + 8u) : 1.0;
   if(z > zLimit)
     return;
+  // Same screen-space rank for both representations, all depth passes and
+  // both eyes of the overlap. No per-frame noise when the camera stops.
+  const uint tag = visPayload[((payload & 0x1FFFFFFFu)>>7u)-1u].w & 255u;
+  if(tag>128u) {
+    const uint rank = uint(64.0 * fract(52.9829189 * fract(dot(vec2(px,py),vec2(0.06711056,0.00583715)))));
+    if(((tag&64u)!=0u) != (rank<(tag&63u)))
+      return;
+    }
   const float zOut     = min(z, existingZ);
   const uint  depthKey = 0xFFFFFFFFu - floatBitsToUint(zOut);
   const uint  pixIdx   = rowBase + uint(px);

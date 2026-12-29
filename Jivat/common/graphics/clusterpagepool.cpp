@@ -55,6 +55,30 @@ bool envOrIniEnabled(const char* env, const char* setting, bool defVal) {
   return defVal;
   }
 
+// Keep the root-centred radius for the pose shader. For sun page updates
+// a sphere centred halfway up the streamed bounds usually covers less ground.
+uint32_t sunSphere(const std::vector<ClusterPages::PageHeader>& pages, uint32_t rootRadius) {
+  if(rootRadius==0)
+    return 0;
+  double lo = double(rootRadius), hi = -lo;
+  for(const auto& page:pages) {
+    const auto& s = page.bounds;
+    lo = std::min(lo, double(s.center[1])-s.radius);
+    hi = std::max(hi, double(s.center[1])+s.radius);
+    }
+  // The root sphere bounds the offset to +/-32767. Quantize before fitting.
+  const int32_t y = int32_t(std::round((lo+hi)*0.5));
+  double radius = 0;
+  for(const auto& page:pages) {
+    const auto& s = page.bounds;
+    radius = std::max(radius, std::hypot(double(s.center[0]), double(s.center[1])-y, double(s.center[2]))+s.radius);
+    }
+  const auto rounded = uint32_t(std::ceil(radius));
+  if(rounded>=rootRadius || rounded==0)
+    return rootRadius;
+  return (uint32_t(y)<<16u) | rounded;
+  }
+
 void uploadBuffer(Encoder<CommandBuffer>& cmd, StorageBuffer& dst, const void* data, size_t byteSize) {
   if(byteSize==0)
     return;
@@ -296,6 +320,9 @@ void ClusterPagePool::resetDevice() {
   matLutGpu_         = {};
   pageTasksGpu_      = {};
   ownerInstIdsGpu_   = {};
+  treeCellsGpu_      = {};
+  treeCellsDirty_    = true;
+  crownSlots_.clear();
   crownJobsOwner_    = nullptr;
   crownJobCount_     = 0;
   crownJobsGpu_      = {};
@@ -464,9 +491,9 @@ void ClusterPagePool::ensureVisBufferQueues() {
       char* end = nullptr;
       const long long parsed = std::strtoll(env, &end, 10);
       if(end!=env && *end=='\0' && parsed>0)
-        cap = uint32_t(std::clamp<long long>(parsed, 65536ll, 2097152ll));
+        cap = uint32_t(std::clamp<long long>(parsed, 65536ll, 4190208ll));
       }
-    cap                = std::clamp<uint32_t>(cap, 65536u, 2097152u);
+    cap                = std::clamp<uint32_t>(cap, 65536u, 4190208u);
     visPayloadCap_     = cap;
     visPayloadGpu_     = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 16u);
     visIndexListsGpu_  = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 8u * sizeof(uint32_t));
@@ -676,6 +703,7 @@ std::shared_ptr<ClusterPagePool::Asset> ClusterPagePool::registerAsset(MeshClust
       radius = std::max(radius,outer);
       }
     handle->crownRadiusCm = uint32_t(std::ceil(radius));
+    assets_.back().sunSphere = sunSphere(assets_.back().pages,handle->crownRadiusCm);
     }
   handle->hasVoxels          = meta.hasVoxels();
   assets_.back().hasVoxels   = handle->hasVoxels;
@@ -817,6 +845,8 @@ uint32_t ClusterPagePool::addInstance(const void* ownerTag, const Asset& asset, 
     instanceOwners_.push_back(nullptr);
     }
   GpuInstance gi {};
+  if(id<treeBounds_.size())
+    treeBounds_[id] = {};
   gi.assetId         = asset.assetId;
   gi.instanceId      = instanceId;
   gi.bucketId        = bucketId;
@@ -901,6 +931,20 @@ void ClusterPagePool::updateInstanceBinding(uint32_t pagedInstanceId, uint32_t b
   if(gi.bucketId != bucketId || gi.commandId != commandId) {
     gi.bucketId  = bucketId;
     gi.commandId = commandId;
+    instancesDirty_ = true;
+    }
+  }
+
+void ClusterPagePool::setCrownFade(uint32_t id, uint8_t amount, bool coarse) {
+  std::lock_guard<std::mutex> lk(mutex_);
+  if(id>=instancesCpu_.size())
+    return;
+  auto& flags = instancesCpu_[id].flags;
+  // Only overlapping representations need a mask. Both endpoints draw normally.
+  const uint32_t mask = amount>0 && amount<64 ? uint32_t(amount) | (coarse ? 64u : 0u) : 0u;
+  const uint32_t next = (flags & ~(127u<<16u)) | (mask<<16u);
+  if(flags!=next) {
+    flags = next;
     instancesDirty_ = true;
     }
   }
@@ -1034,7 +1078,7 @@ void ClusterPagePool::resetVsmVoxelQueue(Encoder<CommandBuffer>& cmd) {
     constexpr uint32_t Cap = 65536u;
 #else
     // The 1024-spruce pilot requested 258,293 pairs in a single static pass.
-    constexpr uint32_t Cap = 524288u;
+    constexpr uint32_t Cap = 2097152u;
 #endif
     // [0..3] VkDrawIndirectCommand {384 verts (64 bricks x 6), instanceCount=0, 0, 0}
     // [4..7] VkDrawMeshTasksIndirectCommandEXT {groupsX=0, groupsY=1, groupsZ=1, 0}
@@ -1230,9 +1274,16 @@ void ClusterPagePool::ensurePoolCapacity(Encoder<CommandBuffer>& cmd, uint32_t n
   const uint32_t clamped = std::min(neededSlots, lru_.maxSlots());
   if(clamped <= poolCapacitySlots_)
     return;
-  uint32_t nextSlots = std::max<uint32_t>(512u, poolCapacitySlots_ * 2u); // starts at 32 MiB
-  while(nextSlots < clamped)
-    nextSlots *= 2u;
+  uint32_t nextSlots = std::max(512u, std::bit_ceil(clamped));
+  // Past 64 MiB a doubling can reserve more slots than the entire page table.
+  // Save at least a quarter of the next tier or avoid an extra pool copy.
+  // Round to 16 MiB and leave room for newly registered assets.
+  if(poolCapacitySlots_ >= 1024u) {
+    constexpr uint32_t block = 256u;
+    const auto ceiling = std::max(poolCapacitySlots_ + poolCapacitySlots_ / 4u, lru_.pageTableSize());
+    if(ceiling <= nextSlots * 3u / 4u)
+      nextSlots = (ceiling + block - 1u) / block * block;
+    }
   nextSlots = std::min(nextSlots, lru_.maxSlots());
 
   auto& device = Resources::device();
@@ -1360,6 +1411,64 @@ ClusterPagePool::AssetRecord* ClusterPagePool::findAssetForGlobal(uint32_t gid, 
       }
     }
   return nullptr;
+  }
+
+void ClusterPagePool::setTreeBound(uint32_t slot, const Vec4& bound) {
+  std::lock_guard<std::mutex> lk(mutex_);
+  if(slot>=instancesCpu_.size())
+    return;
+  if(slot>=treeBounds_.size())
+    treeBounds_.resize(size_t(slot)+1);
+  if(std::memcmp(&treeBounds_[slot],&bound,sizeof(bound))!=0) {
+    treeBounds_[slot] = bound;
+    treeCellsDirty_ = true;
+    }
+  }
+
+void ClusterPagePool::rebuildTreeCells(Encoder<CommandBuffer>& cmd) {
+  treeCellsDirty_ = false;
+  treeCellCount_ = 0;
+  if(treeBounds_.empty())
+    return;
+  // Absolute owner slots map to a cell. Zero leaves the regular path intact.
+  struct Box { Vec3 lo,hi; };
+  std::map<std::pair<int,int>,uint32_t> index;
+  std::vector<Box> boxes;
+  std::vector<uint32_t> refs(ownerInstIdsCpu_.size(),0u);
+  const void* owner = nullptr;
+  for(size_t i=0;i<refs.size();++i) {
+    const auto id = ownerInstIdsCpu_[i];
+    const auto& inst = instancesCpu_[id];
+    if(id>=treeBounds_.size() || (inst.flags&63u)!=41u || inst.rigPoseRef==0)
+      continue;
+    const auto& p = treeBounds_[id];
+    if(!(p.w>0 && std::isfinite(p.w) && std::abs(p.x)<1.e8f && std::abs(p.z)<1.e8f && std::isfinite(p.y)))
+      continue;
+    if(owner!=instanceOwners_[id]) {
+      owner = instanceOwners_[id];
+      index.clear();
+      }
+    const auto key = std::make_pair(int(std::floor(p.x/2000.f)),int(std::floor(p.z/2000.f)));
+    auto [it,first] = index.emplace(key,uint32_t(boxes.size()));
+    const Vec3 lo(p.x-p.w,p.y-p.w,p.z-p.w), hi(p.x+p.w,p.y+p.w,p.z+p.w);
+    if(first)
+      boxes.push_back({lo,hi});
+    auto& box = boxes[it->second];
+    box.lo = Vec3(std::min(lo.x,box.lo.x),std::min(lo.y,box.lo.y),std::min(lo.z,box.lo.z));
+    box.hi = Vec3(std::max(hi.x,box.hi.x),std::max(hi.y,box.hi.y),std::max(hi.z,box.hi.z));
+    refs[i] = 1u+it->second;
+    }
+  treeCellCount_ = uint32_t(boxes.size());
+  if(treeCellCount_==0)
+    return;
+  std::vector<uint32_t> data(8*boxes.size()+refs.size());
+  for(size_t i=0;i<boxes.size();++i) {
+    std::memcpy(&data[8*i],&boxes[i].lo,3*sizeof(float));
+    std::memcpy(&data[8*i+4],&boxes[i].hi,3*sizeof(float));
+    }
+  std::copy(refs.begin(),refs.end(),data.begin()+8*boxes.size());
+  cmd.setFramebuffer({});
+  uploadBuffer(cmd,treeCellsGpu_,data.data(),data.size()*sizeof(uint32_t));
   }
 
 size_t ClusterPagePool::groupActiveInstances(bool withLeafStats) {
@@ -1685,6 +1794,7 @@ void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     uploadBuffer(cmd, bvhNodesGpu_, bvhNodesCpu_.data(), bvhNodesCpu_.size() * sizeof(ClusterPages::BvhNode));
     bvhNodesDirty_ = false;
     }
+  treeCellsDirty_ |= instancesDirty_ || ownerInstDirty_;
   if(instancesDirty_ && !instancesCpu_.empty()) {
     cmd.setFramebuffer({});
     uploadBuffer(cmd, instancesGpu_, instancesCpu_.data(), instancesCpu_.size() * sizeof(GpuInstance));
@@ -1718,6 +1828,8 @@ void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
         uploadBuffer(cmd, ownerInstIdsGpu_, ownerInstIdsCpu_.data(), ownerInstIdsCpu_.size() * sizeof(uint32_t));
         }
       }
+    if(treeCellsDirty_)
+      rebuildTreeCells(cmd);
     lastTaskCount_ = uint32_t(ownerInstIdsCpu_.size());
     } else if(!pageTasksValid_ || (pageTasksGpu_.isEmpty() && !pageTasksCpu_.empty())) {
     // Legacy Step 1.3 flat page-task fallback (JIVAT_CLUSTER_BVH=0).
@@ -1827,11 +1939,11 @@ void ClusterPagePool::updateTreePoses(Encoder<CommandBuffer>& cmd,
     treePoseTagGpu_  = device.ssbo(BufferHeap::Device, Uninitialized, std::max<size_t>(metaBytes/4u, 64u));
     poseLayoutReset = true;
     }
-  const uint32_t targetBones = std::clamp<uint32_t>(activeBoneDemand * 2u, 4096u, 1572864u);
+  const uint32_t targetBones = std::clamp<uint32_t>(activeBoneDemand * 2u, 4096u, 17956864u);
   if(treePoseCapacityBones_ < targetBones || treePosesGpu_.isEmpty()) {
     uint32_t cap = std::max<uint32_t>(4096u, treePoseCapacityBones_ * 2u);
     while(cap < targetBones)
-      cap = std::min<uint32_t>(cap * 2u, 1572864u);
+      cap = std::min<uint32_t>(cap * 2u, 17956864u);
     cap &= ~1u;
     Resources::recycle(std::move(treePosesGpu_));
     treePosesGpu_          = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 48u);
@@ -1919,8 +2031,9 @@ void ClusterPagePool::syncCrownShadows(Encoder<CommandBuffer>& cmd, const SceneG
                                        StorageBuffer& history, uint32_t& previousCount, uint32_t frame) {
   std::lock_guard<std::mutex> lk(mutex_);
   if(crownJobsOwner_!=&owner) {
-    struct Job { uint32_t inst, radiusCm, frameLo, frameHi; };
-    std::vector<Job> jobs;
+    struct Job { uint32_t inst, sphere, frameLo, frameHi; };
+    std::vector<CrownSlot> next;
+    auto prior = crownSlots_.begin();
     const auto it = ownerInstRanges_.find(&owner);
     if(it!=ownerInstRanges_.end() && shoots_.active()) {
       const auto& range = it->second;
@@ -1930,11 +2043,36 @@ void ClusterPagePool::syncCrownShadows(Encoder<CommandBuffer>& cmd, const SceneG
         // A trunk is a job of its own: it is another object, with the same rig and bounds as its crown.
         if(((inst.flags & (1u<<14u))==0 && !nearCrownsCached()) || inst.rigPoseRef==0)
           continue;
-        const auto radius = rigJobsCpu_[inst.rigPoseRef-1].boneCountAndActive>>17u;
-        const auto frame = assets_[inst.assetId].residencyFrame;
-        jobs.push_back({idx,radius,uint32_t(frame),uint32_t(frame>>32u)});
+        // Owner lists and crownSlots_ are ordered by GPU instance index.
+        // Match survivors before assigning newly visible jobs to free slots.
+        while(prior!=crownSlots_.end() && prior->inst<idx)
+          ++prior;
+        const auto slot = prior!=crownSlots_.end() && prior->inst==idx ? prior->slot : InvalidInstance;
+        next.push_back({idx,slot});
         }
       }
+
+    // The shader addresses its history by job position. Reusing an instance
+    // slot must not shift all subsequent casters into unrelated history.
+    // Keep the list dense so the shader still invalidates the removed tail.
+    std::vector<Job> jobs(next.size(),Job{InvalidInstance,0,0,0});
+    for(const auto& row:next)
+      if(row.slot<jobs.size())
+        jobs[row.slot].inst = row.inst;
+    uint32_t hole = 0;
+    for(auto& row:next) {
+      if(row.slot>=jobs.size()) {
+        while(jobs[hole].inst!=InvalidInstance)
+          ++hole;
+        row.slot = hole++;
+        }
+      const auto& inst = instancesCpu_[row.inst];
+      const auto& asset = assets_[inst.assetId];
+      const auto frame = asset.residencyFrame;
+      const auto sphere = (rigJobsCpu_[inst.rigPoseRef-1].boneCountAndActive>>17u)!=0u ? asset.sunSphere : 0u;
+      jobs[row.slot] = {row.inst,sphere,uint32_t(frame),uint32_t(frame>>32u)};
+      }
+    crownSlots_.swap(next);
     if(!jobs.empty())
       uploadBuffer(cmd,crownJobsGpu_,jobs.data(),jobs.size()*sizeof(Job));
     crownJobCount_ = uint32_t(jobs.size());

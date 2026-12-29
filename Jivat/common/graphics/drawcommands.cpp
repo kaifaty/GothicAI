@@ -596,6 +596,18 @@ uint16_t DrawCommands::commandId(const Material& m, Type type, uint32_t bucketId
   return ret;
   }
 
+// Re-creating a sector adds thousands of entries. Reuse headroom across
+// adjacent swaps rather than retiring a full GPU buffer every frame.
+size_t DrawCommands::visibilityBytes() const {
+  // Size the backing store for queued restores too. Command capacities
+  // and dispatch counts still describe only the published instances.
+  const size_t bytes = (cur->maxPayload + cur->pendingPayload) * sizeof(uint32_t)*4;
+  if(!streamingPayload || bytes < (4u<<20u))
+    return bytes;
+  constexpr size_t step = 32u<<20u;
+  return (bytes+step-1u) & ~(step-1u);
+  }
+
 void DrawCommands::addClusters(uint16_t cmdId, uint32_t meshletCount) {
   cmdDurtyBit = true;
   cmd[cmdId].maxPayload += meshletCount;
@@ -712,6 +724,7 @@ void DrawCommands::publish() {
   const bool   batchEnabled = EncodeBatchOpt::isBatchEnabled();
   const bool   histEnabled  = treeHistoryEnabled();
   if(pub!=nullptr && !pubDirty && pub->clusterCount==cc && pub->hasLevels==clusters.hasLevels() &&
+     pub->pendingPayload==pendingPayload &&
      (!batchEnabled || (pub->batchBuilt && pub->treeHistory==histEnabled))) {
     cur = pub.get();
     return;
@@ -724,6 +737,7 @@ void DrawCommands::publish() {
   for(size_t i=0; i<p->ord.size(); ++i)
     p->ord[i] = &p->cmd[size_t(ord[i]-cmd.data())];
   p->maxPayload   = maxPayload;
+  p->pendingPayload = pendingPayload;
   p->clusterCount = cc;
   p->hasLevels    = clusters.hasLevels();
 
@@ -846,7 +860,7 @@ void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool us
 
     auto& view = views[viewport];
 
-    const size_t visClustersSz = cur->maxPayload*sizeof(uint32_t)*4;
+    const size_t visClustersSz = visibilityBytes();
     usesSsbo(view.visClusters, visClustersSz);
 
     struct Push {
@@ -959,7 +973,7 @@ void DrawCommands::cullVisBufferPass1(Encoder<CommandBuffer>& cmd, const Texture
      !ClusterPagePool::inst().hasVisBufferInstances(&owner, hiddenTypes))
     return;
   auto& view = views[SceneGlobals::V_Main];
-  usesSsbo(view.visClusters, cur->maxPayload*sizeof(uint32_t)*4);
+  usesSsbo(view.visClusters, visibilityBytes());
   const LodPush lod = clusterLodView(true, scene);
   const bool ordered = pubOrdered;
   ClusterPagePool::inst().cullView(&owner, cmd, scene, SceneGlobals::V_Main, view.visClusters, view.indirectCmd,
@@ -975,7 +989,7 @@ void DrawCommands::cullVisBufferPass2(Encoder<CommandBuffer>& cmd, const Texture
   if(!isViewEnabled(SceneGlobals::V_Main) || cmdCapsGpu.isEmpty() || scene.hiZ==nullptr)
     return;
   auto& view = views[SceneGlobals::V_Main];
-  usesSsbo(view.visClusters, cur->maxPayload*sizeof(uint32_t)*4);
+  usesSsbo(view.visClusters, visibilityBytes());
   ClusterPagePool::inst().retestVisDisoccluded(cmd, scene, view.visClusters, view.indirectCmd, cmdCapsGpu,
                                                owner.instanceSsbo(), buckets.ssbo(),
                                                hiZ!=nullptr ? *hiZ : *scene.hiZ, VisBuffer::effectiveSwThresholdPx());

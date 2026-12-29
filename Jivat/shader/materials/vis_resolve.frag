@@ -391,7 +391,8 @@ void main() {
   const uint instanceId     = clAct.x;
   const uint pagedMeshletId = clAct.y;
   bucketId                  = clAct.z;
-  clusterLevel              = (clAct.w & 0xFFu); // non-zero only when JIVAT_CLUSTER_LOD=levels
+  clusterLevel              = (clAct.w & 0xFFu);
+  if(clusterLevel>128u) clusterLevel=0u; // crown coverage, not a debug level
 
 #if defined(VIS_HAS_TREE_DEFORM)
   if(isVoxel) {

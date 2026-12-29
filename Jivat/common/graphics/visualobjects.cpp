@@ -115,6 +115,8 @@ void VisualObjects::updateInstance(size_t id, Matrix4x4* pos, bool skipClusterPo
   d.deformCount = defCount==0 ? 0u : defFirst+defCount;
   if(obj.type==DrawCommands::Animated && defCount==0)
     d.deformPtr = obj.wrinkleBits;
+  else if(obj.sectorCrown && d.deformCount==0u && gpuWindEnabled())
+    d.deformPtr = packGpuWind(asset::AnimationType::WIND_ALT,0.07f);
   else if(canUseGpuWind(obj))
     d.deformPtr = packGpuWind(obj.wind, obj.windIntensity);
   auto* band = tryBandState(obj);
@@ -129,6 +131,24 @@ void VisualObjects::updateInstance(size_t id, Matrix4x4* pos, bool skipClusterPo
     }
   if(obj.type==DrawCommands::Static && obj.bucketId->staticMesh->treeBough && TreeBough::cpuEnabled())
     drawCmd.setBoughTransform(obj.clusterId,transform);
+
+  if(!obj.sectorCrown && obj.type==DrawCommands::Static && obj.pagedInstanceId!=uint32_t(-1) && obj.bucketId->staticMesh->pagedAsset!=nullptr) {
+    const auto& asset = *obj.bucketId->staticMesh->pagedAsset;
+    if(asset.hasTreeRig && asset.crownRadiusCm!=0) {
+      // The offline radius encloses every page and the full wind envelope.
+      const Vec3 a(transform[0][0],transform[0][1],transform[0][2]);
+      const Vec3 b(transform[1][0],transform[1][1],transform[1][2]);
+      const Vec3 c(transform[2][0],transform[2][1],transform[2][2]);
+      const float ab = std::abs(Vec3::dotProduct(a,b));
+      const float bc = std::abs(Vec3::dotProduct(b,c));
+      const float ac = std::abs(Vec3::dotProduct(a,c));
+      const float scale = std::sqrt(std::max({Vec3::dotProduct(a,a)+ab+ac,
+                                              Vec3::dotProduct(b,b)+ab+bc,
+                                              Vec3::dotProduct(c,c)+ac+bc}));
+      const float r = d.deformPtr==0 && (d.animPtr & ~MeshLevels::CanopyVertexNormal)==0 && d.fatness==0.f ? scale*float(asset.crownRadiusCm)+2.f : 0.f;
+      ClusterPagePool::inst().setTreeBound(obj.pagedInstanceId,Vec4(transform[3][0],transform[3][1],transform[3][2],r));
+      }
+    }
 
   if(obj.clusterLod) {
     // The same conservative scale as clusterLodScale in cluster_lod.glsl.
@@ -198,7 +218,8 @@ VisualObjects::MorphState& VisualObjects::ensureMorphState(Object& obj) {
 
 VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& mat,
                                        size_t iboOff, size_t iboLen,
-                                       bool staticDraw, uint32_t subIndex, const Matrix4x4* placement) {
+                                       bool staticDraw, uint32_t subIndex, const Matrix4x4* placement,
+                                       const ClusterPageAsset* sector, uint32_t materialCapacity) {
   LoadProbe::Vobs::Scope probe("draw_instance");
   LoadProbe::Publication::Scope draw(&LoadProbe::Publication::draw);
   std::lock_guard<std::recursive_mutex> guard(textureSync);
@@ -271,11 +292,17 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
   const auto instanceId = obj.objInstance.offsetId<InstanceDesc>();
   if(usePaged) {
     obj.pagedMainCmdId      = obj.cmdId;
-    obj.pagedPayloadReserve = mesh.pagedAsset->submeshMaxClusters[pagedSubIndex];
+    const auto& pages = sector!=nullptr ? *sector : *mesh.pagedAsset;
+    obj.sectorCrown = sector!=nullptr;
+    if(obj.sectorCrown)
+      drawCmd.setStreamingPayload();
+    obj.pagedPayloadReserve = materialCapacity!=0 ? materialCapacity : pages.submeshMaxClusters[pagedSubIndex];
+    if(pages.hasTreeRig || sector!=nullptr)
+      obj.pagedPayloadReserve = std::min(obj.pagedPayloadReserve,128u);
     drawCmd.addClusters(obj.pagedMainCmdId, obj.pagedPayloadReserve);
     const bool visEligible = VisualObjectsInternal::isVisBufferEligible(obj.type, obj.bucketId->mat, mat.isGhost, 0u);
     obj.pagedInstanceId     = ClusterPagePool::inst().addInstance(
-        this, *mesh.pagedAsset, instanceId, obj.bucketId.toInt(), obj.pagedMainCmdId, pagedSubIndex, false,
+        this, pages, instanceId, obj.bucketId.toInt(), obj.pagedMainCmdId, pagedSubIndex, false,
         visEligible);
     }
   const auto firstMeshlet = iboOff/PackedMesh::MaxInd;

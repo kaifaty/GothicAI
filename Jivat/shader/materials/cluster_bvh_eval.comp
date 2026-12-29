@@ -861,7 +861,7 @@ void evalOneCluster(const uint pagedInstIdx,
     const uint visSlot = atomicAdd(visDrawIndirect[12], 1u);
     if(visSlot < visCap) {
       visPayload[visSlot] = uvec4(inst.instanceId, pagedMeshletId, clBucketId,
-                                  (debugLevel & 0xFFu) | (inst.rigPoseRef << 8u));
+                                  crownVisibilityWord(inst.flags,debugLevel,inst.rigPoseRef));
       const uint cFlags = (pageWords[clWord + 10u] >> 28u) & 0xFu;
       if((cFlags & 8u) != 0u) {
         if((push.flags & 65536u) != 0u) {

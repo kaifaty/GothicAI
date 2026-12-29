@@ -24,6 +24,7 @@
 
 namespace Tempest { class Painter; }
 class SceneGlobals;
+struct ClusterPageAsset;
 class Camera;
 class Frustrum;
 class RtScene;
@@ -73,6 +74,9 @@ class VisualObjects final {
       void     setWind     (asset::AnimationType m, float intensity);
       void     setRootSlope(uint32_t packedSlope);
       void     setVisible  (bool visible);
+      void     setCrownFade(uint8_t amount);
+      void     updateCrownSector(std::vector<Item>& crowns, std::span<const Tempest::Matrix4x4> transforms,
+                                 uint32_t capacity, uint8_t amount, bool prefetch, const Tempest::Vec3& center, float radius);
       // Two vec4 entries (local position, local normal) per packed vertex.
       void     setDeformation(const std::vector<Tempest::Vec4>& vertices);
       // The same for the packed vertices [first, first+count) only: the object reads no others (vertexRange).
@@ -130,7 +134,8 @@ class VisualObjects final {
       };
 
     Item   get(const StaticMesh& mesh, const Material& mat, size_t iboOffset, size_t iboLength, bool staticDraw,
-               uint32_t subIndex = uint32_t(-1), const Tempest::Matrix4x4* placement = nullptr);
+               uint32_t subIndex = uint32_t(-1), const Tempest::Matrix4x4* placement = nullptr,
+               const ClusterPageAsset* sector = nullptr, uint32_t materialCapacity = 0);
     Item   get(const AnimMesh& mesh,   const Material& mat, size_t iboOff, size_t iboLen, const InstanceStorage::Id& anim);
     // texturePosition: a landscape package's chunk; texel: its triangles' UV density and world bounds
     Item   get(const StaticMesh& mesh, const Material& mat, size_t iboOff, size_t iboLen, const PackedMesh::Cluster* cluster, DrawCommands::Type type,

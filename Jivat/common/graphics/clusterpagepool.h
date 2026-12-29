@@ -443,7 +443,7 @@ class ClusterPagePool final {
       uint32_t groupOffset     = 0;
       uint32_t pageCount       = 0;
       uint32_t rootPageCount   = 0;
-      uint32_t flags           = 0; // bit0=active, bit1=landscape, bit2=shadowOnly, bit3=visBufferEligible, bit4=dynamic, bit5=offlineWindBounds, bit6=merged, bit7=hasVoxels, bits8..13=shoot slot + 1, bit14=skinned crown, bit15=at rest (GPU only)
+      uint32_t flags           = 0; // bit0=active, bit1=landscape, bit2=shadowOnly, bit3=visBufferEligible, bit4=dynamic, bit5=offlineWindBounds, bit6=merged, bit7=hasVoxels, bits8..13=shoot slot + 1, bit14=skinned crown, bit15=at rest (GPU only), bits16..22=sector crossfade
       uint32_t rigPoseRef      = 0; // 0=none, else 1 + rigJobIdx
       };
     static_assert(sizeof(GpuInstance) == 48);
@@ -487,6 +487,7 @@ class ClusterPagePool final {
                          uint32_t commandId, uint32_t materialIndex, bool isLandscape = false,
                          bool visBufferEligible = false);
     void     updateInstanceBinding(uint32_t pagedInstanceId, uint32_t bucketId, uint32_t commandId);
+    void     setCrownFade(uint32_t id, uint8_t amount, bool coarse);
     void     setInstanceActive(uint32_t pagedInstanceId, bool active);
     void     setInstanceShadowOnly(uint32_t pagedInstanceId, bool shadowOnly);
     void     setInstanceVisBuffer(uint32_t pagedInstanceId, bool visBufferEligible);
@@ -527,6 +528,7 @@ class ClusterPagePool final {
     bool     hasVisBufferInstances(const void* ownerTag = nullptr, uint32_t hiddenTypes = 0u) const;
     uint32_t vsmInstGroupCount(const void* ownerTag) const;
     Stats    stats() const;
+    void setTreeBound(uint32_t slot, const Tempest::Vec4& bound);
 
     const Tempest::StorageBuffer& poolSsbo() const;
     const Tempest::StorageBuffer& bvhNodesSsbo() const;
@@ -551,6 +553,8 @@ class ClusterPagePool final {
     const Tempest::StorageBuffer& treePoseInstMapSsbo() const;
     const Tempest::StorageBuffer& treePoseMetaSsbo() const;
     const Tempest::StorageBuffer& treePosesSsbo() const;
+    const Tempest::StorageBuffer& allocatedBones() const { return treePoseAllocGpu_; }
+    uint32_t poseLimit() const { return treePoseCapacityBones_ / 2u; }
     bool                          hasRiggedTrees() const;
     uint32_t                      visPayloadCapacity() const { return visPayloadCap_; }
     bool                          visQueueReady() const { return visQueueReady_; }
@@ -644,6 +648,7 @@ class ClusterPagePool final {
       std::filesystem::path                 filePath;
       uint64_t                              pageBlobFileOffset = 0;
       uint64_t                              residencyFrame     = 0;
+      uint32_t                              sunSphere          = 0; // radius and signed Y offset in cm, low word first
       float                                 positionStep       = ClusterPages::MinObjectPositionStep;
       uint32_t                              pageTableOffset    = 0;
       uint32_t                              groupOffset        = 0;
@@ -807,6 +812,13 @@ class ClusterPagePool final {
     Tempest::StorageBuffer       matLutGpu_;
     Tempest::StorageBuffer       pageTasksGpu_;
     Tempest::StorageBuffer       ownerInstIdsGpu_;
+    std::vector<Tempest::Vec4>   treeBounds_;
+    Tempest::StorageBuffer       treeCellsGpu_;
+    uint32_t                     treeCellCount_ = 0;
+    bool                         treeCellsDirty_ = true;
+    void rebuildTreeCells(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
+    struct CrownSlot { uint32_t inst, slot; };
+    std::vector<CrownSlot>       crownSlots_;
     const void*                  crownJobsOwner_ = nullptr;
     uint32_t                     crownJobCount_ = 0;
     Tempest::StorageBuffer       crownJobsGpu_;

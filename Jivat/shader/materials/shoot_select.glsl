@@ -278,7 +278,9 @@ uint nearShoot(PagedInstance inst, uint meshlet, vec4 bounds, out bool leader) {
 #else
     if(distanceCm<=r)
       return id;
-    return id | (1u + uint(k>1.55) + uint(k>2.5) + uint(k>4.2));
+    // Switch the intermediate templates at about 0.74, 0.45 and 0.27 px
+    // per millimetre before placement jitter. Keep both end cuts unchanged.
+    return id | (1u + uint(k>1.35) + uint(k>2.2) + uint(k>3.7));
 #endif
     }
   return id;
@@ -667,7 +669,7 @@ void writeShoot(PagedInstance inst, uint id, uint dst, uint hw, uint level) {
   }
 
 void submitField(PagedInstance inst, uint id, uint level, uint dst) {
-  visPayload[dst] = uvec4(inst.instanceId,id,inst.bucketId,(inst.rigPoseRef<<8u) | level);
+  visPayload[dst] = uvec4(inst.instanceId,id,inst.bucketId,crownVisibilityWord(inst.flags,level,inst.rigPoseRef));
   const uint slot = atomicAdd(visDrawIndirect[55],1u);
   visIndexLists[visPayload.length()*7u+slot] = dst;
   if(shootControl.length()>320) {

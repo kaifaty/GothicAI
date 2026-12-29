@@ -338,7 +338,8 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
   if(isLandscape ? ((push.flags & 32768u) != 0u) : ((push.flags & 16384u) != 0u))
     return;
 #if defined(VSM)
-  if(vsm.header.pageCount == 0u)
+  // Individual crowns remain the sole casters until their retirement.
+  if((inst.flags & (64u<<16u))!=0u || vsm.header.pageCount == 0u)
     return;
   const uint casterMask = (push.flags >> 12u) & 3u;
   const bool isAlwaysDyn = (casterMask != 0u) ? isAlwaysDynamicPagedInst(inst) : false;
@@ -720,7 +721,7 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
       const uint visSlot = atomicAdd(visDrawIndirect[12], 1u);
       if(visSlot < visCap) {
         visPayload[visSlot] = uvec4(inst.instanceId, pagedMeshletId, clBucketId,
-                                    (debugLevel & 0xFFu) | (inst.rigPoseRef << 8u));
+                                    crownVisibilityWord(inst.flags,debugLevel,inst.rigPoseRef));
         const uint cFlags = (pageWords[clWord + 10u] >> 28u) & 0xFu;
         if((cFlags & 8u) != 0u) {
           if((push.flags & 65536u) != 0u) {

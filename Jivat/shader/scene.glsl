@@ -167,6 +167,13 @@ void applyWorldWind(inout mat4x3 mat, uint deformPtr, uint deformCount, vec4 w) 
     }
   }
 
+// Levels 1..128 are reserved for the LOD diagnostic. A higher low byte
+// identifies a complementary pair of voxel masks, leaving the pose intact.
+uint crownVisibilityWord(uint flags, uint level, uint pose) {
+  const uint mask = (flags>>16u)&127u;
+  return (pose<<8u) | (mask!=0u ? 128u+mask : (level&255u));
+  }
+
 struct IndirectCmd {
   uint  vertexCount;
   uint  instanceCount;

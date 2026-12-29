@@ -166,10 +166,23 @@ void ClusterPagePool::cullView(const void* ownerTag,
       cmd.setBinding(6, bvhNodesGpu_);
       cmd.setBinding(7, bvhIndirectGpu_);
       cmd.setBinding(8, bvhLeavesGpu_);
-      if(withHiZ && hiZ != nullptr)
+      if(withHiZ && hiZ != nullptr) {
         cmd.setBinding(9, *hiZ, Sampler::nearest(ClampMode::ClampToEdge));
+        cmd.setBinding(10, treeCellsGpu_.isEmpty() ? dummySsbo_ : treeCellsGpu_);
+        }
       cmd.setPipeline((withHiZ && hiZ != nullptr) ? Shaders::inst().clusterBvhTraverseHiZ
                                                   : Shaders::inst().clusterBvhTraverse);
+      if(routeVis && visOnly && withHiZ && hiZ!=nullptr && !ordered && treeCellCount_>0 && treeCellCount_<=maxGroupsX) {
+        push.pairCap = treeCellCount_;
+        if(batchFirst==range.first) {
+          push.pad2 = 1u;
+          cmd.setDebugMarker("VisBuffer-TreeCells");
+          cmd.setPushData(push);
+          cmd.dispatchThreads(treeCellCount_);
+          cmd.setDebugMarker("VisBuffer-Cull-P1");
+          }
+        push.pad2 = 2u;
+        }
       if(ordered) {
         push.instCount  = batchCount;
         push.instOffset = batchFirst;

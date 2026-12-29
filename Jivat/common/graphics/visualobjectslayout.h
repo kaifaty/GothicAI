@@ -144,6 +144,7 @@ struct Object {
   bool                   visible                 = true;
   bool                   retained                = false;
   bool                   vsmDynamic              = false;
+  bool                   sectorCrown             = false;
   bool                   rtDirty                 = false; // in rtDirty: distinct byte (mutated under rtSync)
   bool                   textureDemand           = false;
   bool                   textureMeasured         = false;
