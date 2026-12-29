@@ -353,6 +353,7 @@ struct SocialConfig {
 // Optional per-resident totals for the single-world summary runner. Kept outside
 // State so the journal, checkpoint layout and normal player costs stay unchanged.
 struct SocialFlows {
+  int64_t portAdvanced=0, portReturned=0, portOffset=0, portLoss=0;
   int64_t exportLots=0, exportRevenue=0, portLots=0; // Port lots come from shelves, other exports from cargo.
   int64_t homeSpoiled=0, agedUnits=0, overflowUnits=0, closedUnits=0, convertedLots=0;
   int64_t lostRawNoAttempt=0, lostRawCapacity=0, lostRawPrice=0, lostRawOther=0;
@@ -393,7 +394,7 @@ struct SocialFlows {
   int64_t failUnavailable=0, failCash=0, failStock=0, failCapacity=0;
 
   int64_t goldDelta() const {
-    return orderRefund-orderLocked+orderPaid+homeGoldIn-homeGoldOut+jobCoinIn-jobCoinOut+peerRevenue-peerCost+shiftPay+workPay+rewardIn+publicReward-rewardOut-tax+subsidy+shopRevenue-foodCost+
+    return portAdvanced-portReturned-portOffset+orderRefund-orderLocked+orderPaid+homeGoldIn-homeGoldOut+jobCoinIn-jobCoinOut+peerRevenue-peerCost+shiftPay+workPay+rewardIn+publicReward-rewardOut-tax+subsidy+shopRevenue-foodCost+
            goodsRevenue-goodsCost+helpGoldIn-helpGoldOut+theftGoldIn-theftGoldOut+debtIn-debtOut;
     }
   int64_t foodDelta() const {

@@ -1376,7 +1376,8 @@ struct Sim {
     int coins=300, lots=0;
     };
   std::array<PortTrader,2> traders{};
-  bool portTrade=false, portHiring=false;
+  bool portTrade=false, portHiring=false, portAdvance=false;
+  int portOutstanding=0; // Single visiting buyer's advance, net of returned escrow.
   uint32_t portShop=NoNpc, nextPortShop=0;
   bool advanceExport=false, keepExportLot=true;
   Time exportDue=0;

@@ -6,6 +6,7 @@ import hashlib
 import subprocess
 from pathlib import Path
 
+from society_weekly_cash import PORT, external_cash
 from society_worldgen import encode, generate
 
 SEEDS = (1, 41, 73)
@@ -67,7 +68,7 @@ def summarize(path, seed, layout, mode, days):
     work = forage = workers = hunger = previous = 0
     for day, row in enumerate(daily):
         coins = sum(int(row[k]) for k in ("gold", "treasury", "home_gold", "order_escrow"))
-        if coins != 10900 + int(row.get("export_revenue", 0)) or int(row["day"]) != day or row["people"] != "30":
+        if coins != 10900 + external_cash(row) or int(row["day"]) != day or row["people"] != "30":
             raise ValueError(f"{path}: invalid balance or population at day {day}")
         if (mode == "no_exchange" and row["first_trade_sec"]) or (mode == "no_hiring" and row["first_hire_sec"]):
             raise ValueError(f"{path}: disabled activity at day {day}")
@@ -93,7 +94,7 @@ def summarize(path, seed, layout, mode, days):
                        critical_hours=round(hunger / 3600, 2), workers_daily=round(workers / day, 2),
                        work_hours=round(work / 3600, 2), forage_share=round(forage / (work + forage), 4)
                        if work + forage else None,
-                       **{k: row[k] for k in ("export_lots", "export_revenue") if k in row},
+                       **{k: row[k] for k in ("export_lots", "export_revenue", *PORT) if k in row},
                        stable_producers=row["stable_producers"] if day >= 14 else None,
                        **{k: row[k] for k in ("repeat_traders", "first_trade_sec",
                                               "first_hire_sec", "first_reserve_sec", "hungry_now",
@@ -115,8 +116,9 @@ def main():
     parser.add_argument("--demand-plan", choices=("shelf", "history"), help="compare shelf and local demand planning")
     exports = parser.add_mutually_exclusive_group()
     exports.add_argument("--export-market", action="store_true", help="legacy spot buyer with delivery contracts")
-    exports.add_argument("--export-policy", choices=("closed", "spot", "spot-open", "advance", "advance-open", "port", "port-stock"),
-                         help="weekly buyer (-open allows the last lot) or wholesale port orders (port-stock excludes hiring)")
+    exports.add_argument("--export-policy", choices=("closed", "spot", "spot-open", "advance", "advance-open",
+                                                     "port", "port-stock", "port-advance"),
+                         help="weekly buyer or port orders with hiring, stock only or advance funding")
     contracts = parser.add_mutually_exclusive_group()
     contracts.add_argument("--delivery", action="store_true", help="use v2 delivery contracts in both layouts")
     contracts.add_argument("--field-shift", action="store_true", help="pay for field time instead of delivery")

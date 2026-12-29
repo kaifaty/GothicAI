@@ -758,6 +758,25 @@ int shiftSpace(const Sim& sim, uint32_t shop) {
 
 void updateShelf(Sim& sim, uint32_t shop, bool delivery);
 
+size_t portBuyer(const Sim& sim) {
+  const auto voyage = (sim.exportDue-sim.world->startTime())/(7*DaySeconds);
+  return size_t(voyage-1)%sim.traders.size();
+  }
+
+// Unused wage escrow repays the visiting buyer before any shop cash is released.
+void refundPayroll(Sim& sim, uint32_t shop, int refund) {
+  const int returned = sim.portShop==shop ? std::min(refund,sim.portOutstanding) : 0;
+  if(returned) {
+    sim.traders[portBuyer(sim)].coins += returned;
+    sim.exportBudget += returned;
+    sim.portOutstanding -= returned;
+    recordFlow(sim,shop,&SocialFlows::portReturned,returned);
+    traceJob(sim,shop,shop,"port_return",0,returned);
+    }
+  sim.s.social.gold[shop] += refund-returned;
+  recordFlow(sim,shop,&SocialFlows::orderRefund,refund);
+  }
+
 // One prepaid slot covers up to one field hour. Keep the two-slot posting
 // intact until settlement, so an interruption needs no new escrow balance.
 void settleShift(Sim& sim, uint32_t worker) {
@@ -802,11 +821,10 @@ void settleShift(Sim& sim, uint32_t worker) {
   if(!job.worked)
     return;
   ss.gold[worker] += paid;
-  ss.gold[shop] += job.wage-paid;
+  refundPayroll(sim,shop,job.wage-paid);
   recordFlow(sim,worker,&SocialFlows::jobCoinIn,paid);
   recordFlow(sim,shop,&SocialFlows::jobCoinOut,paid);
   recordFlow(sim,shop,&SocialFlows::orderPaid,paid);
-  recordFlow(sim,shop,&SocialFlows::orderRefund,job.wage-paid);
   traceJob(sim,worker,shop,complete ? "shift_paid" : "shift_partial",job.worked,paid);
   if(sim.localOffers==LocalOffers::Counter && complete && order.remaining==2)
     sim.renewals[shop] = {worker};
@@ -950,8 +968,7 @@ void closeOrder(Sim& sim, uint32_t shop, SupplyOrder& order, bool expired) {
   if(!order.remaining)
     return;
   const int refund = order.wage*order.remaining;
-  ss.gold[shop] += refund;
-  recordFlow(sim,shop,&SocialFlows::orderRefund,refund);
+  refundPayroll(sim,shop,refund);
   recordFlow(sim,shop,expired ? &SocialFlows::orderExpired : &SocialFlows::orderCancelled);
   if(order.remaining==1)
     recordFlow(sim,shop,&SocialFlows::orderPartial);
@@ -1289,13 +1306,13 @@ void reviewSupply(Sim& sim, uint32_t shop, Time deadline) {
     return;
   const int wage = sim.matchedPay ? 2*sim.world->config.social.baseMealPrice :
                    std::clamp(goodsPrice(sim,shop),1,int(HireMax-HireBase));
+  int advance = 0;
   if(!planSupply(sim,shop,wage)) {
     // Only a fully backed pair of export lots can justify two extra
-    // prepaid slots. The buyer never advances the shop's payroll.
+    // prepaid slots. Local orders keep the ordinary cash requirement.
     if(!sim.portHiring || sim.portShop!=shop || order.remaining)
       return;
-    const auto voyage = (sim.exportDue-sim.world->startTime())/(7*DaySeconds);
-    const auto& trader = sim.traders[size_t(voyage-1)%sim.traders.size()];
+    auto& trader = sim.traders[portBuyer(sim)];
     const int stock = ss.merchantFood.at(shop);
     const auto& cfg = sim.world->config.social;
     constexpr int value = PortBids[0]+PortBids[1];
@@ -1303,18 +1320,26 @@ void reviewSupply(Sim& sim, uint32_t shop, Time deadline) {
        stock+shiftSpace(sim,shop)>cfg.merchantTargetFood)
       return;
     traceJob(sim,shop,shop,"port_demand",0,wage);
+    if(sim.portAdvance && ss.gold[shop]<2*wage) {
+      advance = 2*wage-ss.gold[shop];
+      sim.portOutstanding = advance;
+      trader.coins -= advance;
+      sim.exportBudget -= advance;
+      recordFlow(sim,shop,&SocialFlows::portAdvanced,advance);
+      traceJob(sim,shop,shop,"port_advance",0,advance);
+      }
     }
   if(ss.merchantFood.at(shop)<2)
     firstFlowEvent(sim,shop,&SocialFlows::shortageAt);
   firstFlowEvent(sim,shop,&SocialFlows::detectedAt);
   traceJob(sim,shop,shop,"demand",0,wage);
-  if(ss.gold[shop]<2*wage) {
+  if(ss.gold[shop]+advance<2*wage) {
     traceJob(sim,shop,shop,"unfunded",0,wage);
     recordFlow(sim,shop,&SocialFlows::orderUnfunded);
     return;
     }
   traceJob(sim,shop,shop,"posted",0,wage);
-  ss.gold[shop] -= 2*wage;
+  ss.gold[shop] -= 2*wage-advance;
   sim.renewals.erase(shop);
   order.remaining = 2;
   order.wage = wage;
@@ -1404,12 +1429,13 @@ void portVisit(Sim& sim) {
     };
   if(sim.portShop!=NoNpc && sim.s.now>=sim.exportDue) {
     const auto shop = sim.portShop;
-    const auto voyage = (sim.exportDue-sim.world->startTime())/(7*DaySeconds);
-    const auto buyer = size_t(voyage-1)%sim.traders.size();
+    const auto buyer = portBuyer(sim);
+    if(sim.portOutstanding)
+      closeOrder(sim,shop,ss.supply.at(shop),true);
     auto& trader = sim.traders[buyer];
     const auto shelf = ss.merchantFood.find(shop);
     // A missed first lot does not free capacity for an unquoted second.
-    int committed = trader.coins;
+    int committed = trader.coins+sim.portOutstanding;
     for(const int bid:PortBids) {
       if(committed<bid)
         break;
@@ -1422,16 +1448,27 @@ void portVisit(Sim& sim) {
       takeFood(sim,Store::Shelf,shop);
       takeFood(sim,Store::Shelf,shop);
       shelf->second -= 2;
-      trader.coins -= bid;
+      const int offset = std::min(sim.portOutstanding,bid);
+      sim.portOutstanding -= offset;
+      recordFlow(sim,shop,&SocialFlows::portOffset,offset);
+      if(offset)
+        traceJob(sim,shop,shop,"port_offset",0,offset);
+      trader.coins -= bid-offset;
       ++trader.lots;
-      sim.exportBudget -= bid;
-      ss.gold[shop] += bid;
+      sim.exportBudget -= bid-offset;
+      ss.gold[shop] += bid-offset;
       recordFlow(sim,shop,&SocialFlows::goodsSold);
       recordFlow(sim,shop,&SocialFlows::goodsRevenue,bid);
       recordFlow(sim,shop,&SocialFlows::portLots);
       recordFlow(sim,shop,&SocialFlows::exportLots);
       recordFlow(sim,shop,&SocialFlows::exportRevenue,bid);
       trace(shop,"port_sale",bid,buyer);
+      }
+    // A missed shipment cannot claw back earned wages or create new money.
+    if(sim.portOutstanding) {
+      recordFlow(sim,shop,&SocialFlows::portLoss,sim.portOutstanding);
+      traceJob(sim,shop,shop,"port_loss",0,sim.portOutstanding);
+      sim.portOutstanding = 0;
       }
     sim.portShop = NoNpc;
     sim.exportDue = 0;

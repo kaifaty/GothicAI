@@ -15,6 +15,7 @@ import society_storage as storage
 import society_worldgen as worldgen
 import society_viability_sweep as sweep
 import society_village as village
+import society_weekly_cash as weekly
 
 
 def _write_v7_journal(path: Path, records: list[tuple[int, int, int, int, int, int, int, int]]) -> None:
@@ -239,7 +240,7 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(village.subprocess, "run", lambda cmd, check: calls.append(cmd))
     monkeypatch.setattr(village, "summarize", lambda path, seed, layout, mode, days: [{"layout": layout}])
-    policies = ("closed", "spot", "spot-open", "advance", "advance-open", "port", "port-stock")
+    policies = ("closed", "spot", "spot-open", "advance", "advance-open", "port", "port-stock", "port-advance")
     offers = ("first", "single", "nearby", "compare", "counter")
     for name, options, expected in (
         ("default", [], "rotate"),
@@ -324,6 +325,13 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
         monkeypatch.setattr(sys, "argv", ["village", "--runner", "day", "--out", str(tmp_path / "conflict"), *options])
         with pytest.raises(SystemExit):
             village.main()
+
+
+def test_port_cash():
+    assert weekly.external_cash({"export_revenue": "12"}) == 12
+    row = dict(export_revenue=12, port_advanced=10, port_returned=2, port_offset=5, port_loss=3)
+    assert weekly.external_cash(row) == 15
+    assert weekly.net(dict.fromkeys((*weekly.IN, *weekly.OUT), 0) | row | {"goods_revenue": 12}) == 12
 
 
 def test_retention_orders():

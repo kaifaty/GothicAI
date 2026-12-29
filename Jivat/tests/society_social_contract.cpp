@@ -3442,6 +3442,42 @@ int main() {
           day(unfunded,6);
           check(!unfunded.flows[0].orderLocked && unfunded.s.social.gold[0]==2*wage-1,
                 "a future shipment cannot fund missing wages");
+          auto backed = hiring;
+          backed.portAdvance = backed.fieldShift = true;
+          auto& ledger = backed.s.social;
+          ledger.gold[0] = wage-1;
+          day(backed,6);
+          const int advance = wage+1;
+          check(ledger.supply.at(0).remaining==2 && !ledger.gold[0] && backed.flows[0].portAdvanced==advance &&
+                backed.traders[0].coins==300-advance && backed.exportBudget==Society::Sim::ExportPurse-advance,
+                "the port buyer advances only the two-wage shortfall into escrow");
+          auto idle = backed;
+          day(idle,7);
+          check(idle.flows[0].portReturned==advance && !idle.flows[0].portOffset && !idle.flows[0].portLoss &&
+                idle.traders[0].coins==300 && idle.exportBudget==Society::Sim::ExportPurse &&
+                idle.s.social.gold[0]==wage-1 && !idle.s.social.supply.at(0).remaining,
+                "unused escrow returns the advance and the shop's own contribution");
+          Society::detail::socialOnPlaceChange(backed,5,backed.s.place[5],backed.s.place[0]);
+          backed.s.place[5] = backed.s.place[0];
+          backed.s.batch = bmb;
+          backed.s.batch.menu[0].point = backed.s.place[0];
+          backed.s.batch.menu[0].socialAction = Society::SocialAction::TradeSellGoods;
+          backed.s.batch.menu[0].payloadSlot = uint8_t(Society::HireBase+wage);
+          Society::act(backed,{&bmc,1});
+          backed.s.now += 3600;
+          Society::detail::socialOnNeedFilled(backed,5,crop,3600);
+          check(backed.flows[5].jobCoinIn==wage && ledger.merchantFood[0]==reserve+2 &&
+                ledger.supply.at(0).remaining==1,"a single paid shift leaves one wage unspent");
+          for(bool late:{false,true}) {
+            auto settled = backed;
+            day(settled,late ? 8 : 7);
+            const auto& flow = settled.flows[0];
+            const int cost = late ? 1 : 10;
+            check(flow.portReturned==wage && flow.portOffset==int(!late) && flow.portLoss==int(late) &&
+                  settled.s.social.gold[0]==(late ? 0 : 9) && settled.traders[0].coins==300-cost &&
+                  settled.exportBudget==Society::Sim::ExportPurse-cost && !settled.s.social.supply.at(0).remaining,
+                  "refund the buyer first, then offset the spent coin against the sale or charge it as a loss");
+            }
           day(hiring,6);
           check(hiring.s.social.supply.at(0).remaining==2 && hiring.flows[0].orderLocked==2*wage &&
                 hiring.s.social.gold[0]==50-2*wage,"a port shortfall locks two wages from the shop wallet");

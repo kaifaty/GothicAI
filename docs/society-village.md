@@ -1657,3 +1657,16 @@ expired. Respectively 227 and 305 sold lots left on days with some
 critical hunger, which does not establish that local buyers could have
 afforded those lots. Of 47 direct port hiring requests, 46 lacked funds
 (21 assigned and 25 free). One shop posted a funded pair.
+
+## Port payroll advances
+
+**Before the run.** At the same prices, visits and initial purses as
+port, let a trader cover only the shortfall for a viable two-slot export
+order. Expect more paid starts after day two, particularly in assigned,
+where 21 requests lacked funding. No increase in paid jobs despite
+funded postings would implicate matching or delivery instead. Check
+the two layouts separately against port and current v8 on the same six
+seeds at days 7, 30 and 365. Require balanced escrows and wallets, replay,
+more paid work and no aggregate hunger increase versus current for
+adoption. Inspect new severe cases, poor buyers and lost passes.
+Block serious displacement, including any individual loss of 365 hours.
