@@ -999,12 +999,17 @@ namespace RainShader {
 #endif
 using uint = uint32_t;
 using vec2 = Tempest::Vec2;
+using vec3 = Tempest::Vec3;
 using std::abs;
+using std::exp2;
 using std::floor;
+using std::log2;
+using std::pow;
 using std::sin;
 using std::sqrt;
 double min(double a, double b) { return a<b ? a : b; }
 double max(double a, double b) { return a>b ? a : b; }
+double smoothstep(double a, double b, double v) { v = min(max((v - a)/(b - a), 0.0), 1.0); return v*v*(3.0 - 2.0*v); }
 #include <water/water_rain.glsl>
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
@@ -1014,22 +1019,24 @@ double max(double a, double b) { return a>b ? a : b; }
 void testRainRings() {
   using Tempest::Vec2;
   using namespace RainShader;
-  const auto length = [](Vec2 v) { return std::sqrt(v.x*v.x + v.y*v.y); };
-  float none = 0.f, steep = 0.f, leap = 0.f, wet = 0.f, drizzle = 0.f;
+  const auto length = [](Tempest::Vec3 v) { return std::sqrt(v.x*v.x + v.y*v.y); }; // of the slope
+  float crown = 0.f, none = 0.f, steep = 0.f, leap = 0.f, wet = 0.f, drizzle = 0.f;
   constexpr float dt = 1.f/240.f;
   for(int i = 0; i < 4000; ++i) {
     // whole cycles and their thirds are among the times: a generation ends there
     const Vec2  at(float(i%80)*0.037f - 900.f, float(i/80)*0.041f + 350.f);
     const float t = (float(i%31)/12.f + 60.f)*RainCycle;
-    const Vec2  now = rainRings(at, {}, t, 1.f);
+    const auto  now = rainRings(at, {}, t, 1.f);
     none   = std::max(none, length(rainRings(at, {}, t, 0.f)));
     steep  = std::max(steep, length(now));
+    crown  = std::max(crown, now.z);
     leap   = std::max(leap, length(rainRings(at, {}, t + dt*0.5f, 1.f) - rainRings(at, {}, t - dt*0.5f, 1.f)));
     wet   += length(now);
     drizzle += length(rainRings(at, {}, t, 0.2f));
     }
   require(none == 0.f, "no rain, no rings");
   require(steep > 0.3f && steep < 1.5f, "the steepest ring");
+  require(crown > 0.3f && crown <= 1.f, "a drop throws up a white crown");
   require(leap < 0.25f*steep, "rings do not leap where a generation ends");
   require(drizzle > 0.f && drizzle < 0.45f*wet, "less rain has fewer rings");
 
@@ -1039,11 +1046,29 @@ void testRainRings() {
   for(int i = 0; i < 1600; ++i) {
     const Vec2  at(float(i%40)*0.05f, float(i/40)*0.05f);
     const float t = 60.7f*RainCycle, step = 0.02f;
-    const Vec2  a = rainRings(at, v, t, 1.f);
+    const auto  a = rainRings(at, v, t, 1.f);
     along += length(rainRings(at + v*step, v, t + step, 1.f) - a);
     fixed += length(rainRings(at, v, t + step, 1.f) - a);
     }
   require(along > 0.f && along < 0.6f*fixed, "rings go with the current");
+
+  // With the distance the water boils on, a little weaker, and grows still only where a pixel covers half a metre and more.
+  // From one size of the rings to the next nothing leaps.
+  const auto mean = [&](float footprint) {
+    float sum = 0.f;
+    for(int i = 0; i < 6400; ++i)
+      sum += length(rainSeen({float(i%80)*0.31f, float(i/80)*0.29f}, {}, 60.7f*RainCycle, 1.f, footprint))/6400.f;
+    return sum;
+    };
+  const float close = mean(0.005f);
+  float before = close;
+  for(float footprint = 0.01f; footprint < 0.3f; footprint *= 1.05f) {
+    const float now = mean(footprint);
+    require(now > 0.25f*close && now < 1.3f*close, "rings are seen from afar");
+    require(std::abs(now - before) < 0.25f*close, "without a leap in between");
+    before = now;
+    }
+  require(mean(1.f) == 0.f, "and not where a pixel is wider than a ring");
   }
 
 void testRainShelter() {
