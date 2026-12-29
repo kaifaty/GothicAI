@@ -212,17 +212,40 @@ behavior cannot be dropped in a different world.
 
 A save verifies new blocks before replacing the manifest, then reclaims obsolete
 blocks. Each block stands alone. No incremental chain or migration from v6 is
-supported. If a process dies during staging, the previous manifest remains readable.
-Remove the stale `.wcs.tmp` directory only after the writer exits. The offline
-simulation still builds the full logical roster. RPG v65 continues to embed
-visited worlds in the portable game archive and rejects damaged ZIP entries.
+supported. An OS lock protects publication. If the writer dies, the next save
+discards incomplete staging files. The offline simulation still builds the full
+logical roster.
+
+## Installed slots and portable exports
+
+The game saves active state and global data in `world-components/save_slot_N.sav`.
+Each parked world has a `worlds/<world>.zip.ref` entry containing the 64 lowercase
+ASCII hex digits of its block SHA-256. The matching ZIP block lives in
+`save_slot_N.sav.regions/<digest>`. Keep these together. Save from one process
+at a time and finish writing before copying. The slot browser checks presence
+and the game verifies checksums before releasing the running session.
+Publication replaces the manifest only after verifying the blocks. A successful
+commit removes obsolete blocks from that slot's private directory.
+
+To transfer a single file, run the [exporter](../scripts/export_save.py) with
+Python 3.10+ and a new output path on a filesystem with hard links.
+
+```sh
+python3 scripts/export_save.py world-components/save_slot_1.sav portable.sav
+```
+
+Copy the result to an unused slot name on the destination. It loads as a
+self-contained RPG v65 archive with the same base and package requirements.
+The next ordinary save writes regional blocks again. Portal rollback and
+in-memory checkpoints stay self-contained.
+
 [WorldStateStorage](../Jivat/common/game/worldstatestorage.cpp) keeps each visited
 world as one compressed ZIP member. A paired story region retains one shared
 snapshot. On load the engine checks the outer checksum and opens each inner
 world record in turn before retaining it. Only the destination is restored into
-live objects. Repeated saves and portal checkpoints copy compressed members
-without recompressing them. A ZIP64 input is repacked once when entering the
-ZIP32 cache. Replacing a portable slot still writes the bytes of every member.
+live objects. Repeated installed saves reuse unchanged blocks.
+A portable ZIP64 input is repacked once when entering the ZIP32 cache.
+The active world still uses a full snapshot.
 Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
@@ -230,7 +253,8 @@ a prepared base to exercise both codecs.
 
 2026-12-29 — [Stage 20.5](https://github.com/kaifaty/GothicAI/issues/2869)
 introduced offline regional deltas, cross-world pickup identity and ZIP integrity
-checks. The RPG session still uses full parked snapshots.
+checks. Installed RPG slots now reuse separate visited-world ZIP blocks and
+[export a single portable archive](#installed-slots-and-portable-exports).
 
 2026-12-28 — [Stage 20.4](https://github.com/kaifaty/GothicAI/issues/2868) introduced
 [shared descriptors and dense visual cells](#static-component-storage). A Linux

@@ -23,6 +23,7 @@ struct RegionalSave final {
   uint8_t             layout() const { return pair.mine ? 5 : pair.oreTrail ? 4 : 1; }
   static RegionalSave read(Serialize& fin, const WorldRegions::Region& frame);
   static RegionalSave checkSlot(Serialize& fin);
+  static void         checkBlocks(Serialize& fin,bool verify);
   void                save(Serialize& fout) const;
   bool                operator==(const RegionalSave&) const = default;
   };

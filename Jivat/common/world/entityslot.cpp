@@ -8,12 +8,12 @@
 #include "resources.h"
 #include "utils/utf8.h"
 #include "game/serialize.h"
+#include "game/slotpublication.h"
 #include "worldchunkbinary.h"
 
 #include <bit>
 #include <charconv>
 #include <cmath>
-#include <fstream>
 #include <set>
 #include <stdexcept>
 
@@ -465,58 +465,7 @@ Reader header(std::span<const uint8_t> bytes, const std::string& edition) {
   return in;
   }
 
-bool validDigest(std::string_view value) {
-  return value.size()==64 && value.find_first_not_of("0123456789abcdef")==std::string_view::npos;
-  }
 
-std::string digest(const std::vector<uint8_t>& bytes) {
-  return BaseImport::sha256({reinterpret_cast<const char*>(bytes.data()),bytes.size()});
-  }
-
-fs::path regions(fs::path slot) {
-  return slot+=".regions";
-  }
-
-// Only the manifest rename commits a generation. Readers never follow a chain
-// of earlier saves. Keep the staging lock until obsolete blocks are reclaimed.
-struct Publication {
-  fs::path stage;
-  std::set<std::string> live;
-
-  explicit Publication(fs::path path) : stage(std::move(path)) {
-    stage+=".tmp";
-    fs::create_directories(stage.parent_path());
-    check(fs::create_directory(stage),"staging path in use");
-    }
-
-  ~Publication() {
-    std::error_code ignore;
-    fs::remove(stage/"pending",ignore);
-    fs::remove(stage,ignore);
-    }
-
-  void write(const fs::path& path,const std::vector<uint8_t>& bytes) const {
-    const auto file=stage/"pending";
-    std::ofstream out;
-    out.exceptions(std::ios::failbit|std::ios::badbit);
-    out.open(file,std::ios::binary);
-    out.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size()));
-    out.close();
-    check(gothicglb::readFile(file)==bytes,"write verification failed");
-    fs::rename(file,path);
-    }
-
-  void collect(const fs::path& directory) const noexcept {
-    try {
-      for(const auto& entry:fs::directory_iterator(directory)) {
-        const auto name=entry.path().filename().string();
-        if(validDigest(name) && !live.contains(name) && fs::is_regular_file(entry.symlink_status()))
-          fs::remove(entry.path());
-        }
-      }
-    catch(...) { /* Retry cleanup on the next save. The manifest is committed. */ }
-    }
-  };
 }
 
 namespace {
@@ -861,15 +810,13 @@ void Simulation::bindSession(modkit::ModHost* scripts,Serialize* saved,
 void Simulation::save(const fs::path& profile, uint32_t slot) const {
   check(!ticking,"cannot save an unfinished tick");
   const auto path=slotPath(profile,slot);
-  Publication publication(path);
+  SlotPublication publication(path);
   std::vector<uint8_t> previous;
   if(fs::exists(path)) {
     previous=gothicglb::readFile(path);
     header(previous,edition);
     }
-  const auto directory=regions(path);
-  fs::create_directories(directory);
-  check(!fs::is_symlink(directory),"invalid regions directory");
+
   Writer out;
   out.u32(Magic);
   out.u32(Version);
@@ -889,28 +836,20 @@ void Simulation::save(const fs::path& profile, uint32_t slot) const {
   out.count(worlds.size());
   for(const auto& [name,w]:worlds) {
     out.text(name);
-    if(!w.savedBlock.empty() && fs::exists(directory/w.savedBlock)) {
-      const auto file=directory/w.savedBlock;
-      check(BaseImport::sha256File(file)==w.savedBlock,"world block checksum mismatch");
-      out.count(fs::file_size(file));
+    if(!w.savedBlock.empty() && publication.reuse(w.savedBlock)) {
+      out.count(fs::file_size(SlotPublication::block(path,w.savedBlock)));
       out.text(w.savedBlock);
-      publication.live.insert(w.savedBlock);
       continue;
       }
     Writer block;
     writeWorld(block,w);
     out.count(block.out.size());
-    const auto hash=digest(block.out);
+    const auto hash=publication.put(block.out);
     out.text(hash);
-    publication.live.insert(hash);
-    const auto file=directory/hash;
-    if(!fs::exists(file)) publication.write(file,block.out);
-    else check(gothicglb::readFile(file)==block.out,"world block checksum mismatch");
     if(name!=active) w.savedBlock=hash;
     }
   out.u32(worldChunkCrc32(out.out.data(),out.out.size()));
-  if(previous!=out.out) publication.write(path,out.out);
-  publication.collect(directory);
+  if(previous!=out.out) publication.commit(out.out);
   }
 
 Simulation Simulation::load(const fs::path& profile, uint32_t slot, std::string edition,
@@ -950,11 +889,10 @@ Simulation Simulation::load(const fs::path& profile, uint32_t slot, std::string 
     check(in.text()==name,"catalogue mismatch");
     const auto size=in.number(4);
     const auto hash=in.text();
-    check(validDigest(hash),"invalid block digest");
-    const auto file=regions(slotPath(profile,slot))/hash;
+    const auto file=SlotPublication::block(slotPath(profile,slot),hash);
     check(fs::file_size(file)==size,"invalid world block size");
     const auto data=gothicglb::readFile(file);
-    check(digest(data)==hash,"world block checksum mismatch");
+    check(SlotPublication::digest(data)==hash,"world block checksum mismatch");
     Reader block{data};
     readWorld(block,w,slotIds,[&](const Key& key){ game.importPickup(w,key); });
     if(name!=game.active) w.savedBlock=hash;

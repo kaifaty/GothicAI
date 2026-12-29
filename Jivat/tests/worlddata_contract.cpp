@@ -39,6 +39,8 @@
 #include "game/definitions/nativebasecatalog.h"
 #include "game/gamesession.h"
 #include "game/worldstatestorage.h"
+#include "game/slotpublication.h"
+#include "gothicglb.h"
 #include "game/serialize.h"
 #include "gamemusic.h"
 #include "graphics/mesh/protomesh.h"
@@ -1157,11 +1159,10 @@ components.define("ruins:rune_lock", {
         broken.back()^=1;
         writeText(block,broken);
         const auto previous=readText(slot(0));
-        auto obstacle=slot(0);
-        obstacle+=".tmp";
-        require(fs::create_directory(obstacle),"cannot stage failed write");
+        {
+        SlotPublication writer(slot(0));
         reject([&]{ game.save(profile,0); },"staging path in use");
-        fs::remove(obstacle);
+        }
         require(readText(slot(0))==previous,"failed write changed previous slot");
         reject([&]{ Simulation::load(profile,1,"other edition",scenes); },"different game edition");
         auto changed=scenes;
@@ -1303,11 +1304,13 @@ components.define("ruins:rune_lock", {
     if(!profile.empty()) {
       // The visited member survives closing the original device and saving
       // again. Compare the inner archive, independent of outer ZIP timestamps.
-      auto writeParked=[](const WorldStateStorage& state) {
+      auto writeParked=[](const WorldStateStorage& state,SlotPublication* publication=nullptr) {
         std::vector<uint8_t> slot;
         {
         Tempest::MemWriter writer(slot);
-        Serialize out(writer);
+        Serialize out(writer,publication);
+        out.setEntry("visited");
+        out.write(uint16_t(1),state.name);
         state.save(out);
         out.setEntry("next");
         out.write(uint32_t(42));
@@ -1331,6 +1334,53 @@ components.define("ruins:rune_lock", {
       Serialize in(reader);
       const auto blob=in.readBlob("worlds/"+reloaded.name+".zip");
       require(std::ranges::equal(blob,expected),"parked world changed on resave");
+
+      const auto installed=profile/"installed.sav";
+      auto publish=[&] {
+        SlotPublication transaction(installed);
+        transaction.commit(writeParked(reloaded,&transaction));
+        };
+      publish();
+      const auto blocks=SlotPublication::regions(installed);
+      const auto block=fs::directory_iterator(blocks)->path();
+      fs::last_write_time(block,fs::last_write_time(block)-std::chrono::hours(1));
+      const auto stamp=fs::last_write_time(block);
+      publish();
+      require(fs::last_write_time(block)==stamp,"unchanged RPG block rewritten");
+      const auto manifest=gothicglb::readFile(installed);
+      {
+      SlotPublication interrupted(installed);
+      interrupted.put(std::vector<uint8_t>{1,2,3});
+      }
+      require(gothicglb::readFile(installed)==manifest,"interrupted save replaced RPG manifest");
+      Tempest::MemReader source(manifest);
+      Serialize local(source,installed.string());
+      local.setEntry("visited");
+      RegionalSave::checkBlocks(local,true);
+      require(!local.entrySize(("worlds/"+reloaded.name+".zip").c_str()),"installed slot embeds parked data");
+      WorldStateStorage restored;
+      restored.name=reloaded.name;
+      restored.load(local);
+      const auto portable=writeParked(restored);
+      Tempest::MemReader standalone(portable);
+      Serialize exported(standalone);
+      require(std::ranges::equal(exported.readBlob("worlds/"+reloaded.name+".zip"),expected),
+              "regional restore lost the original world");
+      auto stale=installed;
+      stale+=".tmp";
+      fs::create_directory(stale);
+      std::ofstream(stale/"slot")<<"interrupted";
+      publish();
+      require(std::distance(fs::directory_iterator(blocks),fs::directory_iterator{})==1,
+              "uncommitted block survived cleanup");
+      {
+      std::ofstream corrupt(block,std::ios::binary|std::ios::app);
+      corrupt.put('!');
+      }
+      bool refused=false;
+      local.setEntry("visited");
+      try { RegionalSave::checkBlocks(local,true); } catch(const std::runtime_error&) { refused=true; }
+      require(refused,"corrupt RPG block passed preflight");
 
       // A stored member over the compression threshold detects accidental
       // recompression. Force ZIP64 separately without a 65k-entry fixture.

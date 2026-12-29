@@ -648,6 +648,32 @@ def stock_game_home(root: Path, program: str | None) -> Path:
     return root / "saves" / "pl" if program == POLISH_STOCK_PROGRAM else root
 
 
+def _has_region_blocks(path: Path, archive: zipfile.ZipFile) -> bool:
+    # Listing slots only checks references. The engine verifies block contents at load time.
+    directory = path.with_suffix(".sav.regions")
+    seen = set()
+    for entry in archive.infolist():
+        name = entry.filename
+        if not (name.startswith("worlds/") and name.endswith(".zip.ref")):
+            continue
+        if entry.file_size != 64 or name in seen:
+            return False
+        try:
+            archive.getinfo(name.removesuffix(".ref"))
+        except KeyError:
+            pass
+        else:
+            return False
+        seen.add(name)
+        digest = archive.read(entry)
+        if not re.fullmatch(rb"[0-9a-f]{64}", digest):
+            return False
+        block = directory / digest.decode("ascii")
+        if directory.is_symlink() or block.is_symlink() or not block.is_file():
+            return False
+    return True
+
+
 def latest_save(game_home: Path, stock_program: str | None = None) -> str | None:
     """Newest slot readable by this build and, for Gothic II, by its selected stock program."""
     latest: tuple[float, str] | None = None
@@ -675,7 +701,8 @@ def latest_save(game_home: Path, stock_program: str | None = None) -> str | None
                     marker = archive.getinfo(marker_name)
                     if marker.file_size != 64 or archive.read(marker) != stock_program.encode("ascii"):
                         continue
-                latest = modified, slot.group(1)
+                if _has_region_blocks(path, archive):
+                    latest = modified, slot.group(1)
         except (OSError, KeyError, RuntimeError, zipfile.BadZipFile, zlib.error):
             continue
     return latest[1] if latest else None
