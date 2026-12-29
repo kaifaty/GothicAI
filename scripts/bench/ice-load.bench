@@ -1,0 +1,191 @@
+# Ice melts under a load, the next cells stay (#2405): a sleeping wooden load, a standing person and a control load on cells 1,
+# 3 and 5 of a bridge 7 x 4 m over open water. A small fire melts one cell at a time. `ice_supports` in events.jsonl gives
+# the slab and the lowest solid thing under every cell before and after, `ice_trace` the loads and the person on every tick
+# of the 6 s after a fire, `physics_noise` the splashes; heights are from the water. Expected: one slab fewer a fire and the
+# bottom under the melted cell; a barrel wakes, dives and floats; a crate, wider than a cell, stays on the next slabs until
+# the one beside melts too; the person falls and swims; the control load sleeps on.
+# Deep water; the shallows are in ice-load-shallow.bench. A new game in NEWWORLD.ZEN.
+# @timeout 400
+seed 73013
+cheat god
+set time 12 0
+view clean
+overlay off
+water on
+elemental on
+wait 2000
+ice setup 250 6000
+wait 1500
+label middle
+ice freeze
+wait 600
+ice place barrel 0
+wait 2500
+ice look 420 200
+wait 300
+ice supports middle-frozen
+shot middle-frozen
+wait 200
+ice melt 1
+wait 100
+shot middle-load-1
+wait 200
+shot middle-load-2
+wait 200
+shot middle-load-3
+wait 300
+shot middle-load-4
+wait 4500
+ice supports middle-load-melted
+shot middle-load-after
+wait 300
+ice melt 3
+wait 60
+shot middle-npc-1
+wait 100
+shot middle-npc-2
+wait 100
+shot middle-npc-3
+wait 100
+shot middle-npc-4
+wait 100
+shot middle-npc-5
+wait 100
+shot middle-npc-6
+wait 150
+shot middle-npc-7
+wait 200
+shot middle-npc-8
+wait 300
+shot middle-npc-9
+wait 4500
+ice supports middle-npc-melted
+shot middle-npc-after
+wait 300
+label again
+ice freeze
+wait 1500
+ice supports again-frozen-1
+wait 100
+ice melt 1
+wait 1500
+ice melt 3
+wait 3000
+ice supports again-melted-1
+wait 200
+ice freeze
+wait 1500
+ice supports again-frozen-2
+wait 100
+ice melt 1
+wait 1500
+ice melt 3
+wait 3000
+ice supports again-melted-2
+wait 200
+ice freeze
+wait 1500
+ice supports again-frozen-3
+wait 100
+ice melt 1
+wait 1500
+ice melt 3
+wait 3000
+ice supports again-melted-3
+wait 200
+label edge
+ice freeze
+wait 600
+ice place barrel 38
+wait 2500
+ice supports edge-frozen
+shot edge-frozen
+wait 200
+ice melt 1
+wait 4500
+ice supports edge-load-melted
+shot edge-load-after
+wait 300
+ice melt 3
+wait 60
+shot edge-npc-1
+wait 100
+shot edge-npc-2
+wait 100
+shot edge-npc-3
+wait 100
+shot edge-npc-4
+wait 100
+shot edge-npc-5
+wait 100
+shot edge-npc-6
+wait 150
+shot edge-npc-7
+wait 200
+shot edge-npc-8
+wait 300
+shot edge-npc-9
+wait 4500
+ice supports edge-npc-melted
+shot edge-npc-after
+wait 300
+label joint
+ice freeze
+wait 600
+ice place barrel 60
+wait 2500
+ice supports joint-frozen
+shot joint-frozen
+wait 200
+ice melt 1
+wait 4500
+ice supports joint-load-melted
+shot joint-load-after
+wait 300
+ice melt 3
+wait 60
+shot joint-npc-1
+wait 100
+shot joint-npc-2
+wait 100
+shot joint-npc-3
+wait 100
+shot joint-npc-4
+wait 100
+shot joint-npc-5
+wait 100
+shot joint-npc-6
+wait 150
+shot joint-npc-7
+wait 200
+shot joint-npc-8
+wait 300
+shot joint-npc-9
+wait 4500
+ice supports joint-npc-melted
+shot joint-npc-after
+wait 300
+label crate
+ice freeze
+wait 600
+ice place crate 0
+wait 2500
+ice supports crate-frozen
+shot crate-frozen
+wait 200
+ice melt 1
+wait 3000
+ice supports crate-one-melted
+shot crate-one-melted
+wait 200
+ice melt 0
+wait 300
+shot crate-falls-1
+wait 200
+shot crate-falls-2
+wait 300
+shot crate-falls-3
+wait 5000
+ice supports crate-two-melted
+shot crate-after
+wait 300

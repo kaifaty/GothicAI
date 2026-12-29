@@ -721,6 +721,7 @@ bool TestBench::tick(uint64_t dt, PlayerControl& ctrl) {
   ownMeshFields(*world,*player);
   ownMeshChestFields(*world,*player);
   waterFields(bench.water,waterContext(),*world);
+  iceFields(bench.ice,*world);
   itemWakeFields(*world);
   savedItemSample(*world);
   waterFilmTick(waterFilmContext(),*world);
