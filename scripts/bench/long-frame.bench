@@ -1,12 +1,13 @@
 # One blow at one person who moves, in even frames and in long ones (#2404): an arrow at somebody who runs up to it, an
 # arrow at somebody who crosses its way, the sword of an NPC at somebody who walks up. Every blow starts from the same
 # pose of the same people after 400 ms of even frames of 10 ms; the frames of the command then repeat for 400 ms.
-# The second blow of a weapon, in frames of 10 ms, is the one to compare with: the first is struck at one just made. `long_frame` in events.jsonl gives each
-# frame, the physics steps made and due, the target, the arrow and the costs; `long_frame_blow` the hits, the damage,
-# the place, the time and the push. The game itself never makes a frame longer than 50 ms (MainWindow::tick).
+# The second blow of a weapon, in frames of 10 ms, is the one to compare with: the first is struck at one just made.
+# `long_frame` in events.jsonl gives each frame, the physics steps made and due, the target, the arrow and the costs;
+# `long_frame_blow` the hits, the damage, the place, the time and the push. The game itself never makes a frame longer
+# than 50 ms (MainWindow::tick).
 # Across the way only a second hit is a failure: a person makes the way of the whole frame before the arrow flies it.
-# Then the arrow and the sword strike one Item of eight on a table (item-table) in the same frames: `item_table_check`
-# gives the blows and the speed the Item takes. A new game in NEWWORLD.ZEN.
+# Before that the arrow and the sword strike one Item of eight on a table (item-table) in the same frames:
+# `item_table_check` gives the blows and the speed the Item takes. A new game in NEWWORLD.ZEN.
 # @timeout 1500
 seed 73013
 cheat god
@@ -15,11 +16,88 @@ movable on
 living on
 overlay off
 view clean
+label arrow-item
+item-wake setup arrow
+wait 1000
+item-table place 8 1
+wait 300
+long-frame frames 8
+item-table strike
+wait 2400
+item-table check
+item-table place 8 1
+wait 300
+long-frame frames 10
+item-table strike
+wait 2400
+item-table check
+item-table place 8 1
+wait 300
+long-frame frames 33 33 34
+item-table strike
+wait 2400
+item-table check
+item-table place 8 1
+wait 300
+long-frame frames 50
+item-table strike
+wait 2400
+item-table check
+item-table place 8 1
+wait 300
+long-frame frames 100
+item-table strike
+wait 2400
+item-table check
+item-table place 8 1
+wait 300
+long-frame frames 50 100 50
+item-table strike
+wait 2400
+item-table check
+label sword-item
 # The stroke is sampled in quarter speed.
 slowmo 4
 item-wake setup sword
 wait 8000
 slowmo 1
+item-table place 8 1
+wait 300
+long-frame frames 8
+item-table strike
+wait 2400
+item-table check
+item-table place 8 1
+wait 300
+long-frame frames 10
+item-table strike
+wait 2400
+item-table check
+item-table place 8 1
+wait 300
+long-frame frames 33 33 34
+item-table strike
+wait 2400
+item-table check
+item-table place 8 1
+wait 300
+long-frame frames 50
+item-table strike
+wait 2400
+item-table check
+item-table place 8 1
+wait 300
+long-frame frames 100
+item-table strike
+wait 2400
+item-table check
+item-table place 8 1
+wait 300
+long-frame frames 50 100 50
+item-table strike
+wait 2400
+item-table check
+item-table verdict
 label arrow
 long-frame arrow 10
 wait 5000
@@ -82,72 +160,3 @@ wait 5000
 long-frame sword 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 100 10 10 10 10 10
 wait 5000
 long-frame verdict
-label arrow-item
-item-wake setup arrow
-wait 1000
-item-table place 8 1
-wait 300
-long-frame frames 10
-item-table strike
-wait 2400
-item-table check
-item-table place 8 1
-wait 300
-long-frame frames 33 33 34
-item-table strike
-wait 2400
-item-table check
-item-table place 8 1
-wait 300
-long-frame frames 50
-item-table strike
-wait 2400
-item-table check
-item-table place 8 1
-wait 300
-long-frame frames 100
-item-table strike
-wait 2400
-item-table check
-item-table place 8 1
-wait 300
-long-frame frames 50 100 50
-item-table strike
-wait 2400
-item-table check
-label sword-item
-slowmo 4
-item-wake setup sword
-wait 8000
-slowmo 1
-item-table place 8 1
-wait 300
-long-frame frames 10
-item-table strike
-wait 2400
-item-table check
-item-table place 8 1
-wait 300
-long-frame frames 33 33 34
-item-table strike
-wait 2400
-item-table check
-item-table place 8 1
-wait 300
-long-frame frames 50
-item-table strike
-wait 2400
-item-table check
-item-table place 8 1
-wait 300
-long-frame frames 100
-item-table strike
-wait 2400
-item-table check
-item-table place 8 1
-wait 300
-long-frame frames 50 100 50
-item-table strike
-wait 2400
-item-table check
-item-table verdict

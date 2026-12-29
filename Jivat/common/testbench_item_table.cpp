@@ -349,7 +349,11 @@ bool itemTableCommand(ItemTable& table,const std::vector<std::string>& a,World& 
     tablePlace(table,wake,w,size_t(std::atoi(a[2].c_str())),uint32_t(std::atoi(a[3].c_str())),a.size()==5);
   else if(a[1]=="strike" && a.size()==2)tableStrike(table,wake,w,pl);
   else if(a[1]=="check" && a.size()==2)tableCheck(table);
-  else if(a[1]=="verdict" && a.size()==2) {if(table.failed)arenaAbort("item-table: a blow missed its item or moved another");}
+  else if(a[1]=="verdict" && a.size()==2) {
+    if(table.failed)arenaAbort("item-table: a blow missed its item or moved another");
+    for(auto& i:table.items)w.removeItem(*i.item);
+    table=ItemTable();
+    }
   else arenaAbort("item-table expects place <count> <order> [wall], strike, check or verdict");
   return true;
   }

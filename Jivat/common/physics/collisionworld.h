@@ -468,10 +468,12 @@ class CollisionWorld final {
                                        bool includeKinematic = false) const;
 
     // Masks use 1u << DynamicWorld::Category. Normals keep the mesh's winding.
+    // A ray that starts inside a convex body meets it at once, unless `solid` is false: then it leaves the body freely.
     QueryResult rayCast(const Tempest::Vec3& from, const Tempest::Vec3& to, uint32_t mask,
                         bool backfaces = false, std::vector<QueryResult>* all = nullptr,
                         const std::vector<const CollisionBody*>* excluded = nullptr,
-                        const Ragdoll* excludedRig = nullptr, PhysicsDemand::Site site=PhysicsDemand::Site::current()) const;
+                        const Ragdoll* excludedRig = nullptr, PhysicsDemand::Site site=PhysicsDemand::Site::current(),
+                        bool solid = true) const;
     // Eye-only native hit classification. A removed/reused body ID is rejected by its sequence number.
     int navigationBodyCategory(JPH::BodyID body) const;
     QueryResult raySweep(const Tempest::Vec3& from, const Tempest::Vec3& to, float radius, uint32_t mask,
