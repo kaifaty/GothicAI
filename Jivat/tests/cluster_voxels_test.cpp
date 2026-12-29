@@ -910,6 +910,427 @@ void testCrownCuts(const std::filesystem::path& path) {
             << " roots=" << asset.rootPageCount << "\n";
   }
 
+void testSrgbLut() {
+  for(uint32_t i = 0; i < 256u; ++i) {
+    const float c = float(i) / 255.f;
+    const float expected = (c <= 0.04045f) ? (c / 12.92f) : std::pow((c + 0.055f) / 1.055f, 2.4f);
+    const float got = ClusterVoxels::srgbToLinearU8(uint8_t(i));
+    require(std::bit_cast<uint32_t>(got) == std::bit_cast<uint32_t>(expected),
+            "srgbToLinearU8 must match exact sRGB formula bit-for-bit");
+    if(i + 1u < 256u) {
+      const float next = ClusterVoxels::srgbToLinearU8(uint8_t(i + 1u));
+      require(got < next, "srgbToLinearU8 must be strictly monotonic across 0..255");
+      }
+    }
+  require(ClusterVoxels::srgbToLinearU8(uint8_t(0)) == 0.f, "srgbToLinearU8(0) must equal 0.0f");
+  require(ClusterVoxels::srgbToLinearU8(uint8_t(255)) == 1.f, "srgbToLinearU8(255) must equal 1.0f");
+  }
+
+void testDeterministicTieBreakAndMorton() {
+  auto requireMetricsBitEqual = [](const std::vector<ClusterVoxels::LevelMetrics>& a,
+                                   const std::vector<ClusterVoxels::LevelMetrics>& b,
+                                   const char* msg) {
+    require(a.size() == b.size(), msg);
+    for(size_t i = 0; i < a.size(); ++i) {
+      require(std::bit_cast<uint32_t>(a[i].voxelSizeCm) == std::bit_cast<uint32_t>(b[i].voxelSizeCm) &&
+              a[i].clusterCount == b[i].clusterCount &&
+              a[i].brickCount == b[i].brickCount &&
+              a[i].occupiedVoxels == b[i].occupiedVoxels &&
+              std::bit_cast<uint32_t>(a[i].porosityDiffPp) == std::bit_cast<uint32_t>(b[i].porosityDiffPp) &&
+              std::bit_cast<uint32_t>(a[i].linearToneDiffPct) == std::bit_cast<uint32_t>(b[i].linearToneDiffPct),
+              msg);
+      }
+    };
+
+  auto requireBricksBitEqual = [](const ClusterVoxels::Brick& a, const ClusterVoxels::Brick& b, const char* msg) {
+    require(a.occMask == b.occMask &&
+            a.bx == b.bx && a.by == b.by && a.bz == b.bz &&
+            a.boneId == b.boneId && a.secondBone == b.secondBone &&
+            a.motionError == b.motionError && a.weight == b.weight && a.flags == b.flags &&
+            a.baseAlbedo[0] == b.baseAlbedo[0] && a.baseAlbedo[1] == b.baseAlbedo[1] &&
+            a.baseAlbedo[2] == b.baseAlbedo[2] &&
+            a.baseOpenness == b.baseOpenness && a.baseNormalOct == b.baseNormalOct &&
+            a.roughnessToksvig == b.roughnessToksvig && a.albedoSpread == b.albedoSpread &&
+            a.meanCoverage == b.meanCoverage &&
+            a.voxelAttrs == b.voxelAttrs && a.surfaces == b.surfaces && a.surfaceAxes == b.surfaceAxes,
+            msg);
+    };
+
+  auto requireVoxelClustersBitEqual = [&](const std::vector<ClusterVoxels::VoxelCluster>& a,
+                                          const std::vector<ClusterVoxels::VoxelCluster>& b,
+                                          const char* msg) {
+    require(a.size() == b.size(), msg);
+    for(size_t i = 0; i < a.size(); ++i) {
+      const auto& ca = a[i];
+      const auto& cb = b[i];
+      require(ca.level == cb.level && ca.material == cb.material &&
+              ca.refinedGroup == cb.refinedGroup && ca.parentGroup == cb.parentGroup &&
+              ca.baseColor == cb.baseColor &&
+              std::bit_cast<uint32_t>(ca.voxelSizeCm) == std::bit_cast<uint32_t>(cb.voxelSizeCm) &&
+              std::bit_cast<uint32_t>(ca.bounds.radius) == std::bit_cast<uint32_t>(cb.bounds.radius) &&
+              ca.bricks.size() == cb.bricks.size(),
+              msg);
+      for(size_t axis = 0; axis < 3u; ++axis) {
+        require(std::bit_cast<uint32_t>(ca.originCm[axis]) == std::bit_cast<uint32_t>(cb.originCm[axis]) &&
+                std::bit_cast<uint32_t>(ca.bounds.center[axis]) == std::bit_cast<uint32_t>(cb.bounds.center[axis]),
+                msg);
+        }
+      for(size_t bi = 0; bi < ca.bricks.size(); ++bi)
+        requireBricksBitEqual(ca.bricks[bi], cb.bricks[bi], msg);
+      }
+    };
+
+  // 1. Tie-break parity in downsampleGrid2x (2x2x2 parent cell) and buildBrickFromCellMap (4x4x4 brick).
+  {
+    const std::array<ClusterLod::Vertex, 4> refVerts = {{
+      {{0.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {}, 0xFFFFFFFFu},
+      {{2.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {}, 0xFFFFFFFFu},
+      {{0.f, 2.f, 0.f}, {0.f, 1.f, 0.f}, {}, 0xFFFFFFFFu},
+      {{0.f, 0.f, 2.f}, {0.f, 1.f, 0.f}, {}, 0xFFFFFFFFu},
+      }};
+    const std::array<ClusterLod::Triangle, 4> refFaces = {{
+      {{0u, 2u, 1u}, 1u}, {{0u, 1u, 3u}, 1u}, {{0u, 3u, 2u}, 1u}, {{1u, 2u, 3u}, 1u},
+      }};
+    ClusterLod::BuildStats stats;
+    const auto refGraph = ClusterLod::buildFoliage(refVerts, refFaces, std::array<uint8_t, 4>{}, stats, false);
+
+    // Single small triangle strictly inside [0.5, 1.5]^3 (maxEdge = 1.5 <= 2.0 -> subN = 1).
+    const std::array<ClusterLod::Vertex, 3> instVerts = {{
+      {{0.5f, 0.5f, 0.5f}, {0.f, 1.f, 0.f}, {0.f, 0.f}, 0xFFFFFFFFu},
+      {{1.5f, 0.5f, 1.5f}, {0.f, 1.f, 0.f}, {1.f, 0.f}, 0xFFFFFFFFu},
+      {{0.5f, 1.5f, 1.0f}, {0.f, 1.f, 0.f}, {0.f, 1.f}, 0xFFFFFFFFu},
+      }};
+    const std::array<ClusterLod::Triangle, 1> instTris = {{
+      {{0u, 1u, 2u}, 1u, false},
+      }};
+    const std::array<ClusterPages::TreeBone, 6> tieRig = {{
+      {{0.f, 0.f, 0.f}, ClusterPages::InvalidIndex, {0.f, 1.f, 0.f}, 0u},
+      {{0.f, 20.f, 0.f}, 0u, {1.f, 0.f, 0.f}, 1u},
+      {{0.f, 40.f, 0.f}, 1u, {0.f, 0.f, 1.f}, 2u},
+      {{0.f, 50.f, 0.f}, 2u, {1.f, 0.f, 0.f}, 3u},
+      {{0.f, 60.f, 0.f}, 2u, {0.f, 1.f, 0.f}, 3u},
+      {{0.f, 70.f, 0.f}, 2u, {0.f, 0.f, 1.f}, 3u},
+      }};
+    const std::array<uint8_t, 2> foliage = {0u, 1u};
+    ClusterVoxels::BuildOptions opts;
+    opts.baseVoxelSizeCm   = 4.0f;
+    opts.levelCount        = 2u;
+    opts.materialIsFoliage = foliage;
+    opts.rigBones          = tieRig;
+    opts.closedFoliage     = false;
+
+    auto checkPair = [&](float txOther, const char* label) {
+      const ClusterVoxels::FoliageInstance instHigh{
+        instVerts, instTris, {1.f, 0.f, 0.f, 0.f,  0.f, 1.f, 0.f, 0.f,  0.f, 0.f, 1.f, 0.f}, 5u, 192u};
+      const ClusterVoxels::FoliageInstance instLow{
+        instVerts, instTris, {1.f, 0.f, 0.f, txOther,  0.f, 1.f, 0.f, 0.f,  0.f, 0.f, 1.f, 0.f}, 2u, 192u};
+      const std::array<ClusterVoxels::FoliageInstance, 2> order52 = {{instHigh, instLow}};
+      const std::array<ClusterVoxels::FoliageInstance, 2> order25 = {{instLow, instHigh}};
+
+      opts.instances = order52;
+      const auto res52 = ClusterVoxels::buildFoliageVoxels(refGraph, opts);
+      opts.instances = order25;
+      const auto res25 = ClusterVoxels::buildFoliageVoxels(refGraph, opts);
+
+      requireMetricsBitEqual(res52.levelMetrics, res25.levelMetrics, label);
+      requireVoxelClustersBitEqual(res52.voxelClusters, res25.voxelClusters, label);
+      require(res52.levelMetrics.size() == 2u, "tie-break test expected V0 and V1");
+      size_t v1Bricks = 0u;
+      for(const auto& vc : res52.voxelClusters) {
+        if(vc.voxelSizeCm == 8.0f) {
+          for(const auto& b : vc.bricks) {
+            require(b.boneId == 2u, "lowest bone ID must win tie-break regardless of input order");
+            ++v1Bricks;
+            }
+          }
+        }
+      require(v1Bricks == 1u, "tie-break test expected exactly 1 merged V1 brick");
+      };
+
+    // tx = 4 -> V0 cells (0,0,0) and (1,0,0) share a 2x2x2 parent cell in downsampleGrid2x.
+    checkPair(4.0f, "downsampleGrid2x equal-area bone tie-break mismatch");
+    // tx = 8 -> V0 cells (0,0,0) and (2,0,0) map to V1 cells (0,0,0) and (1,0,0) in the same V1 4x4x4 brick.
+    checkPair(8.0f, "buildBrickFromCellMap equal-area bone tie-break mismatch");
+    }
+
+  // 2. Synthetic spruce determinism across repeated buildFoliageVoxels + ClusterPages::build calls.
+  {
+    const auto f = makeSyntheticSpruce();
+    ClusterLod::BuildStats stats;
+    const auto graph = ClusterLod::buildFoliage(f.vertices, f.triangles, f.boundary, stats, false, f.skin);
+    const std::array<uint8_t, 2> isFoliage = {0u, 1u};
+    const std::array<ClusterVoxels::TextureSample, 2> textures = {{ {}, f.foliageTex }};
+    ClusterVoxels::BuildOptions vOpts;
+    vOpts.baseVoxelSizeCm   = 4.0f;
+    vOpts.levelCount        = 4u;
+    vOpts.baseRoughness     = 0.72f;
+    vOpts.positionStep      = ClusterPages::MinObjectPositionStep;
+    vOpts.materialIsFoliage = isFoliage;
+    vOpts.materialTextures  = textures;
+    vOpts.rigBones          = f.bones;
+
+    const auto vox1 = ClusterVoxels::buildFoliageVoxels(graph, vOpts);
+    const auto vox2 = ClusterVoxels::buildFoliageVoxels(graph, vOpts);
+    requireMetricsBitEqual(vox1.levelMetrics, vox2.levelMetrics, "synthetic spruce levelMetrics determinism");
+    requireVoxelClustersBitEqual(vox1.voxelClusters, vox2.voxelClusters,
+                                 "synthetic spruce voxelClusters determinism");
+
+    auto buildPaged = [&](const ClusterVoxels::BuildResult& vox) {
+      ClusterPages::BuildOptions pOpts;
+      pOpts.minPositionStep = ClusterPages::MinObjectPositionStep;
+      pOpts.minUvStep       = ClusterPages::MinUvStep;
+      pOpts.vertexSkin      = vox.graph.skin;
+      pOpts.rigBones        = f.bones;
+      pOpts.rigHeightCm     = 1200.f;
+      pOpts.voxelClusters   = vox.voxelClusters;
+      return ClusterPages::build(vox.graph, pOpts);
+      };
+    const auto asset1 = buildPaged(vox1);
+    const auto asset2 = buildPaged(vox2);
+    require(ClusterPages::validate(asset1), "synthetic spruce determinism asset failed validation");
+    require(ClusterPages::digest64(asset1) == ClusterPages::digest64(asset2),
+            "synthetic spruce ClusterPages::digest64 must be deterministic across repeated voxel builds");
+    }
+
+  // 3. Crown-bake determinism: multi-shoot crownSkin + shootIds + orientedSurfaces + adaptiveMotion.
+  {
+    const std::array<ClusterPages::TreeBone, 5> rig = {{
+      {{0.f, 0.f, 0.f}, ClusterPages::InvalidIndex, {0.f, 1.f, 0.f}, 0u},
+      {{0.f, 100.f, 0.f}, 0u, {1.f, 0.f, 0.f}, 1u},
+      {{0.f, 200.f, 0.f}, 1u, {0.f, 0.f, 1.f}, 2u},
+      {{60.f, 200.f, 0.f}, 2u, {0.f, 1.f, 0.f}, 3u},
+      {{-60.f, 200.f, 0.f}, 2u, {0.f, 1.f, 0.f}, 3u},
+      }};
+    const std::array<ClusterLod::Vertex, 6> shootVerts = {{
+      {{0.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {}, 0xFFD0E8C8u},
+      {{3.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {}, 0xFFD0E8C8u},
+      {{0.f, 0.4f, 0.1f}, {0.f, 1.f, 0.f}, {}, 0xFFD0E8C8u},
+      {{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {}, 0xFFB8D8B0u},
+      {{0.f, 3.f, 0.2f}, {1.f, 0.f, 0.f}, {}, 0xFFB8D8B0u},
+      {{0.4f, 0.f, 0.1f}, {1.f, 0.f, 0.f}, {}, 0xFFB8D8B0u},
+      }};
+    const std::array<ClusterLod::Triangle, 2> shootTris = {{
+      {{0u, 1u, 2u}, 1u, false},
+      {{3u, 4u, 5u}, 1u, false},
+      }};
+    ClusterLod::BuildStats stats;
+    const std::array<ClusterLod::Vertex, 4> leafVerts = {{
+      {{0.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {}, 0xFFFFFFFFu},
+      {{2.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {}, 0xFFFFFFFFu},
+      {{0.f, 2.f, 0.f}, {0.f, 1.f, 0.f}, {}, 0xFFFFFFFFu},
+      {{0.f, 0.f, 2.f}, {0.f, 1.f, 0.f}, {}, 0xFFFFFFFFu},
+      }};
+    const std::array<ClusterLod::Triangle, 4> leafFaces = {{
+      {{0u, 2u, 1u}, 1u}, {{0u, 1u, 3u}, 1u}, {{0u, 3u, 2u}, 1u}, {{1u, 2u, 3u}, 1u},
+      }};
+    auto baseGraph = ClusterLod::buildFoliage(leafVerts, leafFaces, std::array<uint8_t, 4>{}, stats, false);
+    auto leaf = *std::find_if(baseGraph.clusters.begin(), baseGraph.clusters.end(),
+                              [](const auto& c) { return c.level == 0u; });
+    leaf.refinedGroup = ClusterLod::NoGroup;
+    leaf.parentGroup  = ClusterLod::NoGroup;
+    baseGraph.clusters.assign(4u, leaf);
+    baseGraph.clusters[1].bounds.center = {0.5f, 0.f, 0.f};
+    baseGraph.clusters[2].bounds.center = {12.f, 0.f, 0.f};
+    baseGraph.clusters[3].bounds.center = {16.f, 4.f, 8.f};
+
+    const std::array<ClusterVoxels::FoliageInstance, 4> shoots = {{
+      {shootVerts, shootTris, {1.f, 0.f, 0.f, 0.f,   0.f, 1.f, 0.f, 0.f,  0.f, 0.f, 1.f, 0.f}, 3u, 200u},
+      {shootVerts, shootTris, {1.f, 0.f, 0.f, 0.5f,  0.f, 1.f, 0.f, 0.f,  0.f, 0.f, 1.f, 0.f}, 3u, 180u},
+      {shootVerts, shootTris, {1.f, 0.f, 0.f, 12.f,  0.f, 1.f, 0.f, 0.f,  0.f, 0.f, 1.f, 0.f}, 4u, 190u},
+      {shootVerts, shootTris, {1.f, 0.f, 0.f, 16.f,  0.f, 1.f, 0.f, 4.f,  0.f, 0.f, 1.f, 8.f}, 4u, 170u},
+      }};
+    const std::array<ClusterLod::Skin, 4> crownSkin = {{
+      {3u, 1u, 220u}, {3u, 1u, 180u}, {4u, 2u, 140u}, {4u, 2u, 60u},
+      }};
+    const std::array<uint32_t, 4> shootIds = {1u, 2u, 3u, 4u};
+    const std::array<uint8_t, 2> foliage = {0u, 1u};
+
+    ClusterVoxels::BuildOptions crownOpts;
+    crownOpts.baseVoxelSizeCm        = 4.0f;
+    crownOpts.levelCount             = ClusterVoxels::MaxVoxelLevels;
+    crownOpts.transitionErrorMult    = 0.35f;
+    crownOpts.crownLevelMult         = 0.65f;
+    crownOpts.maxTriClustersPerGroup = 1u;
+    crownOpts.materialIsFoliage      = foliage;
+    crownOpts.rigBones               = rig;
+    crownOpts.instances              = shoots;
+    crownOpts.shootIds               = shootIds;
+    crownOpts.crownSkin              = crownSkin;
+    crownOpts.adaptiveMotion         = true;
+    crownOpts.orientedSurfaces       = true;
+
+    const auto crown1 = ClusterVoxels::buildFoliageVoxels(baseGraph, crownOpts);
+    const auto crown2 = ClusterVoxels::buildFoliageVoxels(baseGraph, crownOpts);
+    require(crown1.levelMetrics.size() == ClusterVoxels::CrownLevels,
+            "crown-bake test expected CrownLevels metrics");
+    requireMetricsBitEqual(crown1.levelMetrics, crown2.levelMetrics, "crown-bake levelMetrics determinism");
+    require(!crown1.motionErrors.empty() && crown1.motionErrors == crown2.motionErrors,
+            "crown-bake motionErrors determinism");
+    requireVoxelClustersBitEqual(crown1.voxelClusters, crown2.voxelClusters,
+                                 "crown-bake voxelClusters/bricks determinism");
+
+    bool hasSurface = false;
+    bool hasOrientedAxis = false;
+    for(const auto& vc : crown1.voxelClusters) {
+      for(const auto& b : vc.bricks) {
+        if(!b.surfaces.empty())
+          hasSurface = true;
+        for(uint32_t ax : b.surfaceAxes)
+          if(ax != 0u)
+            hasOrientedAxis = true;
+        }
+      }
+    require(hasSurface && hasOrientedAxis, "crown-bake test must exercise oriented surfaces");
+
+    auto packCrown = [&](const ClusterVoxels::BuildResult& crown) {
+      ClusterPages::BuildOptions pOpts;
+      pOpts.rigBones      = rig;
+      pOpts.rigHeightCm   = 250.f;
+      pOpts.voxelClusters = crown.voxelClusters;
+      return ClusterPages::build(crown.graph, pOpts);
+      };
+    const auto cAsset1 = packCrown(crown1);
+    const auto cAsset2 = packCrown(crown2);
+    require(ClusterPages::validate(cAsset1), "crown-bake determinism asset failed validation");
+    require(ClusterPages::digest64(cAsset1) == ClusterPages::digest64(cAsset2),
+            "crown-bake ClusterPages::digest64 must be deterministic across repeated builds");
+    }
+
+  // 4. Morton ordering invariant on a dedicated posStep-aligned synthetic fixture.
+  {
+    auto expandBits10 = [](uint32_t v) -> uint32_t {
+      v &= 0x3FFu;
+      v = (v | (v << 16u)) & 0x030000FFu;
+      v = (v | (v << 8u))  & 0x0300F00Fu;
+      v = (v | (v << 4u))  & 0x030C30C3u;
+      v = (v | (v << 2u))  & 0x09249249u;
+      return v;
+      };
+    auto morton3D = [&](const ClusterLod::Point& p, const ClusterLod::Point& bmin, const ClusterLod::Point& bmax) {
+      auto norm = [](float v, float lo, float hi) -> uint32_t {
+        const double span = double(hi) - double(lo);
+        if(!(span > 0.0))
+          return 0u;
+        const double t = std::clamp((double(v) - double(lo)) / span, 0.0, 1.0);
+        return uint32_t(std::min(1023.0, std::floor(t * 1023.0 + 0.5)));
+        };
+      return expandBits10(norm(p[0], bmin[0], bmax[0])) |
+             (expandBits10(norm(p[1], bmin[1], bmax[1])) << 1u) |
+             (expandBits10(norm(p[2], bmin[2], bmax[2])) << 2u);
+      };
+
+    // Spanning [0, 127.875] cm makes 1023 / span == 8.0 exactly, placing brick centers
+    // {8, 24, 40, 56} cm at exact integer Morton coordinates {64, 192, 320, 448}, well away
+    // from any 1/1023 bin boundary.
+    ClusterLod::Graph mGraph;
+    mGraph.groups.push_back({{{64.f, 64.f, 64.f}, 128.f}, std::numeric_limits<float>::infinity()});
+
+    auto appendTriCluster = [&](uint32_t material, const ClusterLod::Sphere& bounds,
+                                const std::array<ClusterLod::Point, 3>& positions) {
+      ClusterLod::Cluster c {};
+      c.level         = 0u;
+      c.material      = material;
+      c.refinedGroup  = ClusterLod::NoGroup;
+      c.parentGroup   = 0u;
+      c.bounds        = bounds;
+      c.vertexOffset  = uint32_t(mGraph.vertexIndices.size());
+      c.indexOffset   = uint32_t(mGraph.indices.size());
+      c.vertexCount   = uint32_t(positions.size());
+      c.triangleCount = uint32_t(positions.size() / 3u);
+      uint8_t localIdx = 0u;
+      for(const auto& pos : positions) {
+        mGraph.vertexIndices.push_back(uint32_t(mGraph.vertices.size()));
+        mGraph.vertices.push_back({pos, {0.f, 1.f, 0.f}, {0.f, 0.f}, 0xFFFFFFFFu});
+        mGraph.indices.push_back(localIdx++);
+        }
+      mGraph.clusters.push_back(c);
+      };
+
+    appendTriCluster(0u, {{0.f, 0.f, 0.f}, 1.f},
+                     {{{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}}});
+    appendTriCluster(0u, {{127.875f, 127.875f, 127.875f}, 1.f},
+                     {{{127.875f, 127.875f, 127.875f}, {126.875f, 127.875f, 127.875f}, {127.875f, 126.875f, 127.875f}}});
+
+    // 8 foliage triangles at brick coordinates {0, 3}^3 -> voxel coords {0, 12}^3 (<= 63) -> 1 VoxelCluster.
+    ClusterLod::Cluster folCluster {};
+    folCluster.level        = 0u;
+    folCluster.material     = 1u;
+    folCluster.refinedGroup = ClusterLod::NoGroup;
+    folCluster.parentGroup  = 0u;
+    folCluster.bounds       = {{32.f, 32.f, 32.f}, 64.f};
+    folCluster.vertexOffset = uint32_t(mGraph.vertexIndices.size());
+    folCluster.indexOffset  = uint32_t(mGraph.indices.size());
+    folCluster.vertexCount  = 24u;
+    folCluster.triangleCount = 8u;
+    uint8_t localIdx = 0u;
+    for(uint32_t bz : {0u, 3u}) {
+      for(uint32_t by : {0u, 3u}) {
+        for(uint32_t bx : {0u, 3u}) {
+          const float ox = float(bx * 16u);
+          const float oy = float(by * 16u);
+          const float oz = float(bz * 16u);
+          const std::array<ClusterLod::Point, 3> tri = {{
+            {ox, oy, oz},
+            {ox + 1.5f, oy + 0.5f, oz},
+            {ox + 0.5f, oy, oz + 1.5f},
+            }};
+          for(const auto& pos : tri) {
+            mGraph.vertexIndices.push_back(uint32_t(mGraph.vertices.size()));
+            mGraph.vertices.push_back({pos, {0.f, 1.f, 0.f}, {0.f, 0.f}, 0xFFFFFFFFu});
+            mGraph.indices.push_back(localIdx++);
+            }
+          }
+        }
+      }
+    mGraph.clusters.push_back(folCluster);
+
+    const std::array<uint8_t, 2> foliage = {0u, 1u};
+    ClusterVoxels::BuildOptions mOpts;
+    mOpts.baseVoxelSizeCm        = 4.0f;
+    mOpts.levelCount             = 1u;
+    mOpts.positionStep           = ClusterPages::MinObjectPositionStep;
+    mOpts.maxTriClustersPerGroup = 64u;
+    mOpts.materialIsFoliage      = foliage;
+
+    const auto mVox = ClusterVoxels::buildFoliageVoxels(mGraph, mOpts);
+    require(mVox.voxelClusters.size() == 1u, "Morton fixture expected 1 multi-brick VoxelCluster");
+    const auto& vc = mVox.voxelClusters[0];
+    require(vc.bricks.size() == 8u, "Morton fixture expected all 8 bricks in one VoxelCluster");
+    require(vc.originCm[0] == 0.f && vc.originCm[1] == 0.f && vc.originCm[2] == 0.f,
+            "Morton fixture expected exact zero cluster origin");
+
+    constexpr float Inf = std::numeric_limits<float>::infinity();
+    ClusterLod::Point meshBMin = {Inf, Inf, Inf};
+    ClusterLod::Point meshBMax = {-Inf, -Inf, -Inf};
+    for(const auto& c : mVox.graph.clusters) {
+      for(size_t a = 0; a < 3u; ++a) {
+        meshBMin[a] = std::min(meshBMin[a], c.bounds.center[a]);
+        meshBMax[a] = std::max(meshBMax[a], c.bounds.center[a]);
+        }
+      }
+
+    std::vector<uint32_t> mortons(vc.bricks.size());
+    for(size_t i = 0; i < vc.bricks.size(); ++i) {
+      const auto& b = vc.bricks[i];
+      const ClusterLod::Point p = {
+        vc.originCm[0] + (float(b.bx) + 2.f) * vc.voxelSizeCm,
+        vc.originCm[1] + (float(b.by) + 2.f) * vc.voxelSizeCm,
+        vc.originCm[2] + (float(b.bz) + 2.f) * vc.voxelSizeCm,
+        };
+      mortons[i] = morton3D(p, meshBMin, meshBMax);
+      if(i > 0u) {
+        const auto& prev = vc.bricks[i - 1u];
+        const bool coordOrdered = (prev.bx != b.bx) ? (prev.bx < b.bx)
+                                  : (prev.by != b.by) ? (prev.by < b.by)
+                                                      : (prev.bz < b.bz);
+        require(mortons[i - 1u] < mortons[i] || (mortons[i - 1u] == mortons[i] && coordOrdered),
+                "emitted bricks within cluster must be ordered monotonically by Morton key");
+        }
+      }
+    require(mortons.front() < mortons.back(), "Morton fixture must span distinct Morton keys");
+    }
+  }
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -920,9 +1341,11 @@ int main(int argc, char** argv) {
       return 0;
       }
     testBitHelpers();
+    testSrgbLut();
     testToksvigRoughnessIncrease();
     testClosedFoliageCoverage();
     testSpruceVoxelPipeline();
+    testDeterministicTieBreakAndMorton();
     testCrownTufts();
     testClosedShoots();
     return 0;
