@@ -8,16 +8,19 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <functional>
 #include <iterator>
-#include <map>
-#include <set>
+#include <limits>
+#include <new>
 #include <unordered_map>
 #include <stdexcept>
 #include <thread>
 #include <tuple>
+#include <type_traits>
+#include <utility>
 
 #include "gothicglb.h"
 #include "physics/worldclothbundle.h"
@@ -334,6 +337,179 @@ wci::Range exceptions(std::vector<wci::Exception>& out, const std::vector<uint32
   return r;
   }
 
+inline uint64_t splitmix64(uint64_t x) noexcept {
+  x += 0x9e3779b97f4a7c15ull;
+  x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+  x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+  return x ^ (x >> 31);
+  }
+
+struct HashU32 {
+  size_t operator()(uint32_t v) const noexcept {
+    return static_cast<size_t>(splitmix64(uint64_t(v)));
+    }
+  };
+
+struct HashEdge {
+  size_t operator()(const ClusterLod::Edge& e) const noexcept {
+    return static_cast<size_t>(splitmix64((uint64_t(e[0]) << 32) | uint64_t(e[1])));
+    }
+  };
+
+struct HashPosBits {
+  size_t operator()(const std::array<uint32_t, 3>& k) const noexcept {
+    uint64_t h = splitmix64((uint64_t(k[0]) << 32) | uint64_t(k[1]));
+    h = splitmix64(h ^ uint64_t(k[2]));
+    return static_cast<size_t>(h);
+    }
+  };
+
+template<class Key, class Value, class Hash, bool TrackActive = false>
+class FlatHashMap {
+  public:
+    struct Slot {
+      Key      key {};
+      Value    value {};
+      uint32_t stamp = 0; // 0 = empty/never used; occupied iff stamp == gen
+      };
+
+    size_t size() const noexcept { return count; }
+
+    void reserve(size_t n) {
+      if(n <= maxLoad(slots.size()))
+        return;
+      size_t cap = std::max<size_t>(16u, slots.size());
+      const size_t target = std::max(n, count);
+      while(maxLoad(cap) < target)
+        cap *= 2u;
+      rehash(cap);
+      }
+
+    void clear() noexcept {
+      count = 0;
+      if constexpr(TrackActive)
+        active.clear();
+      if(gen < std::numeric_limits<uint32_t>::max()) {
+        ++gen;
+        }
+      else {
+        for(auto& slot : slots)
+          slot.stamp = 0u;
+        gen = 1u;
+        }
+      }
+
+    Value* find(const Key& key) noexcept {
+      if(count == 0 || slots.empty())
+        return nullptr;
+      const size_t mask = slots.size() - 1u;
+      size_t idx = static_cast<size_t>(uint64_t(Hash{}(key)) & uint64_t(mask));
+      while(slots[idx].stamp == gen) {
+        if(slots[idx].key == key)
+          return &slots[idx].value;
+        idx = (idx + 1u) & mask;
+        }
+      return nullptr;
+      }
+
+    const Value* find(const Key& key) const noexcept {
+      if(count == 0 || slots.empty())
+        return nullptr;
+      const size_t mask = slots.size() - 1u;
+      size_t idx = static_cast<size_t>(uint64_t(Hash{}(key)) & uint64_t(mask));
+      while(slots[idx].stamp == gen) {
+        if(slots[idx].key == key)
+          return &slots[idx].value;
+        idx = (idx + 1u) & mask;
+        }
+      return nullptr;
+      }
+
+    template<class... Args>
+    std::pair<Value*, bool> tryEmplace(const Key& key, Args&&... args) {
+      if(slots.empty())
+        rehash(16u);
+      else if(count + 1u > maxLoad(slots.size()))
+        rehash(slots.size() * 2u);
+      const size_t mask = slots.size() - 1u;
+      size_t idx = static_cast<size_t>(uint64_t(Hash{}(key)) & uint64_t(mask));
+      while(slots[idx].stamp == gen) {
+        if(slots[idx].key == key)
+          return {&slots[idx].value, false};
+        idx = (idx + 1u) & mask;
+        }
+      slots[idx].stamp = gen;
+      slots[idx].key = key;
+      slots[idx].value = Value(std::forward<Args>(args)...);
+      ++count;
+      if constexpr(TrackActive)
+        active.push_back(static_cast<uint32_t>(idx));
+      return {&slots[idx].value, true};
+      }
+
+    const std::vector<uint32_t>& activeIndices() const noexcept
+      requires TrackActive {
+      return active;
+      }
+
+    const Slot& slotAt(uint32_t idx) const noexcept {
+      return slots[idx];
+      }
+
+  private:
+    struct EmptyActive {};
+    using ActiveStorage = std::conditional_t<TrackActive, std::vector<uint32_t>, EmptyActive>;
+
+    static constexpr size_t maxLoad(size_t cap) noexcept {
+      return static_cast<size_t>((uint64_t(cap) * 7ull) / 10ull);
+      }
+
+    void rehash(size_t newCap) {
+      const uint32_t oldGen = gen;
+      gen = 1u;
+      std::vector<Slot> next(newCap);
+      if constexpr(TrackActive) {
+        active.clear();
+        active.reserve(count);
+        }
+      const size_t mask = newCap - 1u;
+      for(auto& slot : slots) {
+        if(slot.stamp != oldGen)
+          continue;
+        size_t idx = static_cast<size_t>(uint64_t(Hash{}(slot.key)) & uint64_t(mask));
+        while(next[idx].stamp == 1u)
+          idx = (idx + 1u) & mask;
+        next[idx].key = std::move(slot.key);
+        next[idx].value = std::move(slot.value);
+        next[idx].stamp = 1u;
+        if constexpr(TrackActive)
+          active.push_back(static_cast<uint32_t>(idx));
+        }
+      slots = std::move(next);
+      }
+
+    std::vector<Slot> slots;
+    ActiveStorage     active {};
+    size_t            count = 0;
+    uint32_t          gen   = 1u;
+  };
+
+struct SharedEdgeState {
+  uint32_t firstCell     = 0;
+  uint8_t  count         = 0; // capped at 2
+  bool     firstInterior = false;
+  };
+
+void nextStampGen(std::vector<uint32_t>& stamps, uint32_t& gen) {
+  if(gen == std::numeric_limits<uint32_t>::max()) {
+    std::fill(stamps.begin(), stamps.end(), 0u);
+    gen = 1u;
+    }
+  else {
+    ++gen;
+    }
+  }
+
 }
 
 ClusterLodMaterialInput clusterLodMaterialInput(const fs::path& worldDir, std::span<const asset::Material> materials) {
@@ -351,13 +527,14 @@ WorldChunkContacts worldChunkContacts(const asset::WorldMesh& mesh, const ChunkT
   out.cells.resize(lists.size());
   out.vertexPositions.reserve(mesh.vertices.size());
 
-  std::map<std::array<uint32_t,3>,uint32_t> unique;
+  FlatHashMap<std::array<uint32_t,3>,uint32_t,HashPosBits> unique;
+  unique.reserve(mesh.vertices.size());
   for(const auto& v:mesh.vertices) {
     const auto bits = normalizedPosBits(v.x,v.y,v.z);
-    const auto [it,inserted] = unique.try_emplace(bits,uint32_t(out.positionBits.size()));
+    const auto [valPtr,inserted] = unique.tryEmplace(bits,uint32_t(out.positionBits.size()));
     if(inserted)
       out.positionBits.push_back(bits);
-    out.vertexPositions.push_back(it->second);
+    out.vertexPositions.push_back(*valPtr);
     }
 
   constexpr uint32_t Shared = Unset-1;
@@ -373,52 +550,70 @@ WorldChunkContacts worldChunkContacts(const asset::WorldMesh& mesh, const ChunkT
       }
     }
 
-  struct EdgeCellUse {
-    size_t cell;
-    bool   interior;
-    };
-  std::map<ClusterLod::Edge,std::vector<EdgeCellUse>> sharedEdges;
+  FlatHashMap<ClusterLod::Edge,SharedEdgeState,HashEdge> sharedEdges;
+  FlatHashMap<ClusterLod::Edge,ClusterLod::EdgeIncidence,HashEdge,true> edges;
+  std::vector<uint32_t> cellSharedStamp(out.positionBits.size(),0u);
+  std::vector<uint32_t> cellSharedList;
+  uint32_t cellSharedGen = 1u;
+  std::vector<uint32_t> openPosStamp(out.positionBits.size(),0u);
+  uint32_t openPosGen = 1u;
 
   for(size_t ci=0;ci<lists.size();++ci) {
-    std::map<ClusterLod::Edge,ClusterLod::EdgeIncidence> edges;
-    std::set<uint32_t> cellSharedPos;
+    edges.clear();
+    nextStampGen(cellSharedStamp,cellSharedGen);
+    cellSharedList.clear();
+    nextStampGen(openPosStamp,openPosGen);
     for(const uint32_t tri:lists[ci]) {
       const uint32_t p0 = out.vertexPositions[mesh.polygons.vertex_indices[size_t(tri)*3+0]];
       const uint32_t p1 = out.vertexPositions[mesh.polygons.vertex_indices[size_t(tri)*3+1]];
       const uint32_t p2 = out.vertexPositions[mesh.polygons.vertex_indices[size_t(tri)*3+2]];
-      for(const uint32_t p:{p0,p1,p2})
-        if(owner[p]==Shared)
-          cellSharedPos.insert(p);
+      for(const uint32_t p:{p0,p1,p2}) {
+        if(owner[p]==Shared && cellSharedStamp[p]!=cellSharedGen) {
+          cellSharedStamp[p] = cellSharedGen;
+          cellSharedList.push_back(p);
+          }
+        }
       if(p0==p1 || p1==p2 || p2==p0)
         continue;
       const auto face = ClusterLod::canonicalFace(p0,p1,p2);
       const std::array<uint32_t,3> corners = {p0,p1,p2};
       for(size_t j=0;j<3;++j) {
         const uint32_t a = corners[j], b = corners[(j+1)%3];
-        edges[{std::min(a,b),std::max(a,b)}].add(a,b,face);
+        edges.tryEmplace(ClusterLod::Edge{std::min(a,b),std::max(a,b)}).first->add(a,b,face);
         }
       }
-    std::set<uint32_t> openPos;
-    for(const auto& [edge,state]:edges) {
-      const bool interior = state.isInterior();
+    for(const uint32_t slotIdx:edges.activeIndices()) {
+      const auto& slot = edges.slotAt(slotIdx);
+      const auto& edge = slot.key;
+      const bool interior = slot.value.isInterior();
       if(!interior) {
-        openPos.insert(edge[0]);
-        openPos.insert(edge[1]);
+        openPosStamp[edge[0]] = openPosGen;
+        openPosStamp[edge[1]] = openPosGen;
         }
-      if(owner[edge[0]]==Shared && owner[edge[1]]==Shared)
-        sharedEdges[edge].push_back({ci,interior});
+      if(owner[edge[0]]==Shared && owner[edge[1]]==Shared) {
+        const auto [s,inserted] = sharedEdges.tryEmplace(edge);
+        if(inserted) {
+          s->firstCell = static_cast<uint32_t>(ci);
+          s->count = 1u;
+          s->firstInterior = interior;
+          }
+        else if(s->count==1u) {
+          s->count = 2u;
+          if(s->firstInterior)
+            out.cells[s->firstCell].edges.push_back(edge);
+          if(interior)
+            out.cells[ci].edges.push_back(edge);
+          }
+        else {
+          if(interior)
+            out.cells[ci].edges.push_back(edge);
+          }
+        }
       }
-    for(const uint32_t p:cellSharedPos)
-      if(!openPos.contains(p))
+    for(const uint32_t p:cellSharedList)
+      if(openPosStamp[p]!=openPosGen)
         out.cells[ci].positions.push_back(p);
-    }
-
-  for(const auto& [edge,uses]:sharedEdges) {
-    if(uses.size()<2)
-      continue;
-    for(const auto& use:uses)
-      if(use.interior)
-        out.cells[use.cell].edges.push_back(edge);
+    std::sort(out.cells[ci].positions.begin(),out.cells[ci].positions.end());
     }
 
   for(auto& cell:out.cells) {
@@ -426,12 +621,12 @@ WorldChunkContacts worldChunkContacts(const asset::WorldMesh& mesh, const ChunkT
       continue;
     std::sort(cell.edges.begin(),cell.edges.end());
     cell.edges.erase(std::unique(cell.edges.begin(),cell.edges.end()),cell.edges.end());
-    std::set<uint32_t> covered;
+    nextStampGen(openPosStamp,openPosGen);
     for(const auto& edge:cell.edges) {
-      covered.insert(edge[0]);
-      covered.insert(edge[1]);
+      openPosStamp[edge[0]] = openPosGen;
+      openPosStamp[edge[1]] = openPosGen;
       }
-    std::erase_if(cell.positions,[&](uint32_t p) { return covered.contains(p); });
+    std::erase_if(cell.positions,[&](uint32_t p) { return openPosStamp[p]==openPosGen; });
     }
   return out;
   }
@@ -443,38 +638,39 @@ std::vector<wcb::ContactPin> WorldChunkContacts::localPins(size_t cell, std::spa
   if(c.edges.empty() && c.positions.empty())
     return {};
 
-  std::map<std::array<uint32_t,3>,uint32_t> needed;
+  FlatHashMap<std::array<uint32_t,3>,uint32_t,HashPosBits> needed;
+  needed.reserve(c.edges.size()*2u+c.positions.size());
   for(const auto& edge:c.edges) {
-    needed.emplace(positionBits[edge[0]],edge[0]);
-    needed.emplace(positionBits[edge[1]],edge[1]);
+    needed.tryEmplace(positionBits[edge[0]],edge[0]);
+    needed.tryEmplace(positionBits[edge[1]],edge[1]);
     }
   for(const uint32_t p:c.positions)
-    needed.emplace(positionBits[p],p);
+    needed.tryEmplace(positionBits[p],p);
 
-  std::unordered_map<uint32_t,uint32_t> localOf;
+  FlatHashMap<uint32_t,uint32_t,HashU32> localOf;
   localOf.reserve(needed.size());
   for(size_t i=0;i<positions.size();++i) {
-    const auto it = needed.find(normalizedPosBits(positions[i].x,positions[i].y,positions[i].z));
-    if(it!=needed.end())
-      localOf.try_emplace(it->second,uint32_t(i));
+    if(const uint32_t* p = needed.find(normalizedPosBits(positions[i].x,positions[i].y,positions[i].z)))
+      localOf.tryEmplace(*p,static_cast<uint32_t>(i));
     }
 
   std::vector<wcb::ContactPin> pins;
   pins.reserve(c.edges.size()+c.positions.size());
-  std::set<uint32_t> covered;
+  std::vector<uint8_t> covered(positions.size(),0u);
   for(const auto& edge:c.edges) {
-    const auto ia = localOf.find(edge[0]), ib = localOf.find(edge[1]);
-    if(ia==localOf.end() || ib==localOf.end() || ia->second==ib->second)
+    const uint32_t* ia = localOf.find(edge[0]);
+    const uint32_t* ib = localOf.find(edge[1]);
+    if(ia==nullptr || ib==nullptr || *ia==*ib)
       continue;
-    const uint32_t a = std::min(ia->second,ib->second), b = std::max(ia->second,ib->second);
+    const uint32_t a = std::min(*ia,*ib), b = std::max(*ia,*ib);
     pins.push_back({a,b});
-    covered.insert(a);
-    covered.insert(b);
+    covered[a] = 1u;
+    covered[b] = 1u;
     }
   for(const uint32_t p:c.positions) {
-    const auto it = localOf.find(p);
-    if(it!=localOf.end() && !covered.contains(it->second))
-      pins.push_back({it->second,wcb::None});
+    const uint32_t* lp = localOf.find(p);
+    if(lp!=nullptr && covered[*lp]==0u)
+      pins.push_back({*lp,wcb::None});
     }
   std::sort(pins.begin(),pins.end(),[](const wcb::ContactPin& x, const wcb::ContactPin& y) {
     return x.a<y.a || (x.a==y.a && x.b<y.b);
