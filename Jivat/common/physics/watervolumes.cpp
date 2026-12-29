@@ -168,8 +168,11 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
   bodyDefaults_.resize(bodies_.size());
   bodySourceIndices_.assign(bodies_.size(), {});
   bodySinkIndices_.assign(bodies_.size(), {});
-  stepNetRates_.assign(bodies_.size(), 0.f);
+  stepNetRates_.assign(bodies_.size(), 0.0);
   stepPersistentDrivers_.assign(bodies_.size(), uint8_t{0});
+
+  ++structureRevision_;
+  const uint64_t initRevision = ++revision_;
 
   std::unordered_map<std::string_view, size_t> idToIndex;
   idToIndex.reserve(bodies_.size());
@@ -182,7 +185,7 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
     b.viscosity    = sanitizeFiniteClamp(b.viscosity, 0.f, kMaxViscosity, 1.f);
     b.recoveryRate = sanitizeFiniteClamp(b.recoveryRate, 0.f, kMaxPortRateCmS, 0.f);
     b.flow         = sanitizeFlowVec3(b.flow);
-    b.revision = 1;
+    b.revision     = initRevision;
     bodyDefaults_[i] = BodyDefaults{b.viscosity, b.flow};
     if(!b.id.empty())
       idToIndex.emplace(b.id, i);
@@ -213,16 +216,13 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
       bodySinkIndices_[it->second].push_back(i);
       }
     }
-
-  ++structureRevision_;
-  ++revision_;
   }
 
 void WaterVolumes::step(float dtSec) {
   if(!(dtSec > 0.f) || !std::isfinite(dtSec) || bodies_.empty())
     return;
 
-  std::fill(stepNetRates_.begin(), stepNetRates_.end(), 0.f);
+  std::fill(stepNetRates_.begin(), stepNetRates_.end(), 0.0);
   std::fill(stepPersistentDrivers_.begin(), stepPersistentDrivers_.end(), uint8_t{0});
 
   for(size_t i = 0; i < sources_.size(); ++i) {
@@ -230,7 +230,7 @@ void WaterVolumes::step(float dtSec) {
     if(bodyIdx >= bodies_.size() || !sources_[i].enabled)
       continue;
     const float rate = sanitizeFiniteClamp(sources_[i].rate, 0.f, kMaxPortRateCmS, 0.f);
-    stepNetRates_[bodyIdx] = std::clamp(stepNetRates_[bodyIdx] + rate, -kMaxPortRateCmS, kMaxPortRateCmS);
+    stepNetRates_[bodyIdx] += double(rate);
     if(sources_[i].persistent && rate > 0.f)
       stepPersistentDrivers_[bodyIdx] = 1u;
     }
@@ -240,16 +240,16 @@ void WaterVolumes::step(float dtSec) {
     if(bodyIdx >= bodies_.size() || !sinks_[i].enabled)
       continue;
     const float rate = sanitizeFiniteClamp(sinks_[i].rate, 0.f, kMaxPortRateCmS, 0.f);
-    stepNetRates_[bodyIdx] = std::clamp(stepNetRates_[bodyIdx] - rate, -kMaxPortRateCmS, kMaxPortRateCmS);
+    stepNetRates_[bodyIdx] -= double(rate);
     if(sinks_[i].persistent && rate > 0.f)
       stepPersistentDrivers_[bodyIdx] = 1u;
     }
 
-  bool changed = false;
   for(size_t bodyIdx = 0; bodyIdx < bodies_.size(); ++bodyIdx) {
     auto& b = bodies_[bodyIdx];
-    const float netRate = sanitizeFiniteClamp(stepNetRates_[bodyIdx], -kMaxPortRateCmS, kMaxPortRateCmS, 0.f);
-    const bool  anyPersistentPort = stepPersistentDrivers_[bodyIdx] != 0u;
+    const double clampedNet = std::clamp(stepNetRates_[bodyIdx], -double(kMaxPortRateCmS), double(kMaxPortRateCmS));
+    const float  netRate    = std::isfinite(clampedNet) ? float(clampedNet) : 0.f;
+    const bool   anyPersistentPort = stepPersistentDrivers_[bodyIdx] != 0u;
 
     const float oldLevel      = b.level;
     const bool  oldPersistent = b.persistent;
@@ -273,14 +273,9 @@ void WaterVolumes::step(float dtSec) {
         }
       }
 
-    if(b.level != oldLevel || b.persistent != oldPersistent) {
-      ++b.revision;
-      changed = true;
-      }
+    if(b.level != oldLevel || b.persistent != oldPersistent)
+      b.revision = ++revision_;
     }
-
-  if(changed)
-    ++revision_;
   }
 
 Tempest::Vec3 WaterVolumes::computeFlowAt(size_t bodyIdx, const Tempest::Vec3& posCm) const {
@@ -469,6 +464,36 @@ bool WaterVolumes::overlapsAabb(const Tempest::Vec3& minCm, const Tempest::Vec3&
   return false;
   }
 
+void WaterVolumes::collectChangedBoundsSince(uint64_t sinceGlobalRevision, std::vector<ChangedAabb>& out) const {
+  out.clear();
+  for(const auto& b : bodies_) {
+    if(b.revision <= sinceGlobalRevision)
+      continue;
+    switch(b.shape) {
+      case Shape::Box: {
+        if(b.halfExtents.x <= 0.f || b.halfExtents.y <= 0.f || b.halfExtents.z <= 0.f)
+          continue;
+        out.push_back({b.center - b.halfExtents, b.center + b.halfExtents});
+        break;
+        }
+      case Shape::Cylinder: {
+        if(b.radius <= 0.f || b.halfHeight <= 0.f)
+          continue;
+        const Tempest::Vec3 ext(b.radius, b.halfHeight, b.radius);
+        out.push_back({b.center - ext, b.center + ext});
+        break;
+        }
+      case Shape::Sphere: {
+        if(b.radius <= 0.f)
+          continue;
+        const Tempest::Vec3 ext(b.radius, b.radius, b.radius);
+        out.push_back({b.center - ext, b.center + ext});
+        break;
+        }
+      }
+    }
+  }
+
 const WaterVolumes::Body* WaterVolumes::findBody(std::string_view id) const {
   for(const auto& b : bodies_)
     if(b.id == id)
@@ -521,10 +546,8 @@ bool WaterVolumes::setBodyLevel(std::string_view id, float level, std::optional<
     b->persistent = *persistent;
     changed = true;
     }
-  if(changed) {
-    ++b->revision;
-    ++revision_;
-    }
+  if(changed)
+    b->revision = ++revision_;
   return true;
   }
 
@@ -539,10 +562,8 @@ bool WaterVolumes::setBodyFlow(std::string_view id, const Tempest::Vec3& flow, s
     b->persistent = *persistent;
     changed = true;
     }
-  if(changed) {
-    ++b->revision;
-    ++revision_;
-    }
+  if(changed)
+    b->revision = ++revision_;
   return true;
   }
 
@@ -557,10 +578,8 @@ bool WaterVolumes::setBodyViscosity(std::string_view id, float viscosity, std::o
     b->persistent = *persistent;
     changed = true;
     }
-  if(changed) {
-    ++b->revision;
-    ++revision_;
-    }
+  if(changed)
+    b->revision = ++revision_;
   return true;
   }
 
@@ -626,9 +645,9 @@ bool WaterVolumes::setPortState(bool isSink, std::string_view id,
     changed = true;
     }
   if(changed) {
+    const uint64_t nextRev = ++revision_;
     if(bodyIdx < bodies_.size())
-      ++bodies_[bodyIdx].revision;
-    ++revision_;
+      bodies_[bodyIdx].revision = nextRev;
     }
   return true;
   }
@@ -667,10 +686,8 @@ bool WaterVolumes::resetBody(std::string_view id, bool immediate) {
       b.level = b.defaultLevel;
       changed = true;
       }
-    if(changed) {
-      ++b.revision;
-      ++revision_;
-      }
+    if(changed)
+      b.revision = ++revision_;
     return true;
     }
   return false;

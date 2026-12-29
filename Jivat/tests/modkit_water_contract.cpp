@@ -348,6 +348,46 @@ void testPhysicsWaterVolumes() {
       CHECK(std::fabs(maxVel.velocityMs.x) <= WaterVolumes::kMaxFlowComponentCmS * 0.01f + 1e-3f);
       CHECK(std::fabs(maxVel.velocityMs.x - 1000.f) < 1e-1f);
     }
+
+    // Balanced high-rate sources/sinks (2x80000 - 2x80000 = 0) must not drift due to intermediate clamping.
+    {
+      WaterVolumes balVols;
+      WaterVolumes::Body balBody;
+      balBody.id           = "phys:balanced_basin";
+      balBody.shape        = WaterVolumes::Shape::Box;
+      balBody.center       = {0.f, 500.f, 0.f};
+      balBody.halfExtents  = {200.f, 500.f, 200.f};
+      balBody.defaultLevel = 500.f;
+      balBody.level        = 500.f;
+      balBody.minLevel     = 0.f;
+      balBody.maxLevel     = 1000.f;
+      balBody.persistent   = true;
+
+      WaterVolumes::Port s1;
+      s1.id      = "phys:bal_src1";
+      s1.bodyId  = "phys:balanced_basin";
+      s1.pos     = {0.f, 50.f, 0.f};
+      s1.radius  = 100.f;
+      s1.rate    = 80000.f;
+      s1.enabled = true;
+      WaterVolumes::Port s2 = s1;
+      s2.id                 = "phys:bal_src2";
+
+      WaterVolumes::Port k1;
+      k1.id      = "phys:bal_sink1";
+      k1.bodyId  = "phys:balanced_basin";
+      k1.pos     = {0.f, 50.f, 0.f};
+      k1.radius  = 100.f;
+      k1.rate    = 80000.f;
+      k1.enabled = true;
+      WaterVolumes::Port k2 = k1;
+      k2.id                 = "phys:bal_sink2";
+
+      balVols.setBodiesAndPorts({balBody}, {s1, s2}, {k1, k2});
+      balVols.step(0.001f);
+      const auto* b = balVols.findBody("phys:balanced_basin");
+      CHECK(b != nullptr && std::abs(b->level - 500.f) < 1e-3f);
+    }
   }
 
   // 1b. Viscosity 1.0 baseline vs viscosity 6.0 drag on dynamic wood boxes.

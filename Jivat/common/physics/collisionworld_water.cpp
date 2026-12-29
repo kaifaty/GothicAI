@@ -7,6 +7,8 @@
 
 #include <Jolt/Geometry/Plane.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/Shape/ConvexShape.h>
 
 #include <algorithm>
@@ -281,68 +283,120 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
   if(!buoyancy || (!waterSurface && waterField==nullptr && !hasVolumes && !volumesDirty)) return;
   FrameProfile::Scope timing(FrameProfile::Zone::Water);
   if(volumesDirty && hasVolumes) {
-    std::vector<JPH::BodyID> toActivate;
-    for(auto* body : rigid) {
-      if(!waterThing(body->category()) || body->id.IsInvalid())
-        continue;
-      if(body->aux && body->aux->inWater)
-        continue;
-      JPH::Vec3 minB,maxB;
-      bool isSleeping=false;
-      const JPH::Shape* customShape = body->aux ? body->aux->buoyancyShape.GetPtr() : nullptr;
-      {
-        JPH::BodyLockRead lock(impl->system.GetBodyLockInterface(),body->id);
-        if(!lock.Succeeded()) continue;
-        const auto& native=lock.GetBody();
-        if(!native.IsDynamic()) continue;
-        isSleeping=!native.IsActive();
-        const auto* shape=customShape!=nullptr ? customShape : native.GetShape();
-        const auto bounds=shape->GetWorldSpaceBounds(native.GetCenterOfMassTransform(),JPH::Vec3::sOne());
-        minB=bounds.mMin;
-        maxB=bounds.mMax;
-        }
-      if(!isSleeping)
-        continue;
-      if(!waterVolumes->overlapsAabb(toCentimeters(minB),toCentimeters(maxB)))
-        continue;
-      body->buoyancyPreserveSleep=false;
-      body->buoyancyInitPending=true;
-      if(body->aux) {
-        body->aux->waterPreserveSleep=false;
-        body->aux->waterInitialized=false;
-        }
-      markBuoyancyPending(*body);
-      toActivate.push_back(body->id);
-      }
-    for(auto* rig : ragdolls) {
-      if(impl->meleeSubsteps==0 && rig->isKinematic())
-        continue;
-      auto& parts=rig->buoyancyParts();
-      if(parts.empty() || !rig->isSleeping())
-        continue;
-      for(auto& p : parts) {
-        if(p.inWater)
-          continue;
-        const JPH::BodyID id(p.body);
-        JPH::Vec3 minB,maxB;
-        {
-          JPH::BodyLockRead lock(impl->system.GetBodyLockInterface(),id);
-          if(!lock.Succeeded()) continue;
-          const auto& native=lock.GetBody();
-          if(!native.IsDynamic()) continue;
-          const auto bounds=native.GetShape()->GetWorldSpaceBounds(native.GetCenterOfMassTransform(),JPH::Vec3::sOne());
-          minB=bounds.mMin;
-          maxB=bounds.mMax;
+    std::vector<WaterVolumes::ChangedAabb> changedBoxes;
+    waterVolumes->collectChangedBoundsSince(impl->lastWaterVolumesRevision, changedBoxes);
+    if(!changedBoxes.empty()) {
+      struct DynamicLayerFilter final : JPH::BroadPhaseLayerFilter {
+        bool ShouldCollide(JPH::BroadPhaseLayer layer) const override {
+          return layer == CollisionWorldInternal::dynamicLayer;
           }
-        if(!waterVolumes->overlapsAabb(toCentimeters(minB),toCentimeters(maxB)))
-          continue;
-        p.preserveSleep=false;
-        p.initialized=false;
-        toActivate.push_back(id);
+        } dynamicBroadFilter;
+      struct WaterWakeObjectFilter final : JPH::ObjectLayerFilter {
+        bool ShouldCollide(JPH::ObjectLayer rawLayer) const override {
+          const int cat = CollisionWorldInternal::logicalCategory(rawLayer);
+          return CollisionWorldInternal::waterThing(cat) || cat == DynamicWorld::C_Ragdoll;
+          }
+        } waterWakeObjectFilter;
+
+      JPH::AllHitCollisionCollector<JPH::CollideShapeBodyCollector> collector;
+      const auto& broadQuery = impl->system.GetBroadPhaseQuery();
+      for(const auto& box : changedBoxes) {
+        const JPH::AABox boxM(toMeters(box.minCm), toMeters(box.maxCm));
+        broadQuery.CollideAABox(boxM, collector, dynamicBroadFilter, waterWakeObjectFilter);
+        }
+
+      if(!collector.mHits.empty()) {
+        std::sort(collector.mHits.begin(), collector.mHits.end(),
+                  [](const JPH::BodyID& a, const JPH::BodyID& b) {
+                    return a.GetIndexAndSequenceNumber() < b.GetIndexAndSequenceNumber();
+                    });
+        collector.mHits.erase(std::unique(collector.mHits.begin(), collector.mHits.end()), collector.mHits.end());
+
+        std::vector<JPH::BodyID> toActivate;
+        std::vector<JPH::BodyID> ragdollHits;
+        for(const auto& id : collector.mHits) {
+          JPH::Vec3 minB, maxB;
+          bool isSleepingDynamic = false;
+          int cat = 0;
+          DynamicBody* dynBody = nullptr;
+          {
+            JPH::BodyLockRead lock(impl->system.GetBodyLockInterface(), id);
+            if(!lock.Succeeded())
+              continue;
+            const auto& native = lock.GetBody();
+            if(!native.IsDynamic() || native.IsActive())
+              continue;
+            cat = CollisionWorldInternal::logicalCategory(native.GetObjectLayer());
+            isSleepingDynamic = true;
+            if(cat != DynamicWorld::C_Ragdoll) {
+              dynBody = reinterpret_cast<DynamicBody*>(native.GetUserData());
+              if(dynBody == nullptr || dynBody->id != id || !dynBody->dynamicBody ||
+                 (dynBody->aux && dynBody->aux->inWater))
+                continue;
+              const JPH::Shape* customShape = dynBody->aux ? dynBody->aux->buoyancyShape.GetPtr() : nullptr;
+              const auto* shape = customShape != nullptr ? customShape : native.GetShape();
+              const auto bounds = shape->GetWorldSpaceBounds(native.GetCenterOfMassTransform(), JPH::Vec3::sOne());
+              minB = bounds.mMin;
+              maxB = bounds.mMax;
+              }
+            }
+          if(!isSleepingDynamic)
+            continue;
+          if(cat == DynamicWorld::C_Ragdoll) {
+            ragdollHits.push_back(id);
+            continue;
+            }
+          if(!waterVolumes->overlapsAabb(toCentimeters(minB), toCentimeters(maxB)))
+            continue;
+          dynBody->buoyancyPreserveSleep = false;
+          dynBody->buoyancyInitPending = true;
+          if(dynBody->aux) {
+            dynBody->aux->waterPreserveSleep = false;
+            dynBody->aux->waterInitialized = false;
+            }
+          markBuoyancyPending(*dynBody);
+          toActivate.push_back(id);
+          }
+
+        if(!ragdollHits.empty()) {
+          for(auto* rig : ragdolls) {
+            if(impl->meleeSubsteps == 0 && rig->isKinematic())
+              continue;
+            auto& parts = rig->buoyancyParts();
+            if(parts.empty() || !rig->isSleeping())
+              continue;
+            for(auto& p : parts) {
+              if(p.inWater)
+                continue;
+              const JPH::BodyID id(p.body);
+              if(!std::binary_search(ragdollHits.begin(), ragdollHits.end(), id,
+                                     [](const JPH::BodyID& a, const JPH::BodyID& b) {
+                                       return a.GetIndexAndSequenceNumber() < b.GetIndexAndSequenceNumber();
+                                       }))
+                continue;
+              JPH::Vec3 minB, maxB;
+              {
+                JPH::BodyLockRead lock(impl->system.GetBodyLockInterface(), id);
+                if(!lock.Succeeded()) continue;
+                const auto& native = lock.GetBody();
+                if(!native.IsDynamic()) continue;
+                const auto bounds = native.GetShape()->GetWorldSpaceBounds(native.GetCenterOfMassTransform(), JPH::Vec3::sOne());
+                minB = bounds.mMin;
+                maxB = bounds.mMax;
+                }
+              if(!waterVolumes->overlapsAabb(toCentimeters(minB), toCentimeters(maxB)))
+                continue;
+              p.preserveSleep = false;
+              p.initialized = false;
+              toActivate.push_back(id);
+              }
+            }
+          }
+
+        if(!toActivate.empty())
+          impl->system.GetBodyInterface().ActivateBodies(toActivate.data(), int(toActivate.size()));
         }
       }
-    if(!toActivate.empty())
-      impl->system.GetBodyInterface().ActivateBodies(toActivate.data(),int(toActivate.size()));
     }
   const uint32_t activeCount = impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody);
   const bool anyActive = activeCount>0;

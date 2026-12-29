@@ -63,6 +63,11 @@ class WaterVolumes final {
       size_t        bodyIndex   = kInvalidBodyIndex;
       };
 
+    struct ChangedAabb final {
+      Tempest::Vec3 minCm = {};
+      Tempest::Vec3 maxCm = {};
+      };
+
     void clear();
     void setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port> sources, std::vector<Port> sinks);
 
@@ -72,6 +77,7 @@ class WaterVolumes final {
     Sample surfaceAt(float xCm, float yCm, float zCm, float stepHeightCm) const;
     bool   mayMeet(float xCm, float zCm, float minYCm) const;
     bool   overlapsAabb(const Tempest::Vec3& minCm, const Tempest::Vec3& maxCm) const;
+    void   collectChangedBoundsSince(uint64_t sinceGlobalRevision, std::vector<ChangedAabb>& out) const;
 
     const Body* findBody(std::string_view id) const;
     Body*       findBody(std::string_view id);
@@ -129,7 +135,7 @@ class WaterVolumes final {
     std::vector<size_t>              sinkBodyIndices_;
     std::vector<std::vector<size_t>> bodySourceIndices_;
     std::vector<std::vector<size_t>> bodySinkIndices_;
-    std::vector<float>               stepNetRates_;
+    std::vector<double>              stepNetRates_;
     std::vector<uint8_t>             stepPersistentDrivers_;
     uint64_t                         revision_          = 0;
     uint64_t                         structureRevision_ = 0;
