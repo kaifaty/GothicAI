@@ -8,13 +8,13 @@
 #include <Jolt/Geometry/Plane.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h>
-#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/Shape/ConvexShape.h>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace CollisionWorldInternal {
   bool waterThing(int category) {
@@ -286,6 +286,27 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
   std::vector<WaterVolumes::ChangedAabb> changedBoxes;
   if(volumesDirty && hasVolumes) {
     waterVolumes->collectChangedBoundsSince(impl->lastWaterVolumesRevision, changedBoxes);
+    bool mergedAny = true;
+    while(mergedAny && changedBoxes.size() > 1) {
+      mergedAny = false;
+      for(size_t i = 0; i < changedBoxes.size(); ++i) {
+        for(size_t j = i + 1; j < changedBoxes.size(); ) {
+          const auto& a = changedBoxes[i];
+          const auto& b = changedBoxes[j];
+          if(a.minCm.x <= b.maxCm.x && b.minCm.x <= a.maxCm.x &&
+             a.minCm.y <= b.maxCm.y && b.minCm.y <= a.maxCm.y &&
+             a.minCm.z <= b.maxCm.z && b.minCm.z <= a.maxCm.z) {
+            changedBoxes[i].minCm = {std::min(a.minCm.x, b.minCm.x), std::min(a.minCm.y, b.minCm.y), std::min(a.minCm.z, b.minCm.z)};
+            changedBoxes[i].maxCm = {std::max(a.maxCm.x, b.maxCm.x), std::max(a.maxCm.y, b.maxCm.y), std::max(a.maxCm.z, b.maxCm.z)};
+            changedBoxes[j] = changedBoxes.back();
+            changedBoxes.pop_back();
+            mergedAny = true;
+            } else {
+            ++j;
+            }
+          }
+        }
+      }
     if(!changedBoxes.empty()) {
       struct DynamicLayerFilter final : JPH::BroadPhaseLayerFilter {
         bool ShouldCollide(JPH::BroadPhaseLayer layer) const override {
@@ -298,24 +319,25 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
           return CollisionWorldInternal::waterThing(cat) || cat == DynamicWorld::C_Ragdoll;
           }
         } waterWakeObjectFilter;
+      struct UniqueBodyCollector final : JPH::CollideShapeBodyCollector {
+        std::unordered_set<uint32_t> seen;
+        std::vector<JPH::BodyID>     hits;
+        void AddHit(const JPH::BodyID& inResult) override {
+          if(seen.insert(inResult.GetIndexAndSequenceNumber()).second)
+            hits.push_back(inResult);
+          }
+        } collector;
 
-      JPH::AllHitCollisionCollector<JPH::CollideShapeBodyCollector> collector;
       const auto& broadQuery = impl->system.GetBroadPhaseQuery();
       for(const auto& box : changedBoxes) {
         const JPH::AABox boxM(toMeters(box.minCm), toMeters(box.maxCm));
         broadQuery.CollideAABox(boxM, collector, dynamicBroadFilter, waterWakeObjectFilter);
         }
 
-      if(!collector.mHits.empty()) {
-        std::sort(collector.mHits.begin(), collector.mHits.end(),
-                  [](const JPH::BodyID& a, const JPH::BodyID& b) {
-                    return a.GetIndexAndSequenceNumber() < b.GetIndexAndSequenceNumber();
-                    });
-        collector.mHits.erase(std::unique(collector.mHits.begin(), collector.mHits.end()), collector.mHits.end());
-
+      if(!collector.hits.empty()) {
         std::vector<JPH::BodyID> toActivate;
         std::vector<JPH::BodyID> ragdollHits;
-        for(const auto& id : collector.mHits) {
+        for(const auto& id : collector.hits) {
           JPH::Vec3 minB, maxB;
           bool isSleepingDynamic = false;
           int cat = 0;
@@ -360,6 +382,10 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
           }
 
         if(!ragdollHits.empty()) {
+          std::sort(ragdollHits.begin(), ragdollHits.end(),
+                    [](const JPH::BodyID& a, const JPH::BodyID& b) {
+                      return a.GetIndexAndSequenceNumber() < b.GetIndexAndSequenceNumber();
+                      });
           for(auto* rig : ragdolls) {
             if(impl->meleeSubsteps == 0 && rig->isKinematic())
               continue;
