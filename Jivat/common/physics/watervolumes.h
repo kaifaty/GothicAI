@@ -170,8 +170,9 @@ class WaterVolumes final {
       bool    valid = false;
       };
 
-    static constexpr size_t kRevGridDimXZ = 16;
-    static constexpr size_t kRevGridDimY  = 8;
+    static constexpr size_t kRevGridDimXZ     = 16;
+    static constexpr size_t kRevGridDimY      = 8;
+    static constexpr size_t kBodyQueryGridDim = 32;
 
     void          rebuildRevisionGrid();
     void          mixBodyRevision(size_t bodyIdx, uint64_t bodyRev);
@@ -191,11 +192,20 @@ class WaterVolumes final {
     std::vector<BodyFlowIndex>       bodyFlowIndices_;
     std::vector<BodyCellBounds>      bodyCellBounds_;
     std::vector<uint64_t>            cellRevisions_;
-    Tempest::Vec3                    paddedMinCm_  = {};
-    Tempest::Vec3                    paddedMaxCm_  = {};
-    float                            bodyGridInvX_ = 0.f;
-    float                            bodyGridInvY_ = 0.f;
-    float                            bodyGridInvZ_ = 0.f;
+    std::vector<uint32_t>            globalBodyIndices_;
+    std::vector<uint32_t>            bodyGridOffsets_;
+    std::vector<uint32_t>            bodyGridIds_;
+    Tempest::Vec3                    paddedMinCm_   = {};
+    Tempest::Vec3                    paddedMaxCm_   = {};
+    Tempest::Vec3                    bodyMinCm_     = {};
+    Tempest::Vec3                    bodyMaxCm_     = {};
+    float                            bodyGridInvX_  = 0.f;
+    float                            bodyGridInvY_  = 0.f;
+    float                            bodyGridInvZ_  = 0.f;
+    float                            bodyQueryInvX_ = 0.f;
+    float                            bodyQueryInvZ_ = 0.f;
+    bool                             hasBodyBounds_ = false;
+    bool                             hasBodyGrid_   = false;
     std::vector<double>              stepNetRates_;
     std::vector<uint8_t>             stepPersistentDrivers_;
     uint64_t                         revision_          = 0;

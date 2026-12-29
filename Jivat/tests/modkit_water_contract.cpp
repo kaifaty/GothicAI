@@ -897,6 +897,43 @@ void testPhysicsWaterVolumes() {
     CHECK(s17.submerged && std::fabs(s17.flowCmS.x - 100.f) < 1e-2f);
   }
 
+  // 1m. PRRT_kwDOVE4YF87KJ5YT: Spatial body grid handles 256 bodies for sample, surfaceAt, mayMeet, revisionAt.
+  {
+    WaterVolumes bodyGridVols;
+    std::vector<WaterVolumes::Body> bodies(256);
+    for(size_t i = 0; i < 256; ++i) {
+      const float bx = float((i % 16) * 2000);
+      const float bz = float((i / 16) * 2000);
+      bodies[i].id           = "phys:gb_" + std::to_string(i);
+      bodies[i].shape        = WaterVolumes::Shape::Box;
+      bodies[i].center       = {bx, 100.f, bz};
+      bodies[i].halfExtents  = {200.f, 100.f, 200.f}; // floorY = 0
+      bodies[i].defaultLevel = 80.f + float(i % 10);
+      bodies[i].level        = bodies[i].defaultLevel;
+      bodies[i].minLevel     = 0.f;
+      bodies[i].maxLevel     = 200.f;
+      }
+    bodyGridVols.setBodiesAndPorts(std::move(bodies), {}, {});
+
+    // Body 137: ix=9 (18000), iz=8 (16000), level=87
+    const auto hitSample = bodyGridVols.sample({18000.f, 50.f, 16000.f});
+    const auto hitSurf   = bodyGridVols.surfaceAt(18000.f, 120.f, 16000.f, 60.f);
+    CHECK(hitSample.submerged && hitSample.bodyIndex == 137 && std::fabs(hitSample.surfaceY - 87.f) < 1e-3f);
+    CHECK(hitSurf.insideHoriz && hitSurf.bodyIndex == 137 && std::fabs(hitSurf.surfaceY - 87.f) < 1e-3f);
+    CHECK(bodyGridVols.mayMeet(18000.f, 16000.f, 80.f));
+
+    // Empty gap between bodies and far dry coordinates miss quickly.
+    CHECK(!bodyGridVols.surfaceAt(19000.f, 120.f, 16000.f, 60.f).insideHoriz);
+    CHECK(!bodyGridVols.surfaceAt(500000.f, 120.f, 500000.f, 60.f).insideHoriz);
+    CHECK(!bodyGridVols.mayMeet(500000.f, 500000.f, 0.f));
+
+    const uint64_t rNearBefore = bodyGridVols.revisionAt({18000.f, 50.f, 16000.f});
+    const uint64_t rFarBefore  = bodyGridVols.revisionAt({500000.f, 50.f, 500000.f});
+    CHECK(bodyGridVols.setBodyLevel("phys:gb_137", 120.f));
+    CHECK(bodyGridVols.revisionAt({18000.f, 50.f, 16000.f}) != rNearBefore);
+    CHECK(bodyGridVols.revisionAt({500000.f, 50.f, 500000.f}) == rFarBefore);
+  }
+
   std::cout << "PASS: physics WaterVolumes (waterRay, ceiling occlusion, flow, viscosity, sleep wake & sweep)\n";
   }
 

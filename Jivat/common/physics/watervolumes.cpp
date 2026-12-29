@@ -129,9 +129,8 @@ namespace {
            sanitizeFiniteClamp(port.rate, 0.f, WaterVolumes::kMaxPortRateCmS, 0.f) > 0.f;
     }
 
-  bool computePaddedBounds(const WaterVolumes::Body& b, Tempest::Vec3& outMin, Tempest::Vec3& outMax) {
-    constexpr float padXZ = 100.f;
-    constexpr float padY  = 200.f;
+  bool computeBodyBounds(const WaterVolumes::Body& b, float padXZ, float padY,
+                         Tempest::Vec3& outMin, Tempest::Vec3& outMax) {
     switch(b.shape) {
       case WaterVolumes::Shape::Box: {
         if(b.halfExtents.x <= 0.f || b.halfExtents.y <= 0.f || b.halfExtents.z <= 0.f)
@@ -184,6 +183,10 @@ namespace {
     return false;
     }
 
+  bool computePaddedBounds(const WaterVolumes::Body& b, Tempest::Vec3& outMin, Tempest::Vec3& outMax) {
+    return computeBodyBounds(b, 100.f, 200.f, outMin, outMax);
+    }
+
   uint64_t hashBodyRevisionTag(size_t bodyIdx, uint64_t bodyRev) noexcept {
     uint64_t x = bodyRev ^ (uint64_t(bodyIdx + 1) * 0x9e3779b97f4a7c15ull);
     x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
@@ -208,11 +211,20 @@ void WaterVolumes::clear() {
   bodyFlowIndices_.clear();
   bodyCellBounds_.clear();
   cellRevisions_.clear();
-  paddedMinCm_  = {};
-  paddedMaxCm_  = {};
-  bodyGridInvX_ = 0.f;
-  bodyGridInvY_ = 0.f;
-  bodyGridInvZ_ = 0.f;
+  globalBodyIndices_.clear();
+  bodyGridOffsets_.clear();
+  bodyGridIds_.clear();
+  paddedMinCm_   = {};
+  paddedMaxCm_   = {};
+  bodyMinCm_     = {};
+  bodyMaxCm_     = {};
+  bodyGridInvX_  = 0.f;
+  bodyGridInvY_  = 0.f;
+  bodyGridInvZ_  = 0.f;
+  bodyQueryInvX_ = 0.f;
+  bodyQueryInvZ_ = 0.f;
+  hasBodyBounds_ = false;
+  hasBodyGrid_   = false;
   stepNetRates_.clear();
   stepPersistentDrivers_.clear();
   ++structureRevision_;
@@ -630,7 +642,11 @@ Tempest::Vec3 WaterVolumes::computeFlowAt(size_t bodyIdx, const Tempest::Vec3& p
 
 WaterVolumes::Sample WaterVolumes::sample(const Tempest::Vec3& posCm) const {
   Sample out;
-  if(bodies_.empty() || !isFiniteVec3(posCm))
+  if(bodies_.empty() || !hasBodyBounds_ || !isFiniteVec3(posCm))
+    return out;
+  if(posCm.x < bodyMinCm_.x || posCm.x > bodyMaxCm_.x ||
+     posCm.y < bodyMinCm_.y || posCm.y > bodyMaxCm_.y ||
+     posCm.z < bodyMinCm_.z || posCm.z > bodyMaxCm_.z)
     return out;
 
   size_t bestIdx      = size_t(-1);
@@ -638,20 +654,20 @@ WaterVolumes::Sample WaterVolumes::sample(const Tempest::Vec3& posCm) const {
   float  bestSurfaceY = 0.f;
   bool   bestSubmerged = false;
 
-  for(size_t i = 0; i < bodies_.size(); ++i) {
+  const auto consider = [&](size_t i) {
     const auto& b = bodies_[i];
     float floorY = 0.f;
     float surfaceY = 0.f;
     if(!horizContains(b, posCm.x, posCm.z, floorY, surfaceY))
-      continue;
+      return;
     if(posCm.y < floorY)
-      continue;
+      return;
 
     bool submerged = false;
     if(b.shape == Shape::Sphere) {
       const bool inside3D = sphereContains3D(b, posCm.x, posCm.y, posCm.z);
       if(posCm.y <= b.center.y && !inside3D)
-        continue;
+        return;
       submerged = inside3D && posCm.y <= surfaceY;
       } else {
       submerged = posCm.y <= surfaceY;
@@ -663,6 +679,22 @@ WaterVolumes::Sample WaterVolumes::sample(const Tempest::Vec3& posCm) const {
       bestSurfaceY  = surfaceY;
       bestSubmerged = submerged;
       }
+    };
+
+  if(!hasBodyGrid_) {
+    for(size_t i = 0; i < bodies_.size(); ++i)
+      consider(i);
+    } else {
+    for(const uint32_t bi : globalBodyIndices_)
+      consider(size_t(bi));
+    const int maxC = int(kBodyQueryGridDim - 1);
+    const size_t cx = size_t(std::clamp(int(std::floor((posCm.x - bodyMinCm_.x) * bodyQueryInvX_)), 0, maxC));
+    const size_t cz = size_t(std::clamp(int(std::floor((posCm.z - bodyMinCm_.z) * bodyQueryInvZ_)), 0, maxC));
+    const size_t cell = cz * kBodyQueryGridDim + cx;
+    const uint32_t begin = bodyGridOffsets_[cell];
+    const uint32_t end   = bodyGridOffsets_[cell + 1];
+    for(uint32_t k = begin; k < end; ++k)
+      consider(size_t(bodyGridIds_[k]));
     }
 
   if(bestIdx == size_t(-1))
@@ -688,7 +720,11 @@ WaterVolumes::Sample WaterVolumes::sample(const Tempest::Vec3& posCm) const {
 
 WaterVolumes::Sample WaterVolumes::surfaceAt(float xCm, float yCm, float zCm, float stepHeightCm) const {
   Sample out;
-  if(bodies_.empty() || !std::isfinite(xCm) || !std::isfinite(yCm) || !std::isfinite(zCm) || !std::isfinite(stepHeightCm))
+  if(bodies_.empty() || !hasBodyBounds_ || !std::isfinite(xCm) || !std::isfinite(yCm) || !std::isfinite(zCm) || !std::isfinite(stepHeightCm))
+    return out;
+  if(xCm < bodyMinCm_.x || xCm > bodyMaxCm_.x ||
+     zCm < bodyMinCm_.z || zCm > bodyMaxCm_.z ||
+     yCm < bodyMinCm_.y - stepHeightCm || bodyMaxCm_.y < yCm - stepHeightCm)
     return out;
 
   const float minSurfaceY = yCm - stepHeightCm;
@@ -697,15 +733,15 @@ WaterVolumes::Sample WaterVolumes::surfaceAt(float xCm, float yCm, float zCm, fl
   float  bestSurfaceY  = 0.f;
   bool   bestSubmerged = false;
 
-  for(size_t i = 0; i < bodies_.size(); ++i) {
+  const auto consider = [&](size_t i) {
     const auto& b = bodies_[i];
     float floorY = 0.f;
     float surfaceY = 0.f;
     if(!horizContains(b, xCm, zCm, floorY, surfaceY))
-      continue;
+      return;
 
     if(yCm < floorY - stepHeightCm || surfaceY < minSurfaceY)
-      continue;
+      return;
 
     const bool submerged = b.shape == Shape::Sphere
         ? (sphereContains3D(b, xCm, yCm, zCm) && yCm <= surfaceY)
@@ -717,6 +753,22 @@ WaterVolumes::Sample WaterVolumes::surfaceAt(float xCm, float yCm, float zCm, fl
       bestSurfaceY  = surfaceY;
       bestSubmerged = submerged;
       }
+    };
+
+  if(!hasBodyGrid_) {
+    for(size_t i = 0; i < bodies_.size(); ++i)
+      consider(i);
+    } else {
+    for(const uint32_t bi : globalBodyIndices_)
+      consider(size_t(bi));
+    const int maxC = int(kBodyQueryGridDim - 1);
+    const size_t cx = size_t(std::clamp(int(std::floor((xCm - bodyMinCm_.x) * bodyQueryInvX_)), 0, maxC));
+    const size_t cz = size_t(std::clamp(int(std::floor((zCm - bodyMinCm_.z) * bodyQueryInvZ_)), 0, maxC));
+    const size_t cell = cz * kBodyQueryGridDim + cx;
+    const uint32_t begin = bodyGridOffsets_[cell];
+    const uint32_t end   = bodyGridOffsets_[cell + 1];
+    for(uint32_t k = begin; k < end; ++k)
+      consider(size_t(bodyGridIds_[k]));
     }
 
   if(bestIdx == size_t(-1))
@@ -741,19 +793,47 @@ WaterVolumes::Sample WaterVolumes::surfaceAt(float xCm, float yCm, float zCm, fl
   }
 
 bool WaterVolumes::mayMeet(float xCm, float zCm, float minYCm) const {
-  if(bodies_.empty() || !std::isfinite(xCm) || !std::isfinite(zCm) || !std::isfinite(minYCm))
+  if(bodies_.empty() || !hasBodyBounds_ || !std::isfinite(xCm) || !std::isfinite(zCm) || !std::isfinite(minYCm))
     return false;
-  for(const auto& b : bodies_) {
+  if(xCm < bodyMinCm_.x || xCm > bodyMaxCm_.x ||
+     zCm < bodyMinCm_.z || zCm > bodyMaxCm_.z ||
+     bodyMaxCm_.y < minYCm)
+    return false;
+  const auto checkBody = [&](size_t i) {
     float floorY = 0.f;
     float surfaceY = 0.f;
-    if(horizContains(b, xCm, zCm, floorY, surfaceY) && surfaceY >= minYCm)
+    return horizContains(bodies_[i], xCm, zCm, floorY, surfaceY) && surfaceY >= minYCm;
+    };
+  if(!hasBodyGrid_) {
+    for(size_t i = 0; i < bodies_.size(); ++i) {
+      if(checkBody(i))
+        return true;
+      }
+    return false;
+    }
+  for(const uint32_t bi : globalBodyIndices_) {
+    if(checkBody(size_t(bi)))
+      return true;
+    }
+  const int maxC = int(kBodyQueryGridDim - 1);
+  const size_t cx = size_t(std::clamp(int(std::floor((xCm - bodyMinCm_.x) * bodyQueryInvX_)), 0, maxC));
+  const size_t cz = size_t(std::clamp(int(std::floor((zCm - bodyMinCm_.z) * bodyQueryInvZ_)), 0, maxC));
+  const size_t cell = cz * kBodyQueryGridDim + cx;
+  const uint32_t begin = bodyGridOffsets_[cell];
+  const uint32_t end   = bodyGridOffsets_[cell + 1];
+  for(uint32_t k = begin; k < end; ++k) {
+    if(checkBody(size_t(bodyGridIds_[k])))
       return true;
     }
   return false;
   }
 
 bool WaterVolumes::overlapsAabb(const Tempest::Vec3& minCm, const Tempest::Vec3& maxCm) const {
-  if(bodies_.empty() || !isFiniteVec3(minCm) || !isFiniteVec3(maxCm))
+  if(bodies_.empty() || !hasBodyBounds_ || !isFiniteVec3(minCm) || !isFiniteVec3(maxCm))
+    return false;
+  if(maxCm.x < bodyMinCm_.x || minCm.x > bodyMaxCm_.x ||
+     maxCm.y < bodyMinCm_.y || minCm.y > bodyMaxCm_.y ||
+     maxCm.z < bodyMinCm_.z || minCm.z > bodyMaxCm_.z)
     return false;
 
   for(const auto& b : bodies_) {
@@ -1063,24 +1143,38 @@ bool WaterVolumes::resetBody(std::string_view id, bool immediate, std::optional<
 void WaterVolumes::rebuildRevisionGrid() {
   bodyCellBounds_.assign(bodies_.size(), BodyCellBounds{});
   cellRevisions_.clear();
-  paddedMinCm_  = {};
-  paddedMaxCm_  = {};
-  bodyGridInvX_ = 0.f;
-  bodyGridInvY_ = 0.f;
-  bodyGridInvZ_ = 0.f;
+  globalBodyIndices_.clear();
+  bodyGridOffsets_.clear();
+  bodyGridIds_.clear();
+  paddedMinCm_   = {};
+  paddedMaxCm_   = {};
+  bodyMinCm_     = {};
+  bodyMaxCm_     = {};
+  bodyGridInvX_  = 0.f;
+  bodyGridInvY_  = 0.f;
+  bodyGridInvZ_  = 0.f;
+  bodyQueryInvX_ = 0.f;
+  bodyQueryInvZ_ = 0.f;
+  hasBodyBounds_ = false;
+  hasBodyGrid_   = false;
   if(bodies_.empty())
     return;
 
   std::vector<Tempest::Vec3> mins(bodies_.size());
   std::vector<Tempest::Vec3> maxs(bodies_.size());
+  std::vector<Tempest::Vec3> uMins(bodies_.size());
+  std::vector<Tempest::Vec3> uMaxs(bodies_.size());
   bool anyValid = false;
   for(size_t i = 0; i < bodies_.size(); ++i) {
     if(!computePaddedBounds(bodies_[i], mins[i], maxs[i]))
       continue;
+    computeBodyBounds(bodies_[i], 0.f, 0.f, uMins[i], uMaxs[i]);
     bodyCellBounds_[i].valid = true;
     if(!anyValid) {
       paddedMinCm_ = mins[i];
       paddedMaxCm_ = maxs[i];
+      bodyMinCm_   = uMins[i];
+      bodyMaxCm_   = uMaxs[i];
       anyValid = true;
       } else {
       paddedMinCm_.x = std::min(paddedMinCm_.x, mins[i].x);
@@ -1089,10 +1183,17 @@ void WaterVolumes::rebuildRevisionGrid() {
       paddedMaxCm_.x = std::max(paddedMaxCm_.x, maxs[i].x);
       paddedMaxCm_.y = std::max(paddedMaxCm_.y, maxs[i].y);
       paddedMaxCm_.z = std::max(paddedMaxCm_.z, maxs[i].z);
+      bodyMinCm_.x   = std::min(bodyMinCm_.x, uMins[i].x);
+      bodyMinCm_.y   = std::min(bodyMinCm_.y, uMins[i].y);
+      bodyMinCm_.z   = std::min(bodyMinCm_.z, uMins[i].z);
+      bodyMaxCm_.x   = std::max(bodyMaxCm_.x, uMaxs[i].x);
+      bodyMaxCm_.y   = std::max(bodyMaxCm_.y, uMaxs[i].y);
+      bodyMaxCm_.z   = std::max(bodyMaxCm_.z, uMaxs[i].z);
       }
     }
   if(!anyValid)
     return;
+  hasBodyBounds_ = true;
 
   bodyGridInvX_ = float(kRevGridDimXZ) / std::max(1.f, paddedMaxCm_.x - paddedMinCm_.x);
   bodyGridInvY_ = float(kRevGridDimY)  / std::max(1.f, paddedMaxCm_.y - paddedMinCm_.y);
@@ -1121,6 +1222,66 @@ void WaterVolumes::rebuildRevisionGrid() {
     cb.cz1 = uint8_t(std::max(z0, z1));
     mixBodyRevision(i, bodies_[i].revision);
     }
+
+  if(bodies_.size() <= 8)
+    return;
+
+  bodyQueryInvX_ = float(kBodyQueryGridDim) / std::max(1.f, bodyMaxCm_.x - bodyMinCm_.x);
+  bodyQueryInvZ_ = float(kBodyQueryGridDim) / std::max(1.f, bodyMaxCm_.z - bodyMinCm_.z);
+  if(!std::isfinite(bodyQueryInvX_) || !std::isfinite(bodyQueryInvZ_))
+    return;
+
+  constexpr size_t kMaxBodyCellSpan = 8;
+  const size_t queryCells = kBodyQueryGridDim * kBodyQueryGridDim;
+  const int maxQ = int(kBodyQueryGridDim - 1);
+  auto queryRange = [&](size_t i, size_t& cx0, size_t& cx1, size_t& cz0, size_t& cz1) {
+    const int x0 = std::clamp(int(std::floor((uMins[i].x - bodyMinCm_.x) * bodyQueryInvX_)), 0, maxQ);
+    const int x1 = std::clamp(int(std::floor((uMaxs[i].x - bodyMinCm_.x) * bodyQueryInvX_)), 0, maxQ);
+    const int z0 = std::clamp(int(std::floor((uMins[i].z - bodyMinCm_.z) * bodyQueryInvZ_)), 0, maxQ);
+    const int z1 = std::clamp(int(std::floor((uMaxs[i].z - bodyMinCm_.z) * bodyQueryInvZ_)), 0, maxQ);
+    cx0 = size_t(x0);
+    cx1 = size_t(std::max(x0, x1));
+    cz0 = size_t(z0);
+    cz1 = size_t(std::max(z0, z1));
+    };
+
+  std::vector<uint32_t> counts(queryCells, 0u);
+  for(size_t i = 0; i < bodies_.size(); ++i) {
+    if(!bodyCellBounds_[i].valid)
+      continue;
+    size_t cx0 = 0, cx1 = 0, cz0 = 0, cz1 = 0;
+    queryRange(i, cx0, cx1, cz0, cz1);
+    if((cx1 - cx0 + 1) > kMaxBodyCellSpan || (cz1 - cz0 + 1) > kMaxBodyCellSpan) {
+      globalBodyIndices_.push_back(uint32_t(i));
+      continue;
+      }
+    for(size_t cz = cz0; cz <= cz1; ++cz) {
+      const size_t row = cz * kBodyQueryGridDim;
+      for(size_t cx = cx0; cx <= cx1; ++cx)
+        ++counts[row + cx];
+      }
+    }
+
+  bodyGridOffsets_.assign(queryCells + 1, 0u);
+  for(size_t c = 0; c < queryCells; ++c)
+    bodyGridOffsets_[c + 1] = bodyGridOffsets_[c] + counts[c];
+
+  bodyGridIds_.assign(bodyGridOffsets_[queryCells], 0u);
+  std::vector<uint32_t> cursors = bodyGridOffsets_;
+  for(size_t i = 0; i < bodies_.size(); ++i) {
+    if(!bodyCellBounds_[i].valid)
+      continue;
+    size_t cx0 = 0, cx1 = 0, cz0 = 0, cz1 = 0;
+    queryRange(i, cx0, cx1, cz0, cz1);
+    if((cx1 - cx0 + 1) > kMaxBodyCellSpan || (cz1 - cz0 + 1) > kMaxBodyCellSpan)
+      continue;
+    for(size_t cz = cz0; cz <= cz1; ++cz) {
+      const size_t row = cz * kBodyQueryGridDim;
+      for(size_t cx = cx0; cx <= cx1; ++cx)
+        bodyGridIds_[cursors[row + cx]++] = uint32_t(i);
+      }
+    }
+  hasBodyGrid_ = true;
   }
 
 void WaterVolumes::mixBodyRevision(size_t bodyIdx, uint64_t bodyRev) {
