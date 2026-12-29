@@ -91,7 +91,7 @@ void main() {
       openWater  = s.w > 0.03 ? 1.0 : 0.0;
       flowVelCms = texelFetch(surfaceFlowMap, cell, 0).zw * 100.0;
       solved     = true;
-      waveC      = clamp(sqrt(981.0 * s.w * 100.0), 40.0, MAX_WAVE_C);
+      waveC      = clamp(sqrt(981.0 * max(s.w, 0.0) * 100.0), 40.0, MAX_WAVE_C);
       }
     }
 

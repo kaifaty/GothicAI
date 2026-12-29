@@ -268,7 +268,7 @@ const uint BK_WATERFALL = 0x40000000; // falling waterfall curtain (water/waterf
 const uint BK_WATERFALL_FOAM = 0x80000000; // waterfall plunge-pool collar & rock splash decals (water/waterfall.glsl)
 
 // Bucket::extraFlags (second 32-bit flag word, occupies former landscapePad1 slot -> sizeof(Bucket) unchanged at 176 B)
-const uint BK2_AQUATIC_SHIFT = 1u;  // bits 1..3: AquaticFlora::Class (1=Duckweed, 2=LilyPad, 3=LilyFlower, 4=WaterReed)
+const uint BK2_AQUATIC_SHIFT = 1u;  // bits 1..3: AquaticFlora::Class (1=Duckweed, 2=LilyPad, 3=LilyFlower, 4=WaterReed, 5=WaterGrass)
 const uint BK2_AQUATIC_MASK  = 0xEu;
 const uint BK2_DETAIL_NORMAL = 0x10u; // tiled micro-detail normal map (fringeTex, fringeBottom0=scale, fringeBottom1=strength)
 const uint BK2_SHEEN         = 0x20u; // Charlie fabric sheen (sheen strength in Bucket::sheen; gbufOrm.a + GBufClothBits)

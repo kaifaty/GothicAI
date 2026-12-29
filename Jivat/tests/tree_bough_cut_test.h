@@ -133,7 +133,7 @@ void treeBoughRasterCases(Tempest::Device& device) {
         enc.setBinding(15,detail);
         enc.setBinding(16,texture);
         enc.setBinding(21,instances);
-        for(auto slot : {23u,24u,25u})
+        for(auto slot : {23u,24u,25u,28u,29u})
           enc.setBinding(slot,texture);
         enc.setPipeline(pso);
         for(uint32_t i=0; i<count; ++i) {

@@ -70,7 +70,7 @@ void crownLightPixels(Tempest::Device& device, const Fixture& fixture) {
       enc.setBinding(15,white);
       enc.setBinding(16,white);
       enc.setBinding(21,instance);
-      for(auto slot : {23u,24u,25u})
+      for(auto slot : {23u,24u,25u,28u,29u})
         enc.setBinding(slot,white);
       enc.setPipeline(geometry);
       const uint32_t push[] = {0,1};
