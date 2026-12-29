@@ -7,6 +7,7 @@
 #include "graphics/material.h"
 #include "graphics/foliagebush.h"
 #include "graphics/mesh/submesh/packedmesh.h"
+#include "graphics/watermaterial.h"
 #include "utils/fileext.h"
 #include "utils/string_frm.h"
 #include "utils/userhome.h"

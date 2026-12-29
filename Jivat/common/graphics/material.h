@@ -16,7 +16,7 @@
 #include "graphics/skinwrinkle.h"
 #include "graphics/waterfallkind.h"
 #include "graphics/windowglow.h"
-#include "graphics/watermaterial.h"
+#include "graphics/watermaterialparams.h"
 
 class Material final {
   public:
@@ -169,7 +169,7 @@ class Material final {
     Grass::Params             grass;                   // a ground that grows grass (materials.json): BK_GRASS
     Layers                    layers;                  // its own two layers, or a verge's (materials.json): BK_GROUND, BK_VERGE
     WindowGlow::Params        window;                  // the glow is a window's (materials.json): BK_WINDOW
-    WaterMaterial::Params     water;                   // "water": water/waterfall v2 params (graphics/watermaterial.h)
+    WaterMaterial::Params     water;                   // "water": water/waterfall v2 params (graphics/watermaterialparams.h)
     Parallax::Params          parallax;                // height-map POM (materials.json): BK_PARALLAX, step D4
     DisplacementMap           displacement;            // Nanite geometric displacement (materials.json): BK2_DISPLACEMENT, Phase 3
     uint16_t                  reliefKey        = 0;    // shared height field of a projected landscape material

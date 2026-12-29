@@ -12,7 +12,7 @@
 #include <string_view>
 
 #include "graphics/foliagewind.h"
-#include "graphics/watermaterial.h"
+#include "graphics/watermaterialswitch.h"
 #include "graphics/grass/grassauto.h"
 #include "graphics/grass/grassparams.h"
 #include "graphics/clothgpu.h"
