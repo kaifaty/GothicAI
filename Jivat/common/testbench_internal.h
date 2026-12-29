@@ -750,6 +750,30 @@ struct LongFrame {
   std::chrono::steady_clock::time_point wall;
   };
 
+// Somebody gets up in a tight place (testbench_getup_room.cpp).
+struct GetupRoom {
+  struct Box {
+    Tempest::Vec3 at,along,size; // the middle of the bottom; the x axis; cm
+    std::unique_ptr<PhysicMesh> mesh;
+    std::unique_ptr<ObjVisual>  visual;
+    };
+  std::vector<Box> boxes;
+  Npc*          npc=nullptr;
+  std::string   place;
+  Tempest::Vec3 way,pelvis,up,from; // of the fall; the last one of the body; where they stood up; where they walked off
+  bool     back=false,onBack=false,down=false,returned=false,failed=false;
+  uint64_t asked=0,released=0,walkAt=0; // ms
+  int32_t  hp=0,hpLost=0;
+  uint32_t faints=0,returns=0;
+  float    floor=0,inside=0,insideBlend=0,walked=0,head=0,insideLying=0; // cm
+  const char* insidePart=""; // the part that went the deepest, and when after the body was let go, ms
+  uint64_t insideAt=0;
+  Tempest::Vec3 hips; // as shown in the last frame
+  float    jump=0; // the longest way of the hips in a frame of the rise, cm, and when
+  uint64_t jumpAt=0;
+  float    feetLow=1e6f,feetHigh=-1e6f;
+  };
+
 struct Living {
   std::deque<LivingWalker> livingWalkers;
   bool livingFixture=false,livingDebug=false,livingMotion=false,livingMeasuring=false,livingMode=false;
@@ -1950,6 +1974,9 @@ void itemTableWoken(ItemTable& table,World& world,size_t budget,bool weapon,std:
 void itemTableFields(ItemTable& table,World& world);
 bool itemTableCommand(ItemTable& table,const std::vector<std::string>& a,World& w,Npc& pl); // testbench_item_table.cpp: a full table on the way of a weapon
 
+void getupRoomFields(GetupRoom& room,World& world);
+bool getupRoomCommand(GetupRoom& room,const std::vector<std::string>& a,World& w,Npc& pl); // testbench_getup_room.cpp
+
 void longFrameArrow(LongFrame& state,const void* arrow,const Tempest::Vec3& at);
 void longFrameFields(LongFrame& state,ItemWake& wake,size_t left,World& world,Npc& player);
 bool longFrameCommand(LongFrame& state,std::deque<uint64_t>& frames,const std::vector<std::string>& a,World& w); // testbench_long_frame.cpp
@@ -2121,6 +2148,7 @@ struct Bench : OverlayBench, CameraBench {
   ItemWake itemWake;
   ItemTable itemTable;
   LongFrame longFrame;
+  GetupRoom getupRoom;
   std::deque<uint64_t> gameFrames; // ms: the lengths of the next frames of the game, instead of the even ones
 
   WaterFilm waterFilm;
