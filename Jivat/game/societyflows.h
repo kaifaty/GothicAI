@@ -425,6 +425,8 @@ class FlowReport {
       out << ",,,";
     for(auto c:columns)
       out << ',' << sum.*c.value;
+    if(sim.fieldShift)
+      out << ',' << sum.jobDone;
     out << ',';
     if(world)
       out << s.treasuryGold-treasury-sum.treasuryDelta(sim.world->config.social.strictEconomy);
@@ -503,6 +505,8 @@ class FlowReport {
              "critical_person_sec,critical_max_sec,treasury,required_sec,covered_sec,vacant_sec";
       for(auto c:columns)
         out << ',' << c.name;
+      if(sim.fieldShift)
+        out << ",field_lots";
       out << ",outside_treasury_delta,home_members,no_gold_with_home,home_gold,home_food,"
              "order_escrow,reserve_food,shortage_at,detected_at,delivered_at,restored_at,"
              "paid_order_at,paid_hire_at,paid_walk_at,paid_recovery_at,"
@@ -583,7 +587,7 @@ class FlowReport {
               throw std::runtime_error("supply order mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
             }
           if(now.gold!=before.gold+f.goldDelta() || now.food!=before.food+f.foodDelta() ||
-             now.cargo!=before.cargo+f.harvested-f.cooked-f.cargoSold-f.cargoSpoiled-f.peerSold-f.deposited+f.returned || now.cargo>now.goods ||
+             now.cargo!=before.cargo+f.harvested-(sim.fieldShift ? f.jobDone : 0)-f.cooked-f.cargoSold-f.cargoSpoiled-f.peerSold-f.deposited+f.returned || now.cargo>now.goods ||
              now.goods!=before.goods+f.goodsDelta() || now.shop!=before.shop+f.shopDelta())
             throw std::runtime_error("flow mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
           expected += f.treasuryDelta(config.strictEconomy);

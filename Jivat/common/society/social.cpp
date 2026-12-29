@@ -737,10 +737,73 @@ bool workingField(const Sim& sim, uint32_t worker) {
          detail::fills(w,state,w.socialIdx.needWork);
   }
 
+constexpr Time FieldHour = 3600;
+
+void updateShelf(Sim& sim, uint32_t shop, bool delivery);
+
+// One prepaid slot covers up to one field hour. Keep the two-slot posting
+// intact until settlement, so an interruption needs no new escrow balance.
+void settleShift(Sim& sim, uint32_t worker) {
+  auto& ss = sim.s.social;
+  const auto job = ss.privateJobs.at(worker);
+  const auto shop = job.employer;
+  const bool complete = job.worked==FieldHour;
+  auto& order = ss.supply.at(shop);
+  ss.privateJobs.erase(worker);
+  ss.hiredWorker.erase(shop);
+  recordFlow(sim,worker,complete ? &SocialFlows::jobDone : &SocialFlows::jobLapsed);
+  if(!job.worked)
+    return;
+  const int paid = int(job.wage*job.worked/FieldHour);
+  ss.gold[worker] += paid;
+  ss.gold[shop] += job.wage-paid;
+  recordFlow(sim,worker,&SocialFlows::jobCoinIn,paid);
+  recordFlow(sim,shop,&SocialFlows::jobCoinOut,paid);
+  recordFlow(sim,shop,&SocialFlows::orderPaid,paid);
+  recordFlow(sim,shop,&SocialFlows::orderRefund,job.wage-paid);
+  traceJob(sim,worker,shop,complete ? "shift_paid" : "shift_partial",job.worked,paid);
+  if(--order.remaining==0) {
+    order.wage = 0;
+    order.deadline = 0;
+    recordFlow(sim,shop,&SocialFlows::orderFilled);
+    }
+  if(!complete)
+    return;
+  // Direct handover at the field. Personal cargo is neither used nor sold.
+  recordFlow(sim,worker,&SocialFlows::harvested);
+  recordFlow(sim,worker,&SocialFlows::goodsMade);
+  recordFlow(sim,worker,&SocialFlows::goodsSold);
+  recordFlow(sim,shop,&SocialFlows::goodsReceived);
+  detail::addFood(sim,Store::Shelf,shop,{sim.s.now},2);
+  ss.merchantFood.at(shop) += 2;
+  updateShelf(sim,shop,true);
+  }
+
+void creditShift(Sim& sim, uint32_t worker, Time since) {
+  auto& ss = sim.s.social;
+  auto& job = ss.privateJobs.at(worker);
+  const Time start = std::max({since,job.deadline-JobTerm,job.creditedUntil});
+  const Time end = std::min(sim.s.now,job.deadline);
+  if(end<=start)
+    return;
+  const Time seconds = std::min(end-start,FieldHour-job.worked);
+  job.worked = uint16_t(job.worked+seconds);
+  job.creditedUntil = end;
+  ss.workLastTick[worker] = detail::toSimTime(sim.s.now);
+  traceJob(sim,worker,job.employer,"work",seconds);
+  }
+
 void lapseJob(Sim& sim, uint32_t worker, const char* reason) {
   auto& ss = sim.s.social;
   if(auto it=ss.privateJobs.find(worker); it!=ss.privateJobs.end()) {
     const auto& job = it->second;
+    if(sim.fieldShift) {
+      if(workingField(sim,worker))
+        creditShift(sim,worker,std::max(Time(sim.s.stateStart[worker]),Time(ss.workLastTick[worker])));
+      traceJob(sim,worker,job.employer,reason);
+      settleShift(sim,worker);
+      return;
+      }
     // A field activity can span cancellation. Its contract time cannot earn a second, personal lot.
     if(workingField(sim,worker)) {
       const auto begin = std::max({Time(sim.s.stateStart[worker]),Time(ss.workLastTick[worker]),
@@ -762,6 +825,8 @@ void closeOrder(Sim& sim, uint32_t shop, SupplyOrder& order, bool expired) {
   auto& ss = sim.s.social;
   if(auto it=ss.hiredWorker.find(shop); it!=ss.hiredWorker.end())
     lapseJob(sim,it->second,expired ? "order_expired" : "shop_cancelled");
+  if(!order.remaining)
+    return;
   const int refund = order.wage*order.remaining;
   ss.gold[shop] += refund;
   recordFlow(sim,shop,&SocialFlows::orderRefund,refund);
@@ -1038,10 +1103,13 @@ void reviewSupply(Sim& sim, uint32_t shop, Time deadline) {
   firstFlowEvent(sim,shop,&SocialFlows::shortageAt);
   firstFlowEvent(sim,shop,&SocialFlows::detectedAt);
   const int wage = std::clamp(goodsPrice(sim,shop),1,int(HireMax-HireBase));
+  traceJob(sim,shop,shop,"demand",0,wage);
   if(ss.gold[shop]<2*wage) {
+    traceJob(sim,shop,shop,"unfunded",0,wage);
     recordFlow(sim,shop,&SocialFlows::orderUnfunded);
     return;
     }
+  traceJob(sim,shop,shop,"posted",0,wage);
   ss.gold[shop] -= 2*wage;
   order.remaining = 2;
   order.wage = wage;
@@ -1383,7 +1451,8 @@ bool acceptsLot(const Sim& sim, uint32_t shop, bool tools) {
   if(tools)
     return SocialRole(ss.socialRole[shop])==SocialRole::Merchant && ss.goodsStock[shop]<2;
   const auto it = ss.merchantFood.find(shop);
-  const int reserved = ss.consignments.count(shop) ? 2 : 0;
+  const int reserved = (ss.consignments.count(shop) ? 2 : 0) +
+                       (sim.fieldShift && ss.hiredWorker.count(shop) ? 2 : 0);
   return it!=ss.merchantFood.end() && it->second+reserved+2<=sim.world->config.social.merchantTargetFood;
   }
 
@@ -1477,12 +1546,12 @@ int32_t peerPrice(const SocialConfig& cfg, uint8_t terms) {
   }
 
 // One outstanding order per shop. A quote reserves neither money nor goods.
-int jobWage(const Sim& sim, uint32_t worker, uint32_t shop) {
+int jobWage(Sim& sim, uint32_t worker, uint32_t shop, bool observe=false) {
   const auto& ss = sim.s.social;
   const auto& cfg = sim.world->config.social;
   if(!cfg.harvestContracts || worker>=ss.careers.size() || shop>=ss.careers.size() || !ss.merchantFood.count(shop) ||
      ss.merchantFood.count(worker) || ss.privateJobs.count(worker) || ss.activeTask[worker]!=NoTask ||
-     ss.foodCargo[worker] || ss.goodsStock[worker]>=16 || isOnDutyShift(sim,worker,sim.s.now) ||
+     (!sim.fieldShift && ss.goodsStock[worker]>=16) || isOnDutyShift(sim,worker,sim.s.now) ||
      !merchantAvailable(sim,worker,shop) || !acceptsLot(sim,shop,false))
     return -1;
   if(cfg.supplyOrders) {
@@ -1490,8 +1559,15 @@ int jobWage(const Sim& sim, uint32_t worker, uint32_t shop) {
     if(it==ss.supply.end() || !it->second.remaining || ss.hiredWorker.count(shop) ||
        sim.s.now+JobTerm>it->second.deadline)
       return -1;
+    if(!sim.fieldShift && ss.foodCargo[worker]) {
+      if(observe)
+        traceJob(sim,worker,shop,"blocked_cargo",0,it->second.wage);
+      return -1;
+      }
     return it->second.wage;
     }
+  if(ss.foodCargo[worker])
+    return -1;
   const int skill = farming(sim,worker);
   const int stock = ss.merchantFood.at(shop);
   if(2*stock>=cfg.merchantTargetFood || (skill<3 && 4*stock>=cfg.merchantTargetFood))
@@ -1515,6 +1591,8 @@ bool privateTrade(Sim& sim, uint32_t worker, uint32_t shop, uint8_t terms) {
     ss.hiredWorker.emplace(shop,worker);
     pushSocial(sim,deadline,worker);
     traceJob(sim,worker,shop,"hired",0,wage);
+    if(ss.foodCargo[worker])
+      traceJob(sim,worker,shop,"hired_cargo",0,wage);
     recordFlow(sim,worker,&SocialFlows::jobStarted);
     firstFlowEvent(sim,worker,&SocialFlows::firstHireAt);
     return true;
@@ -2937,6 +3015,14 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
         return;
       if(auto it=ss.privateJobs.find(npc); it!=ss.privateJobs.end()) {
         auto& job = it->second;
+        if(sim.fieldShift) {
+          if(matchesAny(w.stateNames[state],w.config.social.foodStates)) {
+            creditShift(sim,npc,sim.s.now-durationSec);
+            if(job.worked==FieldHour)
+              settleShift(sim,npc);
+            }
+          return;
+          }
         if(job.harvested || sim.s.now>=job.deadline || isOnDutyShift(sim,npc,sim.s.now) ||
            !matchesAny(w.stateNames[state],w.config.social.foodStates) || ss.goodsStock[npc]>=16)
           return;
@@ -3655,7 +3741,7 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
            (best<0 || option.travel<best))
           best = option.travel;
         }
-      const Time need = harvestSeconds(sim,npc)-it->second.worked;
+      const Time need = (sim.fieldShift ? FieldHour : harvestSeconds(sim,npc))-it->second.worked;
       traceJob(sim,npc,it->second.employer,workingField(sim,npc) ? "in_field" : best<0 ? "no_field" :
                sim.s.now+best+need>=it->second.deadline ? "late" : "field",best);
       }
@@ -3713,7 +3799,7 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
         continue;
       if(delivery && (!job->second.harvested || moving(sim.s,shop) || isAsleep(sim,shop)))
         continue;
-      const int wage = delivery ? job->second.wage : jobWage(sim,npc,shop);
+      const int wage = delivery ? job->second.wage : jobWage(sim,npc,shop,true);
       if(wage<0)
         continue;
       Option o;
@@ -3733,6 +3819,8 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       o.foodDelta = wage==0;
       if(pushOpt(o,true,econUsed,4)) {
         traceJob(sim,npc,shop,delivery ? "delivery_offer" : "offer",o.travel,wage);
+        if(!delivery && ss.foodCargo[npc])
+          traceJob(sim,npc,shop,"offer_cargo",o.travel,wage);
         if(!delivery)
           recordFlow(sim,npc,&SocialFlows::jobOffers);
         }

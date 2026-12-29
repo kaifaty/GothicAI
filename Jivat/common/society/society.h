@@ -1328,6 +1328,7 @@ struct Cooking {
   };
 
 struct Sim {
+  bool fieldShift=false; // Village trial: the shop owns the output of a paid field hour.
   bool pantryTrial=false, soloPantry=false;
   uint16_t hearthKind=NoKind;
   std::vector<Cooking> cooking;

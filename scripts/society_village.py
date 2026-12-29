@@ -110,8 +110,9 @@ def main():
                         default="current", help="paired replays the original three-seed #2773 protocol")
     parser.add_argument("--hearth", choices=("control", "cook"), help="experimental override")
     parser.add_argument("--pantry", choices=("control", "solo"), help="experimental override")
+    parser.add_argument("--field-shift", action="store_true", help="pay for field time instead of delivery")
     args = parser.parse_args()
-    if args.profile != "experimental" and (args.hearth or args.pantry):
+    if args.profile != "experimental" and (args.hearth or args.pantry or args.field_shift):
         parser.error("only --profile experimental accepts overrides")
     paired = args.profile == "paired"
     if paired and args.seed is not None and args.seed not in SEEDS:
@@ -123,6 +124,8 @@ def main():
         rules = {"hearth": args.hearth or "cook", "pantry": args.pantry or "solo"}
         for name, value in rules.items():
             options.extend(["--" + name, value])
+        if args.field_shift:
+            options.append("--field-shift")
     if not 1 <= args.days <= 365:
         parser.error("days must be in 1..365")
     args.out.mkdir(parents=True, exist_ok=False)
@@ -146,7 +149,7 @@ def main():
                     for result in summarize(folder / "society-flows.csv", seed, layout, mode, args.days):
                         if not paired:
                             result.update(profile=args.profile, hearth=rules.get("hearth", "off"),
-                                          pantry=rules.get("pantry", "off"))
+                                          pantry=rules.get("pantry", "off"), field_shift=args.field_shift)
                             result.update({k: files["config.json"]["social"][k] for k in (
                                 "market_exchange", "economic_memory", "households", "private_hiring",
                                 "harvest_contracts", "supply_orders", "food_reserve")})

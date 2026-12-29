@@ -2823,6 +2823,36 @@ int main() {
           const auto sell = Society::SocialAction::TradeSellGoods;
           const auto field = uint16_t(std::find(market.stateNames.begin(),market.stateNames.end(),"ZS_PICK_FP")-
                                       market.stateNames.begin());
+          if(!reserve) {
+            auto shift = town;
+            auto& ledger = shift.s.social;
+            ledger.goodsStock[5] = ledger.foodCargo[5] = 1;
+            const auto wallet = ledger.gold[5];
+            actAtShop(shift,sell,uint8_t(Society::HireBase+bid));
+            check(ledger.privateJobs.empty(),"a delivery contract excludes workers with unsold cargo");
+            shift.fieldShift = true;
+            actAtShop(shift,sell,uint8_t(Society::HireBase+bid));
+            check(ledger.privateJobs.count(5) && ledger.gold[5]==wallet && !shift.flows[0].orderPaid,
+                  "a funded field shift accepts a loaded worker without an advance");
+            shift.s.now += 20*60;
+            Society::detail::socialOnNeedFilled(shift,5,field,20*60);
+            Society::detail::socialOnNeedFilled(shift,5,field,20*60);
+            auto interrupted = shift;
+            Society::syncActor(interrupted,0,{1,true});
+            check(interrupted.s.social.privateJobs.empty() && interrupted.s.social.gold[5]==wallet+bid/3 &&
+                  interrupted.flows[5].jobCoinIn==bid/3 && interrupted.flows[0].orderPaid==bid/3 &&
+                  interrupted.flows[0].orderRefund==2*bid-bid/3 && interrupted.s.social.foodCargo[5]==1,
+                  "closure pays overlapping minutes once and refunds unused escrow");
+            shift.s.now += 40*60;
+            Society::detail::socialOnNeedFilled(shift,5,field,40*60);
+            check(ledger.privateJobs.empty() && ledger.hiredWorker.empty() && ledger.merchantFood.at(0)==2 &&
+                  ledger.supply.at(0).remaining==1 && shift.flows[5].jobDone==1 && ledger.gold[5]==wallet+bid,
+                  "one hour stocks the employer and pays the worker before any delivery or resale");
+            actAtShop(shift,sell,Society::DeliverJob);
+            check(shift.flows[0].orderPaid==bid && shift.flows[5].jobCoinIn==bid && !shift.flows[5].workPay &&
+                  ledger.foodCargo[5]==1 && ledger.goodsStock[5]==1 && ledger.merchantFood.at(0)==2,
+                  "a stale delivery cannot spend personal cargo or collect a second payment");
+            }
           for(int lot=0; lot<2; ++lot) {
             actAtShop(town,sell,uint8_t(Society::HireBase+bid));
             check(store.privateJobs.count(5)==1,"sign a funded order");
