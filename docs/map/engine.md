@@ -2,6 +2,8 @@
 
 Part of the engine map: platform, layers, AI bridge, native rules of "Crow’s Night", StoryGraph and Modkit. Other parts: [rendering, materials and light](engine-render.md), [base of assets, streaming and test benchs](engine-streaming.md), [physics, animation, combat and modules](engine-physics.md), [navigation: Research and Training](engine-navigation.md).
 
+[Cooperative NPC speech](../architecture.md#npc-conversation-turns) – `ai_bridge/sessionspeech.*` routes text and voice through the host. Check with the standalone game and Python voice contract.
+
 [Server saves and reconnect](../architecture.md#rejoining-a-server-world) – `common/game/gamesession.*` restores participant ownership and party membership. Check with `check-standalone-game`.
 
 [Private game sessions](../network-session.md) – `network/session.*` admits invited participants independently of game rules and AI Bridge. `network/replication.*` publishes public poses per viewer. `network/prediction.h` and `network/interpolation.h` retain local inputs and remote poses. Check with `check-network` and `check-replication`.

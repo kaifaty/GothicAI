@@ -110,7 +110,7 @@ def test_body_policy_optional_interval_counters(counters):
 
 
 def test_parses_snapshot_from_game():
-    assert PROTOCOL_VERSION == 69
+    assert PROTOCOL_VERSION == 70
     msg = parse_game_message(
         '{"type":"snapshot","t":5,"world":{"name":"NEWWORLD.ZEN","day":0,"hour":8,"minute":30},'
         '"npc":{"id":"NONE_100_XARDAS","name":"Ксардас","pos":[1,2,3],"rot":0,"hp":10,"hp_max":10,'

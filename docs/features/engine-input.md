@@ -4,6 +4,7 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 
 | Feature | How to disable | Module | Verification | Document |
 |---|---|---|---|---|
+| NPC conversation turns | Leave server speech unbound | `common/game/gamesession.cpp` | `check-standalone-game` | [Conversation turns](../architecture.md#npc-conversation-turns) |
 | Server roster and reconnect after restart | Leave participant IDs unbound | `common/game/gamesession.cpp`, `common/world/objects/npc_save.cpp` | `check-standalone-game` | [Rejoining a server world](../architecture.md#rejoining-a-server-world) |
 | Participant events and scoped package state | Leave participant IDs unbound | `common/game/gamesession.cpp`, `common/modkit/modhost.cpp` | `check-standalone-game` | [Participant events](../architecture.md#participant-events) |
 | Per-step movement and look commands | Leave server sources unbound | `common/playercommand.h`, `common/game/playercontrol.cpp`, `common/game/gamesession.cpp` | `check-standalone-game`, `scripts/island.sh` | [Player commands](../architecture.md#per-step-player-commands) |

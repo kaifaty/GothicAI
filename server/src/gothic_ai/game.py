@@ -233,7 +233,9 @@ class GameLink:
         try:
             msg = parse_game_message(raw)
         except ValidationError as err:
-            log.warning("unparsed message from game: %s (%s)", raw, err.errors()[0]["msg"])
+            # A co-op frame may contain a private utterance or an entire microphone recording.
+            payload = "<coop>" if self.hello and self.hello.client == "coop" else raw
+            log.warning("unparsed message from game: %s (%s)", payload, err.errors()[0]["msg"])
             return
         raw_body_packet = None
         if isinstance(msg, BodyObservations) and self.raw_body_listeners:
@@ -1231,12 +1233,26 @@ class GameServer:
     async def _handler(self, conn: ServerConnection) -> None:
         link = GameLink(conn)
         log.info("game connected from %s", conn.remote_address)
+        # Classify speech before waiting for hello. Even a failed handshake
+        # on this endpoint must never replace the interactive game.
+        if conn.request is not None and conn.request.path == "/coop":
+            hello = await link.peek_hello(timeout=2.0)
+            if not self.on_link or not hello or hello.client != "coop" or hello.protocol != PROTOCOL_VERSION:
+                await conn.close(1002, "Expected matching cooperative hello")
+                return
+            await self.on_link(link)
+            return
+
+        if self.on_link is not None:
+            hello = await link.peek_hello(timeout=2.0)
+            if hello and hello.client == "coop":
+                await conn.close(1002, "Use /coop for cooperative speech")
+                return
+
         async with self._link_changed:
             self.link = link
             self._link_changed.notify_all()
 
-        if self.on_link is not None:
-            await link.peek_hello(timeout=2.0)
         session = asyncio.create_task(self.on_link(link)) if self.on_link else None
         if session is not None:
             session.add_done_callback(_log_session_error)

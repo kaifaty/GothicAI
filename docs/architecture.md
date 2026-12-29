@@ -60,6 +60,49 @@ access, migration limits and an example.
 addressed events. `check-standalone-game` exercises two players in the external
 meadow package and reconnects a participant in a different slot.
 
+### NPC conversation turns
+
+**How it works now.** For a server session, call `beginNpcTurn` with the
+input source, a strictly increasing sequence, an active NPC and the sources
+allowed to hear the speaker. Only forward accepted turns. Each source can have
+one pending turn. Two participants can speak to the same NPC independently.
+The returned speaker, addressee and witness IDs come from live server bindings.
+
+Call `finishNpcTurn` once for the complete reply. Use the same resulting
+routes for audio and subtitles. Private replies go only to the initiator.
+The listener lists restrict witnesses only. Audible replies also reach original
+witnesses still eligible at reply time. Cancel the turn if the initiator
+loses permission. Bind callbacks to the originating session, since a new
+session may reuse source and sequence numbers.
+Disconnect drops pending speech. A new connection never inherits the old
+route. Use `Cancel` on service failure or timeout to release the turn.
+
+[SessionSpeech](../Jivat/ai_bridge/sessionspeech.h) connects a headless game
+to the [cooperative AI endpoint](protocol.md#cooperative-speech-v70). Create
+one instance per session with the AI base WebSocket URL. The bridge appends
+`/coop` and identifies the active world pack at handshake. Call `pump` on
+the game thread with monotonic milliseconds, a listener lookup per NPC and
+a delivery callback. Once connected, `submit` accepts typed text or a complete
+utterance from a client. The callback receives the input source, UTF-8 text
+and WAV together. Only the client captures or plays sound.
+
+**Limits.** The host selects the persona and hearing policy. Omit the
+bridge to disable this path. Destroy it before its session and create a
+fresh bridge after connection loss. It does not replay pending turns.
+Replies are complete lines, independent of the single-player dialogue history.
+The host API does not provide a multiplayer lobby, microphone UI or game
+packet transport. The existing single-player speech path stays available.
+
+**Plan and log.** #2802 adds simultaneous turns, duplicate suppression,
+private replies and delayed completion to `check-standalone-game`. From
+`server/`, run `uv run python -m tests.test_voice ../Jivat/build/jivat/gothic-standalone-game-contract`
+after building the contract. Its loopback fixture runs the meadow and Python
+server with deterministic ASR, reply and voice fixtures. Both participants
+receive the public WAV and subtitle. Only participant 22 receives the private
+pair. The server sends a delayed reply after participant 11 reconnects, then
+disconnects during turn four. Neither reply reaches a player and simulation
+ticks continue. No audio devices or external model services are required.
+
 ### Rejoining a server world
 
 **How it works now.** The first successful server binding reserves an NPC's
