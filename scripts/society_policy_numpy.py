@@ -252,8 +252,16 @@ def _sigmoid_f32(value: np.ndarray) -> np.ndarray:
 
 
 def _linear_f32(x: np.ndarray, arrays: dict[str, np.ndarray], prefix: str, *, relu: bool = False) -> np.ndarray:
-    out = x @ arrays[f"{prefix}.weight"].T + arrays[f"{prefix}.bias"]
-    out = np.asarray(out, dtype=np.float32)
+    weight_t = arrays[f"{prefix}.weight"].T
+    bias = arrays[f"{prefix}.bias"]
+    if x.ndim == 2:
+        if x.shape[0] == 0:
+            out = np.empty((0, bias.shape[0]), dtype=np.float32)
+        else:
+            # Evaluate each row via identical 1D matvec so BLAS panel blocking cannot cause row-dependent ULP drift.
+            out = np.stack([np.asarray(row @ weight_t + bias, dtype=np.float32) for row in x], axis=0)
+    else:
+        out = np.asarray(x @ weight_t + bias, dtype=np.float32)
     if relu:
         out = np.maximum(np.float32(0.0), out)
     return out
@@ -322,7 +330,9 @@ def numpy_forward(
     # 3. SetPointer over valid options only
     e_v = _linear_f32(options[valid_idx], arrays, "opt_enc", relu=True)
     q_pool = _linear_f32(h_self, arrays, "pool_q", relu=False)
-    att = (e_v @ q_pool) * inv_sqrt_d
+    att = (np.array([np.asarray(row @ q_pool, dtype=np.float32) for row in e_v], dtype=np.float32) * inv_sqrt_d).astype(
+        np.float32
+    )
     max_att = np.max(att)
     att_exp = np.exp(att - max_att, dtype=np.float32)
     inv_sum_w = np.float32(1.0) / np.sum(att_exp, dtype=np.float32)
@@ -332,7 +342,9 @@ def numpy_forward(
     q_fuse_in = np.concatenate([h_self, c_set]).astype(np.float32)
     q_final = _linear_f32(q_fuse_in, arrays, "set_fuse", relu=True)
     k_v = _linear_f32(e_v, arrays, "opt_key", relu=False)
-    valid_logits = ((k_v @ q_final) * inv_sqrt_d).astype(np.float32)
+    valid_logits = (
+        np.array([np.asarray(row @ q_final, dtype=np.float32) for row in k_v], dtype=np.float32) * inv_sqrt_d
+    ).astype(np.float32)
 
     if not np.isfinite(valid_logits).all() or not np.isfinite(next_hidden).all():
         raise ValueError("nonfinite output in numpy_forward")

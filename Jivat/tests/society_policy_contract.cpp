@@ -834,6 +834,13 @@ const char* RoutineOnlyConfig = R"JSON({
     {"state": "ZS_STAND_WP", "kind": "free", "asleep": false, "fill_hours": {}}
   ],
   "object_kinds": [],
+  "traits": {
+    "cards": null,
+    "scales": [],
+    "middle": 3,
+    "noise": 0.0,
+    "decay": []
+  },
   "decisions": {
     "menu": 32,
     "travel_limit_min": 60,
