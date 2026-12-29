@@ -132,6 +132,48 @@ jobs:
           path: ${{ runner.temp }}/fetchcontent/ixwebsocket-src
           key: ixwebsocket-src-v1-${{ hashFiles('Jivat/ai_bridge/CMakeLists.txt') }}
 
+      - name: Identify Linux Release shader inputs
+        id: shader-inputs
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib, os, re, shutil
+          from pathlib import Path
+
+          root = Path('Jivat/shader').resolve()
+          digest = hashlib.sha256()
+          # Hash filenames too. A rename can change which file a GLSL include resolves to.
+          for path in sorted(root.rglob('*')):
+              if path.is_symlink():
+                  print(f'Bypassing shader cache for symlink {path}')
+                  raise SystemExit(0)
+              if not path.is_file():
+                  continue
+              data = path.read_bytes()
+              for include in re.findall(rb'^\s*#\s*include\b(.*)$', data, re.M):
+                  name = re.match(rb'\s*"([^"]+)"', include)
+                  # glslang searches relative to the including file, then the -I root.
+                  target = (path.parent / name[1].decode()).resolve() if name else None
+                  if target and not target.is_file():
+                      target = (root / name[1].decode()).resolve()
+                  if not target or not target.is_relative_to(root):
+                      print(f'Bypassing shader cache for include {include!r} in {path}')
+                      raise SystemExit(0)
+              digest.update(os.fsencode(path.relative_to(root)) + b'\0' + hashlib.sha256(data).digest())
+          compiler = Path(os.environ['VULKAN_SDK']) / 'bin/glslangValidator'
+          for path in (Path('Jivat/CMakeLists.txt'), Path(shutil.which('cmake')), compiler):
+              digest.update(hashlib.sha256(path.read_bytes()).digest())
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print(f'digest={digest.hexdigest()}', file=out)
+          PYTHON
+
+      - name: Restore generated shaders
+        id: shader-cache
+        if: steps.shader-inputs.outputs.digest != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/jivat-shaders
+          key: shaders-linux-release-v1-${{ env.VULKAN_SDK_LINUX_SHA256 }}-${{ steps.shader-inputs.outputs.digest }}
+
       - name: Restore ccache
         id: compiler-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -157,7 +199,12 @@ jobs:
             -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
             -DJIVAT_ENABLE_LTO=OFF
           )
-          jivat_flags=("${flags[@]}")
+          jivat_flags=("${flags[@]}" "-DGLSLANGVALIDATOR=$VULKAN_SDK/bin/glslangValidator" -DGOTHIC_SHADER_DEBUG=OFF)
+          if [[ "${{ steps.shader-cache.outputs.cache-hit }}" == "true" ]] &&
+             (cd "$RUNNER_TEMP/jivat-shaders" && test -s shader.h && test -s shader.cpp &&
+              sha256sum shader.h shader.cpp | cmp -s - SHA256SUMS); then
+            jivat_flags+=("-DJIVAT_CI_SHADER_CACHE=$RUNNER_TEMP/jivat-shaders")
+          fi
           if [[ "${{ steps.ixwebsocket-cache.outputs.cache-hit }}" == "true" ]]; then
             jivat_flags+=("-DFETCHCONTENT_SOURCE_DIR_IXWEBSOCKET=$RUNNER_TEMP/fetchcontent/ixwebsocket-src")
           else
@@ -596,3 +643,18 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+
+      - name: Stage generated shaders
+        if: steps.shader-inputs.outputs.digest != '' && steps.shader-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/jivat-shaders"
+          cp Jivat/build/shader/sprv/shader.{h,cpp} "$RUNNER_TEMP/jivat-shaders/"
+          cd "$RUNNER_TEMP/jivat-shaders"
+          sha256sum shader.h shader.cpp > SHA256SUMS
+
+      - name: Save generated shaders
+        if: steps.shader-inputs.outputs.digest != '' && steps.shader-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/jivat-shaders
+          key: ${{ steps.shader-cache.outputs.cache-primary-key }}
