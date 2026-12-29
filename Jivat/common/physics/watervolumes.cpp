@@ -372,13 +372,13 @@ void WaterVolumes::updateBodyFlowFlag(size_t bodyIdx) {
       }
     };
 
-  uint32_t floatBitsNormZero(float v) noexcept {
+  const auto floatBitsNormZero = [](float v) noexcept -> uint32_t {
     if(v == 0.f)
       v = 0.f;
     uint32_t bits = 0;
     std::memcpy(&bits, &v, sizeof(bits));
     return bits;
-    }
+    };
 
   struct AccumFlowPort final {
     Tempest::Vec3 pos        = {};
