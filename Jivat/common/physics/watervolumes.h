@@ -12,6 +12,8 @@
 // Strictly platform-layer: depends only on Tempest::Vec3 and the C++ standard library.
 class WaterVolumes final {
   public:
+    static constexpr size_t kInvalidBodyIndex = size_t(-1);
+
     enum class Shape : uint8_t {
       Box,
       Cylinder,
@@ -55,7 +57,7 @@ class WaterVolumes final {
       float         depth       = 0.f;
       float         viscosity   = 1.f;
       Tempest::Vec3 flowCmS     = {};
-      std::string   bodyId;
+      size_t        bodyIndex   = kInvalidBodyIndex;
       };
 
     void clear();
@@ -101,6 +103,8 @@ class WaterVolumes final {
     const std::vector<Body>& bodies() const { return bodies_; }
     const std::vector<Port>& sources() const { return sources_; }
     const std::vector<Port>& sinks() const { return sinks_; }
+
+    std::string_view bodyIdAt(size_t idx) const noexcept;
 
     bool     empty() const { return bodies_.empty(); }
     uint64_t revision() const { return revision_; }

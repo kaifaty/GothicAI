@@ -306,7 +306,7 @@ WaterVolumes::Sample WaterVolumes::sample(const Tempest::Vec3& posCm) const {
   out.submerged   = bestSubmerged;
   out.floorY      = bestFloorY;
   out.surfaceY    = bestSurfaceY;
-  out.bodyId      = winner.id;
+  out.bodyIndex   = bestIdx;
   if(bestSubmerged) {
     out.depth     = std::max(0.f, bestSurfaceY - posCm.y);
     out.viscosity = winner.viscosity;
@@ -360,7 +360,7 @@ WaterVolumes::Sample WaterVolumes::surfaceAt(float xCm, float yCm, float zCm, fl
   out.submerged   = bestSubmerged;
   out.floorY      = bestFloorY;
   out.surfaceY    = bestSurfaceY;
-  out.bodyId      = winner.id;
+  out.bodyIndex   = bestIdx;
   if(bestSubmerged) {
     out.depth     = std::max(0.f, bestSurfaceY - yCm);
     out.viscosity = winner.viscosity;
@@ -635,6 +635,10 @@ bool WaterVolumes::resetBody(std::string_view id, bool immediate) {
     return true;
     }
   return false;
+  }
+
+std::string_view WaterVolumes::bodyIdAt(size_t idx) const noexcept {
+  return idx < bodies_.size() ? std::string_view(bodies_[idx].id) : std::string_view{};
   }
 
 uint64_t WaterVolumes::revisionAt(const Tempest::Vec3& posCm) const {

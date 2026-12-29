@@ -2130,17 +2130,22 @@ std::string canonicalWorldKey(const ContentRegistry& reg, std::string_view world
   if(def == nullptr)
     def = reg.findWorldByFile(worldRef);
 
-  std::string_view ref = worldRef;
-  if(def != nullptr) {
-    ref = !def->worldFile.empty() ? std::string_view(def->worldFile) : std::string_view(def->id);
-    }
+  if(def != nullptr && def->worldFile.empty())
+    return "ID:" + detail::toUpperAscii(def->id);
+
+  std::string_view ref = (def != nullptr) ? std::string_view(def->worldFile) : worldRef;
 
   const bool isDriveLetter =
       (ref.size() >= 3 && std::isalpha(static_cast<unsigned char>(ref[0])) && ref[1] == ':' &&
        (ref[2] == '\\' || ref[2] == '/'));
   if(!isDriveLetter) {
-    if(const size_t colon = ref.find(':'); colon != std::string_view::npos)
+    if(const size_t colon = ref.find(':'); colon != std::string_view::npos) {
+      const bool hasZen = ref.size() >= 4 && detail::eqIgnoreCase(ref.substr(ref.size() - 4), ".zen");
+      const bool hasSep = ref.find_first_of("/\\") != std::string_view::npos;
+      if(!hasZen && !hasSep)
+        return "ID:" + detail::toUpperAscii(ref);
       ref.remove_prefix(colon + 1);
+      }
     }
 
   if(const size_t slash = ref.find_last_of("/\\"); slash != std::string_view::npos)

@@ -284,7 +284,19 @@ void testPhysicsWaterVolumes() {
       const auto innerSample = sphereDyn.waterVolumes().sample({90.f, 100.f, 0.f});
       CHECK(innerSample.submerged);
       CHECK(innerSample.surfaceY < 150.f);
+      CHECK(innerSample.bodyIndex != WaterVolumes::kInvalidBodyIndex);
+      CHECK(sphereDyn.waterVolumes().bodyIdAt(innerSample.bodyIndex) == "phys:cap_sphere");
+      CHECK(sphereDyn.waterVolumes().bodyIdAt(WaterVolumes::kInvalidBodyIndex).empty());
     }
+
+    const auto culvertSample = dyn.waterVolumes().sample({0.f, 50.f, 0.f});
+    CHECK(culvertSample.submerged);
+    CHECK(culvertSample.bodyIndex != WaterVolumes::kInvalidBodyIndex);
+    CHECK(dyn.waterVolumes().bodyIdAt(culvertSample.bodyIndex) == "phys:culvert");
+
+    const auto drySample = dyn.waterVolumes().sample({2000.f, 50.f, 0.f});
+    CHECK(!drySample.insideHoriz);
+    CHECK(drySample.bodyIndex == WaterVolumes::kInvalidBodyIndex);
 
     // waterVelocityAt combines body + enabled source + enabled sink (disabled port ignored)
     const auto vel = dyn.waterVelocityAt({0.f, 50.f, 0.f}, 150.f);
@@ -777,6 +789,98 @@ end)
     CHECK(world3.loadWaterSnapshot(fin));
     const auto aPers = world3.waterBody("water_persist:a_persistent");
     CHECK(aPers.has_value() && std::fabs(aPers->level - 25.f) < 1e-3f && !aPers->persistent);
+  }
+
+  // WorldDefs omitting world_file must keep distinct canonical keys ("ID:NS:WORLD") so setActiveWorld
+  // switches between them without colliding or losing persistent overrides.
+  {
+    modkit::ContentRegistry idReg;
+    modkit::WorldDef firstWorld;
+    firstWorld.id       = "first:valley";
+    firstWorld.ownerMod = "first";
+    {
+      modkit::WaterBodyDef b;
+      b.id              = "first:basin";
+      b.shape           = modkit::WaterBodyShape::Box;
+      b.center          = {0.f, 100.f, 0.f};
+      b.halfExtents     = {200.f, 100.f, 200.f};
+      b.minLevel        = 0.f;
+      b.maxLevel        = 200.f;
+      b.defaultLevel    = 10.f;
+      b.level           = 10.f;
+      b.hasHalfExtents  = true;
+      b.hasMinLevel     = true;
+      b.hasMaxLevel     = true;
+      b.hasDefaultLevel = true;
+      b.hasLevel        = true;
+      firstWorld.water.bodies.push_back(std::move(b));
+    }
+
+    modkit::WorldDef secondWorld;
+    secondWorld.id       = "second:valley";
+    secondWorld.ownerMod = "second";
+    {
+      modkit::WaterBodyDef b;
+      b.id              = "second:basin";
+      b.shape           = modkit::WaterBodyShape::Box;
+      b.center          = {0.f, 100.f, 0.f};
+      b.halfExtents     = {200.f, 100.f, 200.f};
+      b.minLevel        = 0.f;
+      b.maxLevel        = 200.f;
+      b.defaultLevel    = 20.f;
+      b.level           = 20.f;
+      b.hasHalfExtents  = true;
+      b.hasMinLevel     = true;
+      b.hasMaxLevel     = true;
+      b.hasDefaultLevel = true;
+      b.hasLevel        = true;
+      secondWorld.water.bodies.push_back(std::move(b));
+    }
+
+    std::string idErr;
+    CHECK(idReg.registerWorld(std::move(firstWorld), idErr));
+    CHECK(idReg.registerWorld(std::move(secondWorld), idErr));
+    CHECK(idReg.freeze(idErr));
+
+    CHECK(modkit::canonicalWorldKey(idReg, "first:valley") == "ID:FIRST:VALLEY");
+    CHECK(modkit::canonicalWorldKey(idReg, "second:valley") == "ID:SECOND:VALLEY");
+
+    modkit::HeadlessWorldAdapter idWorld(idReg);
+    CHECK(idWorld.setActiveWorld("first:valley"));
+    CHECK(idWorld.activeWorld() == "first:valley");
+    {
+      modkit::TxWaterOp op;
+      op.kind          = modkit::TxWaterOp::Kind::SetLevel;
+      op.id            = "first:basin";
+      op.hasLevel      = true;
+      op.level         = 140.f;
+      op.hasPersistent = true;
+      op.persistent    = true;
+      CHECK(idWorld.applyWaterOp(op, idReg, idErr));
+    }
+    {
+      modkit::TxWaterOp crossOp;
+      crossOp.kind          = modkit::TxWaterOp::Kind::SetLevel;
+      crossOp.id            = "second:basin";
+      crossOp.world         = "second:valley";
+      crossOp.hasLevel      = true;
+      crossOp.level         = 180.f;
+      crossOp.hasPersistent = true;
+      crossOp.persistent    = true;
+      CHECK(idWorld.applyWaterOp(crossOp, idReg, idErr));
+    }
+
+    CHECK(idWorld.setActiveWorld("second:valley"));
+    CHECK(idWorld.activeWorld() == "second:valley");
+    CHECK(!idWorld.waterBody("first:basin").has_value());
+    const auto secondBody = idWorld.waterBody("second:basin");
+    CHECK(secondBody.has_value() && std::fabs(secondBody->level - 180.f) < 1e-3f && secondBody->persistent);
+
+    CHECK(idWorld.setActiveWorld("first:valley"));
+    CHECK(idWorld.activeWorld() == "first:valley");
+    CHECK(!idWorld.waterBody("second:basin").has_value());
+    const auto firstBody = idWorld.waterBody("first:basin");
+    CHECK(firstBody.has_value() && std::fabs(firstBody->level - 140.f) < 1e-3f && firstBody->persistent);
   }
 
   std::cout << "PASS: save/load (SaveArchive::Current == 65), world transitions, cross-world overrides & tombstones\n";

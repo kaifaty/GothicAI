@@ -903,8 +903,13 @@ bool GameSession::reloadModData(std::string& report) {
   syncModRuleCallbacks();
   if(wrld != nullptr) {
     syncActiveWorldWaterOverrides();
-    const auto* wdef = modRegistry.findWorldByFile(wrld->name());
-    wrld->hydrateWaterVolumes(wdef != nullptr ? wdef->water : modkit::WorldWaterDef{});
+    const auto* homeDef = modRegistry.findWorldByFile(wrld->name());
+    const auto* neighbourDef = !wrld->pairedNeighbourWorld().empty()
+        ? modRegistry.findWorldByFile(wrld->pairedNeighbourWorld())
+        : nullptr;
+    wrld->hydrateWaterVolumes(homeDef != nullptr ? homeDef->water : modkit::WorldWaterDef{},
+                              neighbourDef != nullptr ? &neighbourDef->water : nullptr,
+                              wrld->pairedNeighbourShift());
     applyWaterOverridesForWorld(*wrld);
     wrld->refreshAiStateStatus();
     wrld->syncModBindings();
@@ -1895,22 +1900,40 @@ bool GameSession::clearWaterBodyOverride(std::string_view worldRef, std::string_
 void GameSession::syncActiveWorldWaterOverrides() {
   if(wrld == nullptr)
     return;
-  const std::string key = canonicalWorldKey(wrld->name());
-  if(key.empty())
-    return;
-  auto active = wrld->exportPersistentWaterState();
-  if(active.empty())
-    waterOverrides.erase(key);
-  else
-    waterOverrides[key] = std::move(active);
+  modkit::WaterOverrideState homeState;
+  modkit::WaterOverrideState neighbourState;
+  wrld->exportPersistentWaterStateSplit(homeState, neighbourState);
+
+  if(const std::string homeKey = canonicalWorldKey(wrld->name()); !homeKey.empty()) {
+    if(homeState.empty())
+      waterOverrides.erase(homeKey);
+    else
+      waterOverrides[homeKey] = std::move(homeState);
+    }
+  if(!wrld->pairedNeighbourWorld().empty()) {
+    if(const std::string nbKey = canonicalWorldKey(wrld->pairedNeighbourWorld()); !nbKey.empty()) {
+      if(neighbourState.empty())
+        waterOverrides.erase(nbKey);
+      else
+        waterOverrides[nbKey] = std::move(neighbourState);
+      }
+    }
   }
 
 void GameSession::applyWaterOverridesForWorld(World& world) const {
-  const std::string key = canonicalWorldKey(world.name());
-  if(key.empty())
-    return;
-  if(const auto it = waterOverrides.find(key); it != waterOverrides.end())
-    world.applyWaterOverrides(it->second);
+  if(const auto* homeOv = findWaterOverrides(world.name()))
+    world.applyWaterOverrides(*homeOv);
+  if(!world.pairedNeighbourWorld().empty()) {
+    if(const auto* nbOv = findWaterOverrides(world.pairedNeighbourWorld())) {
+      modkit::WaterOverrideState shifted = *nbOv;
+      const float dy = world.pairedNeighbourShift().y;
+      for(auto& b : shifted.bodies) {
+        if(b.hasLevel && !b.reset)
+          b.level += dy;
+        }
+      world.applyWaterOverrides(shifted);
+      }
+    }
   }
 
 void GameSession::saveWaterOverrides(SaveArchive& fout) const {
