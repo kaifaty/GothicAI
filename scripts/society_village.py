@@ -113,7 +113,9 @@ def main():
     parser.add_argument("--pantry", choices=("control", "solo"), help="experimental override")
     parser.add_argument("--counter", choices=("off", "solo", "relay"), help="assigned village counter override")
     parser.add_argument("--export-market", action="store_true", help="weekly foreign buyer with finite funds")
-    parser.add_argument("--field-shift", action="store_true", help="pay for field time instead of delivery")
+    contracts = parser.add_mutually_exclusive_group()
+    contracts.add_argument("--delivery", action="store_true", help="use v2 delivery contracts in both layouts")
+    contracts.add_argument("--field-shift", action="store_true", help="pay for field time instead of delivery")
     parser.add_argument("--skilled-shift", action="store_true", help="scale field output with farming practice")
     parser.add_argument("--shift-pay", choices=("cash", "food", "mixed"), help="compare two-meal wages")
     args = parser.parse_args()
@@ -124,7 +126,7 @@ def main():
     if args.skilled_shift and not args.field_shift:
         parser.error("--skilled-shift requires --field-shift")
     if args.profile != "experimental" and (
-            args.hearth or args.pantry or args.counter or args.field_shift or args.export_market):
+            args.hearth or args.pantry or args.counter or args.delivery or args.field_shift or args.export_market):
         parser.error("only --profile experimental accepts overrides")
     paired = args.profile == "paired"
     if paired and args.seed is not None and args.seed not in SEEDS:
@@ -138,12 +140,6 @@ def main():
             options.extend(["--" + name, value])
         if args.export_market:
             options.append("--export-market")
-        if args.field_shift:
-            options.append("--field-shift")
-            if args.skilled_shift:
-                options.append("--skilled-shift")
-            if args.shift_pay:
-                options.extend(["--shift-pay", args.shift_pay])
     if not 1 <= args.days <= 365:
         parser.error("days must be in 1..365")
     args.out.mkdir(parents=True, exist_ok=False)
@@ -161,19 +157,29 @@ def main():
                     for name, value in files.items():
                         (folder / name).write_text(encode(value), encoding="utf-8")
                     counter = (args.counter or "relay") if rules and layout == "assigned" else "off"
+                    # An explicit field trial applies to both layouts. Exports require delivery.
+                    inherited = bool(rules) and layout == "assigned" and not (
+                        args.delivery or args.field_shift or args.export_market)
+                    skilled = inherited or args.skilled_shift
+                    shift = inherited or args.field_shift
+                    labor = ["--field-shift"] if shift else []
+                    if skilled:
+                        labor.append("--skilled-shift")
+                    if args.shift_pay:
+                        labor.extend(["--shift-pay", args.shift_pay])
                     seller = "R_00006#0" if counter != "off" else None
                     shop = ["--civic-seller", seller, "--counter", counter] if seller else []
                     subprocess.run([args.runner.resolve(), "--world", folder / "world.json", "--config",
                                     folder / "config.json", "--policy", "teacher", "--seed", str(seed),
-                                    "--days", str(args.days), "--summary-only", "--flows", *options, *shop, "--out", folder],
+                                    "--days", str(args.days), "--summary-only", "--flows", *options, *labor, *shop, "--out", folder],
                                    check=True)
                     for result in summarize(folder / "society-flows.csv", seed, layout, mode, args.days):
                         if not paired:
                             result.update(profile=args.profile, hearth=rules.get("hearth", "off"),
                                           pantry=rules.get("pantry", "off"), counter=counter, civic_seller=seller,
-                                          meal_aid=False, export_market=args.export_market, field_shift=args.field_shift,
-                                          skilled_shift=args.skilled_shift,
-                                          shift_pay=args.shift_pay or ("bid" if args.field_shift else "delivery"))
+                                          meal_aid=False, export_market=args.export_market, field_shift=shift,
+                                          skilled_shift=skilled,
+                                          shift_pay=args.shift_pay or ("bid" if shift else "delivery"))
                             result.update({k: files["config.json"]["social"][k] for k in (
                                 "market_exchange", "economic_memory", "households", "private_hiring",
                                 "harvest_contracts", "supply_orders", "food_reserve")})

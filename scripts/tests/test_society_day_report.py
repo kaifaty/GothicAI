@@ -243,7 +243,9 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
         ("solo", ["--profile", "experimental", "--counter", "solo"], "solo"),
         ("shift", ["--profile", "experimental", "--field-shift"], "relay"),
         ("skilled", ["--profile", "experimental", "--field-shift", "--skilled-shift"], "relay"),
-        ("v1", ["--profile", "experimental", "--counter", "off"], "off"),
+        ("v2", ["--profile", "experimental", "--delivery"], "relay"),
+        ("v1", ["--profile", "experimental", "--delivery", "--counter", "off"], "off"),
+        ("export", ["--profile", "experimental", "--export-market"], "relay"),
         ("reference", ["--profile", "reference"], "off"),
         ("paired", ["--profile", "paired"], "off"),
     ):
@@ -256,9 +258,12 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
             for cmd, row in zip(calls, csv.DictReader(stream), strict=True):
                 counter = expected if cmd[-1].name == "assigned" else "off"
                 assert row.get("counter", "off") == counter
-                assert ("--skilled-shift" in cmd) == (name == "skilled")
+                skilled = name == "skilled" or (name in ("default", "current", "inherit", "solo") and
+                                                cmd[-1].name == "assigned")
+                assert ("--skilled-shift" in cmd) == skilled
+                assert ("--field-shift" in cmd) == (skilled or name == "shift")
                 if name != "paired":
-                    assert row["skilled_shift"] == str(name == "skilled")
+                    assert row["skilled_shift"] == str(skilled)
                 assert "--meal-aid" not in cmd
                 if counter == "off":
                     assert "--counter" not in cmd and "--civic-seller" not in cmd

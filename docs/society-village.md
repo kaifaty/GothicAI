@@ -11,7 +11,7 @@ python3 scripts/society_village.py --runner "$DAY" --out cook --profile experime
 python3 scripts/society_village.py --runner "$DAY" --out solo --profile experimental --hearth control
 ```
 
-- `current` is [v2](#current-v2). Both layouts cook and harvest for themselves. Assigned adds seller 6 with evening clerk 29 and no checkout aid. Free has no designated seller. Use `--profile experimental --counter solo` for daytime civic sales only, or `--counter off` under that profile for v1. By default `experimental` inherits v2. Override only the rule being studied. The two examples keep cooking and solo production respectively. Control switches retain diagnostics. Omitting all overrides must reproduce current simulation files.
+- `current` is [v3](#current-v3). Both layouts cook and harvest for themselves. Assigned uses skilled field shifts at the posted bid and adds seller 6 with evening clerk 29 and no checkout aid. Free retains delivery contracts and has no designated seller. Use `--profile experimental --counter solo` for daytime civic sales only, or `--profile experimental --delivery` for v2. Add `--counter off` to delivery for v1. By default `experimental` inherits v3. Override only the rule being studied. The two examples keep cooking and solo production respectively. Control switches retain diagnostics. Omitting all overrides must reproduce current simulation files.
 - `reference` reproduces the [#3038 contract-credit arm](society-sim.md#annual-transfer-decision-3038) without either switch. For an immutable replay use revision `13de64320e7480f4144eadad97b7efd9692abae1` for both executables. The input test pins the two SHA-256 digests from #3038. Future runner changes must also be compared with the archived outputs since identical inputs alone do not freeze behavior.
 - `--profile paired` preserves [#2773](society-sim.md#paired-village-protocol-2773), including the older three seeds, four modes and CSV schema. Use the raw runner for the separate historical policies below. Other experiments, the game and Khorinis do not inherit these village defaults.
 - `comparison.csv` records the profile, resolved food, seller, counter, aid, pay and export settings at days 7, 30 and the final day. Each `SEED/full/LAYOUT` holds generated inputs and reports. With `--access`, `society-critical.csv` counts world person-seconds per need over the preceding day using five-minute left endpoints for present, living people with needs. Needs can overlap. Do not equate these samples with exact journal crossings.
@@ -21,7 +21,7 @@ python3 scripts/society_village.py --runner "$DAY" --out solo --profile experime
 - `--pair` fixes the village at 30. Both groups share the same graph, private homes, speeds, field access, cards and personal supplies. Everyone has guild 0. Free residents have only a neutral home routine. Assigned occupations come from explicit schedules and a merchant list. `social.uniform_start` gives everyone the configured wallet and rations plus one nonfood good, with zero shop food. Omit it or set it false for the original shop capital, food and producer bonuses.
 - Keep `scenario.json` and replay with the same seed, policy and revision. `cards.json` supplies six traits. [society_village.py](../scripts/society_village.py) maps farming, trade and local knowledge from `skills.json` to `social.farming_skill`, `social.trade_skill` and `social.local_knowledge` by resident ID. Craft is unused.
 
-**Historical commands.** Through #3130, `current` in the logs below means v1. On the v2 runner replay those profiles with `--profile experimental --counter off` and keep any other experimental overrides. Raw day commands are unchanged.
+**Historical commands.** Through #3130, `current` in the logs below means v1. On the v3 runner replay those profiles with `--profile experimental --counter off` and keep any other experimental overrides. Add `--delivery` unless testing field shifts. Raw day commands are unchanged.
 
 ## Inventory before consolidation (#3149)
 
@@ -476,7 +476,7 @@ All control reports matched the archived current runs. The combined seed 101 rep
 
 **Adoption.** Accept #3130 relief without aid for assigned villages. Keep cooking, personal production and delivery contracts. Free lacks a scheduled seller and retains v1. This is a funded municipal job at a shared stall. It does not show that a private shop can profitably retain a clerk. The annual thresholds remain unchanged for #3131.
 
-**Reassessment.** At `457612226947ae6f15d7fc4db3294cd6f3d46ef1` run the default command above and repeat with fresh directories and the following options on the same twelve inputs. The historical #3128 and #3129 comparisons used v1. A longer retail window could make cash wages easier to spend and change demand for field labor. Look for actual paid hours and better food access in the week after payment. Accept local tradeoffs if severe deprivation falls and no resident loses another 365 critical hours. Check accounting, attendance and deterministic replay. A passing year that changes status requires diagnosis. It does not decide the lab profile.
+**Reassessment.** At `457612226947ae6f15d7fc4db3294cd6f3d46ef1` run the default command above and repeat with fresh directories and the following options on the same twelve inputs. On v3 use `--delivery` to replay the v2 control and add `--counter off` to that for v1. The historical #3128 and #3129 comparisons used v1. A longer retail window could make cash wages easier to spend and change demand for field labor. Look for actual paid hours and better food access in the week after payment. Accept local tradeoffs if severe deprivation falls and no resident loses another 365 critical hours. Check accounting, attendance and deterministic replay. A passing year that changes status requires diagnosis. It does not decide the lab profile.
 
 | Arm | Options after `--profile experimental` |
 |---|---|
@@ -557,3 +557,99 @@ Annual totals and per-world detail use the [v1 definitions](#by-world). Free ret
 ## Skill and paid field output (#3161)
 
 **Before the run.** Expect an expert to earn the same hourly wage and finish twice as many lots as a novice when both have room. Only buyers can turn this into receipts. Under limited demand expect the extra crop to remain unsold. Equal output with ample storage or more sales without a buyer would refute the model. In the six paired villages compare v2 delivery, fixed shifts and skilled shifts at the posted bid. Expect little repeat employment because shops already restock without contracts. Require exact pay, time, stock and replay. For default adoption look for improved access without increased severe hunger or individual losses of 365 hours or more. Check other needs and the incidence of gains. Keep artificial demand separate.
+
+**Method.** Use the day runner and Python launcher at `d58f4b3d732851da8f4b62b135972ea9ff161334`. Run the default command for the v2 control (on v3 specify `--profile experimental --delivery`). Use two additional directories with `--profile experimental --field-shift` (fixed) and the same options plus `--skilled-shift` (skilled). Both retain assigned evening service and the same private wage bid. Delivery retains its original skill curve and credit on handover. Following the [learning-by-doing comparison](society-employment.md#what-to-test-from-the-literature), separate portable practice from work left at the site. Unlike the assembly study, this trial gives the worker all skill gains and models no organizational learning.
+
+**Rules.** Each field contract covers at most 3,600 attended seconds. Practice follows the worker across jobs. Each complete hour adds one experience point up to five. Initial skill plus experience caps at five. Each second adds 1/3600, 1/3150, 1/2700, 1/2250 or 1/1800 of a lot at the current level. Integer units of 1/378000 avoid rounding. A change of level applies only to future seconds. The employer keeps incomplete progress at that field across contracts until closure. A substitute contributes at their own rate. Hire reserves four shelf portions plus two per whole lot equivalent already spread across unfinished fields, in addition to consignment space. Settlement, including interruption, hands over whole lots once and pays for actual time. Each lot becomes two portions. Field harvest creates the crop directly. No separate seed stock or tool requirement exists. Personal tools and raw cargo remain untouched.
+
+**Audit.** Match `work` to `shift_paid` or `shift_partial` in the jobs file and count `field_lot` handovers against resident and world `field_lots`. Completed jobs count paid hours only for full shifts. Keep `counter_due` out of private payroll. The day experiment has no checkpoint support.
+
+**Correction.** In the first replay at `96051cea7`, worker 19 in assigned 1 was in the field at 8,342 elapsed seconds. The one-site restriction skipped 1,800 seconds after a change of field. Discard these skilled runs. Accumulate time across fields and keep the fractions separate. The contract test now verifies full pay and practice with two half lots on different sites, completion by a substitute, rate changes on the next hour and no double credit after settlement. The v2 and fixed controls were unchanged by this correction.
+
+**Artificial demand.** In the social contract, post the same seven-coin wage to a novice and a master with one tool and one personal cargo lot each. A separate buyer requests meals at seven coins including a one-coin levy. There is no spoilage during this immediate sale. Margin here is receipts less levy and wages.
+
+| Skill | Hours | Lots | Hours per lot | Wage | Requests | Sold portions | Left | Margin |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 1 | 1 | 7 | 2 | 2 | 0 | 5 |
+| 5 | 1 | 2 | 0.5 | 7 | 2 | 2 | 2 | 5 |
+| 1 | 1 | 1 | 1 | 7 | 4 | 2 | 0 | 5 |
+| 5 | 1 | 2 | 0.5 | 7 | 4 | 4 | 0 | 17 |
+
+### Village evidence
+
+All six assigned and six free inputs match across arms. Daily balances, weekly cash, private pay, completed and lapsed jobs, escrow and ration transfers reconciled. Full hours and partial shifts together account for 48,626 seconds in assigned and 36,000 in free under skilled pay. No missed payroll or open escrow. Last private hire at 49,391 and 142,208 seconds respectively. The v2 and fixed replays matched #3190. The repeated skilled pair 101 matched byte for byte.
+
+For each layout hold the set of shops fixed across arms using every shop that hired in at least one arm. Count all field seconds including interrupted work. Margin is shop receipts including commissions less goods purchases, private wages and sales tax. Sales count portions from the shop's own shelf. Spoilage covers all its shelf stock. These annual figures cannot isolate receipts or spoilage of a particular hired lot.
+
+| Layout | Arm | Hiring / cohort | Hires | Field h | Accepted lots | h/lot | Wages | Sold / spoiled | Receipts / purchases / tax | Margin |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| assigned | v2 | 11 / 12 | 11 | 9.320 | 10 | 0.932 | 70 | 39288 / 2943 | 223886 / 150711 / 32038 | 41067 |
+| assigned | shift | 11 / 12 | 12 | 12.000 | 12 | 1.000 | 84 | 39786 / 2911 | 225675 / 152127 / 32251 | 41213 |
+| assigned | skilled | 12 / 12 | 14 | 13.507 | 14 | 0.965 | 94 | 39281 / 2967 | 222853 / 150387 / 31997 | 40375 |
+| free | v2 | 6 / 6 | 11 | 13.264 | 9 | 1.474 | 63 | 5670 / 597 | 34136 / 22351 / 5204 | 6518 |
+| free | shift | 6 / 6 | 11 | 11.000 | 11 | 1.000 | 77 | 5905 / 585 | 34994 / 22886 / 5295 | 6736 |
+| free | skilled | 6 / 6 | 10 | 10.000 | 11 | 0.909 | 70 | 5871 / 574 | 35079 / 22846 / 5295 | 6868 |
+
+**First divergence.** Assigned 1 paid worker 19 seven coins at elapsed second 8,342 in both hourly arms. Skilled delivered two lots instead of one. Worker 28 produced one at 8,832. By day one the shops had received three field lots instead of two and independent cargo sales fell from 13 to 11. Assigned 101 and 102 also diverged on day one. Free 103 diverged on day two. Worker 12 delivered two lots to shop 1 at 104,236 seconds. The second hire of worker 3 at 104,976 disappeared. All other paired daily world totals matched between the two hourly arms. The gain per hour can displace paid work when demand is shallow. The fixed comparison changes the production rule including capacity reservation, so only the controlled sale above isolates initial skill.
+
+Annual totals, mean Gini and poverty share use [v1 definitions](#by-world). Reference rows use the rounded #3038 world tables including an unweighted mean of world prices. Other prices weight by paid meals.
+
+| Layout | Arm | Hunger h 7/30/365 | Severe | Poor days | Poor % | Gini | Gross | Loss | Work h | Price | Lots | Other needs h (sleep/social/water/work/leisure/safety/faith) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| assigned | reference | 4.1/1282.8/39049.58 | 25 | – | 8.94 | 0.70 | 258184.5 | 68033 | 350580 | 6.20 | 89378 | 1045.3/122.7/215.7/55267.4/15.4/0/0 |
+| assigned | v2 | 9.67/296.67/5861.00 | 1 | 4929 | 7.50 | 0.695 | 252245.8 | 59141 | 350279 | 6.23 | 81796 | 1049.2/116.7/226.3/55144.6/21.8/0.0/0.0 |
+| assigned | shift | 12.58/436.75/5707.50 | 1 | 4999 | 7.61 | 0.693 | 252686.8 | 59208 | 350326 | 6.23 | 83271 | 1062.8/120.4/224.1/54894.2/13.8/0.0/0.0 |
+| assigned | skilled | 8.83/488.25/5475.25 | 0 | 5206 | 7.92 | 0.692 | 254294.1 | 60521 | 350257 | 6.22 | 83385 | 1037.3/64.0/217.7/54110.6/17.9/0.0/0.0 |
+| free | reference | 2.3/717.2/811012.08 | 180 | – | 65.09 | 0.84 | 157808.8 | 75366 | 301504 | 6.12 | 24263 | 17.9/2376.8/84.7/252572.1/0.6/0/0 |
+| free | v2 | 2.42/107.33/112937.92 | 147 | 42073 | 64.04 | 0.800 | 212871.9 | 55877 | 296652 | 6.19 | 22571 | 37.9/45.3/100.2/104885.4/10.4/0.0/0.0 |
+| free | shift | 3.00/72.17/108314.17 | 137 | 41712 | 63.49 | 0.795 | 214107.0 | 55691 | 296580 | 6.21 | 22733 | 40.6/80.0/105.2/97887.9/8.4/0.0/0.0 |
+| free | skilled | 3.83/74.00/107818.42 | 136 | 41960 | 63.87 | 0.791 | 214143.7 | 55772 | 296648 | 6.22 | 22580 | 36.3/71.8/91.7/96964.3/9.2/0.0/0.0 |
+
+| Seed | Arm | Hunger h 7/30/365 | Poor % | Gini | Gross | Loss | Work h | Price | Lots | Other needs h |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| assigned 1 | v2 | 2.2/6.5/483.9 | 5.00 | 0.701 | 41843.1 | 9014 | 58013 | 6.30 | 14241 | 194.2/2.9/28.2/8203.1/4.9/0.0/0.0 |
+| assigned 1 | shift | 0.5/22.9/267.8 | 5.59 | 0.681 | 42369.9 | 9589 | 57967 | 6.30 | 14752 | 187.3/5.2/31.3/8434.7/1.7/0.0/0.0 |
+| assigned 1 | skilled | 0.8/32.0/525.4 | 5.55 | 0.678 | 43477.4 | 10663 | 58008 | 6.28 | 14785 | 169.7/5.1/26.0/7902.6/1.7/0.0/0.0 |
+| assigned 41 | v2 | 0.6/149.6/1770.5 | 10.79 | 0.748 | 41088.6 | 9540 | 58386 | 6.14 | 12401 | 195.7/3.3/29.0/11771.7/7.7/0.0/0.0 |
+| assigned 41 | shift | 0.3/163.5/1388.2 | 10.68 | 0.745 | 40751.5 | 8999 | 58270 | 6.17 | 12860 | 175.0/2.9/27.7/10185.3/5.1/0.0/0.0 |
+| assigned 41 | skilled | 0.3/163.5/1388.2 | 10.68 | 0.745 | 40751.5 | 8999 | 58270 | 6.17 | 12860 | 175.0/2.9/27.7/10185.3/5.1/0.0/0.0 |
+| assigned 73 | v2 | 0.1/76.8/1247.2 | 9.36 | 0.711 | 41512.0 | 9494 | 58285 | 6.15 | 12926 | 198.3/3.0/26.2/8031.4/1.3/0.0/0.0 |
+| assigned 73 | shift | 1.1/131.1/1173.2 | 10.71 | 0.722 | 42054.3 | 9703 | 58354 | 6.16 | 13011 | 209.3/3.1/20.6/7235.5/2.4/0.0/0.0 |
+| assigned 73 | skilled | 1.1/131.1/1173.2 | 10.71 | 0.722 | 42054.3 | 9703 | 58354 | 6.16 | 13011 | 209.3/3.1/20.6/7235.5/2.4/0.0/0.0 |
+| assigned 101 | v2 | 5.9/32.4/1164.9 | 8.98 | 0.699 | 43299.2 | 10368 | 58998 | 6.17 | 13859 | 175.0/2.6/46.2/8607.3/2.6/0.0/0.0 |
+| assigned 101 | shift | 6.4/37.0/1226.9 | 7.52 | 0.688 | 43395.7 | 10614 | 58818 | 6.15 | 14236 | 175.6/3.2/42.4/9636.7/1.7/0.0/0.0 |
+| assigned 101 | skilled | 2.6/121.7/1465.5 | 10.19 | 0.694 | 43692.1 | 10890 | 58964 | 6.14 | 14101 | 178.8/4.7/52.6/9160.7/3.0/0.0/0.0 |
+| assigned 102 | v2 | 0.0/13.6/764.3 | 4.62 | 0.664 | 42024.2 | 9867 | 58226 | 6.39 | 14062 | 143.4/102.5/33.6/9584.5/3.7/0.0/0.0 |
+| assigned 102 | shift | 1.2/56.3/1327.2 | 5.35 | 0.662 | 42196.4 | 10044 | 58335 | 6.37 | 13985 | 145.1/102.6/39.8/9572.8/2.2/0.0/0.0 |
+| assigned 102 | skilled | 1.1/14.1/598.7 | 4.60 | 0.650 | 42399.8 | 10007 | 58079 | 6.32 | 14201 | 134.0/44.7/28.6/9797.3/5.0/0.0/0.0 |
+| assigned 103 | v2 | 0.8/17.8/430.2 | 6.26 | 0.646 | 42478.7 | 10858 | 58372 | 6.19 | 14307 | 142.7/2.4/63.1/8946.6/1.7/0.0/0.0 |
+| assigned 103 | shift | 3.0/25.9/324.3 | 5.81 | 0.661 | 41918.9 | 10259 | 58582 | 6.22 | 14427 | 170.6/3.5/62.3/9829.2/0.8/0.0/0.0 |
+| assigned 103 | skilled | 3.0/25.9/324.3 | 5.81 | 0.661 | 41918.9 | 10259 | 58582 | 6.22 | 14427 | 170.6/3.5/62.3/9829.2/0.8/0.0/0.0 |
+| free 1 | v2 | 0.2/6.2/17939.2 | 65.66 | 0.807 | 36241.8 | 9822 | 49268 | 6.24 | 3648 | 5.7/5.6/20.0/15618.1/1.7/0.0/0.0 |
+| free 1 | shift | 0.2/1.2/17413.3 | 62.47 | 0.800 | 36545.8 | 9738 | 49297 | 6.38 | 4124 | 7.0/1.0/18.3/14520.2/2.0/0.0/0.0 |
+| free 1 | skilled | 0.2/1.2/17413.3 | 62.47 | 0.800 | 36545.8 | 9738 | 49297 | 6.38 | 4124 | 7.0/1.0/18.3/14520.2/2.0/0.0/0.0 |
+| free 41 | v2 | 0.0/62.1/17443.8 | 60.03 | 0.868 | 35183.6 | 9592 | 49398 | 6.14 | 3996 | 10.9/1.2/11.8/19699.0/1.5/0.0/0.0 |
+| free 41 | shift | 0.6/40.5/15384.9 | 59.73 | 0.795 | 35645.3 | 9419 | 49344 | 6.14 | 3888 | 6.1/0.0/16.8/16489.9/0.1/0.0/0.0 |
+| free 41 | skilled | 0.6/40.5/15384.9 | 59.73 | 0.795 | 35645.3 | 9419 | 49344 | 6.14 | 3888 | 6.1/0.0/16.8/16489.9/0.1/0.0/0.0 |
+| free 73 | v2 | 0.8/30.0/17774.0 | 60.08 | 0.752 | 35378.7 | 9082 | 49480 | 6.25 | 4444 | 7.1/3.7/19.8/17032.6/4.4/0.0/0.0 |
+| free 73 | shift | 0.4/9.8/16524.8 | 56.19 | 0.787 | 35747.8 | 9211 | 49492 | 6.30 | 4482 | 3.1/4.6/14.2/15968.0/0.4/0.0/0.0 |
+| free 73 | skilled | 0.4/9.8/16524.8 | 56.19 | 0.787 | 35747.8 | 9211 | 49492 | 6.30 | 4482 | 3.1/4.6/14.2/15968.0/0.4/0.0/0.0 |
+| free 101 | v2 | 0.6/1.5/20358.3 | 64.32 | 0.798 | 35577.7 | 8785 | 49476 | 6.30 | 3962 | 3.5/6.7/14.8/16217.3/1.0/0.0/0.0 |
+| free 101 | shift | 0.8/8.8/20558.4 | 65.79 | 0.811 | 35557.8 | 8759 | 49545 | 6.18 | 3969 | 7.5/12.5/15.6/16871.5/1.2/0.0/0.0 |
+| free 101 | skilled | 0.8/8.8/20558.4 | 65.79 | 0.811 | 35557.8 | 8759 | 49545 | 6.18 | 3969 | 7.5/12.5/15.6/16871.5/1.2/0.0/0.0 |
+| free 102 | v2 | 0.2/6.0/19300.2 | 63.42 | 0.770 | 35791.9 | 9159 | 49505 | 6.10 | 3527 | 5.7/17.0/17.9/16984.5/0.2/0.0/0.0 |
+| free 102 | shift | 0.3/5.6/19752.8 | 68.86 | 0.768 | 35495.3 | 9048 | 49502 | 6.15 | 3041 | 7.0/45.0/16.1/14958.3/3.4/0.0/0.0 |
+| free 102 | skilled | 0.3/5.6/19752.8 | 68.86 | 0.768 | 35495.3 | 9048 | 49502 | 6.15 | 3041 | 7.0/45.0/16.1/14958.3/3.4/0.0/0.0 |
+| free 103 | v2 | 0.7/1.6/20122.3 | 70.71 | 0.806 | 34698.2 | 9437 | 49525 | 6.11 | 2994 | 5.1/11.1/15.9/19333.9/1.6/0.0/0.0 |
+| free 103 | shift | 0.7/6.2/18680.0 | 67.90 | 0.810 | 35115.0 | 9516 | 49400 | 6.12 | 3229 | 9.9/16.9/24.2/19080.0/1.2/0.0/0.0 |
+| free 103 | skilled | 1.5/8.1/18184.2 | 70.16 | 0.784 | 35151.7 | 9597 | 49468 | 6.15 | 3076 | 5.7/8.8/10.8/18156.4/2.0/0.0/0.0 |
+
+## Current v3
+
+**Assigned adopts skilled hours at the posted bid.** Against v2, 90 improved, 85 worsened, five tied. The last severe case left that group and nobody lost 365 additional hours. Annual hunger fell by 385.75 hours, including 232.25 relative to fixed hours. The first month was worse, poverty rose by 277 days and the six evening clerks together lost 191.25 hours to hunger while their public payroll rose from 11,635 to 12,105 coins. Resident 41/26 went from 144.75 to 339.50 hours. No private wage in either run. Goods and peer receipts fell from 2,045 to 1,267 and household food received from 321 to 45. Of 490 urgent menus without a ration, 479 lacked a quote. Fixed shifts already had the same outcome in that world. Relative to fixed hours alone the worst loss was 240.75 hours at 1/24.
+
+**Free retains delivery.** Despite 108 gains, 72 losses and 11 fewer severe cases versus v2, six people newly reached severe hunger and seven lost at least 365 additional hours each. Shopkeeper 1/26 gained 87 coins of margin but lost 699.75 hours, received 100 fewer household portions and bought no meals. Fixed and skilled outcomes coincide there. Against fixed pay alone two people lost at least 365 hours, worst at 103/1 (+579.33). The shop paid one worker instead of two for the same two lots. All 2,521 urgent menus without a ration lacked a quote. Check the owner's ability to feed themselves separately from business cash flow.
+
+Neither layout lost an annual pass. All twelve v3 villages still fail #3131 criteria. In #3162 test whether repeated demand raises realized margins before spending money on retention. In #3164 compare the wage forms again on skilled hours. Explicit `--field-shift` alone replays fixed hours in both layouts. Add `--skilled-shift` to test skilled hours in both. The historical export trial still implies delivery, so compare it with `--delivery` and report that change of baseline.
+
+**Profile replay.** All twelve default years matched their selected arms byte for byte in the seed directories. Both layouts of 101 reproduced default, explicit current, inherited experimental, v2, fixed and skilled outputs. The historical control and paired profiles retain their original contract rules.
