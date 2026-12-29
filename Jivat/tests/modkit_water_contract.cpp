@@ -508,6 +508,41 @@ void testPhysicsWaterVolumes() {
     CHECK(floatCrate.position().y < 35.f);
   }
 
+  // 1e. Sleeping dry dynamic wood box positioned above geometric box top (y=100) yet below max_level (500)
+  //     must still wake and float when water rises to 400.
+  {
+    DynamicWorld dyn(nullptr, makeFlatFloorMesh(275.f, 2000.f));
+    dyn.setBuoyancyEnabled(true);
+
+    WaterVolumes::Body body;
+    body.id           = "phys:high_max_basin";
+    body.shape        = WaterVolumes::Shape::Box;
+    body.center       = {0.f, 0.f, 0.f};
+    body.halfExtents  = {400.f, 100.f, 400.f};
+    body.defaultLevel = 0.f;
+    body.level        = 0.f;
+    body.minLevel     = 0.f;
+    body.maxLevel     = 500.f;
+    body.persistent   = true;
+    dyn.waterVolumes().setBodiesAndPorts({body}, {}, {});
+
+    const Bounds box = makeWoodBoxBounds(20.f);
+    auto crate = dyn.addDynamicObj(translateCm(0.f, 300.f, 0.f), box, asset::MaterialGroup::WOOD);
+    for(int i = 0; i < 600 && !crate.isSleeping(); ++i)
+      dyn.tick(17);
+    CHECK(crate.isSleeping());
+
+    CHECK(dyn.waterVolumes().setBodyLevel("phys:high_max_basin", 400.f, true));
+    const auto floodedRay = dyn.waterRay({0.f, 300.f, 0.f}, 10.f);
+    CHECK(floodedRay.hasCol && floodedRay.wdepth > 90.f);
+
+    for(int i = 0; i < 120; ++i)
+      dyn.tick(17);
+
+    CHECK(!crate.isSleeping() || crate.position().y > 320.f);
+    CHECK(crate.position().y > 320.f);
+  }
+
   std::cout << "PASS: physics WaterVolumes (waterRay, ceiling occlusion, flow, viscosity, sleep wake & sweep)\n";
   }
 

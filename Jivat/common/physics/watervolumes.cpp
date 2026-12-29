@@ -428,7 +428,7 @@ bool WaterVolumes::overlapsAabb(const Tempest::Vec3& minCm, const Tempest::Vec3&
           continue;
         floorY   = b.center.y - b.halfExtents.y;
         surfaceY = b.level;
-        if(maxCm.y >= floorY && surfaceY >= minCm.y)
+        if(surfaceY >= floorY && maxCm.y >= floorY && surfaceY >= minCm.y)
           return true;
         break;
         }
@@ -441,7 +441,7 @@ bool WaterVolumes::overlapsAabb(const Tempest::Vec3& minCm, const Tempest::Vec3&
           continue;
         floorY   = b.center.y - b.halfHeight;
         surfaceY = b.level;
-        if(maxCm.y >= floorY && surfaceY >= minCm.y)
+        if(surfaceY >= floorY && maxCm.y >= floorY && surfaceY >= minCm.y)
           return true;
         break;
         }
@@ -473,14 +473,27 @@ void WaterVolumes::collectChangedBoundsSince(uint64_t sinceGlobalRevision, std::
       case Shape::Box: {
         if(b.halfExtents.x <= 0.f || b.halfExtents.y <= 0.f || b.halfExtents.z <= 0.f)
           continue;
-        out.push_back({b.center - b.halfExtents, b.center + b.halfExtents});
+        const float floorY = b.center.y - b.halfExtents.y;
+        const float topY   = b.center.y + b.halfExtents.y;
+        const float minY   = std::min(floorY, std::min(b.minLevel, b.level));
+        const float maxY   = std::max(topY, std::max(b.maxLevel, b.level));
+        out.push_back({
+          {b.center.x - b.halfExtents.x, minY, b.center.z - b.halfExtents.z},
+          {b.center.x + b.halfExtents.x, maxY, b.center.z + b.halfExtents.z}
+          });
         break;
         }
       case Shape::Cylinder: {
         if(b.radius <= 0.f || b.halfHeight <= 0.f)
           continue;
-        const Tempest::Vec3 ext(b.radius, b.halfHeight, b.radius);
-        out.push_back({b.center - ext, b.center + ext});
+        const float floorY = b.center.y - b.halfHeight;
+        const float topY   = b.center.y + b.halfHeight;
+        const float minY   = std::min(floorY, std::min(b.minLevel, b.level));
+        const float maxY   = std::max(topY, std::max(b.maxLevel, b.level));
+        out.push_back({
+          {b.center.x - b.radius, minY, b.center.z - b.radius},
+          {b.center.x + b.radius, maxY, b.center.z + b.radius}
+          });
         break;
         }
       case Shape::Sphere: {
