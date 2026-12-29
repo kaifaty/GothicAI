@@ -455,7 +455,7 @@ def test_cmd_island_preserves_remote_output_on_download_failure(tmp_path, capsys
         mock.patch.object(ryzen_win.subprocess, "run", side_effect=fake_gq),
         mock.patch.dict(os.environ, RYZEN_LOCK_WAIT="5"),
         mock.patch.dict("sys.modules", gq=mock.Mock(routes=lambda: {"ryzen-win": {"ssh": ["test-win"]}})),
-        mock.patch.object(ryzen_win.signal, "signal"),
+        mock.patch.object(ryzen_win.signal, "signal") as handler,
     ):
         first = r"D:\gothic-ai\island-pool\slot-1"
         second = r"D:\gothic-ai\island-pool\slot-2"
@@ -468,6 +468,7 @@ def test_cmd_island_preserves_remote_output_on_download_failure(tmp_path, capsys
             ryzen_win.main([*build, "other-win"])
         with mock.patch.dict(os.environ, GQ_HOME="job"):
             assert ryzen_win.main([*build, "test-win"]) == 76
+        assert ryzen_win.signal.SIGTERM in [call.args[0] for call in handler.call_args_list]
         assert not queued
         sync.assert_not_called()
         for target in ("Gothic2Notr", "check-navmesh"):
