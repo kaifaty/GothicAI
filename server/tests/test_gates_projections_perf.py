@@ -937,7 +937,8 @@ async def test_malformed_persisted_records_and_defensive_helpers(monkeypatch) ->
             {"fact": "gate_vouch_broken", "vouch": ["bad"], "crime": "cr-ok"},
             {"fact": "gate_vouch_broken", "vouch": "v-ok", "crime": ["bad"]},
             {"fact": "crime", "id": ["bad"], "community": "city"},
-            {"fact": "caught", "gate_claim": ["bad"], "npc": CITY},
+            {"fact": "caught", "gate_claim": ["bad"], "npc": PAIR},
+            {"fact": "caught", "gate_claim": "", "npc": CITY},
             {"fact": "caught", "gate_claim": "c-bad", "npc": ["bad"]},
             {"fact": "contract", "npc": ["bad"]},
             {"fact": "quest", "giver": {"bad": 1}},
@@ -987,7 +988,8 @@ async def test_malformed_persisted_records_and_defensive_helpers(monkeypatch) ->
 
         # Malformed pending claims must NOT cause run() to spin when valid claims are already checked.
         # Check c-ok via claim_heard first, then verify run() does NOT call check_claims().
-        assert idx_sys.gates.situation(CITY) == ref_sys.gates.situation(CITY)
+        sit = idx_sys.gates.situation(CITY)
+        assert sit is not None and "Меня ждёт Гарад." in sit and sit == ref_sys.gates.situation(CITY)
         assert idx_sys.gates.news(LOTHAR, CITY) == ref_sys.gates.news(LOTHAR, CITY)
         assert idx_sys.gates.news(CITY, HARAD) == ref_sys.gates.news(CITY, HARAD)
         assert await idx_sys.gates.claim_truth(BOSPER) is True
@@ -995,6 +997,7 @@ async def test_malformed_persisted_records_and_defensive_helpers(monkeypatch) ->
         assert idx_sys.gates._active(NOW) == ref_sys.gates._active(NOW)
         assert await idx_sys.gates._known_vouches(CITY) == await ref_sys.gates._known_vouches(CITY)
         assert idx_sys.gates._caught(CITY) is ref_sys.gates._caught(CITY) is False
+        assert idx_sys.gates._caught(PAIR) is ref_sys.gates._caught(PAIR) is True
 
         # Malformed crime_known does not crash _on_fact; valid crime_known breaks v-ok cleanly.
         idx_sys.gates._on_fact({"fact": "crime_known", "community": "city", "crime": ["bad"], "at": NOW})
