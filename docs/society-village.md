@@ -1565,3 +1565,95 @@ half-shelf floor for collection alone, at the existing spoilage boundary.
 Hold the invitation and hiring rules fixed. Expect fewer shipments and
 less displacement. Reject on the same personal and aggregate limits.
 Also correct the expiry log when the buyer can afford just one bid.
+
+**Results.** Across six matched years per layout the effect of selling
+inventory dominates. In assigned all 21 extra port requests failed to
+fund two wages. In free, stock pickup alone increased hires after day
+two from five to nine. The additional hiring rule produced two more
+starts and six coins of pay. It changed only free 41, adding 593.33
+hours of hunger there against pickup alone.
+
+On day 238 in free 41 shop 6 had 236 coins and locked 12. Resident 13
+started with no personal coins, completed one delivery for six and
+failed to reach a field in time for the second. Both export lots expired
+at collection. A guaranteed wage paid for real work even when the shop
+could no longer supply the ship. Neither hire went to someone classified
+as poor at the preceding close, though 13 had previously been poor.
+
+With advance hiring, free local sales rose from 34,120 to 45,697 lots.
+The drop in hunger therefore coincided with increased local trade, while
+extra direct wages alone could not explain it. Critical work need rose
+from 82,595 to 83,615 hours, water fell from 86.7 to 80.3, sleep from
+32.5 to 27.6 and social from 55.8 to 35.8. Assigned critical work fell
+from 49,514 to 49,349 hours and water rose from 225.4 to 241.6.
+Compare the published [#3038 reference](#current-v7) separately from v8.
+
+| Seed | Assigned hunger h, v8 → port | Free hunger h, v8 → port | Free severe, v8 → port |
+|---|---|---|---|
+| 1 | 398.08 → 480.83 | 11987.17 → 9377.42 | 14 → 9 |
+| 41 | 907.50 → 649.25 | 5595.42 → 7143.75 | 5 → 6 |
+| 73 | 589.33 → 784.58 | 8763 → 5206 | 10 → 2 |
+| 101 | 605.42 → 973.25 | 18732.58 → 9545.42 | 24 → 9 |
+| 102 | 519.33 → 567.75 | 11511.75 → 6858.33 | 15 → 5 |
+| 103 | 558.92 → 395.17 | 9909.33 → 5871.33 | 13 → 7 |
+
+In free 143 residents gained and 37 lost on hunger. Resident 101/27
+gained 1,065.25 hours. The worst loss was 317.83 hours for 41/27.
+Local sales fell from 211 to 146 lots and purchases from 432 to 297
+portions. Day 246 passed entirely in critical hunger with five coins
+and no ration at close. Two others crossed 365 hours, 1/16 from 141.25
+to 430.25 and 41/18 from 160.08 to 392.75. The former sold and bought
+more, so lower annual income cannot explain every loss. In assigned 77
+improved and 96 worsened. The largest loss was 120.25 hours for 73/26.
+Neither layout lost an annual pass or had a personal loss of 365 hours.
+
+The table sums six worlds at each cut. Price is the mean paid per meal.
+Turnover includes local transactions and exports. Starts include failed
+attempts that reached a signed contract. Poor status uses seven days below
+the base meal price. Ever poor includes any earlier qualifying close.
+
+| Layout | Arm | Days | Hunger h | Severe | Poor days | Poor % | Gini | Gross | Loss | Work h | Meal price | Local lots | Turnover | Export lots / coins | Port lots | Hires after day 2 / pay after day 2 | Last pay day | Hires while poor / ever poor |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| assigned | current | 7 | 7.67 | 0 | 4 | 0.32 | 0.395 | 4921.0 | 1396 | 6309.1 | 6.82 | 1735 | 15634 | 23 / 105 | 0 | 0 / 0 | 1 | 0 / 0 |
+| assigned | port | 7 | 7.67 | 0 | 0 | 0.00 | 0.394 | 4921.0 | 1428 | 6309.1 | 6.82 | 1735 | 15615 | 9 / 86 | 9 | 0 / 0 | 1 | 0 / 0 |
+| assigned | current | 30 | 185.67 | 0 | 306 | 5.67 | 0.568 | 21332.3 | 6059 | 28120.8 | 6.39 | 7228 | 67404 | 83 / 386 | 0 | 0 / 0 | 1 | 0 / 0 |
+| assigned | port | 30 | 212.75 | 0 | 210 | 3.89 | 0.565 | 21411.0 | 6236 | 28113.8 | 6.40 | 7248 | 67253 | 43 / 409 | 43 | 0 / 0 | 1 | 0 / 0 |
+| assigned | current | 365 | 3578.58 | 0 | 3602 | 5.48 | 0.683 | 258493.8 | 66908 | 348436.2 | 6.33 | 86321 | 820983 | 779 / 3593 | 0 | 0 / 0 | 1 | 0 / 0 |
+| assigned | closed | 365 | 4218.92 | 0 | 3557 | 5.41 | 0.644 | 256623.8 | 66899 | 348787.8 | 6.31 | 85372 | 807270 | 0 / 0 | 0 | 0 / 0 | 1 | 0 / 0 |
+| assigned | port-stock | 365 | 3850.83 | 0 | 3293 | 5.01 | 0.684 | 260721.7 | 69911 | 348544.0 | 6.30 | 86265 | 813546 | 351 / 3343 | 351 | 0 / 0 | 1 | 0 / 0 |
+| assigned | port | 365 | 3850.83 | 0 | 3293 | 5.01 | 0.684 | 260721.7 | 69911 | 348544.0 | 6.30 | 86265 | 813546 | 351 / 3343 | 351 | 0 / 0 | 1 | 0 / 0 |
+| free | current | 7 | 2.08 | 0 | 0 | 0.00 | 0.367 | 4335.3 | 1398 | 4147.7 | 6.77 | 1582 | 12532 | 0 / 0 | 0 | 2 / 12 | 3 | 0 / 0 |
+| free | port | 7 | 2.08 | 0 | 0 | 0.00 | 0.367 | 4335.3 | 1397 | 4147.7 | 6.77 | 1582 | 12627 | 10 / 95 | 10 | 2 / 12 | 3 | 0 / 0 |
+| free | current | 30 | 205.25 | 0 | 325 | 6.02 | 0.594 | 19622.6 | 6018 | 22135.3 | 6.29 | 6331 | 54540 | 0 / 0 | 0 | 5 / 26 | 10 | 0 / 0 |
+| free | port | 30 | 181.58 | 0 | 316 | 5.85 | 0.595 | 19784.9 | 6071 | 22080.9 | 6.33 | 6427 | 55320 | 46 / 437 | 46 | 9 / 44 | 12 | 0 / 0 |
+| free | current | 365 | 66499.25 | 81 | 34493 | 52.50 | 0.777 | 222851.6 | 56216 | 295323.2 | 6.55 | 34120 | 269267 | 0 / 0 | 0 | 5 / 26 | 10 | 0 / 0 |
+| free | closed | 365 | 66499.25 | 81 | 34493 | 52.50 | 0.777 | 222851.6 | 56216 | 295323.2 | 6.55 | 34120 | 269267 | 0 / 0 | 0 | 5 / 26 | 10 | 0 / 0 |
+| free | port-stock | 365 | 43408.92 | 38 | 24125 | 36.72 | 0.789 | 230338.2 | 56680 | 294965.9 | 6.65 | 45850 | 376488 | 365 / 3489 | 365 | 9 / 44 | 12 | 0 / 0 |
+| free | port | 365 | 44002.25 | 38 | 24320 | 37.02 | 0.790 | 230166.7 | 56664 | 294990.2 | 6.65 | 45697 | 375350 | 365 / 3490 | 365 | 11 / 50 | 238 | 0 / 2 |
+
+**Decision.** Keep the quarter buffer in the port experiment. A diagnostic
+build at `d970a00a2` changing only the collection floor to half of
+target stock raised hunger to 4,254.83 hours in assigned and 69,607.75
+in free. Free sold just 78 port lots for 747 coins. Severe cases rose
+to 87, and 1/18 lost 494.17 hours. Extra protection at the shelf does
+not guarantee access for a household.
+
+Keep v8 for now. Assigned hunger rose by 272.25 hours with the port.
+Both port variants improved aggregate free hunger but introduced the same
+two severe cases. The evidence supports a larger market for local sales
+in free, with very little paid work linked directly to the port. The
+next discriminating test is to back wages from the existing trader
+purse against delivery, tracking defaults and lost local supply. Compare
+against the same orders without finance. Keep both parties' downside
+visible, including any diversion from households.
+
+**Reconciliation.** At `d970a00a2` repeat 101 matched both layouts
+byte for byte. All 24 port and stock-only flow, resident and job files
+matched the first run after correcting expiry events. Default v8 matched
+its archive. Daily participant balances, shop portions, treasury, escrow,
+trader purses and cargo reconciled. Assigned settled 351 of 420 bids for
+3,343 coins. Free settled 365 of 481 for 3,490. The remaining 69 and 116
+expired. Respectively 227 and 305 sold lots left on days with some
+critical hunger, which does not establish that local buyers could have
+afforded those lots. Of 47 direct port hiring requests, 46 lacked funds
+(21 assigned and 25 free). One shop posted a funded pair.
