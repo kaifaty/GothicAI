@@ -18,6 +18,9 @@ from concurrent.futures import ThreadPoolExecutor
 import gq
 from ryzen_game import gpu_required_mib
 
+# A single SSH probe can time out while the runner is online.
+RUNNER_GAP = 60
+
 # Read the installed queue under its own lock. Never transmit commands or environments.
 PROBE = """
 import json, runpy
@@ -179,14 +182,18 @@ def dispatch(request, wait, launch):
         states = hosts()
         print(json.dumps({"clients": current, "hosts": states}, ensure_ascii=False, indent=2))
         return 0 if states else 76
+    answered = None
     try:
         while True:
             states = hosts()
             compatible = [s for s in states.values() if s["profile"] in request["profiles"]]
-            if not compatible:
-                print("gq: no compatible runner online", file=sys.stderr)
-                return 76
-            if not any(fits(request, s) for s in compatible):
+            now = time.monotonic()
+            if any(fits(request, s) for s in compatible):
+                answered = now
+            elif answered is None or now - answered >= RUNNER_GAP:
+                if answered is not None or not compatible:
+                    print("gq: no compatible runner online", file=sys.stderr)
+                    return 76
                 raise ValueError("Job exceeds available pool capacity")
             with locked(root):
                 host = choose(request, states, tickets(root, Path(stream.name)))
