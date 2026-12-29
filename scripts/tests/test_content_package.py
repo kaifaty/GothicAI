@@ -197,3 +197,43 @@ if __name__ == "__main__":
 
     with TemporaryDirectory() as directory:
         check_providers(Path(sys.argv[1]).resolve(), Path(directory).resolve())
+
+def test_gothic1_offline_audit(tmp_path, monkeypatch):
+    import runpy
+
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    audit_module = runpy.run_path(str(CONTENT.parents[1] / "converters/gothic1/full.py"))
+    select = audit_module["select"]
+
+    def row(kind, key, *links, path="", **data):
+        return dict(kind=kind, source="fixture", key=key, links=links, path=path, data=data)
+
+    entries = [
+        row("item", "coat", "shape", "weight"), row("mesh", "shape", "fabric"),
+        row("material", "fabric", "wool"), row("texture", "wool", path="absent"),
+        row("constant", "weight"), row("animation", "walk", "rig"), row("model", "rig"),
+        row("quest", "delivery", "offer"), row("dialogue", "offer", "giver", "effect"),
+        row("npc", "giver", "unrelated"), row("rule", "effect", "line", "coat"),
+        row("ou", "line", "voice"), row("speech", "voice"), row("quest", "unrelated"),
+        row("animation", "orphan", "unknown"), row("model", "bad", binary="missing.bin"),
+        dict(kind="category", source="video", reason="no input"),
+    ]
+    catalog = tmp_path / "catalog.jsonl"
+    catalog.write_text("".join(json.dumps(r) + "\n" for r in entries))
+    rows, report = audit_module["audit"](tmp_path, {})
+    assert report["counts"]["video"] == dict(found=0, written=0, reread=0)
+    assert report["counts"]["model"] == dict(found=2, written=2, reread=1)
+    assert {e["source"] for e in report["losses"]} == {"wool", "orphan", "bad", "video"}
+
+    def keys(key):
+        return {r["key"] for r in select(rows, key)}
+
+    assert keys("coat") == {"coat", "shape", "fabric", "wool"}
+    assert keys("walk") == {"walk", "rig"}
+    assert keys("delivery") == {"delivery", "offer", "giver", "effect", "line", "voice", "coat"}
+    with pytest.raises(KeyError):
+        keys("orphan")
+    with catalog.open("a") as stream:
+        stream.write(json.dumps(entries[0]))
+    with pytest.raises(ValueError, match="duplicate"):
+        audit_module["audit"](tmp_path, {})

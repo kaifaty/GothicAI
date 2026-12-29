@@ -136,8 +136,39 @@ returned directory to bypass conversion. Omit the provider to disable import.
 - The script check covers the prior-conversation gate, three responses, 16 direct output calls
   and 12 combinations of task state, elapsed days and item availability. It extracts direct effects
   from the stock handlers. It does not execute the game, simulate combat, apply log updates or
-  reproduce every branch. The completion report refers to this sample. Full installation coverage
-  belongs to [#2916](https://github.com/kaifaty/GothicAI/issues/2916).
+  reproduce every branch. The completion report refers to this sample. Use the separate [coverage audit](#gothic-i-coverage-audit) to inspect the rest of the installation.
+
+## Gothic I coverage audit
+
+Build the [same standalone importer](#gothic-i-old-camp-sample). The optional audit requires
+Python 3.9+ and the Russian Steam Classic profile. Use a new directory outside the installation,
+the package cache and the source tree. Keep it private, including its logs.
+
+```sh
+set -e
+python3 -I converters/gothic1/full.py import build/gothic1/gothic1-import "$INSTALL" "$AUDIT" || test "$?" = 2
+python3 -I converters/gothic1/full.py check "$AUDIT"
+python3 -I converters/gothic1/full.py select "$AUDIT" "$KEY"
+```
+
+Import first verifies the pinned sample, then scans the runtime VDF winners and loose work tree
+without mods. It writes the SDK payloads and a private index under `base/`. The diagnostic
+exit is 2 with `ready=false` and an `audit.json`. Errors can leave a partial directory. Retry
+in a new one. There is no root package manifest, cache update or change to the sample provider.
+Omit the audit command to disable it.
+
+Copy the output, checker scripts and SDK validator to repeat the last two commands offline.
+Check reads every payload, compares its SHA-256 with the inventory and retries the three
+sample queries. Success means the diagnostics are reproducible. It does not certify completeness.
+Compare the `graph` fields of independent imports for identical keys, kinds and ordered links.
+
+Use a key from `base/catalog.jsonl` for `select`. Items follow model, material and texture
+links. Clips follow a checksum and track-compatible hierarchy and their own events. Quest
+states follow their writers, owning dialogues, conditions, response handlers, direct helper
+references, actors, items and voiced lines. Other dialogues of an actor and the internals of
+shared helpers are outside this projection. The returned records keep their original links and
+paths relative to `base/`. Shared files can contain additional records. See the
+[coverage and limitations](../reports/engine/2026-12-30-gothic1-coverage/README.md).
 
 ## Standalone Gothic II package
 

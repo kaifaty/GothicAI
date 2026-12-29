@@ -1,0 +1,55 @@
+# Gothic I coverage audit, 30 December 2026
+
+[Reproduce the audit](../../../docs/asset-migration-converter.md#gothic-i-coverage-audit)
+for [#2916](https://github.com/kaifaty/GothicAI/issues/2916). Status **incomplete**.
+This report contains aggregate counts only.
+
+## Linux archive and script pass
+
+The standalone build had no engine sources. The input included 16 archives and the compiled
+script tree, without loose music and video. Two imports produced the same graph over 114,024
+keys. No emitted link pointed outside that graph. Unresolved source requests were recorded
+separately before edge insertion.
+
+Each number below is the count found, written and read back for that type. Counts describe
+selected logical records, not every copy in overlapping archives. The native pass uses SDK
+readers and comparisons. The offline pass reads the catalog, checks payload paths and hashes
+the entire output tree. Several keys may share a file.
+
+| Area | Equal counts across the three stages |
+| --- | --- |
+| Source | 16 archives, 8 programs, 1 dialogue library |
+| Levels | 5 worlds, 8 auxiliary scenes or presets, 504 terrain chunks, 20,746 placements |
+| Components | 6,258 collisions, 1,646 interactions, 272 triggers, 3,643 waypoints, 5,046 edges |
+| Geometry | 779 meshes, 7 static meshes, 2,043 materials, 1,800 textures |
+| Models | 110 combined models, 130 skins, 92 skeletons, 52 morph meshes, 206 morph animations |
+| Motion | 92 scripts, 2,859 clips, 2,167 events, 3,912 transitions |
+| Actors and rules | 706 NPC definitions, 887 routines, 526 items, 31 spells, 549 effects, 5,487 rules |
+| Story | 42 quest states, 2 mission instances, 1,533 dialogues, 48 guild symbols, 2 chapter symbols |
+| Other symbols | 1,460 constants, 165 variables, 34,450 other symbols |
+| Presentation | 243 interface definitions, 8 fonts, 7,360 output blocks, 7,344 speech files, 779 sounds |
+| Missing inputs | 0 music tracks and 0 videos in this pass |
+
+### Offline queries
+
+- One item returned one mesh, two materials and two textures. One clip returned one hierarchy.
+- One quest returned two actors, two items, five dialogue entries, 16 rules, one variable,
+  eight constants, 19 output blocks and their 19 voices. All 16 direct lines from the independent
+  sample matched by block, text and audio. The larger projection includes three more lines from
+  another writer of the same state.
+- The sample checker also verified the opening gate, three choices and 12 combinations of
+  elapsed days, state and item availability. These checks cover one task, not all script paths.
+
+### Limitations
+
+This pass recorded 273 missing script resources (including music), 171 unresolved locations,
+55 missing material textures, ten requested voices without a match, nine unresolved world
+targets and two missing destination levels. Five other selected names had no reader. Music and
+video were absent as families. Each diagnostic in the private audit carries its source and reason.
+A failed lookup alone cannot distinguish absent stock data from an unsupported alias.
+
+Counts of script symbols describe definitions. The importer retains programs and indexes guarded
+calls, writes and returns. It does not execute the VM or reconstruct every dynamic inventory,
+camp, journal, reward and overlay decision. Static quest detection uses named status assignments.
+The catalog is for inspection only. Keep the issue open until missing coverage and dependencies
+are resolved and the full result is verified.
