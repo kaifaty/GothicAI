@@ -7,8 +7,11 @@ import inspect
 import logging
 import math
 import uuid
+from bisect import bisect_right
 from collections.abc import Callable, Collection, Coroutine, Mapping
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from .chronicle import Chronicle, Fact
 from .dialogue import KILLERS
@@ -31,6 +34,7 @@ from .protocol import (
     Snapshot,
     WorldLoaded,
 )
+from .story import StoryPatches
 from .storyguard import asleep
 from .turn import ToolOutcome
 from .worldpack import default_story_policy
@@ -45,7 +49,6 @@ if TYPE_CHECKING:
     from .gamedata.storygraph import StoryGraph
     from .perception import PerceptionDesk
     from .places import PlaceBook
-    from .story import StoryPatches
     from .talk import TalkDesk
 
 log = logging.getLogger(__name__)
@@ -74,6 +77,221 @@ AGREEMENT = "У вас уговор: героя не трогать без но�
 EXPIRY_CUE = "[Срок вышел: герой не подчинился]"
 DRAWN = frozenset({"melee", "ranged", "magic"})
 Token = tuple[int, int, str | None, int]
+
+
+@dataclass
+class _SeqBucket:
+    seqs: list[int] = field(default_factory=list)
+    facts: list[Fact] = field(default_factory=list)
+
+    def append(self, seq: int, fact: Fact) -> None:
+        self.seqs.append(seq)
+        self.facts.append(fact)
+
+    def since(self, after_seq: int) -> list[tuple[int, Fact]]:
+        if not self.seqs:
+            return []
+        if after_seq <= 0:
+            return list(zip(self.seqs, self.facts, strict=True))
+        pos = bisect_right(self.seqs, after_seq)
+        if pos >= len(self.seqs):
+            return []
+        return list(zip(self.seqs[pos:], self.facts[pos:], strict=True))
+
+
+@dataclass
+class _ParleyIndex:
+    branch: str | None = None
+    seq: int = 0
+    fact_seq_by_obj: dict[int, tuple[int, Fact]] = field(default_factory=dict)
+    defeated_latest_obj: dict[tuple[Any, Any], Fact] = field(default_factory=dict)
+    encounter_order: dict[Any, int] = field(default_factory=dict)
+    active_encounters: dict[Any, Fact] = field(default_factory=dict)
+    active_encounters_dirty: bool = False
+    ultimatum_order: dict[Any, int] = field(default_factory=dict)
+    uncleared_ultimatums: dict[Any, Fact] = field(default_factory=dict)
+    open_ultimatums: dict[Any, Fact] = field(default_factory=dict)
+    open_ultimatums_dirty: bool = False
+    truces_by_member: dict[Any, list[Fact]] = field(default_factory=dict)
+    broken_truces: set[Any] = field(default_factory=set)
+    bandit_npcs: set[Any] = field(default_factory=set)
+    caught_npcs: set[Any] = field(default_factory=set)
+    parley_causes_by_npc: dict[Any, _SeqBucket] = field(default_factory=dict)
+    crimes_latest: dict[Any, Fact] = field(default_factory=dict)
+    crimes_by_id: dict[Any, _SeqBucket] = field(default_factory=dict)
+    crimes_by_witness: dict[Any, _SeqBucket] = field(default_factory=dict)
+    crime_seen_by_npc: dict[Any, _SeqBucket] = field(default_factory=dict)
+    crime_seen_by_crime: dict[Any, _SeqBucket] = field(default_factory=dict)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.fact_seq_by_obj.clear()
+        self.defeated_latest_obj.clear()
+        self.encounter_order.clear()
+        self.active_encounters.clear()
+        self.active_encounters_dirty = False
+        self.ultimatum_order.clear()
+        self.uncleared_ultimatums.clear()
+        self.open_ultimatums.clear()
+        self.open_ultimatums_dirty = False
+        self.truces_by_member.clear()
+        self.broken_truces.clear()
+        self.bandit_npcs.clear()
+        self.caught_npcs.clear()
+        self.parley_causes_by_npc.clear()
+        self.crimes_latest.clear()
+        self.crimes_by_id.clear()
+        self.crimes_by_witness.clear()
+        self.crime_seen_by_npc.clear()
+        self.crime_seen_by_crime.clear()
+
+    def after_seq_of(self, after: Fact | None) -> int:
+        if not after:
+            return 0
+        found = self.fact_seq_by_obj.get(id(after))
+        if found is not None and found[1] is after:
+            return found[0]
+        return 0
+
+    def ordered_active_encounters(self) -> list[Fact]:
+        if self.active_encounters_dirty:
+            ordered = sorted(
+                self.active_encounters.items(), key=lambda item: self.encounter_order[item[0]]
+            )
+            self.active_encounters = dict(ordered)
+            self.active_encounters_dirty = False
+        return list(self.active_encounters.values())
+
+    def ordered_open_ultimatums(self) -> list[tuple[Any, Fact]]:
+        if self.open_ultimatums_dirty:
+            ordered = sorted(
+                self.open_ultimatums.items(), key=lambda item: self.ultimatum_order[item[0]]
+            )
+            self.open_ultimatums = dict(ordered)
+            self.open_ultimatums_dirty = False
+        return list(self.open_ultimatums.items())
+
+    def ingest(self, seq: int, fact: Fact) -> None:
+        kind = fact.get("fact")
+        if kind == "defeated":
+            dkey = (fact.get("npc"), fact.get("day"))
+            prev = self.defeated_latest_obj.get(dkey)
+            if prev is not None:
+                self.fact_seq_by_obj.pop(id(prev), None)
+            self.defeated_latest_obj[dkey] = fact
+        self.fact_seq_by_obj[id(fact)] = (seq, fact)
+        if kind == "parley_encounter":
+            eid = fact["id"]
+            if eid not in self.encounter_order:
+                self.encounter_order[eid] = len(self.encounter_order)
+            if fact.get("status") == "active":
+                if eid not in self.active_encounters and self.active_encounters:
+                    self.active_encounters_dirty = True
+                self.active_encounters[eid] = fact
+            else:
+                self.active_encounters.pop(eid, None)
+        elif kind == "parley_ultimatum":
+            npc_raw = fact.get("npc")
+            if npc_raw is not None:
+                self.bandit_npcs.add(npc_raw)
+            if "npc" in fact:
+                unpc = fact["npc"]
+                if unpc not in self.ultimatum_order:
+                    self.ultimatum_order[unpc] = len(self.ultimatum_order)
+                status = fact.get("status")
+                if status != "cleared":
+                    self.uncleared_ultimatums[unpc] = fact
+                else:
+                    self.uncleared_ultimatums.pop(unpc, None)
+                if status in {"active", "expired"}:
+                    if unpc not in self.open_ultimatums and self.open_ultimatums:
+                        self.open_ultimatums_dirty = True
+                    self.open_ultimatums[unpc] = fact
+                else:
+                    self.open_ultimatums.pop(unpc, None)
+        elif kind == "truce":
+            for member in dict.fromkeys(fact.get("members", ())):
+                self.bandit_npcs.add(member)
+                self.truces_by_member.setdefault(member, []).append(fact)
+        elif kind == "truce_broken":
+            self.broken_truces.add(fact.get("truce"))
+        elif kind == "parley_cause":
+            npc_raw = fact.get("npc")
+            if npc_raw is not None:
+                self.bandit_npcs.add(npc_raw)
+            self.parley_causes_by_npc.setdefault(npc_raw, _SeqBucket()).append(seq, fact)
+        elif kind == "caught":
+            self.caught_npcs.add(fact.get("npc"))
+        elif kind == "crime":
+            cid = fact.get("id")
+            self.crimes_latest[cid] = fact
+            self.crimes_by_id.setdefault(cid, _SeqBucket()).append(seq, fact)
+            for witness in dict.fromkeys(fact.get("witnesses", ())):
+                self.crimes_by_witness.setdefault(witness, _SeqBucket()).append(seq, fact)
+        elif kind == "crime_seen":
+            self.crime_seen_by_npc.setdefault(fact.get("npc"), _SeqBucket()).append(seq, fact)
+            self.crime_seen_by_crime.setdefault(fact.get("crime"), _SeqBucket()).append(seq, fact)
+
+
+_PARLEY_INDEX: WeakKeyDictionary[Chronicle, _ParleyIndex] = WeakKeyDictionary()
+_PATCH_DISABLED: WeakKeyDictionary[
+    StoryPatches,
+    tuple[str | None, int, int, tuple[tuple[str, str], ...], frozenset[str]],
+] = WeakKeyDictionary()
+
+
+def _parley_index(chronicle: Any) -> _ParleyIndex | None:
+    if not isinstance(chronicle, Chronicle) or "facts" in chronicle.__dict__:
+        return None
+    idx = _PARLEY_INDEX.get(chronicle)
+    if idx is None:
+        idx = _ParleyIndex()
+        _PARLEY_INDEX[chronicle] = idx
+    if idx.branch != chronicle.branch:
+        idx.reset(chronicle.branch)
+    branch, head, entries = chronicle.entries_since(idx.seq)
+    if branch != idx.branch or head < idx.seq:
+        idx.reset(branch)
+        branch, head, entries = chronicle.entries_since(0)
+        idx.branch = branch
+    for seq, fact in entries:
+        idx.ingest(seq, fact)
+    idx.seq = head
+    return idx
+
+
+def _collect_disabled(ops: list[dict[str, Any]]) -> frozenset[str]:
+    disabled: set[str] = set()
+    for op in ops:
+        # an add_node's node is the whole dialog (amends, the director's quests): it frees nothing
+        if op.get("op") in {"disable", "remove_node"}:
+            disabled.add(script_symbol(op["node"]))
+        elif op.get("op") == "enable":
+            disabled.discard(script_symbol(op["node"]))
+    return frozenset(disabled)
+
+
+def _disabled_dialogs(patches: Any) -> frozenset[str]:
+    if (
+        isinstance(patches, StoryPatches)
+        and "ops" not in patches.__dict__
+        and callable(getattr(patches.memory, "head", None))
+    ):
+        static_sig = tuple(
+            (str(op["op"]), script_symbol(op["node"]))
+            for op in patches.static
+            if op.get("op") in {"disable", "remove_node", "enable"}
+        )
+        head = patches.memory.head(patches.branch) if patches.branch else 0
+        key = (patches.branch, patches.version, head, static_sig)
+        cached = _PATCH_DISABLED.get(patches)
+        if cached is not None and cached[:4] == key:
+            return cached[4]
+        disabled = _collect_disabled([*patches.static, *patches.ops()])
+        _PATCH_DISABLED[patches] = (*key, disabled)
+        return disabled
+    return _collect_disabled([*patches.static, *patches.ops()])
 
 
 def _link_closed(link: Any) -> bool:
@@ -237,17 +455,12 @@ class Parley:
             return False
         if self.graph is None:
             return True
-        disabled = set()
-        if self.patches is not None:
-            for op in [*self.patches.static, *self.patches.ops()]:
-                # an add_node's node is the whole dialog (amends, the director's quests): it frees nothing
-                if op.get("op") in {"disable", "remove_node"}:
-                    disabled.add(script_symbol(op["node"]))
-                elif op.get("op") == "enable":
-                    disabled.discard(script_symbol(op["node"]))
+        disabled = _disabled_dialogs(self.patches) if self.patches is not None else frozenset()
         return not any(n.important and n.id not in disabled for n in self.graph.dialogs_of(npc))
 
     def _encounters(self) -> list[Fact]:
+        if (idx := _parley_index(self.chronicle)) is not None:
+            return idx.ordered_active_encounters()
         latest = {f["id"]: f for f in self.chronicle.facts("parley_encounter")}
         return [f for f in latest.values() if f["status"] == "active"]
 
@@ -275,7 +488,11 @@ class Parley:
         return encounter
 
     def _encounter_live(self, key: str) -> bool:
-        return self._active_sync() and any(f["id"] == key for f in self._encounters())
+        if not self._active_sync():
+            return False
+        if (idx := _parley_index(self.chronicle)) is not None:
+            return key in idx.active_encounters
+        return any(f["id"] == key for f in self._encounters())
 
     def _replying(self, members: list[str]) -> bool:
         return any(
@@ -289,6 +506,15 @@ class Parley:
         ) for npc in members):
             return True
         now = self.now()
+        if (idx := _parley_index(self.chronicle)) is not None:
+            broken = idx.broken_truces
+            if not broken:
+                return False
+            return any(
+                f.get("id") in broken and (now is None or now < f["until"])
+                for member in members
+                for f in idx.truces_by_member.get(member, ())
+            )
         broken = {f["truce"] for f in self.chronicle.facts("truce_broken")}
         return any(
             f["id"] in broken and set(members).intersection(f["members"])
@@ -501,6 +727,8 @@ class Parley:
         if npc in self._guilds:
             return self._guilds[npc] in self._killers
         # Only bandits can create these facts; they identify them before the roster arrives.
+        if (idx := _parley_index(self.chronicle)) is not None:
+            return npc in idx.bandit_npcs
         return any(
             (f.get("fact") == "truce" and npc in f.get("members", ()))
             or (f.get("fact") in {"parley_ultimatum", "parley_cause"} and f.get("npc") == npc)
@@ -577,6 +805,8 @@ class Parley:
     def ultimatum(self, npc: str) -> Fact | None:
         if not self._active_sync():
             return None
+        if (idx := _parley_index(self.chronicle)) is not None:
+            return idx.uncleared_ultimatums.get(npc.upper())
         latest = next(
             (f for f in reversed(self.chronicle.facts("parley_ultimatum")) if f.get("npc") == npc.upper()),
             None,
@@ -587,17 +817,29 @@ class Parley:
         if not self._active_sync():
             return None
         now = self.now()
-        broken = {f.get("truce") for f in self.chronicle.facts("truce_broken")}
-        truce = next(
-            (
-                f
-                for f in reversed(self.chronicle.facts("truce"))
-                if npc.upper() in f.get("members", ())
-                and f.get("id") not in broken
-                and (now is None or now < f["until"])
-            ),
-            None,
-        )
+        key = npc.upper()
+        if (idx := _parley_index(self.chronicle)) is not None:
+            broken = idx.broken_truces
+            truce = next(
+                (
+                    f
+                    for f in reversed(idx.truces_by_member.get(key, ()))
+                    if f.get("id") not in broken and (now is None or now < f["until"])
+                ),
+                None,
+            )
+        else:
+            broken = {f.get("truce") for f in self.chronicle.facts("truce_broken")}
+            truce = next(
+                (
+                    f
+                    for f in reversed(self.chronicle.facts("truce"))
+                    if key in f.get("members", ())
+                    and f.get("id") not in broken
+                    and (now is None or now < f["until"])
+                ),
+                None,
+            )
         if truce:
             fresh = [f for member in truce["members"] for f in self._causes(member, truce)]
             armed = any(self._armed(member) for member in truce["members"])
@@ -606,7 +848,7 @@ class Parley:
                     {
                         "fact": "truce_broken",
                         "truce": truce["id"],
-                        "npc": npc.upper(),
+                        "npc": key,
                         "members": truce["members"],
                         "reason": fresh[-1].get("kind", "attack") if fresh else "weapon",
                     }
@@ -619,6 +861,42 @@ class Parley:
         return bool(view and view.hero and view.hero.seen and view.hero.weapon in DRAWN)
 
     def _causes(self, npc: str, after: Fact | None = None) -> list[Fact]:
+        if (idx := _parley_index(self.chronicle)) is not None:
+            after_seq = idx.after_seq_of(after)
+            band = set(after["members"]) if after else set(self.members(npc))
+            crimes = idx.crimes_latest
+            seen_bucket = idx.crime_seen_by_npc.get(npc)
+            seen = (
+                {f.get("crime") for _, f in seen_bucket.since(after_seq)}
+                if seen_bucket is not None
+                else set()
+            )
+            matched: dict[int, Fact] = {}
+            if (causes_bucket := idx.parley_causes_by_npc.get(npc)) is not None:
+                for seq, f in causes_bucket.since(after_seq):
+                    if not after or f.get("kind") in {"weapon", "theft"} or f.get("victim") in band:
+                        matched[seq] = f
+            if (witness_crimes := idx.crimes_by_witness.get(npc)) is not None:
+                for seq, f in witness_crimes.since(after_seq):
+                    kind = f.get("kind")
+                    if (kind in {"attack", "murder"} and f.get("victim") in band) or (
+                        after and kind == "theft"
+                    ):
+                        matched[seq] = f
+            for cid in seen:
+                if (id_crimes := idx.crimes_by_id.get(cid)) is not None:
+                    for seq, f in id_crimes.since(after_seq):
+                        kind = f.get("kind")
+                        if (kind in {"attack", "murder"} and f.get("victim") in band) or (
+                            after and kind == "theft"
+                        ):
+                            matched[seq] = f
+                crime = crimes.get(cid, {})
+                if crime.get("kind") in {"attack", "murder"} and crime.get("victim") in band:
+                    if (seen_all := idx.crime_seen_by_crime.get(cid)) is not None:
+                        for seq, f in seen_all.since(after_seq):
+                            matched[seq] = f
+            return [matched[seq] for seq in sorted(matched)]
         facts = self.chronicle.facts()
         start = next((i + 1 for i, f in enumerate(facts) if f is after), 0) if after else 0
         band = set(after["members"]) if after else set(self.members(npc))
@@ -663,22 +941,35 @@ class Parley:
             return AGREEMENT
         if self._armed(npc) or any(f.get("kind") in {"attack", "murder"} for f in self._causes(npc)):
             return None
-        latest_truce = next(
-            (f for f in reversed(self.chronicle.facts("truce")) if npc in f.get("members", ())),
-            None,
-        )
         now = self.now()
-        if (
-            latest_truce
-            and now is not None
-            and now < latest_truce["until"]
-            and any(
-                f.get("truce") == latest_truce["id"] for f in self.chronicle.facts("truce_broken")
+        if (idx := _parley_index(self.chronicle)) is not None:
+            truces = idx.truces_by_member.get(npc)
+            latest_truce = truces[-1] if truces else None
+            if (
+                latest_truce
+                and now is not None
+                and now < latest_truce["until"]
+                and latest_truce["id"] in idx.broken_truces
+            ):
+                return None
+            if npc in idx.caught_npcs:
+                return None
+        else:
+            latest_truce = next(
+                (f for f in reversed(self.chronicle.facts("truce")) if npc in f.get("members", ())),
+                None,
             )
-        ):
-            return None
-        if any(f.get("npc") == npc for f in self.chronicle.facts("caught")):
-            return None
+            if (
+                latest_truce
+                and now is not None
+                and now < latest_truce["until"]
+                and any(
+                    f.get("truce") == latest_truce["id"] for f in self.chronicle.facts("truce_broken")
+                )
+            ):
+                return None
+            if any(f.get("npc") == npc for f in self.chronicle.facts("caught")):
+                return None
         own = self.ultimatum(npc)
         if own and (own.get("answered") or own.get("status") == "expired"):
             return None
@@ -762,10 +1053,16 @@ class Parley:
                 self._far_since.pop(key, None)
             elif not far and since is not None:
                 self._far_since.pop(key, None)
-        latest = {f["npc"]: f for f in self.chronicle.facts("parley_ultimatum")}
-        for npc, threat in latest.items():
-            if threat.get("status") not in {"active", "expired"}:
-                continue
+        if (idx := _parley_index(self.chronicle)) is not None:
+            open_items = idx.ordered_open_ultimatums()
+        else:
+            latest = {f["npc"]: f for f in self.chronicle.facts("parley_ultimatum")}
+            open_items = [
+                (npc, threat)
+                for npc, threat in latest.items()
+                if threat.get("status") in {"active", "expired"}
+            ]
+        for npc, threat in open_items:
             distance = self._distance(npc)
             if distance is not None and distance > NEAR_CM:
                 self.chronicle.record({**threat, "status": "cleared", "why": "left"})
@@ -1064,7 +1361,15 @@ class Parley:
                     self._reset_world(loading=False)
                     if portal and self._active_sync():
                         # No Session means a portal: the hero left the old world's demands behind.
-                        for npc in {f["npc"] for f in self.chronicle.facts("parley_ultimatum")}:
+                        if (idx := _parley_index(self.chronicle)) is not None:
+                            npcs = list(idx.ultimatum_order)
+                        else:
+                            npcs = list(
+                                dict.fromkeys(
+                                    f["npc"] for f in self.chronicle.facts("parley_ultimatum")
+                                )
+                            )
+                        for npc in npcs:
                             if threat := self.ultimatum(npc):
                                 self.chronicle.record({**threat, "status": "cleared", "why": "left"})
                         for encounter in self._encounters():
