@@ -1276,6 +1276,9 @@ void runC4Contracts(const Society::World& w, const Society::FeatureLayout& lay) 
 
   // 2. Inventories, Home pool, Own shop stock/reserve, Contracts (privateJobs, supplyOrders, consignments, Task),
   //    TradeTerms disambiguation (DeliverJob vs ToolLot/Consign/Reclaim, TradeBuyFood PeerBarter), and Beliefs.
+  sim.s.now += 2 * Society::DaySeconds;
+  sim.s.social.nextDailyAt = Society::SimTime(sim.s.now + Society::DaySeconds);
+
   constexpr uint32_t MerchantNpc = 1; // Zuris
   constexpr uint32_t FarmerNpc   = 2; // Lobart
   constexpr uint32_t DiegoNpc    = 5;
