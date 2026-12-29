@@ -121,6 +121,9 @@ void testQuestCampaignHeadless(uint32_t partySize) {
     dispatch(22,world.addActor("Bystander"),harad,lead);
     require(!read("world","leader"),"only the original speaker may claim the trial");
     dispatch(11,hero,harad,lead);
+    const auto blade = host.craftRecipe(world,hero,anvil,"ember_smithing:forge_ember_blade");
+    require(blade.ok && !host.stateStore().hasFact("forge_trial:blade_ready"),
+            "Crafting must not restore the blade objective during the shipment");
     for(uint32_t i=2;i<=partySize;++i) {
       const auto companion = world.addActor("Companion"+std::to_string(i),false);
       dispatch(i*11,companion,harad,lead);
@@ -134,7 +137,7 @@ void testQuestCampaignHeadless(uint32_t partySize) {
     dispatch(11,hero,harad,guard ? intercept : escort);
     const auto* journal = host.stateStore().questState("forge_trial:trial_of_embers");
     require(read("world","plan")==modkit::ItemPropValue(choice) &&
-            journal && journal->entries.size()==2 && journal->entries.back().find(choice)!=std::string::npos,
+            journal && journal->entries.size()==3 && journal->entries.back().find(choice)!=std::string::npos,
             "only one shared route can be committed");
     modkit::ModStateStore restored;
     require(restored.deserializeModJson("forge_trial",host.stateStore().serializeModJson("forge_trial"),err),err);

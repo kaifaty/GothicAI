@@ -45,7 +45,7 @@ events.on("modkit:dialog_chosen", function(payload)
 end)
 
 events.on("ember_smithing:blade_forged", function(_payload)
-  if query.quest_status("forge_trial:trial_of_embers") == "running" then
+  if not state.get("shipment") and query.quest_status(trial) == "running" then
     world.transaction(function(tx)
       tx:once("forge_trial_forged_entry", function()
         tx:quest_entry("forge_trial:trial_of_embers", "I forged the Ember Blade. I should show it to Harad.")
@@ -88,6 +88,7 @@ events.on("forge_trial:lead", function()
   if not c or shared("leader") or c.actor ~= state.get("speaker") then return end
   assert(world.transaction(function(tx)
     tx:set_state("shipment", true)
+    tx:quest_entry(trial, "Harad accepted protection of his shipment in place of the blade.")
     tx:set_scoped("world", "leader", c.player)
     tx:set_scoped("world", "company", c.party)
     tx:set_scoped("world", "origin", query.world_id())
