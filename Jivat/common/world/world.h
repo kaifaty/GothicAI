@@ -6,6 +6,7 @@
 #include <Tempest/VertexBuffer>
 #include <Tempest/IndexBuffer>
 #include <Tempest/Matrix4x4>
+#include <random>
 #include <string>
 #include <string_view>
 #include <functional>
@@ -682,6 +683,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     static constexpr float                WadeDepth   = 60.f;  // cm, a running foot does not rise higher
     std::vector<WaterActor>               waterActors; // those near the camera a frame ago
     uint64_t                              waterActorsTime = 0;
+    std::minstd_rand                      waterDrips; // where the next drop falls off a wet character
     Tempest::Vec3                         headlessViewer;
     bool                                  hasHeadlessViewer = false;
     bool                                  placingNpcs = false;

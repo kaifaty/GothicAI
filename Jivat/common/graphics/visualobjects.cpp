@@ -105,7 +105,7 @@ void VisualObjects::updateInstance(size_t id, Matrix4x4* pos, bool skipClusterPo
   d.setPosition(transform);
   d.animPtr = obj.animPtr | obj.rootSlope;
   // strands have no fatness: the slot holds how much wider a strand is drawn (vertex_process.glsl, BK_STRAND)
-  d.fatness = obj.strandMeshlets>0 ? obj.strandWider : obj.fatness*0.5f;
+  d.fatness = obj.strandMeshlets>0 ? obj.strandWider : withBodyWet(obj.fatness*0.5f,obj.bodyWet);
   // The shader reads deformPtr + vboOffset*8 for vboOffset < deformCount: an object deformed from a later packed
   // vertex (its own range) starts that much before its storage (uint arithmetic wraps on both sides).
   const auto*    ds       = tryDeformState(obj);

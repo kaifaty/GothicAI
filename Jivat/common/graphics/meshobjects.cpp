@@ -196,6 +196,12 @@ void MeshObjects::Mesh::setWrinkles(const Tempest::Vec4& weights) {
     items[i].setWrinkles(weights);
   }
 
+void MeshObjects::Mesh::setBodyWet(uint16_t wet) {
+  Item* items = subData();
+  for(size_t i=0;i<subCount;++i)
+    items[i].setBodyWet(wet);
+  }
+
 void MeshObjects::Mesh::startMMAnim(std::string_view anim, float intensity, uint64_t timeUntil, bool freeOnly) {
   Item* items = subData();
   for(size_t i=0;i<subCount;++i)

@@ -675,6 +675,10 @@ bool Npc::isInWater() const {
   return mvAlgo.isInWater();
   }
 
+Tempest::Vec2 Npc::bodyWetness() const {
+  return visual.wetness();
+  }
+
 float Npc::waterImmersion() const {
   return mvAlgo.immersion();
   }

@@ -135,6 +135,39 @@ void MdlVisual::setVisual(const Skeleton *v) {
     syncAttaches();
   }
 
+void MdlVisual::updateWetness(const Npc& npc, uint64_t tickCount) {
+  const bool inWater = npc.isInWater() || npc.isSwim() || npc.isDive();
+  if(!wetBody && !inWater)
+    return;
+  if(!wetBody)
+    wetBody = std::make_unique<WetBody>(WetBody{{},tickCount});
+  float reached = 0;
+  if(npc.isDive())
+    reached = BodyWetness::WholeBody;
+  else if(npc.isSwim())
+    reached = 160.f; // to the chin
+  else if(inWater)
+    reached = std::max(0.f,npc.waterLevel()-npc.position().y);
+  const float dt = tickCount>wetBody->tick ? float(tickCount-wetBody->tick)*0.001f : 0.f;
+  wetBody->tick = tickCount;
+  BodyWetness::step(wetBody->state,dt,std::isfinite(reached) ? reached : 0.f);
+  showWetness();
+  if(wetBody->state.amount<=0.f && !inWater)
+    wetBody.reset();
+  }
+
+void MdlVisual::showWetness() {
+  if(!wetBody)
+    return;
+  const auto& st = wetBody->state;
+  view.setBodyWet(BodyWetness::pack(st.amount,st.line));
+  head.view.setBodyWet(BodyWetness::pack(BodyWetness::head(st),BodyWetness::WholeBody));
+  }
+
+Vec2 MdlVisual::wetness() const {
+  return wetBody ? Vec2(wetBody->state.amount,wetBody->state.line) : Vec2();
+  }
+
 MdlVisual::AuxVisualState::AuxVisualState() = default;
 MdlVisual::AuxVisualState::~AuxVisualState() = default;
 
@@ -473,6 +506,7 @@ void MdlVisual::implSetBody(Npc* npc, World& world, MeshObjects::Mesh&& body, co
   addTextureOwner(view);
   view.setAsGhost(hnpcFlagGhost);
   view.setFatness(npc==nullptr ? 0 : npc->fatness());
+  showWetness();
   const bool rigChanged = bindBodyRig();
   pushBodyPose();
   if(aux && aux->hnpcVisual)

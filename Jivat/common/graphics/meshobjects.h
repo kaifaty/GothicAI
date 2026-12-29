@@ -100,6 +100,7 @@ class MeshObjects final {
         void   setPartDeformation(const std::vector<Tempest::Vec4>& vertices, uint32_t changedFirst = 0,
                                   uint32_t changedEnd = uint32_t(-1));
         void   setWrinkles(const Tempest::Vec4& weights);
+        void   setBodyWet (uint16_t wet);
         // freeOnly: not in place of another anim of the head (a blink gives way to the faces)
         void   startMMAnim (std::string_view anim, float intensity, uint64_t timeUntil, bool freeOnly = false);
         void   setMMShape  (std::string_view anim, uint32_t frame0, uint32_t frame1, float alpha, float intensity);

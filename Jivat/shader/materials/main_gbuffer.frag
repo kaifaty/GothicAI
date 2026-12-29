@@ -118,6 +118,10 @@ float emberBreath(vec3 pos) {
 #include "grass/grass_track.glsl"
 #endif
 
+#if defined(MAT_WRINKLE)
+#include "body_wetness.glsl"
+#endif
+
 #if defined(FLAT_NORMAL) && defined(MAT_UV)
 #define LANDSCAPE_BLEND_PASS 1
 #include "landscape_blend.glsl"
@@ -242,6 +246,9 @@ void mainGBuffer(vec4 t) {
     if(aqCls != AquaticNone)
       applyAquaticFloraPbr(aqCls, shInp.pos, normal, uv, outDiffuse, outNormal, outOrm);
     }
+#if defined(MAT_WRINKLE)
+  applyBodyWetness(bodyWetIn, (bucket[bucketId].flags & BK_SSS)!=0u, outDiffuse.rgb, outOrm);
+#endif
   if((scene.viewFlags & VF_SPECULAR_AA)!=0u && outOrm.a>0.5 && (bucket[bucketId].flags & (BK_HAIR | BK_EYE))==0u) {
     // Normal-variance specular AA (specular_aa.glsl): suppresses highlight shimmer from rapid normal variation
     // across geometric edges and normal maps without blurring albedo. Hair uses outOrm.g for strand ID; eye

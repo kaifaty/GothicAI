@@ -175,6 +175,8 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
     if(groomRig && !groomRig->hairV2.view.isEmpty())
       groomRig->hairV2.view.setWaterImmersion(npc->isDive() ? 1.f : (npc->isSwim() ? 0.9f : 0.f));
     }
+  if(npc!=nullptr)
+    updateWetness(*npc,tickCount);
   prepareXsomaPose(npc, pausePose);
   bool changed=[&] { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(npc));
     return pose.update(tickCount, force); }();

@@ -154,6 +154,19 @@ void WorldView::splashWater(std::span<const WaterImpact> falls, std::span<const 
       }
   }
 
+void WorldView::dripWater(const Vec3& at) {
+  auto drop = GpuPfx::preset(GpuPfx::Kind::Water, at, 1u);
+  drop.radius   = 1.f;
+  drop.dir      = {0.f, -1.f, 0.f};
+  drop.speedMin = 0.f;
+  drop.speedMax = 20.f;
+  drop.lifeMin  = 0.25f;
+  drop.lifeMax  = 0.45f;
+  drop.sizeMin  = 0.3f;
+  drop.sizeMax  = 0.7f;
+  gpuPfx->emit(drop);
+  }
+
 void WorldView::setWaterOptics() {
   std::vector<std::string> errors;
   const auto entries = WaterOptics::load(worldContent, errors);

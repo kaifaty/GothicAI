@@ -182,7 +182,7 @@ class PackedMesh {
                     std::vector<uint32_t>* verticesId, const std::vector<asset::Vec3>& vbo,
                     const std::vector<asset::MeshWedge>& wedgeList,
                     const std::vector<SkeletalData>* skeletal,
-                    const std::vector<SkinRest>* rest);
+                    const std::vector<SkinRest>* rest, float soleY);
       bool    validate() const;
 
       bool    insert(const Vert& a, const Vert& b, const Vert& c);

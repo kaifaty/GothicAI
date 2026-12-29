@@ -15,6 +15,7 @@
 
 #include <array>
 #include <atomic>
+#include <bit>
 #include <filesystem>
 #include <unordered_set>
 #include <map>
@@ -81,6 +82,8 @@ class VisualObjects final {
                               uint32_t changedFirst, uint32_t changedEnd);
       // Dynamic facial wrinkle-zone weights [0..1]^4 from FaceRig::wrinkleWeights() (graphics/skinwrinkle.h).
       void     setWrinkles(const Tempest::Vec4& weights);
+      // BodyWetness::pack; 0 - dry
+      void     setBodyWet (uint16_t wet);
       // the packed vertices of the mesh this object draws: [first, end)
       std::pair<uint32_t,uint32_t> vertexRange() const;
       void     startMMAnim (std::string_view anim, float intensity, uint64_t timeUntil, bool freeOnly = false);
@@ -233,6 +236,10 @@ class VisualObjects final {
       uint32_t deformPtr = 0; // a static tree with a bough hierarchy: its level band (treelevelband.h)
       uint32_t deformCount = 0;
       };
+    // the low half of the fatness is the wetness (graphics/bodywetness.h)
+    static float withBodyWet(float fatness, uint16_t wet) {
+      return std::bit_cast<float>((std::bit_cast<uint32_t>(fatness) & 0xFFFF0000u) | wet);
+      }
     struct MorphDesc;
     struct MorphData;
 
