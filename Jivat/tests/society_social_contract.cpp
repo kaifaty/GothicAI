@@ -3424,6 +3424,16 @@ int main() {
             town.s.now = port.startTime()+d*Society::DaySeconds;
             Society::detail::onSocialEvent(town,0);
             };
+          auto last = village;
+          last.traceMarket = true;
+          last.traders[0].coins = 10;
+          last.exportBudget = 310;
+          day(last,6);
+          last.s.social.merchantFood[0] = reserve;
+          day(last,7);
+          check(std::count_if(last.marketObservations.begin(),last.marketObservations.end(),[](const auto& m) {
+                  return std::string_view(m.kind)=="port_expire";
+                })==1 && last.traders[0].coins==10,"only funded lots can expire on a missed sale");
           auto hiring = village;
           hiring.s.social.merchantFood[0] = reserve;
           const auto wage = Society::goodsPrice(hiring,0);

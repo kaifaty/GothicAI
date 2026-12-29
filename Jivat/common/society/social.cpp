@@ -1408,9 +1408,12 @@ void portVisit(Sim& sim) {
     const auto buyer = size_t(voyage-1)%sim.traders.size();
     auto& trader = sim.traders[buyer];
     const auto shelf = ss.merchantFood.find(shop);
+    // A missed first lot does not free capacity for an unquoted second.
+    int committed = trader.coins;
     for(const int bid:PortBids) {
-      if(trader.coins<bid)
+      if(committed<bid)
         break;
+      committed -= bid;
       if(sim.s.now!=sim.exportDue || !isHumanActive(sim,shop) || shelf==ss.merchantFood.end() ||
          shelf->second<bulkThreshold(sim.world->config.social)) {
         trace(shop,"port_expire",bid,buyer);

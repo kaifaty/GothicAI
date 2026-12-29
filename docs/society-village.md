@@ -1513,3 +1513,55 @@ for buyers. Test both layouts and six development seeds at 7/30/365
 days. Reject a default on accounting drift, a new severe case, a loss
 of 365 hunger hours or more for anyone, or worse aggregate hunger.
 Require repeatable paid work beyond the opening days for adoption.
+
+**Run.** Use the day runner built at `37f2b851c1c16cbefe50c1bd9b56110d2cd6319f`.
+With the same generated worlds, Teacher and strict accounting, run the
+default village command and then each policy in its own directory.
+
+```sh
+for policy in closed port-stock port; do
+  python3 scripts/society_village.py --runner "$DAY" --out "$policy" \
+    --profile experimental --export-policy "$policy"
+done
+```
+
+**How orders work.** Two traders with 300 coins each take turns visiting
+every seventh day. One shop gets the call per voyage in rotating order.
+On the preceding day the trader offers ten coins for the first two
+portions and nine for the next two, up to the remaining purse. These
+are trial prices for prepared portions. Both exceed a typical seven-coin
+field wage. The [earlier pickup](#advance-export-orders-3163) buys raw
+lots from individuals at different prices. Only the two port policies
+share the same wholesale terms.
+
+A shop keeps a quarter of target stock for local meals. On collection
+day the trader pays only for whole pairs above that floor. A missed
+sailing expires unpaid. Local purchases remain possible until collection.
+The single open order gives the buyer no other use for committed cash.
+No port fee, physical trip, outside region, import or credit is simulated.
+The shop shelf serves as the port handover point. The visiting traders
+are outside counterparties and leave the population at 30. Like the
+earlier export experiments, this runs in an uninterrupted village session.
+
+With `port-stock` the shop follows its local replenishment policy.
+With `port` it can also post two jobs when the shelf is at or below
+the protected quantity, both bids are backed and total proceeds exceed
+both wages. The shop must reserve its own coins first. The pending
+shipment raises the stock threshold for closing work at the selected
+shop. Count direct vacancies from `port_demand` followed by `posted`
+in `society-jobs.csv`. Distinguish those from local hiring in response
+to a depleted shelf. Check `port_order`, `port_sale` and `port_expire`
+by trader in `society-market.csv`. Each `port_lots` unit is already
+in `export_lots` and debits two shop portions, never personal cargo.
+
+[Previous research on export orders](society-employment.md#what-to-test-from-the-literature)
+motivates measuring work after access to a buyer. The village has no
+quality premium or foreign training. A sale can simply move existing
+inventory, so revenue alone cannot demonstrate extra employment.
+
+**Before the reserve check.** The quarter buffer cut free hunger by
+22,497 hours, but free 1/16 and 41/18 entered severe hunger. Test a
+half-shelf floor for collection alone, at the existing spoilage boundary.
+Hold the invitation and hiring rules fixed. Expect fewer shipments and
+less displacement. Reject on the same personal and aggregate limits.
+Also correct the expiry log when the buyer can afford just one bid.
