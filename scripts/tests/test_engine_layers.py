@@ -1,8 +1,10 @@
 """Engine layer census and its PR ratchet on a tiny synthetic engine tree."""
 
 import importlib.util
+import os
 import subprocess
 import sys
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import pytest
@@ -250,3 +252,386 @@ def test_check_strict_fails_on_violations_and_foreign_definitions(repo, monkeypa
     assert layers.check(repo, base, strict=False) == 0
     assert layers.check(repo, base, strict=True) == 1
     assert layers.main(["check", "--base", base, "--strict"]) == 1
+
+
+def _bfs_foreign_definitions(
+    text: dict[str, str],
+    edges: dict[str, set[str]],
+    layer: dict[str, str],
+) -> list[dict]:
+    """Reference BFS oracle matching the original foreign_definitions contract."""
+    classes: dict[str, set[str]] = defaultdict(set)
+    definitions: dict[str, list[tuple[tuple[str, ...], str, str, int]]] = {}
+    for file, source in text.items():
+        declared, defs = layers.cpp_declarations(source)
+        definitions[file] = defs
+        for name in declared:
+            classes[name].add(file)
+
+    result = []
+    for file, members in definitions.items():
+        if not members:
+            continue
+        visible = {file}
+        queue = [file]
+        while queue:
+            for nxt in edges.get(queue.pop(), ()):
+                if nxt not in visible:
+                    visible.add(nxt)
+                    queue.append(nxt)
+        for scope, owner, member, line in members:
+            parts = tuple(owner.lstrip(":").split("::"))
+            prefixes = [()] if owner.startswith("::") else [scope[:k] for k in range(len(scope), -1, -1)]
+            for prefix in prefixes:
+                full = "::".join(prefix + parts)
+                headers = sorted(h for h in classes.get(full, ()) if h in visible)
+                if headers:
+                    for header in headers:
+                        if layer[file] != layer[header] and layer[file] not in layers.ALLOWED[layer[header]]:
+                            result.append({"file": file, "line": line, "member": full + "::" + member, "header": header})
+                    break
+    return sorted(result, key=lambda d: (d["file"], d["line"], d["member"], d["header"]))
+
+
+def _try_symlink(target: Path, link: Path, *, is_dir: bool = False) -> None:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(target, link, target_is_directory=is_dir)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"symlinks unavailable: {exc}")
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "edges", "layer", "expected_headers"),
+    [
+        (
+            "disconnected_and_self_loops",
+            {
+                "a.h": "class DiscA { public: void m(); };\n",
+                "b.cpp": "void DiscA::m() {}\n",
+                "self.h": "class SelfH { public: void m(); };\n",
+                "self_user.cpp": "void SelfH::m() {}\nvoid LocalSelf::m() {}\nclass LocalSelf { public: void m(); };\n",
+            },
+            {
+                "a.h": set(),
+                "b.cpp": set(),
+                "self.h": {"self.h"},
+                "self_user.cpp": {"self_user.cpp", "self.h"},
+            },
+            {"a.h": "platform", "b.cpp": "rpg", "self.h": "platform", "self_user.cpp": "rpg"},
+            ["self.h"],
+        ),
+        (
+            "two_cycle",
+            {
+                "a.h": "class ClassA { public: void m(); };\n",
+                "b.h": "class ClassB { public: void m(); };\nvoid ClassA::m() {}\n",
+                "a.cpp": "void ClassA::m() {}\nvoid ClassB::m() {}\n",
+                "b.cpp": "void ClassA::m() {}\n",
+            },
+            {"a.h": {"b.h"}, "b.h": {"a.h"}, "a.cpp": {"a.h"}, "b.cpp": {"b.h"}},
+            {"a.h": "rpg", "b.h": "island", "a.cpp": "rpg", "b.cpp": "island"},
+            ["a.h", "a.h", "b.h"],
+        ),
+        (
+            "three_cycle",
+            {
+                "a.h": "class A { public: void m(); };\n",
+                "b.h": "class B { public: void m(); };\n",
+                "c.h": "class C { public: void m(); };\n",
+                "a.cpp": "void B::m() {}\nvoid C::m() {}\n",
+                "c.cpp": "void A::m() {}\nvoid B::m() {}\nvoid C::m() {}\n",
+            },
+            {"a.h": {"b.h"}, "b.h": {"c.h"}, "c.h": {"a.h"}, "a.cpp": {"a.h"}, "c.cpp": {"c.h"}},
+            {"a.h": "island", "b.h": "bridge", "c.h": "import", "a.cpp": "island", "c.cpp": "import"},
+            ["b.h", "c.h", "a.h", "b.h"],
+        ),
+        (
+            "diamond_cycle_and_multiple_visible_headers",
+            {
+                "top.cpp": "void Shared::m() {}\n",
+                "left.h": "",
+                "right.h": "",
+                "cyc1.h": "",
+                "cyc2.h": "",
+                "shared_a.h": "class Shared { public: void m(); };\n",
+                "shared_b.h": "class Shared { public: void m(); };\n",
+                "shared_c.h": "class Shared { public: void m(); };\n",
+                "shared_allowed.h": "class Shared { public: void m(); };\n",
+            },
+            {
+                "top.cpp": {"left.h", "right.h", "shared_allowed.h"},
+                "left.h": {"shared_a.h", "cyc1.h"},
+                "right.h": {"shared_b.h", "cyc2.h"},
+                "cyc1.h": {"cyc2.h"},
+                "cyc2.h": {"cyc1.h", "shared_c.h"},
+            },
+            {
+                "top.cpp": "rpg",
+                "left.h": "platform",
+                "right.h": "modkit",
+                "cyc1.h": "platform",
+                "cyc2.h": "import",
+                "shared_a.h": "platform",
+                "shared_b.h": "modkit",
+                "shared_c.h": "platform",
+                "shared_allowed.h": "rpg",
+            },
+            ["shared_a.h", "shared_b.h", "shared_c.h"],
+        ),
+        (
+            "intermediate_edge_node_absent_from_text",
+            {
+                "user.cpp": "void BridgeTarget::f() {}\n",
+                "target.h": "class BridgeTarget { public: void f(); };\n",
+            },
+            {"user.cpp": {"ghost_mid.h"}, "ghost_mid.h": {"target.h"}},
+            {"user.cpp": "rpg", "target.h": "platform"},
+            ["target.h"],
+        ),
+    ],
+)
+def test_foreign_definitions_cycles_match_bfs_oracle(name, text, edges, layer, expected_headers):
+    actual = layers.foreign_definitions(text, edges, layer)
+    expected = _bfs_foreign_definitions(text, edges, layer)
+    assert actual == expected, name
+    assert sorted(d["header"] for d in actual) == sorted(expected_headers), name
+
+
+def test_foreign_definitions_deep_chain_exceeds_recursion_limit():
+    depth = sys.getrecursionlimit() + 200
+    nodes = [f"n_{i}.h" for i in range(depth)]
+    nodes[0] = "n_0.cpp"
+    text = {node: "" for node in nodes}
+    text[nodes[0]] = "void DeepTarget::ping() {}\n"
+    text[nodes[-1]] = "class DeepTarget { public: void ping(); };\n"
+    edges = {nodes[i]: {nodes[i + 1]} for i in range(depth - 1)}
+    edges[nodes[-1]] = {nodes[depth // 2]}
+    layer = {node: "rpg" for node in nodes}
+    layer[nodes[-1]] = "platform"
+
+    actual = layers.foreign_definitions(text, edges, layer)
+    expected = _bfs_foreign_definitions(text, edges, layer)
+    assert actual == expected
+    assert actual == [{"file": "n_0.cpp", "line": 1, "member": "DeepTarget::ping", "header": nodes[-1]}]
+
+
+def test_in_memory_include_resolution_edges_and_resolve_spy(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    outside = tmp_path / "outside.h"
+    outside.write_text("#pragma once\n")
+    (repo / "outside.h").write_text("#pragma once\n")
+
+    write(repo, "common/game/gamescript.h", "#pragma once\n")
+    write(repo, "common/game/..h", "#pragma once\n")
+    write(repo, "common/game/reenter_a.h", "#pragma once\n")
+    write(repo, "common/game/reenter_b.h", "#pragma once\n")
+    write(repo, "common/game/abs_single.h", "#pragma once\n")
+    write(repo, "common/game/abs_double.h", "#pragma once\n")
+    write(repo, "common/daedalus/vm.h", '#include "../../../sdk/content/native/common/daedalus/vm.h"\n')
+
+    sdk_root = repo / "sdk/content/native"
+    for rel_path, content in [
+        ("common/daedalus/helper.h", "#pragma once\n"),
+        ("common/daedalus/sub/detail.h", '#pragma once\n#include "../helper.h"\n'),
+        ("common/game/sdkgame.h", "#pragma once\n"),
+        ("common/daedalus/vm.h", '#pragma once\n#include "sub/detail.h"\n#include "../game/sdkgame.h"\n'),
+        (
+            "common/graphics/sdkmesh.cpp",
+            '#include "../game/sdkgame.h"\n'
+            '#include "../../../../../Jivat/common/game/gamescript.h"\n',
+        ),
+    ]:
+        p = sdk_root / rel_path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content)
+
+    abs_single = (repo / "Jivat/common/game/abs_single.h").resolve().as_posix()
+    abs_double = "/" + (repo / "Jivat/common/game/abs_double.h").resolve().as_posix()
+    write(
+        repo,
+        "common/graphics/mesh.cpp",
+        '#include "daedalus/vm.h"\n'
+        '#include "..h"\n'
+        '#include "game/..h"\n'
+        '#include "../../outside.h"\n'
+        '#include "../../../outside.h"\n'
+        '#include "../../../../outside.h"\n'
+        '#include "/nonexistent/outside.h"\n'
+        '#include "//nonexistent/outside.h"\n'
+        '#include "../../../Jivat/common/game/reenter_a.h"\n'
+        '#include "../Jivat/common/game/reenter_b.h"\n'
+        f'#include "{abs_single}"\n'
+        f'#include "{abs_double}"\n',
+    )
+
+    orig_resolve = Path.resolve
+    resolve_calls: list[Path] = []
+
+    def spy_resolve(self: Path, strict: bool = False) -> Path:
+        resolve_calls.append(self)
+        return orig_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", spy_resolve)
+    c = layers.census(repo / "Jivat")
+
+    if os.name == "posix":
+        assert len(resolve_calls) == 1
+        assert orig_resolve(resolve_calls[0]) == orig_resolve(repo / "Jivat")
+
+    assert c["layer_of"]["common/game/..h"] == "rpg"
+    assert c["per_layer"]["platform"]["vm_transitive"] == 1
+    assert c["violation_edges"] == [
+        ["../sdk/content/native/common/graphics/sdkmesh.cpp", "../sdk/content/native/common/game/sdkgame.h"],
+        ["../sdk/content/native/common/graphics/sdkmesh.cpp", "common/game/gamescript.h"],
+        ["common/graphics/mesh.cpp", "common/daedalus/vm.h"],
+        ["common/graphics/mesh.cpp", "common/game/..h"],
+        ["common/graphics/mesh.cpp", "common/game/abs_double.h"],
+        ["common/graphics/mesh.cpp", "common/game/abs_single.h"],
+        ["common/graphics/mesh.cpp", "common/game/reenter_a.h"],
+        ["common/graphics/mesh.cpp", "common/game/reenter_b.h"],
+    ]
+
+
+@pytest.mark.parametrize("mode", ["file", "dir", "sdk_native", "sdk_root", "top_level"])
+def test_symlink_fallback_resolves_targets(tmp_path, monkeypatch, mode):
+    repo = tmp_path / "repo"
+    write(repo, "common/game/gamescript.h", "#pragma once\n")
+
+    expected_edges: list[list[str]] = []
+    if mode == "file":
+        _try_symlink(repo / "Jivat/common/game/gamescript.h", repo / "Jivat/common/graphics/link_game.h")
+        write(repo, "common/graphics/mesh.cpp", '#include "link_game.h"\n')
+        expected_edges = [["common/graphics/mesh.cpp", "common/game/gamescript.h"]]
+    elif mode == "dir":
+        _try_symlink(repo / "Jivat/common/game", repo / "Jivat/common/graphics/linked_dir", is_dir=True)
+        write(repo, "common/graphics/mesh.cpp", '#include "linked_dir/gamescript.h"\n')
+        expected_edges = [["common/graphics/mesh.cpp", "common/game/gamescript.h"]]
+    elif mode == "sdk_native":
+        _try_symlink(repo / "Jivat", repo / "sdk/content/native", is_dir=True)
+        write(repo, "common/graphics/mesh.cpp", '#include "../../../sdk/content/native/common/game/gamescript.h"\n')
+        expected_edges = [
+            ["../sdk/content/native/common/graphics/mesh.cpp", "common/game/gamescript.h"],
+            ["common/graphics/mesh.cpp", "common/game/gamescript.h"],
+        ]
+    elif mode == "sdk_root":
+        real_sdk = tmp_path / "real_sdk"
+        native_vm = real_sdk / "content/native/common/daedalus/vm.h"
+        native_vm.parent.mkdir(parents=True)
+        native_vm.write_text("#pragma once\n")
+        _try_symlink(real_sdk, repo / "sdk", is_dir=True)
+        write(repo, "common/graphics/mesh.cpp", '#include "../../../sdk/content/native/common/daedalus/vm.h"\n')
+        expected_edges = []
+    elif mode == "top_level":
+        _try_symlink(repo / "Jivat/common", repo / "Jivat/alias", is_dir=True)
+        write(repo, "common/graphics/mesh.cpp", '#include "alias/game/gamescript.h"\n')
+        expected_edges = [["common/graphics/mesh.cpp", "common/game/gamescript.h"]]
+
+    orig_resolve = Path.resolve
+    resolve_calls: list[Path] = []
+
+    def spy_resolve(self: Path, strict: bool = False) -> Path:
+        resolve_calls.append(self)
+        return orig_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", spy_resolve)
+    c = layers.census(repo / "Jivat")
+    assert len(resolve_calls) > 1
+    assert c["violation_edges"] == expected_edges
+
+
+def test_decl_cache_equivalence_and_immutability(repo):
+    write(repo, "common/graphics/foo.h", "class Foo { public: void m(); };\n")
+    write(repo, "common/game/foo.cpp", '#include "graphics/foo.h"\nvoid Foo::m() {}\n')
+    expected = layers.census(repo / "Jivat")
+
+    cache: dict = {}
+    cold = layers.census(repo / "Jivat", decl_cache=cache)
+    assert cold == expected
+    assert cache
+    for val in cache.values():
+        assert isinstance(val, tuple) and len(val) == 2
+        assert isinstance(val[0], tuple) and isinstance(val[1], tuple)
+
+    cold["foreign_definition_list"][0]["line"] = 999
+    cold["foreign_definition_list"].clear()
+
+    warm = layers.census(repo / "Jivat", decl_cache=cache)
+    assert warm == expected
+
+
+def test_check_reuses_decl_cache_across_revisions(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "config", "user.email", "agent@example.invalid")
+    git(tmp_path, "config", "user.name", "agent")
+
+    unchanged = {
+        "common/daedalus/vm.h": "#pragma once\n// unique vm.h\n",
+        "common/import/loader.h": '#pragma once\n// unique loader.h\n#include "daedalus/vm.h"\n',
+        "common/game/gamescript.h": "#pragma once\n// unique gamescript.h\n",
+        "common/graphics/mesh.h": "#pragma once\n// unique mesh.h\n",
+        "common/world/world.h": '#pragma once\n// unique world.h\n#include "graphics/mesh.h"\n',
+    }
+    for path, content in unchanged.items():
+        write(tmp_path, path, content)
+    mesh_v1 = '// unique mesh.cpp v1\n#include "mesh.h"\n'
+    write(tmp_path, "common/graphics/mesh.cpp", mesh_v1)
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "base")
+    base = git(tmp_path, "rev-parse", "HEAD").strip()
+
+    mesh_v2 = '// unique mesh.cpp v2\n#include "mesh.h"\n'
+    extra_h = "#pragma once\n// unique extra.h\n"
+    write(tmp_path, "common/graphics/mesh.cpp", mesh_v2)
+    write(tmp_path, "common/graphics/extra.h", extra_h)
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "modify one add one")
+
+    seen: list[str] = []
+    orig_cpp_decl = layers.cpp_declarations
+
+    def spy_cpp_decl(text: str):
+        seen.append(text)
+        return orig_cpp_decl(text)
+
+    monkeypatch.setattr(layers, "cpp_declarations", spy_cpp_decl)
+    assert layers.check(tmp_path, base) == 0
+    capsys.readouterr()
+
+    counts = Counter(seen)
+    for content in unchanged.values():
+        assert counts[content] == 1
+    assert counts[mesh_v1] == 1
+    assert counts[mesh_v2] == 1
+    assert counts[extra_h] == 1
+    assert len(seen) == len(unchanged) + 3
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "content", "detail"),
+    [
+        ("common/game/leak.cpp", "void leak() { VirtualObject v; }\n", "uses VirtualObject"),
+        ("common/graphics/leak_inc.cpp", '#include "import/worldsource.h"\n', "includes import/worldsource.h"),
+    ],
+)
+def test_check_preserves_working_tree_source_object_leaks(tmp_path, monkeypatch, capsys, rel_path, content, detail):
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "config", "user.email", "agent@example.invalid")
+    git(tmp_path, "config", "user.name", "agent")
+    write(tmp_path, "common/graphics/mesh.h", "#pragma once\n")
+    write(tmp_path, "common/graphics/mesh.cpp", '#include "mesh.h"\n')
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "clean base")
+    base = git(tmp_path, "rev-parse", "HEAD").strip()
+    assert layers.check(tmp_path, base) == 0
+    capsys.readouterr()
+
+    # Uncommitted working-tree leak must never be masked by clean git revisions.
+    write(tmp_path, rel_path, content)
+    assert layers.check(tmp_path, base) == 1
+    out = capsys.readouterr().out
+    assert "::error::Original world objects are import-only." in out
+    assert f"{rel_path} {detail}" in out
