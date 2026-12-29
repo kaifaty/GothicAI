@@ -16,6 +16,7 @@
 //   7. Example package `mods/examples/sluice_gate_demo` end-to-end execution via ModHost + HeadlessWorldAdapter
 
 #include "commandline.h"
+#include "game/gamerules.h"
 #include "game/gamesession.h"
 #include "game/serialize.h"
 #include "gothic.h"
