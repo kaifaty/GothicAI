@@ -198,7 +198,7 @@ class Gothic final : public GameServices, public GameHost {
     void         setBenchmarkMode(Benchmark b);
 
     LoadState    checkLoading() const;
-    bool         finishLoading();
+    bool         finishLoading(bool gameParity = true);
     bool         portalTransit() const { return inPortal; }
     void         startLoad(std::string_view banner, const std::function<std::unique_ptr<GameSession>(std::unique_ptr<GameSession>&&)> f,
                            bool portal=false);
@@ -345,9 +345,7 @@ class Gothic final : public GameServices, public GameHost {
     std::thread                             loaderTh;
     std::exception_ptr                      baseLoadError;
     std::atomic<LoadState>                  loadingFlag{LoadState::Idle};
-#if defined(__GLIBC__)
     bool                                    loadingWorld = false;
-#endif
 
     std::unique_ptr<GameSession>            game, pendingGame;
     modkit::ContentRegistry                 frontendRegistry;

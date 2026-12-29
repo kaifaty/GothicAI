@@ -241,6 +241,7 @@ jobs:
           )
           cmake --build Jivat/build --target \
             engine-platform-link engine-island gothic-island-program-test gothic-standalone-game-contract \
+            gothic-postload-trim-contract \
             Gothic2Notr engine-game storygraph-ou \
             content-convert \
             gothic-body-runner \
@@ -398,6 +399,7 @@ jobs:
           tests=(
             gothic-island-program-test
             gothic-standalone-game-contract
+            gothic-postload-trim-contract
             gothic-ai-bridge-contract
             gothic-ai-chesttake-contract
             gothic-ai-chronicle-contract

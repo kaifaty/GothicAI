@@ -6,6 +6,7 @@
 
 #include "commandline.h"
 #include "gothic.h"
+#include "loadprobe.h"
 #include "frameprofile.h"
 #include "gamemusic.h"
 #include "resources.h"
@@ -393,6 +394,7 @@ private:
     // The rendered game announces the loaded world here (Gothic::finishLoading): with --game-parity the AI
     // bridge counts the important dialogs around a -nointro hero as told, as the game does.
     gothic.onWorldLoaded();
+    LoadProbe::reclaimPostLoadMemory({.isLoad = true, .succeeded = true, .gameParity = opts.gameParity});
   }
 
   void setupPlayer() {
@@ -411,7 +413,7 @@ private:
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
       state=gothic.checkLoading();
     }
-    if(!gothic.finishLoading() || state!=Gothic::LoadState::Finalize)
+    if(!gothic.finishLoading(opts.gameParity) || state!=Gothic::LoadState::Finalize)
       throw std::runtime_error("headless world change failed");
     setupPlayer();
     BodyObservations::disable();

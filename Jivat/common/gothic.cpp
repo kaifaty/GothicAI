@@ -17,11 +17,6 @@
 #include <set>
 #include <sstream>
 
-#if defined(__GLIBC__)
-#include <chrono>
-#include <malloc.h>
-#endif
-
 #include "basestore.h"
 #include "contentcensus.h"
 
@@ -910,32 +905,23 @@ Gothic::LoadState Gothic::checkLoading() const {
   return loadingFlag.load();
   }
 
-bool Gothic::finishLoading() {
+bool Gothic::finishLoading(bool gameParity) {
   auto state = checkLoading();
   if(state!=LoadState::Finalize && state!=LoadState::FailedLoad && state!=LoadState::FailedSave)
     return false;
   if(loadingFlag.compare_exchange_strong(state,LoadState::Idle)){
     loaderTh.join();
     inPortal=false;
+    const bool isLoad = std::exchange(loadingWorld,false);
     if(baseLoadError) std::rethrow_exception(std::exchange(baseLoadError,{}));
-#if defined(__GLIBC__)
-    const bool loadedWorld = state==LoadState::Finalize && loadingWorld && pendingGame!=nullptr;
-#endif
+    const bool loadSucceeded = (state==LoadState::Finalize) && isLoad && (pendingGame!=nullptr);
     if(pendingGame!=nullptr)
       game = std::move(pendingGame);
     if(world()) world()->adoptComponentThread();
     saveTex = Texture2d();
     loadTex = Texture2d();
     onWorldLoaded();
-#if defined(__GLIBC__)
-    const char* trim = std::getenv("JIVAT_MALLOC_TRIM");
-    if(loadedWorld && (trim==nullptr || std::strcmp(trim,"0")!=0)) {
-      const auto started = std::chrono::steady_clock::now();
-      malloc_trim(0);
-      const auto elapsed = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
-      Log::i("malloc_trim after world load: ",elapsed," ms");
-      }
-#endif
+    LoadProbe::reclaimPostLoadMemory({.isLoad=isLoad,.succeeded=loadSucceeded,.gameParity=gameParity});
     return true;
     }
   return false;
@@ -965,9 +951,7 @@ void Gothic::implStartLoadSave(std::string_view banner,
   if(!loadingFlag.compare_exchange_strong(zero,one)){
     return; // loading already
     }
-#if defined(__GLIBC__)
   loadingWorld = load;
-#endif
 
   onStartLoading();
   auto g = clearGame().release();
@@ -1027,6 +1011,7 @@ void Gothic::cancelLoading() {
   if(loadingFlag.load()!=LoadState::Idle){
     loaderTh.join();
     inPortal=false;
+    loadingWorld=false;
     loadingFlag.store(LoadState::Idle);
     // the loader may have finished a session: hand it over, so the caller unloads it
     // while Gothic::inst() is valid, not ~Gothic after the instance is gone

@@ -242,6 +242,16 @@ The runner's final JSON status remains in `game.log`. `report.md` and `report.js
 as `headless lockstep`, `window` or `offscreen` and include the game's wall seconds; stdout still prints
 `bench: game ran N s`.
 
+On Linux with glibc, `gothic-body-runner --game-parity` aligns post-load `malloc_trim(0)` memory
+reclamation with the windowed game via `LoadProbe::reclaimPostLoadMemory` after successful world loads
+(saves, failed loads, non-glibc platforms, and non-parity runner workflows do not trim). Set
+`JIVAT_MALLOC_TRIM=0` or `OPENGOTHIC_MALLOC_TRIM=0` (`JIVAT_MALLOC_TRIM` takes precedence when non-empty)
+to disable trimming. Each trim emits `malloc_trim after world load:` with separate `peak_rss_mb`,
+`pre_rss_mb`, `post_rss_mb`, `uordblks_bytes`, `hblkhd_bytes`, and trim `ms` diagnostics; when
+`JIVAT_LOADPROBE=1` is set, `[loadprobe-malloc]` also records `uordblks_bytes`, `hblkhd_bytes`, and
+`peak_rss_mb` alongside `malloc_in_use_mb` and `malloc_allocated_mb`. Cold `NEWWORLD` and repeated
+reload RSS parity checks on real game assets remain tracked in #2744.
+
 ### Offscreen (`TEMPEST_OFFSCREEN`)
 
 `TEMPEST_OFFSCREEN=1` (Linux/Vulkan; macOS ignores it) runs the windowed game without a window. Tempest
@@ -258,7 +268,8 @@ with windowed benches. `scripts/ryzen.sh` runs benches offscreen by default; `RY
 the other [window conditions](../../docs/ryzen.md#how-it-works-now) bring the window back. Explicit `TEMPEST_OFFSCREEN=1` keeps `quiet` offscreen unless a visible window or presentation timing is requested. `metrics.csv.wall_ms` records elapsed wall time per frame; heartbeat events retain wall time and total steps every 10 s, so offscreen frame throughput can be checked without presentation FPS.
 [Note](../../reports/compute/2026-11-09-offscreen-bench/README.md).
 
-For performance comparisons use one exclusive Ryzen reservation for both takes. Use `BENCH_HOST=ryzen scripts/perf.sh` for FPS.
+For performance comparisons use one exclusive Ryzen reservation for both takes; do not compare timings
+from shared functional runs. Use `BENCH_HOST=ryzen scripts/perf.sh` for FPS.
 `host.txt` and the report header identify the host, including `dev-ubuntu` when its SSH alias is overridden.
 
 `melee-stunned-strike` — short test of logic: entering evasion forward in heavy armor plays `T_1HROLLHEAVYF` (price 30, window 40–390 ms), then one short direct hit of the hero on the stunned bandit goes the usual way.  `bench.log` – rollover name, one hit, animations and distance; in `body_combat` — `stun_bonus=1.5`, `backstab_mult=1`, `charge_mult=1`. `stun-drift` shows the movement of the root of the target. We need `JIVAT_CONTENT` with `anim-strikes`; launch: `WORLD=NEWWORLD.ZEN JIVAT_BODY_TRACE=1 MELEE_DODGE=1 MELEE_CHARGE=1 MELEE_STAGGER=1 MELEE_STAMINA=1 BENCH_HOST=ryzen scripts/bench.sh melee-stunned-strike`.
