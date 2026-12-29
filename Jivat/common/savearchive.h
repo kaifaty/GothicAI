@@ -49,6 +49,7 @@ class SaveArchive {
 
     void copyEntryFrom(SaveArchive& source,const std::string& name);
     std::span<const uint8_t> readBlob(const std::string& name);
+    uint64_t remainingBytes() const { return entryBuf.size()-readOffset; }
     std::optional<uint64_t> entrySize(const char* name);
     std::vector<std::string> entryNames(); // of an archive opened for reading
 

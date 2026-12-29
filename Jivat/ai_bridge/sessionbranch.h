@@ -53,5 +53,6 @@ class SessionBranch final {
     std::string saveRecord;      // written into the next save
     bool        pendingSession  = false;
     bool        pendingFromSave = false;
-    std::string pendingRecord;   // read from the loaded save
+    std::string pendingParent;
+    int64_t     pendingParentSeq = 0;
   };

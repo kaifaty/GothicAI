@@ -1606,7 +1606,8 @@ add_custom_target(check-modkit-phase5
 
 # Phase R1 standalone RPG contract (UTF-8 GthFont, kind="game", ModGameRules, --game session & v58 save without Gothic II).
 add_executable(gothic-standalone-game-contract EXCLUDE_FROM_ALL tests/standalone_game_contract.cpp)
-target_link_libraries(gothic-standalone-game-contract PRIVATE Jivat)
+target_link_libraries(gothic-standalone-game-contract PRIVATE Jivat AiBridge)
+target_include_directories(gothic-standalone-game-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
 target_compile_definitions(gothic-standalone-game-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 if(NOT MSVC)
   target_compile_options(gothic-standalone-game-contract PRIVATE -Wall -Wconversion -Werror)
