@@ -89,3 +89,29 @@ outweigh the numeric gain. Use the 4 cm trial as the adaptive reference
 in #3185 and test the repeating material separately in #3138. No game
 run, new collision, or installation change. The local comparison sheet
 and CSV are in `~/.local/share/gothic-ai/relief3137/3184/result/`.
+
+### Scope after the five-way comparison (#3186)
+
+Keep regional-52 unchanged at Akil. In the [comparison](rocks.md), only
+A shortened both fitted chords without sharp new bends. Its 4 cm offset
+also shortened the independent ridge chord from 469 to 242 px. The
+visible grass edge stayed straight and all five far chords stayed at
+413 px. C and E broke the near line at the cost of abrupt corners.
+Splitting the flag-148 occluder in cell `5_0` would still violate the
+[editor's protection](../../../scripts/content/world/relief_profile.py).
+
+No candidate advances to a game pair. There is no new overlay to remove,
+recook or install. Collision, supports, passage, grass and the physical
+[shadow](shadow.md) remain as in [regional-52](regions.md). No new
+GPU, memory, movement or LOD measurements were taken. The 57-key runs
+cannot establish a performance delta for this decision.
+
+| Follow-up | What to check |
+|---|---|
+| #3139 | Retain the [arch correction](profile.md) in `4_-1`. Inspect the arch, waterfall and shoulder against sky and water before considering another local edit. Protect the opening, channel and ground contacts. |
+| #3138 | Trace repeated rectangular fractures across the two tiers in ledge-fade and ledge-far. Vary placement of the existing maps together and check another STEIN_02/03 site. |
+| #3140 | Separate snow projection and brightness from the wedge silhouette. Keep the five original snow keys and the 24 unresolved boulders in the control. |
+| #3141 | Check the repeated canyon ledge in matte and colour before changing any rock. Protect temple masonry UVs and steps. |
+
+The independent hybrid is a candidate for new assets only. Its shape
+and topology checks do not authorize replacing existing world geometry.
