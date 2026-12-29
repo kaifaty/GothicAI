@@ -41,7 +41,7 @@ from .journal import Journal
 from .llm import LLMBackend, LLMError, Message, Tool, ToolCall, open_ahead
 from .people_knowledge import rumor_subject
 from .protocol import DialogChosen, GameMessage, Hello, Loading, Session, Snapshot, WorldLoaded
-from .story import StoryPatches
+from .story import StoryPatches, uses_default_ops
 from .turn import ToolOutcome
 from .validator import DIRECTOR_PREFIX, Rules, Story, names_in, validate
 
@@ -1230,6 +1230,8 @@ class Amends:
                 await self._settle_locked(s, token=token, gold=agreed_gold)
 
     def patches_nodes(self) -> set[str]:
+        if uses_default_ops(self.patches):
+            return set(self.patches.active_nodes())
         nodes: set[str] = set()
         for op in self.patches.ops():
             kind = op.get("op")
