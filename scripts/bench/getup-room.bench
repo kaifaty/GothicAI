@@ -2,8 +2,9 @@
 # canopy at 130 cm and shut in a box 100 cm high. Each on the face and on the back. The canopy and the box come when the
 # body rests, the wall and the step stand there before the fall. `getup_room` in events.jsonl gives how they lay, where they
 # stood up, how far aside, how deep in a box they were, the feet and the first steps, the damage and the second faints.
-# Four cases are shot every 100 ms on the rise (`-r00`...). A box opens after 2 s, or after 5 s, when they have got up as they could. `-loaded`: the one who lies is saved and
-# loaded first. The hero does the open floor, the wall and the canopy too. A new game in NEWWORLD.ZEN.
+# Four cases are shot every 100 ms on the rise (`-r00`...). A box opens after 2 s, or after 5 s, when they have got up as
+# they could. `-loaded`: the one who lies is saved and loaded first. The hero does the open floor, the wall and the canopy
+# too. A new game in NEWWORLD.ZEN.
 # @timeout 1200
 seed 24010
 cheat god

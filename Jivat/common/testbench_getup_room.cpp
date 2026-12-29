@@ -185,7 +185,8 @@ void getupRoomFields(GetupRoom& room,World& world) {
     return;
     }
   if(room.released==0) {
-    room.released=now;room.jump=(hips-room.pelvis).length();room.up=npc.position();room.returned=npc.ragdollQuestReturnCount()!=room.returns;
+    room.released=now;room.up=npc.position();room.jump=(hips-room.pelvis).length();
+    room.returned=npc.ragdollQuestReturnCount()!=room.returns;
     }
   const auto in=bodyDepth(room,npc);
   auto&      worst=npc.isRagdollBlending() ? room.insideBlend : room.inside;
