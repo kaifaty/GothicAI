@@ -38,6 +38,28 @@ For a server session, the host assigns a body to a player slot, calls `bindInput
 
 **Plan and log.** M3 (#2793) starts with locomotion, turning and jump. Leave sources unbound to use local input alone. Run `check-standalone-game` for two sources and `scripts/island.sh` for the platform-only route.
 
+### Participant events
+
+**How it works now.** For server gameplay, bind each slot with
+`bindInput(slot, participant, party)`. The host supplies stable nonzero participant
+IDs and stable party IDs for the lifetime of the save. Zero party means solo.
+A movement-only binding has no participant and cannot dispatch SDK events.
+Use `dispatchModEvent(source, object, event, deliver)` after authorizing the
+interaction. The host chooses the event and object. The session checks the
+source, controlled body and object existence. Its delivery callback receives
+the intended input source and event after commit. Route by that source and
+discard replies if the connection has gone away.
+
+**Limits.** The host owns authentication, party membership, reach and game-specific
+permissions. The session supplies no transport or persistent account directory.
+Use ordinary events to omit participant privileges. Scoped state lives in
+the package save bucket. The [SDK reference](../sdk/v4/api.md#query) describes
+access, migration limits and an example.
+
+**Plan and log.** M9 (#2800) adds participant context, scoped state and
+addressed events. `check-standalone-game` exercises two players in the external
+meadow package and reconnects a participant in a different slot.
+
 ### Fixed-step RPG server sessions
 
 **How it works now.** Create a [GameSession](../Jivat/common/game/gamesession.h) with headless resources and `Mode::Server`. The host calls `advanceServer` with elapsed milliseconds from its own clock. Each 16 ms step waits for the physics readiness check, invokes the host's ordered command batch once, then advances the clock, rules, world, mods and animation. A missed terrain deadline consumes no commands. At most four steps run per call. Longer stalls drop excess whole steps and retain the fraction below 16 ms.

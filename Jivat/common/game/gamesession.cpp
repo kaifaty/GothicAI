@@ -219,6 +219,8 @@ void GameSession::HeroStorage::putToWorld(World& owner, std::string_view wayPoin
 
 
 struct GameSession::Input {
+  uint32_t                     participant = 0;
+  uint32_t                     party = 0;
   PlayerId                     slot;
   modkit::EntityId             body;
   PlayerControl                control;
@@ -1014,21 +1016,46 @@ bool GameSession::tick(uint64_t dt) {
   return step(dt,nullptr);
   }
 
-uint32_t GameSession::bindInput(PlayerId id) {
-  if(cam || nextSource==0)
+uint32_t GameSession::bindInput(PlayerId id, uint32_t participant, uint32_t party) {
+  if(cam || nextSource==0 || (party && !participant))
     return 0;
   auto* npc = controlledNpc(id);
   if(!npc)
     return 0;
   for(auto& entry:inputs)
-    if(entry.second->slot==id)
+    if(entry.second->slot==id || (participant && entry.second->participant==participant))
       return 0;
   auto input = std::make_unique<Input>();
   input->slot = id;
+  input->participant = participant;
+  input->party = party;
   input->body = npc->entityId();
   const auto source = nextSource++;
   inputs.emplace(source,std::move(input));
   return source;
+  }
+
+bool GameSession::dispatchModEvent(uint32_t source, modkit::EntityId object, const modkit::ModEvent& event,
+                                   const std::function<void(uint32_t,const modkit::ModEvent&)>& deliver) {
+  const auto sender = inputs.find(source);
+  if(!wrld || sender==inputs.end() || !deliver)
+    return false;
+  const auto& input = *sender->second;
+  modkit::RealWorldAdapter adapter(*wrld);
+  if(object.valid() && !adapter.entityExists(object))
+    return false;
+  modkit::ModHost::Participant ctx{input.participant,input.party,input.body,object,{},deliver};
+  for(const auto& [route,binding]:inputs) {
+    if(route!=source && (!input.party || binding->party!=input.party))
+      continue;
+    auto* actor = controlledNpc(binding->slot);
+    if(actor && actor->entityId()==binding->body)
+      ctx.routes.emplace(binding->participant,route);
+    }
+  if(!ctx.player || !ctx.actor.valid() || !ctx.routes.contains(ctx.player))
+    return false;
+  modRuntime.emitEvent(adapter,event,0,&ctx);
+  return true;
   }
 
 bool GameSession::submitInput(uint32_t source, uint64_t stepId, const PlayerCommand& command) {

@@ -539,6 +539,14 @@ void testServerRegions(Gothic& gothic) {
   CHECK(east->target() == second && !east->hasPerc(PERC_ASSESSDAMAGE));
   }
 
+void checkHeroQuery(GameSession& session, modkit::EntityId expected) {
+  modkit::RealWorldAdapter adapter(*session.world());
+  auto& host = session.modHost();
+  host.stateStore().erase("empty_game", "observed_hero");
+  host.emitEvent(adapter, {"empty_game:query_hero", {}});
+  CHECK(host.stateStore().get("empty_game", "observed_hero") == modkit::ItemPropValue(int64_t(expected.raw)));
+  }
+
 void testServerInputs(Gothic& gothic) {
   GameSession session("meadow.zen", gothic.createStandaloneRules(), GameSession::Mode::Server);
   auto* world = session.world();
@@ -549,10 +557,48 @@ void testServerInputs(Gothic& gothic) {
   if(!first || !second)
     return;
   const auto p1 = PlayerId(2), p2 = PlayerId(3);
-  CHECK(world->assignPlayer(p1, *first) && world->assignPlayer(p2, *second));
-  const auto one = session.bindInput(p1), two = session.bindInput(p2);
+  checkHeroQuery(session, {});
+  CHECK(world->assignPlayer(p1, *first));
+  CHECK(first->entityId().valid());
+  checkHeroQuery(session, first->entityId());
+  CHECK(world->assignPlayer(p2, *second));
+  checkHeroQuery(session, {});
+  const auto one = session.bindInput(p1, 11, 7);
+  CHECK(!session.bindInput(p2, 11, 7));
+  const auto two = session.bindInput(p2, 22, 7);
   CHECK(one && two && one != two);
   CHECK(!session.bindInput(p1));
+  std::vector<uint32_t> delivered;
+  const auto notify = [&](uint32_t route, const modkit::ModEvent& event) {
+    CHECK(event.name == "empty_game:notice");
+    CHECK(std::get<std::string>(event.payload.at("value")) == "ready");
+    delivered.push_back(route);
+    };
+  // The host chooses the object. Spoofed player, actor and party fields are just data.
+  const modkit::ModEvent visit{"empty_game:visit", {{"player",int64_t(22)}, {"party",int64_t(9)},
+                                                   {"actor",int64_t(second->entityId().raw)}}};
+  const auto object = first->entityId();
+  CHECK(!session.dispatchModEvent(0, object, visit, notify));
+  CHECK(!session.dispatchModEvent(one, modkit::EntityId{999999}, visit, notify));
+  CHECK(session.dispatchModEvent(one, object, visit, notify));
+  CHECK(session.dispatchModEvent(two, object, visit, notify));
+  CHECK(delivered.size()==1 && delivered.front()==two);
+  auto& state = session.modHost().stateStore();
+  modkit::ModStateStore restored;
+  std::string err;
+  CHECK(restored.deserializeModJson("empty_game",state.serializeModJson("empty_game"),err));
+  auto flag = [&](const std::string& scope) { return restored.getScoped("empty_game",scope,"flag"); };
+  CHECK(flag("world")==modkit::ItemPropValue(true));
+  CHECK(flag("party:7")==modkit::ItemPropValue(true) && !flag("party:9"));
+  CHECK(flag("player:11")==modkit::ItemPropValue(true));
+  CHECK(flag("player:22")==modkit::ItemPropValue(false));
+  CHECK(flag("object:"+std::to_string(object.raw))==modkit::ItemPropValue(true));
+  CHECK(!flag("object:"+std::to_string(second->entityId().raw)));
+  CHECK(!restored.getScoped("empty_game","player:11","rollback"));
+  CHECK(restored.get("empty_game","nested")==modkit::ItemPropValue(true));
+  CHECK(restored.get("empty_game","shared_seen")==modkit::ItemPropValue(true));
+  CHECK(!restored.deserializeModJson("empty_game",R"({"scopes":{"player:0":{"flag":true}}})",err));
+  CHECK(flag("player:22")==modkit::ItemPropValue(false));
   first->setDirection(90.f);
   second->setDirection(90.f);
   PlayerCommand right, left, move;
@@ -585,6 +631,11 @@ void testServerInputs(Gothic& gothic) {
   CHECK(first->rotation() == 85.f && second->rotation() == 93.f);
   CHECK(session.submitInput(two, 92, left));
   CHECK(session.disconnectInput(two));
+  CHECK(!session.dispatchModEvent(two, object, visit, notify));
+  CHECK(session.dispatchModEvent(one, {}, {"empty_game:invalid",{}}, notify));
+  CHECK(state.get("empty_game","rejected")==modkit::ItemPropValue(true));
+  CHECK(delivered.size()==1);
+  checkHeroQuery(session, first->entityId());
   CHECK(!second->isPlayer() && !world->player(p2) && world->player(p1) == first);
   CHECK(!session.submitInput(two, 92, right));
   for(int i = 0; i < 30; ++i)
@@ -602,13 +653,19 @@ void testServerInputs(Gothic& gothic) {
   const auto released = first->position();
   CHECK(session.disconnectInput(one));
   CHECK(world->assignPlayer(p2, *second));
-  const auto replacement = session.bindInput(p2);
+  // Player 11 reconnects in player 22's former slot and controls a different body.
+  const auto replacement = session.bindInput(p2, 11, 8);
+  CHECK(session.dispatchModEvent(replacement, {}, {"empty_game:rejoin",{}}, notify));
+  CHECK(state.get("empty_game","rejoined")==modkit::ItemPropValue(true));
   CHECK(replacement && replacement != one && replacement != two);
+  CHECK(!session.dispatchModEvent(two, object, visit, notify));
   CHECK(!session.submitInput(one, session.nextInputStep(), right));
   for(int i = 0; i < 30; ++i)
     session.advanceServer(16, {});
   CHECK(distance(*first, released) < 5.f);
   CHECK(world->releasePlayer(p2));
+  CHECK(!session.dispatchModEvent(replacement, object, visit, notify));
+  checkHeroQuery(session, {});
   auto detached = session.clearWorld();
   CHECK(detached && !session.disconnectInput(replacement));
   }
@@ -652,6 +709,7 @@ void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpG
   CHECK(session->player() != nullptr);
   CHECK(session->modHost().hasMods());
   CHECK(session->modHost().activeGameId() == "empty_game");
+  checkHeroQuery(*session, session->player()->entityId());
 
   auto* player = session->player();
   const auto startPos = player->position();
@@ -734,6 +792,54 @@ int main(int argc, char** argv) {
     testManifestAndLoadOrder(repoRoot);
     testStandaloneMenu();
     prepareStandalonePackage(repoRoot, tmpDir, "examples/empty_game");
+    std::ofstream(tmpDir / "scripts" / "main.luau", std::ios::app) << R"(
+events.on("empty_game:query_hero", function()
+  assert(query.participant() == nil)
+  assert(not pcall(state.get_scoped, "player", "flag"))
+  state.set("observed_hero", query.hero_id())
+end)
+events.on("empty_game:nested", function()
+  state.set("nested", query.participant() == nil)
+end)
+events.on("empty_game:visit", function(payload)
+  local c = assert(query.participant())
+  assert(c.party == 7 and c.object)
+  assert(not pcall(state.get_scoped, "player:22", "flag"))
+  if c.player == 11 then
+    assert(c.actor == c.object and payload.actor ~= c.actor)
+    assert(not pcall(world.transaction, function(tx)
+      tx:set_scoped("player", "rollback", true)
+      tx:notify(22, "empty_game:notice", "ready")
+      tx:notify(99, "empty_game:notice", "forbidden")
+    end))
+    assert(world.transaction(function(tx)
+      tx:set_scoped("world", "flag", true)
+      tx:set_scoped("party", "flag", true)
+      tx:set_scoped("object", "flag", true)
+      tx:set_scoped("player", "flag", true)
+      tx:notify(22, "empty_game:notice", "ready")
+      tx:emit_event("empty_game:nested", {})
+    end))
+  else
+    assert(state.get_scoped("world", "flag") and state.get_scoped("party", "flag"))
+    assert(state.get_scoped("object", "flag") and state.get_scoped("player", "flag") == nil)
+    assert(world.transaction(function(tx) tx:set_scoped("player", "flag", false) end))
+    state.set("shared_seen", true)
+  end
+end)
+events.on("empty_game:rejoin", function()
+  assert(query.participant().player == 11 and query.participant().party == 8)
+  assert(state.get_scoped("world", "flag") == true)
+  assert(state.get_scoped("player", "flag") == true)
+  assert(state.get_scoped("party", "flag") == nil)
+  state.set("rejoined", true)
+end)
+events.on("empty_game:invalid", function()
+  assert(not pcall(state.get_scoped, "object", "flag"))
+  assert(not pcall(world.transaction, function(tx) tx:notify(22, "empty_game:notice", "offline") end))
+  state.set("rejected", true)
+end)
+)";
     testStandaloneSessionAndSave(repoRoot, tmpDir, false);
     prepareStandalonePackage(repoRoot, tmpDir, "fixtures/solar_clock");
     testStandaloneSessionAndSave(repoRoot, tmpDir, true);

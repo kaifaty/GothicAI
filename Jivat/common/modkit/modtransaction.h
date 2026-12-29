@@ -63,6 +63,8 @@ class IWorldAdapter {
     virtual ~IWorldAdapter() = default;
 
     virtual EntityId heroId() const = 0;
+    // Public hero query must not pick a local view when several actors are controlled.
+    virtual EntityId solePlayerId() const { return heroId(); }
     virtual bool     entityExists(EntityId id) const = 0;
 
     virtual size_t   itemCount(EntityId entity, std::string_view canonicalItemId,
@@ -262,7 +264,8 @@ class TxPlan final {
     void addModifyGold(EntityId entity, int64_t delta);
     void addXp(EntityId entity, int32_t amount);
     void addModifyAttr(EntityId entity, std::string attrName, int32_t delta);
-    void addSetState(std::string key, ItemPropValue value);
+    void addSetState(std::string key, ItemPropValue value, std::string scope = {});
+    std::vector<std::pair<uint32_t,ModEvent>> notifications;
     void addOpenDoor();
     void addComponentTimer(std::string event, uint32_t delay, std::string value);
     bool stageComponent(const ComponentType& type, ComponentUpdate& result, std::string& error) const;
