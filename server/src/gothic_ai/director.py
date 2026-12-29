@@ -28,13 +28,12 @@ from .gamedata.storygraph import Expr, Node, StoryGraph, render, walk
 from .journal import Journal
 from .llm import LLMBackend, LLMError, Message, Tool, ToolCall, open_ahead
 from .protocol import GameMessage, Loading, Session, WorldLoaded
-from .story import StoryPatches
+from .story import StoryPatches, applied_patches
 from .validator import (
     DIRECTOR_PREFIX,
     ENDINGS,
     LOG_RUNNING,
     Caps,
-    Patches,
     Rules,
     Story,
     WorldState,
@@ -457,13 +456,13 @@ class Director:
         return WorldState.from_game(value)
 
     async def story(self) -> Story:
-        return Story(self.graph, await self.world(), Patches.of(self.patches.ops()))
+        return Story(self.graph, await self.world(), applied_patches(self.patches))
 
     async def _fresh_story(self, quest: str) -> Story:
         story = await self.story()
         if self.book is not None and quest in self.book.all():
             state = story.state.merge(await self.book.world())
-            return Story(self.graph, state, Patches.of(self.patches.ops()))
+            return Story(self.graph, state, applied_patches(self.patches))
         return story
 
     def _still_broken(self, quest: str, story: Story, brief: Brief | None = None) -> bool:
@@ -543,7 +542,7 @@ class Director:
             book_state = await self.book.world()
             if not self._current(token):
                 return []
-            story = Story(self.graph, base.state.merge(book_state), Patches.of(self.patches.ops()))
+            story = Story(self.graph, base.state.merge(book_state), applied_patches(self.patches))
             blocked = next(
                 (
                     b
@@ -1025,7 +1024,7 @@ class Director:
             raise
         if not self._current(token):
             return None, ["ветка или мир изменились"]
-        story = Story(self.graph, story.state, Patches.of(self.patches.ops()))
+        story = Story(self.graph, story.state, applied_patches(self.patches))
         if not self._still_broken(brief.quest, story, brief):
             return None, ["причина правки больше не актуальна"]
         id = self._node_id(brief.quest, story)
@@ -1091,7 +1090,7 @@ class Director:
             raise
         if not self._current(token):
             return None, ["ветка или мир изменились"]
-        story = Story(self.graph, story.state, Patches.of(self.patches.ops()))
+        story = Story(self.graph, story.state, applied_patches(self.patches))
         if not self._still_broken(brief.quest, story, brief):
             return None, ["причина правки больше не актуальна"]
         errors = check_effects(effects, story.state.symbols, self.rules, None)

@@ -4,6 +4,10 @@ seed 73028
 cheat god
 set time 12 0
 world-check NEWWORLD.ZEN
+teleport portal NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 7000
+streaming wait
+teleport check here NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
 world-data story NEWWORLD.ZEN prepare
 world-data regional-door prepare
 character regional-prepare

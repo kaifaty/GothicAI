@@ -1327,7 +1327,53 @@ struct Cooking {
   Time born=0;
   };
 
+// Day runner only. A row closes the observed day and plans the following one.
+struct DemandDay {
+  uint32_t shop=0;
+  Time day=0;
+  int sold=0, shortfall=0, cash=0, closed=0, incoming=0;
+  int shelf=0, reserve=0, dueLoss=0, committed=0, wallet=0, wage=0, net=0;
+  int forecast=0, expected=0, target=0, ownCost=0, made=0;
+  const char* action="pause";
+  };
+
+struct ShopDemand {
+  int sold=0, cash=0, closed=0, incoming=0, target=0;
+  bool own=false;
+  int made=0;
+  std::map<uint32_t,int> refused;
+  std::array<int,3> sales{}, supply{};
+  unsigned days=0;
+
+  void close(DemandDay& row) {
+    row.made = made;
+    made = 0;
+    own = false;
+    row.sold = sold;
+    row.incoming=incoming;
+    row.cash=cash;
+    row.closed=closed;
+    for(const auto& item:refused)
+      row.shortfall+=item.second;
+    refused.clear();
+    sold=cash=closed=incoming=0;
+    sales[days%3]=row.sold+row.shortfall;
+    supply[days%3]=row.incoming;
+    ++days;
+    const int n=int(std::min(days,3u));
+    row.forecast=(sales[0]+sales[1]+sales[2]+n-1)/n;
+    row.expected=(supply[0]+supply[1]+supply[2])/n;
+    }
+  };
+
 struct Sim {
+  bool trackDemand=false, planDemand=false;
+  std::map<uint32_t,ShopDemand> demand;
+  std::vector<DemandDay> demandLog;
+  bool advanceExport=false, keepExportLot=true;
+  Time exportDue=0;
+  std::map<uint32_t,int> exportOrders; // One lot per producer. Bids encumber the purse until pickup.
+  std::set<uint32_t> exportWorked;
   static constexpr int64_t ExportPurse = 600;
   int64_t exportBudget=-1; // Village trial: the visiting buyer never replenishes this purse.
   bool fieldShift=false; // Village trial: the shop owns the output of a paid field hour.
@@ -1344,6 +1390,10 @@ struct Sim {
   struct {
     uint32_t shop=NoNpc, point=NoPoint, relief=NoNpc;
     Time seconds=0, remainder=0;
+    Time opening=0, creditedUntil=0, lastAttendance=0;
+    int reserved=0;
+    // Round cumulative attendance up per worker so an exit loses no fraction.
+    std::array<Time,2> carry{599,599};
     } counter;
   std::vector<uint8_t> civicSellers;
   std::vector<Time> nextRelief;

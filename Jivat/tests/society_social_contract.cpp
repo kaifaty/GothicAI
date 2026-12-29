@@ -2826,6 +2826,48 @@ int main() {
           const auto field = uint16_t(std::find(market.stateNames.begin(),market.stateNames.end(),"ZS_PICK_FP")-
                                       market.stateNames.begin());
           if(!reserve) {
+            {
+            Society::ShopDemand history;
+            // Each observation influences only the next day. A three-day drought clears the forecast.
+            const int expected[] = {6,6,6,4,2,0,2,4,6};
+            for(unsigned day=0;day<9;++day) {
+              history.sold = day>=3 && day<6 ? 0 : 6;
+              Society::DemandDay row;
+              history.close(row);
+              check(row.forecast==expected[day],"forecast follows a fall and recovery without future orders");
+              }
+            auto owner = town;
+            owner.trackDemand = owner.planDemand = true;
+            auto& plan = owner.demand[0];
+            plan.own = true;
+            plan.target = 4;
+            owner.s.now += 3600;
+            Society::detail::socialOnNeedFilled(owner,0,field,3600);
+            Society::detail::socialOnNeedFilled(owner,0,field,3600);
+            check(owner.s.social.merchantFood.at(0)==2 && owner.flows[0].ownLots==1 &&
+                  owner.flows[0].harvested==1 && !owner.flows[0].workPay && plan.made==2,
+                  "one owner block supplies the shelf once without wages or duplicate cargo");
+            auto requests = town;
+            requests.trackDemand = requests.planDemand = true;
+            const auto meal = Society::SocialAction::TradeBuyMeal;
+            requests.s.social.gold[6] = 40;
+            actAtShop(requests,meal,0,6);
+            actAtShop(requests,meal,0,6);
+            const auto& observed = requests.demand.at(0);
+            check(observed.refused.size()==1 && observed.refused.at(6)==1 && !observed.sold,
+                  "repeated funded requests for an unavailable meal count once");
+            requests.s.social.merchantFood[0] = 2;
+            actAtShop(requests,meal,0,6);
+            check(observed.refused.empty() && observed.sold==1 && requests.flows[0].shopMeals==1,
+                  "serving a waiting buyer replaces the refusal with a single actual sale");
+            requests.s.social.gold[5] = 0;
+            actAtShop(requests,meal,0,5);
+            requests.s.state[0] = sleepSt;
+            actAtShop(requests,meal,0,6);
+            check(observed.cash==1 && observed.closed==1 && observed.refused.empty() && observed.sold==1 &&
+                  requests.s.social.merchantFood.at(0)==1,
+                  "cash and service failures are distinct and add no funded demand");
+            }
             auto shift = town;
             auto& ledger = shift.s.social;
             ledger.goodsStock[5] = ledger.foodCargo[5] = 1;
@@ -3204,6 +3246,57 @@ int main() {
           village.s.now += 7*Society::DaySeconds;
           Society::detail::onSocialEvent(village,0);
           check(stock.foodCargo[5]==2 && sales.exportLots==1,"an empty outside purse cannot buy another lot");
+        }
+        {
+          auto village = Society::makeSim(wMage,cfg);
+          village.flows.resize(wMage.npcs.size());
+          village.advanceExport = true;
+          village.exportBudget = 6;
+          auto& stock = village.s.social;
+          stock.gold[0] = stock.gold[1] = stock.gold[5] = 0;
+          stock.goodsStock[5] = stock.foodCargo[5] = 2;
+          stock.foodStock[5] = 2;
+          village.s.now = wMage.startTime()+6*Society::DaySeconds;
+          Society::detail::onSocialEvent(village,0);
+          const auto due = village.s.now+Society::DaySeconds;
+          check(village.exportOrders.size()==1 && village.exportOrders.count(5) && village.exportOrders.at(5)==6 &&
+                village.exportDue==due && village.exportBudget==6 && !stock.gold[5] && stock.foodCargo[5]==1,
+                "one funded pickup reserves the purse without paying or preventing daily spoilage");
+          auto shortfall = village;
+          shortfall.s.now = due;
+          Society::detail::onSocialEvent(shortfall,0);
+          check(shortfall.exportOrders.empty() && shortfall.exportBudget==6 && !shortfall.flows[5].exportLots &&
+                shortfall.flows[5].cargoSpoiled==2,"an unmet order leaves the last lot to local spoilage");
+          auto open = village;
+          open.keepExportLot = false;
+          open.s.now = due;
+          Society::detail::onSocialEvent(open,0);
+          check(open.flows[5].exportLots==1 && !open.s.social.foodCargo[5] && !open.exportBudget,
+                "without a local reserve the same pickup can buy the last lot");
+          village.s.now += 3600;
+          Society::detail::socialOnNeedFilled(village,5,crop,3600);
+          check(stock.foodCargo[5]==2 && village.flows[5].harvested==1 && !stock.gold[5],
+                "advance demand supports a second lot only after real unpaid field work");
+          for(bool late:{false,true}) {
+            auto failed = village;
+            if(!late)
+              failed.s.social.foodStock[5] = 1;
+            failed.s.now = due+(late ? Society::DaySeconds : 0);
+            Society::detail::onSocialEvent(failed,0);
+            check(failed.exportOrders.empty() && failed.exportBudget==6 && !failed.s.social.gold[5] &&
+                  !failed.flows[5].exportLots && failed.s.social.foodCargo[5]==1,
+                  "cancellation or missed pickup releases the bid without taking goods");
+            }
+          village.s.now = due;
+          Society::detail::onSocialEvent(village,0);
+          check(village.exportOrders.empty() && !village.exportBudget && stock.gold[5]==6 &&
+                village.flows[5].exportLots==1 && !stock.foodCargo[5] && village.flows[5].cargoSpoiled==2,
+                "pickup pays exactly once before the retained lot spoils");
+          village.s.now += 6*Society::DaySeconds;
+          stock.goodsStock[5] = stock.foodCargo[5] = 2;
+          Society::detail::onSocialEvent(village,0);
+          check(village.exportOrders.empty() && village.flows[5].exportLots==1,
+                "an exhausted buyer cannot place next week's order");
         }
         auto replacement = Society::makeSim(wMage,cfg);
         replacement.flows.resize(wMage.npcs.size());
@@ -3834,6 +3927,53 @@ int main() {
             Society::detail::creditCounter(booth,s.now+60);
             check(booth.flows[1].shiftPay==6 && ss.gold[1]==opening+6 && !booth.counter.remainder,
                   "one minute the next evening completes the outstanding coin");
+          }
+          {
+            auto booth = town;
+            auto& s = booth.s;
+            auto& ss = s.social;
+            auto& c = booth.counter;
+            c.shop = 0;
+            c.point = s.place[0];
+            const auto first = uint32_t(wMage.npcs.size()-1);
+            for(auto i:{first,first-1}) {
+              ss.foodStock[i] = 2;
+              ss.dutyGroupOf[i] = Society::NoDutyGroup;
+              ss.merchantFood.erase(i);
+              s.mode[i] = uint8_t(Society::Mode::Routine);
+              s.state[i] = s.state[0];
+              s.place[i] = c.point;
+              s.flags[i] = 0;
+              }
+            s.now = 8*3600;
+            ss.treasuryGold = 167;
+            Society::detail::planCounter(booth,7,7);
+            check(!c.reserved && c.relief==Society::NoNpc,"no unfunded weekly contract");
+            s.now += Society::DaySeconds;
+            ss.treasuryGold = 168;
+            Society::detail::planCounter(booth,7,7);
+            Society::detail::planCounter(booth,7,7);
+            check(c.relief==first && c.reserved==168 && !ss.treasuryGold,"reserve all seven evenings exactly once");
+            const auto wallet = ss.gold[first];
+            s.now = c.opening+4*3600-61;
+            Society::detail::creditCounter(booth,s.now+50);
+            Society::detail::creditCounter(booth,s.now+50);
+            Society::detail::creditCounter(booth,s.now+61);
+            Society::detail::creditCounter(booth,s.now+61);
+            check(c.lastAttendance==61,"overlapping attendance callbacks cannot duplicate service");
+            check(c.reserved==144 && ss.gold[first]==wallet+1 && ss.treasuryGold==23,
+                  "a partial shift settles once with no fractional debt on exit");
+            s.now = Society::DaySeconds*2+8*3600;
+            Society::detail::planCounter(booth,7,6);
+            check(c.relief==first && c.reserved==144,"the signed term survives a short shift");
+            s.flags[first] |= Society::Absent;
+            s.now = c.opening;
+            Society::detail::creditCounter(booth,s.now+4*3600);
+            check(c.reserved==120 && ss.gold[first]==wallet+1 && ss.treasuryGold==47,"absence earns nothing");
+            s.now = Society::DaySeconds*3+8*3600;
+            Society::detail::planCounter(booth,7,5);
+            check(c.relief==first-1 && c.reserved==120 && ss.treasuryGold==47 && ss.gold[first]==wallet+1,
+                  "release the cancelled term before funding a replacement, preserving earned pay");
           }
           const auto opening = ledger.treasuryGold;
           const auto price = Society::mealPrice(town,0);

@@ -797,6 +797,10 @@ void TestBench::movementImpulseHandoff(const Npc& actor,std::string_view backend
     ",\"impulse_velocity_cm_s\":"+ragdollVector(velocity));
   }
 
+void TestBench::itemsWoken(World& world,size_t budget,bool weapon,std::span<const Item* const> given) {
+  itemTableWoken(bench.itemTable,world,budget,weapon,given);
+  }
+
 void TestBench::physicsNoise(const PhysicsNoise& noise,std::string_view sound,bool played) {
   testbench_detail::physicsNoise(movablesContext(),noise,sound,played);
   }

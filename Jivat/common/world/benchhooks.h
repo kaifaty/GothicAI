@@ -4,11 +4,13 @@
 #include "utils/jsonescape.h"
 
 #include <functional>
+#include <span>
 #include <Tempest/Vec>
 
 namespace Tempest {
 class Pixmap;
 }
+class Item;
 class PlayerControl;
 class World;
 struct PhysicsNoise;
@@ -48,6 +50,7 @@ class BenchHooks : public BenchProbe {
     virtual void destructionMeleeHit(const Npc& actor, size_t affected, float damage) = 0;
     virtual void movementImpulseHandoff(const Npc& actor, std::string_view backend, uint32_t fromState, uint32_t toState,
                                         const Tempest::Vec3& velocity) = 0;
+    virtual void itemsWoken(World& world, size_t budget, bool weapon, std::span<const Item* const> given) = 0;
     virtual void monsterCharacterCollision(const Npc& actor, const Npc* target) = 0;
     virtual bool isPhysicsNoiseDebug() = 0;
     virtual void physicsNoiseBridgeEvent(const Npc& listener, uint64_t tick) = 0;
@@ -214,6 +217,11 @@ namespace Bench {
                                      const Tempest::Vec3& velocity) {
     if(auto* hooks = BenchHooks::get())
       hooks->movementImpulseHandoff(actor,backend,fromState,toState,velocity);
+    }
+
+  inline void itemsWoken(World& world, size_t budget, bool weapon, std::span<const Item* const> given) {
+    if(auto* hooks = BenchHooks::get())
+      hooks->itemsWoken(world,budget,weapon,given);
     }
 
   inline void monsterCharacterCollision(const Npc& actor, const Npc* target) {
