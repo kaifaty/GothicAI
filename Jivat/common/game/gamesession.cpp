@@ -1562,7 +1562,7 @@ void GameSession::initScripts(bool firstTime, std::string_view entryWaypoint, bo
     script.stop();
     LoadProbe::Startup::Scope placementProbe(LoadProbe::Startup::NpcPlacement);
     LoadProbe::Startup::Detail::Scope placement("placement_phase");
-    wrld->resetPositionToTA();
+    wrld->resetPositionToTA(!firstTime);
     modkit::RpgWorldStartup::applyOverrides(*wrld, res);
     placement.stop();
     mr->startupFloor().end();
@@ -1570,6 +1570,6 @@ void GameSession::initScripts(bool firstTime, std::string_view entryWaypoint, bo
       wrld->logStartupFloorDigest();
     } else {
     script.stop();
-    wrld->resetPositionToTA();
+    wrld->resetPositionToTA(!firstTime);
     }
   }
