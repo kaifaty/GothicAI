@@ -41,6 +41,7 @@
 #include "graphics/mesh/submesh/pfxemittermesh.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/meshlevels.h"
+#include "graphics/treeboughasset.h"
 #include "graphics/mesh/facerig.h"
 #include "graphics/mesh/animretarget.h"
 #include "graphics/mesh/gltfskin.h"

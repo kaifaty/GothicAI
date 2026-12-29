@@ -13,13 +13,13 @@
 #include "graphics/bounds.h"
 #include "graphics/mesh/texeldensity.h"
 #include "graphics/mesh/submesh/packedmesh.h"
-#include "graphics/treeboughasset.h"
 
 #include "resourcetypes.h"
 
 class LandscapeRange;
 struct ClusterPageAsset;
 namespace MeshLevels { struct Selection; }
+namespace TreeBough { struct Asset; }
 
 // Pages keep their buffers and addresses while individual chunk ranges recycle.
 class LandscapePages final {
@@ -55,7 +55,7 @@ class StaticMesh {
     StaticMesh(const PackedMesh& data);
     StaticMesh(const PackedMesh& data, LandscapePages& pages);
     StaticMesh(const Material& mat, std::vector<ResourceTypes::Vertex> vbo, std::vector<uint32_t> ibo);
-    StaticMesh(StaticMesh&&)=default;
+    StaticMesh(StaticMesh&&);
     StaticMesh& operator=(StaticMesh&&);
     ~StaticMesh();
 

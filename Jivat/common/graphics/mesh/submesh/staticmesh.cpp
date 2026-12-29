@@ -1,5 +1,6 @@
 #include "staticmesh.h"
 #include "resources.h"
+#include "graphics/treeboughasset.h"
 #include "graphics/treeboughdraw.h"
 #include "loadprobe.h"
 
@@ -223,6 +224,8 @@ StaticMesh::StaticMesh(const PackedMesh& mesh, LandscapePages& pages)
   bbox.assign(mesh.bbox());
   drawn = bbox;
   }
+
+StaticMesh::StaticMesh(StaticMesh&&)=default;
 
 StaticMesh::~StaticMesh() {
   retireRange();
