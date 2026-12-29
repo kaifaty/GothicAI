@@ -12,6 +12,10 @@ const float RainWave  = 0.07;  // m, from crest to crest
 const float RainReach = 1.5;   // crests to either side of the front
 const float RainCell  = 0.4;   // m; one drop a generation. The rings stay under 3/4 of it from their middle
 const float RainSlope = 0.75;  // of the steepest ring
+const float RainCrown = 0.03;  // m, the white crown where a drop has just fallen
+const float RainFlash = 0.1;   // s, how long it stands
+const float RainFine  = 0.02;  // m a pixel, up to which the rings keep their own size
+const float RainSizes = 5.0;   // times that they double with the distance
 
 uint rainHash(int x, int z, uint generation) {
   uint n = (uint(x)*1597334677u) ^ (uint(z)*3812015801u) ^ (generation*2798796415u);
@@ -34,9 +38,11 @@ float rainRing(float r, float age) {
   return sin(6.2831853*off)*edge*edge*fade*sqrt(fade)*min(age*16.0, 1.0)*min(r/RainWave, 1.0);
   }
 
-// The slope of the water along x and z. at: m; current: m/s; share: of the cells that get a drop.
-vec2 rainRings(vec2 at, vec2 current, float timeSec, float share) {
-  vec2 slope = vec2(0.0, 0.0);
+// The slope of the water along x and z, and the white of the crowns 0..1.
+// at: m; current: m/s; share: of the cells that get a drop.
+vec3 rainRings(vec2 at, vec2 current, float timeSec, float share) {
+  vec2  slope = vec2(0.0, 0.0);
+  float crown = 0.0;
   for(int g=0; g<3; ++g) {
     const float t     = timeSec/RainCycle + float(g)/3.0;
     const float cycle = floor(t);
@@ -57,13 +63,34 @@ vec2 rainRings(vec2 at, vec2 current, float timeSec, float share) {
       const float age = since - rainPart(h, 24u)*(RainCycle - RainLife);
       const float s   = rainRing(r, age)*RainSlope*(0.55 + 0.45*rainPart(h, 4u))/max(r, 0.001);
       slope += vec2(dx, dz)*s;
+      if(age>0.0 && age<RainFlash && r<RainCrown)
+        crown = max(crown, (1.0 - r*r/(RainCrown*RainCrown))*(1.0 - age/RainFlash));
       }
     }
-  return slope;
+  return vec3(slope.x, slope.y, crown);
+  }
+
+// The same for a pixel that covers footprint metres. Rings finer than pixels would only flicker, so farther ones are drawn
+// twice, four times and so on as large: on the screen they stay as large and as many, and the far water boils too.
+vec3 rainSeen(vec2 at, vec2 current, float timeSec, float share, float footprint) {
+  const float size  = log2(max(footprint/RainFine, 1.0));
+  const float own   = floor(size);
+  if(own>=RainSizes)
+    return vec3(0.0, 0.0, 0.0);
+  const float other = smoothstep(0.5, 1.0, size - own);
+  const float k     = exp2(own);
+  const float weak  = pow(0.85, own);
+  vec3 rings = vec3(0.0, 0.0, 0.0);
+  if(other<1.0)
+    rings += rainRings(at/k, current/k, timeSec, share)*((1.0 - other)*weak);
+  if(other>0.0 && own+1.0<RainSizes)
+    rings += rainRings(at/(2.0*k) + vec2(37.0, 37.0), current/(2.0*k), timeSec, share)*(other*weak*0.85);
+  return rings;
   }
 
 #if defined(WATER_RAIN_SCENE)
 const float RainDulls  = 0.3;  // of the reflection, that full rain takes
+const float RainWhite  = 0.7;  // of a crown over the water
 const int   RainGrid   = 64;
 const float RainGridCm = 75.0;
 

@@ -341,18 +341,15 @@ void mainWater(vec4 t) {
     // LOD 1 directional river current ripples + LOD 0 2.5D wave/wake normals.
     evalRiverSurfaceWaves(shInp.pos, macroN, camDist, minLength, riverInfo, surfNormal);
     }
-  float raining = 0.0;
+  float raining = 0.0, crown = 0.0;
   if(scene.waterRain.x>0.0 && turbidity<=0.0 && waterId==0u)
     raining = rainOnWater(shInp.pos.xz);
   if(raining>0.0) {
-    // The rings go where they are finer than the pixels. There the reflection alone gets weaker.
-    const float seen = 1.0 - smoothstep(2.0, 6.0, sqrt(length(lx)*length(ly)));
-    if(seen>0.0) {
-      const float sgn  = surfNormal.y<0.0 ? -1.0 : 1.0;
-      const float time = float(scene.tickCount32 % 3600000u)*0.001;
-      const vec2  ring = rainRings(shInp.pos.xz*0.01, riverInfo.flowVelMs, time, raining)*seen;
-      surfNormal = normalize(surfNormal - vec3(ring.x, 0.0, ring.y)*sgn);
-      }
+    const float sgn  = surfNormal.y<0.0 ? -1.0 : 1.0;
+    const float time = float(scene.tickCount32 % 3600000u)*0.001;
+    const vec3  ring = rainSeen(shInp.pos.xz*0.01, riverInfo.flowVelMs, time, raining, sqrt(length(lx)*length(ly))*0.01);
+    surfNormal = normalize(surfNormal - vec3(ring.x, 0.0, ring.y)*sgn);
+    crown      = scene.underWater==0 ? ring.z : 0.0;
     }
 
   float reflMask = 1.0, covered = 0.0;
@@ -373,6 +370,13 @@ void mainWater(vec4 t) {
                        shadow, wEnv.b, surfNormal, outColor.rgb, reflMask);
     }
   reflMask *= 1.0 - RainDulls*raining;
+  if(crown>0.0) {
+    const vec3 up    = vec3(0.0, 1.0, 0.0);
+    const vec3 light = scene.ambient + scene.sunColor * (clamp(scene.sunDir.y, 0.0, 1.0) * shadow * Fd_Lambert)
+                     + physicalSkyFill(sampleSkyIrradiance(up), computeNightWeight()) * 0.8;
+    outColor.rgb = mix(outColor.rgb, light * scene.exposure * 0.8, RainWhite*crown);
+    reflMask    *= 1.0 - RainWhite*crown;
+    }
   if(turbidity>0.0) {
     // Water in a pot clouded with ash and fat, or a stew: the material's colour, lit like a surface, over the clear water.
     // With a depth (cm) the cloud thickens with the liquid it is seen through (Beer-Lambert): a stew is clearer at the wall.
