@@ -147,7 +147,8 @@ bool SaveArchive::implSetEntry(std::string_view fname) {
       mz_zip_archive_file_stat stat = {};
       mz_zip_reader_file_stat(&impl,id,&stat);
       entryBuf.resize(size_t(stat.m_uncomp_size));
-      mz_zip_reader_extract_file_to_mem(&impl,entryName.c_str(),entryBuf.data(),entryBuf.size(),0);
+      if(!mz_zip_reader_extract_file_to_mem(&impl,entryName.c_str(),entryBuf.data(),entryBuf.size(),0))
+        throw std::runtime_error("Corrupt save entry: "+entryName);
       } else {
       entryBuf.clear();
       }
@@ -210,6 +211,8 @@ void SaveArchive::implWrite(const std::string& s) {
 void SaveArchive::implRead(std::string& s) {
   uint32_t sz=0;
   implRead(sz);
+  if(sz>remainingBytes())
+    throw std::runtime_error("Invalid string length in save");
   s.resize(sz);
   if(sz>0)
     readBytes(&s[0],sz);

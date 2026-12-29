@@ -569,6 +569,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     std::vector<PlacedObject::AttachmentSnapshot> vobAttachmentSnapshot(const WorldEntities::Key& key) const;
 
   private:
+    friend class GameSession;
+    void saveSnapshot(Serialize& fout);
     friend class WorldObjects;
     void                 forgetPlayer(Npc& npc);
     friend class SocietyProjection;

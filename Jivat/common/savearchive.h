@@ -46,6 +46,7 @@ class SaveArchive {
       return implDirectorySize(s);
       }
 
+    uint64_t remainingBytes() const { return entryBuf.size()-readOffset; }
     std::optional<uint64_t> entrySize(const char* name);
     std::vector<std::string> entryNames(); // of an archive opened for reading
 

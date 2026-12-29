@@ -173,6 +173,37 @@ static void loadCamera(Serialize& s, Camera& camera, const CameraTarget* pl) {
   camera.setSaveState(saved);
   }
 
+void GameSession::HeroStorage::writeRoster(Serialize& out, const Roster& roster, const World& world) {
+  if(roster.empty())
+    return;
+  out.write(uint32_t(1),uint32_t(roster.size()));
+  for(const auto& [id,member]:roster)
+    out.write(id,member.party,member.body.raw,uint8_t(world.activeActor(member.body)->isPlayer()));
+  }
+
+auto GameSession::HeroStorage::readRoster(Serialize& in, std::vector<modkit::EntityId>& connected) -> Roster {
+  Roster roster;
+  if(in.remainingBytes()==0)
+    return roster; // Original session layout, without a multiplayer suffix.
+  uint32_t version=0, count=0;
+  in.read(version,count);
+  constexpr size_t recordSize = 2*sizeof(uint32_t)+sizeof(uint64_t)+sizeof(uint8_t);
+  if(version!=1 || !count || in.remainingBytes()!=uint64_t(count)*recordSize)
+    throw std::runtime_error("Invalid server roster format");
+  std::set<modkit::EntityId> bodies;
+  for(uint32_t i=0;i<count;++i) {
+    uint32_t id=0;
+    Member member{};
+    uint8_t active=0;
+    in.read(id,member.party,member.body.raw,active);
+    if(!id || !member.body || active>1 || !bodies.insert(member.body).second || !roster.emplace(id,member).second)
+      throw std::runtime_error("Invalid server roster ownership");
+    if(active)
+      connected.push_back(member.body);
+    }
+  return roster;
+  }
+
 void GameSession::HeroStorage::save(Npc& npc) {
   storage.clear();
   Tempest::MemWriter wr{storage};
@@ -386,6 +417,10 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules,
   std::string    wname;
   fin.setEntry("game/session");
   fin.read(ticks,wrldTime,wrldTimePart,wname);
+  std::vector<modkit::EntityId> connected;
+  auto roster=HeroStorage::readRoster(fin,connected);
+  if(!roster.empty() && mode!=Mode::Server)
+    throw std::runtime_error("Multiplayer saves require a server session");
   if(isWorldKnown(wname))
     throw std::runtime_error("Active world is also stored as a visited world");
 
@@ -453,6 +488,19 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules,
     }
   else if(wrld->player())
     throw std::runtime_error("Server sessions cannot restore a local player");
+  for(const auto& entry:roster) {
+    auto* npc=wrld->activeActor(entry.second.body);
+    if(!npc || npc->isPlayer() || npc->inTransit())
+      throw std::runtime_error("Invalid saved participant body");
+    }
+  participantBodies=std::move(roster);
+  // A restart drops all connections, but must leave already autonomous NPCs alone.
+  for(auto id:connected) {
+    auto& npc=*wrld->activeActor(id);
+    stopInput(npc);
+    if(!npc.isDown())
+      npc.resumeAiRoutine();
+    }
   wrld->restoreSocietyProjection(clockRate(),fin);
   if(cam)
     wrld->updateLandscape(*cam);
@@ -467,7 +515,25 @@ GameSession::~GameSession() {
   }
 
 void GameSession::requireSaveAllowed() const {
-  wrld->requireSinglePlayer();
+  if(participantBodies.empty())
+    wrld->requireSinglePlayer();
+  else {
+    if(cam || wrld->player() || wrld->otherPlayers.size()!=inputs.size())
+      throw std::runtime_error("Unbound players in server save");
+    for(const auto& entry:participantBodies) {
+      auto* npc=wrld->activeActor(entry.second.body);
+      if(!npc || npc->inTransit())
+        throw std::runtime_error("Unavailable participant body");
+      }
+    for(const auto& entry:inputs) {
+      const auto& input=*entry.second;
+      const auto it=participantBodies.find(input.participant);
+      auto* npc=wrld->player(input.slot);
+      if(it==participantBodies.end() || !npc || !npc->isPlayer() || npc->entityId()!=input.body ||
+         it->second.body!=input.body || it->second.party!=input.party)
+        throw std::runtime_error("Invalid player binding in server save");
+      }
+    }
   // The departure checkpoint exists only in memory until the landing commits.
   if(!portalBackup.empty())
     throw std::runtime_error("Wait for portal arrival before saving");
@@ -516,6 +582,7 @@ void GameSession::saveState(Serialize& fout,std::string_view name,const Pixmap* 
 
   fout.setEntry("game/session");
   fout.write(ticks,wrldTime,wrldTimePart,wrld->name());
+  HeroStorage::writeRoster(fout,participantBodies,*wrld);
 
   if(hasStockStory) {
     fout.setEntry(OwnSymbols::SaveEntry);
@@ -538,7 +605,7 @@ void GameSession::saveState(Serialize& fout,std::string_view name,const Pixmap* 
     }
   Gothic::inst().setLoadingProgress(25);
 
-  wrld->save(fout);
+  wrld->saveSnapshot(fout);
   wrld->saveSocietyProjection(fout);
   Gothic::inst().setLoadingProgress(60);
 
@@ -1030,10 +1097,10 @@ uint32_t GameSession::bindInput(PlayerId id, uint32_t participant, uint32_t part
   // Neither a new connection nor an anonymous controller may claim another body.
   const auto body = npc->entityId();
   for(const auto& [owner,assigned]:participantBodies)
-    if((owner==participant)!=(assigned==body))
+    if((owner==participant)!=(assigned.body==body))
       return 0;
   if(participant)
-    participantBodies.emplace(participant,body);
+    participantBodies.insert_or_assign(participant,HeroStorage::Member{body,party});
   auto input = std::make_unique<Input>();
   input->slot = id;
   input->participant = participant;
@@ -1044,14 +1111,17 @@ uint32_t GameSession::bindInput(PlayerId id, uint32_t participant, uint32_t part
   return source;
   }
 
-uint32_t GameSession::reconnectInput(PlayerId slot, uint32_t participant, uint32_t party) {
+uint32_t GameSession::reconnectInput(PlayerId slot, uint32_t participant, std::optional<uint32_t> party) {
   const auto prior = participantBodies.find(participant);
-  if(!wrld || prior==participantBodies.end() || wrld->player(slot))
+  if(!wrld || !nextSource || prior==participantBodies.end() || wrld->player(slot))
     return 0;
-  auto* npc = wrld->findNpcByEntityId(prior->second);
+  for(const auto& entry:inputs)
+    if(entry.second->participant==participant || entry.second->slot==slot)
+      return 0;
+  auto* npc = wrld->activeActor(prior->second.body);
   if(!npc || npc->isPlayer() || npc->inTransit() || !wrld->assignPlayer(slot,*npc))
     return 0;
-  const auto source = bindInput(slot,participant,party);
+  const auto source = bindInput(slot,participant,party.value_or(prior->second.party));
   if(!source)
     wrld->releasePlayer(slot);
   return source;
@@ -1097,6 +1167,16 @@ bool GameSession::submitInput(uint32_t source, uint64_t stepId, const PlayerComm
   return true;
   }
 
+void GameSession::stopInput(Npc& npc) {
+  if(!npc.isDown() && !npc.inTransit()) {
+    if(npc.isParkourSkillpacksActive())
+      npc.setParkourControlInput(0.f,0.f,false,npc.rotationRad());
+    npc.deactivateMotionMatch(true);
+    if(!npc.isInAir() && !npc.isTraversalActive() && !npc.interactive())
+      npc.stopWalking();
+    }
+  }
+
 bool GameSession::disconnectInput(uint32_t source) {
   auto it = inputs.find(source);
   if(it==inputs.end())
@@ -1104,13 +1184,7 @@ bool GameSession::disconnectInput(uint32_t source) {
   auto& input = *it->second;
   auto* npc = wrld->player(input.slot);
   if(npc && npc->entityId()==input.body) {
-    if(!npc->isDown() && !npc->inTransit()) {
-      if(npc->isParkourSkillpacksActive())
-        npc->setParkourControlInput(0.f,0.f,false,npc->rotationRad());
-      npc->deactivateMotionMatch(true);
-      if(!npc->isInAir() && !npc->isTraversalActive() && !npc->interactive())
-        npc->stopWalking();
-      }
+    stopInput(*npc);
     wrld->releasePlayer(input.slot);
     }
   inputs.erase(it);
@@ -1224,6 +1298,8 @@ bool GameSession::step(uint64_t dt, const std::function<void()>* commands) {
 
   if(!chWorld.zen.empty()) {
     try {
+      if(!participantBodies.empty())
+        throw std::runtime_error("Server participants cannot transfer between worlds");
       wrld->requireSinglePlayer();
       }
     catch(const std::runtime_error& e) {

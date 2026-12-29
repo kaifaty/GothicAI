@@ -3,6 +3,7 @@
 // StandaloneMenu — with ZERO Gothic II files, ZERO GOTHIC_DIR, ZERO JIVAT_BASE.
 //
 // Optional helper modes:
+//   --save-coop <file> and --load-coop <file> run opposite halves of the server restart check.
 //   gothic-standalone-game-contract --write-solar-clock <new_dir> for the playerless scene
 //   gothic-standalone-game-contract --write-world <out_dir>
 //   Copies mods/examples/empty_game into <out_dir> and generates content/worlds/meadow.zen
@@ -13,7 +14,10 @@
 #include "modkit/worldadapter.h"
 #include "game/gamesession.h"
 #include "game/playercontrol.h"
+#include "game/questlog.h"
 #include "game/serialize.h"
+#include "jsonread.h"
+#include "sessionbranch.h"
 #include "gothic.h"
 #include "modkit/contentregistry.h"
 #include "modkit/modcontent.h"
@@ -684,7 +688,134 @@ void testServerInputs(Gothic& gothic) {
   CHECK(!session.reconnectInput(p1,11,8));
   }
 
-void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpGameDir, bool solar) {
+void testCoopRestart(Gothic& gothic, std::string_view mode, const fs::path& path) {
+  const auto server = GameSession::Mode::Server;
+  const auto left = PlayerId(2), right = PlayerId(3);
+  SessionBranch branch;
+  std::string message, savedBranch;
+  modkit::EntityId saved11{}, saved22{};
+  auto send = [&](std::string&& json) { message = std::move(json); };
+  gothic.saveExtFn = [&](Serialize& out) { branch.writeSaveEntry(out); };
+  gothic.sessionStartFn = [&](Serialize* in) { branch.onSessionStart(in); };
+  auto notify = [](uint32_t, const modkit::ModEvent&) {};
+  auto inspect = [&](GameSession& session, Npc& first, Npc& second, std::string_view parent) {
+    const auto id11 = first.entityId(), id22 = second.entityId();
+    CHECK(id11.valid() && id22.valid() && id11 != id22);
+    CHECK(session.world()->npcCount()==2);
+    const auto herb = session.rules()->findSymbolIndex("empty_game:meadow_herb");
+    CHECK(first.itemCount(herb)==3 && second.itemCount(herb)==7);
+    const auto& state = session.modHost().stateStore();
+    auto flag = [&](const std::string& scope) { return state.getScoped("empty_game",scope,"flag"); };
+    auto active = [&](const std::string& scope) { return flag(scope)==modkit::ItemPropValue(true); };
+    const auto object = "object:"+std::to_string(id11.raw);
+    CHECK(active("world") && active("party:7") && active(object));
+    CHECK(active("player:11") && flag("player:22")==modkit::ItemPropValue(false));
+    CHECK(!flag("object:"+std::to_string(id22.raw)));
+    const auto* quest = state.questState("empty_game:arrival");
+    CHECK(quest && quest->entries.size()==1 && quest->entries.front()=="Both travelers arrived.");
+    const auto* journal = session.rules()->rulesQuestLog()->findQuest("Arrival");
+    CHECK(journal && quest && journal->entry==quest->entries);
+    CHECK(state.facts().size()==1 && state.hasFact("empty_game:arrival") &&
+          state.facts().front().text=="Both travelers arrived.");
+    CHECK(!branch.branch().empty() && branch.seq()==17);
+    std::cout << "M12 " << (parent.empty() ? "save" : "load")
+              << " id11=" << id11.raw << " id22=" << id22.raw << " count=" << session.world()->npcCount()
+              << " herbs11=" << first.itemCount(herb) << " herbs22=" << second.itemCount(herb)
+              << " flag11=" << active("player:11") << " flag22=" << active("player:22")
+              << " party=" << (active("party:7") ? 7 : 0) << " world=" << active("world") << " object=" << active(object)
+              << " quests=" << state.quests().size() << " facts=" << state.facts().size()
+              << " branch=" << branch.branch() << " parent=" << (parent.empty() ? "-" : parent) << " seq=" << branch.seq() << '\n';
+    };
+
+  std::vector<uint8_t> bytes;
+  if(mode=="--load-coop") {
+    std::ifstream file(path,std::ios::binary);
+    file.exceptions(std::ios::badbit | std::ios::failbit);
+    bytes.assign(std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>());
+    }
+  else {
+    GameSession session("meadow.zen",gothic.createStandaloneRules(),server);
+    CHECK(branch.takePending(send,{}));
+    savedBranch = branch.branch();
+    branch.onMemory(savedBranch,17);
+    auto& world = *session.world();
+    const auto hero = session.rules()->findSymbolIndex("PC_HERO");
+    const auto herb = session.rules()->findSymbolIndex("empty_game:meadow_herb");
+    auto* first = world.addNpc(hero,Tempest::Vec3{-1000.f,160.f,0.f});
+    auto* second = world.addNpc(hero,Tempest::Vec3{1000.f,160.f,0.f});
+    if(!first || !second || herb==size_t(-1))
+      throw std::runtime_error("Missing co-op fixture");
+    CHECK(world.assignPlayer(left,*first) && world.assignPlayer(right,*second));
+    const auto one = session.bindInput(left,11,7), two = session.bindInput(right,22,7);
+    saved11 = first->entityId();
+    saved22 = second->entityId();
+    CHECK(first->addItem(herb,3) && second->addItem(herb,7));
+    CHECK(session.dispatchModEvent(one,saved11,{"empty_game:visit",{}},notify));
+    CHECK(session.dispatchModEvent(two,saved11,{"empty_game:visit",{}},notify));
+    auto& state = session.modHost().stateStore();
+    auto& quest = state.startQuest("empty_game:arrival","Arrival",modkit::QuestSection::Mission,"empty_game",session.tickCount());
+    CHECK(state.addQuestEntry(quest.id,"Both travelers arrived.",session.tickCount()));
+    session.rules()->syncModQuest(quest,{});
+    modkit::ModFact fact;
+    fact.factId = quest.id;
+    fact.mod = "empty_game";
+    fact.text = "Both travelers arrived.";
+    state.recordFact(std::move(fact));
+    {
+      Tempest::MemWriter writer(bytes);
+      Serialize out(writer);
+      Tempest::Pixmap thumb;
+      session.save(out,"Co-op",thumb);
+    }
+    inspect(session,*first,*second,{});
+    branch.onMemory(savedBranch,23); // Loading must fork at the saved sequence, not the live one.
+    if(mode=="--save-coop") {
+      if(fs::exists(path))
+        throw std::runtime_error("Co-op save output already exists");
+      std::ofstream file(path,std::ios::binary);
+      file.exceptions(std::ios::badbit | std::ios::failbit);
+      file.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size()));
+      file.close();
+      }
+    }
+  if(mode!="--save-coop") {
+    Tempest::MemReader reader(bytes);
+    Serialize in(reader);
+    GameSession session(in,gothic.createStandaloneRules(),server);
+    CHECK(!branch.takePending(send,{}));
+    rapidjson::Document json;
+    json.Parse(message.c_str());
+    const auto parent = JsonRead::str(json,"parent");
+    CHECK(JsonRead::str(json,"reason")=="load" && JsonRead::integer(json,"parent_seq",0)==17);
+    CHECK(!parent.empty() && parent!=branch.branch() && JsonRead::str(json,"branch")==branch.branch());
+    auto& world = *session.world();
+    CHECK(!world.player(left) && !world.player(right) && world.npcCount()==2);
+    const auto two = session.reconnectInput(left,22);
+    const auto one = session.reconnectInput(right,11);
+    CHECK(one && two && one!=two && !session.reconnectInput(PlayerId(4),11));
+    auto* first = world.player(right);
+    auto* second = world.player(left);
+    if(!first || !second)
+      throw std::runtime_error("Missing co-op body after reconnect");
+    if(mode.empty())
+      CHECK(parent==savedBranch && first->entityId()==saved11 && second->entityId()==saved22);
+    for(auto route : {two,one})
+      CHECK(session.dispatchModEvent(route,first->entityId(),{"empty_game:resumed",{}},notify));
+    const auto& state = session.modHost().stateStore();
+    CHECK(state.get("empty_game","resumed11")==modkit::ItemPropValue(true));
+    CHECK(state.get("empty_game","resumed22")==modkit::ItemPropValue(true));
+    CHECK(session.disconnectInput(two));
+    CHECK(!second->isPlayer() && !session.dispatchModEvent(two,first->entityId(),{"empty_game:resumed",{}},notify));
+    const auto back = session.reconnectInput(left,22);
+    CHECK(back && back!=two && world.player(left)==second);
+    inspect(session,*first,*second,parent);
+    }
+  gothic.saveExtFn = {};
+  gothic.sessionStartFn = {};
+  }
+
+void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpGameDir, bool solar,
+                                  std::string_view mode = {}, const fs::path& path = {}) {
   const std::string gameArg = tmpGameDir.string();
   const std::string coreArg = (repoRoot / "assets" / "engine-core").string();
   const char* argv[] = {
@@ -712,6 +843,9 @@ void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpG
   if(solar)
     return testSolarClock(gothic);
 
+  testCoopRestart(gothic,mode,path);
+  if(!mode.empty())
+    return;
   testServerSession(gothic);
   testServerInputs(gothic);
   testServerRegions(gothic);
@@ -798,6 +932,11 @@ int main(int argc, char** argv) {
       }
     }
 
+  const std::string_view mode = argc>1 ? argv[1] : "";
+  if(argc!=1 && !(argc==3 && (mode=="--save-coop" || mode=="--load-coop"))) {
+    std::fprintf(stderr, "Expected --save-coop FILE or --load-coop FILE\n");
+    return 1;
+    }
   const fs::path tmpDir = fs::temp_directory_path() / "gothic_phase_r1_empty_game";
   try {
     testTextBoundaries();
@@ -841,6 +980,13 @@ events.on("empty_game:visit", function(payload)
     state.set("shared_seen", true)
   end
 end)
+events.on("empty_game:resumed", function()
+  local c = assert(query.participant())
+  assert(c.party == 7 and state.get_scoped("party", "flag"))
+  assert(state.get_scoped("player", "flag") == (c.player == 11))
+  assert(state.get_scoped("object", "flag") and state.get_scoped("world", "flag"))
+  state.set(if c.player == 11 then "resumed11" else "resumed22", true)
+end)
 events.on("empty_game:rejoin", function()
   assert(query.participant().player == 11 and query.participant().party == 8)
   assert(state.get_scoped("world", "flag") == true)
@@ -854,9 +1000,11 @@ events.on("empty_game:invalid", function()
   state.set("rejected", true)
 end)
 )";
-    testStandaloneSessionAndSave(repoRoot, tmpDir, false);
-    prepareStandalonePackage(repoRoot, tmpDir, "fixtures/solar_clock");
-    testStandaloneSessionAndSave(repoRoot, tmpDir, true);
+    testStandaloneSessionAndSave(repoRoot, tmpDir, false, mode, mode.empty() ? fs::path{} : fs::path(argv[2]));
+    if(mode.empty()) {
+      prepareStandalonePackage(repoRoot, tmpDir, "fixtures/solar_clock");
+      testStandaloneSessionAndSave(repoRoot, tmpDir, true);
+      }
     }
   catch(const std::exception& e) {
     std::fprintf(stderr, "UNCAUGHT EXCEPTION: %s\n", e.what());
