@@ -2,7 +2,8 @@
 #define WATER_SURFACE_GLSL
 
 // The surface of the solver's water (graphics/watersolver.h): what its passes and its readers share.
-// surfaceMap: height and the map's height (cm, NoWater where there is none), the waves' amplitude (cm), depth (m).
+// surfaceMap: height and the map's height (cm, NoWater where there is none), the waves' amplitude (cm), depth (m; where the
+// solver has run dry minus the depth of the map's water).
 
 const int   SurfaceGrid   = 512;
 const float SurfaceCellCm = 25.0;

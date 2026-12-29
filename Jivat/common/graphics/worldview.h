@@ -25,6 +25,7 @@
 #include "watershore.h"
 #include "farriver.h"
 #include "watersolver.h"
+#include "waterdebris.h"
 #include "waterrain.h"
 #include "landscapeseamfield.h"
 #include "waterfallstream.h"
@@ -236,6 +237,7 @@ class WorldView {
       rain.setWater(map, simulated ? live : nullptr);
       solver.setLive(std::move(live));
       farRivers.setWater(map, looks, rivers);
+      debris.setRivers(rivers);
       solver.setRivers(std::move(rivers));
       water=std::move(map);
       setWaterOptics();
@@ -313,6 +315,7 @@ class WorldView {
     WaterSolver        solver;
     FarRiver           farRivers;
     WaterRain          rain;
+    WaterDebris        debris;
     GrassBendField     grassBend;
     VisualObjects      visuals;
 

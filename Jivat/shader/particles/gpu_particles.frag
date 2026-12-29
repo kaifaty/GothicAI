@@ -128,6 +128,24 @@ void main() {
       } else {
       alpha *= 1.0 - r2;
       }
+    } else if(kind == GpuPfxKindLeaf) {
+    // Pointed at both ends, bent a little, with a rib and a stalk; green, yellow or brown.
+    const float along = inUv.x, bend = inUv.y - 0.12*sin(s1)*(1.0-along*along);
+    const float body  = mix(0.34, 0.52, float((seed >> 4u) & 15u)/15.0)*pow(max(1.0-along*along/0.72, 0.0), 0.8)*(1.0 - 0.25*along);
+    const float px    = max(fwidth(inUv.y), 1e-3);
+    const float leaf  = smoothstep(px, -px, abs(bend)-body);
+    const float stalk = smoothstep(px, -px, abs(bend)-0.03)*step(along, -0.5);
+    alpha *= max(leaf, stalk);
+    const float hue = fract(s2*1.7);
+    color *= hue<0.35 ? vec3(0.45, 0.95, 0.75) : hue<0.6 ? vec3(1.7, 1.55, 0.9) : vec3(0.85, 0.75, 0.8);
+    color *= 1.0 - 0.35*smoothstep(0.06, 0.0, abs(bend)) + 0.25*sin(along*9.0 + s2)*smoothstep(0.0, 0.4, abs(bend));
+    } else if(kind == GpuPfxKindTwig) {
+    const float along = inUv.x, bend = inUv.y - 0.05*sin(along*3.0 + s1);
+    const float fork  = inUv.y - 0.05*sin(s1) - (s2>3.14 ? 0.7 : -0.7)*(along-0.05);
+    const float px    = max(fwidth(inUv.y), 1e-3);
+    const float stem  = smoothstep(px, -px, abs(bend)-0.035*(1.2-0.6*along));
+    const float side  = smoothstep(px, -px, abs(fork)-0.022)*step(0.05, along)*step(along, 0.5);
+    alpha *= max(stem, side);
     } else {
     // Micro-debris shard/splinter: irregular faceted polygon with subtle bevel shading
     const float facets = (kind == GpuPfxKindDebrisWood) ? 4.0 : 5.0;

@@ -12,6 +12,8 @@ const uint GpuPfxKindDebrisWood  = 4u;
 const uint GpuPfxKindDebrisStone = 5u;
 const uint GpuPfxKindDebrisIce   = 6u;
 const uint GpuPfxKindWater       = 7u;
+const uint GpuPfxKindLeaf        = 8u; // floats on the solver's water
+const uint GpuPfxKindTwig        = 9u; // the same
 
 const uint GpuPfxFlagAdditive = 1u << 0u;
 const uint GpuPfxFlagStretch  = 1u << 1u;
@@ -19,6 +21,8 @@ const uint GpuPfxFlagBounce   = 1u << 2u;
 const uint GpuPfxFlagLit      = 1u << 3u;
 const uint GpuPfxFlagSoft     = 1u << 4u;
 const uint GpuPfxFlagSpin     = 1u << 5u;
+
+const float FloatFadeSec = 1.5; // a leaf comes and goes
 
 struct ParticleGpu {
   vec4 posLife;    // xyz: world pos (cm), w: remaining life (s)

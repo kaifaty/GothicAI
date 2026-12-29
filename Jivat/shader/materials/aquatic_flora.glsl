@@ -13,14 +13,98 @@ const uint AquaticDuckweed   = 1u;
 const uint AquaticLilyPad    = 2u;
 const uint AquaticLilyFlower = 3u;
 const uint AquaticWaterReed  = 4u;
+const uint AquaticWaterGrass = 5u; // grass of the bed in the world mesh: only bends with the stream
 
 uint aquaticFloraClass(uint extraFlags) {
   return (extraFlags & BK2_AQUATIC_MASK) >> BK2_AQUATIC_SHIFT;
   }
 
+// The solver's water moves the plants in the opaque passes and in their shadows. The forward passes have other maps in
+// these slots.
+#if !defined(GL_FRAGMENT_SHADER) && (MESH_TYPE==T_OBJ || MESH_TYPE==T_LANDSCAPE) && !defined(FORWARD) && !defined(WATER) && !defined(TREE_BOUGH_CARDS)
+#define AQUATIC_WATER 1
+#include "water/water_surface.glsl"
+#include "water/gerstner_wave.glsl"
+layout(binding = L_PlantSurface) uniform sampler2D plantSurfaceMap;
+layout(binding = L_PlantFlow)    uniform sampler2D plantFlowMap;
+
+struct PlantWater {
+  float level;    // cm, over the map's water, on which the plants were set; that of the bed where the water is gone
+  float surface;  // cm
+  float wave;     // cm, amplitude
+  float depth;    // cm
+  vec2  velocity; // m/s
+  };
+
+// false where the solver has no window or the map no water: there the plants stay as they were set.
+bool plantWater(vec2 xz, out PlantWater w) {
+  w = PlantWater(0.0, 0.0, 0.0, 0.0, vec2(0.0));
+  const vec2 p = xz - scene.waterSurface.xy;
+  if(scene.waterSurface.w<=0.0 || min(p.x,p.y)<0.0 || max(p.x,p.y)>scene.waterSurface.z)
+    return false;
+  const vec2  at    = xz/SurfaceCellCm - 0.5;
+  const ivec2 first = ivec2(floor(at));
+  const vec2  f     = fract(at);
+  float sum = 0.0, map = 0.0;
+  for(int i=0; i<4; ++i) {
+    const ivec2 e = ivec2(i&1, i>>1);
+    const ivec2 c = (first+e) & (SurfaceGrid-1);
+    const vec4  s = texelFetch(plantSurfaceMap, c, 0);
+    if(s.y<SurfaceWaterY)
+      continue;
+    const float k = mix(1.0-f.x, f.x, float(e.x))*mix(1.0-f.y, f.y, float(e.y));
+    sum        += k;
+    map        += k*s.y;
+    w.level    += k*(s.w>0.0 ? s.x-s.y : s.w*100.0);
+    w.wave     += k*(s.w>0.0 ? s.z : 0.0);
+    w.depth    += k*max(s.w, 0.0)*100.0;
+    w.velocity += k*texelFetch(plantFlowMap, c, 0).zw;
+    }
+  if(sum<=0.0)
+    return false;
+  w.level    /= sum;
+  w.wave     /= sum;
+  w.depth    /= sum;
+  w.velocity /= sum;
+  w.surface   = map/sum + w.level;
+  return true;
+  }
+
+// Where the water carries a plant from the place it was set. Leaves lie on the drawn surface and pull at their stems,
+// stalks stand in the bed: they bend as far as the stream reaches and are straight above it.
+vec3 aquaticWaterOffset(uint cls, vec3 pos, float timeSec, out bool known) {
+  PlantWater w;
+  known = plantWater(pos.xz, w);
+  if(!known)
+    return vec3(0.0);
+  const float speed = length(w.velocity);
+  const float phase = dot(pos.xz, vec2(0.011, 0.017)) + timeSec*(1.3 + speed);
+  if(cls == AquaticWaterReed || cls == AquaticWaterGrass) {
+    const float slope = 0.8*speed*speed/(0.25 + speed*speed)*(1.0 + 0.12*sin(phase))*smoothstep(0.0, 20.0, w.depth);
+    if(slope < 1e-3)
+      return vec3(0.0);
+    const float h    = max(pos.y - (w.surface - w.depth), 0.0);
+    const float in0  = min(h, w.depth);
+    const float bend = slope*(0.5*in0*in0/max(w.depth, 1.0) + h - in0);
+    return vec3(w.velocity/speed*bend, -0.5*slope*bend).xzy;
+    }
+  vec3 off = vec3(0.0, w.level, 0.0);
+  if(w.wave > 0.5) {
+    const vec3 swell = wave(vec3(pos.x, w.surface, pos.z), 0.0, waveIterationsLow, waveAmplitude(w.wave)).offset;
+    off += cls == AquaticDuckweed ? vec3(0.0, swell.y, 0.0) : swell; // its fronds are drawn by place and must not slide
+    }
+  if(cls != AquaticDuckweed && speed > 1e-3) {
+    const float slack = min(25.0, 0.5*w.depth);
+    off.xz += w.velocity/speed*(slack*speed*speed/(speed*speed + 0.09)*(0.85 + 0.15*sin(phase)));
+    }
+  return off;
+  }
+#endif
+
 // Smooth water-wave buoyancy + waterfall plunge agitation + hero wading interaction in world space.
 // Called for both current pos and prevPos (for exact TAA/TAAU/MotionBlur motion vectors).
-vec3 evalAquaticVertexOffset(uint cls, vec3 worldPos, vec3 worldNormal, float timeSec, vec4 bender) {
+// onWater: aquaticWaterOffset has the water's part.
+vec3 evalAquaticVertexOffset(uint cls, vec3 worldPos, bool onWater, float timeSec, vec4 bender) {
   if(cls == AquaticNone)
     return vec3(0.0);
 
@@ -35,11 +119,14 @@ vec3 evalAquaticVertexOffset(uint cls, vec3 worldPos, vec3 worldNormal, float ti
     const float ph3 = dot(worldPos.xz, wdir * 0.032) - timeSec * 2.45;
     const float heave = 1.65 * (0.55 * sin(ph1) + 0.30 * sin(ph2) + 0.15 * sin(ph3));
     const float layerBias = (cls == AquaticDuckweed) ? 0.0 : 1.4;
-    off.y  += heave + layerBias;
-    off.xz += vec2(cos(ph1), sin(ph2)) * (cls == AquaticDuckweed ? 0.75 : 1.15);
+    off.y += layerBias;
+    if(!onWater) {
+      off.y  += heave;
+      off.xz += vec2(cos(ph1), sin(ph2)) * (cls == AquaticDuckweed ? 0.75 : 1.15);
+      }
 
     // Waterfall plunge-pool radial chop: lily pads & duckweed near waterfall impacts bob & ripple harder!
-    for(int i = 0; i < 4; ++i) {
+    for(int i = 0; i < 4 && !onWater; ++i) {
       const vec4 pl = scene.waterfallPlunge[i];
       if(pl.w <= 1.0)
         continue;
@@ -62,7 +149,7 @@ vec3 evalAquaticVertexOffset(uint cls, vec3 worldPos, vec3 worldNormal, float ti
       if(rb < R) {
         const float k = 1.0 - smoothstep(16.0, R, rb);
         off.xz += (db / max(rb, 1.0)) * (k * 12.0);
-        off.y  -= k * 2.2;
+        off.y  -= onWater ? 0.0 : k * 2.2;
         }
       }
     } else if(cls == AquaticWaterReed) {

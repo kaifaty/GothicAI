@@ -2277,8 +2277,14 @@ void aquaticFloraMath() {
   require(AquaticFlora::classify("ITFO_WATER", "IT_FOOD_01.TGA") == C::None,
           "water bottle item excluded");
 
+  // Grass baked into the world mesh stands in the water; on objects the same texture is dry grass
+  require(AquaticFlora::classifyWorldMesh("NW_NATURE_GRASS_DECAL_01", "NW_NATURE_GRASS_DECAL_01.TGA") == C::WaterGrass,
+          "grass of the world mesh bends with the stream");
+  require(AquaticFlora::classify("NW_NATURE_GRASS_DECAL_01", "NW_NATURE_GRASS_DECAL_01.TGA") == C::None,
+          "grass of an object stays dry");
+
   // ExtraFlags bit packing leaves the other bits alone
-  for(uint8_t c = 0; c <= uint8_t(C::WaterReed); ++c) {
+  for(uint8_t c = 0; c <= uint8_t(C::WaterGrass); ++c) {
     const uint32_t bits = 0x1u | AquaticFlora::packExtraFlags(static_cast<C>(c));
     require((bits & 0x1u) == 0x1u, "the bit below the class is preserved");
     require(AquaticFlora::unpackClass(bits) == static_cast<C>(c), "AquaticFlora class round-trips");

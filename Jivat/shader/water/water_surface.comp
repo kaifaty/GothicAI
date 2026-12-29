@@ -226,8 +226,11 @@ void surfaceOf(ivec2 p) {
       }
     else if(weight.x>0.0)
       surface.x = mean.x>bed ? bed-0.05 : mean.x;
-    if(here.y!=NoWater)
+    if(here.y!=NoWater) {
       surface.y = here.y;
+      if(here.x==NoWater)
+        surface.w = min(bed-here.y, 0.0);
+      }
     else if(weight.y>0.0)
       surface.y = mean.y;
     }
