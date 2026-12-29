@@ -1770,3 +1770,11 @@ The assigned market and v7 local hiring controls remain available.
 Recheck earlier free decisions against the new baseline before combining
 them. The port scenarios do not implement land shipment or imports in
 #2964. Independent validation remains under #3131.
+
+## Phase 1.5.1 review (#3168)
+
+The [annual comparison](society-rollup.md) freezes v9 and its closed
+control for #3131. Both reduce hunger versus v1 in both layouts.
+Assigned 1 lost its pass on the closing trend. Free still has 36 severe
+cases under v9. Keep the cumulative rules for research. This review
+adds no rule, changes no threshold and grants no transfer approval.
