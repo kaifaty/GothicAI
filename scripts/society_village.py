@@ -137,7 +137,6 @@ def main():
     if paired and args.seed is not None and args.seed not in SEEDS:
         parser.error("paired requires seed 1, 41 or 73")
     seeds = SEEDS if paired else VILLAGE_SEEDS
-    export_policy = "spot" if args.export_market else args.export_policy or "closed"
     options = [] if paired else ["--access"]
     rules = {}
     if args.profile in ("current", "experimental"):
@@ -146,8 +145,6 @@ def main():
             options.extend(["--" + name, value])
         if args.export_market:
             options.append("--export-market")
-        elif args.export_policy:
-            options.extend(["--export-policy", args.export_policy])
     if not 1 <= args.days <= 365:
         parser.error("days must be in 1..365")
     args.out.mkdir(parents=True, exist_ok=False)
@@ -174,6 +171,11 @@ def main():
                     plan = (args.demand_plan or ("history" if layout == "free" else "shelf")) if rules else "off"
                     if plan != "off":
                         labor.extend(["--demand-plan", plan])
+                    export_policy = "spot" if args.export_market else args.export_policy
+                    if export_policy is None:
+                        export_policy = "spot-open" if rules and layout == "assigned" else "closed"
+                    if rules and not args.export_market:
+                        labor.extend(["--export-policy", export_policy])
                     if skilled:
                         labor.append("--skilled-shift")
                     if args.shift_pay:
@@ -186,6 +188,9 @@ def main():
                                    check=True)
                     for result in summarize(folder / "society-flows.csv", seed, layout, mode, args.days):
                         if not paired:
+                            if rules:
+                                result.setdefault("export_lots", 0)
+                                result.setdefault("export_revenue", 0)
                             result.update(profile=args.profile, hearth=rules.get("hearth", "off"),
                                           pantry=rules.get("pantry", "off"), counter=counter, civic_seller=seller,
                                           meal_aid=False, export_market=export_policy != "closed",

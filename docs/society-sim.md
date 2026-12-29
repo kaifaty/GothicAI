@@ -21,7 +21,7 @@ Detailed mechanics, parameters, counters, and thresholds live in dedicated subsy
 | [`society-district-pilot.md`](society-district-pilot.md) | `ResidentDistrict` bodies-free regions, inter-region travel/migrations, S4–S5 `society-sim` & game pilot (`JIVAT_SOCIETY_WORLD`), `JIVAT_SOCIETY_WALK=1..3`, `JIVAT_FAR_IDLE`/`JIVAT_FAR_MONSTER`, persistence (`worlds/<name>/society`), and `Society::Combat` / `JIVAT_FAR_FIGHT` |
 | [`society-core.md`](society-core.md) | `society-core` event rules, `npc-day-parity` parity numbers, seven needs, C3 decision menus/teacher/random policies, CLI usage, `gothic-society-core-contract`, Mac M1 Pro speed baselines, limitations, and `society-world` v3 inputs |
 | [`society-social-economy.md`](society-social-economy.md) | S6-a social core (`RelationSlot`, `BeliefSlot`, `Task`, `DutyGroup`, paired protocol, Journal v8, checkpoints v5–v10), Society Lab 1.5, `strict_economy`, freshness, credit, production/delivery/trade, private hiring, supply orders, households, foraging, `--flows`/`--access` diagnostics, and synthetic worlds |
-| [`society-village.md`](society-village.md) | Society Lab 30-resident villages, [current v4](society-village.md#current-v4) with assigned skilled shifts and free [demand planning](society-village.md#local-demand-and-hiring-3162) |
+| [`society-village.md`](society-village.md) | Society Lab 30-resident villages, [current v5](society-village.md#current-v5) with assigned skilled shifts and free [demand planning](society-village.md#local-demand-and-hiring-3162), [weekly export policies](society-village.md#advance-export-orders-3163) |
 | [`society-employment.md`](society-employment.md) | Research and experiment design for recurring employment and finite port export demand |
 
 ### Summary by subsystem
@@ -1843,4 +1843,8 @@ The [village log](society-village.md#paid-field-hours-3128) compares a funded ho
 
 ### Local demand (#3162)
 
-[Shop decisions and daily forecast errors](society-village.md#local-demand-and-hiring-3162) cover the strict, undated village runner. Free uses history in v4. Assigned retains the shelf rule. Replay v3 with `--profile experimental --demand-plan shelf`. The social contract checks funded refusals, recovery and owner labor.
+[Shop decisions and daily forecast errors](society-village.md#local-demand-and-hiring-3162) cover the strict, undated village runner. Free uses history in v4. Assigned retains the shelf rule. Replay v3 with `--profile experimental --export-policy closed --demand-plan shelf`. The social contract checks funded refusals, recovery and owner labor.
+
+### Advance orders (#3163)
+
+[Weekly collection](society-village.md#advance-export-orders-3163) uses a finite outside purse in the undated village runner. Compare `--profile experimental --export-policy closed` with spot and advance, keeping the same labor and shop rules. The social contract covers missed deadlines, cancellation, production, collection and exhaustion. Current v5 enables spot-open only in assigned. Shipping and imports remain outside this trial.

@@ -248,8 +248,9 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
         ("solo", ["--profile", "experimental", "--counter", "solo"], "solo"),
         ("shift", ["--profile", "experimental", "--field-shift"], "relay"),
         ("skilled", ["--profile", "experimental", "--field-shift", "--skilled-shift"], "relay"),
-        ("v2", ["--profile", "experimental", "--delivery", "--demand-plan", "shelf"], "relay"),
-        ("v1", ["--profile", "experimental", "--delivery", "--counter", "off", "--demand-plan", "shelf"], "off"),
+        ("v3", ["--profile", "experimental", "--demand-plan", "shelf", "--export-policy", "closed"], "relay"),
+        ("v2", ["--profile", "experimental", "--delivery", "--demand-plan", "shelf", "--export-policy", "closed"], "relay"),
+        ("v1", ["--profile", "experimental", "--delivery", "--counter", "off", "--demand-plan", "shelf", "--export-policy", "closed"], "off"),
         ("export", ["--profile", "experimental", "--export-market"], "relay"),
         *((p, ["--profile", "experimental", "--export-policy", p], "relay") for p in policies),
         ("reference", ["--profile", "reference"], "off"),
@@ -264,21 +265,28 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
             for cmd, row in zip(calls, csv.DictReader(stream), strict=True):
                 counter = expected if cmd[-1].name == "assigned" else "off"
                 assert row.get("counter", "off") == counter
-                inherited = name in ("default", "current", "inherit", "solo", "shelf", "history", *policies)
+                inherited = name in ("default", "current", "inherit", "solo", "shelf", "history", "v3", *policies)
                 skilled = name == "skilled" or (inherited and cmd[-1].name == "assigned")
                 assert ("--skilled-shift" in cmd) == skilled
                 assert ("--field-shift" in cmd) == (skilled or name == "shift")
                 if name != "paired":
                     assert row["skilled_shift"] == str(skilled)
-                    policy = name if name in policies else "spot" if name == "export" else "closed"
+                    policy = "spot-open" if cmd[-1].name == "assigned" else "closed"
+                    if name in policies:
+                        policy = name
+                    elif name in ("v1", "v2", "v3", "reference"):
+                        policy = "closed"
+                    elif name == "export":
+                        policy = "spot"
                     assert row["export_policy"] == policy
                     assert row["export_market"] == str(policy != "closed")
                 assert ("--export-market" in cmd) == (name == "export")
-                assert ("--export-policy" in cmd) == (name in policies)
-                if name in policies:
-                    assert cmd[cmd.index("--export-policy") + 1] == name
+                targeted = name not in ("reference", "paired", "export")
+                assert ("--export-policy" in cmd) == targeted
+                if targeted:
+                    assert cmd[cmd.index("--export-policy") + 1] == policy
                 plan = "history" if cmd[-1].name == "free" else "shelf"
-                if name in ("shelf", "v1", "v2", "history"):
+                if name in ("shelf", "v1", "v2", "v3", "history"):
                     plan = "history" if name == "history" else "shelf"
                 if name in ("reference", "paired"):
                     plan = "off"
