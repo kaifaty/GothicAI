@@ -424,6 +424,7 @@ def test_in_memory_include_resolution_edges_and_resolve_spy(tmp_path, monkeypatc
     (repo / "outside.h").write_text("#pragma once\n")
 
     write(repo, "common/game/gamescript.h", "#pragma once\n")
+    write(repo, "common/game/.h", "#pragma once\n")
     write(repo, "common/game/..h", "#pragma once\n")
     write(repo, "common/game/reenter_a.h", "#pragma once\n")
     write(repo, "common/game/reenter_b.h", "#pragma once\n")
@@ -454,6 +455,7 @@ def test_in_memory_include_resolution_edges_and_resolve_spy(tmp_path, monkeypatc
         "common/graphics/mesh.cpp",
         '#include "daedalus/vm.h"\n'
         '#include "..h"\n'
+        '#include "game/.h"\n'
         '#include "game/..h"\n'
         '#include "../../outside.h"\n'
         '#include "../../../outside.h"\n'
@@ -480,18 +482,24 @@ def test_in_memory_include_resolution_edges_and_resolve_spy(tmp_path, monkeypatc
         assert len(resolve_calls) == 1
         assert orig_resolve(resolve_calls[0]) == orig_resolve(repo / "Jivat")
 
-    assert c["layer_of"]["common/game/..h"] == "rpg"
+    dotdot_included = Path("..h").suffix in layers.EXTS
+    assert "common/game/.h" not in c["layer_of"]
+    assert ("common/game/..h" in c["layer_of"]) is dotdot_included
+    if dotdot_included:
+        assert c["layer_of"]["common/game/..h"] == "rpg"
     assert c["per_layer"]["platform"]["vm_transitive"] == 1
-    assert c["violation_edges"] == [
+    expected_edges = [
         ["../sdk/content/native/common/graphics/sdkmesh.cpp", "../sdk/content/native/common/game/sdkgame.h"],
         ["../sdk/content/native/common/graphics/sdkmesh.cpp", "common/game/gamescript.h"],
         ["common/graphics/mesh.cpp", "common/daedalus/vm.h"],
-        ["common/graphics/mesh.cpp", "common/game/..h"],
         ["common/graphics/mesh.cpp", "common/game/abs_double.h"],
         ["common/graphics/mesh.cpp", "common/game/abs_single.h"],
         ["common/graphics/mesh.cpp", "common/game/reenter_a.h"],
         ["common/graphics/mesh.cpp", "common/game/reenter_b.h"],
     ]
+    if dotdot_included:
+        expected_edges.append(["common/graphics/mesh.cpp", "common/game/..h"])
+    assert c["violation_edges"] == sorted(expected_edges)
 
 
 @pytest.mark.parametrize("mode", ["file", "dir", "sdk_native", "sdk_root", "top_level"])
