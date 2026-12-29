@@ -7,6 +7,8 @@ grass line and the distant profile intact. The original occluder is
 protected. **For new rocks, develop E further.** Its cross joints break
 up B's continuous bands. The tapered outline still looks manufactured.
 Neither recommendation adds a runtime path or changes collision.
+See the [budget and transfer study](rock-budget.md) for the later
+exterior meshes, local wall replacement and final placement decision.
 
 Run [rock_study.py](../../../scripts/content/world/rock_study.py) on
 Linux in fresh private directories. For an independent rock omit both
