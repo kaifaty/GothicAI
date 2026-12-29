@@ -796,15 +796,21 @@ void settleShift(Sim& sim, uint32_t worker) {
     order.deadline = 0;
     recordFlow(sim,shop,&SocialFlows::orderFilled);
     }
-  if(!complete)
+  const int lots = sim.skilledShift ? job.lots : int(complete);
+  if(!lots)
     return;
   // Direct handover at the field. Personal cargo is neither used nor sold.
-  recordFlow(sim,worker,&SocialFlows::harvested);
-  recordFlow(sim,worker,&SocialFlows::goodsMade);
-  recordFlow(sim,worker,&SocialFlows::goodsSold);
-  recordFlow(sim,shop,&SocialFlows::goodsReceived);
-  detail::addFood(sim,Store::Shelf,shop,{sim.s.now},2);
-  ss.merchantFood.at(shop) += 2;
+  recordFlow(sim,worker,&SocialFlows::fieldLots,lots);
+  recordFlow(sim,worker,&SocialFlows::harvested,lots);
+  recordFlow(sim,worker,&SocialFlows::goodsMade,lots);
+  recordFlow(sim,worker,&SocialFlows::goodsSold,lots);
+  recordFlow(sim,shop,&SocialFlows::goodsReceived,lots);
+  for(int i=0;i<lots;++i) {
+    detail::addFood(sim,Store::Shelf,shop,{sim.s.now},2);
+    ss.merchantFood.at(shop) += 2;
+    if(sim.skilledShift)
+      traceJob(sim,worker,shop,"field_lot");
+    }
   updateShelf(sim,shop,true);
   }
 
@@ -816,6 +822,34 @@ void creditShift(Sim& sim, uint32_t worker, Time since) {
   if(end<=start)
     return;
   const Time seconds = std::min(end-start,FieldHour-job.worked);
+  if(sim.skilledShift) {
+    const auto target = ss.fieldTargets.find(worker);
+    const auto point = target==ss.fieldTargets.end() ? sim.s.place[worker] : target->second;
+    // A funded hour covers one site. Its carry plus one hour yields at most two lots.
+    if(point==NoPoint || (job.field!=NoPoint && job.field!=point))
+      return;
+    job.field = point;
+    auto& progress = sim.fieldWork[{job.employer,point}];
+    auto& career = ss.careers[worker];
+    // LCM of the five harvest durations. Split at practice boundaries so that
+    // callbacks and changes of worker cannot retroactively speed up old labor.
+    constexpr uint32_t lot = 378000;
+    for(Time left=seconds;left>0;) {
+      const auto part = std::min(left,FieldHour-career.practice);
+      progress += uint32_t(part*(lot/harvestSeconds(sim,worker)));
+      job.lots = uint8_t(job.lots+progress/lot);
+      progress %= lot;
+      left -= part;
+      career.practice = uint16_t(career.practice+part);
+      if(career.practice==FieldHour) {
+        career.practice = 0;
+        if(career.experience<5)
+          ++career.experience;
+        }
+      }
+    if(!progress)
+      sim.fieldWork.erase({job.employer,point});
+    }
   job.worked = uint16_t(job.worked+seconds);
   job.creditedUntil = end;
   ss.workLastTick[worker] = detail::toSimTime(sim.s.now);
@@ -877,6 +911,8 @@ void cancelJobs(Sim& sim, uint32_t npc) {
     for(int k=0;k<it->second.reserve;++k)
       takeFood(sim,Store::Reserve,npc);
     recordFlow(sim,npc,&SocialFlows::closedUnits,it->second.reserve);
+    if(sim.skilledShift)
+      std::erase_if(sim.fieldWork,[npc](const auto& entry) { return entry.first.first==npc; });
     supply.erase(it);
     }
   lapseJob(sim,npc,"worker_left");
@@ -1514,7 +1550,7 @@ bool acceptsLot(const Sim& sim, uint32_t shop, bool tools) {
     return SocialRole(ss.socialRole[shop])==SocialRole::Merchant && ss.goodsStock[shop]<2;
   const auto it = ss.merchantFood.find(shop);
   const int reserved = (ss.consignments.count(shop) ? 2 : 0) +
-                       (sim.fieldShift && ss.hiredWorker.count(shop) ? 2 : 0);
+                       (sim.fieldShift && ss.hiredWorker.count(shop) ? (sim.skilledShift ? 4 : 2) : 0);
   return it!=ss.merchantFood.end() && it->second+reserved+2<=sim.world->config.social.merchantTargetFood;
   }
 
@@ -1636,6 +1672,8 @@ int jobWage(Sim& sim, uint32_t worker, uint32_t shop, bool observe=false) {
      ss.merchantFood.count(worker) || ss.privateJobs.count(worker) || ss.activeTask[worker]!=NoTask ||
      (!sim.fieldShift && ss.goodsStock[worker]>=16) || isOnDutyShift(sim,worker,sim.s.now) ||
      !merchantAvailable(sim,worker,shop) || !acceptsLot(sim,shop,false))
+    return -1;
+  if(sim.skilledShift && ss.merchantFood.at(shop)+(ss.consignments.count(shop) ? 2 : 0)+4>cfg.merchantTargetFood)
     return -1;
   if(cfg.supplyOrders) {
     const auto it = ss.supply.find(shop);
@@ -2936,9 +2974,9 @@ void socialClearForSync(Sim& sim, uint32_t npc, bool dead) {
   auto& ss = sim.s.social;
   if(dead) {
     ss.fieldProgress.erase(npc);
-    ss.fieldTargets.erase(npc);
     leaveHome(sim,npc,true);
     cancelJobs(sim,npc);
+    ss.fieldTargets.erase(npc);
     returnLots(sim,npc);
     if(sim.world->config.social.foodLifetime && npc>=sim.world->npcs.size()) {
       // A dead guest releases its slot. No dated inventory may pass to the next visitor.
@@ -3200,6 +3238,8 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
         return;
         }
       }
+    if(sim.skilledShift && sim.s.now<=Time(ss.workLastTick[npc]))
+      return;
     if(sim.traceMarket && matchesAny(w.stateNames[state],w.config.social.foodStates))
       traceJob(sim,npc,NoNpc,"own_field",durationSec);
     // Produce goods/income on meaningful work blocks (>= 30 min).
@@ -4801,9 +4841,9 @@ void socialExportTraveler(Sim& sim, uint32_t npc, Traveler& t) {
     return;
   auto& ss = sim.s.social;
   ss.fieldProgress.erase(npc);
-  ss.fieldTargets.erase(npc);
   leaveHome(sim,npc,false);
   cancelJobs(sim,npc);
+  ss.fieldTargets.erase(npc);
   returnLots(sim,npc);
   t.hasSocial  = true;
   t.gold       = ss.gold[npc];

@@ -114,12 +114,15 @@ def main():
     parser.add_argument("--counter", choices=("off", "solo", "relay"), help="assigned village counter override")
     parser.add_argument("--export-market", action="store_true", help="weekly foreign buyer with finite funds")
     parser.add_argument("--field-shift", action="store_true", help="pay for field time instead of delivery")
+    parser.add_argument("--skilled-shift", action="store_true", help="scale field output with farming practice")
     parser.add_argument("--shift-pay", choices=("cash", "food", "mixed"), help="compare two-meal wages")
     args = parser.parse_args()
     if args.export_market and args.field_shift:
         parser.error("--export-market requires delivery contracts")
     if args.shift_pay and not args.field_shift:
         parser.error("--shift-pay requires --field-shift")
+    if args.skilled_shift and not args.field_shift:
+        parser.error("--skilled-shift requires --field-shift")
     if args.profile != "experimental" and (
             args.hearth or args.pantry or args.counter or args.field_shift or args.export_market):
         parser.error("only --profile experimental accepts overrides")
@@ -137,6 +140,8 @@ def main():
             options.append("--export-market")
         if args.field_shift:
             options.append("--field-shift")
+            if args.skilled_shift:
+                options.append("--skilled-shift")
             if args.shift_pay:
                 options.extend(["--shift-pay", args.shift_pay])
     if not 1 <= args.days <= 365:
@@ -167,6 +172,7 @@ def main():
                             result.update(profile=args.profile, hearth=rules.get("hearth", "off"),
                                           pantry=rules.get("pantry", "off"), counter=counter, civic_seller=seller,
                                           meal_aid=False, export_market=args.export_market, field_shift=args.field_shift,
+                                          skilled_shift=args.skilled_shift,
                                           shift_pay=args.shift_pay or ("bid" if args.field_shift else "delivery"))
                             result.update({k: files["config.json"]["social"][k] for k in (
                                 "market_exchange", "economic_memory", "households", "private_hiring",

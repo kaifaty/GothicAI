@@ -185,7 +185,7 @@ struct DutyTrial {
 int usage() {
   std::fprintf(stderr,"usage: gothic-society-day --world <export.json> --out <dir> [--days N] [--seed S] [--config <config.json>] "
                       "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only "
-                      "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] [--export-market] [--field-shift [--shift-pay cash|food|mixed]] "
+                      "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] [--export-market] [--field-shift [--skilled-shift] [--shift-pay cash|food|mixed]] "
                       "[--civic-seller <npc_key> [--counter solo|relay] [--meal-aid]] "
                       "[--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
@@ -206,7 +206,7 @@ int main(int argc, char** argv) {
   std::optional<std::string> shock, dutyTrial, priceTrial, mealTrip;
   bool summaryOnly = false, flows = false, access = false, workTrial = false;
   bool reliefTrial = false;
-  bool fieldShift = false, exportMarket = false;
+  bool fieldShift = false, skilledShift = false, exportMarket = false;
   bool mealAid = false;
   std::optional<std::string> civicSeller, counter, hearth, pantry, shiftPay;
   unsigned long days = 1;
@@ -253,6 +253,8 @@ int main(int argc, char** argv) {
       exportMarket = true;
     else if(std::strcmp(argv[i],"--field-shift")==0 && !fieldShift)
       fieldShift = true;
+    else if(std::strcmp(argv[i],"--skilled-shift")==0 && !skilledShift)
+      skilledShift = true;
     else if(std::strcmp(argv[i],"--duty-trial")==0 && hasValue && !dutyTrial)
       dutyTrial = argv[++i];
     else if(std::strcmp(argv[i],"--opening-shock")==0 && hasValue && !shock)
@@ -319,6 +321,8 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--price-trial needs direct, shelf or both, legacy losses, --access and no shock or duty trial");
     if(workTrial && (!access || !w.config.social.economicMemory || !w.config.social.privateHiring || dutyTrial))
       throw std::runtime_error("--work-trial requires --access, economic_memory, private_hiring and no duty trial");
+    if(skilledShift && !fieldShift)
+      throw std::runtime_error("--skilled-shift requires --field-shift");
     if(shiftPay && (!fieldShift || (*shiftPay!="cash" && *shiftPay!="food" && *shiftPay!="mixed") ||
                     w.config.social.baseMealPrice<1 || w.config.social.baseMealPrice>(Society::HireMax-Society::HireBase)/2))
       throw std::runtime_error("--shift-pay requires cash, food or mixed, --field-shift and a representable two-meal wage");
@@ -379,6 +383,7 @@ int main(int argc, char** argv) {
     if(exportMarket)
       sim.exportBudget = Society::Sim::ExportPurse;
     sim.fieldShift = fieldShift;
+    sim.skilledShift = skilledShift;
     sim.matchedPay = shiftPay.has_value();
     sim.shiftRations = shiftPay=="food" ? 2 : shiftPay=="mixed" ? 1 : 0;
     sim.pantryTrial = pantry.has_value();

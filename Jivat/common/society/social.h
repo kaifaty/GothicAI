@@ -367,7 +367,7 @@ struct SocialFlows {
   int64_t homeFoodIn=0, homeFoodOut=0, homeGoldIn=0, homeGoldOut=0;
   int64_t homeJoined=0, homeLeft=0, homeWork=0;
   int64_t soloWork=0, splitFood=0, splitGold=0; // Splits are included in homeFoodIn/homeGoldIn.
-  int64_t jobOffers=0, jobStarted=0, jobDone=0, jobLapsed=0, jobRejected=0;
+  int64_t jobOffers=0, jobStarted=0, jobDone=0, fieldLots=0, jobLapsed=0, jobRejected=0;
   int64_t jobCoinIn=0, jobCoinOut=0, jobFoodIn=0, jobFoodOut=0, learned=0, openedShop=0, leftService=0;
   int64_t shiftPay=0, shiftMiss=0, workPay=0, workMiss=0;
   int64_t shiftPaidCount=0, shiftMissCount=0, workPaidCount=0, workMissCount=0;
@@ -438,6 +438,7 @@ struct BeliefBucket {
 // Compact social state stored inside Society::State (empty / 0 bytes when social.enabled == false).
 struct Career {
   uint8_t experience = 0, missed = 0;
+  uint16_t practice = 0; // Paid field seconds toward the next hour.
   };
 
 struct SupplyOrder {
@@ -461,6 +462,8 @@ struct PrivateJob {
   uint8_t harvested = 0;
   uint16_t worked = 0;
   Time creditedUntil = 0;
+  uint32_t field = 0xFFFFFFFFu;
+  uint8_t lots = 0; // Employer output pending shift settlement, never delivery cargo.
   };
 
 struct Home {

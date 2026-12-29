@@ -553,3 +553,7 @@ Annual totals and per-world detail use the [v1 definitions](#by-world). Free ret
 | assigned 103 | cash | 1.3/18.5/697.5 | 6.46 | 0.650 | 42563.6 | 11147 | 58366 | 6.19 | 13841 | 186.9/3.1/73.2/8896.7/2.4/0.0/0.0 |
 | assigned 103 | food | 1.1/95.6/669.8 | 8.12 | 0.670 | 41968.6 | 10194 | 58451 | 6.18 | 14119 | 151.2/5.2/53.8/9951.4/1.7/0.0/0.0 |
 | assigned 103 | mixed | 3.5/59.2/385.9 | 4.89 | 0.658 | 42472.0 | 10636 | 58291 | 6.21 | 14284 | 168.6/3.3/62.3/8797.7/4.6/0.0/0.0 |
+
+## Skill and paid field output (#3161)
+
+**Before the run.** Expect an expert to earn the same hourly wage and finish twice as many lots as a novice when both have room. Only buyers can turn this into receipts. Under limited demand expect the extra crop to remain unsold. Equal output with ample storage or more sales without a buyer would refute the model. In the six paired villages compare v2 delivery, fixed shifts and skilled shifts at the posted bid. Expect little repeat employment because shops already restock without contracts. Require exact pay, time, stock and replay. For default adoption look for improved access without increased severe hunger or individual losses of 365 hours or more. Check other needs and the incidence of gains. Keep artificial demand separate.
