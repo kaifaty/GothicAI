@@ -1063,44 +1063,76 @@ bool WaterVolumes::overlapsChangedAabb(uint64_t sinceGlobalRevision,
 
 void WaterVolumes::collectChangedBoundsSince(uint64_t sinceGlobalRevision, std::vector<ChangedAabb>& out) const {
   out.clear();
-  for(const auto& b : bodies_) {
-    if(b.revision <= sinceGlobalRevision)
-      continue;
+  if(bodies_.empty())
+    return;
+
+  auto emitBody = [&](const Body& b) {
     switch(b.shape) {
       case Shape::Box: {
         if(b.halfExtents.x <= 0.f || b.halfExtents.y <= 0.f || b.halfExtents.z <= 0.f)
-          continue;
+          return;
         const float floorY = b.center.y - b.halfExtents.y;
         const float topY   = b.center.y + b.halfExtents.y;
-        const float minY   = std::min(floorY, std::min(b.minLevel, b.level));
-        const float maxY   = std::max(topY, std::max(b.maxLevel, b.level));
+        const float minY   = floorY;
+        const float maxY   = std::max(topY, b.level);
         out.push_back({
           {b.center.x - b.halfExtents.x, minY, b.center.z - b.halfExtents.z},
           {b.center.x + b.halfExtents.x, maxY, b.center.z + b.halfExtents.z}
           });
-        break;
+        return;
         }
       case Shape::Cylinder: {
         if(b.radius <= 0.f || b.halfHeight <= 0.f)
-          continue;
+          return;
         const float floorY = b.center.y - b.halfHeight;
         const float topY   = b.center.y + b.halfHeight;
-        const float minY   = std::min(floorY, std::min(b.minLevel, b.level));
-        const float maxY   = std::max(topY, std::max(b.maxLevel, b.level));
+        const float minY   = floorY;
+        const float maxY   = std::max(topY, b.level);
         out.push_back({
           {b.center.x - b.radius, minY, b.center.z - b.radius},
           {b.center.x + b.radius, maxY, b.center.z + b.radius}
           });
-        break;
+        return;
         }
       case Shape::Sphere: {
         if(b.radius <= 0.f)
-          continue;
+          return;
         const Tempest::Vec3 ext(b.radius, b.radius, b.radius);
         out.push_back({b.center - ext, b.center + ext});
-        break;
+        return;
         }
       }
+    };
+
+  if(!bodyBvhNodes_.empty()) {
+    uint32_t stack[64];
+    uint32_t sp = 0;
+    if(bodyBvhNodes_[0].maxRevision > sinceGlobalRevision)
+      stack[sp++] = 0;
+    while(sp > 0) {
+      const auto& node = bodyBvhNodes_[stack[--sp]];
+      if(node.maxRevision <= sinceGlobalRevision)
+        continue;
+      if(node.count > 0) {
+        const uint32_t end = node.left + node.count;
+        for(uint32_t k = node.left; k < end; ++k) {
+          const auto& b = bodies_[bodyBvhOrder_[k]];
+          if(b.revision > sinceGlobalRevision)
+            emitBody(b);
+          }
+        } else if(sp + 2 <= 64) {
+        if(bodyBvhNodes_[node.left].maxRevision > sinceGlobalRevision)
+          stack[sp++] = node.left;
+        if(bodyBvhNodes_[node.right].maxRevision > sinceGlobalRevision)
+          stack[sp++] = node.right;
+        }
+      }
+    return;
+    }
+
+  for(const auto& b : bodies_) {
+    if(b.revision > sinceGlobalRevision)
+      emitBody(b);
     }
   }
 

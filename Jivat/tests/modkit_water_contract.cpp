@@ -1013,6 +1013,57 @@ void testPhysicsWaterVolumes() {
     CHECK(overlapBvhVols.overlapsChangedAabb(revPreRaise, {-10.f, 10.f, -10.f}, {10.f, 100.f, 10.f}));
   }
 
+  // 1p. PRRT_kwDOVE4YF87KMVA4: diagonal chain of overlapping changing WaterVolumes must NOT
+  //     collapse into one bounding square and wake sleeping dry items in off-diagonal corners.
+  {
+    DynamicWorld dyn(nullptr, makeFlatFloorMesh(0.f, 25000.f));
+    std::vector<WaterVolumes::Body> chain;
+    std::vector<WaterVolumes::Port> chainSources;
+    for(int i = 0; i < 16; ++i) {
+      WaterVolumes::Body b;
+      b.id           = "phys:diag_" + std::to_string(i);
+      b.shape        = WaterVolumes::Shape::Box;
+      b.center       = {float(i * 900), 80.f, float(i * 900)};
+      b.halfExtents  = {500.f, 100.f, 500.f}; // adjacent along diagonal overlap slightly in AABB
+      b.defaultLevel = -25.f;
+      b.level        = -25.f;
+      b.minLevel     = -50.f;
+      b.maxLevel     = 300.f;
+      b.persistent   = true;
+
+      WaterVolumes::Port s;
+      s.id       = "phys:diag_src_" + std::to_string(i);
+      s.bodyId   = b.id;
+      s.pos      = b.center;
+      s.radius   = 400.f;
+      s.rate     = 30.f;
+      s.enabled  = false;
+      chain.push_back(std::move(b));
+      chainSources.push_back(std::move(s));
+      }
+    dyn.waterVolumes().setBodiesAndPorts(std::move(chain), std::move(chainSources), {});
+
+    const Bounds box = makeWoodBoxBounds(20.f);
+    // Dry corner (13500, 0) well inside the transitive bounding square [-500..14000]^2, far off the diagonal
+    auto offDiagDry = dyn.addDynamicObj(translateCm(13500.f, 30.f, 0.f), box, asset::MaterialGroup::WOOD);
+    // Diagonal crate inside body 5 at (4500, 4500) that will get flooded as diag_5 fills
+    auto onDiagCrate = dyn.addDynamicObj(translateCm(4500.f, 40.f, 4500.f), box, asset::MaterialGroup::WOOD);
+    for(int i = 0; i < 600 && (!offDiagDry.isSleeping() || !onDiagCrate.isSleeping()); ++i)
+      dyn.tick(17);
+    CHECK(offDiagDry.isSleeping());
+    CHECK(onDiagCrate.isSleeping());
+
+    for(int i = 0; i < 16; ++i)
+      CHECK(dyn.waterVolumes().setSourceState("phys:diag_src_" + std::to_string(i), true,
+                                              std::nullopt, std::nullopt, std::nullopt, true));
+
+    // Step enough ticks to fill diag_5 well above the crate bottom (y > 30) while all 16 diagonal bodies change
+    for(int i = 0; i < 180; ++i)
+      dyn.tick(17);
+    CHECK(offDiagDry.isSleeping());
+    CHECK(!onDiagCrate.isSleeping());
+  }
+
   std::cout << "PASS: physics WaterVolumes (waterRay, ceiling occlusion, flow, viscosity, sleep wake & sweep)\n";
   }
 
