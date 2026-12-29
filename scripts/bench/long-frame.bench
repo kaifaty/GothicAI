@@ -56,6 +56,8 @@ item-table strike
 wait 2400
 item-table check
 label sword-item
+# The body of a CharacterVirtual wakes the Items near it too: only the blade is meant here.
+npccharacter off
 # The stroke is sampled in quarter speed.
 slowmo 4
 item-wake setup sword
@@ -97,6 +99,7 @@ long-frame frames 50 100 50
 item-table strike
 wait 2400
 item-table check
+npccharacter on
 item-table verdict
 label arrow
 long-frame arrow 10
