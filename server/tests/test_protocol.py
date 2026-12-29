@@ -76,13 +76,13 @@ def test_native_chronicle_parser_contract(tmp_path):
     compiler = shutil.which("c++")
     if compiler is None:
         pytest.skip("needs a C++ compiler for the native chronicle parser")
-    engine = Path(__file__).resolve().parents[2] / "OpenGothic"
+    engine = Path(__file__).resolve().parents[2] / "Jivat"
     bridge = engine / "ai_bridge"
     executable = tmp_path / "chronicle-contract"
     subprocess.run(
         [compiler, "-std=c++20", "-Wall", "-Wconversion", "-Werror",
          "-I", str(bridge), "-I", str(engine / "common"),
-         "-isystem", str(engine / "lib" / "rapidjson" / "include"),
+         "-isystem", str(engine.parent / "sdk/content/native/lib/rapidjson/include"),
          str(bridge / "tests" / "chronicle_contract.cpp"), str(bridge / "chronicledata.cpp"),
          "-o", str(executable)],
         check=True, capture_output=True, text=True, timeout=60,

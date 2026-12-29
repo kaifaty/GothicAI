@@ -42,9 +42,9 @@ Three steps done.  3 and 3 are accepted by the user 13.11.2026. Type 3b not sepa
 
 - The unit is the light of a lamp at the edge of its range. The default limit of 30: a torch with a range of 4 m begins to act closer to 1,15 m from the lamp  1 m light changes to 2,5 %, 40 cm instead of 30  100.
 - It's a compression of a bright spot for the eye, like a local exposure, but at the source: no pass through the whole frame.
-- Only direct light of lamps in the main frame (`light.frag`).  GI samples, surfs and track tracer count physical decline: bounce energy does not change. Comparison with the standard tracer lamps - with `OPENGOTHIC_LAMP_KNEE=0`.
+- Only direct light of lamps in the main frame (`light.frag`).  GI samples, surfs and track tracer count physical decline: bounce energy does not change. Comparison with the standard tracer lamps - with `JIVAT_LAMP_KNEE=0`.
 - Smoke and steam by the fire already hold their ceiling 1/0,02 (`pfxbucket.cpp`), their editing does not touch.
-- The switch is `OPENGOTHIC_LAMP_KNEE=0`, the other number sets the limit.
+- The switch is `JIVAT_LAMP_KNEE=0`, the other number sets the limit.
 
 **3b. Flame: brightness, tone, glow.** Atlas and code analysis — [below](#3b-analysis-and-method). Two engine edits and one content:
 - **night-strengthening** —  `hdr` field of its effect: the edges of the flame take a small fraction of the gain and remain orange, the core takes everything and goes into white;
@@ -79,7 +79,7 @@ Calculation - `scripts/content/fire/flame_tone.py`: flame atlas passes the formu
 - Thresholds - in white frame, as the tonmapper will show it taking into account (the habituation of the eye under the skin GI). Default `from` 2, `to` 6, `boost` 10.
 - Threshold on the brightest channel, not brightness: the flame is red, its brightness is low by the formula.
 - Weight is put after the average of Caris: a single hot pixel still does not flash a spot.
-- This is a general edit: all bright spots of the frame will receive glow - lights of lanterns, kernels of spells, glare. The switch is `OPENGOTHIC_BLOOM_GLARE=0`, other numbers — `OPENGOTHIC_BLOOM_GLARE=<boost>[,<from>,<to>]`.
+- This is a general edit: all bright spots of the frame will receive glow - lights of lanterns, kernels of spells, glare. The switch is `JIVAT_BLOOM_GLARE=0`, other numbers — `JIVAT_BLOOM_GLARE=<boost>[,<from>,<to>]`.
 
 ## 3c: analysis and method
 
@@ -99,14 +99,14 @@ Calculation - `scripts/content/fire/flame_tone.py`: flame atlas passes the formu
 - `range`, `source_cm` — range and size of the flame (softness of shadow).
 - Places, turns and class records do not change. The tree node is replaced by a copy of the lamp with the same id and the same children.
 - `near` there are also lamps that add the layer itself (`add`, `kind: light`).
-- `OPENGOTHIC_LAMP_KNEE=0` and the scoring is the same as the scoring, and the scoring is the same. `OPENGOTHIC_VOB_LAYERS=0` returns the base lamp.
+- `JIVAT_LAMP_KNEE=0` and the scoring is the same as the scoring, and the scoring is the same. `JIVAT_VOB_LAYERS=0` returns the base lamp.
 
 ## Acceptance
 
 View takes the user in pairs and clips, numbers - fences.
 
-- **3?:** pairs "without limit | limit 30" at night - torch front with 1 m and with 3 m, street with lamp and torch wall. Plaster at the torch holds texture, the flame on it is visible, the light of the lanterns on the ground does not change. With `OPENGOTHIC_LAMP_KNEE=0`, the frame coincides with the previous one.
-- **3b:** pairs "up to | after" on the same three types at night, clips; street-street; day-to-day. With `OPENGOTHIC_BLOOM_GLARE=0` and effect without `hdr`, the frame is the same as the previous one.
+- **3?:** pairs "without limit | limit 30" at night - torch front with 1 m and with 3 m, street with lamp and torch wall. Plaster at the torch holds texture, the flame on it is visible, the light of the lanterns on the ground does not change. With `JIVAT_LAMP_KNEE=0`, the frame coincides with the previous one.
+- **3b:** pairs "up to | after" on the same three types at night, clips; street-street; day-to-day. With `JIVAT_BLOOM_GLARE=0` and effect without `hdr`, the frame is the same as the previous one.
 - **3in:** pairs "3b | 3" c on the same three nights, clips; "leaf | 3b | 3" street-in; day-day. The lamps on the poles don't change. No record `light` frame coincides 3b. Comparison with the image of the user's reference - with the general reception of the torch ([README](README.md#acceptance)).
 - Before the infusion - the same views on Mac in player resolution.  13.11.2026 shot, numbers matched with Ryzen — [journal](#3c-shooting-mac-2026-11-13).
 
@@ -114,7 +114,7 @@ View takes the user in pairs and clips, numbers - fences.
 
 ### 3a, sample (2026-11-13)
 
-Filming in Ryzen, 1920 × 1080, night, `scripts/content/wall-torch-fire.bench` script and street views. One binary, only changes `OPENGOTHIC_LAMP_KNEE`.
+Filming in Ryzen, 1920 × 1080, night, `scripts/content/wall-torch-fire.bench` script and street views. One binary, only changes `JIVAT_LAMP_KNEE`.
 
 | What | No limit | Limit 30 | Limit 16 |
 |---|---|---|---|
@@ -122,7 +122,7 @@ Filming in Ryzen, 1920 × 1080, night, `scripts/content/wall-torch-fire.bench` s
 | The left-third pixels of the frame changed more than by 2 | — | 1,5 % | 10,7 % |
 | Street with a lamp: average frame difference | — | 0,17 from 255 | nonmeasured |
 
-- **The switch returns the previous frame.** New `OPENGOTHIC_LAMP_KNEE=0` vs. old binary: average 0,000 difference, largest 3 of the world 255.
+- **The switch returns the previous frame.** New `JIVAT_LAMP_KNEE=0` vs. old binary: average 0,000 difference, largest 3 of the world 255.
 - **No limit** the plaster behind the torch is white, the flame is visible only on the dark beam above it.
 - **With limits 30** the spot of the torch is cream, the texture is visible, the flame on it is distinguishable, but pale. The light of the lantern on the ground and the general view of the street do not change.
 - **With limits 16** the wall is even darker, the flame is a little more noticeable, but the torch as a source of light on the general view of the street weakens. Default is taken 30.
@@ -133,7 +133,7 @@ Files – `wall-torch/fire-on-wall/` on storage: `pairs-limit.png`, `pair-front-
 
 ### 3b, sample (2026-11-13)
 
-Filming on Ryzen, 1920 × 1080, night, same `wall-torch-fire.bench` script, street and light view "Do" - the former content (color 210, without `hdr`) and `OPENGOTHIC_BLOOM_GLARE=0`; "after" - color 255, `hdr` 1 / 10 / 0,06, glow by default (10).
+Filming on Ryzen, 1920 × 1080, night, same `wall-torch-fire.bench` script, street and light view "Do" - the former content (color 210, without `hdr`) and `JIVAT_BLOOM_GLARE=0`; "after" - color 255, `hdr` 1 / 10 / 0,06, glow by default (10).
 
 **Color of flame on the screen in the brightness zones of the satin, night, black background** (calculation `flame_tone.py`):
 

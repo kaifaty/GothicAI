@@ -72,7 +72,7 @@ For an illuminated pixel no further than 9 m from the camera, a 30 cm-long beam 
 - **Range.** From 6 to 9 m, the shadow fades: then the blade of grass is thinner than a pixel, and for it the darkening of the ground under the grass works.
 - **Without grass in the frame, the beam does not count.** The `VF_GRASS_CONTACT` flag is placed on the frame after the field of grass has drawn something.
 
-Switch: `[INTERNAL] grassContact=0`, `OPENGOTHIC_GRASS_CONTACT=0|1` stronger.  Metal is off by default: the price of Mac is not measured.
+Switch: `[INTERNAL] grassContact=0`, `JIVAT_GRASS_CONTACT=0|1` stronger.  Metal is off by default: the price of Mac is not measured.
 
 ## Acceptance
 
@@ -86,7 +86,7 @@ Switch: `[INTERNAL] grassContact=0`, `OPENGOTHIC_GRASS_CONTACT=0|1` stronger.  M
 
 ## First round: what happened
 
-RTX 3080, 2560×1440, [`tools/grass-contact.bench`](tools/grass-contact.bench) two rounds, without a beam (`OPENGOTHIC_GRASS_CONTACT=0`) and with it. Leafs: left without a beam, in the middle with it, on the right the difference ×4 ([`tools/grass_contact_sheets.py`](tools/grass_contact_sheets.py)).
+RTX 3080, 2560×1440, [`tools/grass-contact.bench`](tools/grass-contact.bench) two rounds, without a beam (`JIVAT_GRASS_CONTACT=0`) and with it. Leafs: left without a beam, in the middle with it, on the right the difference ×4 ([`tools/grass_contact_sheets.py`](tools/grass_contact_sheets.py)).
 
 ### What do you see
 
@@ -151,3 +151,38 @@ The user took the form of 2026-11-16 on the clips "without a | beam with a beam"
 - **The long shadows of the evening do not work out:**  30 cm, the shadow of a blade of grass at low sun in life up to 75 cm.
 - **Flickering in the wind** look clip-wise; numberless.
 - **Mac untested:** on Metal beam is off by default.
+
+## Checkerboard in the shadows (#2070, 2026-12-28)
+
+**What was wrong.** Without TAA the shaded ground and blades were covered with one-pixel dots. The ray walks in steps of 3 px from a start that differs per pixel, and a blade is often 1–2 px wide: one pixel's ray lands on the blade, its neighbour's steps over it, and each hit is all or nothing. TAA averaged the dots away on a still frame.
+
+**What changed.** `grassContactQuad` in `shader/grass/grass_contact.glsl` gives each pixel the mean of the rays in its 2×2 pixel quad, read through fine derivatives. The four starts of a quad are different, so the mean samples the path more densely with no extra ray. Only traced pixels of the same surface take part (a blade does not mix with the ground, nor near with far). The length, step and darkness of the ray are the accepted ones.
+
+A shorter step was not taken: it costs rays on every pixel and leaves the hit all or nothing.
+
+**Pitfall.** `even.x ? dFdxFine(v) : -dFdxFine(v)` compiled to a branch with the derivative inside, where it is undefined, and it came out as zero: the first build changed nothing. The derivative is now taken before the choice.
+
+![Without TAA before and after, with TAA before and after](grass-contact-quad.jpg)
+
+Rows: feet at noon, late sun. Columns: TAA off before and after, TAA on before and after. Crops of 200×200 px from 800×600 frames, enlarged.
+
+RTX 3080, one build with a temporary switch, 800×600. The dots are measured as the mean one-pixel checkerboard component of brightness in the area the change touches; it also contains the detail of the grass itself, so it does not reach zero.
+
+| View | Dots, TAA off | Frame brightness, TAA off | Dots, TAA on | Frame brightness, TAA on |
+|---|---|---|---|---|
+| noon, feet 0° | 6.13 → 3.88 (−37 %) | +0.60 % | −3 % | +0.64 % |
+| noon, feet 120° | 6.38 → 4.25 (−33 %) | +0.65 % | −3 % | +0.41 % |
+| noon, low camera | 5.86 → 4.20 (−28 %) | +0.21 % | −2 % | −0.05 % |
+| noon, game camera | 1.74 → 1.62 (−7 %) | −0.06 % | 0 % | −0.05 % |
+| late sun, feet 240° | 7.35 → 4.66 (−37 %) | +0.19 % | −4 % | −0.01 % |
+
+**Cost.** Same build, TAA off, 800×600 (the stand's window over SSH), order new, old, old, new, about 1,570 frames per view and run, median GPU time of the sun pass (`DirectSunLight-VSM`), mean of two runs.
+
+| View | Before, ms | After, ms | Difference |
+|---|---|---|---|
+| meadow, view-1 | 0.0809 | 0.0819 | +0.001 |
+| feet in the grass | 0.0988 | 0.0998 | +0.001 |
+
+The difference is one step of the GPU timer and less than the spread of the repeats (up to 0.003 ms). 1440p was not measured; scaled by the pixel count it would be about 0.01 ms, against the accepted limit of 0.5 ms for the whole ray.
+
+**Limits.** At a quad's scale the shadow edge is up to 2 px coarser. Checked on still frames, not in motion or on Metal, where the ray is off by default.

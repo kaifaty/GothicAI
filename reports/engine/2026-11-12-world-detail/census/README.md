@@ -1,6 +1,6 @@
 # Census of the geometry of the world
 
-The scripts that remove numbers [note-book](../README.md#1-the-standard-and-our-world-in-numbers). Just reading the database; the results are written to the current folder, so run from the working folder outside the repository. Needed `numpy`. The base is taken from `OPENGOTHIC_BASE` or the latest in the `~/.cache/gothic-ai/base`.
+The scripts that remove numbers [note-book](../README.md#1-the-standard-and-our-world-in-numbers). Just reading the database; the results are written to the current folder, so run from the working folder outside the repository. Needed `numpy`. The base is taken from `JIVAT_BASE` or the latest in the `~/.cache/gothic-ai/base`.
 
 ```
 python3 <repo>/reports/engine/2026-11-12-world-detail/census/load.py NEWWORLD      # piece -> NEWWORLD.npz

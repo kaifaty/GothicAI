@@ -36,7 +36,8 @@ def identity(value):
 def reuse_runner(source, runs, output):
     """Copy a matching finished runner from this screen's own NAS results."""
     digest = hashlib.sha256()
-    paths = sorted(path for path in (source / "OpenGothic").rglob("*") if path.is_file())
+    paths = sorted(path for tree in ("Jivat", "converters/zengin", "sdk/content/native")
+                   for path in (source / tree).rglob("*") if path.is_file())
     # Include the launcher and shared flags so any compiler/configuration change invalidates reuse.
     paths += [source / "scripts/nav-eval-screen-remote.sh", source / "scripts/ryzen-build.sh"]
     for path in paths:
@@ -374,7 +375,7 @@ def report(history, frozen, output, measured=None):
               "идут в собственной папке; замер использует 18 worker, lean, CV, sample, β=0. Веса копируются по переданному пути на Ryzen. "
               "Выход — `/mnt/shared/gothic-ai/nav-eval-screen/runs/<run>/`; build и кэши удаляются при завершении заявки.", "",
               "**Повторное использование runner:** launcher проверяет только свои завершённые результаты на NAS. "
-              "При совпадении SHA-256 всех исходников OpenGothic и launcher с командой сборки, а также SHA-256 бинарника "
+              "При совпадении SHA-256 всех исходников Jivat и launcher с командой сборки, а также SHA-256 бинарника "
               "он копирует готовый `gothic-body-runner` в новый результат и пропускает CMake. Иначе собирает runner и сохраняет "
               "только этот исполняемый файл рядом с результатом; build удаляется. В `timing.json` записываются исходный и бинарный хеши "
               "и `runner_reused`. Изменение только весов не требует новой сборки. Общий engine-cache, gq и чужие папки не меняются.", "",

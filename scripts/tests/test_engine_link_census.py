@@ -51,7 +51,7 @@ def test_parse_nm_both_formats():
     assert "ltmp0" in census.parse_nm(MACHO, "macho", include_local_text=True).defined
 
 
-def unit(source, layer, undefined=(), strong=(), weak=(), library="OpenGothic"):
+def unit(source, layer, undefined=(), strong=(), weak=(), library="Jivat"):
     defined = {n: False for n in strong} | {n: True for n in weak}
     return census.Unit(f"CMakeFiles/{library}.dir/{source}.o", library, source, layer,
                        census.Symbols(set(undefined), defined))
@@ -78,34 +78,37 @@ def test_hole_rule():
 
 
 def test_object_mapping(tmp_path):
-    engine, build = tmp_path / "OpenGothic", tmp_path / "OpenGothic/build"
+    engine, build = tmp_path / "Jivat", tmp_path / "Jivat/build"
     assert census.classify(str(engine / "common/graphics/renderer.cpp"), engine, build) == ("common/graphics/renderer.cpp", "platform")
     assert census.classify(str(engine / "common/ui/inventorymenu.cpp"), engine, build) == ("common/ui/inventorymenu.cpp", "rpg")
     assert census.classify(str(engine / "common/ui/consolewidget.cpp"), engine, build) == ("common/ui/consolewidget.cpp", "rpg")
     assert census.classify(str(engine / "lib/Tempest/Engine/x.cpp"), engine, build)[1] is None
     assert census.classify(str(build / "shader/sprv/shader.cpp"), engine, build)[1] is None
+    sdk = tmp_path / "sdk/content/native"
+    assert census.classify(str(sdk / "common/programdata.cpp"), engine, build)[1] == "import"
+    assert census.classify(str(sdk / "lib/miniz/miniz.c"), engine, build)[1] is None
     assert census.classify(None, engine, build) == ("", None)
     rule, inputs = census.query_inputs(
-        "opengothic/Gothic2Notr:\n  input: CXX_EXECUTABLE_LINKER__Gothic2Notr\n    main.cpp.o\n    | libOpenGothic.a\n"
+        "jivat/Gothic2Notr:\n  input: CXX_EXECUTABLE_LINKER__Gothic2Notr\n    main.cpp.o\n    | libJivat.a\n"
         "    || content-convert\n  outputs:\n    all\n")
-    assert (rule, inputs) == ("CXX_EXECUTABLE_LINKER__Gothic2Notr", ["main.cpp.o", "libOpenGothic.a"])
+    assert (rule, inputs) == ("CXX_EXECUTABLE_LINKER__Gothic2Notr", ["main.cpp.o", "libJivat.a"])
     assert census.archive_name("lib/JoltPhysics/Build/libJolt.a") == "Jolt"
 
 
 def test_collect_maps_objects_to_sources(tmp_path, monkeypatch):
-    engine = tmp_path / "OpenGothic"
+    engine = tmp_path / "Jivat"
     build = engine / "build"
-    objects = {"CMakeFiles/OpenGothic.dir/common/graphics/a.cpp.o": "common/graphics/a.cpp",
-               "CMakeFiles/OpenGothic.dir/common/world/w.cpp.o": "common/world/w.cpp",
+    objects = {"CMakeFiles/Jivat.dir/common/graphics/a.cpp.o": "common/graphics/a.cpp",
+               "CMakeFiles/Jivat.dir/common/world/w.cpp.o": "common/world/w.cpp",
                "lib/JoltPhysics/Build/CMakeFiles/Jolt.dir/Jolt/x.cpp.o": "lib/JoltPhysics/Jolt/x.cpp"}
     compdb = [{"directory": str(build), "command": "c++", "file": str(engine / src), "output": obj}
               for obj, src in objects.items()]
     queries = {
-        "Gothic2Notr": "Gothic2Notr:\n  input: phony\n    opengothic/Gothic2Notr\n  outputs:\n",
-        "opengothic/Gothic2Notr": "opengothic/Gothic2Notr:\n  input: LINK\n    | libOpenGothic.a\n"
+        "Gothic2Notr": "Gothic2Notr:\n  input: phony\n    jivat/Gothic2Notr\n  outputs:\n",
+        "jivat/Gothic2Notr": "jivat/Gothic2Notr:\n  input: LINK\n    | libJivat.a\n"
                                   "    | lib/JoltPhysics/Build/libJolt.a\n    || content-convert\n",
-        "libOpenGothic.a": "libOpenGothic.a:\n  input: AR\n    CMakeFiles/OpenGothic.dir/common/graphics/a.cpp.o\n"
-                           "    CMakeFiles/OpenGothic.dir/common/world/w.cpp.o\n",
+        "libJivat.a": "libJivat.a:\n  input: AR\n    CMakeFiles/Jivat.dir/common/graphics/a.cpp.o\n"
+                           "    CMakeFiles/Jivat.dir/common/world/w.cpp.o\n",
         "lib/JoltPhysics/Build/libJolt.a": "libJolt.a:\n  input: AR\n    lib/JoltPhysics/Build/CMakeFiles/Jolt.dir/Jolt/x.cpp.o\n",
     }
 
@@ -123,7 +126,7 @@ def test_collect_maps_objects_to_sources(tmp_path, monkeypatch):
     monkeypatch.setattr(census, "run_nm", lambda nm, fmt, obj: symbols[obj.name])
     units = census.collect(build, "Gothic2Notr", engine, "nm", "elf", 2)
     assert [(u.source, u.layer, u.library) for u in units] == [
-        ("common/graphics/a.cpp", "platform", "OpenGothic"), ("common/world/w.cpp", "rpg", "OpenGothic"),
+        ("common/graphics/a.cpp", "platform", "Jivat"), ("common/world/w.cpp", "rpg", "Jivat"),
         (str(engine / "lib/JoltPhysics/Jolt/x.cpp"), None, "Jolt")]
     r = census.report(units, "c++filt")
     assert [(h["file"], h["mangled"], h["defined_in"][0]["file"]) for h in r["holes"]] == [
@@ -185,7 +188,7 @@ def test_native_game_check_on_linked_targets(tmp_path):
     (source / "CMakeLists.txt").write_text(
         "cmake_minimum_required(VERSION 3.15)\n"
         "project(LinkCensusTest LANGUAGES CXX)\n"
-        "set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/opengothic)\n"
+        "set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/jivat)\n"
         "add_library(gothic-daedalus STATIC common/daedalus/vm_bytecode.cpp)\n"
         "add_library(gothic-script-state STATIC common/daedalus/vm.cpp)\n"
         "add_library(gothic-script-data STATIC common/daedalus/script.cpp)\n"
@@ -196,6 +199,10 @@ def test_native_game_check_on_linked_targets(tmp_path):
         "target_link_libraries(Gothic2Notr PRIVATE StoryGraphRuntime)\n"
         "add_executable(gothic-body-runner main.cpp)\n"
         "target_link_libraries(gothic-body-runner PRIVATE StoryGraphRuntime)\n"
+        "add_executable(engine-game main.cpp)\n"
+        "add_executable(storygraph-ou main.cpp)\n"
+        "add_custom_target(content-convert)\n"
+        "add_dependencies(storygraph-ou content-convert)\n"
         "add_executable(dispatcher-archive main.cpp)\n"
         "target_link_libraries(dispatcher-archive PRIVATE gothic-daedalus)\n"
         "add_executable(compatibility-archive main.cpp)\n"
@@ -220,8 +227,14 @@ def test_native_game_check_on_linked_targets(tmp_path):
     for target in ("Gothic2Notr", "gothic-body-runner"):
         status, clean = run(target, v3=True)
         assert status == 0 and clean["status"] == "clean"
-        assert Path(clean["binary"]) == build / "opengothic" / target
+        assert Path(clean["binary"]) == build / "jivat" / target
         assert not any(items for key, items in clean.items() if key.startswith("compatibility_"))
+    readers = subprocess.run([sys.executable, str(SPEC.origin), str(build), "--check-readers"],
+                             capture_output=True, text=True)
+    assert readers.returncode == 1
+    results = json.loads(readers.stdout)
+    assert results["engine-game"]["status"] == results["Gothic2Notr"]["status"] == "clean"
+    assert "content-convert" in results["storygraph-ou"]["import_dependencies"]
     status, archive = run("dispatcher-archive")
     assert status == 1 and archive["status"] == "leaked"
     assert archive["daedalus_archives"] == ["libgothic-daedalus.a"]

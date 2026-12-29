@@ -5,7 +5,7 @@ Branch: `feat/grass-shape-opt`
 
 ## 1. Standard and diagnosis of current form
 
-Macro-frames of the current game (`east_forest_macro.png`, `lobart_forest.png`) and code parsing (`OpenGothic/shader/grass/grass.vert`, `grass.frag`, `grass_common.glsl`, `OpenGothic/common/graphics/grass/grassplace.cpp`): Three visual defects in the vicinity:
+Macro-frames of the current game (`east_forest_macro.png`, `lobart_forest.png`) and code parsing (`Jivat/shader/grass/grass.vert`, `grass.frag`, `grass_common.glsl`, `Jivat/common/graphics/grass/grassplace.cpp`): Three visual defects in the vicinity:
 
 1. **Linear wedge instead of botanical silhouette.** The width at the root `1.3–2.95 см` is linearly narrowed by `1 - 0.7*t` to `30%` at the penultimate link (`k = n-1`), after which it collapses sharply to the top of the tip (`k = n`). In the near-term, it reads like flat triangular "pegs" and "tooth saws.".
 2. **A hard straight tilt (hoghoghog").**  `a + b*t` linear tangent with `rest = tan(lean0)` yields almost straight stems with the angle of the `~20°–35°` tip from the vertical. In real cereals and in landmarks (Ghost of Tsushima, Witcher 3, KCD II) the blade of grass emerges from the soil almost vertically, and in the upper third it smoothly bends arc under its own weight (square / cubic curve along the length), with high stems bend more strongly, and short sods hold more vigorously.
@@ -19,7 +19,7 @@ Macro-frames of the current game (`east_forest_macro.png`, `lobart_forest.png`) 
 - **70–85%** value - the supply of vertices and triangles (while `25–43%` of the filed blades of grass are still discarded in the top shader as gone into the ground or lying outside the review);
 - **15–30%** — rasterization and pixel shader;
 - ALU topshader `< 0.01 мс`;
-- `OPENGOTHIC_GRASS_GPU_CULL=1` and squares 1 m have not previously paid off - do not try again.
+- `JIVAT_GRASS_GPU_CULL=1` and squares 1 m have not previously paid off - do not try again.
 
 ### Unused reserves
 
@@ -35,7 +35,7 @@ Macro-frames of the current game (`east_forest_macro.png`, `lobart_forest.png`) 
   - Progressive normalization from `gn` at the root (`22%` normal sheet) to the volumetric V normal at the top (`60%`), transverse vein/light on `inSide` in `grass.frag` with medium brightness (`~1.00`) and waxing `0.58–0.78`.
 - **Optimization:**
   - Specialized shaders `GRASS_PLAIN` (`early_fragment_tests`, without `discard` and `inEar`) + `grassFlora` for `kind >= KindEar`, rendering of opaque grass first front-back.
-  - Per-square (2 m) selection of the number of `links` links + optional threshold check `OPENGOTHIC_GRASS_LINKS`.
+  - Per-square (2 m) selection of the number of `links` links + optional threshold check `JIVAT_GRASS_LINKS`.
   - Precise 3D root box and `maxHeightCm` squares 2 m in `SquareBounds`.
 - **Acceptance:**
   - 1080p A/B-collages (macro in the forest, Lobart meadow, road from Xardas, medium and far views) + live clip of wind (MP4, 60 fps).
@@ -44,7 +44,7 @@ Macro-frames of the current game (`east_forest_macro.png`, `lobart_forest.png`) 
 
 ## 4. Results of measurements and inspections (2026-12-05)
 
-Stand: Ryzen (RTX 3080, Vulkan, 2560×1440, `quiet` `--display-exclusive`,  `working-42`), `origin/main` (`69a7fd150`) vs. `feat/grass-shape-opt`, the counter-heated run (`new` → `base`) full `perf-grass.bench` + 1080p A/B-filming `OPENGOTHIC_GRASS_WASTE=1`.
+Stand: Ryzen (RTX 3080, Vulkan, 2560×1440, `quiet` `--display-exclusive`,  `working-42`), `origin/main` (`69a7fd150`) vs. `feat/grass-shape-opt`, the counter-heated run (`new` → `base`) full `perf-grass.bench` + 1080p A/B-filming `JIVAT_GRASS_WASTE=1`.
 
 ### Geometry and idling (`grass stats`)
 
@@ -67,7 +67,7 @@ Stand: Ryzen (RTX 3080, Vulkan, 2560×1440, `quiet` `--display-exclusive`,  `wor
 
 ### Checks
 
-- `gothic-grass-test`: `passed: true`, `23 042 032` checks (including `SquareBounds::maxHeightCm` and new switches `OPENGOTHIC_GRASS_PLAIN`, `OPENGOTHIC_GRASS_SQUARE_LINKS`, `OPENGOTHIC_GRASS_TIGHT`, run on the macOS AppleClang + `-Wall -Wconversion -Werror`);
+- `gothic-grass-test`: `passed: true`, `23 042 032` checks (including `SquareBounds::maxHeightCm` and new switches `JIVAT_GRASS_PLAIN`, `JIVAT_GRASS_SQUARE_LINKS`, `JIVAT_GRASS_TIGHT`, run on the macOS AppleClang + `-Wall -Wconversion -Werror`);
 - `gothic-taa-test`: `passed: true`, `16 315` check-up;
 - `scripts/island.sh`: `passed: true` (`835` checks, `900` of personnel);
 - `engine-platform-link`, `engine-rpg-link`, `scripts/engine_layers.py check`, `scripts/debt.py check`, `scripts/check.py run --all`: green-eyed;
@@ -75,14 +75,14 @@ Stand: Ryzen (RTX 3080, Vulkan, 2560×1440, `quiet` `--display-exclusive`,  `wor
 
 ## 5. Separate measurement of measures, number of blades of grass visible and check in motion (2026-12-06)
 
-As a result of the review, separate switches for each new measure (`OpenGothic/common/graphics/grass/grassdiag.h`, `grassdraw.cpp`, checks in the system were added `OpenGothic/tests/grass_test.cpp`):
-- `OPENGOTHIC_GRASS_PLAIN=0` — common blades of grass go through a common shader of ears and flora (with `discard` and `inEar`), both before the separation;
-- `OPENGOTHIC_GRASS_SQUARE_LINKS=0` — the number of units is taken at the distance of the cell 8 m, not the square 2 m;
-- `OPENGOTHIC_GRASS_TIGHT=0` — old bloated box square (`CellMargin + reach`) and 2D distance minus `100 см`.
+As a result of the review, separate switches for each new measure (`Jivat/common/graphics/grass/grassdiag.h`, `grassdraw.cpp`, checks in the system were added `Jivat/tests/grass_test.cpp`):
+- `JIVAT_GRASS_PLAIN=0` — common blades of grass go through a common shader of ears and flora (with `discard` and `inEar`), both before the separation;
+- `JIVAT_GRASS_SQUARE_LINKS=0` — the number of units is taken at the distance of the cell 8 m, not the square 2 m;
+- `JIVAT_GRASS_TIGHT=0` — old bloated box square (`CellMargin + reach`) and 2D distance minus `100 см`.
 
 In `grassdraw.cpp`, the `sqReach` stock is extended to `min(c.reach, maxHeightCm + 10.f + 0.002f * dist)` to guarantee half-width of fern leaves (`15.5 см`) and far-widening of grass blades (`grassBladeWiden`).
 
-### Number of visible grass blades on the screen (`OPENGOTHIC_GRASS_WASTE=1`, `waste.bands[].shown`)
+### Number of visible grass blades on the screen (`JIVAT_GRASS_WASTE=1`, `waste.bands[].shown`)
 
 The check showed that the snag 3D-box cuts off only invisible and gone to the ground blades of grass — the density of visible grass on the screen is preserved:
 
@@ -114,7 +114,7 @@ The check showed that the snag 3D-box cuts off only invisible and gone to the gr
 
 ## 6. Refining the realism of the form and texture of grass blades by visual validation (2026-12-06)
 
-By analyzing macro-crops of the first round, the causes of the "toy / stylized" type of grass (`OpenGothic/shader/grass/grass_common.glsl`, `grass.vert`, `grass.frag`) were eliminated, without increasing the number of triangles and without regression of performance:
+By analyzing macro-crops of the first round, the causes of the "toy / stylized" type of grass (`Jivat/shader/grass/grass_common.glsl`, `grass.vert`, `grass.frag`) were eliminated, without increasing the number of triangles and without regression of performance:
 
 1. **Natural proportions near without loss of density in the distance:** in the near zone (`nearMask`, `< 11,5 м`) the width is reduced to the real proportions of cereals (`0,56–0,74×`, at the base of the vagina `0,68`, smooth concave concave `grassBladeProfile`),  `thin` is applied after `grassBladeProfile` on non-end nodes (`k < n`) so that the thin tips do not decay into subpixel dotted;  `11,5 м` width smoothly returns to `1,0×` for full density of distant meadows.
 2. **A real drooping bend `cos/sin`:** `bladeDir` for ordinary blades of grass is transferred from the compressed `vec3(v.x, 1.0, v.y)` to the polar angle `ang = min(atan(r) + droop * t * (0.45 + 0.55 * t), 1.78)` - the curvature is evenly distributed over all 4 links without sharp polygonal fractures some of the tall stems naturally drop to `~90–102°`, and the short forest grass has minimal flexibility (`hFlex >= 0,28`) to avoid sticking upright needles.

@@ -59,7 +59,7 @@ if ($problem) {
     Say 'windows_unsupported' $problem
     exit 2
 }
-if (Test-Path -LiteralPath (Join-Path $Root 'OpenGothic\CMakeLists.txt')) { Show-PathWarnings }  # a build minds the path
+if (Test-Path -LiteralPath (Join-Path $Root 'Jivat\CMakeLists.txt')) { Show-PathWarnings }  # a build minds the path
 
 # uv brings Python and the services' libraries
 $uv = Find-Uv
@@ -76,10 +76,10 @@ if (-not $uv) {
 }
 
 # the game, its dialogue reader, and the offline converter in a source build
-$game = Join-Path $Root 'OpenGothic\build\opengothic\Gothic2Notr.exe'
-$converter = Join-Path $Root 'OpenGothic\build\opengothic\content-convert.exe'
-$storygraph = Join-Path $Root 'OpenGothic\ai_bridge\storygraph\build\storygraph.exe'
-$sources = Test-Path -LiteralPath (Join-Path $Root 'OpenGothic\CMakeLists.txt')
+$game = Join-Path $Root 'Jivat\build\jivat\Gothic2Notr.exe'
+$converter = Join-Path $Root 'Jivat\build\jivat\content-convert.exe'
+$storygraph = Join-Path $Root 'Jivat\ai_bridge\storygraph\build\storygraph.exe'
+$sources = Test-Path -LiteralPath (Join-Path $Root 'Jivat\CMakeLists.txt')
 $built = (Test-Path -LiteralPath $game) -and (Test-Path -LiteralPath $storygraph) -and
     (-not $sources -or (Test-Path -LiteralPath $converter))
 if (-not $built -and -not $sources) {

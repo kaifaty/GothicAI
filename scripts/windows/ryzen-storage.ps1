@@ -135,14 +135,14 @@ function Resolve-RunnerBase([string]$RunnerRoot, [string]$ExePath, [string]$Goth
     if (!(Test-Path -LiteralPath $converter -PathType Leaf)) { throw "Missing converter: $converter" }
     # Keep the runner's shared cache separate from the player's current pointers.
     # BaseStore owns fingerprint selection, .use leases and eviction.
-    $env:OPENGOTHIC_BASE_CACHE = Join-Path $RunnerRoot 'base-cache'
-    foreach ($key in 'OPENGOTHIC_BASE','OPENGOTHIC_BASE_FINGERPRINT','OPENGOTHIC_VIDEOS_FINGERPRINT','OPENGOTHIC_BASE_STORE') {
+    $env:JIVAT_BASE_CACHE = Join-Path $RunnerRoot 'base-cache'
+    foreach ($key in 'JIVAT_BASE','JIVAT_BASE_FINGERPRINT','JIVAT_VIDEOS_FINGERPRINT','JIVAT_BASE_STORE') {
         Remove-Item "Env:$key" -ErrorAction SilentlyContinue
     }
     $selected = & $converter resolve $GothicDir
     if ($LASTEXITCODE -ne 0 -or !$selected) { throw "Ryzen: base resolution failed ($LASTEXITCODE)" }
     $selected = [IO.Path]::GetFullPath($selected.Trim())
-    if ((Split-Path -Parent $selected) -ne $env:OPENGOTHIC_BASE_CACHE -or
+    if ((Split-Path -Parent $selected) -ne $env:JIVAT_BASE_CACHE -or
         (Split-Path -Leaf $selected) -notmatch '^[a-f0-9]{64}$' -or
         !(Test-Path -LiteralPath (Join-Path $selected 'base.json') -PathType Leaf)) {
         throw "Ryzen: invalid converter result $selected"
@@ -225,9 +225,10 @@ function Get-RunnerRoot {
     if (Test-Path -LiteralPath 'D:\gothic-ai' -PathType Container) { return 'D:\gothic-ai' }
 }
 
-function Get-RunnerOptions([string]$BuildType, [switch]$Benchmark) {
+function Get-RunnerOptions([string]$BuildType, [switch]$Benchmark, [switch]$Tools) {
+    if ($Tools) { '-DJIVAT_BUILD_TOOLS=ON' }
     "-DCMAKE_BUILD_TYPE=$BuildType"
-    if ($Benchmark) { '-DOPENGOTHIC_ENABLE_FRAME_PROFILE=ON', '-DOPENGOTHIC_ENABLE_APP_CADENCE=ON' }
+    if ($Benchmark) { '-DJIVAT_ENABLE_FRAME_PROFILE=ON', '-DJIVAT_ENABLE_APP_CADENCE=ON' }
 }
 
 function Get-RunnerConfig([string]$Slot) {
@@ -254,7 +255,7 @@ function Get-RunnerSlotOrder([string]$RunnerRoot, [string]$Source, [string[]]$Op
     foreach ($index in 1, 2) {
         $slot = Join-Path $RunnerRoot "island-pool\slot-$index"
         $build = Join-Path $slot 'build'
-        $tree = if ($Source) { $Source } else { Join-Path $slot 'source\OpenGothic' }
+        $tree = if ($Source) { $Source } else { Join-Path $slot 'source\Jivat' }
         try {
             Assert-RunnerPath $build $RunnerRoot
             $marker = Join-Path $slot '.island-slot'
@@ -331,6 +332,7 @@ function Get-RunnerCompilerFlags([string]$Slot) {
     @('-DCMAKE_POLICY_DEFAULT_CMP0141=NEW', '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded',
       '-DGENERATE_DEBUG_SYMBOLS=OFF', '-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON',
       "-DCMAKE_C_COMPILER_LAUNCHER=$launcher", "-DCMAKE_CXX_COMPILER_LAUNCHER=$launcher")
+    # Reuse the pre-rename dependency cache on the shared Windows runner.
     $deps = 'D:\Games\GothicAI\OpenGothic\build\_deps'
     foreach ($dep in 'ixwebsocket', 'directxshadercompiler') {
         $path = "$deps\$dep-src"
@@ -399,11 +401,11 @@ function Assert-RunnerDeps([string]$Build) {
 }
 
 function Copy-RunnerTarget([string]$Build, [string]$Target, [string]$Destination) {
-    $bin = Join-Path $Build 'opengothic'
+    $bin = Join-Path $Build 'jivat'
     [void][IO.Directory]::CreateDirectory($Destination)
     Copy-Item -LiteralPath "$bin\$Target.exe" -Destination $Destination -Force
-    Copy-Item -Path "$bin\*.dll" -Destination $Destination -Force
-    if ($Target -eq 'Gothic2Notr') {
-        Copy-Item -LiteralPath "$bin\content-convert.exe" -Destination $Destination -Force
+    if ($Target -eq 'content-convert') {
+        Copy-Item -LiteralPath "$bin\gothic2-import.exe", "$bin\content-validate.py" -Destination $Destination -Force
     }
+    Copy-Item -Path "$bin\*.dll" -Destination $Destination -Force
 }

@@ -1,0 +1,35 @@
+# Mapping source content to SDK v4
+
+The [migration formats](../../docs/asset-migration-formats.md) describe stored data. [SDK v4](../v4/llms.txt) describes how a game registers definitions and behaviour. Keep the portable package independent of the runtime. An importer records the edition, resource selection and losses. A game adapter chooses which records to expose to v4.
+
+## Three source checks
+
+| Evidence | Shared data | Game extension and v4 projection |
+|---|---|---|
+| [Gothic I, Old Camp](../../reports/engine/2026-12-28-gothic1-sources/README.md) | Keep the actor template, waypoints, edges, rig, clip and mesh references. The world contained zero saved NPCs. A routine destination alone cannot establish a spawn. | Preserve initializer symbols and ordered schedule calls. Resolve the two destinations before projecting [routine rows](../v4/schemas/data/routines.schema.json). Keep output library and occurrence together. Case folding collapsed 7,360 blocks to 7,354 names. |
+| [Gothic II, combined base](../../reports/engine/2026-12-28-import-baseline/README.md) | Preserve placement keys, world chunks, material order and language-specific resource selections. Retain the identity mapping used by existing mods and saves. | Keep program records, dialogue libraries and binding inputs for offline projection. The native catalogue omits programs. A native-only installation cannot supply every input to regenerate definitions. |
+| [Gothic III, Trelis](../../reports/engine/2026-12-28-genome-sources/README.md) | Separate placed identity from template reference header, parent and material selection. Keep the full source ID in the extension. Calibrate units and axes before publishing converted poses. | Preserve overrides, quest conditions, speakers, actions and empty column positions. A delivery target does not prove item ownership. Map declared language columns by name. Project supported [dialogues](../v4/schemas/data/dialogs.schema.json) and [quests](../v4/schemas/data/quests.schema.json) without requiring Daedalus. |
+
+Use the game's namespace for new registrations. Check each destination schema. For example, [entity placements](../v4/schemas/data/placements.schema.json) require a world, position and components, and their ID suffix excludes slashes. Preserve a stable mapping when a source key cannot be registered verbatim. Reject collisions. Never derive identity from the installation directory, translated label or runtime handle.
+
+## Reusing payloads
+
+- Keep [world data](native/common/worlddata.h) in centimetres and preserve [placement keys](native/common/worldentities.h). Retain format 2 vertex, feature and material numbering, including unreferenced data. Renumbering changed meshlet grouping in the migration study.
+- Reuse the [static mesh](native/common/basemesh.h) and [model](native/common/modeldata.h) codecs for representable geometry, hierarchies and animation. Before projection check track and influence indices against the selected rig. Report unsupported bindings rather than dropping them.
+- Use [program data](native/common/programdata.h) and [output units](native/common/outputunits.h) for matching ZenGin payloads inside game extensions. Keep schedules, dialogue logic and source programs out of the common placement format. An author can supply v4 definitions directly.
+
+The [native libraries](native/cmake/offline/CMakeLists.txt) provide these shared codecs. Structural validation does not load Jivat, execute programs or establish that a codec can represent every source variant.
+
+## The Gothic II package
+
+The [producer](../../converters/gothic2/package.py) places the combined base in `base/` and the separate video base in `videos/`. Each keeps its own index and identity. The optional `gothic2:combined` v1 extension lists the selected profile and resource IDs. A generic reader can validate the graph. A Gothic II consumer also needs to interpret the base, program, dialogue and media records.
+
+Each placement uses `gothic2:` plus the lowercase world placement key. Its template binds the scene resource. Both retain the exact `source_key` for lookups by mods and saves. Resolve parents by stable ID, never by row number. Convert the source world pose into a parent-local pose before mirroring X on both sides of the rotation and in the translation. Keep centimetres. The root pose has no parent transform.
+
+The resource index covers the original base inventory, the videos and the aggregate `report.json`. Localized projections carry the selected locale. A stock filename with spaces keeps its original base entry for existing readers. Its SDK resource uses a portable copy under `payloads/` and records `original_path`. Check the base inventory separately when using the original paths. Follow the [build and comparison procedure](../../docs/asset-migration-converter.md#standalone-gothic-ii-package) before changing any active selection.
+
+## Rebuild criterion
+
+A full package must supply every selected payload, index, locale, definition input and required extension, including any external targets omitted from a synthetic example. Include separately selected media when claiming coverage of those families. A source inventory, digest or pointer to an installation cannot replace the bytes. Record unsupported and missing inputs explicitly.
+
+On a clean worker with only the package and matching offline tools, verify digests and resolve all references. Recreate the native projection where applicable, world pages and packed meshes into an empty output directory. Compare stable keys, placements, resource and locale bindings, and counts with the same profile's baseline. Repeat after discarding derived outputs without modifying the package. This is the acceptance test for a full importer. Passing the standalone manifest check alone establishes only the checks documented in the [contract](README.md).

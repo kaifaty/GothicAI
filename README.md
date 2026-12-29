@@ -1,6 +1,6 @@
 # Gothic AI
 
-Gothic AI is an open-source fan project that brings free-form conversation, character memory and a changing story to *Gothic II: Night of the Raven*. It builds on [OpenGothic](https://github.com/Try/OpenGothic) and extends the engine with new physics, rendering, animation and tools for building role-playing games.
+Gothic AI is an open-source fan project that brings free-form conversation, character memory and a changing story to *Gothic II: Night of the Raven*. It runs on [Jivat Engine](Jivat/), which provides physics, rendering, animation and tools for building role-playing games.
 
 [Website and devlog](https://kaifaty.github.io/GothicAI/) · [Releases](https://github.com/kaifaty/GothicAI/releases) · [Project map](docs/README.md) · [Contributing](CONTRIBUTING.md)
 
@@ -43,6 +43,6 @@ Gothic AI is experimental. Features vary by build, hardware and configured servi
 
 ## License and credits
 
-Gothic AI is an independent fan project released under the [MIT License](LICENSE). [OpenGothic](OpenGothic/LICENSE) and [third-party libraries](OpenGothic/lib/VENDORED.md) retain their own licenses. Gothic II and its assets belong to their respective rights holders.
+Gothic AI is an independent fan project released under the [MIT License](LICENSE). Jivat Engine builds on [OpenGothic](https://github.com/Try/OpenGothic) by Try and its contributors. See the [original MIT license](Jivat/THIRD_PARTY_NOTICES.md#opengothic) and [third-party licenses](Jivat/lib/VENDORED.md). Gothic II and its assets belong to their respective rights holders.
 
 Please report security issues [privately](SECURITY.md).

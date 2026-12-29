@@ -1,7 +1,7 @@
 # High-Poly World stress stand (Phase 0, step 0.2):
 # 56 seamless GLB tiles (7M unique tris/assembly, 84M source tris across 12 assemblies)
 # placed in Khorinis harbour via worlds/NEWWORLD/vobs.d/highpoly-nanite.json.
-# Run with OPENGOTHIC_CONTENT=<out from highpoly_bench_assets.py>.
+# Run with JIVAT_CONTENT=<out from highpoly_bench_assets.py>.
 seed 73013
 cheat god
 world-check NEWWORLD.ZEN

@@ -1100,7 +1100,7 @@ def _run_finish_stage(groom_dir, seed):
     v_tree = cKDTree(V_skin)
 
     # 1. Exact sub-dermal root embedding (-0.9 mm INSIDE head.glb opaque skin!) on Scalp & Nape:
-    #    Because OpenGothic renders strands with hardware Z-test against the opaque head.glb skin G-buffer,
+    #    Because Jivat renders strands with hardware Z-test against the opaque head.glb skin G-buffer,
     #    embedding j=0 at -0.9 mm inside the exact exported skin surface guarantees 0.0 mm floating gap at
     #    any camera angle or macro zoom (every strand emerges straight out of its skin pore!).
     def _embed_roots_subdermal(arr, embed_m=0.0009, exit_m=0.0005):

@@ -413,8 +413,8 @@ preparation_needed() { [[ "$TEST_PREPARE" == 1 ]]; }
                  (dict(window, TEMPEST_WINDOW_SIZE='960x540'), 'smoke', True),
                  (dict(window, TEMPEST_WINDOW_POS='20,40'), 'smoke', True),
                  (dict(window, TEMPEST_WINDOW_POS=''), 'smoke', True),
-                 ({'KEEP': '1'}, 'smoke', True), ({'OPENGOTHIC_BENCH_VISIBLE': '1'}, 'smoke', True),
-                 ({'OPENGOTHIC_FPS_LOG': '1'}, 'smoke', False), ({'RYZEN_BENCH_CLASS': 'quiet'}, 'smoke', True),
+                 ({'KEEP': '1'}, 'smoke', True), ({'JIVAT_BENCH_VISIBLE': '1'}, 'smoke', True),
+                 ({'JIVAT_FPS_LOG': '1'}, 'smoke', False), ({'RYZEN_BENCH_CLASS': 'quiet'}, 'smoke', True),
                  ({}, 'streaming-flythrough', True), ({}, 'streaming-physics-khorinis', True),
                  ({}, 'streaming-physics-valley', True)]
         for window, bench_name, exclusive in cases:
@@ -566,12 +566,12 @@ remote_probe e2e "$TEST_ROOT/state" run "$TEST_SCENARIO"
             state = Path(directory)
             (state / 'inputs/run').mkdir(parents=True)
             (state / 'inputs/run/source.sha256').write_text('a' * 64 + '\n')
-            (state / 'build/opengothic').mkdir(parents=True)
-            binary = state / 'build/opengothic/Gothic2Notr'
+            (state / 'build/jivat').mkdir(parents=True)
+            binary = state / 'build/jivat/Gothic2Notr'
             binary.touch()
             binary.chmod(0o755)
             (state / 'build/source.sha256').write_text('c' * 64 + '\n')
-            (state / 'build/CMakeCache.txt').write_text('OPENGOTHIC_ENABLE_APP_CADENCE:BOOL=ON\n')
+            (state / 'build/CMakeCache.txt').write_text('JIVAT_ENABLE_APP_CADENCE:BOOL=ON\n')
             harness = '\n'.join([
                 definitions(),
                 'ROOT="$TEST_STATE/source" HOME="$TEST_STATE/home"',
@@ -698,17 +698,17 @@ class GameSettingsTests(unittest.TestCase):
         environment = runpy.run_path(str(GAME_HELPER))["game_environment"]
         overrides = {
             "GOTHIC_DIR": "/custom/settings",
-            "OPENGOTHIC_BASE": "/custom/base",
-            "OPENGOTHIC_BASE_FINGERPRINT": "e" * 64,
-            "OPENGOTHIC_VIDEOS_FINGERPRINT": "",
-            "OPENGOTHIC_BASE_CACHE": "/custom/cache",
-            "OPENGOTHIC_BASE_STORE": "",
+            "JIVAT_BASE": "/custom/base",
+            "JIVAT_BASE_FINGERPRINT": "e" * 64,
+            "JIVAT_VIDEOS_FINGERPRINT": "",
+            "JIVAT_BASE_CACHE": "/custom/cache",
+            "JIVAT_BASE_STORE": "",
         }
         self.assertEqual(environment(self.home, overrides), overrides)
         self.assertEqual(environment(self.home, overrides, assets="/custom/assets")["GOTHIC_DIR"],
                          "/custom/assets")
-        self.assertEqual(environment(self.home, {"OPENGOTHIC_BASE_FINGERPRINT": ""})[
-            "OPENGOTHIC_BASE_FINGERPRINT"], "c" * 64)
+        self.assertEqual(environment(self.home, {"JIVAT_BASE_FINGERPRINT": ""})[
+            "JIVAT_BASE_FINGERPRINT"], "c" * 64)
         manifest = self.home / "gothic-ai/game-base.json"
         for contents in ('{}', '{"base": "invalid", "videos": ""}'):
             manifest.write_text(contents)
@@ -726,6 +726,33 @@ class CacheTests(unittest.TestCase):
     engine_digest = 'a' * 64
     story_digest = 'b' * 64
 
+    def test_import_key_follows_content_across_directory_moves(self):
+        repo = SCRIPT.parents[1]
+        content = repo / 'sdk/content/native'
+        recipe = content / 'cmake/BaseFormat.cmake'
+        pin = json.loads((repo / 'data/content/world.lock.json').read_text())
+
+        def keys(script):
+            return subprocess.check_output([
+                'cmake', f'-DBASE_ROOT={content}', '-DPRINT_BASE_IMPORT=ON', '-P', script,
+            ], text=True).strip().split()
+
+        reader, importer = keys(recipe)
+        self.assertEqual(reader, pin['base_format'])
+        self.assertRegex(importer, '^[a-f0-9]{64}$')
+        # Move one implementation input while leaving the checkout untouched.
+        source = 'common/baseidentity.cpp'
+        moved = self.root / 'baseidentity.cpp'
+        shutil.copyfile(content / source, moved)
+        shutil.copyfile(recipe.with_name('NpcSnapshot.cmake'), self.root / 'NpcSnapshot.cmake')
+        relocated = self.root / recipe.name
+        relocated.write_text(recipe.read_text().replace(source, os.path.relpath(moved, content)))
+        self.assertEqual(keys(relocated), [reader, importer])
+        moved.write_text('// changed implementation\n' + moved.read_text())
+        after, changed = keys(relocated)
+        self.assertEqual(after, reader)
+        self.assertNotEqual(changed, importer)
+
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='ryzen-cache-test-'))).resolve()
         self.source = self.root / 'source'
@@ -739,8 +766,8 @@ class CacheTests(unittest.TestCase):
         shutil.copyfile(GAME_HELPER, self.source / 'scripts/ryzen_game.py')
         shutil.copyfile(SCRIPT.with_name('ryzen-build.sh'), self.source / 'scripts/ryzen-build.sh')
         shutil.copyfile(SCRIPT.with_name('e2e-services.sh'), self.source / 'scripts/e2e-services.sh')
-        (self.source / 'OpenGothic/ai_bridge/storygraph').mkdir(parents=True)
-        catalog = self.source / 'OpenGothic/common/game/definitions/nativebasecatalog.h'
+        (self.source / 'Jivat/ai_bridge/storygraph').mkdir(parents=True)
+        catalog = self.source / 'sdk/content/native/common/game/definitions/nativebasecatalog.h'
         catalog.parent.mkdir(parents=True)
         catalog.write_text('inline constexpr int catalogVersion = 7;\n')
         prepare_settings(self.home)
@@ -764,22 +791,25 @@ if '--build' in args:
     build = Path(args[args.index('--build') + 1])
     targets = args[args.index('--target') + 1:args.index('--parallel')]
     for target in targets:
-        output = build / (f'opengothic/{target}' if target in ('Gothic2Notr', 'gothic-body-runner') else 'storygraph')
+        output = build / ('storygraph' if target == 'storygraph' else f'jivat/{target}')
         output.parent.mkdir(parents=True, exist_ok=True)
+        if target == 'content-convert':
+            output.write_text('#!/bin/sh\nexit 0\n')
+            output.chmod(0o755)
+            output.with_name('gothic2-import').touch()
+            output.with_name('gothic2-import').chmod(0o755)
+            output.with_name('content-validate.py').touch()
+            continue
         output.write_text('#!/usr/bin/env python3\nimport os, sys\nfrom pathlib import Path\n'
                           'Path(os.environ["TEST_GAME_PATH"]).write_text(str(Path(sys.argv[0]).resolve()))\n'
                           'if sys.argv[0].endswith("Gothic2Notr"):\n'
                           '    assert Path(sys.argv[0]).with_name("runtime.dat").read_text() == "runtime"\n')
         output.chmod(0o755)
         output.with_name('runtime.dat').write_text('runtime')
-        if target == 'Gothic2Notr':
-            converter = output.with_name('content-convert')
-            converter.write_text('#!/bin/sh\nexit 0\n')
-            converter.chmod(0o755)
 else:
     build = Path(args[args.index('-B') + 1])
     build.mkdir(parents=True, exist_ok=True)
-    (build / 'CMakeCache.txt').write_text('OPENGOTHIC_ENABLE_APP_CADENCE:BOOL=ON\n')
+    (build / 'CMakeCache.txt').write_text('JIVAT_ENABLE_APP_CADENCE:BOOL=ON\n')
 print('fake cmake: OK')
 ''')
         cmake.chmod(0o755)
@@ -830,19 +860,19 @@ assert Path(sys.argv[0]).with_name('runtime.dat').read_text() == 'runtime'
 import os
 from pathlib import Path
 import sys
-explicit = os.environ.get('OPENGOTHIC_BASE')
+explicit = os.environ.get('JIVAT_BASE')
 assert sys.argv[1:] == [explicit or os.environ['GOTHIC_DIR'], '--ou-messages']
-selected = explicit or os.environ['OPENGOTHIC_BASE_FINGERPRINT']
+selected = explicit or os.environ['JIVAT_BASE_FINGERPRINT']
 (Path(os.environ['TEST_ROOT']) / 'selected-base').write_text(selected)
 ''')
         selected = self.root / 'selected-base'
         (self.source / 'scripts/e2e.sh').write_text(
-            'test "$(cat "$TEST_ROOT/selected-base")" = "${OPENGOTHIC_BASE:-$OPENGOTHIC_BASE_FINGERPRINT}"\n'
+            'test "$(cat "$TEST_ROOT/selected-base")" = "${JIVAT_BASE:-$JIVAT_BASE_FINGERPRINT}"\n'
             '"$GAME_BIN" --test\n')
         # A stale selection must not override the current fingerprint or an explicit base.
         explicit = str(self.root / 'native v3')
         for previous, pinned in ((None, ''), ('d' * 64, ''), ('d' * 64, explicit)):
-            self.env['OPENGOTHIC_BASE'] = pinned
+            self.env['JIVAT_BASE'] = pinned
             if previous is not None:
                 selected.write_text(previous)
             result = self.shell(r'''
@@ -855,7 +885,7 @@ remote_run e2e "$TEST_ROOT/worktree" run
         self.assertFalse((self.state / 'build').exists())
         self.assertFalse((self.state / 'storygraph-build').exists())
         self.assertFalse((self.root / 'cmake-calls.jsonl').exists())
-        self.assertEqual((self.source / 'OpenGothic/ai_bridge/storygraph/build/storygraph').resolve(),
+        self.assertEqual((self.source / 'Jivat/ai_bridge/storygraph/build/storygraph').resolve(),
                          self.cache / 'storygraph' / self.story_digest / 'storygraph')
 
     def test_headless_rebuilds_a_window_only_cache_and_runs_without_desktop(self):
@@ -864,12 +894,12 @@ remote_run e2e "$TEST_ROOT/worktree" run
         self.shell(r'''
 printf '%s\n' "''' + 'd' * 64 + r'''" > "$TEST_ROOT/worktree/inputs/run/source.sha256"
 remote_prepare bench "$TEST_ROOT/worktree" run smoke
-test -x "$TEST_ROOT/worktree/build/opengothic/gothic-body-runner"
+test -x "$TEST_ROOT/worktree/build/jivat/gothic-body-runner"
 printf '%s\n' "''' + self.engine_digest + r'''" > "$TEST_ROOT/worktree/inputs/run/source.sha256"
 BENCH_HEADLESS=0 remote_prepare bench "$TEST_ROOT/worktree" run smoke
 ''')
         self.assertFalse((cached / 'gothic-body-runner').exists())
-        self.assertFalse((self.state / 'build/opengothic/gothic-body-runner').exists())
+        self.assertFalse((self.state / 'build/jivat/gothic-body-runner').exists())
         (self.source / 'scripts/bench.sh').write_text('"$GAME_BIN" --test\n')
         self.shell(r'''
 engine_ready "$TEST_ROOT/worktree" "''' + self.engine_digest + r'''"
@@ -892,8 +922,8 @@ remote_bench "$TEST_ROOT/worktree" run smoke
         calls = [json.loads(line) for line in (self.root / 'cmake-calls.jsonl').read_text().splitlines()]
         builds = [call for call in calls if '--build' in call]
         self.assertEqual([call[call.index('--target') + 1:call.index('--parallel')] for call in builds],
-                         [['Gothic2Notr', 'gothic-body-runner'], ['Gothic2Notr'],
-                          ['Gothic2Notr', 'gothic-body-runner']])
+                         [['Gothic2Notr', 'content-convert', 'gothic-body-runner'], ['Gothic2Notr', 'content-convert'],
+                          ['Gothic2Notr', 'content-convert', 'gothic-body-runner']])
         self.assertTrue(os.access(cached / 'gothic-body-runner', os.X_OK))
         self.assertEqual((self.root / 'game-path').read_text(), str(cached / 'Gothic2Notr'))
         self.assertFalse((self.state / 'runs/run/game.sh').exists())
@@ -905,13 +935,13 @@ python3 - <<'PY'
 import json
 import os
 print(json.dumps({key: os.environ[key] for key in
-    ('GOTHIC_DIR', 'OPENGOTHIC_BASE_FINGERPRINT', 'OPENGOTHIC_VIDEOS_FINGERPRINT')}))
+    ('GOTHIC_DIR', 'JIVAT_BASE_FINGERPRINT', 'JIVAT_VIDEOS_FINGERPRINT')}))
 PY
 ''')
         self.assertEqual(json.loads(result.stdout), {
             'GOTHIC_DIR': str(self.home / 'gothic-ai/game-settings'),
-            'OPENGOTHIC_BASE_FINGERPRINT': 'c' * 64,
-            'OPENGOTHIC_VIDEOS_FINGERPRINT': '',
+            'JIVAT_BASE_FINGERPRINT': 'c' * 64,
+            'JIVAT_VIDEOS_FINGERPRINT': '',
         })
         self.assertFalse((self.home / 'gothic-ai' / 'game').exists())
 
@@ -920,7 +950,7 @@ import json
 import os
 from pathlib import Path
 Path(os.environ['TEST_ROOT'], 'received-env.json').write_text(json.dumps({key: os.environ[key] for key in
-    ('GOTHIC_DIR', 'OPENGOTHIC_BASE_FINGERPRINT', 'OPENGOTHIC_VIDEOS_FINGERPRINT')}))
+    ('GOTHIC_DIR', 'JIVAT_BASE_FINGERPRINT', 'JIVAT_VIDEOS_FINGERPRINT')}))
 PY
 if [[ -n "${LOG_DIR:-}" ]]; then : >"$LOG_DIR/game.log"; fi
 '''
@@ -944,19 +974,21 @@ uv() { bash "$TEST_ROOT/source/scripts/bench.sh"; }
                 received = json.loads((self.root / 'received-env.json').read_text())
                 self.assertEqual(received, {
                     'GOTHIC_DIR': str(self.home / 'gothic-ai/game-settings'),
-                    'OPENGOTHIC_BASE_FINGERPRINT': 'c' * 64,
-                    'OPENGOTHIC_VIDEOS_FINGERPRINT': '',
+                    'JIVAT_BASE_FINGERPRINT': 'c' * 64,
+                    'JIVAT_VIDEOS_FINGERPRINT': '',
                 })
 
-    def format_setup(self, script_base=None, catalog_version=None):
+    def format_setup(self, script_base=None, catalog_version=None, import_sha256=None):
         self.base_cache = self.root / 'base-cache'
         self.base_store = self.root / 'base-store'
         for key in tuple(self.env):
-            if key.startswith('OPENGOTHIC_BASE') or key in ('GOTHIC_DIR', 'OPENGOTHIC_VIDEOS_FINGERPRINT'):
+            if key.startswith('JIVAT_BASE') or key in ('GOTHIC_DIR', 'JIVAT_VIDEOS_FINGERPRINT'):
                 self.env.pop(key)
-        self.env.update(OPENGOTHIC_BASE_CACHE=str(self.base_cache), OPENGOTHIC_BASE_STORE=str(self.base_store))
+        self.env.update(JIVAT_BASE_CACHE=str(self.base_cache), JIVAT_BASE_STORE=str(self.base_store))
         self.converter = self.bin / 'content-convert'
         formats = {'base': '2' * 64, 'videos': '4' * 64}
+        if import_sha256 is not None:
+            formats['import_sha256'] = import_sha256
         if script_base is not None:
             formats['script_base'] = script_base
         if catalog_version is not None:
@@ -1006,8 +1038,20 @@ uv() { bash "$TEST_ROOT/source/scripts/bench.sh"; }
         previous = pointer.read_bytes()
         result = self.game_result()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)['OPENGOTHIC_BASE_FINGERPRINT'], 'd' * 64)
+        self.assertEqual(json.loads(result.stdout)['JIVAT_BASE_FINGERPRINT'], 'd' * 64)
         self.assertEqual(pointer.read_bytes(), previous)
+
+    def test_game_settings_checks_importer_only_for_automatic_selection(self):
+        self.format_setup(import_sha256='9' * 64)
+        self.base_part('c' * 64, '2' * 64, import_sha256='8' * 64)
+        self.base_part('d' * 64, '2' * 64)
+        self.base_part('e' * 64, '2' * 64, import_sha256='9' * 64)
+        automatic = self.game_result()
+        self.assertEqual(automatic.returncode, 0, automatic.stderr)
+        self.assertEqual(json.loads(automatic.stdout)['JIVAT_BASE_FINGERPRINT'], 'e' * 64)
+        pinned = self.game_result(JIVAT_BASE_FINGERPRINT='c' * 64)
+        self.assertEqual(pinned.returncode, 0, pinned.stderr)
+        self.assertEqual(json.loads(pinned.stdout)['JIVAT_BASE_FINGERPRINT'], 'c' * 64)
 
     def test_game_settings_selects_automatic_base_by_script_profile(self):
         pointer = self.home / 'gothic-ai/game-base.json'
@@ -1029,14 +1073,14 @@ uv() { bash "$TEST_ROOT/source/scripts/bench.sh"; }
                     pointer.write_text(json.dumps({'base': fingerprint, 'videos': ''}))
                     result = self.game_result()
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(json.loads(result.stdout)['OPENGOTHIC_BASE_FINGERPRINT'], expected)
+                    self.assertEqual(json.loads(result.stdout)['JIVAT_BASE_FINGERPRINT'], expected)
 
-                result = self.game_result(OPENGOTHIC_BASE_FINGERPRINT=projected)
+                result = self.game_result(JIVAT_BASE_FINGERPRINT=projected)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(result.stdout)['OPENGOTHIC_BASE_FINGERPRINT'], projected)
-                result = self.game_result(OPENGOTHIC_BASE=str(native_path))
+                self.assertEqual(json.loads(result.stdout)['JIVAT_BASE_FINGERPRINT'], projected)
+                result = self.game_result(JIVAT_BASE=str(native_path))
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(result.stdout)['OPENGOTHIC_BASE'], str(native_path))
+                self.assertEqual(json.loads(result.stdout)['JIVAT_BASE'], str(native_path))
 
     def test_mac_and_ryzen_select_the_same_installation_across_formats(self):
         self.format_setup('native', 7)
@@ -1044,7 +1088,7 @@ uv() { bash "$TEST_ROOT/source/scripts/bench.sh"; }
         shared_cache.parent.mkdir(parents=True)
         shutil.move(self.base_cache, shared_cache)
         self.base_cache = shared_cache
-        self.env['OPENGOTHIC_BASE_CACHE'] = str(shared_cache)
+        self.env['JIVAT_BASE_CACHE'] = str(shared_cache)
         game = self.root / 'installation'
         pointers = shared_cache / 'current'
         pointers.mkdir()
@@ -1101,7 +1145,7 @@ uv() { bash "$TEST_ROOT/source/scripts/bench.sh"; }
                 self.assertEqual(ryzen.returncode, 0 if accepted or kind == 'videos' else 1,
                                  ryzen.stdout + ryzen.stderr)
                 if ryzen.returncode == 0:
-                    key = 'OPENGOTHIC_BASE_FINGERPRINT' if kind == 'base' else 'OPENGOTHIC_VIDEOS_FINGERPRINT'
+                    key = 'JIVAT_BASE_FINGERPRINT' if kind == 'base' else 'JIVAT_VIDEOS_FINGERPRINT'
                     self.assertEqual(json.loads(ryzen.stdout)[key], new if accepted else old)
                 else:
                     self.assertIn('no ready base of the same installation', ryzen.stderr)
@@ -1115,7 +1159,7 @@ uv() { bash "$TEST_ROOT/source/scripts/bench.sh"; }
         self.base_part('e' * 64, '2' * 64, stored)
         result = self.game_result()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)['OPENGOTHIC_BASE_FINGERPRINT'], 'e' * 64)
+        self.assertEqual(json.loads(result.stdout)['JIVAT_BASE_FINGERPRINT'], 'e' * 64)
 
     def test_game_settings_replace_videos_with_same_sources_and_keep_missing_replacement(self):
         self.format_setup()
@@ -1128,17 +1172,17 @@ uv() { bash "$TEST_ROOT/source/scripts/bench.sh"; }
                 self.video_part('b' * 64, '4' * 64, root)
                 result = self.game_result()
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(result.stdout)['OPENGOTHIC_VIDEOS_FINGERPRINT'], 'b' * 64)
+                self.assertEqual(json.loads(result.stdout)['JIVAT_VIDEOS_FINGERPRINT'], 'b' * 64)
                 shutil.rmtree(root / 'videos' / ('b' * 64))
         result = self.game_result()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)['OPENGOTHIC_VIDEOS_FINGERPRINT'], 'a' * 64)
+        self.assertEqual(json.loads(result.stdout)['JIVAT_VIDEOS_FINGERPRINT'], 'a' * 64)
 
     def test_game_settings_missing_base_format_fails_with_exact_recovery_message(self):
         self.format_setup()
         for store in (str(self.base_store), ''):
             with self.subTest(store=store):
-                result = self.game_result(OPENGOTHIC_BASE_STORE=store)
+                result = self.game_result(JIVAT_BASE_STORE=store)
                 location = str(self.base_cache) + (f' or {store}/base' if store else '')
                 expected = (
                     f'game-base.json names base {"c" * 64} of importer format {"1" * 12}, '
@@ -1173,7 +1217,7 @@ uv() { bash "$TEST_ROOT/source/scripts/bench.sh"; }
                     self.converter.chmod(0o755)
                 result = self.game_result(converter=mode != 'no-flag')
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(result.stdout)['OPENGOTHIC_BASE_FINGERPRINT'], 'c' * 64)
+                self.assertEqual(json.loads(result.stdout)['JIVAT_BASE_FINGERPRINT'], 'c' * 64)
 
     def test_game_settings_keep_explicit_content_choices_and_unrelated_assets(self):
         self.format_setup()
@@ -1181,26 +1225,26 @@ uv() { bash "$TEST_ROOT/source/scripts/bench.sh"; }
         (self.home / 'gothic-ai/game-base.json').write_text(json.dumps({'base': 'c' * 64, 'videos': 'a' * 64}))
         self.video_part('a' * 64, '3' * 64)
         self.video_part('b' * 64, '4' * 64)
-        for key, value in (('OPENGOTHIC_BASE', '/custom/base'), ('OPENGOTHIC_BASE', ''),
-                           ('OPENGOTHIC_BASE_FINGERPRINT', 'e' * 64), ('OPENGOTHIC_BASE_FINGERPRINT', ''),
-                           ('OPENGOTHIC_VIDEOS_FINGERPRINT', 'f' * 64), ('OPENGOTHIC_VIDEOS_FINGERPRINT', '')):
+        for key, value in (('JIVAT_BASE', '/custom/base'), ('JIVAT_BASE', ''),
+                           ('JIVAT_BASE_FINGERPRINT', 'e' * 64), ('JIVAT_BASE_FINGERPRINT', ''),
+                           ('JIVAT_VIDEOS_FINGERPRINT', 'f' * 64), ('JIVAT_VIDEOS_FINGERPRINT', '')):
             with self.subTest(key=key, value=value):
                 result = self.game_result(**{key: value})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 selected = json.loads(result.stdout)
-                if key == 'OPENGOTHIC_VIDEOS_FINGERPRINT':
+                if key == 'JIVAT_VIDEOS_FINGERPRINT':
                     self.assertEqual(selected[key], value)
-                    self.assertEqual(selected['OPENGOTHIC_BASE_FINGERPRINT'], 'd' * 64)
+                    self.assertEqual(selected['JIVAT_BASE_FINGERPRINT'], 'd' * 64)
                 else:
-                    expected = (value if key == 'OPENGOTHIC_BASE_FINGERPRINT' else 'c' * 64) if value else 'd' * 64
-                    self.assertEqual(selected['OPENGOTHIC_BASE_FINGERPRINT'], expected)
-                    if key == 'OPENGOTHIC_BASE':
+                    expected = (value if key == 'JIVAT_BASE_FINGERPRINT' else 'c' * 64) if value else 'd' * 64
+                    self.assertEqual(selected['JIVAT_BASE_FINGERPRINT'], expected)
+                    if key == 'JIVAT_BASE':
                         self.assertEqual(selected[key], value)
         result = self.game_result(assets='/custom/assets')
         self.assertEqual(result.returncode, 0, result.stderr)
         selected = json.loads(result.stdout)
         self.assertEqual(selected['GOTHIC_DIR'], '/custom/assets')
-        self.assertNotIn('OPENGOTHIC_BASE_FINGERPRINT', selected)
+        self.assertNotIn('JIVAT_BASE_FINGERPRINT', selected)
 
     def test_pytest_requires_setup_and_uses_game_settings(self):
         storygraph = self.bin / 'storygraph'
@@ -1208,9 +1252,9 @@ uv() { bash "$TEST_ROOT/source/scripts/bench.sh"; }
 import os
 from pathlib import Path
 import sys
-explicit = os.environ.get('OPENGOTHIC_BASE')
+explicit = os.environ.get('JIVAT_BASE')
 assert sys.argv[1:] == [explicit or os.environ['GOTHIC_DIR'], '--ou-messages']
-selected = explicit or os.environ['OPENGOTHIC_BASE_FINGERPRINT']
+selected = explicit or os.environ['JIVAT_BASE_FINGERPRINT']
 (Path(os.environ['TEST_ROOT']) / 'selected-base').write_text(selected)
 ''')
         storygraph.chmod(0o755)
@@ -1218,13 +1262,13 @@ selected = explicit or os.environ['OPENGOTHIC_BASE_FINGERPRINT']
         commands = r'''
 build_storygraph() { export RYZEN_STORYGRAPH_BIN="$TEST_ROOT/bin/storygraph"; }
 uv() {
-  test "$(cat "$TEST_ROOT/selected-base")" = "${OPENGOTHIC_BASE:-$OPENGOTHIC_BASE_FINGERPRINT}"
+  test "$(cat "$TEST_ROOT/selected-base")" = "${JIVAT_BASE:-$JIVAT_BASE_FINGERPRINT}"
   printf '%s\n' "$GOTHIC_DIR" "$@" >"$TEST_ROOT/pytest-env"
 }
 remote_run pytest "$TEST_ROOT/worktree" run -rs tests/test_storygraph.py
 '''
         for explicit in ('', str(self.root / 'native v3')):
-            self.env['OPENGOTHIC_BASE'] = explicit
+            self.env['JIVAT_BASE'] = explicit
             self.shell(commands)
             self.assertEqual((self.root / 'pytest-env').read_text().splitlines(), [
                 str(self.home / 'gothic-ai/game-settings'), 'run', 'pytest', '-rs', 'tests/test_storygraph.py',
@@ -1285,14 +1329,14 @@ rsync() {
                 self.assertTrue((foreign / 'keep').exists())
 
     def setup_part(self, kind, fingerprint, format_digest, *, path=None, source='installation',
-                   native_catalog_version=7):
+                   native_catalog_version=7, import_sha256='9' * 64):
         cache = self.home / '.cache/gothic-ai/base'
         part = path or cache / ('' if kind == 'base' else 'videos') / fingerprint
         part.mkdir(parents=True)
         identity = {'format_sha256': format_digest}
         if kind == 'base':
             identity.update(archives=[{'name': source}], loose_files=[{'path': source}], sources=[{'name': source}])
-            metadata = dict(identity, fingerprint=fingerprint)
+            metadata = dict(identity, fingerprint=fingerprint, import_sha256=import_sha256)
             if native_catalog_version is not None:
                 metadata['native_script_base'] = {'version': 3, 'catalog_version': native_catalog_version}
         else:
@@ -1335,7 +1379,7 @@ command = sys.argv[-1].replace('/mnt/shared/gothic-ai/base', str(root / 'store')
 with (root / 'remote-calls').open('a') as stream:
     stream.write(json.dumps(shlex.split(command)) + '\n')
 environment = {name: value for name, value in os.environ.items()
-               if not name.startswith('OPENGOTHIC_') and name != 'GOTHIC_DIR'}
+               if not name.startswith('JIVAT_') and name != 'GOTHIC_DIR'}
 environment['HOME'] = str(root / 'remote')
 body = None
 if shlex.split(command)[:2] == ['bash', '-s']:
@@ -1383,9 +1427,10 @@ set -euo pipefail
 ACTION="$TEST_ACTION"
 ROOT="$TEST_ROOT/source"
 cmake() {
-  case "$1 $2 $3" in
-    "-DBASE_ROOT=$ROOT/OpenGothic -P $ROOT/OpenGothic/cmake/BaseFormat.cmake") printf '%064d\n' 0 | tr 0 a ;;
-    "-DVIDEO_ROOT=$ROOT/OpenGothic -P $ROOT/OpenGothic/cmake/VideoFormat.cmake") printf '%064d\n' 0 | tr 0 b ;;
+  case "$*" in
+    "-DBASE_ROOT=$ROOT/sdk/content/native -DPRINT_BASE_IMPORT=ON -P $ROOT/sdk/content/native/cmake/BaseFormat.cmake")
+      printf '%064d ' 0 | tr 0 a; printf '%064d\n' 0 | tr 0 9 ;;
+    "-DVIDEO_ROOT=$ROOT/sdk/content/native -P $ROOT/sdk/content/native/cmake/VideoFormat.cmake") printf '%064d\n' 0 | tr 0 b ;;
     *) return 99 ;;
   esac
 }
@@ -1413,7 +1458,7 @@ preparation_needed() { return 1; }
             harness += '\n' + ('run_quick' if action == 'pytest' else 'run_game')
             harness += ' env "${ENV_ARGS[@]}" bash "$STATE/source/scripts/ryzen.sh" __remote "$ACTION" "$STATE" "$RUN"\n'
         environment = {name: value for name, value in self.env.items()
-                       if not name.startswith(('OPENGOTHIC_', 'RYZEN_', 'BENCH_')) and name != 'GOTHIC_DIR'}
+                       if not name.startswith(('JIVAT_', 'RYZEN_', 'BENCH_')) and name != 'GOTHIC_DIR'}
         result = subprocess.run(['bash', '-c', harness], capture_output=True, text=True, timeout=5,
                                 env=dict(environment, GOTHIC_DIR=str(game), RYZEN_HOST=host,
                                          TEST_HOST=host, TEST_ACTION=action, **(overrides or {})))
@@ -1468,19 +1513,20 @@ preparation_needed() { return 1; }
                           f"{expected[kind]['fingerprint']} of format {digest * 64}", result.stderr)
 
     def test_autosync_prefers_current_catalog_version_and_falls_back_to_combined_base(self):
+        previous = self.setup_part('base', '0' * 64, 'a' * 64, import_sha256='8' * 64)
         stale = self.setup_part('base', 'c' * 64, 'a' * 64, native_catalog_version=6)
         combined = self.setup_part('base', 'd' * 64, 'a' * 64, native_catalog_version=None)
         native = self.setup_part('base', 'f' * 64, 'a' * 64)
         cache = self.root / 'remote/.cache/gothic-ai/base'
         self.remote_game_setup(base=stale['fingerprint'])
         parts = {'native_base': stale, 'base': combined}
-        for part in (stale, combined, native):
+        for part in (previous, stale, combined, native):
             shutil.copytree(part['path'], cache / part['fingerprint'])
         for local_parts in (parts, None):
             with self.subTest(source='Mac' if local_parts else 'host'):
                 result, copies = self.run_setup(local_parts, action='bench')
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assert_synced_environment({'OPENGOTHIC_BASE_FINGERPRINT': native['fingerprint']},
+                self.assert_synced_environment({'JIVAT_BASE_FINGERPRINT': native['fingerprint']},
                                                absent=('RYZEN_PREPARE_NATIVE_BASE',))
         shutil.rmtree(native['path'])
         shutil.rmtree(cache / native['fingerprint'])
@@ -1488,13 +1534,13 @@ preparation_needed() { return 1; }
             with self.subTest(source='Mac' if local_parts else 'host', projection='needed'):
                 result, copies = self.run_setup(local_parts, action='bench')
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assert_synced_environment({'OPENGOTHIC_BASE_FINGERPRINT': combined['fingerprint'],
+                self.assert_synced_environment({'JIVAT_BASE_FINGERPRINT': combined['fingerprint'],
                                                 'RYZEN_PREPARE_NATIVE_BASE': '1'})
 
         shutil.rmtree(stale['path'])
         result, _ = self.run_setup(parts, action='bench')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assert_synced_environment({'OPENGOTHIC_BASE_FINGERPRINT': combined['fingerprint'],
+        self.assert_synced_environment({'JIVAT_BASE_FINGERPRINT': combined['fingerprint'],
                                         'RYZEN_PREPARE_NATIVE_BASE': '1'})
 
     def test_combined_base_is_projected_by_preparation_only(self):
@@ -1503,7 +1549,7 @@ preparation_needed() { return 1; }
         converter = cache / 'content-convert'
         converter.write_text('#!/bin/bash\n'
                              '[[ "$1" == resolve && "$2" == "$GOTHIC_DIR" && '
-                             '"$OPENGOTHIC_BASE_FINGERPRINT" == combined ]] || exit 9\n'
+                             '"$JIVAT_BASE_FINGERPRINT" == combined ]] || exit 9\n'
                              'touch "$TEST_ROOT/converter-called"\n'
                              'printf "%s\\n" "$TEST_ROOT/projected"\n')
         converter.chmod(0o755)
@@ -1518,7 +1564,7 @@ preparation_needed() { return 1; }
             'engine_ready() { export RYZEN_GAME_BIN="$HOME/gothic-ai/engine-cache/current/Gothic2Notr"; }',
             'build_engine() { engine_ready; }',
             'game_settings() { export GOTHIC_DIR="$TEST_ROOT/settings"; }',
-            'export RYZEN_PREPARE_NATIVE_BASE=1 OPENGOTHIC_BASE_FINGERPRINT=combined',
+            'export RYZEN_PREPARE_NATIVE_BASE=1 JIVAT_BASE_FINGERPRINT=combined',
             'state="$TEST_ROOT/state"',
             'mkdir -p "$state/inputs/run"',
             'if remote_probe bench "$state" run smoke; then exit 10; fi',
@@ -1529,7 +1575,7 @@ preparation_needed() { return 1; }
             'remote_probe bench "$state" run smoke',
             'chmod -x "$HOME/gothic-ai/engine-cache/current/content-convert"',
             'require_prepared bench "$state" run smoke',
-            '[[ "$OPENGOTHIC_BASE" == "$TEST_ROOT/projected" && -z "${OPENGOTHIC_BASE_FINGERPRINT+x}" ]]',
+            '[[ "$JIVAT_BASE" == "$TEST_ROOT/projected" && -z "${JIVAT_BASE_FINGERPRINT+x}" ]]',
         ])
         result = subprocess.run(['bash', '-c', harness], env=self.env, capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -1597,7 +1643,7 @@ preparation_needed() { return 1; }
                 self.assertEqual(pointer.read_bytes(), contents)
                 for name in ('Gothic.ini', 'SystemPack.ini'):
                     self.assertEqual((pointer.parent / 'game-settings/system' / name).read_text(), name)
-                self.assert_synced_environment({f'OPENGOTHIC_{kind.upper()}_FINGERPRINT': part['fingerprint']
+                self.assert_synced_environment({f'JIVAT_{kind.upper()}_FINGERPRINT': part['fingerprint']
                                                 for kind, part in parts.items()})
 
     def test_autosync_initializes_dev_ubuntu_without_shared_storage(self):
@@ -1615,7 +1661,7 @@ preparation_needed() { return 1; }
         self.assertEqual(json.loads(pointer.read_text()), {kind: part['fingerprint'] for kind, part in parts.items()})
         for name in ('Gothic.ini', 'SystemPack.ini'):
             self.assertEqual((pointer.parent / 'game-settings/system' / name).read_text(), name)
-        self.assert_synced_environment({f'OPENGOTHIC_{kind.upper()}_FINGERPRINT': part['fingerprint']
+        self.assert_synced_environment({f'JIVAT_{kind.upper()}_FINGERPRINT': part['fingerprint']
                                         for kind, part in parts.items()})
         # Missing settings also require first-time setup, even with an existing pointer.
         pointer.write_text(json.dumps({'base': '0' * 64, 'videos': ''}))
@@ -1637,7 +1683,7 @@ preparation_needed() { return 1; }
         for action in ('bench', 'e2e', 'pytest'):
             with self.subTest(action=action):
                 result, copies = self.run_setup(parts, action=action,
-                                                 overrides={'OPENGOTHIC_VIDEOS_FINGERPRINT': ''})
+                                                 overrides={'JIVAT_VIDEOS_FINGERPRINT': ''})
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn('No compatible base or installation inputs', result.stderr)
                 self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
@@ -1672,7 +1718,7 @@ preparation_needed() { return 1; }
                     self.assertIn('RYZEN_PREPARE_NATIVE_BASE=1', args)
                 elif action == 'pytest':
                     self.assertNotIn('RYZEN_PREPARE_NATIVE_BASE=1', args)
-                self.assertFalse(any(arg.startswith('OPENGOTHIC_BASE_FINGERPRINT=') for arg in args), args)
+                self.assertFalse(any(arg.startswith('JIVAT_BASE_FINGERPRINT=') for arg in args), args)
 
     def test_import_pins_verified_result_and_repairs_broken_pointer(self):
         pointer = self.home / 'gothic-ai/game-base.json'
@@ -1684,7 +1730,7 @@ if [[ "$1" == formats ]]; then
   echo '{{"base":"{'b' * 64}","catalog_version":7}}'
 else
   [[ "$1" == resolve && "$2" == "$TEST_ROOT/worktree/inputs/run/installation" ]] || exit 9
-  [[ -z "${{OPENGOTHIC_BASE_STORE-unset}}" ]] || exit 10
+  [[ -z "${{JIVAT_BASE_STORE-unset}}" ]] || exit 10
   echo "{base['path']}"
 fi
 """)
@@ -1746,8 +1792,8 @@ sync_import_sources
                 self.assertIn('test: base eeeeeeeeeeee ready (host)', result.stdout)
                 self.assertEqual(len(copies), 1, copies)
                 self.assertEqual(pointer.read_bytes(), contents)
-                self.assert_synced_environment({'OPENGOTHIC_BASE_FINGERPRINT': 'e' * 64,
-                                                'OPENGOTHIC_VIDEOS_FINGERPRINT': 'f' * 64})
+                self.assert_synced_environment({'JIVAT_BASE_FINGERPRINT': 'e' * 64,
+                                                'JIVAT_VIDEOS_FINGERPRINT': 'f' * 64})
 
     def test_autosync_retains_host_video_pointer_without_compatible_videos(self):
         parts = {'base': self.setup_part('base', 'c' * 64, 'a' * 64),
@@ -1761,16 +1807,16 @@ sync_import_sources
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(copies), 1, copies)
         self.assertEqual(pointer.read_bytes(), contents)
-        self.assert_synced_environment({'OPENGOTHIC_BASE_FINGERPRINT': 'c' * 64},
-                                        absent=('OPENGOTHIC_VIDEOS_FINGERPRINT',))
+        self.assert_synced_environment({'JIVAT_BASE_FINGERPRINT': 'c' * 64},
+                                        absent=('JIVAT_VIDEOS_FINGERPRINT',))
 
     def test_autosync_respects_explicit_base_and_video_choices(self):
         self.remote_game_setup()
         cases = [
-            ({'OPENGOTHIC_BASE_FINGERPRINT': 'e' * 64}, 'base'),
-            ({'OPENGOTHIC_BASE': '/remote/custom-base'}, 'base'),
-            ({'OPENGOTHIC_VIDEOS_FINGERPRINT': 'f' * 64}, 'videos'),
-            ({'OPENGOTHIC_VIDEOS_FINGERPRINT': ''}, 'videos'),
+            ({'JIVAT_BASE_FINGERPRINT': 'e' * 64}, 'base'),
+            ({'JIVAT_BASE': '/remote/custom-base'}, 'base'),
+            ({'JIVAT_VIDEOS_FINGERPRINT': 'f' * 64}, 'videos'),
+            ({'JIVAT_VIDEOS_FINGERPRINT': ''}, 'videos'),
         ]
         for index, (overrides, skipped) in enumerate(cases):
             with self.subTest(overrides=overrides):
@@ -1784,19 +1830,19 @@ sync_import_sources
                 self.assertFalse(any(copy[2] == parts[skipped]['path'] + '/' for copy in copies))
                 other = 'videos' if skipped == 'base' else 'base'
                 self.assert_synced_environment(dict(overrides, **{
-                    f'OPENGOTHIC_{other.upper()}_FINGERPRINT': parts[other]['fingerprint']}))
+                    f'JIVAT_{other.upper()}_FINGERPRINT': parts[other]['fingerprint']}))
         # Fully explicit content does not need a Mac pointer at all.
         result, copies = self.run_setup(None, action='e2e', overrides={
-            'OPENGOTHIC_BASE_FINGERPRINT': 'e' * 64, 'OPENGOTHIC_VIDEOS_FINGERPRINT': '',
+            'JIVAT_BASE_FINGERPRINT': 'e' * 64, 'JIVAT_VIDEOS_FINGERPRINT': '',
         })
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(copies), 1, copies)
-        self.assert_synced_environment({'OPENGOTHIC_BASE_FINGERPRINT': 'e' * 64,
-                                        'OPENGOTHIC_VIDEOS_FINGERPRINT': ''})
+        self.assert_synced_environment({'JIVAT_BASE_FINGERPRINT': 'e' * 64,
+                                        'JIVAT_VIDEOS_FINGERPRINT': ''})
 
     @unittest.skipUnless(shutil.which('cmake'), 'cmake is not available')
     def test_importer_format_scripts_print_one_sha256(self):
-        engine = SCRIPT.parents[1] / 'OpenGothic'
+        engine = SCRIPT.parents[1] / 'Jivat'
         cmake = shutil.which('cmake')
         for kind in ('Base', 'Video'):
             with self.subTest(kind=kind):
@@ -2015,6 +2061,8 @@ build_storygraph "$TEST_ROOT/worktree" "'''+self.story_digest+r'''"
 ''')
         calls = [json.loads(line) for line in (self.root / 'cmake-calls.jsonl').read_text().splitlines()]
         self.assertEqual(len(calls), 4)
+        self.assertIn('-DJIVAT_BUILD_TOOLS=ON', calls[0])
+        self.assertIn('content-convert', calls[1])
         self.assertEqual([call[call.index('--target') + 1] for call in calls if '--build' in call],
                          ['Gothic2Notr', 'storygraph'])
         for call in calls:
@@ -2025,8 +2073,10 @@ build_storygraph "$TEST_ROOT/worktree" "'''+self.story_digest+r'''"
                             (self.cache / 'storygraph' / self.story_digest, 'storygraph')]:
             self.assertTrue(os.access(entry / name, os.X_OK))
         self.assertEqual((self.cache / self.engine_digest / 'runtime.dat').read_text(), 'runtime')
-        self.assertTrue(os.access(self.cache / self.engine_digest / 'content-convert', os.X_OK))
-        self.assertTrue((self.state / 'build/opengothic/Gothic2Notr').exists())
+        for name in ('content-convert', 'gothic2-import'):
+            self.assertTrue(os.access(self.cache / self.engine_digest / name, os.X_OK))
+        self.assertTrue((self.cache / self.engine_digest / 'content-validate.py').is_file())
+        self.assertTrue((self.state / 'build/jivat/Gothic2Notr').exists())
         self.assertTrue((self.state / 'storygraph-build/storygraph').exists())
 
     def test_evicted_cache_republishes_ready_local_artifacts_without_rebuilding(self):
@@ -2059,7 +2109,7 @@ remote_run e2e "$TEST_ROOT/worktree" run
                 self.assertEqual(game_path.read_text(), str(engine / 'Gothic2Notr'))
                 self.assertEqual((engine / 'runtime.dat').read_text(), 'runtime')
                 self.assertTrue(os.access(storygraph / 'storygraph', os.X_OK))
-                self.assertEqual((self.source / 'OpenGothic/ai_bridge/storygraph/build/storygraph').resolve(),
+                self.assertEqual((self.source / 'Jivat/ai_bridge/storygraph/build/storygraph').resolve(),
                                  storygraph / 'storygraph')
                 self.assertFalse(calls.exists(), 'publishing ready local artifacts must not invoke cmake')
 
@@ -2149,7 +2199,7 @@ remote_run e2e "$TEST_ROOT/worktree" run
         self.shell(r'''
 ACTION=clean STATE="$TEST_ROOT/worktree" REMOTE=gothic-ai/e2e/test REMOTE_HOME="$HOME"
 source "$ROOT/scripts/perf.sh"
-mkdir -p "$HOME/gothic-ai/perf-stand/$(perf_checkout "$ROOT")/source/OpenGothic/build-perf"
+mkdir -p "$HOME/gothic-ai/perf-stand/$(perf_checkout "$ROOT")/source/Jivat/build-perf"
 remote() { "$@"; }
 '''+clean.group(0))
         self.assertFalse(self.state.exists())
@@ -2158,11 +2208,13 @@ remote() { "$@"; }
         self.assertTrue((storygraph / 'storygraph').exists())
 
     def test_storygraph_digest_tracks_engine_and_converter_sources(self):
-        # storygraph links base and video import from the engine tree, so it
-        # shares the engine digest: OpenGothic plus scripts/convert.
-        inputs = ['OpenGothic/ai_bridge/storygraph/main.cpp', 'OpenGothic/common/utils/utf8.h',
-                  'OpenGothic/lib/ZenKit/src/Archive.cc', 'OpenGothic/common/basestore.cpp',
-                  'OpenGothic/game/main.cpp', 'scripts/convert/main.cpp', 'scripts/ryzen-build.sh']
+        # Both builds depend on Jivat, ZenGin, the content SDK and scripts/convert.
+        inputs = ['Jivat/ai_bridge/storygraph/main.cpp', 'Jivat/common/basestore.cpp',
+                  'converters/gothic2/main.cpp', 'sdk/content/validate.py',
+                  'converters/zengin/vendor/ZenKit/src/Archive.cc', 'converters/zengin/baseimport.cpp',
+                  'sdk/content/native/common/baseidentity.cpp', 'sdk/content/native/common/utils/utf8.h',
+                  'Jivat/game/main.cpp', 'scripts/convert/main.cpp', 'scripts/ryzen-build.sh',
+                  'assets/engine-core/fonts/engine_font.json']
         for relative in inputs:
             path = self.source / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -2184,9 +2236,9 @@ remote() { "$@"; }
                 self.assertNotEqual(digest('storygraph_digest'), original)
                 path.write_text(relative)
         self.assertEqual(digest('storygraph_digest'), original)
-        for relative in ['OpenGothic/ai_bridge/storygraph/build/generated.cpp',
-                         'OpenGothic/build/generated.cpp', 'OpenGothic/lib/ZenKit/build/generated.cpp',
-                         'scripts/convert/build/generated.cpp', 'scripts/other/tool.py']:
+        for relative in ['Jivat/ai_bridge/storygraph/build/generated.cpp',
+                         'Jivat/build/generated.cpp', 'converters/zengin/vendor/ZenKit/build/generated.cpp',
+                         'sdk/content/native/build/generated.cpp', 'scripts/convert/build/generated.cpp', 'scripts/other/tool.py']:
             path = self.source / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('generated output')
@@ -2389,7 +2441,7 @@ sys.exit(subprocess.call([{shutil.which('rsync')!r}, *args]))
                                                      TEST_REMOTE_HOME=str(remote_home)), timeout=5)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     target = state / f'hd-textures/textures/{name}.dds'
-                    self.assertEqual(result.stdout.strip(), f'OPENGOTHIC_TEXTURES={target.parent}')
+                    self.assertEqual(result.stdout.strip(), f'JIVAT_TEXTURES={target.parent}')
                     expected.append(target)
                 for path in expected:
                     self.assertEqual(path.read_text(), path.stem)
@@ -2400,7 +2452,7 @@ class ContentTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='ryzen-content-test-')))
         self.env = {name: value for name, value in os.environ.items()
-                    if not name.startswith(('OPENGOTHIC_', 'GOTHIC_', 'TEMPEST_', 'BENCH_', 'RYZEN_'))}
+                    if not name.startswith(('JIVAT_', 'GOTHIC_', 'TEMPEST_', 'BENCH_', 'RYZEN_'))}
         self.env['TEST_ROOT'] = str(self.root)
         self.env['HOME'] = str(self.root)
         cfg = self.root / '.config/gothic-ai/gq.json'
@@ -2431,7 +2483,7 @@ shutil.copytree(sys.argv[-2], root / 'remote' / destination, dirs_exist_ok=True)
     def sync(self, *, value=None, run='one'):
         env = dict(self.env, TEST_RUN=run)
         if value is not None:
-            env['OPENGOTHIC_CONTENT'] = value
+            env['JIVAT_CONTENT'] = value
         harness = r'''
 set -euo pipefail
 STATE="$TEST_ROOT/remote/gothic-ai/e2e/own" REMOTE=gothic-ai/e2e/own
@@ -2455,7 +2507,7 @@ printf '%s\n' "${ENV_ARGS[@]-}"
             result = self.sync(value=str(content), run=run)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             remote = self.root / f'remote/gothic-ai/e2e/own/inputs/{run}/content'
-            self.assertEqual(result.stdout.strip(), f'OPENGOTHIC_CONTENT={remote}')
+            self.assertEqual(result.stdout.strip(), f'JIVAT_CONTENT={remote}')
             self.assertEqual((remote / 'meshes/meshes.json').read_text(), text)
         self.assertEqual((self.root / 'remote/gothic-ai/e2e/own/inputs/one/content/meshes/meshes.json').read_text(),
                          '{"FIRST":{}}')
@@ -2491,7 +2543,7 @@ remote_script() { cat >/dev/null; printf '%s\n' "$8"; }
         for value in ('first', 'second'):
             clip.write_text(value)
             result = subprocess.run(['bash', '-c', harness],
-                                    env=dict(self.env, OPENGOTHIC_CONTENT=str(content)),
+                                    env=dict(self.env, JIVAT_CONTENT=str(content)),
                                     capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             snapshots.append(remote / result.stdout.strip())
@@ -2520,7 +2572,7 @@ remote_script() { touch "$TEST_ROOT/job-submitted"; }
                 existing = parent / 'gothic-ai/melee-balance-test/runs/shared/native-vanilla-1h'
                 existing.mkdir(parents=True)
                 result = subprocess.run(['bash', '-c', harness],
-                                        env=dict(self.env, OPENGOTHIC_CONTENT=str(content)),
+                                        env=dict(self.env, JIVAT_CONTENT=str(content)),
                                         capture_output=True, text=True, timeout=5)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn('Series exists: native-vanilla-1h; choose a fresh run name', result.stderr)
@@ -2532,7 +2584,7 @@ remote_script() { touch "$TEST_ROOT/job-submitted"; }
     def test_empty_value_disables_remote_default_without_upload(self):
         result = self.sync(value='')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(result.stdout.strip(), 'OPENGOTHIC_CONTENT=')
+        self.assertEqual(result.stdout.strip(), 'JIVAT_CONTENT=')
         self.assertFalse((self.root / 'rsync.jsonl').exists())
         self.assertFalse((self.root / 'remote').exists())
 
@@ -2546,7 +2598,7 @@ remote_script() { touch "$TEST_ROOT/job-submitted"; }
     def test_missing_explicit_directory_fails_before_upload(self):
         result = self.sync(value=str(self.root / 'missing'))
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-        self.assertIn('Missing OPENGOTHIC_CONTENT directory:', result.stderr)
+        self.assertIn('Missing JIVAT_CONTENT directory:', result.stderr)
         self.assertFalse((self.root / 'rsync.jsonl').exists())
 
     def test_bench_routes_content_and_remote_base_paths_to_ryzen(self):
@@ -2574,7 +2626,7 @@ from pathlib import Path
 import sys
 assert sys.argv[1] == 'bench'
 out = Path(sys.argv[3])
-(out / 'content.json').write_text(json.dumps(os.environ.get('OPENGOTHIC_CONTENT')))
+(out / 'content.json').write_text(json.dumps(os.environ.get('JIVAT_CONTENT')))
 (out / 'game.log').write_text('mock remote game\n')
 ''')
         launcher.chmod(0o755)
@@ -2585,11 +2637,11 @@ out = Path(sys.argv[3])
         for index, value in enumerate((None, '', str(content))):
             with self.subTest(content=value):
                 env = dict(self.env, BENCH_HOST='ryzen',
-                           OPENGOTHIC_BASE_CACHE='/home/ryzen/gothic-ai/p18d/cache',
-                           OPENGOTHIC_BASE_STORE='/home/ryzen/gothic-ai/p18d/store')
+                           JIVAT_BASE_CACHE='/home/ryzen/gothic-ai/p18d/cache',
+                           JIVAT_BASE_STORE='/home/ryzen/gothic-ai/p18d/store')
                 env.pop('KEEP', None)
                 if value is not None:
-                    env['OPENGOTHIC_CONTENT'] = value
+                    env['JIVAT_CONTENT'] = value
                 out = self.root / f'out-{index}'
                 result = subprocess.run(['bash', str(scripts / 'bench.sh'), str(scenario), str(out)],
                                         env=env, capture_output=True, text=True, timeout=5)
@@ -2669,7 +2721,7 @@ root = Path(os.environ['TEST_ROOT'])
     'ini': Path('Gothic.ini').read_text(),
     'save': Path('world-components/save_slot_1.sav').read_text() if Path('world-components/save_slot_1.sav').exists() else None,
     'env': {key: value for key, value in os.environ.items()
-            if key.startswith(('OPENGOTHIC_', 'TEMPEST_'))},
+            if key.startswith(('JIVAT_', 'TEMPEST_'))},
 }))
 mode = os.environ['TEST_MODE']
 if mode in ('done', 'keep'):
@@ -2679,7 +2731,7 @@ if mode in ('done', 'keep'):
 if mode == 'stall':
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 if mode == 'progress':
-    out = Path(os.environ['OPENGOTHIC_BENCH_OUT'])
+    out = Path(os.environ['JIVAT_BENCH_OUT'])
     heartbeat = {'elapsed_seconds': 1680, 'frame': 123, 'command_index': 5,
                  'command_count': 5, 'command': 'npcday 1440', 'game_time': '18:40',
                  'npcday_elapsed_minutes': 1060.0033, 'npcday_target_minutes': 1440}
@@ -2751,7 +2803,7 @@ if mode not in ('done', 'exit'):
         self.assertFalse((self.root / 'invocation.json').exists())
 
     def test_auto_timing_only_uses_ryzen(self):
-        process, out = self.bench_game('done', BENCH_HOST='auto', OPENGOTHIC_FPS_LOG='1',
+        process, out = self.bench_game('done', BENCH_HOST='auto', JIVAT_FPS_LOG='1',
                                        GOTHIC_DIR='/Volumes/DevSSD/Dev/games/Gothic II',
                                        remote_results={'dev-ubuntu': {'rc': 0, 'message': 'should not start'}})
         stdout, stderr = process.communicate(timeout=10)
@@ -2836,7 +2888,7 @@ os.execvp('bash', ['bash', '-c', sys.argv[-1]])
 
     def test_headless_marker_uses_sibling_runner_and_same_game_environment(self):
         process, out = self.bench_game('done', marked=True, scenario_name='furniture-parts', report=True, MOVABLE_VOBS='1',
-                                     OPENGOTHIC_NPC_SIM_TIER='full')
+                                     JIVAT_NPC_SIM_TIER='full')
         stdout, stderr = process.communicate(timeout=5)
         self.assertEqual(process.returncode, 0, stdout + stderr)
         invocation = json.loads((self.root / 'invocation.json').read_text())
@@ -2847,9 +2899,9 @@ os.execvp('bash', ['bash', '-c', sys.argv[-1]])
                                              '--output', str(out), '--mode', 'lockstep'])
         self.assertEqual(invocation['cwd'], str((out / 'run').resolve()))
         self.assertIn('[GAME]\nmovable_vobs=1\n', invocation['ini'])
-        self.assertEqual(invocation['env']['OPENGOTHIC_BENCH'], str(self.root / 'furniture-parts.bench'))
-        self.assertEqual(invocation['env']['OPENGOTHIC_BENCH_OUT'], str(out))
-        self.assertEqual(invocation['env']['OPENGOTHIC_NPC_SIM_TIER'], 'full')
+        self.assertEqual(invocation['env']['JIVAT_BENCH'], str(self.root / 'furniture-parts.bench'))
+        self.assertEqual(invocation['env']['JIVAT_BENCH_OUT'], str(out))
+        self.assertEqual(invocation['env']['JIVAT_NPC_SIM_TIER'], 'full')
         self.assertIsNone(invocation['bench_class'])
         self.assertFalse(any(key.startswith('TEMPEST_') for key in invocation['env']))
         summary = json.loads((out / 'report.json').read_text())

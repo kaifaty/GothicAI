@@ -49,7 +49,7 @@ Not done: footage on Ryzen with trace; price;  3–6 m transition in camera moti
 
 ## Cost (2026-11-20)
 
-One total measurement after merger #1691 on Ryzen (assembly `main` `834a93356`, `OPENGOTHIC_GPU_PASSES=1`): Onar field and grassland. One run per line, no noise is removed.
+One total measurement after merger #1691 on Ryzen (assembly `main` `834a93356`, `JIVAT_GPU_PASSES=1`): Onar field and grassland. One run per line, no noise is removed.
 
 **Field Onara**, `perf-content.sh crop-field-11 crop-field-15 crops-onar`. Only the first run A (`crop-field-11`, stems of step C has passed1); on the first run of B, the test bench stopped the game ("≤2 FPS two intervals"), the pair is not removed.
 

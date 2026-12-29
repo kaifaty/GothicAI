@@ -20,33 +20,33 @@ The MetalFX Temporal study left the whole path in the renderer: `Encoder::upscal
 
 ## How it works now
 
-Choose the mode before allocating scene buffers. On a supported Vulkan build with TAA on, `[INTERNAL] dlss` selects 0 (off, default), 1 (Quality), 2 (Balanced), 3 (Performance), 4 (Ultra Performance), or 5 (DLAA). The existing bench selector `OPENGOTHIC_UPSCALE` accepts `dlss`, `dlss-balanced`, `dlss-performance`, `dlss-ultra` and `dlaa`. Use `off` for the TAA control. A numeric scale override with plain `dlss` keeps the older diagnostic path. Named modes query NGX for their extent instead. DLAA always renders at the full size.
+Choose the mode before allocating scene buffers. On a supported Vulkan build with TAA on, `[INTERNAL] dlss` selects 0 (off, default), 1 (Quality), 2 (Balanced), 3 (Performance), 4 (Ultra Performance), or 5 (DLAA). The existing bench selector `JIVAT_UPSCALE` accepts `dlss`, `dlss-balanced`, `dlss-performance`, `dlss-ultra` and `dlaa`. Use `off` for the TAA control. A numeric scale override with plain `dlss` keeps the older diagnostic path. Named modes query NGX for their extent instead. DLAA always renders at the full size.
 
-- [Renderer settings](../../../OpenGothic/common/graphics/renderer_settings.cpp) select the mode. [Viewport setup](../../../OpenGothic/common/graphics/renderer_scale.cpp) asks the device for the optimal and supported input sizes. Dynamic scaling keeps the existing discrete levels that fit the range in both axes. With no valid level it uses the fixed optimum. A requested mode change invalidates the NGX feature even if the old range includes the new size.
-- [Scene globals](../../../OpenGothic/common/graphics/sceneglobals.cpp) select GI probe spacing from output dimensions. G-buffer sampling and HiZ still use scene dimensions. Previously dropping from 4K native to a 1080p input moved the first LOD boundary from about 6.3 m to 12.6 m, increasing the number of live probes. The native output is the reference for illumination. Check diffuse bounce, reflection lookups and light changes when evaluating a lower input.
+- [Renderer settings](../../../Jivat/common/graphics/renderer_settings.cpp) select the mode. [Viewport setup](../../../Jivat/common/graphics/renderer_scale.cpp) asks the device for the optimal and supported input sizes. Dynamic scaling keeps the existing discrete levels that fit the range in both axes. With no valid level it uses the fixed optimum. A requested mode change invalidates the NGX feature even if the old range includes the new size.
+- [Scene globals](../../../Jivat/common/graphics/sceneglobals.cpp) select GI probe spacing from output dimensions. G-buffer sampling and HiZ still use scene dimensions. Previously dropping from 4K native to a 1080p input moved the first LOD boundary from about 6.3 m to 12.6 m, increasing the number of live probes. The native output is the reference for illumination. Check diffuse bounce, reflection lookups and light changes when evaluating a lower input.
 - The GPU profile splits `Upscale-temporal` (setup), `Upscale-NGX` (evaluation), `Upscale-restore` (return to engine layouts), and `Upscale-motion` (input motion). These timestamps include GPU dependencies. They cannot attribute all the time inside NGX to inference. GI lighting also splits new probe relighting and integration. Include all three markers when comparing historical GI-Lighting costs.
-- The existing [temporal tests](../../../OpenGothic/tests/taa_test.cpp) include the 24 and 72 phase sequences. Check the log for actual input size, mode, preset hint and any failure. With `OPENGOTHIC_DLSS_LOG=1` a reset also reports jitter, motion scale and pre-exposure. The shader supplies current-to-previous UV displacement without jitter. The engine's eye adaptation is already in HDR colour. There is no separate multiplier undone at tonemapping. The SDK still estimates exposure automatically.
-- [`vdlss.cpp`](../../../OpenGothic/lib/Tempest/Engine/gapi/vulkan/vdlss.cpp) is the only file that includes the SDK. It asks NGX for the Vulkan extensions, creates the feature, moves the depth into the layout NGX samples and back, and evaluates.
+- The existing [temporal tests](../../../Jivat/tests/taa_test.cpp) include the 24 and 72 phase sequences. Check the log for actual input size, mode, preset hint and any failure. With `JIVAT_DLSS_LOG=1` a reset also reports jitter, motion scale and pre-exposure. The shader supplies current-to-previous UV displacement without jitter. The engine's eye adaptation is already in HDR colour. There is no separate multiplier undone at tonemapping. The SDK still estimates exposure automatically.
+- [`vdlss.cpp`](../../../Jivat/lib/Tempest/Engine/gapi/vulkan/vdlss.cpp) is the only file that includes the SDK. It asks NGX for the Vulkan extensions, creates the feature, moves the depth into the layout NGX samples and back, and evaluates.
 - After the evaluation the recording goes on in a new command buffer, because NGX leaves its own pipeline and descriptors bound.
 - One instance is made for the largest input that the dynamic scale may ask for. Smaller inputs then reuse its memory and history. A change of output size or an input outside the current range recreates the feature.
-- Preset K is the default. The bench can override it with `OPENGOTHIC_DLSS_PRESET` for direct comparisons on the same input.
+- Preset K is the default. The bench can override it with `JIVAT_DLSS_PRESET` for direct comparisons on the same input.
 - Fallbacks. No build option, no card, an old driver or a missing extension: native TAA or our TAAU, and the reason in the log. A failed evaluation in the game: a plain enlarged frame, one line in the log.
 
 ## The proprietary SDK
 
-NVIDIA's licence does not allow publishing the SDK outside an application, so nothing of it is in this repository. [`Dlss.cmake`](../../../OpenGothic/lib/Tempest/Engine/cmake/Dlss.cmake) downloads five headers, one static library and the 59 MB runtime from NVIDIA's repository, pinned by commit (310.9.16) and SHA-256. The option is off by default, and the packaging scripts do not ship the library.
+NVIDIA's licence does not allow publishing the SDK outside an application, so nothing of it is in this repository. [`Dlss.cmake`](../../../Jivat/lib/Tempest/Engine/cmake/Dlss.cmake) downloads five headers, one static library and the 59 MB runtime from NVIDIA's repository, pinned by commit (310.9.16) and SHA-256. The option is off by default, and the packaging scripts do not ship the library.
 
 Before a build with DLSS is given to other people, someone has to read the licence itself. As we read it, it asks for attribution and NVIDIA's marks (which need NVIDIA's approval), the notices of third-party code inside the library, user terms that protect the SDK, and a notification before a commercial release. This is not legal advice.
 
 ## Verification
 
-Linux, software Vulkan (llvmpipe, 480×270, `OPENGOTHIC_MS=0`) with the validation layer.
+Linux, software Vulkan (llvmpipe, 480×270, `JIVAT_MS=0`) with the validation layer.
 
 - **The real SDK without an NVIDIA card:** builds, links, reports no DLSS, and TAAU draws.
 - **A stand-in for NGX with the same entry points.** It checks sizes and flags, uses the images in the layouts the guide requires and enlarges the frame by a blit.
   - Six frames: sizes, motion scale, depth aspect and jitter as expected, history reset only on the first frame, everything released at exit.
   - Dynamic scale: 320×180 to 240×135 with one instance and no reset.
-  - A failure at frame 3, a missing extension, a refused initialization and `OPENGOTHIC_DLSS=0`: the game goes on.
+  - A failure at frame 3, a missing extension, a refused initialization and `JIVAT_DLSS=0`: the game goes on.
   - No synchronization or usage errors. The undefined-layout messages on the first frame also appear without DLSS.
 - **Without the option:** 8 frames with TAAU at 2/3 are bit-identical to the renderer before this change.
 
@@ -64,7 +64,7 @@ Open: a clip with a change of scale, and DLSS at 2/3 in motion.
 
 ## DLAA at native resolution
 
-2026-12-26. Verify whether native reconstruction preserves thin ropes and moving foliage better than TAA within 8.33 ms. The same Vulkan DLSS selection now requests NGX DLAA for equal input and output sizes, with a fixed range. The existing preset hint also applies to DLAA. Use `OPENGOTHIC_UPSCALE=dlss` with `OPENGOTHIC_RENDER_SCALE=1` and TAA enabled. Verify `dlss: dlaa` with matching extents. At 2/3 scale the expected log is `dlss: quality`. Use `OPENGOTHIC_UPSCALE=off` at native size for the TAA control. Ordinary builds and defaults stay unchanged.
+2026-12-26. Verify whether native reconstruction preserves thin ropes and moving foliage better than TAA within 8.33 ms. The same Vulkan DLSS selection now requests NGX DLAA for equal input and output sizes, with a fixed range. The existing preset hint also applies to DLAA. Use `JIVAT_UPSCALE=dlss` with `JIVAT_RENDER_SCALE=1` and TAA enabled. Verify `dlss: dlaa` with matching extents. At 2/3 scale the expected log is `dlss: quality`. Use `JIVAT_UPSCALE=off` at native size for the TAA control. Ordinary builds and defaults stay unchanged.
 
 ### Four-way check, 2026-12-26
 
@@ -91,7 +91,7 @@ Local evidence under `.bench-out/dlaa/` includes `video.bench`, `perf.bench`, `a
 
 ### Standalone validation, 2026-12-27
 
-All 12 measured or filmed game sessions exited normally. One earlier attempt rejected an obsolete base before rendering. The island program contract passed. On the DLSS-enabled build the standalone island recorded the end of its 900-frame route twice but the process timed out during exit at 600 and 1200 seconds (124). With the same binaries and NGX loading disabled via `OPENGOTHIC_DLSS=0`, the full island check exited normally and passed (4 crossings, 14 loads, 5 unloads, no forbidden paths). This isolates an NGX-related shutdown risk in the standalone harness. There is no pre-change control for the SDK-enabled island, and the island did not request DLAA. Do not attribute this to the new resolve or claim clean standalone shutdown with NGX enabled.
+All 12 measured or filmed game sessions exited normally. One earlier attempt rejected an obsolete base before rendering. The island program contract passed. On the DLSS-enabled build the standalone island recorded the end of its 900-frame route twice but the process timed out during exit at 600 and 1200 seconds (124). With the same binaries and NGX loading disabled via `JIVAT_DLSS=0`, the full island check exited normally and passed (4 crossings, 14 loads, 5 unloads, no forbidden paths). This isolates an NGX-related shutdown risk in the standalone harness. There is no pre-change control for the SDK-enabled island, and the island did not request DLAA. Do not attribute this to the new resolve or claim clean standalone shutdown with NGX enabled.
 
 ### 4K with ray tracing, 2026-12-27
 
@@ -116,3 +116,60 @@ For Quality K, motion cost 0.032 ms, NGX 2.423 ms and restore 0.009 ms. The time
 Nine fixed-step recordings, plus Quality K with blur off and the same control with reversed jitter. The rope measurement uses 201 rows and a 13-pixel centroid at 4K on frames 26–135. Disabling blur gave 0.281 px. Reversing jitter worsened it to 0.324 px and reduced contrast. M and L held this one diagonal well. Both 720p inputs lost detail around the moving character's shoulders and hair. Ultra Performance K reached 120 FPS on average in each view but market p95 GPU was 8.37 ms. Keep defaults unchanged.
 
 All 30 route processes exited normally. The 900-frame standalone island passed separately with NGX loading disabled as above. Local evidence in `.bench-out/pipe4k/` includes the route files, scripts and `analysis/{measurements.json,stages.csv,details.txt,rope.txt,nine-4k.mp4,before-after.mp4}`.
+
+### Windows island shutdown (#2728)
+
+Reproduced at `7563386e5` on Windows Vulkan, RTX 3080, driver 621.47,
+DLSS SDK 310.9.16. One RelWithDebInfo executable with frame profiling
+and NGX for the paired tests. No DLAA or DLSS requested in the island.
+Run the [standalone route](../../../docs/e2e.md#standalone-island) at
+1280×720 with capture every two ticks and the original 600 s timeout.
+For the off control set `JIVAT_DLSS=0` in the child's clean environment
+after clearing inherited variables. For the on control leave it unset.
+Use a fresh run directory each time.
+
+All runs reached the end event at frame 900. Measure from the final
+PNG write to process exit using UTC file and process times. The event
+log finished within 10 ms of that write. Trace time below runs from
+process exit to the end of parsing, including collection overhead.
+The default build without the SDK is a separate control.
+
+| Session | NGX | Last frame to exit | Exit to parsed ETW | Isolation |
+|---|---|---:|---:|---|
+| Service | On | Still waiting at +130 s, timeout 124 | 1.45 s from timeout | Failed |
+| Service | Off | 174 ms | 3.52 s | Passed, 1079 paths |
+| Service | No SDK | 144 ms | 1.12 s | Passed, 1101 paths |
+| Desktop | On | 275 ms | 4.21 s | Failed |
+| Desktop | Off | 179 ms | 3.84 s | Passed, 1084 paths |
+
+At +7, +52 and +97 s the main thread was waiting in
+`NvTelemetryAPI64!UninitializeTelemetry` inside the NGX Vulkan shutdown
+called by `VDlss` during device destruction. At +52 s a telemetry thread
+was in `WaitNamedPipeW` under `NvTelemetryBridge64!NvTelemetrySendEvent`.
+The GPU idle wait had returned. No feature had to be released. The
+runner was still waiting for the process and had yet to stop ETW.
+No evidence justifies changing the order of device teardown, skipping
+shutdown or extending the timeout.
+
+For the desktop comparison, keep ETW in the original runner and start
+only the measured process via a helper in the signed-in user's session
+with ordinary user permissions. Trace the actual island PID and retain
+the clean environment. This changes both the Windows session and the
+launch token. The result does not identify which driver service or
+permission determines availability of the pipe.
+
+Even with zero lost ETW events, the desktop NGX run failed isolation.
+The root process alone probed the system NGX model store, Windows
+certificate cache and a user documents directory. The trace also
+included unrelated build activity after child PID reuse. This inflates
+the path count but does not explain the root process accesses.
+
+**Acceptance uses two checks.** Run the isolated Windows island with
+the default SDK-free build. An SDK build fails preflight with code 76
+before launching the island. No file exceptions or timeout changes.
+For DLSS, run the game on the Windows desktop. A 40 s market sample
+with Quality K, RT reflections and GI logged NGX initialization, a
+2560×1440 input for 3840×2160, feature creation and GPU work under
+`Upscale-NGX`. The process exited with code 0 without a post-bench
+exception. This verifies the supported launch contexts. It does not fix
+the driver wait for a direct, unmanaged SDK run in Session 0.

@@ -6,7 +6,7 @@ Exit codes: 0 = ok, 1 = build/contract/program failure, 76 = stand/infrastructur
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)] [ValidateSet('build', 'run')] [string]$Action,
+    [Parameter(Mandatory = $true)] [ValidateSet('build', 'run', 'stop-trace')] [string]$Action,
     [Parameter(Mandatory = $true)] [string]$StateDir,
     [Parameter(Mandatory = $true)] [string]$RunDir,
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')] [string]$Target,
@@ -168,6 +168,29 @@ public static class GothicEtwControl {
     }
     $lost = [GothicEtwControl]::Stop($Name)
     return [ordered]@{ events = $lost[0]; buffers = $lost[1] }
+}
+
+# A cancelled or timed out queue job is killed before its finally block, and the
+# machine-wide session keeps writing. The session name holds the runner's PID.
+function Stop-AbandonedEtwSessions {
+    foreach ($line in @(& logman.exe query -ets)) {
+        if ($line -notmatch '^(gothic_island_(\d+))\s') { continue }
+        $name = $Matches[1]
+        $owner = Get-Process -Id ([int]$Matches[2]) -ErrorAction SilentlyContinue
+        if ($owner -and $owner.ProcessName -eq 'powershell' -and $owner.Id -ne $PID) { continue }
+        try { Stop-EtwSession $name | Out-Null } catch {
+            # 4201: another runner has stopped the session since the query.
+            if ($_.Exception.GetBaseException().NativeErrorCode -ne 4201) { throw }
+            continue
+        }
+        [Console]::Error.WriteLine("island: stopped the abandoned ETW session $name")
+    }
+}
+
+# The trace covers the whole machine, so its raw log must not wait for a slow work
+# drive that a copy or a build keeps busy. Every run deletes its own log.
+function Get-EtwLogPath([string]$Run) {
+    return Join-Path $env:SystemRoot "Temp\gothic_island_$Run.etl"
 }
 
 function Parse-EtwTrace([string]$EtlPath, [uint32]$RootPid) {
@@ -491,6 +514,21 @@ function Invoke-StepToLog([string]$File, [string[]]$Arguments, [string]$LogFile)
     return $proc.ExitCode
 }
 
+if ($Action -eq 'stop-trace') {
+    # The cancelled job may take a few seconds to die. Its session holds the log open.
+    $etl = Get-EtwLogPath (Split-Path -Leaf $RunDir)
+    foreach ($attempt in 1..30) {
+        try {
+            Stop-AbandonedEtwSessions
+            if (Test-Path -LiteralPath $etl) { Remove-Item -LiteralPath $etl -Force }
+            exit 0
+        } catch { $problem = $_ }
+        Start-Sleep -Seconds 1
+    }
+    [Console]::Error.WriteLine($problem)
+    exit 76
+}
+
 try {
     $scratch = Open-RunnerTemp (Split-Path -Parent (Split-Path -Parent $StateDir))
 } catch { [Console]::Error.WriteLine($_); exit 76 }
@@ -514,9 +552,9 @@ if ($Action -eq 'build') {
         }
     }
 
-    $source = Join-Path $StateDir 'source\OpenGothic'
+    $source = Join-Path $StateDir 'source\Jivat'
     $cmakeExe = (Get-Command cmake.exe).Source
-    $options = @(Get-RunnerOptions RelWithDebInfo -Benchmark:$Benchmark)
+    $options = @(Get-RunnerOptions RelWithDebInfo -Benchmark:$Benchmark -Tools:([bool]$Target))
     try {
         $build = Get-RunnerBuildDirectory $StateDir $source $options
         $cfgArgs = @('-S', $source, '-B', $build, '-G', 'Ninja') + $options + (Get-RunnerCompilerFlags $StateDir)
@@ -530,7 +568,9 @@ if ($Action -eq 'build') {
     }
 
     $buildLog = Join-Path $StateDir 'build.log'
-    $targets = if ($Target) { @($Target) } else { @('engine-island', 'gothic-island-program-test') }
+    $targets = @('engine-island', 'gothic-island-program-test')
+    if ($Target) { $targets = @($Target) }
+    if ($Target -eq 'Gothic2Notr') { $targets += 'content-convert' }
     $buildArgs = @('--build', $build, '--target') + $targets + @('--parallel', "$Jobs")
     $buildCode = Invoke-StepToLog $cmakeExe $buildArgs $buildLog
     if ($buildCode -ne 0) {
@@ -542,14 +582,14 @@ if ($Action -eq 'build') {
     & (Get-RunnerCompilerCache $StateDir) --show-stats
     if ($Target) {
         if ($Target -notlike 'check-*') {
-            Copy-RunnerTarget $build $Target $RunDir
+            foreach ($exe in $targets) { Copy-RunnerTarget $build $exe $RunDir }
             if ($Target -eq 'engine-island') { Copy-Item "$build\island" $RunDir -Recurse }
             Write-Host "Ryzen: runtime $RunDir"
         }
         exit 0
     }
 
-    $testExe = Join-Path $build 'opengothic\gothic-island-program-test.exe'
+    $testExe = Join-Path $build 'jivat\gothic-island-program-test.exe'
     if (-not (Test-Path -LiteralPath $testExe)) {
         Write-Error "island: missing test binary: $testExe"
         exit 1
@@ -560,6 +600,21 @@ if ($Action -eq 'build') {
 }
 
 # Action == run
+# NGX probes files outside the isolated roots and can block in telemetry shutdown in Session 0.
+# Prefer the configured build over a possibly stale DLL. Staged binaries may lack a CMake cache.
+$cache = Join-Path $StateDir 'build\CMakeCache.txt'
+$dlss = Test-Path -LiteralPath (Join-Path $StateDir 'build\jivat\nvngx_dlss.dll') -PathType Leaf
+if (Test-Path -LiteralPath $cache -PathType Leaf) {
+    $option = Select-String -LiteralPath $cache -Pattern '^TEMPEST_BUILD_DLSS:[^=]+=' | Select-Object -First 1
+    if ($option) {
+        $dlss = $option.Line -notmatch '=(OFF|NO|FALSE|N|0|IGNORE|NOTFOUND|.*-NOTFOUND|)$'
+    }
+}
+if ($dlss) {
+    [Console]::Error.WriteLine('island: isolation requires -DTEMPEST_BUILD_DLSS=OFF. Check DLSS in the game on the Windows desktop.')
+    exit 76
+}
+
 $ffmpeg = Find-Ffmpeg
 if (-not $ffmpeg) { Write-Error 'island: ffmpeg.exe missing'; exit 76 }
 if (-not (Get-Command logman.exe -ErrorAction SilentlyContinue)) { Write-Error 'island: logman.exe missing'; exit 76 }
@@ -568,10 +623,10 @@ $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIden
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) { Write-Error 'island: ETW kernel file tracing requires an elevated administrator SSH session'; exit 76 }
 
-$binaryDir = Join-Path $StateDir 'build\opengothic'
+$binaryDir = Join-Path $StateDir 'build\jivat'
 $islandExe = Join-Path $binaryDir 'engine-island.exe'
 $islandDataSrc = Join-Path $StateDir 'build\island'
-$routeSrc = Join-Path $StateDir 'source\OpenGothic\island\scripts\route.txt'
+$routeSrc = Join-Path $StateDir 'source\Jivat\island\scripts\route.txt'
 foreach ($req in $islandExe, $islandDataSrc, $routeSrc) {
     if (-not (Test-Path -LiteralPath $req)) { Write-Error "island: missing build output: $req"; exit 76 }
 }
@@ -590,7 +645,7 @@ Copy-Item -LiteralPath $islandDataSrc -Destination $dataDir -Recurse -Force
 Copy-Item -LiteralPath $routeSrc -Destination $routeFile -Force
 
 $sessName = "gothic_island_$PID"
-$etlPath = Join-Path $RunDir 'etw-raw.etl'
+$etlPath = Get-EtwLogPath (Split-Path -Leaf $RunDir)
 $programLog = Join-Path $outputDir 'program.log'
 $eventsPath = Join-Path $outputDir 'events.jsonl'
 $censusPath = Join-Path $outputDir 'census.json'
@@ -602,12 +657,18 @@ $rootPid = 0
 $etwStarted = $false
 
 try {
-    & logman.exe stop $sessName -ets 2>&1 | Out-Null
-    if (Test-Path -LiteralPath $etlPath) { Remove-Item -LiteralPath $etlPath -Force }
+    try { Stop-AbandonedEtwSessions } catch {
+        [Console]::Error.WriteLine("island: cannot stop an abandoned ETW session: $_")
+        exit 76
+    }
+    # The queue runs one display job at a time, so any other log is a leftover.
+    Remove-Item -Path (Get-EtwLogPath '*') -Force -ErrorAction SilentlyContinue
 
     # Microsoft-Windows-Kernel-File: 0x1C90 = FILENAME(0x10)|CREATE(0x80)|DELETE_PATH(0x400)|RENAME(0x800)|CREATE_NEW(0x1000)
     # Excludes FILEIO(0x20)/READ(0x100)/WRITE(0x200)/OP_END(0x40) so only path operations (including failed opens) are logged.
-    $lm1Code = Invoke-Console 'logman.exe' @('start', $sessName, '-p', 'Microsoft-Windows-Kernel-File', '0x1C90', '4', '-bs', '128', '-nb', '64', '256', '-o', $etlPath, '-ets')
+    # The session records the whole machine and drops events once every buffer waits for the drive,
+    # so allow 512 MiB in large buffers.
+    $lm1Code = Invoke-Console 'logman.exe' @('start', $sessName, '-p', 'Microsoft-Windows-Kernel-File', '0x1C90', '4', '-bs', '1024', '-nb', '64', '512', '-o', $etlPath, '-ets')
     if ($lm1Code -ne 0) { Write-Error "island: logman start failed with exit $lm1Code"; exit 76 }
     $etwStarted = $true
     $lm2Code = Invoke-Console 'logman.exe' @('update', $sessName, '-p', 'Microsoft-Windows-Kernel-Process', '0x10', '4', '-ets')
@@ -658,7 +719,7 @@ try {
     $psi.EnvironmentVariables['DISABLE_VK_LAYER_VALVE_steam_overlay_1'] = '1'
     $psi.EnvironmentVariables['DISABLE_VK_LAYER_VALVE_steam_fossilize_1'] = '1'
     $psi.EnvironmentVariables['ALSOFT_DRIVERS'] = 'null'
-    $psi.EnvironmentVariables['OPENGOTHIC_CENSUS'] = $censusPath
+    $psi.EnvironmentVariables['JIVAT_CENSUS'] = $censusPath
 
     $proc = [System.Diagnostics.Process]::Start($psi)
     $rootPid = $proc.Id
@@ -714,7 +775,9 @@ try {
     }
 } finally {
     if ($etwStarted) {
-        & logman.exe stop $sessName -ets 2>&1 | Out-Null
+        try { Stop-EtwSession $sessName | Out-Null } catch {
+            [Console]::Error.WriteLine("island: cannot stop the ETW session: $_")
+        }
     }
     if (Test-Path -LiteralPath $etlPath) {
         Remove-Item -LiteralPath $etlPath -Force -ErrorAction SilentlyContinue

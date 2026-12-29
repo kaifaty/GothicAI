@@ -2,6 +2,41 @@
 
 This guide explains how to build, run and test the game and services. See the [project overview](../README.md) for capabilities and the [project map](README.md) for component relationships. Paths in commands and tables are relative to the repository root.
 
+## Jivat Engine
+
+The engine source is in `Jivat/`. Use a fresh build directory after the rename. CMake targets link to `Jivat`, and the default game executable is `Jivat/build/jivat/Gothic2Notr` (`.exe` on Windows). Update local scripts, CMake options and environment overrides from `OPENGOTHIC_*` to `JIVAT_*`. Existing saves keep their original binary signature.
+
+A fresh CMake build uses the content readers in `sdk/content/native`. You can omit the entire `converters/` directory, including ZenKit. Keep the rest of the checkout, including the shared SDK, engine fonts and build scripts. From the repository root, build and install into a new prefix.
+
+```sh
+cmake -S Jivat -B build/runtime -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build/runtime
+cmake --install build/runtime --prefix "$PWD/build/install"
+```
+
+Check for `bin/Gothic2Notr`, `bin/native-catalog-version.txt` and both `LICENSE` and `THIRD_PARTY_NOTICES.md` under `share/licenses/Jivat/`. For a [standalone game](modding.md) or a server reading prepared dialogue, request the corresponding target with `cmake --build build/runtime --target engine-game storygraph-ou`. The game, standalone host and dialogue reader have no import library dependency. Running Gothic II requires a prepared base. To prepare one from original files, use the developer build.
+
+### Developer tools
+
+In a full checkout, enable the source adapters and their contracts in a separate build directory. Select each executable you need. Building `Gothic2Notr` alone does not build `content-convert`.
+
+```sh
+cmake -S Jivat -B build/dev -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DJIVAT_BUILD_TOOLS=ON
+cmake --build build/dev --target Gothic2Notr content-convert storygraph storygraph-ou
+build/dev/jivat/content-convert --self-test
+```
+
+On Linux, build `engine-game` in the same directory and check the dependency graph and unstripped binaries of all three readers.
+
+```sh
+cmake --build build/dev --target engine-game
+python3 scripts/engine_link_census.py build/dev --check-readers
+```
+
+Use `-DJIVAT_BUILD_TOOLS=OFF` to return a configured tree to reader mode. CMake keeps old binaries on disk, so verify isolation in a fresh tree. Contracts that use original files or the offline VM, such as `gothic-base-store-contract`, require the developer build. The runtime build includes reader contracts such as `gothic-world-catalogue-contract`.
+
+Independent CMake projects cover the [Gothic II importer](asset-migration-converter.md#standalone-gothic-ii-package), [offline SDK libraries](asset-migration-converter.md#offline-libraries), [converter CLI](asset-migration-converter.md#converter-commands) and [story tools](asset-migration-converter.md#zengin-import-profiles). For the standalone dialogue reader use `-DSTORYGRAPH_TOOL=OFF`.
+
 ## Repository layout
 
 | Path | What |
@@ -18,31 +53,31 @@ This guide explains how to build, run and test the game and services. See the [p
 | `docs/protocol.md` | Protocol game   server |
 | `docs/launcher.md` | Launcher plan: launch of the game and services with a single button, settings and keys in the window |
 | `scripts/e2e.sh` | End-to-end verification: server + new game, `SCENARIO=<имя>`. Scenarios by area - in `docs/README.md`, the description of each - in the script header |
-| `scripts/make-dev-app.sh` | The debugging wrapper in `OpenGothic Dev.app` |
-| `scripts/build-engine.sh` | Gathering a game: `OpenGothic/build/opengothic/Gothic2Notr` |
+| `scripts/make-dev-app.sh` | The debugging wrapper in `Jivat Dev.app` |
+| `scripts/build-engine.sh` | Build `Gothic2Notr` and `content-convert` in `Jivat/build/jivat/` |
 | `scripts/bench.sh` | Test test bench mechanic: script in the game → video with debugging, metrics and report with suspicious frames, see. `scripts/bench/README.md` |
 | `site/` | Project site on GitHub Pages (https://kaifaty.github.io/GothicAI/): what is already working and the development diary in English and Russian, RSS; published from `main` (`.github/workflows/pages.yml`), see. `site/README.md` |
 | `reports/` | Final studies |
 | `research_notes/` | Research Notes with Sources |
-| `OpenGothic/` | Engine: OpenGothic (from upstream `Try/OpenGothic`) with AI bridge `ai_bridge/` and IK stop. Third-party libraries are stored in `lib/` in ordinary files, without submodules (`lib/VENDORED.md`) |
+| `Jivat/` | Jivat Engine (from upstream `Try/OpenGothic`) with AI bridge `ai_bridge/` and IK stop. Third-party libraries are stored in `lib/` in ordinary files, without submodules (`lib/VENDORED.md`) |
 
 The roller tool lives in a private repository `kaifaty/gothic-shorts`.
 
 ## Building and running on macOS
 
-Game: Everything you need to build, including the engine libraries, is in the repository.
+Use the [platform prerequisites](../CONTRIBUTING.md#macos-and-linux) and the developer build script for the launcher.
 
 ```bash
 scripts/build-engine.sh
 ```
 
-`Gothic2Notr`  `gothic-body-runner` uses the database of the verified "Crow Night". Gambling goals are collected without an interpreter Daedalus. Start with custom DAT is rejected. The launcher prepares a staff database from the original data through `content-convert resolve`. Separate converter for mod transfer is planned for the future.
+`Gothic2Notr` and `gothic-body-runner` read a verified Night of the Raven base. Both run without a Daedalus interpreter and reject custom DAT files. The launcher runs `content-convert resolve` to prepare a missing base from the original installation.
 
-The game writes and accepts only **v65** ([SaveArchive::Current](../OpenGothic/common/savearchive.h)). Start a new game after upgrading. The launcher, menus, quick save (slot 0) and `-save N` use `world-components/save_slot_N.sav` under the selected game home. Slots in the old directory are left untouched. There is no migration or downgrade. A different version in the new directory is ineligible for loading or replacement.
+The game writes and accepts only **v65** ([SaveArchive::Current](../Jivat/common/savearchive.h)). Start a new game after upgrading. The launcher, menus, quick save (slot 0) and `-save N` use `world-components/save_slot_N.sav` under the selected game home. Slots in the old directory are left untouched. There is no migration or downgrade. A different version in the new directory is ineligible for loading or replacement.
 
 Stock Gothic II slots require the 64-byte ASCII SHA-256 of the selected edition's `GOTHIC.DAT` in `game/stock-program.sha256`. Continue selects the newest compatible slot. A missing marker or a different edition does not qualify. Standalone games skip slots with a stock marker and refuse to overwrite them. The [stage 6 checks](../reports/engine/2026-12-20-world-components/stage-6.md) cover version rejection, profile isolation and restoring a moving platform.
 
-On the ready base, v3 `gothic-native-story-contract <абсолютная папка результата>` checks Bennett's wicket. For Cavalorne, the same goal has a regime `--cavalorn <абсолютная папка результата>`. `gothic-placed-items-contract` checks the physics of objects, Lares dialogue and reloading v57. `OPENGOTHIC_CONTRACT_NO_GAME_DATA=1` launches autonomous cases of physics. Synthetic `gothic-npc-day-contract` uses separate test programs and links the reference VM into a test binary.
+On the ready base, v3 `gothic-native-story-contract <абсолютная папка результата>` checks Bennett's wicket. For Cavalorne, the same goal has a regime `--cavalorn <абсолютная папка результата>`. `gothic-placed-items-contract` checks the physics of objects, Lares dialogue and reloading v57. `JIVAT_CONTRACT_NO_GAME_DATA=1` launches autonomous cases of physics. Synthetic `gothic-npc-day-contract` uses separate test programs and links the reference VM into a test binary.
 
 ### Post-transition contracts v3
 
@@ -67,7 +102,7 @@ scripts/deploy-gpu.sh env             # обновить настройки; и�
 scripts/deploy-gpu.sh voxcpm          # установить или обновить модель (или voxtral)
 ```
 
-Characteristics if (desired). The original textures have 256×128 face, body and armor mainly 512×512, on close-ups they are soapy. The script extracts from the archives of the game textures of people and monsters with all variants of faces and skin. Then it increases them by 4 times with the Real-ESRGAN model on the GPU server, compresses them to 1024 on the larger side, retaining the colors of the original, and compresses them into DXT with mip levels, as the textures of the game itself are compressed. In the city, this adds about 0,1 GB of memory, and without compression would add gigabytes. The result falls in `~/.local/share/gothic-ai/hd-textures/textures`. Launcher, test bench and shorts shoot pass this folder to the game via `OPENGOTHIC_TEXTURES`, and the game loads these textures instead of its own. Textures are made from game files, so they don't get into git. The server needs `realesrgan-ncnn-vulkan` from the Real-ESRGAN release, details at the beginning of the script. The entire run takes about 3 minutes.
+Characteristics if (desired). The original textures have 256×128 face, body and armor mainly 512×512, on close-ups they are soapy. The script extracts from the archives of the game textures of people and monsters with all variants of faces and skin. Then it increases them by 4 times with the Real-ESRGAN model on the GPU server, compresses them to 1024 on the larger side, retaining the colors of the original, and compresses them into DXT with mip levels, as the textures of the game itself are compressed. In the city, this adds about 0,1 GB of memory, and without compression would add gigabytes. The result falls in `~/.local/share/gothic-ai/hd-textures/textures`. Launcher, test bench and shorts shoot pass this folder to the game via `JIVAT_TEXTURES`, and the game loads these textures instead of its own. Textures are made from game files, so they don't get into git. The server needs `realesrgan-ncnn-vulkan` from the Real-ESRGAN release, details at the beginning of the script. The entire run takes about 3 minutes.
 
 ```bash
 CREATURES=1 scripts/hd-textures.sh
@@ -103,7 +138,7 @@ Once specify the folder of the game (for the first import - Russian or Polish Go
 gothic-launcher config set game.dir "/Volumes/DevSSD/Dev/games/Gothic II"
 ```
 
-After importation `game.dir` it can be a catalog with only settings `system/*.ini`: Launcher selects ready base through non-empty `OPENGOTHIC_BASE` or the index of this canonical catalogue in `OPENGOTHIC_BASE_CACHE`. The checks show the fingerprint of the database and determine the Russian language from its OU library, without reading the `Data` and `OU.BIN` installation. Without a ready base, installation checks remain; first launch will assemble the base. Check without running the game and requests to providers: `gothic-launcher check [каталог]`.
+After importation `game.dir` it can be a catalog with only settings `system/*.ini`: Launcher selects ready base through non-empty `JIVAT_BASE` or the index of this canonical catalogue in `JIVAT_BASE_CACHE`. The checks show the fingerprint of the database and determine the Russian language from its OU library, without reading the `Data` and `OU.BIN` installation. Without a ready base, installation checks remain; first launch will assemble the base. Check without running the game and requests to providers: `gothic-launcher check [каталог]`.
 
 On Ryzen `scripts/ryzen.sh setup` prepares `~/gothic-ai/game-settings/` only with `system/Gothic.ini` and `system/SystemPack.ini`, transfers the ready base from the print and keeps the prints close by. `game.dir` it may indicate this catalogue; e2e benches transmit prints to the game and do not require a copy of the installation. Old `~/gothic-ai/game` setup doesn't change. If there is no finished video, setup warns that the videos will be skipped.
 
@@ -165,7 +200,7 @@ Fallen provider skips until background check sees it's up again. The checks are 
 
  NPC storyline in the game speak clones of their original voices. The voice of the remaining NPC is created once from a text description from a persona. Different providers have different voices.
 
-The server and TTS (`--game-dir DIR`) receive StoryGraph, lines and original speech from the ready base. They read `OPENGOTHIC_BASE` or the canonical `DIR` index in `OPENGOTHIC_BASE_CACHE` (by default `~/.cache/gothic-ai/base`). `DIR` may not contain `Data` and `_work`. If there is `content-convert` next to the game, the launcher starts base preparation. Without a converter, it selects the ready-made native base of v3 via `OPENGOTHIC_BASE`, `OPENGOTHIC_BASE_FINGERPRINT` or `native_base` pointer and transmits the same path to the game and services.  v3 Profile Creates `content-convert resolve` from Tool Archive. Native catalog, StoryGraph and lines linked to database manifest. Launcher Verifies the Catalog Version with `native-catalog-version.txt` Next to the Game Before Launching Services.
+The server and TTS (`--game-dir DIR`) receive StoryGraph, lines and original speech from the ready base. They read `JIVAT_BASE` or the canonical `DIR` index in `JIVAT_BASE_CACHE` (by default `~/.cache/gothic-ai/base`). `DIR` may not contain `Data` and `_work`. If there is `content-convert` next to the game, the launcher starts base preparation. Without a converter, it selects the ready-made native base of v3 via `JIVAT_BASE`, `JIVAT_BASE_FINGERPRINT` or `native_base` pointer and transmits the same path to the game and services.  v3 Profile Creates `content-convert resolve` from Tool Archive. Native catalog, StoryGraph and lines linked to database manifest. Launcher Verifies the Catalog Version with `native-catalog-version.txt` Next to the Game Before Launching Services.
 
  Linux and Windows releases put `storygraph-ou` on track `storygraph`. It outputs `--ou-messages` from the ready-made database, including v2 game profiles and v3. Index and selected line record are checked against the base manifest. The count reads from `storygraph/story.json`. In the assembly of source materials on this path lies an offline tool `storygraph`. The path can be redefine through `STORYGRAPH_TOOL`. Graph cache and voice samples tied to base print.
 
@@ -200,7 +235,7 @@ cd server && uv run gothic-ai serve
  P30 combat network is disabled by default until full (retraining user decision 2026-11-03):
 battle native `FightAlgo`. Start `gothic-ai serve --neural-body` for experiments: then the network
 is considered in the engine (`--body-policy engine`, default), up to four fights at once (`--neural-body-max`).
-The weight of the engine takes from `OPENGOTHIC_BODY_NET`, by default `~/.local/share/gothic-ai/body/nets/p30.bodynet`;
+The weight of the engine takes from `JIVAT_BODY_NET`, by default `~/.local/share/gothic-ai/body/nets/p30.bodynet`;
 without a file and a spare `--body-url`, the fight remains the native AI. `--neural-body --body-policy service`
 address-selecting service for experiments; `--no-neural-body` clearly switches off the pilot. Details - [project map](README.md#the-two-npc-decision-loops) and
 [plan](npc-body-control-plan.md#how-it-works-now).
@@ -220,7 +255,7 @@ cd server && uv run gothic-ai voice-test
 Developer mode game. No chat window: **hold T anywhere to say a phrase in your voice**, and a short press of T opens the input bar (Enter sends, Esc closes). The server decides who is told, the name in the phrase, NPC, which the hero is looking at, the current interlocutor or the nearest NPC in front of the hero. The Marvin console opens on F2, and `ai status` is available there `ai attach <npc>`:
 
 ```bash
-OpenGothic/build/opengothic/Gothic2Notr -g "/Volumes/DevSSD/Dev/games/Gothic II" -devmode
+Jivat/build/jivat/Gothic2Notr -g "/Volumes/DevSSD/Dev/games/Gothic II" -devmode
 ```
 
 Tests (in each project their own):
@@ -253,7 +288,7 @@ SCENARIO=m3 ASR=voxtral scripts/e2e.sh
 
 ## Windows
 
-`scripts/build-engine.ps1` explicitly collects `Gothic2Notr` (with `content-convert`), `engine-platform-link`, `engine-island` and a separate `storygraph`; checks for all executable files. The island is included in `ALL` and on MSVC. In Windows, it is only assembled; mixed-check runtime on MSVC journal `/VERBOSE` through the same layer check as the maps Linux and Mac. The wrapper retains the output directly from `link.exe`, until possible filtration `vs_link_exe`. For `Loaded` records, she gives a linker `VSLANG=1033`. The construction of the manifest remains for CMake. The log capture is supported by single-configuration Ninja/Makefiles; the path of the journal is taken from `CMAKE_BUILD_TYPE` and the same at the wrapper and check after layout. In Visual Studio and other unsupported generators, configure issues a warning and only turns off card checks; the usual configuration and layout, including `/MAP` and `/WHOLEARCHIVE`, are retained.
+`scripts/build-engine.ps1` builds and checks `Gothic2Notr`, `content-convert`, `engine-platform-link`, `engine-island` and the separate `storygraph` and `storygraph-ou` tools. The island is included in `ALL` and on MSVC. In Windows, it is only assembled; mixed-check runtime on MSVC journal `/VERBOSE` through the same layer check as the maps Linux and Mac. The wrapper retains the output directly from `link.exe`, until possible filtration `vs_link_exe`. For `Loaded` records, she gives a linker `VSLANG=1033`. The construction of the manifest remains for CMake. The log capture is supported by single-configuration Ninja/Makefiles; the path of the journal is taken from `CMAKE_BUILD_TYPE` and the same at the wrapper and check after layout. In Visual Studio and other unsupported generators, configure issues a warning and only turns off card checks; the usual configuration and layout, including `/MAP` and `/WHOLEARCHIVE`, are retained.
 
 Finished archive for Windows 10/11 x64 collects GitHub Actions ([`release.yml`](../.github/workflows/release.yml), job `windows`): the engine of this fork with an AI bridge and the plot graph are compiled by MSVC, the core and input tests of ChatGPT go to Windows. It is only manually launched before release;  PR assembly does not go Windows. The issue is described in the section ["Release"](#release). The player does not need a compiler; instruction — [`START_HERE.ru.md`](../START_HERE.ru.md). Assembling the source code – `scripts/build-engine.ps1` (Visual Studio 2022 C++, Vulkan SDK, Git), then `Setup-GothicAI.cmd`. Only at the first setup, `setup` selects a profile without its servers: ChatGPT - the brain of NPC, Inworld - recognition with a spare ChatGPT and original voices; re-start saves the player's choice. Game, graphics and microphone on the real PC are not yet tested.
 
@@ -266,7 +301,7 @@ Finished archive for Linux x64 collects [`release.yml`](../.github/workflows/rel
 - **`Release` with `-O2`, not `-O3` CMake:** `-O3` GCC it gives false `-Werror=stringop-overflow` in the engine, as well as in the engine Ryzen (`scripts/ryzen-build.sh`).
 - **Vulkan — Linux SDK LunarG the same version of 1.4.357.0 as Windows:**  22.04 (1.3.204) packets are older than the headers you need Tempest (`VK_EXT_descriptor_heap`, `VK_KHR_maintenance5`). The archive is checked against SHA-256 fixed in workflow and with the published LunarG (`sdk.lunarg.com/sdk/sha/…`).  SDK is used only for headers, `libvulkan.so` for linking and `glslangValidator`;  Vulkan is not available in the game archive.
 - **Sound:** OpenAL Soft it is also available with ALSA, PulseAudio and PipeWire backends Ryzen (`libasound2-dev`, `libpulse-dev`, `libpipewire-0.3-dev`); it opens the library itself when it is launched, so there are no such libraries in `NEEDED`.
-- **Checks job:** `bash -n`  `shellcheck` of Linux scripts, service import, `content-convert --self-test`, `content-convert resolve` failure on an empty folder  2 code in `gothic-launcher setup --check` without "uncollected" and "unfound uv", JSON with 1 code in `gothic-launcher check` empty folder. Checks are carried out with disposable `HOME`, `XDG_*` and `OPENGOTHIC_BASE_CACHE` in `$RUNNER_TEMP`.  Python Modular Tests on Linux Drives `tests.yml`.
+- **Checks job:** `bash -n`  `shellcheck` of Linux scripts, service import, `content-convert --self-test`, `content-convert resolve` failure on an empty folder  2 code in `gothic-launcher setup --check` without "uncollected" and "unfound uv", JSON with 1 code in `gothic-launcher check` empty folder. Checks are carried out with disposable `HOME`, `XDG_*` and `JIVAT_BASE_CACHE` in `$RUNNER_TEMP`.  Python Modular Tests on Linux Drives `tests.yml`.
 - **Verification Daedalus.** Before packaging, Linux-job collects `gothic-body-runner` in the same directory and checks both binary options through the same catalog `engine_link_census.py --check-native-v3`. Check looks for dispatcher, StoryGraph lifter and codecs of full programs and character tables. Any non-zero code stops job. After verification, runner is transferred to the temporary runner catalog.
 - **Packaging — [`scripts/linux/package.sh`](../scripts/linux/package.sh)**, analogue `scripts/windows/package.ps1`. The game archive contains an engine, a native reader of lines under the name `storygraph`, launcher, services, instructions and `uv`. A separate `-tools` suffix archive contains `content-convert` and an offline version of `storygraph` in their normal ways.  Windows in both DLL archives lie next to the corresponding programs. Both archives contain licenses and a reference to source code. A manifest is created for each, and a common `SHA256SUMS` covers both archives and both manifestos. On Linux manifest SHA-256 files and ELF it shows architecture `NEEDED` largest `GLIBC_`. Checking both packages rejects extraneous files, incompatible x86-64 ELF, dependencies outside the permitted list, glibc newer than 2.35 and dynamic libstdc++. Test on a synthetic tree with a substituted `readelf` — `scripts/tests/test_linux_package.py`.
 - **Locally same archive** assembling on Ubuntu 22.04 with the same packets: `CC=gcc-13 CXX=g++-13 VULKAN_SDK=<SDK>/x86_64 LIBRARY_PATH=<SDK>/x86_64/lib/VulkanLoader/lib PATH=<SDK>/x86_64/bin:$PATH scripts/linux/build.sh`, then `scripts/linux/package.sh --uv-tar … --uv-licenses … --out-dir … --name …`. The assembly on the newer `package.sh` system will most likely be rejected by the version glibc.

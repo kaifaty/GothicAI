@@ -2,7 +2,7 @@
 # capture_clip.sh ROUND SET... — one gq job: check the own particles and layer of every set, then capture every set
 #   through harbour-motion-clip.bench (huts and huts-north: shots after 13 s, then a 15 s clip; noon, then midnight)
 #   on base 15cdc40c; frames and clips (MP4) to captures/<ROUND>/<SET>. Sets come from content-staging as they are:
-#   no OPENGOTHIC_TEXTURES, so the own smoke sprite must come from the set's content/materials (E4).
+#   no JIVAT_TEXTURES, so the own smoke sprite must come from the set's content/materials (E4).
 #   ENGINE=gothic-ai/... — the game build (default: the shared remaster-engine).
 #   LAYERS=DIR — a set with DIR/<SET>/particles.d is BASE_SET (default harbour-motion-4, hard links on Ryzen) with
 #   those particle descriptions (gen_r7.py); other sets come from content-staging.
@@ -11,14 +11,14 @@ ROOT="$(cd "$(dirname "$0")/../../../../.." && pwd)"
 TASK=gothic-ai/remaster-harbour-motion; HOST=ryzen; STAGING=~/.local/share/gothic-ai/content-staging
 ENGINE="${ENGINE:-gothic-ai/remaster-engine}"; LAYERS="${LAYERS:-}"; BASE_SET="${BASE_SET:-harbour-motion-4}"
 # the layer checks keep the shared build's content-convert: the game build may have only Gothic2Notr
-BUILD=gothic-ai/remaster-engine/build/opengothic; BENCH="$ROOT/scripts/content/harbour-motion-clip.bench"
-BASE_ENV="OPENGOTHIC_BASE_CACHE=\$HOME/$TASK/base-cache OPENGOTHIC_BASE_STORE=/mnt/shared/$TASK"
+BUILD=gothic-ai/remaster-engine/build/jivat; BENCH="$ROOT/scripts/content/harbour-motion-clip.bench"
+BASE_ENV="JIVAT_BASE_CACHE=\$HOME/$TASK/base-cache JIVAT_BASE_STORE=/mnt/shared/$TASK"
 round="$1"; shift
 rsync -a "$ROOT/scripts/content/capture-quality-pilot.sh" "$ROOT/scripts/content/capture-quality-pilot.py" \
   "$ROOT/scripts/base-ensure.sh" "$ROOT/scripts/ryzen_game.py" "$BENCH" "$HOST:$TASK/scripts/" || exit 1
-cmd="set -o pipefail; fp=\$(cat $TASK/base-fp.txt); export $BASE_ENV OPENGOTHIC_BASE_FINGERPRINT=\$fp OPENGOTHIC_VIDEOS_FINGERPRINT="
+cmd="set -o pipefail; fp=\$(cat $TASK/base-fp.txt); export $BASE_ENV JIVAT_BASE_FINGERPRINT=\$fp JIVAT_VIDEOS_FINGERPRINT="
 cmd+=" QUALITY_PILOT_TIMEOUT=600 QUALITY_PILOT_TASK=$TASK QUALITY_PILOT_BUILD_TASK=$ENGINE; rc=0; mkdir -p $TASK/out/$round"
-cmd+="; b=\$OPENGOTHIC_BASE_CACHE/\$fp"
+cmd+="; b=\$JIVAT_BASE_CACHE/\$fp"
 for v in "$@"; do
   if [[ -n "$LAYERS" && -d "$LAYERS/$v/particles.d" ]]; then
     rsync -a --delete "$STAGING/$BASE_SET/" "$HOST:$TASK/content/$BASE_SET/" || exit 1

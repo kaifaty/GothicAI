@@ -4,7 +4,7 @@
 # the sway of the voice are off, so what moves the head here is the gesture alone. The line of g6 and g9 ends while the
 # gesture plays: it is stopped half a second later (g6: the head tilted 30 degrees by the animation then). Then the same
 # stop seen whole from the front (wide), and Xardas says a line with gesture 06 (npc: his trunk turns to the hero too).
-# OPENGOTHIC_GESTURE_HEAD=0 films "было": the head goes with the gesture's animation, the gesture is cut in 0.3 s.
+# JIVAT_GESTURE_HEAD=0 films "было": the head goes with the gesture's animation, the gesture is cut in 0.3 s.
 # No AI server. How to run it and measure the screen - scripts/bench/README.md, "Gesture head clip".
 # @timeout 240
 seed 73013

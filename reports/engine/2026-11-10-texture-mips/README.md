@@ -143,7 +143,7 @@ BC7  BC5 memory is not reduced (8 bits per pixel, as in the case of DXT5); it’
 | `t4`, peak | 1024 | 680 |
 
 - **`t2` — exactly on target 192 MiB:** downgrading leads to the goal and does not go on.
-- **`t4` it is not a target, and 1 cannot be reached in one step.** From 457 MiB at the end of the aisle: NPC and objects - 205, landscape - 193, statics - 46, etc — 14. Landscape analysis by engine dump (`OPENGOTHIC_TEXTURE_DUMP`): rule requires 95,5 MiB;  38 also holds interactive objects (mobsi) according to the rule of rings, 21 - statics on common textures 16 – owners without suitable density, 8 – always complete, 6 – not yet lowered, 4 – lagging degrees.
+- **`t4` it is not a target, and 1 cannot be reached in one step.** From 457 MiB at the end of the aisle: NPC and objects - 205, landscape - 193, statics - 46, etc — 14. Landscape analysis by engine dump (`JIVAT_TEXTURE_DUMP`): rule requires 95,5 MiB;  38 also holds interactive objects (mobsi) according to the rule of rings, 21 - statics on common textures 16 – owners without suitable density, 8 – always complete, 6 – not yet lowered, 4 – lagging degrees.
 - **The view of peace hasn't changed.**  `streaming-shots` frames in 1728×1117 vs. the Ring Rule: on `base` with a 0 MIB target (each one texture at the calculated level) – 0, 0, 1 and 27 pixels from 1,9 million;  `t4` — 11–40 pixels with a difference of 1 (island - up to the 9). Stand noise - up to 14 pixels. From frames with all full textures, both rules differ equally (harbour 0,36 %, island 0,88 % pixels): this property of streaming to the step 1, not selecting the level of the game.
 - **First frame after teleport under memory pressure blurred** (`perf-market-teleport`  `t4` and `base` for 0): Half the frame is different. The ring rule doesn't have that. Moved one step further 2.
 - **Frame.** p99 flight with levels: 11,1–11,9 ms, flight 11,8–12,3 ms; the rule of rings in the same series is 11,8 and 12,3. Demand area averages +0,03–0,04 ms on the run and +0,10–0,13 ms on the flight. The first version gave the tail of +0,3 ms on the run and +0,6–0,9 ms on the flight: the change of the piece re-registered all owners, including those whose level did not change.
@@ -186,7 +186,7 @@ What the reception didn't cover: Mac, real high-resolution textures, view in mot
 | Slogging, running/flying, texture-seconds | 27–30 / 34–41 | 13,1 / 0 |
 | Downloads per session | ~4000 | 715 |
 
-- ** 192 MIQ target forced** (`OPENGOTHIC_TEXTURE_TARGET_MB=192`, as on a weak card:)at the end of the 190,6 and 208,9 MiB passes, the 3 stage, the deepest 4; lack 19,0 / 17,8. Flight ends above target on textures waiting for a five-second delay of descent (42–47 MiB).
+- ** 192 MIQ target forced** (`JIVAT_TEXTURE_TARGET_MB=192`, as on a weak card:)at the end of the 190,6 and 208,9 MiB passes, the 3 stage, the deepest 4; lack 19,0 / 17,8. Flight ends above target on textures waiting for a five-second delay of descent (42–47 MiB).
 - **The 2048 MiB:** target 512 MB, live 510 MB, stage 0. At 1350 MB, the target rests on the free seat and is held on the 296 MB all pass.
 - **Mac M1 Pro (Metal):**  25 559 MMB budget, shared memory, 3194 MMB target (1/8 budget), step 0.
 - **Frame on `base`, 2 + 2 run vs. run `main`:** p99  11,53 / 11,51 vs. 11,49 / 11,37 ms  11,89 / 12,26 flight vs 12,22 / 12,18 ms; once per second step count – 0,19 ms on 910 records `t4`.
@@ -225,7 +225,7 @@ What is not covered: real high-resolution textures (in enlarged `t4` reading fas
 Stand - sets of stress measurement `base`, `t2`, `t4` on Ryzen, the same passes.
 
 1. **Memory.** Live textures on the route in the 1728×1117: `t2` - in the target 192 MB (was 234–246), `base` - no more than the previous 81 MiB. `t4` (was 901–946): landscape and statics - not above the census rule (landscape at ×4 — 126–179 MIB in 1440p) plus textures shared with other owners; all `t4` memory in the target in one step 1 does not fit and is checked after the 2 steps and 3.
-2. **Type.** `streaming-shots` (five fixed points, deterministic frame: frames)with a choice of MIPs against frames of the same base with all full textures (`OPENGOTHIC_TEXTURE_MIPS=0`) - within the noise of the test bench, on `base` and `t4`. At the end – a video of the passage through the city on `t4` for the user’s eye.
+2. **Type.** `streaming-shots` (five fixed points, deterministic frame: frames)with a choice of MIPs against frames of the same base with all full textures (`JIVAT_TEXTURE_MIPS=0`) - within the noise of the test bench, on `base` and `t4`. At the end – a video of the passage through the city on `t4` for the user’s eye.
 3. **Sub-draft in motion.** New metric: texture-seconds when the resident level is rougher than the desired. On the run 5 m / s after warming up - zero. On the flight 20 m / s and after the teleport - measure; time to zero after teleportation is no worse than today.
 4. **Frame.** p99 flying - in today's spread 11,3–12,1 ms;  `texture_update` and `texture_demand_elapsed_sum` are growing at least as much as 0,1 ms per frame.
 5. **Downloading.** `t4` with warm cache, no more `base` + 0,3 post-step 2 (now 5,18 against 4,27 s).

@@ -4,7 +4,7 @@ Stepping 1? [research TAA](README.md#how-to-do-it---stepping)stage 1 [schedule](
 
 ## Work completed
 
-- **Flag.** TAA switched on by default and replaced CMAA2. `-taa 0`  `[INTERNAL] taa=0` turns it off, `OPENGOTHIC_TAA=0|1` is more important than both. In the log one line `render: taa = 0|1`, when changing the value. Without TAA, the render goes the same way: there is no displacement, the resolution pass does not start, CMAA2 works as before. Tracing path (`toggle pathtrace`) TAA it does not touch: there is no displacement, no history.
+- **Flag.** TAA switched on by default and replaced CMAA2. `-taa 0`  `[INTERNAL] taa=0` turns it off, `JIVAT_TAA=0|1` is more important than both. In the log one line `render: taa = 0|1`, when changing the value. Without TAA, the render goes the same way: there is no displacement, the resolution pass does not start, CMAA2 works as before. Tracing path (`toggle pathtrace`) TAA it does not touch: there is no displacement, no history.
 - **Displacement** (`common/graphics/taa.*`). Holton (2, 3) with 1, 8 phase, in internal resolution pixels, within ±0,5 px.  `J` Matrix Shifts Clip Coordinates, `J*proj` Gets Only Main Frame Projection:
   - `Renderer::proj`, `viewProj`, `viewProjLwc` — cut-off, SSAO;
   - `SceneGlobals` — `viewProject`, `viewProjectInv`, `viewProjectLwcInv`, `project`, `projectInv`. They are read by G buffer, HiZ, lighting, sky, sun, fog, blood, water reflections and VSM screen projection.
@@ -23,8 +23,8 @@ Stepping 1? [research TAA](README.md#how-to-do-it---stepping)stage 1 [schedule](
   - Story behind the screen and NaN replaced by current frame.
   
   History is two RGBA16F turn-on. Resolve only writes history. CMAA2  TAA does not start.
-- **Sharpness after the resolute** (`shader/antialiasing/taa_sharpen.frag`, `Renderer::drawTaaSharpen`, marker `TAA-sharpen`). RCAS from AMD FidelityFX FSR 1 (MIT license), no noise suppression. The passage is in linear HDR through the Reinhard reversible through the maximum channel. Negative petal is limited to the minimum and maximum of the cross 3×3, so there are no halos on the contrasting edges of the halos. Sharp reads history and writes in R11G11B10, which then swaps places with the `sceneLinear`; the story itself remains without sharpness, otherwise sharpness would accumulate from frame to frame. The force is `[INTERNAL] taaSharpness` (0…1, by default 0,75), for the test benchs it overlaps `OPENGOTHIC_TAA_SHARPNESS`.
-- **Shifting the mips** texture of materials: −0,5 at TAA, only the main type. Field `mipBias`/`mipGradScale` in `SceneGlobals`, in a shader `main.frag` - offset y `texture()` and gradient multiplier `textureGrad()`. In shadow species and VSM, it is 0. Without TAA it is 0 and the sample is the same. For the test benchs — `OPENGOTHIC_TAA_MIP_BIAS`. Other values were not overstated: −0,5 is taken from the study, sharpness reaches the threshold RCAS.
+- **Sharpness after the resolute** (`shader/antialiasing/taa_sharpen.frag`, `Renderer::drawTaaSharpen`, marker `TAA-sharpen`). RCAS from AMD FidelityFX FSR 1 (MIT license), no noise suppression. The passage is in linear HDR through the Reinhard reversible through the maximum channel. Negative petal is limited to the minimum and maximum of the cross 3×3, so there are no halos on the contrasting edges of the halos. Sharp reads history and writes in R11G11B10, which then swaps places with the `sceneLinear`; the story itself remains without sharpness, otherwise sharpness would accumulate from frame to frame. The force is `[INTERNAL] taaSharpness` (0…1, by default 0,75), for the test benchs it overlaps `JIVAT_TAA_SHARPNESS`.
+- **Shifting the mips** texture of materials: −0,5 at TAA, only the main type. Field `mipBias`/`mipGradScale` in `SceneGlobals`, in a shader `main.frag` - offset y `texture()` and gradient multiplier `textureGrad()`. In shadow species and VSM, it is 0. Without TAA it is 0 and the sample is the same. For the test benchs — `JIVAT_TAA_MIP_BIAS`. Other values were not overstated: −0,5 is taken from the study, sharpness reaches the threshold RCAS.
 - **Pictures don't throw off history.** `shot` and each `rec` frame goes through `Renderer::screenshoot()` into an internal-size picture. With `vidResIndex>0`, its internal size is even smaller, and `draw()` recreated buffers and history with them. On Mac (test bench puts `vidResIndex=2`) because of this, the TAA clips flickered with a period of displacement. Now, with TAA, the picture is drawn in the current internal resolution and toned directly into the picture. Without TAA, the way is the same.
 - **Resetting history:**
   - frame-size (`resetViewport`);
@@ -37,7 +37,7 @@ Stepping 1? [research TAA](README.md#how-to-do-it---stepping)stage 1 [schedule](
   - jumping more than 5 m or turning more than 30° per frame.
   
   All the slices go through the counter `Camera::markCut()`/`cuts()`.
-- **Test** `gothic-taa-test` (`OpenGothic/tests/taa_test.cpp`, only CPU):
+- **Test** `gothic-taa-test` (`Jivat/tests/taa_test.cpp`, only CPU):
   - 8 phase-free, all in ±0,5 px;  −0,055 / 0,000 px mean (Halton has 2 at 8 points not zero);
   - fixed camera in four locations to (−250 000, −8 000, 310 000) cm gives 0,000000 px on the 9×9×4 grid and all phases;
   - moving camera (35 cm shift and 2,7°): 124 dot, 0,001 px error vs. accurate projection;
@@ -82,7 +82,7 @@ In both folders `taa-market.mp4`, `taa-forest.mp4`, `taa-roofs-turn.mp4`, `taa-f
 
 ## Cost
 
-**Passage of sharpness, Mac**, M1 Pro, Metal, 3456×1918, `perf.sh shot`, subtract `OPENGOTHIC_GPU_SKIP=TAA-sharpen`:
+**Passage of sharpness, Mac**, M1 Pro, Metal, 3456×1918, `perf.sh shot`, subtract `JIVAT_GPU_SKIP=TAA-sharpen`:
 - TAA — GPU 26,09 ms, p95 29,78 (`perf-20261104T003722Z-63193`);
 - no field pass - 25,48 ms, p95 29,19 (`perf-20261104T003952Z-65365`).
 
@@ -90,7 +90,7 @@ Price of sharpness - about 0,6 ms GPU. The repetition of the same pair through 5
 
 Next – **first-round**, without sharpness and displacement of the MIPs.
 
-**Ryzen**, RTX 3080, Vulkan, window 1728×1117: `BENCH_HOST=ryzen PERF_ENV=OPENGOTHIC_TAA=1|0 scripts/perf.sh market forest interior`, commit `ef4a3cd8e`.
+**Ryzen**, RTX 3080, Vulkan, window 1728×1117: `BENCH_HOST=ryzen PERF_ENV=JIVAT_TAA=1|0 scripts/perf.sh market forest interior`, commit `ef4a3cd8e`.
 
  Vulkan `perf.sh` does not take GPU: `GPU mean` — `n/a`, counted by 0 frames. So below the frame time. The Ryzen frame in GPU does not rest ([performance.md](../../../docs/performance.md)), and the difference is the upper limit of the price, not its measurement.
 
@@ -107,8 +107,8 @@ Launches: TAA — `/Users/kaifat/.codex/worktrees/claude-taa-1a/gothic/.bench/pe
 | Variant | GPU mean, ms | GPU p95, ms | Running |
 |---|---|---|---|
 | TAA | 26,08 | 28,67 | `perf-20261103T212600Z-57514` |
-| TAA, pass (`OPENGOTHIC_GPU_SKIP=TAA`) | 24,47 | 28,35 | `perf-20261103T212754Z-59515` |
-| CMAA2 (`OPENGOTHIC_TAA=0`) | 24,64 | 27,84 | `perf-20261103T212939Z-61931` |
+| TAA, pass (`JIVAT_GPU_SKIP=TAA`) | 24,47 | 28,35 | `perf-20261103T212754Z-59515` |
+| CMAA2 (`JIVAT_TAA=0`) | 24,64 | 27,84 | `perf-20261103T212939Z-61931` |
 
 The price of passing the resol by subtraction is about 1,6 ms GPU. Against CMAA2 frame more expensive 1,4 ms. Noise between runs on Mac of the same order: two runs of CMAA2 gave 23,11 and 24,64 ms (`perf-20261103T212324Z-53705`), first run of TAA — 29,28 ms (`perf-20261103T203335Z-48784`, immediately after assembly). Therefore, the number of 1,4–1,6 ms is an estimate, not a measurement with repetitions.
 
@@ -116,9 +116,9 @@ The price of passing the resol by subtraction is about 1,6 ms GPU. Against CMAA2
 
 Outdated: 800×600 and no sharpness. Clips of the second circle - in the section about sharpness above. `scripts/bench/taa-clips.bench`  Ryzen, Vulkan, 800×600 window, 7. Both runs gave the code 0, according to the 4 clip.
 
-- **TAA** (`OPENGOTHIC_TAA=1`, log `render: taa = 1`): `/Users/kaifat/.codex/worktrees/claude-taa-1a/gothic/.bench/taa-clips-20261104-000952/`
+- **TAA** (`JIVAT_TAA=1`, log `render: taa = 1`): `/Users/kaifat/.codex/worktrees/claude-taa-1a/gothic/.bench/taa-clips-20261104-000952/`
   - `taa-market.mp4`, `taa-forest.mp4`, `taa-roofs-turn.mp4`, `taa-harbour-night.mp4`
-- **CMAA2** (`OPENGOTHIC_TAA=0`, log `render: taa = 0`, `aa = 1`): `/Users/kaifat/.codex/worktrees/claude-taa-1a/gothic/.bench/taa-clips-20261104-001205/`
+- **CMAA2** (`JIVAT_TAA=0`, log `render: taa = 0`, `aa = 1`): `/Users/kaifat/.codex/worktrees/claude-taa-1a/gothic/.bench/taa-clips-20261104-001205/`
   - same four files
 
 Lists on 16 frames - in `sheets/` next to clips. The first run of CMAA2 (`taa-clips-20261103-233340`) was shot on the old version of the test bench: with the `cadence normal` string (1 code, time measurement is not needed) and with a turn from under the canopy. It's not a good comparison.

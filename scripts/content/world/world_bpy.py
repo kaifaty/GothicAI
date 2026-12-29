@@ -130,7 +130,7 @@ def keep_vertex_light():
     """Make Blender 5.2's glTF exporter write COLOR_0 for every material of the chunk.
 
     COLOR_0 is the world mesh's baked vertex light (Gothic's feature light), which the engine reads
-    (OpenGothic/common/worldchunks.cpp). The exporter's manage_material_info maps the first material using the
+    (sdk/content/native/common/worldchunks.cpp). The exporter's manage_material_info maps the first material using the
     colour attribute to 'COLOR_0' and every later one to the attribute's key ('ColorColor'), which no attribute
     is called, so all but the first primitive came out white, 1.0 (found 2026-10-30, M2: stairs-3 and roofholes-2
     too), and wrote RGB without the light's alpha. The wrapper maps every material to the glTF name of the colour

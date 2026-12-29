@@ -14,7 +14,7 @@ scene.json replaces the base one, vobs.d layers are applied. The waynet is the b
 
 What is measured, and how it follows the engine:
 - Collision is the world mesh without water and without materials with disable_collision
-  (OpenGothic/common/physics/dynamicworld.cpp, landMesh). The world mesh is the draw level 0 mesh of each cell
+  (Jivat/common/physics/dynamicworld.cpp, landMesh). The world mesh is the draw level 0 mesh of each cell
   (world_manifest.py), the one the game builds its collision from today; a "collision" mesh of world.json is not
   read until Д4 of docs/landscape-plan.md. Rays ignore back faces (collisionworld.cpp rayCast), so a
   ray straight down only hits up-facing triangles. Static objects' own collision (C_Object) is not modelled.
@@ -54,7 +54,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import world_census as census  # noqa: E402
 import world_classes as wc  # noqa: E402
 
-# Walking limits of MoveAlgo (OpenGothic/common/game/movealgo.cpp). Both are guild values of the game scripts
+# Walking limits of MoveAlgo (Jivat/common/game/movealgo.cpp). Both are guild values of the game scripts
 # (C_GILVALUES.STEP_HEIGHT and SLIDE_ANGLE); every human guild copies GIL_HUMAN (gamescript.cpp), whose values are
 # 60 cm and 50 degrees (reports/navigation/2026-11-04-nav-sim-research/data/rays/engine.json).
 STEP_HEIGHT_M = 0.60        # MoveAlgo::stepHeight(), guild step_height; 50 cm when the guild has none
@@ -613,7 +613,7 @@ def markdown(R: dict, short: bool = False) -> str:
     out.append(f'**{verdict}.** Chunks with any difference: {", ".join(R["chunks_with_differences"]) or "none"}.\n')
     out.append(f'Limits: path tolerance {L["path_tolerance_m"]} m (waypoints, edges); walkable ground tolerance '
                f'{L["ground_tolerance_m"]} m; objects listed over {L["object_tolerance_m"]} m. Engine limits of '
-               f'`OpenGothic/common/game/movealgo.cpp`: `MoveAlgo::stepHeight()` = guild `step_height`, '
+               f'`Jivat/common/game/movealgo.cpp`: `MoveAlgo::stepHeight()` = guild `step_height`, '
                f'{L["step_height_m"]} m for humans; `MoveAlgo::slideAngle()` = guild `slide_angle`, '
                f'{L["slide_angle_deg"]:g}° for humans. Edge profiles every {L["profile_spacing_m"]} m '
                f'(`WayHeights::Profile`, `wayheights.h`). Heights in metres, Gothic axes.\n')

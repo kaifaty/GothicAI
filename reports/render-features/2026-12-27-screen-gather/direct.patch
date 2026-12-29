@@ -1,5 +1,5 @@
---- a/OpenGothic/shader/lighting/rt/probe_screen.comp
-+++ b/OpenGothic/shader/lighting/rt/probe_screen.comp
+--- a/Jivat/shader/lighting/rt/probe_screen.comp
++++ b/Jivat/shader/lighting/rt/probe_screen.comp
 @@ -42,7 +42,7 @@
        break;
      vec3 albedo = textureAlbedo(texelFetch(diffuse,p,0).rgb);

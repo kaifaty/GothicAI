@@ -12,7 +12,7 @@ case "$stage" in smoke|train|validate-main|validate-detour|validate-follow|valid
 export GQ_OWNER=nav-bc4
 # Validate the shared settings before creating task directories or queue jobs.
 game_env=()
-for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
+for key in JIVAT_VIDEOS_FINGERPRINT ${!JIVAT_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 printf -v game_command '%q ' env ${game_env[@]+"${game_env[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")"
@@ -20,7 +20,7 @@ queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
 game_settings="$(ssh -o ConnectTimeout=10 "$queue_host" "$game_command")"
 eval "$game_settings"
 game_env=()
-for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
+for key in JIVAT_VIDEOS_FINGERPRINT ${!JIVAT_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 task="$(ssh -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-bc4" "$HOME"')"
@@ -67,7 +67,7 @@ if [[ "$stage" == validate-* && "$stage" != validate-detour ]]; then
 fi
 INPUTS
 rsync -a --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.git \
-  "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
 rsync -rt --no-links "$ROOT/reports/navigation/2026-10-22-demos-v5/manifest.json" \
   "$queue_host:$task/input/v5-compact.json"
 ssh "$queue_host" "cat > '$task/phase.sh'" <<'PHASE'
@@ -84,9 +84,9 @@ export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
 export UV_CACHE_DIR="$HOME/.cache/uv"
 export OMP_NUM_THREADS=6 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export OPENGOTHIC_BODY_TRACE=0 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+export JIVAT_BODY_TRACE=0 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 # The policy metadata selects memory; the teacher's familiar shortcut stays off.
-unset OPENGOTHIC_NAV_JOURNEY_MEMORY OPENGOTHIC_NAV_FAMILIAR_MAP
+unset JIVAT_NAV_JOURNEY_MEMORY JIVAT_NAV_FAMILIAR_MAP
 cd "$task/source"
 df -h "$HOME" /mnt/shared
 python3 -c 'import pathlib,shutil; assert shutil.disk_usage(pathlib.Path.home()).free >= 22*1024**3, "Less than 22 GiB free"'
@@ -99,10 +99,10 @@ if [[ "$stage" == smoke ]]; then
     scripts/tests/test_nav_bc_data.py scripts/tests/test_nav_bc_model.py \
     scripts/tests/test_nav_bc_train.py scripts/tests/test_nav_bc_contract.py scripts/tests/test_nav_rl.py
   source "$task/source/scripts/ryzen-build.sh"
-  ryzen_cmake -S "$task/source/OpenGothic" -B "$task/build" -G Ninja \
+  ryzen_cmake -S "$task/source/Jivat" -B "$task/build" -G Ninja \
     "${RYZEN_CMAKE_FLAGS[@]}" \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-    -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+    -DJIVAT_JOLT_X86=x86-64-v3 \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
   ryzen_cmake --build "$task/build" --target gothic-body-runner gothic-navpolicy-contract --parallel 3
   for version in 1 2 3; do
@@ -110,7 +110,7 @@ if [[ "$stage" == smoke ]]; then
     if [[ "$version" == 1 ]]; then demo=1; fi
     "$python" -X faulthandler -B -I scripts/check_nav_policy.py --weight-version "$version" --navdemo-version "$demo" \
       --output "$archive/smoke/legacy-v$version" --steps 8
-    "$task/build/opengothic/gothic-navpolicy-contract" \
+    "$task/build/jivat/gothic-navpolicy-contract" \
       "$archive/smoke/legacy-v$version/fixture.navbc" "$archive/smoke/legacy-v$version/parity.bin.gz"
   done
   "$python" -X faulthandler -B -I - "$task" "$archive" "$corpus" <<'INITIALIZE'
@@ -136,9 +136,9 @@ print(json.dumps(dict(event="bc4_initialization", version=header["version"],
 INITIALIZE
   "$python" -X faulthandler -B -I scripts/check_nav_policy.py --weights "$archive/smoke/initial.navbc" \
     --source "$corpus" --output "$archive/smoke/parity" --steps 1000 --torch
-  "$task/build/opengothic/gothic-navpolicy-contract" \
+  "$task/build/jivat/gothic-navpolicy-contract" \
     "$archive/smoke/initial.navbc" "$archive/smoke/parity/parity.bin.gz"
-  "$task/build/opengothic/gothic-navpolicy-contract" --memory "$archive/smoke/initial.navbc"
+  "$task/build/jivat/gothic-navpolicy-contract" --memory "$archive/smoke/initial.navbc"
   "$python" -X faulthandler -B -I - "$task" "$archive" "$corpus" <<'DRIVE'
 import json
 import os
@@ -152,7 +152,7 @@ task, archive, corpus = map(Path, sys.argv[1:])
 _, entries = data.load_training_manifest(task / "input/v5-compact.json", corpus)
 entries = [entry for entry in entries if entry["family"] == "point"][:2]
 args = SimpleNamespace(output=archive / "smoke/drive", cache=task / "smoke-cache",
-    runner=task / "build/opengothic/gothic-body-runner", assets=Path(os.environ["GOTHIC_DIR"]),
+    runner=task / "build/jivat/gothic-body-runner", assets=Path(os.environ["GOTHIC_DIR"]),
     save=task / "input/save.sav", links=task / "input/accepted-links.txt", roads=task / "input/places.json",
     weights=archive / "smoke/initial.navbc", familiar_map=task / "input/familiar.bin",
     ini=None, physics="cv", seed=17, watchdog_seconds=900)
@@ -197,16 +197,16 @@ elif [[ "$stage" == train ]]; then
     --lr .0003 --seed 17 --device cuda --threads 6
   "$python" -X faulthandler -B -I scripts/check_nav_policy.py --weights "$archive/bc4/policy.navbc" \
     --source "$corpus" --output "$archive/bc4/parity" --steps 1000 --torch
-  "$task/build/opengothic/gothic-navpolicy-contract" \
+  "$task/build/jivat/gothic-navpolicy-contract" \
     "$archive/bc4/policy.navbc" "$archive/bc4/parity/parity.bin.gz"
 elif [[ "$stage" == diagnose-quick ]]; then
   rm -f -- "$archive/diagnostics/smoke-passed"
   "$python" -B -m pytest -q -p no:cacheprovider scripts/tests/test_nav_rl.py
   source "$task/source/scripts/ryzen-build.sh"
-  ryzen_cmake -S "$task/source/OpenGothic" -B "$task/build" -G Ninja \
+  ryzen_cmake -S "$task/source/Jivat" -B "$task/build" -G Ninja \
     "${RYZEN_CMAKE_FLAGS[@]}" \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-    -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+    -DJIVAT_JOLT_X86=x86-64-v3 \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
   ryzen_cmake --build "$task/build" --target gothic-body-runner --parallel 3
   "$python" -X faulthandler -B -I - "$task" "$archive" <<'DIAGNOSE'
@@ -223,9 +223,9 @@ cases = [("bc4-memory3-stranger", archive / "bc4/policy.navbc", "0", True, 3),
          ("hd-memory4-local", task / "input/hd/policy.navbc", "1", False, 4)]
 try:
     for name, weights, override, stranger, memory in cases:
-        os.environ["OPENGOTHIC_NAV_JOURNEY_MEMORY"] = override
+        os.environ["JIVAT_NAV_JOURNEY_MEMORY"] = override
         args = SimpleNamespace(output=archive / "diagnostics/smoke" / name,
-            cache=task / "smoke-cache", runner=task / "build/opengothic/gothic-body-runner",
+            cache=task / "smoke-cache", runner=task / "build/jivat/gothic-body-runner",
             assets=Path(os.environ["GOTHIC_DIR"]), save=task / "input/save.sav",
             links=task / "input/accepted-links.txt", roads=task / "input/places.json",
             familiar_map=task / "input/familiar.bin", weights=weights, npc="BAU_954_MALETH",
@@ -253,7 +253,7 @@ try:
         finally:
             runner.close()
 finally:
-    os.environ.pop("OPENGOTHIC_NAV_JOURNEY_MEMORY", None)
+    os.environ.pop("JIVAT_NAV_JOURNEY_MEMORY", None)
 (archive / "diagnostics/smoke-passed").write_text("Memory override and residency diagnostics passed\n")
 DIAGNOSE
 elif [[ "$stage" == diagnose-data ]]; then
@@ -271,17 +271,17 @@ elif [[ "$stage" == diagnose-memory || "$stage" == diagnose-familiar ]]; then
   fi
   for row in "${cases[@]}"; do
     IFS='|' read -r name weights journey atlas residency <<< "$row"
-    export OPENGOTHIC_NAV_JOURNEY_MEMORY="$journey"
+    export JIVAT_NAV_JOURNEY_MEMORY="$journey"
     if [[ "$atlas" == off ]]; then
-      export OPENGOTHIC_NAV_FAMILIAR_MAP=0
+      export JIVAT_NAV_FAMILIAR_MAP=0
     else
-      unset OPENGOTHIC_NAV_FAMILIAR_MAP
+      unset JIVAT_NAV_FAMILIAR_MAP
     fi
     selection=()
     if [[ "$residency" == stranger ]]; then selection=(--stranger); fi
     output="$archive/diagnostics/detour/$name"
     "$python" -X faulthandler -B -I scripts/nav_rl.py drive --detour-scenarios "$task/input/detour-val.jsonl" \
-      --runner "$task/build/opengothic/gothic-body-runner" \
+      --runner "$task/build/jivat/gothic-body-runner" \
       --assets "$GOTHIC_DIR" --save "$task/input/save.sav" \
       --cache "$task/validation-detour-cache" --links "$task/input/accepted-links.txt" \
       --roads "$task/input/places.json" --familiar-map "$task/input/familiar.bin" \
@@ -331,11 +331,11 @@ print(json.dumps(dict(event="bc4_detour_control_complete", case=name, episodes=l
     atlas=atlas, residency=residency, **counts)))
 CONTROL
   done
-  unset OPENGOTHIC_NAV_JOURNEY_MEMORY OPENGOTHIC_NAV_FAMILIAR_MAP
+  unset JIVAT_NAV_JOURNEY_MEMORY JIVAT_NAV_FAMILIAR_MAP
 elif [[ "$stage" == validate-* ]]; then
   test -f "$archive/bc4/policy.navbc"
   test -x "$python"
-  test -x "$task/build/opengothic/gothic-body-runner"
+  test -x "$task/build/jivat/gothic-body-runner"
   if [[ "$stage" != validate-detour ]]; then
     output="$archive/validation/bc4"
     selection=()
@@ -349,7 +349,7 @@ elif [[ "$stage" == validate-* ]]; then
     esac
     "$python" -X faulthandler -B -I scripts/nav_rl.py drive \
       --manifest /mnt/shared/gothic-ai/nav-demos-v5/manifest.json --lean \
-      --runner "$task/build/opengothic/gothic-body-runner" \
+      --runner "$task/build/jivat/gothic-body-runner" \
       --assets "$GOTHIC_DIR" --save "$task/input/save.sav" \
       --cache "$task/validation-main-cache" --links "$task/input/accepted-links.txt" \
       --roads "$task/input/places.json" \
@@ -362,7 +362,7 @@ elif [[ "$stage" == validate-* ]]; then
   else
     output="$archive/detour-validation/bc4"
     "$python" -X faulthandler -B -I scripts/nav_rl.py drive --detour-scenarios "$task/input/detour-val.jsonl" \
-      --runner "$task/build/opengothic/gothic-body-runner" \
+      --runner "$task/build/jivat/gothic-body-runner" \
       --assets "$GOTHIC_DIR" --save "$task/input/save.sav" \
       --cache "$task/validation-detour-cache" --links "$task/input/accepted-links.txt" \
       --roads "$task/input/places.json" --familiar-map "$task/input/familiar.bin" \

@@ -1,6 +1,6 @@
 # Hero Head on ICT-FaceKit (100% MIT) + 3 system groom Blender 5.3 Hair Curves
 
-Completely NVIDIA Mark data-free `Concept + Tripo 3.5 -> ICT-FaceKit (MIT) -> Blender 5.3 Hair Curves -> OpenGothic GRM2` head-mounted pipeline (Option A) brought to a live test in Khorinis (Audio2Face v3.0, 6 emotions, blinking, wet eyes and tooth enamel, tail physics).
+Completely NVIDIA Mark data-free `Concept + Tripo 3.5 -> ICT-FaceKit (MIT) -> Blender 5.3 Hair Curves -> Jivat GRM2` head-mounted pipeline (Option A) brought to a live test in Khorinis (Audio2Face v3.0, 6 emotions, blinking, wet eyes and tooth enamel, tail physics).
 
 ## Goal and acceptance criteria
 

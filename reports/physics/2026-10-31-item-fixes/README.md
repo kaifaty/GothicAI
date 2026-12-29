@@ -93,7 +93,7 @@ On Ryzen, an active foreign `quiet` task had a 7200 s ceiling, and our short bui
 
 ### Cost breakdown: three downloads per option
 
-Timers in `PhysicVbo::shape` measured division, tree construction with preparation and actual Jolt `Create`. Existing `OPENGOTHIC_LOADPROBE=1`, conventional parallel `wdynamicFut` (`OPENGOTHIC_LOADPROBE_SERIAL=0`). Control – **the same instrumental binary with `STATIC_COLLISION_SPLIT=0`**, not replacing pure main in the final series. Separately measured sequential division to 4 m and the final parallel construction. The option is the first excluded download and three considered, medians of each metric.
+Timers in `PhysicVbo::shape` measured division, tree construction with preparation and actual Jolt `Create`. Existing `JIVAT_LOADPROBE=1`, conventional parallel `wdynamicFut` (`JIVAT_LOADPROBE_SERIAL=0`). Control – **the same instrumental binary with `STATIC_COLLISION_SPLIT=0`**, not replacing pure main in the final series. Separately measured sequential division to 4 m and the final parallel construction. The option is the first excluded download and three considered, medians of each metric.
 
 The landscape includes the main mesh of the `352641 → 1565364` triangle and the unchanged water mesh of the 10530 triangles. Object string – sum of interference construction calls within the vob boot, without landscape and without substituting the entire vob load time for physics.
 
@@ -118,7 +118,7 @@ Decomposition of repeated sequential addition: **+217,259 ms** division, **+626,
 
 ### Final load: net main /branch
 
-One Apple M1 Pro machine, the same `RelWithDebInfo`/`-O2`, base and flags, one game, without parallel build. Pure main — `a42e36086`, separate temporary worktree; the source is clean, after worktree is removed. Timers removed from **up to** final build; `OPENGOTHIC_LOADPROBE` switched off. After the first excluded launches, the sides alternate main/branch.
+One Apple M1 Pro machine, the same `RelWithDebInfo`/`-O2`, base and flags, one game, without parallel build. Pure main — `a42e36086`, separate temporary worktree; the source is clean, after worktree is removed. Timers removed from **up to** final build; `JIVAT_LOADPROBE` switched off. After the first excluded launches, the sides alternate main/branch.
 
 | Running | main, ms | Final branch, MS |
 |---|---:|---:|
@@ -164,7 +164,7 @@ First move: `gothic-physics-contract`, `gothic-ragdoll-contract`, `gothic-ragdol
 
  Ryzen used `RYZEN_CLEAN_IDLE_HOURS=0 RYZEN_BENCH_CLASS=quiet RYZEN_LOCK_WAIT=1800`, its own cache/base storage. Precise local commands are kept in the ignored `.bench/item-fixes/{mac,remote}-bench.sh`; three-phase scenario – `perf-input/item-wake.bench`, downloads — `load-input/own-mesh-movable-vobs-load.bench`.
 
-Accurate final assembly: `cmake --build OpenGothic/build --parallel 4 --target Gothic2Notr gothic-physics-contract gothic-ragdoll-contract gothic-ragdoll-save-contract`; three binaries launched from `OpenGothic/build`. Narrow booth – existing phases of three `item-hulls setup giant_quad` and eight `character route`, without new production mechanisms.
+Accurate final assembly: `cmake --build Jivat/build --parallel 4 --target Gothic2Notr gothic-physics-contract gothic-ragdoll-contract gothic-ragdoll-save-contract`; three binaries launched from `Jivat/build`. Narrow booth – existing phases of three `item-hulls setup giant_quad` and eight `character route`, without new production mechanisms.
 
 The magazines inside `.bench/item-fixes/`:
 

@@ -75,7 +75,7 @@ if [[ "${1:-}" == --remote ]]; then
   export INTENT_CAPTURE_ROOT="$INPUT/runtime"
   game_environment="$(python3 "$(dirname "$0")/ryzen_game.py")"
   eval "$game_environment"
-  GAME_BIN="$INTENT_CAPTURE_ROOT/build/opengothic/Gothic2Notr" \
+  GAME_BIN="$INTENT_CAPTURE_ROOT/build/jivat/Gothic2Notr" \
     bash "$(dirname "$0")/base-ensure.sh" "$GOTHIC_DIR"
   OUT="$TASK/runs/$RUN"
   [[ ! -e "$OUT" ]] || { echo "capture output already exists: $OUT" >&2; exit 2; }
@@ -85,7 +85,7 @@ if [[ "${1:-}" == --remote ]]; then
   { cat /proc/self/cgroup; printf 'owner=texture-intent class=quick threads=4 mem=5G gpu_mem=4G display=shared max=20m\n'; } \
     | tee "$OUT/gq-job.txt"
   # This environment is explicit even if the submitting session uses generated materials.
-  OPENGOTHIC_CONTENT="$INPUT/content" GAME_TIMEOUT=1150 \
+  JIVAT_CONTENT="$INPUT/content" GAME_TIMEOUT=1150 \
     bash "$INTENT_CAPTURE_ROOT/tools/run-ryzen.sh" "$OUT" "$INTENT_CAPTURE_ROOT/tools/city-intent.bench" "$INPUT/config.tsv"
   bash "$INTENT_CAPTURE_ROOT/tools/capture-intent.sh" --check "$OUT/original" \
     "$INTENT_CAPTURE_ROOT/tools/city-intent.bench" "$EXPECTED"
@@ -107,7 +107,7 @@ done
   echo 'need --scenario FILE --output OUTSIDE_GIT and a positive expected shot count' >&2; exit 2;
 }
 GAME_ENV=()
-for name in OPENGOTHIC_BASE OPENGOTHIC_BASE_FINGERPRINT OPENGOTHIC_VIDEOS_FINGERPRINT OPENGOTHIC_BASE_CACHE OPENGOTHIC_BASE_STORE; do
+for name in JIVAT_BASE JIVAT_BASE_FINGERPRINT JIVAT_VIDEOS_FINGERPRINT JIVAT_BASE_CACHE JIVAT_BASE_STORE; do
   [[ ! ${!name+x} ]] || GAME_ENV+=("$name=${!name}")
 done
 printf -v GAME_CHECK '%q ' env ${GAME_ENV[@]+"${GAME_ENV[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")" --check
@@ -151,7 +151,7 @@ source, output = map(Path, sys.argv[1:])
 text = source.read_text()
 replacements = {
     'R="$HOME/gothic-ai/render-features"': 'R="${INTENT_CAPTURE_ROOT:?}"',
-    'OPENGOTHIC_FRAME_PROFILE="$D/frames.csv" ': '',
+    'JIVAT_FRAME_PROFILE="$D/frames.csv" ': '',
 }
 for old, new in replacements.items():
     if text.count(old) != 1:
@@ -162,7 +162,7 @@ if count != 1:
     raise SystemExit("render-feature runner game argument changed")
 output.write_text(text)
 PY
-DIGEST="$(python3 - "$ROOT/OpenGothic" <<'PY'
+DIGEST="$(python3 - "$ROOT/Jivat" <<'PY'
 import hashlib
 from pathlib import Path
 import sys
@@ -187,16 +187,16 @@ task="$1"; digest="$2"; run="$3"
 df -h "$HOME"
 bin="$HOME/gothic-ai/engine-cache/$digest/Gothic2Notr"
 [[ -x "$bin" ]] || { echo "no source-matching engine cache for $digest" >&2; exit 2; }
-grep -aq OPENGOTHIC_CONTENT "$bin" || { echo 'cached engine lacks OPENGOTHIC_CONTENT' >&2; exit 2; }
+grep -aq JIVAT_CONTENT "$bin" || { echo 'cached engine lacks JIVAT_CONTENT' >&2; exit 2; }
 # 71 1080p PNGs plus the binary/save/runtime snapshot need room before submission.
 available=$(df -Pk "$HOME" | awk 'NR==2 {print $4}')
 (( available >= 2097152 )) || { echo 'less than 2 GiB available on Ryzen' >&2; exit 2; }
 mkdir -p "$task/inputs"
 mkdir "$task/inputs/$run"
 runtime="$task/inputs/$run/runtime"
-mkdir -p "$runtime/build/opengothic" "$runtime/tools" "$runtime/hd-textures/textures" "$task/inputs/$run/content"
-cp -p "$bin" "$runtime/build/opengothic/Gothic2Notr"
-cp -p "$(dirname "$bin")/content-convert" "$runtime/build/opengothic/content-convert"
+mkdir -p "$runtime/build/jivat" "$runtime/tools" "$runtime/hd-textures/textures" "$task/inputs/$run/content"
+cp -p "$bin" "$runtime/build/jivat/Gothic2Notr"
+cp -p "$(dirname "$bin")"/{content-convert,gothic2-import,content-validate.py} "$runtime/build/jivat/"
 printf '%s\n' "$digest" >"$runtime/build/source.sha256"
 SH
 RUNTIME="$TASK/inputs/$RUN/runtime"

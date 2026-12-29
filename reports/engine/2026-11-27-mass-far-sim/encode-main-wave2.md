@@ -37,7 +37,7 @@ The three largest remaining CPU sources in the `encode_main`:
      - `vertex_process.glsl` applies `worldWind` to `obj.mat` before `foliageMove`, `normal` and `pos`, a in `MAT_MOTION` applies `worldWindPrev` to `prevMat` – at pause/first frame/jump of the clock `worldWindPrev == worldWind` and `prevDelta == 0` is bitwise.
      - `visibility_pass.comp`  `vsm_cull_meshlets.comp` ( `BK_SKIN|BK_MORPH|BK_STRAND == 0`) also uses `applyWorldWind` to match the rendering of the culling box.
    - ** 3 Trap – Dynamic Flag Change:** change `setWind` (including `intensity`) or `setDeformation` (`deformCount` `0 <-> >0`) the object between the GPU wind and the CPU Folback `objectsWind`  `syncWindState()`.
-   - **Disable switch:** `OPENGOTHIC_WIND_GPU=0` returns the previous CPU path `objectsWind`.
+   - **Disable switch:** `JIVAT_WIND_GPU=0` returns the previous CPU path `objectsWind`.
 
 2. **2D spatial net `LightGroup::nearLights()`:**
    - Lazy 2D-grid over XZ (`CellCm = 1024.f`) with `FlickerPadCm = 16.f` (flicker lamps shifts position to `<= 5 cm`, so the tics of the **non-disable** flicker grid!).

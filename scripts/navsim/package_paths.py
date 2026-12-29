@@ -28,7 +28,7 @@ def compare(directory: Path, build: Path, output: Path) -> dict:
     if len(complete_pairs) < 200:
         raise ValueError(f"Need 200 complete distinct package pairs, found {len(complete_pairs)}")
     build.mkdir(parents=True, exist_ok=True)
-    native = ROOT / "OpenGothic"
+    native = ROOT / "Jivat"
     recast = native / "lib/recastnavigation"
     binary = build / "package-paths"
     subprocess.run([

@@ -8,7 +8,7 @@ case "$stage" in prepare-detours|baseline-detours|train-hd|measure-hd) ;; *) ech
 export GQ_OWNER=nav-dagger3
 # Validate the shared settings before creating task directories or queue jobs.
 game_env=()
-for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
+for key in JIVAT_VIDEOS_FINGERPRINT ${!JIVAT_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 printf -v game_command '%q ' env ${game_env[@]+"${game_env[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")"
@@ -16,7 +16,7 @@ queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
 game_settings="$(ssh -o ConnectTimeout=10 "$queue_host" "$game_command")"
 eval "$game_settings"
 game_env=()
-for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
+for key in JIVAT_VIDEOS_FINGERPRINT ${!JIVAT_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 task="$(ssh -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-dagger3" "$HOME"')"
@@ -24,7 +24,7 @@ ssh "$queue_host" 'df -h "$HOME"'
 if [[ "$stage" == measure-hd ]]; then
   ssh "$queue_host" "mkdir -p '$task/source' '$task/logs'"
   rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.git \
-    "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+    "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
   ssh "$queue_host" "cat > '$task/measure-hd.sh'" <<'MEASURE'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -38,7 +38,7 @@ export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
 export UV_CACHE_DIR="$HOME/.cache/uv"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export OPENGOTHIC_BODY_TRACE=0 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+export JIVAT_BODY_TRACE=0 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 python="$task/.venv/bin/python"
 cd "$task/source"
 df -h "$HOME"
@@ -54,10 +54,10 @@ if shutil.disk_usage(task).free < 22 * 1024**3:
 SPACE
 "$python" -B -m pytest -q -p no:cacheprovider scripts/tests/test_nav_rl.py
 source "$task/source/scripts/ryzen-build.sh"
-ryzen_cmake -S "$task/source/OpenGothic" -B "$task/build" -G Ninja \
+ryzen_cmake -S "$task/source/Jivat" -B "$task/build" -G Ninja \
   "${RYZEN_CMAKE_FLAGS[@]}" \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-  -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+  -DJIVAT_JOLT_X86=x86-64-v3 \
   -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
 ryzen_cmake --build "$task/build" --target gothic-body-runner --parallel 3
 # Both formats use the same recorded observations, core and scalar C++ binary.
@@ -119,7 +119,7 @@ for policy in bc3 hd; do
     "$task/source/scripts/nav_dagger3_detours.py" "$task"
   output="$task/hd-validation/$policy"
   "$python" -X faulthandler -B -I scripts/nav_rl.py drive --manifest "$corpus/manifest.json" --lean \
-    --runner "$task/build/opengothic/gothic-body-runner" \
+    --runner "$task/build/jivat/gothic-body-runner" \
     --assets "$GOTHIC_DIR" --save "$corpus/input/save.sav" \
     --cache "$task/hd-measure-cache" --links "$corpus/input/accepted-links.txt" \
     --jump-links "$corpus/input/jump-links.txt" --roads "$corpus/input/places.json" \
@@ -132,7 +132,7 @@ for policy in bc3 hd; do
 done
 # The completed BC3 detour cohort is read, never re-executed.
 "$python" -X faulthandler -B -I scripts/nav_rl.py drive --detour-scenarios "$task/detours/detour-val.jsonl" \
-  --runner "$task/build/opengothic/gothic-body-runner" \
+  --runner "$task/build/jivat/gothic-body-runner" \
   --assets "$GOTHIC_DIR" --save "$corpus/input/save.sav" \
   --cache "$task/hd-measure-cache" --links "$corpus/input/accepted-links.txt" --roads "$corpus/input/places.json" \
   --weights "$task/hd-run/policy.navbc" --output "$task/hd-detour" --physics cv --parallel 18 \
@@ -179,7 +179,7 @@ if [[ "$stage" == train-hd ]]; then
   # Keep the running baseline's source and build untouched.
   ssh "$queue_host" "mkdir -p '$task/hd-source' '$task/logs'"
   rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.git \
-    "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/hd-source/"
+    "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/hd-source/"
   ssh "$queue_host" "cat > '$task/train-hd.sh'" <<'HD'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -193,7 +193,7 @@ export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
 export UV_CACHE_DIR="$HOME/.cache/uv"
 export OMP_NUM_THREADS=6 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export OPENGOTHIC_BODY_TRACE=0 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+export JIVAT_BODY_TRACE=0 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 # Reuse the existing Torch environment read-only; -B also applies with -I.
 python="$bc3/.venv/bin/python"
 cd "$task/hd-source"
@@ -208,13 +208,13 @@ SPACE
 "$python" -B -m pytest -q -p no:cacheprovider \
   scripts/tests/test_nav_bc_data.py scripts/tests/test_nav_bc_model.py scripts/tests/test_nav_bc_contract.py
 source "$task/hd-source/scripts/ryzen-build.sh"
-ryzen_cmake -S "$task/hd-source/OpenGothic" -B "$task/build-hd" -G Ninja \
+ryzen_cmake -S "$task/hd-source/Jivat" -B "$task/build-hd" -G Ninja \
   "${RYZEN_CMAKE_FLAGS[@]}" \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-  -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+  -DJIVAT_JOLT_X86=x86-64-v3 \
   -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
 ryzen_cmake --build "$task/build-hd" --target gothic-navpolicy-contract \
-  CMakeFiles/OpenGothic.dir/common/navdemos.cpp.o --parallel 3
+  CMakeFiles/Jivat.dir/common/navdemos.cpp.o --parallel 3
 trap 'rm -rf -- "$task/hd-cache"' EXIT
 "$python" -X faulthandler -B -I - "$task" "$corpus" "$bc3" <<'COHORT'
 import json
@@ -254,7 +254,7 @@ for version in 1 2 3; do
   "$python" -X faulthandler -B -I scripts/check_nav_policy.py --weights "$weights" \
     --source "$corpus/recordings" --output "$task/hd-parity/v$version" --steps 1000 --torch \
     | tee "$task/logs/hd-parity-v$version-python.log"
-  "$task/build-hd/opengothic/gothic-navpolicy-contract" \
+  "$task/build-hd/jivat/gothic-navpolicy-contract" \
     "$weights" "$task/hd-parity/v$version/parity.bin.gz" \
     | tee "$task/logs/hd-parity-v$version-cpp.log"
 done
@@ -267,7 +267,7 @@ HD
 fi
 ssh "$queue_host" "mkdir -p '$task/source' '$task/logs'"
 rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.git \
-  "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
 ssh "$queue_host" "cat > '$task/prepare-detours.sh'" <<'PHASE'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -278,7 +278,7 @@ exec > >(tee -a "$task/logs/prepare-detours.log") 2>&1
 export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
 export UV_CACHE_DIR="$HOME/.cache/uv"
-export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 OPENGOTHIC_BODY_TRACE=0
+export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 JIVAT_BODY_TRACE=0
 df -h "$HOME"
 python3 - "$task" <<'SPACE'
 import shutil
@@ -292,10 +292,10 @@ source "$task/source/scripts/ryzen-venv.sh"
 ryzen_task_venv "$task/.venv"
 "$task/.venv/bin/python" -m pytest -q scripts/tests/test_nav_dagger3_detours.py
 source "$task/source/scripts/ryzen-build.sh"
-ryzen_cmake -S "$task/source/OpenGothic" -B "$task/build" -G Ninja \
+ryzen_cmake -S "$task/source/Jivat" -B "$task/build" -G Ninja \
   "${RYZEN_CMAKE_FLAGS[@]}" \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-  -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+  -DJIVAT_JOLT_X86=x86-64-v3 \
   -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
 ryzen_cmake --build "$task/build" --target gothic-body-runner check-navmesh --parallel 3
 "$task/.venv/bin/python" -X faulthandler -I "$task/source/scripts/nav_dagger3_detours.py" \
@@ -319,7 +319,7 @@ eval "$game_settings"
 corpus="$HOME/gothic-ai/nav-demos-v4"
 exec > >(tee -a "$task/logs/baseline-detours.log") 2>&1
 export UV_CACHE_DIR="$HOME/.cache/uv"
-export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENGOTHIC_BODY_TRACE=0 PYTHONUNBUFFERED=1
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 JIVAT_BODY_TRACE=0 PYTHONUNBUFFERED=1
 python="$task/.venv/bin/python"
 cd "$task/source"
 "$python" -m pytest -q scripts/tests/test_nav_dagger3_detours.py scripts/tests/test_nav_rl.py
@@ -337,7 +337,7 @@ for policy in bc3 it35; do
   sha256sum "$weights" "$task/detours/detour-val.jsonl" "$task/detours/detour-test.jsonl"
   "$python" -X faulthandler -I scripts/nav_rl.py drive \
     --detour-scenarios "$task/detours/detour-val.jsonl" \
-    --runner "$task/build/opengothic/gothic-body-runner" \
+    --runner "$task/build/jivat/gothic-body-runner" \
     --assets "$GOTHIC_DIR" --save "$corpus/input/save.sav" \
     --cache "$cache" --links "$corpus/input/accepted-links.txt" --roads "$corpus/input/places.json" \
     --weights "$weights" --output "$output" --physics cv --parallel 8 \

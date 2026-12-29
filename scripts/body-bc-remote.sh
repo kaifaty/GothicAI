@@ -33,22 +33,30 @@ freeze_engine_reference() {
   [[ ! -e "$engine_root/build-active" ]] || { echo 'Wait for the private build' >&2; exit 1; }
   # Reuse this run's prepared source and retain the first library snapshot.
   # A later sync/build must not change the inputs while a phase is queued.
-  engine_source="$out/reference/source/OpenGothic"
+  engine_source="$out/reference/source/Jivat"
   engine_library="$out/reference/engine-libraries"
   if [[ ! -d "$engine_source" ]]; then
     snapshot_tmp=$(mktemp -d "$out/reference/.source.XXXXXX")
-    if ! tar -xzf "$out/source.tar.gz" -C "$snapshot_tmp" OpenGothic; then
+    # Pre-extraction archives have only Jivat. Never mix them with a live SDK.
+    local trees=(Jivat)
+    if tar -tzf "$out/source.tar.gz" | grep -Fx 'sdk/content/native/' >/dev/null; then
+      trees+=(converters/zengin sdk/content/native)
+    fi
+    if ! tar -xzf "$out/source.tar.gz" -C "$snapshot_tmp" "${trees[@]}"; then
       rm -rf "$snapshot_tmp"
       return 1
     fi
     mkdir -p "$out/reference/source"
-    mv "$snapshot_tmp/OpenGothic" "$engine_source"
+    if [[ -d "$snapshot_tmp/sdk" ]]; then
+      mv "$snapshot_tmp/sdk" "$snapshot_tmp/converters" "$out/reference/source/"
+    fi
+    mv "$snapshot_tmp/Jivat" "$engine_source"
     rmdir "$snapshot_tmp"
   fi
   if [[ ! -d "$engine_library" ]]; then
-    [[ ! -e "$out/reference/libOpenGothic.a" ]] || { echo 'Legacy engine library snapshot lacks libengine-platform.a; prepare a fresh run' >&2; return 1; }
+    [[ ! -e "$out/reference/libJivat.a" ]] || { echo 'Legacy engine library snapshot lacks libengine-platform.a; prepare a fresh run' >&2; return 1; }
     snapshot_tmp=$(mktemp -d "$out/reference/.libraries.XXXXXX")
-    for library in libOpenGothic.a libengine-platform.a; do
+    for library in libJivat.a libengine-platform.a; do
       [[ -f "$engine_root/build/$library" ]] || { echo "Engine library missing: $library" >&2; rm -rf "$snapshot_tmp"; return 1; }
     done
     while IFS= read -r -d '' library; do
@@ -144,7 +152,7 @@ provenance="$task_root/provenance"
 [[ "$2" == gothic-ai/body-api ]] || provenance="$engine_root/provenance"
 [[ -d "$code_root/scripts" && -d "$code_root/evals" && -d "$code_root/body-service" ]] || { echo 'Prepare code root is incomplete' >&2; exit 1; }
 [[ ! -e "$out" ]] || { echo 'Run exists; choose a fresh name' >&2; exit 1; }
-[[ -x "$engine_root/build/opengothic/gothic-body-runner" ]] || { echo 'Build runner first' >&2; exit 1; }
+[[ -x "$engine_root/build/jivat/gothic-body-runner" ]] || { echo 'Build runner first' >&2; exit 1; }
 if gq_available; then
   exec 8>"$engine_root/build.lock"
   flock -n 8 || { echo 'Build owns the engine snapshot; wait for its owner' >&2; exit 1; }
@@ -153,11 +161,11 @@ fi
 mkdir -p "$out/code" "$out/reference" "$out/models" "$out/validation"
 rsync -a --exclude=__pycache__/ --exclude=.pytest_cache/ \
   "$code_root/scripts" "$code_root/evals" "$code_root/body-service" "$out/code/"
-cp "$engine_root/build/opengothic/gothic-body-runner" \
-   "$engine_root/build/opengothic/gothic-body-resolver-test" "$out/reference/"
+cp "$engine_root/build/jivat/gothic-body-runner" \
+   "$engine_root/build/jivat/gothic-body-resolver-test" "$out/reference/"
 cp "$provenance/"{source-head.txt,source.patch,configure.log,build.log,resolver-tests.json} "$task_root/provenance/body-environment.txt" "$out/"
 nice -n 10 tar --exclude=__pycache__ --exclude=.pytest_cache -czf "$out/source.tar.gz" \
-  -C "$engine_root/source" OpenGothic -C "$out/code" scripts evals body-service
+  -C "$engine_root/source" Jivat converters/zengin sdk/content/native -C "$out/code" scripts evals body-service
 if gq_available; then
   freeze_engine_reference "$out" "$engine_root" true
   flock -u 8
@@ -230,7 +238,7 @@ set -euo pipefail
 task_root="$HOME/$1"
 engine_root="$HOME/$2"
 out="$task_root/data/$3"
-engine_source="$engine_root/source/OpenGothic"
+engine_source="$engine_root/source/Jivat"
 engine_library="$engine_root/build"
 if gq_available; then freeze_engine_reference "$out" "$engine_root"; fi
 CUDA_VISIBLE_DEVICES='' "$task_root/.venv/bin/python" - "$out" "$engine_source" "$engine_library" "$task_root/.venv/bin/python" <<'PY'
@@ -272,7 +280,7 @@ declaration={'schema_version':1,'kind':'body_stage8_missing_bench_retry','record
     'execution_environment':{'PYTHONPATH':str(code/'body-service/src')+':'+str(code/'scripts'),
         'CUDA_VISIBLE_DEVICES':'','OMP_NUM_THREADS':'2','MKL_NUM_THREADS':'2','OPENBLAS_NUM_THREADS':'2',
         'DISPLAY':'','WAYLAND_DISPLAY':'','GOTHIC_AI':'0','VK_DRIVER_FILES':'/nonexistent/body-bc-no-vulkan.json',
-        'VK_ICD_FILENAMES':'/nonexistent/body-bc-no-vulkan.json','OPENGOTHIC_TEXTURES':'','OPENGOTHIC_BODY_TRACE':'1','OPENGOTHIC_BODY_ANIMATION_RNG':'isolated'},
+        'VK_ICD_FILENAMES':'/nonexistent/body-bc-no-vulkan.json','JIVAT_TEXTURES':'','JIVAT_BODY_TRACE':'1','JIVAT_BODY_ANIMATION_RNG':'isolated'},
     'original_frozen_files_changed':False,'execution_started':False}
 with (retry/'declaration.json').open('x') as stream:stream.write(json.dumps(declaration,indent=2)+'\n')
 print('Frozen missing-bench retry: '+str(retry))
@@ -386,7 +394,7 @@ if [[ "$use_gq" != true && "$simulation_phase" == true ]] && pgrep -x 'gothic-bo
   echo 'Another runner is active; wait for its owner' >&2; exit 1
 fi
 python="$task_root/.venv/bin/python"
-engine_source="$engine_root/source/OpenGothic"
+engine_source="$engine_root/source/Jivat"
 engine_library="$engine_root/build"
 if [[ "$use_gq" == true ]]; then freeze_engine_reference "$out" "$engine_root"; fi
 common=(--runner "$out/reference/gothic-body-runner" --assets "$HOME/gothic-ai/body-baseline/assets"
@@ -791,7 +799,7 @@ if [[ "$use_gq" == true ]]; then
     "CUDA_VISIBLE_DEVICES=$cuda_visible_devices" OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 \
     DISPLAY= WAYLAND_DISPLAY= GOTHIC_AI=0 \
     VK_DRIVER_FILES=/nonexistent/body-bc-no-vulkan.json VK_ICD_FILENAMES=/nonexistent/body-bc-no-vulkan.json \
-    OPENGOTHIC_TEXTURES= OPENGOTHIC_BODY_TRACE=1 OPENGOTHIC_BODY_ANIMATION_RNG=isolated \
+    JIVAT_TEXTURES= JIVAT_BODY_TRACE=1 JIVAT_BODY_ANIMATION_RNG=isolated \
     /usr/bin/time -v -o "$out/resources-$phase.txt" "${argv[@]}" > "$out/launcher-$phase.log" 2>&1
   result=$?
 else
@@ -802,7 +810,7 @@ else
   --setenv="CUDA_VISIBLE_DEVICES=$cuda_visible_devices" --setenv="OMP_NUM_THREADS=2" --setenv="MKL_NUM_THREADS=2" --setenv="OPENBLAS_NUM_THREADS=2" \
   --setenv="DISPLAY=" --setenv="WAYLAND_DISPLAY=" --setenv="GOTHIC_AI=0" \
   --setenv="VK_DRIVER_FILES=/nonexistent/body-bc-no-vulkan.json" --setenv="VK_ICD_FILENAMES=/nonexistent/body-bc-no-vulkan.json" \
-  --setenv="OPENGOTHIC_TEXTURES=" --setenv="OPENGOTHIC_BODY_TRACE=1" --setenv="OPENGOTHIC_BODY_ANIMATION_RNG=isolated" \
+  --setenv="JIVAT_TEXTURES=" --setenv="JIVAT_BODY_TRACE=1" --setenv="JIVAT_BODY_ANIMATION_RNG=isolated" \
   /usr/bin/time -v -o "$out/resources-$phase.txt" "${argv[@]}" > "$out/launcher-$phase.log" 2>&1
   result=$?
 fi

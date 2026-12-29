@@ -1,21 +1,18 @@
 name: Independent Review Gate (Prototype)
 
 # Safe read-only prototype:
-# - Runs ONLY from trusted base-branch workflow YAML (`pull_request_target` targeting `main`,
-#   or `workflow_dispatch` on the repository default branch).
+# - Runs ONLY on manual `workflow_dispatch` from the repository default branch.
+#   The blocked automatic trigger is intentionally not enabled.
 # - Checks out ONLY the trusted base branch (`main`) and executes ONLY that trusted copy of
 #   `scripts/review_gate.py`; it NEVER checks out or executes PR code with a token.
 # - Uses strictly read-only permissions (`contents: read`, `issues: read`, `pull-requests: read`).
 # - Fails closed on missing, stale, pending (timeout), skipped, failed, findings,
 #   unresolved threads, active CHANGES_REQUESTED, or unbacked Codex quota notices.
-# - Does NOT modify branch rulesets, permissions, or secrets. Because `pull_request_target`
-#   attaches its built-in workflow check to the base commit rather than the PR head SHA,
-#   enforcing a required check on `main` is a separate follow-up after verifying this prototype.
+# - Does NOT modify branch rulesets, permissions, or secrets. Its workflow status is
+#   attached to the dispatch ref, not the inspected PR head. Use the reported exact SHA;
+#   this prototype is not a required check or an independent review verdict.
 
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -29,7 +26,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: review-gate-pr-${{ github.event.pull_request.number || inputs.pr_number || github.ref }}
+  group: review-gate-pr-${{ inputs.pr_number || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -39,7 +36,7 @@ jobs:
   independent-review-gate:
     name: Independent Review Gate (read-only)
     if: >-
-      github.event_name == 'pull_request_target' ||
+      github.event_name == 'workflow_dispatch' &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -47,7 +44,7 @@ jobs:
       - name: Checkout trusted base branch only
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
-          ref: ${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
           fetch-depth: 1
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
@@ -57,9 +54,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || '' }}
+          PR_NUMBER: ${{ inputs.pr_number }}
           REVIEW_GATE_TRUSTED_REVIEWERS: ${{ vars.REVIEW_GATE_TRUSTED_REVIEWERS || '' }}
         run: |
           if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
@@ -72,16 +67,7 @@ jobs:
             --pr "$PR_NUMBER"
             --summary-file "$GITHUB_STEP_SUMMARY"
             --json
+            --wait 0
           )
-
-          if [[ "$EVENT_NAME" == "pull_request_target" ]]; then
-            if [[ ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "Invalid PR head SHA: $HEAD_SHA" >&2
-              exit 2
-            fi
-            args+=(--head-sha "$HEAD_SHA" --wait 600 --interval 30)
-          else
-            args+=(--wait 0)
-          fi
 
           python3 "${args[@]}"

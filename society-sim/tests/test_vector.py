@@ -12,7 +12,7 @@ from society_sim import VecSociety
 def fixture_paths(tmp_path):
     # Share the core test's small waynet and its competing chair and toilet options.
     root = Path(__file__).resolve().parents[2]
-    source = (root / "OpenGothic/tests/society_core_contract.cpp").read_text()
+    source = (root / "Jivat/tests/society_core_contract.cpp").read_text()
 
     def fixture(name):
         return json.loads(re.search(rf'\b{name} = R"\((.*?)\)";', source, re.S).group(1))

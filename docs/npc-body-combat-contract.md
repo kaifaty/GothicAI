@@ -1,6 +1,6 @@
 # Combat contract for NPC body control
 
-Date: 13 October 2026 of the year. Contract of the stage 1 [plan GRU](npc-body-control-plan.md). This document captures the mechanics of reference OpenGothic and the dictionary of the first melee policy. Headless runner implemented 2: [runtime](npc-body-headless-runner.md), [ baseline verification and resources](../reports/npc-body/2026-10-13-headless/headless-report.md).  3 adds [numerical observations](npc-body-observations.md) with information availability mask; [server-check](../reports/npc-body/2026-10-13-observations/body-observe.md). External commands, authoritative masks and ownership are described in the following paragraphs [combat API phase 4](npc-body-api.md); the descriptions of native below refer to the reference path with external control off.
+Date: 13 October 2026 of the year. Contract of the stage 1 [plan GRU](npc-body-control-plan.md). This document captures the mechanics of reference Jivat and the dictionary of the first melee policy. Headless runner implemented 2: [runtime](npc-body-headless-runner.md), [ baseline verification and resources](../reports/npc-body/2026-10-13-headless/headless-report.md).  3 adds [numerical observations](npc-body-observations.md) with information availability mask; [server-check](../reports/npc-body/2026-10-13-observations/body-observe.md). External commands, authoritative masks and ownership are described in the following paragraphs [combat API phase 4](npc-body-api.md); the descriptions of native below refer to the reference path with external control off.
 
 The first task is a duel between two people with the same one-handed weapon, fixed characteristics and regular weapons `FightAlgo`. Model chooses combat primitive; motion, animation windows, collisions and damage remain in the real engine. The reference baseline numerical results and configuration are kept separate from the contract. Neither model delays nor windows of a specific animation can be output from this table without running with selected assets.
 
@@ -21,15 +21,15 @@ Daedalus AI_Attack
   → takeDamage: block/rebound
 ```
 
-Sources: [`AI_Attack` in `Npc::nextAiAction`](../OpenGothic/common/world/objects/npc_aiqueue.cpp), [`FightAlgo`](../OpenGothic/common/game/fightalgo.cpp), [`Npc::implAttack`](../OpenGothic/common/world/objects/npc_attack.cpp) and [`commitDamage`](../OpenGothic/common/world/objects/npc_damage.cpp), [`Pose`](../OpenGothic/common/graphics/mesh/pose.cpp).
+Sources: [`AI_Attack` in `Npc::nextAiAction`](../Jivat/common/world/objects/npc_aiqueue.cpp), [`FightAlgo`](../Jivat/common/game/fightalgo.cpp), [`Npc::implAttack`](../Jivat/common/world/objects/npc_attack.cpp) and [`commitDamage`](../Jivat/common/world/objects/npc_damage.cpp), [`Pose`](../Jivat/common/graphics/mesh/pose.cpp).
 
-There are two stages: script `aiQueue` and internal combat `FightAlgo::tr`. Before execution, `implAttack` yields to non-empty `aiQueue`. Repeated external [`NpcController::action`](../OpenGothic/ai_bridge/npccontroller.cpp) request can cancel the long-acting and clear script queue. Therefore, this endpoint is not suitable for the 20 Hz. The future provider will replace the source of the next combat solution in the engine, while retaining one common performer.
+There are two stages: script `aiQueue` and internal combat `FightAlgo::tr`. Before execution, `implAttack` yields to non-empty `aiQueue`. Repeated external [`NpcController::action`](../Jivat/ai_bridge/npccontroller.cpp) request can cancel the long-acting and clear script queue. Therefore, this endpoint is not suitable for the 20 Hz. The future provider will replace the source of the next combat solution in the engine, while retaining one common performer.
 
 `nextFromQueue`  getter is not pure: when the queue is empty, it materializes a new instruction, sometimes with a new queue RNG. It cannot be re-called for logging, mask or observation. `consumeAction` shifting the line of six elements. `MV_MAX=6`  enum means capacity, not number of options; concurring `MV_ATTACKR`.
 
 ## 2. The complete native dictionary and boundaries MVP
 
- policy IDs will be a separate versioned dictionary, not ordinal values C++ enum. The complete existing enum is given so that recorder does not lose rare or unsupported values. Source: [`fightalgo.h`](../OpenGothic/common/game/fightalgo.h).
+ policy IDs will be a separate versioned dictionary, not ordinal values C++ enum. The complete existing enum is given so that recorder does not lose rare or unsupported values. Source: [`fightalgo.h`](../Jivat/common/game/fightalgo.h).
 
 | Value | Native primitive | The real execution now | Decision for MVP |
 |---|---|---|---|
@@ -52,7 +52,7 @@ There are two stages: script `aiQueue` and internal combat `FightAlgo::tr`. Befo
 
 `continue` it means not "to assign a new primitive, to execute the current primitive.". This is a service version of policy, not a `MV_NULL`. MVP vocabulary: `continue`, `approach`, `turn_to_target`, `strafe_left`, `strafe_right`, `jump_back`, `attack_front`, `attack_left`, `attack_right`, `block`, `wait_200`, `wait_300`. Stage 4 publishes this dictionary as IDs 0–11 common resolver and body API.
 
-The native intent vocabulary is derived from [`zenkit::FightAiMove`](../OpenGothic/lib/ZenKit/include/zenkit/addon/daedalus.hh). Producer [`FightAlgo::nextFromQueue`](../OpenGothic/common/game/fightalgo.cpp) unfold it like this:
+The native intent vocabulary is derived from [`daedalus::FightAiMove`](../Jivat/common/daedalus/classes.h). Producer [`FightAlgo::nextFromQueue`](../Jivat/common/game/fightalgo.cpp) unfold it like this:
 
 | Script intent | Native queue |
 |---|---|
@@ -91,7 +91,7 @@ For the trajectory, separate stages are needed. `intent` —  script -selected i
 | Turn-to-hit | Turning to target | When `implTurnTo=false` | Achieved orientation or cancellation |
 | Wait | `MV_WAIT` without promotion: 200 ms; long: 300 ms; stop-walk | Immediately after appointment wait | When it's off wait gate; consume earlier |
 
-Source of the entire table: [`Npc::implAttack`](../OpenGothic/common/world/objects/npc_attack.cpp). The exact duration of the segments is determined by MDS/MAN assets, overlays, combo and speed, not by the constant "impact duration".
+Source of the entire table: [`Npc::implAttack`](../Jivat/common/world/objects/npc_attack.cpp). The exact duration of the segments is determined by MDS/MAN assets, overlays, combo and speed, not by the constant "impact duration".
 
 The current native pathway lacks the RPC stage `accepted/started/completed`. When using tools, they cannot be invented `consumeAction`. Future external API must be distinguished:
 
@@ -101,11 +101,11 @@ The current native pathway lacks the RPC stage `accepted/started/completed`. Whe
 - `cancelled`: A previously accepted/launched command is stopped by reset, change of ownership, target, deadline, or hit reaction.
 - `completed`:  execution segment is completed under engine condition. Consume queue, expiration FAI waitend of the protective window and end animation - different events.
 
-`Pose::startAnim=true` this can mean an already existing sequence with the same combination: it does not restart. `continueCombo` it can also continue the previous sequence, change the combo/start time, or run a new one. Therefore, the point of true `started` requires a comparison of the `(sequence, combination, start_time, combo)` layer or an explicit one engine execution ID. Changing `animNames` is not enough. Sources: [`Pose::startAnim` and `continueCombo`](../OpenGothic/common/graphics/mesh/pose.cpp).
+`Pose::startAnim=true` this can mean an already existing sequence with the same combination: it does not restart. `continueCombo` it can also continue the previous sequence, change the combo/start time, or run a new one. Therefore, the point of true `started` requires a comparison of the `(sequence, combination, start_time, combo)` layer or an explicit one engine execution ID. Changing `animNames` is not enough. Sources: [`Pose::startAnim` and `continueCombo`](../Jivat/common/graphics/mesh/pose.cpp).
 
 ## 4. Battle windows and interruptibility
 
-In assets, window times are translated from frames to MS. `Sequence::totalTime = numFrames × 1000 / fpsRate`. On the effective time is equal to `start + (t_game − start) × speed`; comparisons of windows are taken into account speed. `Pose::animationTotalTime`  `atkTotalTime` returns full duration, not remaining time. Sources: [`animation.cpp`](../OpenGothic/common/graphics/mesh/animation.cpp), [`pose.cpp`](../OpenGothic/common/graphics/mesh/pose.cpp).
+In assets, window times are translated from frames to MS. `Sequence::totalTime = numFrames × 1000 / fpsRate`. On the effective time is equal to `start + (t_game − start) × speed`; comparisons of windows are taken into account speed. `Pose::animationTotalTime`  `atkTotalTime` returns full duration, not remaining time. Sources: [`animation.cpp`](../Jivat/common/graphics/mesh/animation.cpp), [`pose.cpp`](../Jivat/common/graphics/mesh/pose.cpp).
 
 | Predicate/window | Exact value in code | Limitation of interpretation |
 |---|---|---|
@@ -120,7 +120,7 @@ In assets, window times are translated from frames to MS. `Sequence::totalTime =
 
 A conventional `Pose::startAnim` does not replace a layer unless the current sequence is finished and `canInterrupt=false`. Transition  `defWindow/defHitEnd` allows interrupt after the window starts; without this data, only completion or force.  sequence interrupt is forbidden inside combo window.  `continueCombo` allows hit→block via `Force`, a hit→hit - by combo window. This is animation capability, not the complete rule of choice native action.
 
- native NPC has previously triggered gates in [`Npc::tick`](../OpenGothic/common/world/objects/npc.cpp) and [`implAttack`](../OpenGothic/common/world/objects/npc_attack.cpp):
+ native NPC has previously triggered gates in [`Npc::tick`](../Jivat/common/world/objects/npc.cpp) and [`implAttack`](../Jivat/common/world/objects/npc_attack.cpp):
 
 - `waitTime >= t`, `aniWaitTime >= t`, `outWaitTime > t` keep tick in `WaitMove`.
 - No target, player actor, conversation, down target or unempty script queue do not give the usual attempt of combat primitiveness.
@@ -142,13 +142,13 @@ In the current window game, the order is:
 5. Player focus/input/move after game tick; later `updateAnimation`, camera.
 6. `TestBench::tick`: scenario commands  captures after animation update.
 
-Sources: [`MainWindow::tick/render`](../OpenGothic/common/mainwindow.cpp), [`Gothic::tick`](../OpenGothic/common/gothic.cpp), [`GameSession::tick`](../OpenGothic/common/game/gamesession.cpp), [`WorldObjects::tick`](../OpenGothic/common/world/worldobjects.cpp), [`AiBridge::onTick`](../OpenGothic/ai_bridge/aibridge.cpp).
+Sources: [`MainWindow::tick/render`](../Jivat/common/mainwindow.cpp), [`Gothic::tick`](../Jivat/common/gothic.cpp), [`GameSession::tick`](../Jivat/common/game/gamesession.cpp), [`WorldObjects::tick`](../Jivat/common/world/worldobjects.cpp), [`AiBridge::onTick`](../Jivat/ai_bridge/aibridge.cpp).
 
 **Reference trace record the phase of each record.** Snapshot `npc_pre_tick_animation_tags`  actor tick already has a new `t_game`,  events/layer transitions of this actor has not yet been processed. Part of the other actors it's already updated, part's not there yet. It's not homogeneous post-world snapshot. Native selection/Trying Within `implAttack` – Separate decision boundary; generic snapshot you can’t just stick it to the same thing timestamp.
 
 For the 3 step, design a general `post_simulation_post_animation` image after completion world/player/animation updates. For the k step, the action record is associated with `observation_seq`, the pre-solution state and the subsequent transition; events within the step keep their phase/substep. V headless the same processing mechanics must be maintained animation events, movement and pose update; just removing render is not enough.
 
-Existing bench uses 30 Hz: 33/33/34 ms. `OPENGOTHIC_BENCH_REALTIME` additionally tie-in wall clock;  fixed simulated dt does not guarantee a given acceleration factor. At 30 Hz, the found edges of boolean windows are quantized by step; "first/Last true"does not give an exact duration assets. The window that lies between the pictures can be missed. For precise intervals, you need metadata windows or event crossings for each window sim step. Source: [`TestBench::frameDt`](../OpenGothic/common/testbench.cpp).
+Existing bench uses 30 Hz: 33/33/34 ms. `JIVAT_BENCH_REALTIME` additionally tie-in wall clock;  fixed simulated dt does not guarantee a given acceleration factor. At 30 Hz, the found edges of boolean windows are quantized by step; "first/Last true"does not give an exact duration assets. The window that lies between the pictures can be missed. For precise intervals, you need metadata windows or event crossings for each window sim step. Source: [`TestBench::frameDt`](../Jivat/common/testbench.cpp).
 
 ## 6. Numerical observation: fields, units, availability
 
@@ -175,9 +175,9 @@ This is the target diagram of the 3"stage. Eat in the" engine does not "mean alr
 | `target_seen`, `line_of_sight`, `local_obstacles` | Engine perception and local geometry | `canSeeNpc`, ray queries; stage-work 3/11. Don’t run an expensive new ray for everyone debug field |
 | `linear_velocity_cm_s` | The difference is the same phase snapshots / dt ×1000 | Derivative field;  `animMoveSpeed` returns animation displacement to dt, not world speed |
 
-Sources of units and enum: [`npcview.cpp`](../OpenGothic/ai_bridge/npcview.cpp) explicitly uses cm; [`Npc::rotationRad/fightDistanceTo/bodyState`](../OpenGothic/common/world/objects/npc.cpp); [`constants.h`](../OpenGothic/common/game/constants.h); [`FightAlgo` range/angle methods](../OpenGothic/common/game/fightalgo.cpp).
+Sources of units and enum: [`npcview.cpp`](../Jivat/ai_bridge/npcview.cpp) explicitly uses cm; [`Npc::rotationRad/fightDistanceTo/bodyState`](../Jivat/common/world/objects/npc.cpp); [`constants.h`](../Jivat/common/game/constants.h); [`FightAlgo` range/angle methods](../Jivat/common/game/fightalgo.cpp).
 
-Existing [`npc_roster`](../OpenGothic/ai_bridge/npcobserver.cpp) comes out once in 500 ms, [`npc_views`](../OpenGothic/ai_bridge/npcview.cpp) - once in 1000 ms. They aggregate body/weapon and are not combat surveillance.  view body is usually a battle with the `stand`; it does not replace `BS_HIT/BS_PARADE` and animation windows.
+Existing [`npc_roster`](../Jivat/ai_bridge/npcobserver.cpp) comes out once in 500 ms, [`npc_views`](../Jivat/ai_bridge/npcview.cpp) - once in 1000 ms. They aggregate body/weapon and are not combat surveillance.  view body is usually a battle with the `stand`; it does not replace `BS_HIT/BS_PARADE` and animation windows.
 
 ## 7. Action masks  RPC: Proposed Specification
 
@@ -187,7 +187,7 @@ Total resolver/mask not implemented in the phase 1. The goal is to test native/s
 
 Projected request/result IDs: `session_epoch`, `world_epoch`, `control_generation`, `entity_id`, `goal_version`, `observation_seq`, `decision_id`, `command_id`. Reconnect/load/reset/owner change disable the previous management, the duplicate command does not repeat start,  observation does not update GRU hidden state for the second time. Trace `seq`/actor lifetime ID the 1 **not** phase is the runtime guarantees.
 
-`ticks` it is saved in save game, starts again in the new session and scales `timeMul`. It's not monotonic network clock.  TTL is then considered by local age engine snapshot and game time; watchdog — locally `steady_clock`. There is no comparison between Mac and server monotonic timestamps.  lockstep simulated time stands while actor responds; wall timeout considered infrastructure failure. The artificial delay in the reaction is given by the explicit simulation steps and recorded in the manifest. Source: [`GameSession::load/save/tick`](../OpenGothic/common/game/gamesession.cpp).
+`ticks` it is saved in save game, starts again in the new session and scales `timeMul`. It's not monotonic network clock.  TTL is then considered by local age engine snapshot and game time; watchdog — locally `steady_clock`. There is no comparison between Mac and server monotonic timestamps.  lockstep simulated time stands while actor responds; wall timeout considered infrastructure failure. The artificial delay in the reaction is given by the explicit simulation steps and recorded in the manifest. Source: [`GameSession::load/save/tick`](../Jivat/common/game/gamesession.cpp).
 
 ## 8. Reference trace, measurements and stage readiness 1
 

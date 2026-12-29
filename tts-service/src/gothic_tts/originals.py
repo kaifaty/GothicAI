@@ -30,7 +30,7 @@ from gothic_tts import base
 
 RATE = 44100
 REPO = Path(__file__).resolve().parents[3]
-STORYGRAPH = REPO / "OpenGothic" / "ai_bridge" / "storygraph" / "build" / "storygraph"
+STORYGRAPH = REPO / "Jivat" / "ai_bridge" / "storygraph" / "build" / "storygraph"
 DEFAULT_OUT = Path.home() / ".local/share/gothic-ai/voices/original"
 TARGET_S = (20.0, 28.0)
 GAP_S = 0.35
@@ -444,7 +444,7 @@ def _texts(selected: base.Base, ou: Path | None) -> dict[str, str]:
         try:
             raw = subprocess.run(
                 [str(tool), str(selected.path), "--ou-messages"],
-                env={**os.environ, "OPENGOTHIC_BASE": str(selected.path)},
+                env={**os.environ, "JIVAT_BASE": str(selected.path)},
                 capture_output=True,
                 check=True,
                 timeout=1800,

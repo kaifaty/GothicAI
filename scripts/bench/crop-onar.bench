@@ -1,6 +1,6 @@
 # The crops on Onar's north field for the eye (reports/content/2026-11-19-crop-fields, «Поле Онара»): four views
 # of a set built by scripts/content/crop_field_set.py with --field '…;578.1,-75.3;639.3,-76.4'. No time:
-#   TEMPEST_WINDOW_SIZE=2560x1440 OPENGOTHIC_CONTENT=<set> scripts/bench.sh crop-onar <out>
+#   TEMPEST_WINDOW_SIZE=2560x1440 JIVAT_CONTENT=<set> scripts/bench.sh crop-onar <out>
 # The time of the same field is perf-crops-onar.bench.
 # @timeout 600
 seed 73013

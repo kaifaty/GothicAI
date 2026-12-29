@@ -4,7 +4,7 @@ Receiving results, accounting for downtime, cleaning rules and verified data tra
 
 ### Builds from older worktrees
 
-Use [ryzen-run](../scripts/ryzen-run) from the source checkout. It reads runner files from the local `origin/main` ref into a temporary directory, keeps the checkout identity and syncs the selected source including uncommitted changes. Refresh the ref before testing a historical branch. A checkout without the launcher can run it from Git.
+Use [ryzen-run](../scripts/ryzen-run) from the source checkout. It reads runner files from the local `origin/main` ref into a temporary directory, keeps the checkout identity and syncs the selected source including uncommitted changes. Refresh the ref before testing a historical branch. For any checkout from before the Jivat rename, run the launcher from Git as shown below. It selects the last controller on main that supports the old source layout. A leftover build directory does not determine the layout.
 
 ```sh
 git fetch origin main
@@ -19,7 +19,7 @@ The same launcher accepts `e2e`, `bench SCENARIO OUT` and `pytest` with the usua
 
 The Windows runner should reuse builds across branches without mixing their outputs. The baseline was 26 worktrees with about 92 GiB of island builds alone. Run `RYZEN_HOST=ryzen-win scripts/island.sh <empty-output-directory>` from the controller. Paths below are relative to `RYZEN_WIN_ROOT` (default `D:\gothic-ai`).
 
-- [ryzen_win.py](../scripts/ryzen_win.py) locks the worktree, then tries `island-pool\slot-1` and `slot-2` in order of preference. A matching source path and CMake options come first, followed by an empty slot and finally a different configuration. A slot directory without the runner marker comes last and is still refused. Local and remote builds recheck the selected tree under the slot lock. Both busy returns 75. A heartbeat releases abandoned locks after 45 seconds. Each remote build and game also holds exclusive handles on its slot and worktree. If the controller disconnects, the surviving phase still blocks slot reuse and worktree cleanup. Keep one game on the shared display at a time.
+- [ryzen_win.py](../scripts/ryzen_win.py) locks the worktree, then tries `island-pool\slot-1` and `slot-2` in order of preference. A matching source path and CMake options come first, followed by an empty slot and finally a different configuration. A slot directory without the runner marker comes last and is still refused. Local and remote builds recheck the selected tree under the slot lock. Both busy returns 75. A heartbeat releases abandoned locks after 45 seconds. Each remote build and game also holds exclusive handles on its slot and worktree. If the controller disconnects, the surviving phase still blocks slot reuse and worktree cleanup. The queue cancels an island phase when its client disappears, so only `windows-build` can outlive the controller for long. Keep one game on the shared display at a time.
 - PowerShell scripts too long for the Windows command line travel on stdin. Under Windows OpenSSH a .NET console read that starts before a byte arrives never returns, so both the script reader and the lock heartbeat read only what `PeekNamedPipe` reports. The script reader stops at the announced length. If input ends early or pauses for 45 seconds, it exits with 76 and the command fails with the received byte count.
 - `scripts/ryzen-run windows-build TARGET` builds an executable or executes a `check-*` target under the same locks. Use `--benchmark` for frame and cadence profiling. Executables, DLLs and the game's converter go to a unique `e2e\<worktree>\runtime\<run>`. Keep that path for comparisons and release it with worktree cleanup after the last consumer exits. Never launch a detached experiment from a mutable slot.
 - [build-engine.ps1](../scripts/build-engine.ps1) uses the same slots for the full engine, platform link checks, island and storygraph when the Ryzen root exists. It publishes binaries to the usual installation paths. The prepared Forest benchmark carries the helper from the controller. [run_perf_1440p.ps1](../scripts/windows/run_perf_1440p.ps1) builds a profiled game into a temporary runtime when `-ExePath` is omitted under the runner root. Pass `-ExePath` for an existing comparison binary. Other Windows machines without the root keep standalone builds.
@@ -72,7 +72,7 @@ For a new contract job, use both calls in the same shell inside `gq` after setti
 
 ```bash
 source "$source/scripts/ryzen-build.sh"
-ryzen_cmake -S "$source/OpenGothic" -B "$task/runtime" -G Ninja \
+ryzen_cmake -S "$source/Jivat" -B "$task/runtime" -G Ninja \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo "${RYZEN_CMAKE_FLAGS[@]}"
 ryzen_cmake --build "$task/runtime" --target check-navmesh --parallel 3
 ```

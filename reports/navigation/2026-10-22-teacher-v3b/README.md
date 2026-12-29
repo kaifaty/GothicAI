@@ -29,10 +29,10 @@ By default, `NavMemoryTeacher` considers a static `familiar` cell unknown: it do
 
 Existing switch is used, no new flag is used:
 
-- **The `OPENGOTHIC_NAV_FAMILIAR_MAP` variable is missing:** memory can give a familiar card to the student, the teacher ignores its static prompt.
-- **`OPENGOTHIC_NAV_FAMILIAR_MAP=1`:** the ultimate experiment with the last soft price Free=2, unknown=4, familiar danger=4,25. This is the same mode required for replay previous soft-familiar demonstrations.
-- **`OPENGOTHIC_NAV_FAMILIAR_MAP=0`:** previous deactivation of a familiar card in memory; the `familiar` channel entry pattern is maintained.
-- **`OPENGOTHIC_NAV_JOURNEY_MEMORY=0`:** previous return of v3 attenuation for comparison only. In a normal v3b, 4: 300 s/ 300 m, movable 5 s
+- **The `JIVAT_NAV_FAMILIAR_MAP` variable is missing:** memory can give a familiar card to the student, the teacher ignores its static prompt.
+- **`JIVAT_NAV_FAMILIAR_MAP=1`:** the ultimate experiment with the last soft price Free=2, unknown=4, familiar danger=4,25. This is the same mode required for replay previous soft-familiar demonstrations.
+- **`JIVAT_NAV_FAMILIAR_MAP=0`:** previous deactivation of a familiar card in memory; the `familiar` channel entry pattern is maintained.
+- **`JIVAT_NAV_JOURNEY_MEMORY=0`:** previous return of v3 attenuation for comparison only. In a normal v3b, 4: 300 s/ 300 m, movable 5 s
 
 The game is not connected to the navigation memory.  v2 teacher, eyes, bodies, DAgger scripts and student codes were unchanged.
 
@@ -136,6 +136,6 @@ scripts/nav-teacher-v3b-remote.sh measure
 scripts/nav-teacher-v3b-remote.sh retry
 ```
 
-`measure`  `OPENGOTHIC_NAV_FAMILIAR_MAP=1` is only specified for explicit familiar modes and saves the results of the first variant; `retry` singularly `variant2/`. These commands use **current** source prices and are not permissions for the third option. To repeat the two previous variants, the corresponding saved `46cb40e0` (2/4/6 together with the driver) are needed and `0e2fabf0` (2/4/4,25).
+`measure`  `JIVAT_NAV_FAMILIAR_MAP=1` is only specified for explicit familiar modes and saves the results of the first variant; `retry` singularly `variant2/`. These commands use **current** source prices and are not permissions for the third option. To repeat the two previous variants, the corresponding saved `46cb40e0` (2/4/6 together with the driver) are needed and `0e2fabf0` (2/4/4,25).
 
 Saved metrics contain the SHA binary, inputs, and driver code. The data of the two versions and the old water were not overwritten. Own Linux build removed: freed about 4,1 GB, after deleting on the system disk Ryzen free 109 GB. The original data on the storage remain for verification Claude. PR not intended for automatic merger or roll-out.

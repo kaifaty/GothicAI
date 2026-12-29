@@ -36,7 +36,7 @@ Plan: [docs/graphics-plan.md](../../../docs/graphics-plan.md) (Phase 3), [docs/w
 
 ## 2. How the industry decides and what are the traps
 
-| Trap | How we get around her OpenGothic |
+| Trap | How we get around her Jivat |
 |---|---|
 | Constant price of sputum in `main.frag` even in sunny weather | Take out the sputum and puddles in **separate-pass `WetSurface`** immediately after `drawGBuffer` + `blood.draw`:  `wetness <= 0.001` does not start the passageway (**0,000 ms GPU** and **0 bit VRAM** in dry weather). |
 | Lodges inside houses and under market sheds |  `WetSurface` on RTX (`doRayQuery`) let **2-spot-beam `+Y` against `topLevelAS`** (center + Jitter drops ~20 cm, `tMax = 45 м`, `CM_Opaque \| CM_Transparent`): any overlap (roof, ceiling, canopy, bridge) gives `shelter = 0` with a soft 20-cm edge of the droplet. Without RT, Folback `scene.fogSkyVis`. |
@@ -51,19 +51,19 @@ Plan: [docs/graphics-plan.md](../../../docs/graphics-plan.md) (Phase 3), [docs/w
 ## 3. What our engine and tools (code) and architecture plan can do
 
 ### Code-checked
-- `OpenGothic/common/graphics/renderer.cpp`: after `drawGBuffer` + `blood.draw` G buffer (`gbufDiffuse`, `gbufNormal`, `gbufOrm`, `zbuffer`) is ready all lighting passes and `drawSurfaceReflections` read them directly.
-- `OpenGothic/shader/lighting/{direct_light,light,ambient_light,rt/probe_ambient}.frag`: all `_orm` variants are already compiled in `shader/CMakeLists.txt` and give an accurate `orm.a <= 0.5`  legacy Lambert.
-- `OpenGothic/common/graphics/drawbuckets.h` & `OpenGothic/shader/scene.glsl`: `BucketGpu` = 144 byte, last `uint32_t padding = 0` slot is free (`parallaxScale`), in `BucketFlg` free bits above `BK_SSS = 0x4000000` (`BK_PARALLAX = 0x8000000`, `BK_PARALLAX_AO = 0x10000000`).
-- `OpenGothic/common/marvin.cpp:155`: blank `zstartrain` (`C_Invalid`); `gamescript_externals.cpp:283`: plug `GameScript::wld_israining()`.
+- `Jivat/common/graphics/renderer.cpp`: after `drawGBuffer` + `blood.draw` G buffer (`gbufDiffuse`, `gbufNormal`, `gbufOrm`, `zbuffer`) is ready all lighting passes and `drawSurfaceReflections` read them directly.
+- `Jivat/shader/lighting/{direct_light,light,ambient_light,rt/probe_ambient}.frag`: all `_orm` variants are already compiled in `shader/CMakeLists.txt` and give an accurate `orm.a <= 0.5`  legacy Lambert.
+- `Jivat/common/graphics/drawbuckets.h` & `Jivat/shader/scene.glsl`: `BucketGpu` = 144 byte, last `uint32_t padding = 0` slot is free (`parallaxScale`), in `BucketFlg` free bits above `BK_SSS = 0x4000000` (`BK_PARALLAX = 0x8000000`, `BK_PARALLAX_AO = 0x10000000`).
+- `Jivat/common/marvin.cpp:155`: blank `zstartrain` (`C_Invalid`); `gamescript_externals.cpp:283`: plug `GameScript::wld_israining()`.
 - `scripts/content/pack_materials.py`  `scripts/content/test-material.py` + `character-tool/src/character_tool/body/dds.py`: DXT1/DXT5nm/DXT5 packer ready; add the elevation map integrator from normal map (2D FFT Frankot–Chellappa) and `height`  `orm.a` (DXT5) + `"parallax"` field in `materials.json`.
 
 ### Control and flags
 - **Sputum and rain:**
-  - `[INTERNAL] rainWetness=1` (default-on), `OPENGOTHIC_RAIN_WETNESS=0|1`.
+  - `[INTERNAL] rainWetness=1` (default-on), `JIVAT_RAIN_WETNESS=0|1`.
   - Console Marvin: `zstartrain`, `zstoprain`;  `Wld_IsRaining()` returns the actual rain state.
   - Stand commands (`bench`): `rain <0..1|off|default>` (sets rain and immediately sputum), `wet <0..1|off|default>` (sets sputum directly, including. `rain 0` + `wet 1` for calm after-rain mirror puddles).
 - **Parallax (POM, step D4):**
-  - `[INTERNAL] parallax=1` (default-on), `OPENGOTHIC_PARALLAX=0|1`.
+  - `[INTERNAL] parallax=1` (default-on), `JIVAT_PARALLAX=0|1`.
   - V `materials.json`: `"parallax": 0.03` or `"parallax": { "scale": 0.03, "source": "alpha"|"ao" }` (valid range `scale ∈ (0, 0.12]`incompatible with `emissive > 0` with `source="alpha"`).
   - Stand team (`bench`): `pom on|off|default [scale]`.
 
@@ -84,13 +84,13 @@ Plan: [docs/graphics-plan.md](../../../docs/graphics-plan.md) (Phase 3), [docs/w
 
 ### What was built
 - **Wet surfaces and puddles in the rain:**
-  - `OpenGothic/common/graphics/wetness.h`, `OpenGothic/shader/lighting/wetness.glsl`, `OpenGothic/shader/lighting/wet_surface.frag` (`wet_surface.frag.sprv`, `wet_surface_rt.frag.sprv`).
+  - `Jivat/common/graphics/wetness.h`, `Jivat/shader/lighting/wetness.glsl`, `Jivat/shader/lighting/wet_surface.frag` (`wet_surface.frag.sprv`, `wet_surface_rt.frag.sprv`).
   - Delayed `WetSurfaces` pass immediately after `drawGBuffer` + `blood.draw`,  `wet.{diffuse,normal,orm}` is lazy and **fully skipped `wetness <= 0.001`** (`0,000 мс` GPU is released `0` additional VRAM in dry weather).
   -  **and on the remaster -PBR (`MATERIAL_MAPS`), and on vanilla /HD-texturas without `materials.json`** (in rain temporarily includes `_orm` lighting and 3 pass pre-TAA RT `SurfaceRefl`).
   - Pixel 2-tap vertical RT ray query (`+Y`, `CM_Opaque | CM_Transparent`) holds the interiors arches and arches on 100 % dry with soft edge of droplet ~18 cm; short beam `-Y` (`isElevatedPropOrCanopy`, 340 cm, only on pixels of puddles) excludes puddles on fabric sheds of counters, tables, drawers and lids of barrels;  `ATEST` (`1 << 2`) bit exclusion removes the celestial glare on vanilla tree crowns, bushes and ivy.
   - Implemented `World::rainIntensity`/`setRain`, `GameServices::worldRainIntensity()` (default `0.f` for `island`), Marvin `zstartrain`/`zstoprain`, `Wld_IsRaining()` scripting function, test bench commands `rain`, `wet`, `pom`.
 - **Parallax on the elevation map (POM, step D4):**
-  - `OpenGothic/common/graphics/parallax.h`, `OpenGothic/shader/materials/parallax.glsl`, integration into `main.frag`, `material.{h,cpp}`, `resources_textures.cpp`, `drawbuckets.{h,cpp}` (`BK_PARALLAX`, `BK_PARALLAX_AO`, `parallaxScale` tail-to-tail 4 bytes `BucketGpu` growthless 144byte stride).
+  - `Jivat/common/graphics/parallax.h`, `Jivat/shader/materials/parallax.glsl`, integration into `main.frag`, `material.{h,cpp}`, `resources_textures.cpp`, `drawbuckets.{h,cpp}` (`BK_PARALLAX`, `BK_PARALLAX_AO`, `parallaxScale` tail-to-tail 4 bytes `BucketGpu` growthless 144byte stride).
   - Offset-limited steep POM (6–20 adaptive steps + 2 of the binary refinement step + sequential interpolation attenuation along the distance of 8–16 m and the angle of `noV 0.08..0.30`, `textureGrad` with `1.5×` mip-footprint, self-shading of the seams).
   - Packer `character-tool/src/character_tool/body/dds.py` (`linear_alpha=True` DXT5 + `normal_to_height` — 2D FFT Frankot–Chellappa with Gaussian low-pass `smooth_sigma=2.5`) and `scripts/content/test-material.py --parallax <scale>`.
 
@@ -106,7 +106,7 @@ Plan: [docs/graphics-plan.md](../../../docs/graphics-plan.md) (Phase 3), [docs/w
    - Wet non-pour surfaces (barrel covers, wood, walls) are raised to `roughness 0.46–0.54` (above the `SurfaceRefl` `0.45` threshold) and darken softer - the "varnish" shine on the tree has gone, and `SurfaceRefl-trace` accelerated to the rain **34–50 %**.
    - A narrow physical water meniscus (`smoothstep(0.18, 0.48, puddle)`) was introduced and `albedoLuma` ’s contribution to `crevice` was weakened – a pixelated rash went away at the edge of night puddles.
 
-### Price for RTX 3080 (2560×1440, `quiet`, `OPENGOTHIC_ENABLE_FRAME_PROFILE=ON`, `OPENGOTHIC_GPU_PASSES=1`)
+### Price for RTX 3080 (2560×1440, `quiet`, `JIVAT_ENABLE_FRAME_PROFILE=ON`, `JIVAT_GPU_PASSES=1`)
 
 | Scene (2560×1440, RTX 3080) | GPU p50 | Frame p50 (FPS) | `GBuffer` | `WetSurfaces` | `SurfaceRefl` (trace+taa+apply) |
 |---|---:|---:|---:|---:|---:|
@@ -139,13 +139,13 @@ When 3×-auditing rain shots of the port of Khorinis (in particular, the far pie
 3. Inside the grass beds, 4-neighboring `reconstructGeomNormal` recovery rested on the grass depth jumps and on individual pixels between the stems shed a puddle, adding "salt-and-pepper.".
 
 ### Changes in changes
-- **`OpenGothic/common/graphics/wetness.h` + `shader/lighting/wetness.glsl`:**
+- **`Jivat/common/graphics/wetness.h` + `shader/lighting/wetness.glsl`:**
   - Separate remote attenuation of standing puddles is allocated `wetPuddleDistanceFade` / `Wetness::puddleDistanceFade` (`18 → 42 м`; darkening and wet gloss of `localWet` / `shoreWet` stone are retained to `65–110 м`, while `> 42 м` puddle samples and `-Y` beam are completely missed).
   - A soft increase in roughness of distant puddles at the sliding angles `wetPuddleRoughness` / `Wetness::puddleRoughness` (`0,022 → +0,075` at `viewUp < 0,24` and was added `camDist 8..22 м`).
   - Balanced filling of `wetPuddleMask` (`waterH = mix(0.22, 0.445, puddleLevel)`, `macro` `0,38`, `detail` `0,18`): between the puddles remain obvious islets of wet stone (~35–42 % of the area instead of continuous flooding).
-- **`OpenGothic/shader/lighting/wet_surface.frag`:**
+- **`Jivat/shader/lighting/wet_surface.frag`:**
   - Added 8-Selective closeness check of the ground `ATEST`-grass `computeAtestFoliageProximity` (±1 along the axes ±2 diagonally, a depth window `|Δz| < 180 см` so that the top crowns of trees do not gave halos on the road behind) - performed only on pixels of puddles (`puddle > 0,01`), gently removes the mirror under bundles of grass, leaving a dark wet stone under them.
-- **`OpenGothic/tests/taa_test.cpp`:**  `puddleDistanceFade` and `puddleRoughness` tests added to `wetnessMath()` (`12 895` checks, Mac and QQ Linux).
+- **`Jivat/tests/taa_test.cpp`:**  `puddleDistanceFade` and `puddleRoughness` tests added to `wetnessMath()` (`12 895` checks, Mac and QQ Linux).
 
 ### Checks
 - `gothic-taa-test`: `passed: true`, **12 895** (Mac Metal and Linux Vulkan).

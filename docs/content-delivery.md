@@ -7,7 +7,7 @@ Our content reaches the player like this. Player plays original Gothic II: Night
 ## How it works now
 
 - **We need an original game.** Before launch, the launcher prepares the base from the installation by the team `content-convert resolve`. The first time on Mac it takes about two minutes, then the base is taken from the cache on the fingerprint. Details - in [resource transfer](asset-migration.md#how-it-works-now).
-- **Our content is on top of the database,** in the content directory: `~/.local/share/gothic-ai/content` or `OPENGOTHIC_CONTENT`.
+- **Our content is on top of the database,** in the content directory: `~/.local/share/gothic-ai/content` or `JIVAT_CONTENT`.
   - `music/GAMESTART.opus` plays once at launch. The [music overlay](asset-migration.md#adaptive-music-p16) in `music.d/memory.json` binds the menu, loading and world themes. Use an Opus-enabled build for this set.
   - `sfx/WOL_*.WAV` supplies the [wolf calls](../scripts/content/sound-design/README.md#game-checks) on the project Mac. The engine resolves the existing presets by filename. Moving these 14 files out of the content directory restores the base calls on restart.
   - `materials/materials.json` name-substitute.
@@ -77,6 +77,8 @@ When updating the part, fix the version and solution, check the files on SHA-256
 | RR5 | Working set goes to packs: the game on Mac personal installation Ryzen take content from R4, hand-carrying goes away. | The `play-content` Manual Installer is no longer available. |
 
 ## Log
+
+**2026-12-28 — Xardas preview on Jivat Engine.** Restored the previous [project](world-storage-plan.md) from NAS and rebuilt the native base for format `54b59a8c9c79`. Verified full recovery from a separate NAS archive before updating the [world lock](../data/content/world.lock.json). Only the tool and base metadata in `project.json` changed in the source snapshot. All 1,483 game files match layer `423ddc1c90af`. The working editor and game installation are unchanged.
 
 **2026-12-23 — Published Wolf v1.1.** The `sfx-wolf-v1.1` release contains the 14 installed wolf calls, the project license and credits for the CC0 recordings. The manifest pins the ZIP under `sfx-wolf-v1`. The installation, review status and separate `play-content` feed are unchanged.
 

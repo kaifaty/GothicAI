@@ -258,7 +258,7 @@ def prepare(task, corpus):
     if (output / "qualified.jsonl").exists():
         raise ValueError("Detour geometry already exists; inspect it before starting another phase")
     require_room(task)
-    args = SimpleNamespace(output=output, runner=task / "build/opengothic/gothic-body-runner",
+    args = SimpleNamespace(output=output, runner=task / "build/jivat/gothic-body-runner",
         assets=Path(os.environ.get("GOTHIC_DIR", Path.home() / "gothic-ai/game-settings")), save=corpus / "input/save.sav", cache=task / "navmesh-cache",
         links=corpus / "input/jump-links.txt", roads=corpus / "input/places.json", ini=None,
         npc="BAU_954_MALETH", seed=SEED, watchdog_seconds=1800)

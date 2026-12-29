@@ -208,7 +208,7 @@ Gothic beats sharply, and keeps for a long time. The strike takes 3–5 frames a
 
 ### Cited Findings
 - **Origins.**  `BIP01` skeleton and format `.ASC` — Biped 3ds Max; mocap Gothic 2 is not confirmed, Gothic 3 part of the animations shot inertial suit Animazoo, Risen 2 called the first game of the studio on the mocap; gothic 2 is more likely to be animated manually — [report "His animations for combat"](<../../reports/Свои анимации для боя.md>). I did not find any community materials about the Gothic animation style;  REGoth notes that Piranha Bytes made separate transitions between states — [REGoth, character state machine](https://regoth-project.github.io/REGoth-bs/_sources/case-studies/character-statemachine.rst.txt).
-- **Series mechanics (engine code).** In MDS: `OPTIMAL_FRAME` (hit frame), `HIT_END` (hit end), `COMBO_WINDOW` (click window) — [`ModelScript.hh`](../../OpenGothic/lib/ZenKit/include/zenkit/ModelScript.hh); when you click inside the window, the clip time is transferred to the `HIT_END` frame of the current strike, and the next hit comes from there – [`pose.cpp`](../../OpenGothic/common/graphics/mesh/pose.cpp) (about the lines 1214–1260).
+- **Series mechanics (engine code).** In MDS: `OPTIMAL_FRAME` (hit frame), `HIT_END` (hit end), `COMBO_WINDOW` (click window) — [`ModelScript.hh`](../../Jivat/lib/ZenKit/include/zenkit/ModelScript.hh); when you click inside the window, the clip time is transferred to the `HIT_END` frame of the current strike, and the next hit comes from there – [`pose.cpp`](../../Jivat/common/graphics/mesh/pose.cpp) (about the lines 1214–1260).
 - **Numbers of series (my measurement, `HUMANS*.MDS`):**
 
 | Set | clip | Length | Footage of hits | Click windows |

@@ -1,7 +1,7 @@
 # The grass of big fields by time (reports/engine/2026-11-18-grass-volume, «Большие поля»): four views of
 # grass-fields.bench, the game's camera behind the hero, noon. Run by `scripts/perf.sh grass-fields` with the set in
-# PERF_ENV and OPENGOTHIC_GPU_PASSES=1; a pair with OPENGOTHIC_GRASS=0, a ring cut short or made longer with
-# OPENGOTHIC_GRASS_RING=<from>,<to> (cm). Each view also writes `grass stats` and a shot for the look.
+# PERF_ENV and JIVAT_GPU_PASSES=1; a pair with JIVAT_GRASS=0, a ring cut short or made longer with
+# JIVAT_GRASS_RING=<from>,<to> (cm). Each view also writes `grass stats` and a shot for the look.
 seed 73013
 cheat god
 set time 12 0

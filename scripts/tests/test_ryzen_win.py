@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import os
 import shutil
@@ -44,15 +45,15 @@ def test_resolve_host_explicit_windows_and_non_ryzen_hosts():
 
 
 def test_collect_local_manifest_excludes_build_and_private_dirs(tmp_path):
-    (tmp_path / "OpenGothic/island/program").mkdir(parents=True)
-    (tmp_path / "OpenGothic/island/program/main.cpp").write_text("int main(){}\n")
+    (tmp_path / "Jivat/island/program").mkdir(parents=True)
+    (tmp_path / "Jivat/island/program/main.cpp").write_text("int main(){}\n")
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts/island.sh").write_text("#!/bin/sh\n")
     # Excluded directories and files
     for rel in (
         ".git/HEAD",
-        "OpenGothic/build/a.obj",
-        "OpenGothic/build-win/a.obj",
+        "Jivat/build/a.obj",
+        "Jivat/build-win/a.obj",
         "server/.venv/bin/python",
         "game/Gothic.ini",
         "data/foo.bin",
@@ -68,7 +69,7 @@ def test_collect_local_manifest_excludes_build_and_private_dirs(tmp_path):
 
     manifest = ryzen_win.collect_local_manifest(tmp_path)
     assert sorted(manifest.keys()) == [
-        "OpenGothic/island/program/main.cpp",
+        "Jivat/island/program/main.cpp",
         "scripts/island.sh",
     ]
 
@@ -168,9 +169,9 @@ def test_runner_base_delegates_installation_selection_to_converter(tmp_path):
     (part / "base.json").write_text("{}")
     (tmp_path / "content-convert.ps1").write_text(r"""
 if ($args.Count -ne 2 -or $args[0] -ne 'resolve' -or $args[1] -ne 'Gothic II') { throw 'Wrong invocation' }
-if ($env:OPENGOTHIC_BASE -or $env:OPENGOTHIC_BASE_FINGERPRINT -or
-    $env:OPENGOTHIC_BASE_STORE -or $env:OPENGOTHIC_VIDEOS_FINGERPRINT) { throw 'Leaked player settings' }
-Join-Path $env:OPENGOTHIC_BASE_CACHE ('a' * 64)
+if ($env:JIVAT_BASE -or $env:JIVAT_BASE_FINGERPRINT -or
+    $env:JIVAT_BASE_STORE -or $env:JIVAT_VIDEOS_FINGERPRINT) { throw 'Leaked player settings' }
+Join-Path $env:JIVAT_BASE_CACHE ('a' * 64)
 exit 0
 """)
     run_storage_script(tmp_path, r"""
@@ -179,7 +180,7 @@ function Join-Path($Path, $ChildPath) {
     if ($ChildPath -eq 'content-convert.exe') { $ChildPath = 'content-convert.ps1' }
     [IO.Path]::Combine($Path, $ChildPath)
 }
-foreach ($key in 'OPENGOTHIC_BASE','OPENGOTHIC_BASE_FINGERPRINT','OPENGOTHIC_VIDEOS_FINGERPRINT','OPENGOTHIC_BASE_STORE') {
+foreach ($key in 'JIVAT_BASE','JIVAT_BASE_FINGERPRINT','JIVAT_VIDEOS_FINGERPRINT','JIVAT_BASE_STORE') {
     Set-Item "Env:$key" 'player'
 }
 $selected = Resolve-RunnerBase $root (Join-Path $root 'Gothic2Notr.exe') 'Gothic II'
@@ -398,11 +399,12 @@ def test_cmd_island_preserves_remote_output_on_download_failure(tmp_path, capsys
             return 0
 
         def release(self):
-            held.remove(self.path)
+            held.discard(self.path)
             return 0
 
         def check(self):
-            assert self.path in held
+            if self.path not in held:
+                raise RuntimeError("lost lock")
 
     def fake_run_ps(host, script, **kwargs):
         if "Get-RunnerSlotOrder '" in script:
@@ -412,12 +414,32 @@ def test_cmd_island_preserves_remote_output_on_download_failure(tmp_path, capsys
         if "-Target " in script:
             assert "-Benchmark" in script and "-NoCompilerCache" not in script
             assert r"\e2e\wt\runtime\run-" in script
-        if "-Action run " in script:
-            assert r"D:\gothic-ai\e2e\wt.active" in script
-            assert r"D:\gothic-ai\island-pool\slot-2.active" in script
+        assert "-Action run " not in script and ("-Action build " not in script or "-Target " in script)
+        if "-Action stop-trace " in script:
+            stopped.append(script)
         if "Remove-Item" in script:
             cleanup_scripts.append(script)
         return subprocess.CompletedProcess([], 0, stdout="", stderr="")
+
+    queued = []
+    stopped = []
+    queue_codes = {}
+
+    def fake_gq(cmd, *, env, check):
+        assert Path(cmd[1]).name == "gq" and cmd[2:5] == ["run", "--class", "quick"]
+        assert env["GQ_OWNER"] == "wt" and cmd[cmd.index("--wait-max") + 1] == "5"
+        name = cmd[cmd.index("--name") + 1]
+        script = base64.b64decode(cmd[-1]).decode("utf-16le")
+        assert f"-Action {name.removeprefix('island-')} " in script
+        assert r"D:\gothic-ai\e2e\wt.active" in script
+        assert r"D:\gothic-ai\island-pool\slot-2.active" in script
+        assert ("--display" in cmd) == (name == "island-run")
+        queued.append(name)
+        code = queue_codes.get(name, 0)
+        if code == "lost":
+            held.discard(r"D:\gothic-ai\island-pool\slot-2.lock")
+            code = 0
+        return subprocess.CompletedProcess(cmd, code)
 
     args = argparse.Namespace(
         root=str(tmp_path), worktree="wt", out=str(out),
@@ -428,6 +450,8 @@ def test_cmd_island_preserves_remote_output_on_download_failure(tmp_path, capsys
         mock.patch.object(ryzen_win, "sync_source", return_value=(1, 0)) as sync,
         mock.patch.object(ryzen_win, "run_ps", side_effect=fake_run_ps),
         mock.patch.object(ryzen_win, "download_dir", side_effect=RuntimeError("network drop")),
+        mock.patch.object(ryzen_win.subprocess, "run", side_effect=fake_gq),
+        mock.patch.dict(os.environ, RYZEN_LOCK_WAIT="5"),
     ):
         first = r"D:\gothic-ai\island-pool\slot-1"
         second = r"D:\gothic-ai\island-pool\slot-2"
@@ -438,10 +462,21 @@ def test_cmd_island_preserves_remote_output_on_download_failure(tmp_path, capsys
         for target in ("Gothic2Notr", "check-navmesh"):
             assert ryzen_win.main(["build", str(tmp_path), "wt", target, "--benchmark", "--host", "test-win"]) == 0
             assert not held
+        assert not queued
         assert sync.call_count == 2
         assert all(call.args[2] == second for call in sync.call_args_list)
-        sync.reset_mock()
         held.add(first + ".lock")
+        for phase, code, expected in (("build", 75, 75), ("build", 76, 76), ("build", 1, 1), ("build", 143, 76),
+                                      ("build", "lost", 76), ("run", 75, 75), ("run", 124, 76), ("run", "lost", 76)):
+            queue_codes.update({"island-build": 0, "island-run": 0, f"island-{phase}": code})
+            queued.clear()
+            stopped.clear()
+            assert ryzen_win.cmd_island(args) == expected
+            assert queued == ["island-build", "island-run"][:1 if phase == "build" else 2]
+            assert len(stopped) == (phase == "run" and code != 75)
+            assert held == {first + ".lock"}
+        queue_codes.clear()
+        sync.reset_mock()
         rc = ryzen_win.cmd_island(args)
         sync.assert_called_once_with("ryzen-win", tmp_path.resolve(), second, slot_files={"old.cpp": "old"})
         assert held == {first + ".lock"}

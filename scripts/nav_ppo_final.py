@@ -143,7 +143,7 @@ class FinalBatch:
                            env=self.env, stdout=stream, stderr=subprocess.STDOUT)
 
     def common(self):
-        return ["--runner", self.task / "build/opengothic/gothic-body-runner",
+        return ["--runner", self.task / "build/jivat/gothic-body-runner",
                 "--assets", Path(os.environ.get("GOTHIC_DIR", Path.home() / "gothic-ai/game-settings")), "--save", self.task / "save_slot_1.sav",
                 "--cache", self.task / "cache", "--links", self.source.parent / "reports/navigation/2026-10-16-teacher/raw/accepted-links.txt",
                 "--roads", self.source.parent / "server/src/gothic_ai/gamedata/places.json",
@@ -176,7 +176,7 @@ class FinalBatch:
         output = self.root / "parity"
         self.command([self.args.python, "-I", self.source / "check_nav_policy.py", "--output", output,
                       "--weights", self.weights["iter35"], "--source", directory, "--steps", "1000"], self.root / "parity.log")
-        self.command([self.task / "build/opengothic/gothic-navpolicy-contract", self.weights["iter35"],
+        self.command([self.task / "build/jivat/gothic-navpolicy-contract", self.weights["iter35"],
                       output / "parity.bin.gz"], self.root / "parity.log")
         write(output / "passed.json", dict(passed=True, steps=1000, tolerance=1e-4))
 

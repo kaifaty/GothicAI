@@ -10,11 +10,11 @@ JPG reduced to 640×480 for reporting purposes only. The difference numbers belo
 
 ## Conditions
 
-Branch engine code – `62cfcd63`, general script and start — `7bcb173f`. Base — `origin/main` `dcb639d60548de2dad6b6abcca137d27dcadccef`. It created a separate photo of the source via `git archive`, without switching the branch or creating another one worktree; it also features the same launcher and script. Both builds - RelWithDebInfo, `OPENGOTHIC_ENABLE_APP_CADENCE=ON`, one toolchain; the assembly was carried out through `gq quick` in `~/gothic-ai/own-meshes/check/`.
+Branch engine code – `62cfcd63`, general script and start — `7bcb173f`. Base — `origin/main` `dcb639d60548de2dad6b6abcca137d27dcadccef`. It created a separate photo of the source via `git archive`, without switching the branch or creating another one worktree; it also features the same launcher and script. Both builds - RelWithDebInfo, `JIVAT_ENABLE_APP_CADENCE=ON`, one toolchain; the assembly was carried out through `gq quick` in `~/gothic-ai/own-meshes/check/`.
 
-Fresh `NEWWORLD.ZEN`, noon, seed 73013, camera in the test environmentard ZEN id 19986 barrel, next to id 19987. `MOVABLE_VOBS=0`, `GOTHIC_AI=0`, `OPENGOTHIC_TEXTURES=`, `OPENGOTHIC_FRACTURE=`; UI and the effects are off the script. Content created by [`make_test_barrel.py`](../../../scripts/meshes/make_test_barrel.py) in the temporary catalog: own geometry and DXT1-text, 16 rivets and covers, `OWN_TEST_BARREL_WOOD` material, group `WOOD`. The working directory of content has not changed.
+Fresh `NEWWORLD.ZEN`, noon, seed 73013, camera in the test environmentard ZEN id 19986 barrel, next to id 19987. `MOVABLE_VOBS=0`, `GOTHIC_AI=0`, `JIVAT_TEXTURES=`, `JIVAT_FRACTURE=`; UI and the effects are off the script. Content created by [`make_test_barrel.py`](../../../scripts/meshes/make_test_barrel.py) in the temporary catalog: own geometry and DXT1-text, 16 rivets and covers, `OWN_TEST_BARREL_WOOD` material, group `WOOD`. The working directory of content has not changed.
 
-All five games are run via `BENCH_HOST=ryzen scripts/bench.sh`, with absolute output paths and a wide range of games `OPENGOTHIC_CENSUS`. The swapping was going through `gq quick`; four measurements without index - through `gq quiet`, after the background work is over, one game in order **A/B/A/B**. All exits — 0. `RYZEN_CLEAN_IDLE_HOURS=0` shut off the deletion of other people's folders.
+All five games are run via `BENCH_HOST=ryzen scripts/bench.sh`, with absolute output paths and a wide range of games `JIVAT_CENSUS`. The swapping was going through `gq quick`; four measurements without index - through `gq quiet`, after the background work is over, one game in order **A/B/A/B**. All exits — 0. `RYZEN_CLEAN_IDLE_HOURS=0` shut off the deletion of other people's folders.
 
 ## Inventory
 
@@ -23,10 +23,10 @@ Target name — `NW_HARBOUR_BARREL_01.MRM`. Number of discoveries – the sum of
 | Run | Index | Smack-switching | Openings of the original MRM |
 |---|---|---:|---:|
 | His barrel, `20261020T110855Z-43650` | procedural | 1 | **0** |
-| A1, branch, `20261020T111349Z-12988` | `OPENGOTHIC_CONTENT=` | 0 | 1 |
-| B1, main, `20261020T111417Z-13774` | `OPENGOTHIC_CONTENT=` | 0 | 1 |
-| A2, branch, `20261020T111449Z-14801` | `OPENGOTHIC_CONTENT=` | 0 | 1 |
-| B2, main, `20261020T111524Z-15517` | `OPENGOTHIC_CONTENT=` | 0 | 1 |
+| A1, branch, `20261020T111349Z-12988` | `JIVAT_CONTENT=` | 0 | 1 |
+| B1, main, `20261020T111417Z-13774` | `JIVAT_CONTENT=` | 0 | 1 |
+| A2, branch, `20261020T111449Z-14801` | `JIVAT_CONTENT=` | 0 | 1 |
+| B2, main, `20261020T111524Z-15517` | `JIVAT_CONTENT=` | 0 | 1 |
 
 The switch is recorded `NW_HARBOUR_BARREL_01.MRM` → `meshes/test/nw_harbour_barrel_01.glb`, `opens: 1`. The texture was also changed once: `OWN_TEST_BARREL_WOOD.TGA` → `materials/test/barrel_wood.dds`.
 
@@ -66,10 +66,10 @@ Repeat shooting your barrel from the root of the repository (both paths are abso
 RUN_ROOT="$(mktemp -d)"
 python3 scripts/meshes/make_test_barrel.py "$RUN_ROOT/content"
 BENCH_HOST=ryzen RYZEN_CLEAN_IDLE_HOURS=0 WORLD=NEWWORLD.ZEN \
-  MOVABLE_VOBS=0 GOTHIC_AI=0 OPENGOTHIC_TEXTURES= OPENGOTHIC_FRACTURE= \
-  OPENGOTHIC_CONTENT="$RUN_ROOT/content" \
-  OPENGOTHIC_CENSUS="$RUN_ROOT/with-index/census.json" \
+  MOVABLE_VOBS=0 GOTHIC_AI=0 JIVAT_TEXTURES= JIVAT_FRACTURE= \
+  JIVAT_CONTENT="$RUN_ROOT/content" \
+  JIVAT_CENSUS="$RUN_ROOT/with-index/census.json" \
   scripts/bench.sh own-mesh-barrel "$RUN_ROOT/with-index"
 ```
 
-For the original, `OPENGOTHIC_CONTENT=` and another output directory are specified. For FPS — `RYZEN_BENCH_CLASS=quiet`; two launches of each assembly with the same scenario, alternating A/B.
+For the original, `JIVAT_CONTENT=` and another output directory are specified. For FPS — `RYZEN_BENCH_CLASS=quiet`; two launches of each assembly with the same scenario, alternating A/B.

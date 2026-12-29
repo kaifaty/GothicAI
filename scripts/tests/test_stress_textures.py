@@ -149,7 +149,7 @@ def make_base(root: Path, prefix: str = "") -> Path:
 
 
 def check_ready_base(directory: Path) -> dict:
-    """The checks of BaseImport::matches with payload hashes (OpenGothic/common/baseidentity.cpp)."""
+    """The checks of BaseImport::matches with payload hashes (sdk/content/native/common/baseidentity.cpp)."""
     identity = json.loads((directory / "base.json").read_text())
     raw = (directory / "base-files.json").read_bytes()
     assert identity["manifest"] == {"path": "base-files.json", "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}

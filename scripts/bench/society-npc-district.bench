@@ -1,5 +1,5 @@
 # @headless
-# New game; OPENGOTHIC_SOCIETY_DISTRICT is the 2001-resident farm export.
+# New game; JIVAT_SOCIETY_DISTRICT is the 2001-resident farm export.
 seed 73106
 world-check NEWWORLD.ZEN
 society district

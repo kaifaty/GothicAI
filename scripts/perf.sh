@@ -18,7 +18,7 @@ PY
 }
 
 source_fingerprint() {
-  python3 - "$ROOT/OpenGothic" <<'PY'
+  python3 - "$ROOT" <<'PY'
 import hashlib
 import os
 from pathlib import Path
@@ -26,15 +26,21 @@ import sys
 
 root = Path(sys.argv[1])
 digest = hashlib.sha256()
-for directory, dirs, files in os.walk(root):
-    dirs[:] = sorted(name for name in dirs if name != '.git'
-                     and not name.startswith(('build', 'cmake-build-')))
-    for name in sorted(files):
-        if name == '.git':
-            continue
-        path = Path(directory) / name
-        digest.update(path.relative_to(root).as_posix().encode() + b'\0')
+for name in ("converters/gothic2/main.cpp", "sdk/content/validate.py"):
+    path = root / name
+    if path.is_file():
+        digest.update(name.encode() + b'\0')
         digest.update(hashlib.sha256(path.read_bytes()).digest())
+for tree in ("Jivat", "converters/zengin", "sdk/content/native", "scripts/convert", "assets/engine-core/fonts"):
+    for directory, dirs, files in os.walk(root / tree):
+        dirs[:] = sorted(name for name in dirs if name != '.git'
+                         and not name.startswith(('build', 'cmake-build-')))
+        for name in sorted(files):
+            if name == '.git':
+                continue
+            path = Path(directory) / name
+            digest.update(path.relative_to(root).as_posix().encode() + b'\0')
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
 print(digest.hexdigest())
 PY
 }
@@ -63,11 +69,11 @@ build_game() {
     flags+=("${RYZEN_CMAKE_FLAGS[@]}")
     flags+=("-DCMAKE_CXX_FLAGS=-I$VULKAN_SDK/include" "-DCMAKE_EXE_LINKER_FLAGS=-L$VULKAN_SDK/lib")
   fi
-  "$builder" -S "$ROOT/OpenGothic" -B "$BUILD" -G Ninja \
+  "$builder" -S "$ROOT/Jivat" -B "$BUILD" -G Ninja -DJIVAT_BUILD_TOOLS=ON \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-    -DOPENGOTHIC_ENABLE_FRAME_PROFILE=ON -DOPENGOTHIC_ENABLE_APP_CADENCE=ON \
+    -DJIVAT_ENABLE_FRAME_PROFILE=ON -DJIVAT_ENABLE_APP_CADENCE=ON \
     "${flags[@]}" >"$out/configure.log" 2>&1 || { tail -60 "$out/configure.log"; return 1; }
-  "$builder" --build "$BUILD" --target Gothic2Notr --parallel "${RYZEN_JOBS:-8}" \
+  "$builder" --build "$BUILD" --target Gothic2Notr content-convert --parallel "${RYZEN_JOBS:-8}" \
     >"$out/build.log" 2>&1 || { tail -80 "$out/build.log"; return 1; }
   printf '%s\n' "$PERF_SOURCE_FINGERPRINT" >"$BUILD/source_fingerprint"
   tail -5 "$out/build.log"
@@ -138,7 +144,7 @@ if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return; fi
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="${RYZEN_SOURCE_ROOT:-$ROOT}"
 runner="${RYZEN_RUNNER:-$ROOT/scripts}"
-BUILD="$ROOT/OpenGothic/build-perf"
+BUILD="$ROOT/Jivat/build-perf"
 VARIANT_MODE=0
 DRY_RUN=0
 if [[ "${1:-}" != __build && "${1:-}" != __run ]]; then
@@ -223,7 +229,7 @@ if [[ "$REMOTE_RUN" == 0 ]]; then
     }
     REMOTE_HOME="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$RYZEN_HOST" 'printf "%s" "$HOME"')"
     GAME_ENV=()
-    for name in OPENGOTHIC_BASE OPENGOTHIC_BASE_FINGERPRINT OPENGOTHIC_VIDEOS_FINGERPRINT OPENGOTHIC_BASE_CACHE OPENGOTHIC_BASE_STORE; do
+    for name in JIVAT_BASE JIVAT_BASE_FINGERPRINT JIVAT_VIDEOS_FINGERPRINT JIVAT_BASE_CACHE JIVAT_BASE_STORE; do
       if [[ -n "${!name+set}" ]]; then GAME_ENV+=("$name=${!name}"); fi
     done
     remote env ${GAME_ENV[@]+"${GAME_ENV[@]}"} python3 -c "$(cat "$runner/ryzen_game.py")" --check
@@ -231,15 +237,24 @@ if [[ "$REMOTE_RUN" == 0 ]]; then
     TASK="$REMOTE_HOME/gothic-ai/perf-stand"
     SOURCE="$TASK/$(perf_checkout "$ROOT")/source"
     if [[ "${NO_BUILD:-0}" == 1 ]]; then
-      REMOTE_BUILT_FINGERPRINT="$(remote bash -c 'cat "$1" 2>/dev/null || true' -- "$SOURCE/OpenGothic/build-perf/source_fingerprint")"
+      REMOTE_BUILT_FINGERPRINT="$(remote bash -c 'cat "$1" 2>/dev/null || true' -- "$SOURCE/Jivat/build-perf/source_fingerprint")"
       check_build_fingerprint "$REMOTE_BUILT_FINGERPRINT"
     fi
     REMOTE_OUT="$TASK/runs/$RUN_ID"
     NAS_OUT="/mnt/shared/gothic-ai/perf-stand/runs/$RUN_ID"
-    remote mkdir -p "$SOURCE/OpenGothic" "$SOURCE/scripts/bench" "$REMOTE_OUT"
+    remote mkdir -p "$SOURCE/Jivat" "$SOURCE/scripts/bench" "$SOURCE/assets/engine-core/fonts" "$REMOTE_OUT"
     remote df -h "$REMOTE_HOME"
     # Stamp changed sources now: old source mtimes could otherwise skip rebuilding newer objects.
-    rsync -a --checksum --no-times --delete --exclude='build*/' --exclude='cmake-build-*/' --exclude='.git' "$ROOT/OpenGothic/" "$RYZEN_HOST:$SOURCE/OpenGothic/"
+    rsync -a --checksum --no-times --delete --exclude='build*/' --exclude='cmake-build-*/' --exclude='.git' "$ROOT/Jivat/" "$RYZEN_HOST:$SOURCE/Jivat/"
+    if [[ -d "$ROOT/assets/engine-core/fonts" ]]; then
+      rsync -a --checksum --no-times --delete "$ROOT/assets/engine-core/fonts/" "$RYZEN_HOST:$SOURCE/assets/engine-core/fonts/"
+    fi
+    if [[ -d "$ROOT/converters/zengin" ]]; then
+      rsync -a --checksum --no-times --delete --exclude='build*/' --exclude='cmake-build-*/' --exclude='.git' "$ROOT/converters" "$RYZEN_HOST:$SOURCE/"
+    fi
+    if [[ -d "$ROOT/sdk/content/native" ]]; then
+      rsync -a --checksum --no-times --delete --exclude='build*/' --exclude='cmake-build-*/' --exclude='.git' "$ROOT/sdk" "$RYZEN_HOST:$SOURCE/"
+    fi
     rsync -a "$runner/ryzen-build.sh" "$runner/perf.sh" "$runner/perf_report.py" "$runner/perf_gpu_log.py" "$runner/base-ensure.sh" "$runner/ryzen_game.py" "$RYZEN_HOST:$SOURCE/scripts/"
     rsync -a --delete --exclude='/build*/' "$ROOT/scripts/convert/" "$RYZEN_HOST:$SOURCE/scripts/convert/"
     rsync -a "$ROOT"/scripts/bench/perf-*.bench "$RYZEN_HOST:$SOURCE/scripts/bench/"
@@ -283,7 +298,7 @@ mkdir -p "$OUT"
 if [[ "$REMOTE_RUN" == 1 ]]; then
   check_build_fingerprint "$(cat "$BUILD/source_fingerprint" 2>/dev/null || true)"
 fi
-GAME_BIN="${GAME_BIN:-$BUILD/opengothic/Gothic2Notr}"
+GAME_BIN="${GAME_BIN:-$BUILD/jivat/Gothic2Notr}"
 GOTHIC_DIR="${GOTHIC_DIR:-/Volumes/DevSSD/Dev/games/Gothic II}"
 # A local build takes minutes: the stamp's age then counts from its end.
 if [[ "${NO_BUILD:-0}" != 1 ]]; then build_game "$OUT/build"; PERF_RUN_STARTED_AT="$(date +%s)"; fi
@@ -291,10 +306,10 @@ if [[ "${NO_BUILD:-0}" != 1 ]]; then build_game "$OUT/build"; PERF_RUN_STARTED_A
 settings="$BUILD/runner-settings.txt"
 if [[ ! -f "$settings" ]]; then settings="$BUILD/CMakeCache.txt"; fi
 grep -qx 'CMAKE_BUILD_TYPE:STRING=RelWithDebInfo' "$settings" || fail 'build-perf must use RelWithDebInfo; rerun without NO_BUILD=1'
-for setting in OPENGOTHIC_ENABLE_FRAME_PROFILE OPENGOTHIC_ENABLE_APP_CADENCE; do
+for setting in JIVAT_ENABLE_FRAME_PROFILE JIVAT_ENABLE_APP_CADENCE; do
   grep -qx "$setting:BOOL=ON" "$settings" || fail "build-perf lacks $setting=ON; rerun without NO_BUILD=1"
 done
-[[ "$REMOTE_RUN" == 1 || -d "$GOTHIC_DIR/Data" || -n "${OPENGOTHIC_BASE:-}${OPENGOTHIC_BASE_FINGERPRINT:-}" ]] || fail "missing game data: $GOTHIC_DIR/Data"
+[[ "$REMOTE_RUN" == 1 || -d "$GOTHIC_DIR/Data" || -n "${JIVAT_BASE:-}${JIVAT_BASE_FINGERPRINT:-}" ]] || fail "missing game data: $GOTHIC_DIR/Data"
 
 if [[ "$REMOTE_RUN" == 1 ]]; then
   # game-base.json names the base of whichever version last ran ryzen.sh setup. The stand's own
@@ -303,7 +318,7 @@ if [[ "$REMOTE_RUN" == 1 ]]; then
   [[ -x "$CONTENT_CONVERT" ]] || fail "missing $CONTENT_CONVERT; rerun without NO_BUILD=1"
   game_environment="$(python3 "$ROOT/scripts/ryzen_game.py" --converter "$CONTENT_CONVERT")" || fail 'no game base for this engine'
   eval "$game_environment"
-  echo "perf: base ${OPENGOTHIC_BASE_FINGERPRINT:-${OPENGOTHIC_BASE:-}}"
+  echo "perf: base ${JIVAT_BASE_FINGERPRINT:-${JIVAT_BASE:-}}"
   export XDG_RUNTIME_DIR="/run/user/$(id -u)" ALSOFT_DRIVERS=null
   export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
   found=0
@@ -382,13 +397,13 @@ def prepare(leaf, profile):
     env = os.environ.copy()
     env.update(meta['game_env'])
     # The timing contract wins over inherited bench/capture settings.
-    for key in ('OPENGOTHIC_BENCH_KEEP', 'OPENGOTHIC_BENCH_REALTIME', 'TEMPEST_AUDIO_LOOPBACK', 'OPENGOTHIC_FRAME_PROFILE'):
+    for key in ('JIVAT_BENCH_KEEP', 'JIVAT_BENCH_REALTIME', 'TEMPEST_AUDIO_LOOPBACK', 'JIVAT_FRAME_PROFILE'):
         env.pop(key, None)
     env.update(TEMPEST_BACKGROUND='0', TEMPEST_WINDOW_SIZE=meta['requested_window'],
-               OPENGOTHIC_BENCH_VISIBLE='1',
-               OPENGOTHIC_BENCH=scenario, OPENGOTHIC_BENCH_OUT=str(leaf))
+               JIVAT_BENCH_VISIBLE='1',
+               JIVAT_BENCH=scenario, JIVAT_BENCH_OUT=str(leaf))
     if profile:
-        env['OPENGOTHIC_FRAME_PROFILE'] = str(leaf / 'frameprofile.csv')
+        env['JIVAT_FRAME_PROFILE'] = str(leaf / 'frameprofile.csv')
     # PERF_VID_RES picks the internal render resolution: 0 full, 1 = 75 %, 2 = 50 % of the drawable,
     # game = no key, the game's own default for this backend.
     vid_res = env.get('PERF_VID_RES', '0')

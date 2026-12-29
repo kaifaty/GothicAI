@@ -6,11 +6,11 @@ Project of the 3 [grass-studies](../2026-11-13-grass/README.md#6-a-way-for-us) s
 
 ## How it works now
 
-The drawings go from the near cell to the far horizontal distance to the nearest point of the cell, with the same order inside it. `OPENGOTHIC_GRASS_ORDER=0` returns the order of the cell bypass, and `OPENGOTHIC_GRASS_LINKS=<см>,<см>,<см>` sets the common boundaries for rendering and `grasswaste`  4 → 3 → 2 → 1 links of ordinary grass grass blades default 800, 1200 and 2400 cm.
+The drawings go from the near cell to the far horizontal distance to the nearest point of the cell, with the same order inside it. `JIVAT_GRASS_ORDER=0` returns the order of the cell bypass, and `JIVAT_GRASS_LINKS=<см>,<см>,<см>` sets the common boundaries for rendering and `grasswaste`  4 → 3 → 2 → 1 links of ordinary grass grass blades default 800, 1200 and 2400 cm.
 
 After assembling the depth pyramid, before opening `GBuffer`, `GrassField::prepare` selects the cells and squares of 2 m from the view pyramid, collects a list of drawings and downloads the table of segments and indirect records. Inside the aisle, `GrassField::draw` draws from this list in front of the ground. The cell is checked by its heights, the square - by the heights of its roots with a margin for the length of grass blades. The heights of squares are built in the arrangement and live in memory.
 
-The screen beam to the sun looks for blades of grass in depth and alpha G buffer, and the conservative alpha mask allows you to skip the cycle where the rectangle of the beam is empty. `OPENGOTHIC_GRASS_CONTACT_MASK=0` turns off the mask, and the `OPENGOTHIC_GRASS_CONTACT_STUDY=count` and `compare` modes count empty rectangles and check the gaps with a full beam on the frames of the test bench. [Step numbers 2](../2026-11-17-grass-cost/README.md#step-2-plan-mask-of-the-suns-beam).
+The screen beam to the sun looks for blades of grass in depth and alpha G buffer, and the conservative alpha mask allows you to skip the cycle where the rectangle of the beam is empty. `JIVAT_GRASS_CONTACT_MASK=0` turns off the mask, and the `JIVAT_GRASS_CONTACT_STUDY=count` and `compare` modes count empty rectangles and check the gaps with a full beam on the frames of the test bench. [Step numbers 2](../2026-11-17-grass-cost/README.md#step-2-plan-mask-of-the-suns-beam).
 
 To measure the track material, `grass parts` disables nine of its parts individually. With a zero mask, all parts are used. [Disruption masks and measurement](../2026-11-17-grass-cost/README.md#step-3-track).
 
@@ -57,7 +57,7 @@ Draft amendments and what has been done about them:
 | **C. The ground under standing grass is darker** | in the `BK_GRASS` branch, the color of the earth is multiplied by 0,65 under the main grass and buds, about 0,86 under the low, 1 on the bare spots; the earth knows the spots by the same integer noise as the arrangement. The multiplier is smoothly moving to the far-sighted D. After [circle](#editing-circle): 0,72 and only close - from 10 to 24 m and under a gentle look descends to distant view; low-sod — 0,76; bare spot - brown earth without shadow |
 | **D. The far view of the earth is equal to the kind of grass from afar** | from 24 to 48 m, the ground takes on the color `× (0,82; 0,95; 0,63)`, 0,74 shading, 0,92 roughness and recording lumen. Selected from the frame `far` and the clip `meadow-turn`: no pitch steps at the end of the grass. After the circle of editing the color - `× (1,00; 1,10; 0,74)`, shading 0,95 |
 | **E. Your own swing and trembling go out with distance** |  25 to 30 m swing and shivering go to zero; tilt remains until the end of the ring. Phase common in the lattice of the buds |
-| **F. A mark on near ground** | pair removed: `OPENGOTHIC_GRASS=ground` (tag without grass) vs. set without recording. Four types of pilots matched (average difference 0,000). There is no matte glare, no 3 risk backup route needed |
+| **F. A mark on near ground** | pair removed: `JIVAT_GRASS=ground` (tag without grass) vs. set without recording. Four types of pilots matched (average difference 0,000). There is no matte glare, no 3 risk backup route needed |
 | **G. Limits** | written [restraint](#limitations) |
 
 ### What was built
@@ -72,8 +72,8 @@ Draft amendments and what has been done about them:
 | The Earth Under and Beyond the Grass | `shader/grass/grass_ground.glsl`,  `BK_GRASS` call `main.frag` |
 | Running front: pressure in place | `shader/materials/foliage_wind.glsl` (`foliageFrontAt`), mirror on the `graphics/foliagefront.h` processor, scene fields in `sceneglobals.*`, `shader/scene.glsl` |
 | The grass under the map of the sun's shadows | `shader/grass/grass_light.glsl`, four-line `direct_light.frag` |
-| Disable switch | `[INTERNAL] grass=0\|1\|2` (`settings.cpp`, `renderer.cpp`), `OPENGOTHIC_GRASS=0\|1\|2\|ground` |
-| Stand teams | `grass wait [мс]`, `grass stats`, `grass parts <маска>` — part of the view one by one, for measurement (`testbench_grass.cpp`, `graphics/grass/grassdiag.h`;  `OPENGOTHIC_GRASS_PATCH=<шум>` - the entire meadow of one warehouse); `foliage wait-gust\|wait-lull <мс> [z]` ponder placewise (`testbench_foliage.cpp`) |
+| Disable switch | `[INTERNAL] grass=0\|1\|2` (`settings.cpp`, `renderer.cpp`), `JIVAT_GRASS=0\|1\|2\|ground` |
+| Stand teams | `grass wait [мс]`, `grass stats`, `grass parts <маска>` — part of the view one by one, for measurement (`testbench_grass.cpp`, `graphics/grass/grassdiag.h`;  `JIVAT_GRASS_PATCH=<шум>` - the entire meadow of one warehouse); `foliage wait-gust\|wait-lull <мс> [z]` ponder placewise (`testbench_foliage.cpp`) |
 | Stand, metering place | `scripts/bench/landscape-meadow.bench`, `scripts/bench/perf-meadow.bench`, place `meadow` in `scripts/perf.sh`; measurement of the species in parts - `scripts/bench/landscape-meadow-parts.bench` and `scripts/grass_look.py` |
 | Tests | `gothic-grass-test` (`tests/grass_test.cpp`), `grassRecords` in `gothic-material-texture-test` |
 
@@ -96,7 +96,7 @@ Mesh vertices format, G buffer layout, chunks, `world.json`, baseprint, protocol
 
 ### Clips
 
-Shot on Ryzen in 2560×1440 script `scripts/bench/landscape-meadow.bench` kitty `meadow-grass-1`: one run with `OPENGOTHIC_GRASS=0`one-off. The pairs "off | on" lie outside git in `~/.local/share/gothic-ai/remaster/landscape-grass-system/`. Each half is a full frame, reduced to 1920×1080.
+Shot on Ryzen in 2560×1440 script `scripts/bench/landscape-meadow.bench` kitty `meadow-grass-1`: one run with `JIVAT_GRASS=0`one-off. The pairs "off | on" lie outside git in `~/.local/share/gothic-ai/remaster/landscape-grass-system/`. Each half is a full frame, reduced to 1920×1080.
 
 | File | Length | Size | What's filmed |
 |---|---|---|---|
@@ -104,7 +104,7 @@ Shot on Ryzen in 2560×1440 script `scripts/bench/landscape-meadow.bench` kitty 
 | `meadow-turn.mp4` | 12,3 s | 22,6 MiB | full camera circle from behind `_03`'s hero's back, noon |
 | `meadow-gust.mp4` | 22 with | 22,3 MiB | camera in 70 cm above the ground looks east through the meadow to the road; recording started for 5 with to peak gust at the camera location |
 | `meadow-eve.mp4` | 8 s | 14,7 MiB | 19:30, camera in 60 cm above the ground, against the sun |
-| `ledge-wind.mp4` | 14 s | 23,0 MiB | edge bundles with 5 m, scenario `landscape-rock-material.bench`: left `OPENGOTHIC_FOLIAGE=0`, right foliage under the running front |
+| `ledge-wind.mp4` | 14 s | 23,0 MiB | edge bundles with 5 m, scenario `landscape-rock-material.bench`: left `JIVAT_FOLIAGE=0`, right foliage under the running front |
 
 **`meadow-walk`.** The grass stands on both sides of the track to its very edge: the road is low and rare, further thicker. The ruts, ferns, tree and camp in front read just as they do without grass. Grass when walking do not pop up: jumps of one frame, which are not in the left half, no. Worst shot - as without grass (numbers below).
 
@@ -156,7 +156,7 @@ Two more comments in appearance, without edits:
 
 ### Editing circle
 
-Separate task after receiving engine, wind and gust (2026-11-14, `codex/landscape-grass-look`). "Was" below - assembly `main` on `855d3d83d` (PR #1347), "became" - this "branch, off" — `OPENGOTHIC_GRASS=0`. Set the same, `meadow-grass-1`: no new fields record, the view gives the default numbers when `"grass": {}`.
+Separate task after receiving engine, wind and gust (2026-11-14, `codex/landscape-grass-look`). "Was" below - assembly `main` on `855d3d83d` (PR #1347), "became" - this "branch, off" — `JIVAT_GRASS=0`. Set the same, `meadow-grass-1`: no new fields record, the view gives the default numbers when `"grass": {}`.
 
 **What was wrong.** The grass darkened and went into a dull olive. From the game camera, a place with short grass was read by a flat painted earth with rare blades of grass, bare spots - holes in 3–6 m. From above the bumps were copies: round fans of one warehouse.
 
@@ -168,7 +168,7 @@ Separate task after receiving engine, wind and gust (2026-11-14, `codex/landscap
 4. On `far` (0,639; without parts of 0,982) earth shading - 0,249, root - 0,090: from a distance blades of grass cover little ground, and the multiplier lay on its entire area up to 24 m.
 5. Conclusion: Darkness was given by two multipliers, not light. Both lay on what the camera sees most - on the ground between the blades of grass and on the lower half of a blade of grass. The tips were olive in their own right: red 0,90, blue 0,68 from the color of the earth.
 6. What the gaming camera sees: the fraction of the ground covered by blades of grass in the 3,5 / 5 / 10 bands m from the camera. In the bare spot - 13,5 / 15,3 / 26,1 %, in the spot of short grass — 32,5 / 35,8 / 35,4 %.
-7. Same meadow measured when all meadows of one warehouse (`OPENGOTHIC_GRASS_PATCH`): short grass - 26–30 / 31–33 / 20–24 %, main grass — 38–44 / 51–54 / 37–47 %.
+7. Same meadow measured when all meadows of one warehouse (`JIVAT_GRASS_PATCH`): short grass - 26–30 / 31–33 / 20–24 %, main grass — 38–44 / 51–54 / 37–47 %.
 8. So in a short grass, two-thirds of the frame at the feet was painted ground, and even the main grass covered only half of the frame. Short grass was less than the main (0,8 density) at half the height, and it covers the ground proportionally to the height.
 9. The bare ground was stifled with the same noise as the spots: 7 % of the area with solid tongues, and next to it the density fell to zero smoothly - hence the wide bald spots.
 10. Bumps: all have one rule - a circle, grasses fan out of the center, height 0,8–1,25 from the spot, the number of blades of grass only from the spot.
@@ -272,7 +272,7 @@ The gust of the same score as before (the tone of eight vertical frame strips in
 
  1,5 ms fence is aged: +0,80 ms at its thickest, +1,07 ms at its worst (`far`). Previously, there was +0,48…0,76 ms: the grass rose in price at about 0,3 ms. Triangles – 1,8–2,5 million, 208–231 cells, grass blades in 1,42–1,54 million buffers, 22,7–24,6 MB buffers (was 18,5–19,9 MB).
 
- `grass=1` (one run, `OPENGOTHIC_GRASS=1`) is still cheaper  3,32 / 3,55 / 3,74 / 3,54 ms  `view-1..4` — +0,42…0,64 ms to frame without grass; G- 0,86 / 1,03 / 1,19 / 0,96 ms; 182–254 thousands of blades of grass in the frame, 93–112 cells, buffers 9,5–9,8 MB.
+ `grass=1` (one run, `JIVAT_GRASS=1`) is still cheaper  3,32 / 3,55 / 3,74 / 3,54 ms  `view-1..4` — +0,42…0,64 ms to frame without grass; G- 0,86 / 1,03 / 1,19 / 0,96 ms; 182–254 thousands of blades of grass in the frame, 93–112 cells, buffers 9,5–9,8 MB.
 
 **Worst frame of passage.** Graphics card frame, maximum: 3,17 and 3,47 without grass, 4,18 and 4,16 with grass. A frame of real watch, 99 percentile: 9,9 and 9,8 without grass, 9,7 and 10,6 with grass;  16,5 and 11,0 versus 43,8  14,3.  43,8 ms frame - one for two runs, 35 ms from it - waiting in `submit` when the 4,0 ms; cell-building doesn't have it. There is no rush to enter new cells.
 
@@ -280,7 +280,7 @@ The gust of the same score as before (the tone of eight vertical frame strips in
 
 - `gothic-grass-test`: 2 709 442 confirmation. `placementRepeats` counts the number of grasses of a flat meadow against the sum of densities of spots, heaps and bare spots; `patches` verifies the spots and bare spots of the processor with shaders and a share of bare ground; new `tufts` - neighboring bumps have different numbers, and the phase of the bump is the same. `gothic-material-texture-test`: 821 599  `grassRecords` former - no fields added.
 - Shaders: `glslangValidator` on affected file variants – error-free.
-- **Footage without material with grass does not change.** Set without writing (`rock-grass-tufts-3`), `landscape-meadow.bench` script without `grass` commands, seven types grass default vs. `OPENGOTHIC_GRASS=0`: the average difference of 0,000 to `meadow-1`, `meadow-4`, `feet`, `stone`, 0,003 on `meadow-3`, 0,010 on `meadow-2`, 0,053 on `far` from 255 – the same as between two runs with grass (0,000–0,055). Stand clause: the frame falls into one of several phases (they can be seen by the coincidence of runs to zero), and runs in different phases diverge on 0,36–0,73 regardless of the switch; only one phase can be compared.
+- **Footage without material with grass does not change.** Set without writing (`rock-grass-tufts-3`), `landscape-meadow.bench` script without `grass` commands, seven types grass default vs. `JIVAT_GRASS=0`: the average difference of 0,000 to `meadow-1`, `meadow-4`, `feet`, `stone`, 0,003 on `meadow-3`, 0,010 on `meadow-2`, 0,053 on `far` from 255 – the same as between two runs with grass (0,000–0,055). Stand clause: the frame falls into one of several phases (they can be seen by the coincidence of runs to zero), and runs in different phases diverge on 0,36–0,73 regardless of the switch; only one phase can be compared.
 - Island (`scripts/island.sh`, grass files lie in `platform` layer): passed, 900 frames, no prohibited paths.
 
 ### Meadow land and small grass
@@ -385,15 +385,15 @@ The 1,5 ms fence is kept with a reserve of twice;  9 spare handles untouched.
 - `gothic-grass-test`  Ryzen, 2 329 295 statements: parsing the record and packaging (`records`, `bucketBits`, `switches`); arrangement - repeatability and independence from slicing into pieces and order (`placementRepeats`), the number of grasses of a flat meadow against the sum of the densities of spots by area, within the limits of the 5 % (`placementRepeats`; on 1600 m² — 493,7 thousands 309 on m²) alien material slope - 30° remains 0,525 from level, within 5 %, water (`placementGround`), rib strip and edge exception (`placementEdge`), object circles (`placementItems`), spots on the processor are shader (`patches`); front mirror is held on `WorldWind::sample` on a shifted beat (`windFront`).
 - `gothic-material-texture-test`: `grassRecords` — A record from one `grass` does not make material "with its cards";  `grass` with `foliage` and `grass` with `antitile` reject the entry.  `foliageWindMaths` vectors are former.
 - Shaders: build on Ryzen collects `glslangValidator` all 402 variant, no errors.
-- **Footage without materials with grass does not change.** Set without writing (grass is enabled by default) against `OPENGOTHIC_GRASS=0`, script without `grass wait`, seven types (`meadow-1..4`, `far`, `feet`, `stone`): the average difference of 0,000 from 255, `feet` coincided by byte, in the rest the individual pixels differ by the same factor 1–4. For comparison: two runs of one assembly with different frame time diverge on the 0,24–0,44.
-- **A path without mesh shaders** (`OPENGOTHIC_MS=0`):  `meshlets = 0` magazine, the ring is ready, in the 346–422 frame thousands of blades of grass, the grass on the frames is standing.
-- **Metal Tempest (checked, [issue #1317](https://github.com/kaifaty/GothicAI/issues/1317) closed):** other than earlier Mac (`working-19` 2026-11-15,  `#1522` squares, `#1569` beam mask, `#1635` packs, 6.1–6.3), 2026-11-30 on Mac M1 Pro (Assembly `main` `550d6d4cd`, 1600×900, `meadow-grass-1`) taken `meadow-1..4`, `feet`, `eve` and clip gust `meadow-gust` (270 frames) 336 305 grass (1 078 637 triangles in 69 calls `failures=0`), the grass is standing bending with a wave of wind (54,73 % of the pixels of the meadow differ more than on 10 from 255 between `0,5 с` and `4,0 с`) and shines through the `eve`. On a deterministic pair without `grass` (`OPENGOTHIC_CONTENT=`, `OPENGOTHIC_GRASS=2` vs. `=0`, 800×600) `meadow-1` and `feet` frames matched bytes (0 altered pixels).
+- **Footage without materials with grass does not change.** Set without writing (grass is enabled by default) against `JIVAT_GRASS=0`, script without `grass wait`, seven types (`meadow-1..4`, `far`, `feet`, `stone`): the average difference of 0,000 from 255, `feet` coincided by byte, in the rest the individual pixels differ by the same factor 1–4. For comparison: two runs of one assembly with different frame time diverge on the 0,24–0,44.
+- **A path without mesh shaders** (`JIVAT_MS=0`):  `meshlets = 0` magazine, the ring is ready, in the 346–422 frame thousands of blades of grass, the grass on the frames is standing.
+- **Metal Tempest (checked, [issue #1317](https://github.com/kaifaty/GothicAI/issues/1317) closed):** other than earlier Mac (`working-19` 2026-11-15,  `#1522` squares, `#1569` beam mask, `#1635` packs, 6.1–6.3), 2026-11-30 on Mac M1 Pro (Assembly `main` `550d6d4cd`, 1600×900, `meadow-grass-1`) taken `meadow-1..4`, `feet`, `eve` and clip gust `meadow-gust` (270 frames) 336 305 grass (1 078 637 triangles in 69 calls `failures=0`), the grass is standing bending with a wave of wind (54,73 % of the pixels of the meadow differ more than on 10 from 255 between `0,5 с` and `4,0 с`) and shines through the `eve`. On a deterministic pair without `grass` (`JIVAT_CONTENT=`, `JIVAT_GRASS=2` vs. `=0`, 800×600) `meadow-1` and `feet` frames matched bytes (0 altered pixels).
 
 ![grass on Mac Metal: meadow-1, feet and eve](shots/mac-meadow-check.jpg)
 
 Racking test bench:
 
-- `OPENGOTHIC_FOLIAGE=0` the grass doesn't stop: it turns off `foliage` materials, the wind of the stage goes. The team gives the still grass `cloth wind calm`.
+- `JIVAT_FOLIAGE=0` the grass doesn't stop: it turns off `foliage` materials, the wind of the stage goes. The team gives the still grass `cloth wind calm`.
 - `grass wait` with a live ring waiting for at least 90 ms of real watches, without the ring returns immediately: the frames after it were shot at different game times. A bit-by-bit comparison is only a scenario without `grass wait`.
 
 ### Limitations
@@ -453,7 +453,7 @@ Detailedly - in the study ([geometry](../2026-11-13-grass/research/grass_geometr
 
 ### SUCK
 
-The wind itself carries the gust: the spot of fast air moves in the wind at about the speed of the wind. Over the crops, running waves go one and a half to two times faster than the wind at the (tops number from memory, the source is not verified). We have a wind speed of the world - 1,55–5,65 m / s, gust once in 19,35 s (`OpenGothic/common/physics/worldwind.h:12–20` at the test bench period 6 s). At front velocity 5 m/s:
+The wind itself carries the gust: the spot of fast air moves in the wind at about the speed of the wind. Over the crops, running waves go one and a half to two times faster than the wind at the (tops number from memory, the source is not verified). We have a wind speed of the world - 1,55–5,65 m / s, gust once in 19,35 s (`Jivat/common/physics/worldwind.h:12–20` at the test bench period 6 s). At front velocity 5 m/s:
 
 | Part of the gust | Time (living foliage) | Length on the field |
 |---|---|---|
@@ -468,7 +468,7 @@ On a field of depth 60 m, one strip of reclining grass is visible about 45 m wid
 
 ### Recording of material
 
--  `materials.json` records the cycle in `OpenGothic/common/resources_textures.cpp:150–348`. All paths of cards are optional;  `foliage` field – an object with optional numbers (`:312–339`); false meaning rejects the entire record (`:340–343`). A record from one new field will be taken.
+-  `materials.json` records the cycle in `Jivat/common/resources_textures.cpp:150–348`. All paths of cards are optional;  `foliage` field – an object with optional numbers (`:312–339`); false meaning rejects the entire record (`:340–343`). A record from one new field will be taken.
 - Any accepted record makes material "with its cards": `loadMaterialMaps` puts `present = true` (`resources_textures.cpp:1335–1365`), `Material` carries this to `materialMaps` (`graphics/material.cpp:71–102`), the basket gets `BK_MATERIAL_MAPS` (`graphics/drawbuckets.cpp:273–274`), and the pixel writes the label to the `gbufOrm.a` (`shader/materials/main.frag:462`). **Gap:** A record for one herb today would change the light of the earth itself.
 -  `rock-grass-tufts-3` set and working content do not include `NW_NATURE_WALDBODEN_03.TGA`: the meadow land is the texture of the original without its maps and without its maps `antitile`.
 - Basket flags - `uint32_t`, bits occupied up to `BK_FOLIAGE = 0x8000` (`graphics/drawbuckets.h:67–84`). `BucketGpu` — 128 byte `static_assert` (`:86–115`);  `foliage` field at the basket of land free.
@@ -683,7 +683,7 @@ New fields `SceneDesc` two `vec4` this one and one for the last one. `worldwind.
 ### 8. Switches
 
 - Included by default.
-- Stands: `OPENGOTHIC_GRASS=0` - no grass and no `BK_GRASS` flag at the ground.
+- Stands: `JIVAT_GRASS=0` - no grass and no `BK_GRASS` flag at the ground.
 - Players: `[INTERNAL] grass=0|1|2` modeled on `foliage` (`settings.cpp:165–167`, `renderer.cpp:322–329`): 0 - off 1 - radius 40 m 200 grass-block on m² 2 - complete (default). One line in the journal at launch.
 - Line in `docs/features/engine-render.md`.
 - **Metal.** I don't collect on Mac. Unverified remains: reading the texture in the top shader, the buffer of instances in the top stage, index call with instances without a top buffer. `firstInstance`  0 is always the way to go.
@@ -720,7 +720,7 @@ What I got in, I'll tell you the numbers; next Quality Step (Denseness 480 perm 
 
 ### 11. Motions of taking 2
 
-New `scripts/bench/landscape-meadow.bench` test bench, cap like the one `landscape-pilot.bench`. Before each frame, a new `grass wait` team waits for the ring to be built and writes the number of blades of grass to the magazine. Clips - pairs "off | on", left half with `OPENGOTHIC_GRASS=0`.
+New `scripts/bench/landscape-meadow.bench` test bench, cap like the one `landscape-pilot.bench`. Before each frame, a new `grass wait` team waits for the ring to be built and writes the number of blades of grass to the magazine. Clips - pairs "off | on", left half with `JIVAT_GRASS=0`.
 
 The road is from `NW_TAVERNE_TROLLAREA_03` (x 419 m z −4 m) to `_05` (x 428 m z 16 m) – under 23° to +Z, that is, almost along the gust front coordinates (– from the gust front `reports/navigation/2026-10-16-roads/raw/roads-graph.json`).
 
@@ -745,7 +745,7 @@ According to the conditions of the task: judgment on each clip and frame in simp
 - Placement (`gothic-grass-test`, new): the checksum of points is equal to the one recorded in the test; no point on foreign material, steeper than the slope, under water; number of points follows area and density; slicing one field into pieces in two ways gives the same points.
 - Latency pressure mirror: coincides with `WorldWind::sample` on shifted stroke; on the `z = 0` axis, the `FoliageWind::bend` vectors were former.
 
-**Footage without grass doesn't change.** Six species without grass materials are compared in pixels with assembly to editing at the same bars as in live foliage. Separately - meadow with `OPENGOTHIC_GRASS=0` vs. set without recording.
+**Footage without grass doesn't change.** Six species without grass materials are compared in pixels with assembly to editing at the same bars as in live foliage. Separately - meadow with `JIVAT_GRASS=0` vs. set without recording.
 
 **A path without mesh shaders** —  `meadow-1` frame with key switching off.
 

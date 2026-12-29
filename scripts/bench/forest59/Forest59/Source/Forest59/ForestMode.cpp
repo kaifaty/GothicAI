@@ -143,7 +143,7 @@ void AForestMode::StartPlay()
     }
     CheckOnly = !FParse::Param(FCommandLine::Get(), TEXT("ForestTiming"));
     const bool Empty = FParse::Param(FCommandLine::Get(), TEXT("ForestEmpty"));
-    // -ForestWind: the swaying spruce. The clock advances 33 ms a frame, whatever the frame costs, as in OpenGothic's probe.
+    // -ForestWind: the swaying spruce. The clock advances 33 ms a frame, whatever the frame costs, as in Jivat's probe.
     // -ForestFrames: a check saves every pose of the flight. -ForestScene=: another camera path.
     const bool Wind = FParse::Param(FCommandLine::Get(), TEXT("ForestWind"));
     EveryFrame = FParse::Param(FCommandLine::Get(), TEXT("ForestFrames"));
@@ -189,7 +189,7 @@ void AForestMode::StartPlay()
             PlantStatic(Transforms);
     }
 
-    // Noon in OpenGothic sky.cpp. Convert incoming sunlight from (X,Y,Z) to (X,-Z,Y).
+    // Noon in Jivat sky.cpp. Convert incoming sunlight from (X,Y,Z) to (X,-Z,Y).
     auto* Sun = SceneComponent<UDirectionalLightComponent>(World);
     Sun->SetWorldRotation(FVector(0.56, 0.0, -435.0 / 504.0).Rotation());
     Sun->SetIntensity(128000.0f);
@@ -269,7 +269,7 @@ void AForestMode::PlantSwaying(const TArray<FTransform>& Transforms)
 {
     FApp::SetFixedDeltaTime(0.033);
     FApp::SetUseFixedTimeStep(true);
-    // Trees along OpenGothic's wind, +Z there and -Y here. The console overrides speed and amplitude.
+    // Trees along Jivat's wind, +Z there and -Y here. The console overrides speed and amplitude.
     FDynamicWindParameters Air;
     Air.WindDirection = FVector(0.0, -1.0, 0.0);
     Air.WindSpeed = 5.0f;
@@ -397,7 +397,7 @@ void AForestMode::Tick(float DeltaSeconds)
     if (I >= 0)
         Starts[View].Add(FPlatformTime::Seconds());
     // Offscreen D3D12 has no swapchain pacing. Submit frame N-1, then wait
-    // for N-2 before starting N, matching OpenGothic's two frame slots.
+    // for N-2 before starting N, matching Jivat's two frame slots.
     FGPUFenceRHIRef Latest = RHICreateGPUFence(TEXT("Forest frame"));
     ENQUEUE_RENDER_COMMAND(EndForestFrame)(
         [Latest, Older = MoveTemp(PriorFrame)](FRHICommandListImmediate& Cmd) {

@@ -5,7 +5,7 @@
 //   #!/bin/sh
 //   export LD_PRELOAD=/absolute/path/to/libcpusample.so
 //   export CPUSAMPLE_OUT=/absolute/path/to/samples/cpu
-//   # Required for an AVX runner built with OPENGOTHIC_JOLT_X86=x86-64-v3:
+//   # Required for an AVX runner built with JIVAT_JOLT_X86=x86-64-v3:
 //   export CPUSAMPLE_FLAT=1
 //   exec /absolute/path/to/headless-runner "$@"
 // Create the output directory first. Omit CPUSAMPLE_FLAT for full stacks on a

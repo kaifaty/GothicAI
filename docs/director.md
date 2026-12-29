@@ -41,7 +41,7 @@ For this, the whole plot is owned by our code, not scripts.
 ## Border: Who owns what
 
 - **The story layer (ours).** State of the plot, quests, magazine, dialogues, events, characters as individuals. The director rules and fills it up. It is performed by our program performer ([story-graph.md, level 1](story-graph.md#1-level-dialogs-performed-by-graph--34-of-the-week)).
-- **Engine (OpenGothic, C++, also ours).** Body: physics, animation, combat, drawing, sound, preservation.
+- **Engine (Jivat, C++, also ours).** Body: physics, animation, combat, drawing, sound, preservation.
 - ** Daedalus Scripts Are the Source of Vanilla, Not the Owner of the New.** Vanilla story is not rewritten. They raise it to the count and perform it themselves, as has already been done with dialogue. The scripts remain a reserve performer of what the count does not yet understand. New is created immediately and does not require scripts.
 
  3 level from the calculation (without Daedalus at all: AI states, spells, combat) is not needed for this purpose. The body of the living NPC takes over the behavioral model ([npc-agent.md](npc-agent.md)), and scripted `TA_*` and `ZS_*` are suitable for new characters.
@@ -72,7 +72,7 @@ The principles are the same as the plot graph:
 | Knowledge of NPC from graph, place by name, day NPC | knowledge.py, places.py, daylife.py |
 | Who can't be touched by the plot | validator.py, storyguard.py |
 
-The engine keeps NPC whole: field of the instance (name, guild, attributes), appearance and records of the schedule ([npc_save.cpp](../OpenGothic/common/world/objects/npc_save.cpp), `Npc::save` and `Npc::saveAiState`). So, the character, remade from the template, will survive the download without editing the save format.
+The engine keeps NPC whole: field of the instance (name, guild, attributes), appearance and records of the schedule ([npc_save.cpp](../Jivat/common/world/objects/npc_save.cpp), `Npc::save` and `Npc::saveAiState`). So, the character, remade from the template, will survive the download without editing the save format.
 
 ## What's missing
 
@@ -261,7 +261,7 @@ Characters are re-introduced with the same indexes at each download (74649–746
   - level and equipment within the head.
 
 **The 2 layer is made ✅ 2026-10-15** (protocol v34, [protocol.md](protocol.md#directors-character-v34)).
-- **Bridge** ([storycast.cpp](../OpenGothic/ai_bridge/storycast.cpp)).
+- **Bridge** ([storycast.cpp](../Jivat/ai_bridge/storycast.cpp)).
   - First, check the entire description, then do it NPC:
     - the 1 layer registers the symbol and puts NPC at the `at` point, not the template ordering point;
     - name and guild;
@@ -467,9 +467,9 @@ The performer is removed from `DialogGraph`, so you need to regress the dialogue
 
 **The 1 layer is made ✅ 2026-10-15** (protocol v35, [protocol.md](protocol.md#directors-triggers-v35)).
 - **Bridge:**
-  - [storyruntime.cpp](../OpenGothic/ai_bridge/storyruntime.cpp) — `StoryRuntime`: VM, interpreter, uplift, checks, director variables and `Bind` for `self` and `other` outside of dialogue. `DialogGraph` he's using it now;
-  - [storytriggers.cpp](../OpenGothic/ai_bridge/storytriggers.cpp) — `StoryTriggers`:  `state`, `death`, `dialog`, counters, `trigger_fired`, debugging `triggers`;
-  -  `DeathScan` ([deathscan.h](../OpenGothic/ai_bridge/deathscan.h)) is now used by `StoryWorld` to find the dead `npc_died`;
+  - [storyruntime.cpp](../Jivat/ai_bridge/storyruntime.cpp) — `StoryRuntime`: VM, interpreter, uplift, checks, director variables and `Bind` for `self` and `other` outside of dialogue. `DialogGraph` he's using it now;
+  - [storytriggers.cpp](../Jivat/ai_bridge/storytriggers.cpp) — `StoryTriggers`:  `state`, `death`, `dialog`, counters, `trigger_fired`, debugging `triggers`;
+  -  `DeathScan` ([deathscan.h](../Jivat/ai_bridge/deathscan.h)) is now used by `StoryWorld` to find the dead `npc_died`;
   - `graph_patch` disassemble the bridge: `trigger` operations – triggers, the rest — `DialogGraph`. Triggers are considered without a server.
 - **Server:**
   - [triggers.py](../server/src/gothic_ai/triggers.py): trigger as data, ready conditions, fact `triggered`;

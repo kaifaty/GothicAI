@@ -71,7 +71,7 @@ def main():
             report["errors"].append(f"{name}: no texture-publication frames")
         expected = "1" if EXPECTED_SELECTIVE[name] else "0"
         for meta in metadata[name]:
-            actual = meta.get("game_env", {}).get("OPENGOTHIC_BUCKET_SELECTIVE_REFRESH")
+            actual = meta.get("game_env", {}).get("JIVAT_BUCKET_SELECTIVE_REFRESH")
             if actual != expected:
                 report["errors"].append(f"{name}: switch is {actual!r}, expected {expected!r}")
 

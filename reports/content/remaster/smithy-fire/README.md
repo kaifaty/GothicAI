@@ -202,6 +202,6 @@ When asked, Do "we include the fire of the horn, its light and its sparks of anv
 - `content-convert check-particles`, the `main` system adopted all 41 type effect.
 - The game in the main copy was collected before editing the engine (PR 1688): without it, the `node` and `light.at` fields do not work, and the game is not a game
   the fire would jump with the bone again. Reassembled from `main`, the previous file is next to `Gothic2Notr.before-forge-light`.
-- Check: at night at the Horn Harad game of the main copy without `OPENGOTHIC_CONTENT`. Fire is in the coals, light from the bowl
+- Check: at night at the Horn Harad game of the main copy without `JIVAT_CONTENT`. Fire is in the coals, light from the bowl
   pulsating on the cap and wall. Outsider git: `.bench/smithy-fire/forge-working-39.mp4`.
 - Not checked: other forges of the world and downloading with working content on Ryzen.

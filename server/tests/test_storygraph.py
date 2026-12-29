@@ -12,7 +12,7 @@ from gothic_ai.gamedata.storygraph import is_known, load, render, variables
 from tests.test_dialogue_text import _ready_base, parse_ou_bin
 
 REPO = Path(__file__).resolve().parents[2]
-TOOL = REPO / "OpenGothic" / "ai_bridge" / "storygraph" / "build" / "storygraph"
+TOOL = REPO / "Jivat" / "ai_bridge" / "storygraph" / "build" / "storygraph"
 POLISH_OU_SHA256 = "01d63fbb105a9dc25b387917de71f8866bbc87194022aed5eda9d90b69b7a5b6"
 GAME_DIR = Path(os.environ.get("GOTHIC_DIR", "/Volumes/DevSSD/Dev/games/Gothic II"))
 # original-format saves (ZenGin), one folder each; see docs/story-graph.md, stage 2
@@ -26,9 +26,9 @@ def ready_base(monkeypatch):
     try:
         selected = base.resolve(GAME_DIR)
     except RuntimeError as error:
-        pytest.skip(f"needs a ready base selected by GOTHIC_DIR or OPENGOTHIC_BASE: {error}")
+        pytest.skip(f"needs a ready base selected by GOTHIC_DIR or JIVAT_BASE: {error}")
     with selected:
-        monkeypatch.setenv("OPENGOTHIC_BASE", str(selected.path))
+        monkeypatch.setenv("JIVAT_BASE", str(selected.path))
         yield selected
 
 
@@ -178,7 +178,7 @@ def test_ensure_caches_by_base_fingerprint_and_publishes_atomically(tmp_path, mo
 
     def rebuild(cmd, **kwargs):
         assert cmd == [str(tool), str(tmp_path / "base"), "--json", str(cache.with_suffix(".tmp"))]
-        assert kwargs["env"]["OPENGOTHIC_BASE"] == str(tmp_path / "base")
+        assert kwargs["env"]["JIVAT_BASE"] == str(tmp_path / "base")
         assert kwargs["check"] and kwargs["capture_output"] and kwargs["timeout"] == 1800
         assert cache.read_bytes() == before
         sources = {

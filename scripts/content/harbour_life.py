@@ -47,10 +47,10 @@ CELL = 200.0
 
 
 def base_root() -> Path:
-    if os.environ.get('OPENGOTHIC_BASE'):
-        return Path(os.environ['OPENGOTHIC_BASE'])
-    cache = Path(os.environ.get('OPENGOTHIC_BASE_CACHE', Path.home() / '.cache/gothic-ai/base'))
-    # the newest imported base; OPENGOTHIC_BASE picks another
+    if os.environ.get('JIVAT_BASE'):
+        return Path(os.environ['JIVAT_BASE'])
+    cache = Path(os.environ.get('JIVAT_BASE_CACHE', Path.home() / '.cache/gothic-ai/base'))
+    # the newest imported base; JIVAT_BASE picks another
     return max((p for p in cache.iterdir() if len(p.name) == 64 and (p / 'worlds/NEWWORLD/chunks').is_dir()),
                key=lambda p: (p / 'base.json').stat().st_mtime)
 

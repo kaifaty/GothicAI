@@ -19,8 +19,8 @@ Full-fledged autonomous vertical slice 3D Action-RPG, built on the basis of `eng
 python3 scripts/build_ashvale_world.py --stage-game .bench-out/ashvale_demo
 
 # 2. Run the engine directly without Gothic II:
-OPENGOTHIC_ENGINE_CORE=assets/engine-core \
-  ./OpenGothic/build/opengothic/Gothic2Notr -window --game .bench-out/ashvale_demo
+JIVAT_ENGINE_CORE=assets/engine-core \
+  ./Jivat/build/jivat/Gothic2Notr -window --game .bench-out/ashvale_demo
 
 # 3. Run an AI server with Ashvale's WorldPack :
 uv run --project server gothic-ai --world-pack .bench-out/ashvale_demo/ai --llm off

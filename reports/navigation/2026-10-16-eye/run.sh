@@ -6,7 +6,7 @@ ACTION="${1:-matrix}"
 TASK="${TASK:-$HOME/gothic-ai/nav-eye}"
 OUT="${OUT:-$TASK/runs/eye}"
 BUILD="${BUILD:-$TASK/build}"
-RUNNER="${RUNNER:-$BUILD/opengothic/gothic-body-runner}"
+RUNNER="${RUNNER:-$BUILD/jivat/gothic-body-runner}"
 SAVE="${SAVE:-$TASK/save_slot_1.sav}"
 GOTHIC_DIR="${GOTHIC_DIR:-$HOME/gothic-ai/game}"
 [[ "$OUT" == /* && "$BUILD" == /* && "$RUNNER" == /* && "$SAVE" == /* && "$GOTHIC_DIR" == /* ]]
@@ -34,7 +34,7 @@ if [[ "$ACTION" == build || "$ACTION" == all ]]; then
     DEFAULT_JOBS=2
   fi
   mkdir -p "$BUILD"
-  cmake -S "$ROOT/OpenGothic" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "${FLAGS[@]}" >"$BUILD/configure.log" 2>&1
+  cmake -S "$ROOT/Jivat" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "${FLAGS[@]}" >"$BUILD/configure.log" 2>&1
   nice -n 10 cmake --build "$BUILD" --target Gothic2Notr gothic-body-runner check-navigation-eye --parallel "${JOBS:-$DEFAULT_JOBS}" >"$BUILD/build.log" 2>&1 || { tail -80 "$BUILD/build.log"; exit 1; }
   tail -5 "$BUILD/build.log"
   [[ "$ACTION" != build ]] || exit
@@ -79,7 +79,7 @@ run() {
   } >"$scenario"
   (
     cd "$output"
-    env -u DISPLAY -u WAYLAND_DISPLAY GOTHIC_AI=0 OPENGOTHIC_TEXTURES= OPENGOTHIC_BODY_TRACE=0 \
+    env -u DISPLAY -u WAYLAND_DISPLAY GOTHIC_AI=0 JIVAT_TEXTURES= JIVAT_BODY_TRACE=0 \
       VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent \
       nice -n 10 "$RUNNER" -g "$GOTHIC_DIR" -g2 -devmode \
       --save "$SAVE" --scenario "$scenario" --output "$output" --mode lockstep \
@@ -130,7 +130,7 @@ label done
 SCENARIO
   (
     cd "$calibration"
-    env -u DISPLAY -u WAYLAND_DISPLAY GOTHIC_AI=0 OPENGOTHIC_TEXTURES= OPENGOTHIC_BODY_TRACE=0 \
+    env -u DISPLAY -u WAYLAND_DISPLAY GOTHIC_AI=0 JIVAT_TEXTURES= JIVAT_BODY_TRACE=0 \
       VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent \
       nice -n 10 "$RUNNER" -g "$GOTHIC_DIR" -g2 -devmode \
       --save "$SAVE" --scenario "$OUT/lobart-fence.bench" --output "$calibration" --mode lockstep \

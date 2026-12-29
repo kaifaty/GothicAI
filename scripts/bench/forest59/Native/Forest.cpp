@@ -105,31 +105,31 @@ int main(int argc,const char** argv) try {
      scene["static_views"].Size()!=5 || scene["run"].Size()!=121) throw std::runtime_error("invalid forest.json");
   if(!fs::create_directory(out)) throw std::runtime_error("use a fresh output path");
   std::array<std::array<Clock::time_point,180>,6> starts{};
-#if defined(OPENGOTHIC_ENABLE_FRAME_PROFILE) && OPENGOTHIC_ENABLE_FRAME_PROFILE
-  if(!check) _putenv_s("OPENGOTHIC_FRAME_PROFILE",(out/"gpu.csv").string().c_str());
+#if defined(JIVAT_ENABLE_FRAME_PROFILE) && JIVAT_ENABLE_FRAME_PROFILE
+  if(!check) _putenv_s("JIVAT_FRAME_PROFILE",(out/"gpu.csv").string().c_str());
 #endif
-  _putenv_s("OPENGOTHIC_CONTENT",(dir/"content").string().c_str());
-  _putenv_s("OPENGOTHIC_TEXTURES",(dir/"textures").string().c_str());
-  _putenv_s("OPENGOTHIC_RT","0");
-  _putenv_s("OPENGOTHIC_GI","0");
-  _putenv_s("OPENGOTHIC_MOTION_BLUR","off");
-  _putenv_s("OPENGOTHIC_REFLECTIONS","sky");
-  _putenv_s("OPENGOTHIC_TAA",taa ? "1" : "0");
-  _putenv_s("OPENGOTHIC_UPSCALE","off");
-  _putenv_s("OPENGOTHIC_MS","1");
-  _putenv_s("OPENGOTHIC_VSM","1");
-  _putenv_s("OPENGOTHIC_CLUSTER_STREAMING","1");
-  _putenv_s("OPENGOTHIC_CLUSTER_BVH","1");
-  if(!std::getenv("OPENGOTHIC_CLUSTER_POOL_MB"))
-    _putenv_s("OPENGOTHIC_CLUSTER_POOL_MB","384");
-  if(!std::getenv("OPENGOTHIC_CLUSTER_LOD_PX"))
-    _putenv_s("OPENGOTHIC_CLUSTER_LOD_PX","1");
-  _putenv_s("OPENGOTHIC_TREE_SHOOTS","1");
-  _putenv_s("OPENGOTHIC_NANITE_VOXELS","1");
-  _putenv_s("OPENGOTHIC_HIZ_HISTORY","1");
+  _putenv_s("JIVAT_CONTENT",(dir/"content").string().c_str());
+  _putenv_s("JIVAT_TEXTURES",(dir/"textures").string().c_str());
+  _putenv_s("JIVAT_RT","0");
+  _putenv_s("JIVAT_GI","0");
+  _putenv_s("JIVAT_MOTION_BLUR","off");
+  _putenv_s("JIVAT_REFLECTIONS","sky");
+  _putenv_s("JIVAT_TAA",taa ? "1" : "0");
+  _putenv_s("JIVAT_UPSCALE","off");
+  _putenv_s("JIVAT_MS","1");
+  _putenv_s("JIVAT_VSM","1");
+  _putenv_s("JIVAT_CLUSTER_STREAMING","1");
+  _putenv_s("JIVAT_CLUSTER_BVH","1");
+  if(!std::getenv("JIVAT_CLUSTER_POOL_MB"))
+    _putenv_s("JIVAT_CLUSTER_POOL_MB","384");
+  if(!std::getenv("JIVAT_CLUSTER_LOD_PX"))
+    _putenv_s("JIVAT_CLUSTER_LOD_PX","1");
+  _putenv_s("JIVAT_TREE_SHOOTS","1");
+  _putenv_s("JIVAT_NANITE_VOXELS","1");
+  _putenv_s("JIVAT_HIZ_HISTORY","1");
   Log::setOutputCallback([](Log::Mode,const char* msg) { std::fprintf(stderr,"%s\n",msg); });
-  _putenv_s("OPENGOTHIC_BLOOM","0");
-  _putenv_s("OPENGOTHIC_BLOOM_GLARE","0");
+  _putenv_s("JIVAT_BLOOM","0");
+  _putenv_s("JIVAT_BLOOM_GLARE","0");
   const auto nativeRoot=dir.string();
   std::array<const char*,5> args{"Forest","-g",nativeRoot.c_str(),"-aa","0"};
   CommandLine arguments(int(args.size()),args.data());

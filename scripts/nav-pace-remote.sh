@@ -51,7 +51,8 @@ if [[ "$stage" != run ]]; then
       --exclude=.pytest_cache --exclude=.venv --exclude=.git "$@" "$queue_host:$incoming/")
     ssh "$queue_host" "mv -T '$incoming' '$destination' 2>/dev/null || rm -rf '$incoming'"
   }
-  snapshot="$(python3 - "$ROOT" OpenGothic scripts AGENTS.md "$v5_compact" <<'HASH'
+  inputs=(Jivat scripts assets/engine-core/fonts converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py)
+  snapshot="$(python3 - "$ROOT" "${inputs[@]}" AGENTS.md "$v5_compact" <<'HASH'
 import hashlib
 import os
 from pathlib import Path
@@ -74,17 +75,21 @@ print(digest.hexdigest()[:20])
 HASH
 )"
   ssh "$queue_host" "mkdir -p '$task/source' '$task/main' '$archive/logs'"
-  publish "$task/source/$snapshot" "$ROOT" OpenGothic scripts AGENTS.md "$v5_compact"
+  publish "$task/source/$snapshot" "$ROOT" "${inputs[@]}" AGENTS.md "$v5_compact"
   main_revision=-
   if [[ "$stage" == drive ]]; then
     # The unchanged main runner is the reference for byte-equal actions of older weights without the flag.
     git -C "$ROOT" fetch -q origin main
     main_revision="$(git -C "$ROOT" rev-parse origin/main)"
-    if ! ssh "$queue_host" "test -d '$task/main/$main_revision'"; then
+    if ! ssh "$queue_host" "test -d '$task/main/${main_revision}-fonts'"; then
       main="$(mktemp -d)"
       GOTHIC_SKIP_WORKTREE_SYNC=1 git -C "$ROOT" worktree add -q --detach "$main/tree" "$main_revision"
       trap 'git -C "$ROOT" worktree remove --force "$main/tree"; rm -rf "$main"' EXIT
-      publish "$task/main/$main_revision" "$main/tree" OpenGothic scripts
+      inputs=(Jivat scripts assets/engine-core/fonts)
+      for tree in converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py; do
+        if [[ -e "$main/tree/$tree" ]]; then inputs+=("$tree"); fi
+      done
+      publish "$task/main/${main_revision}-fonts" "$main/tree" "${inputs[@]}"
     fi
   fi
   case "$stage" in
@@ -119,8 +124,8 @@ if [[ "$task_name" == nav-pace-v5 ]]; then export UV_CACHE_DIR="$task/uv-cache";
 export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 OPENGOTHIC_BODY_TRACE=0
-unset OPENGOTHIC_NAV_FORCE_PACE OPENGOTHIC_NAV_JOURNEY_MEMORY OPENGOTHIC_NAV_FAMILIAR_MAP
+export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 JIVAT_BODY_TRACE=0
+unset JIVAT_NAV_FORCE_PACE JIVAT_NAV_JOURNEY_MEMORY JIVAT_NAV_FAMILIAR_MAP
 cd "$source"
 # Each precondition is its own command with an explicit stop: `a && b` would not stop under set -e.
 if [[ "$stage" == drive || "$stage" == live ]]; then
@@ -128,7 +133,7 @@ if [[ "$stage" == drive || "$stage" == live ]]; then
   [[ -f "$archive/pace-from-hd/policy.navbc" ]] || stop "no converted weights $archive/pace-from-hd/policy.navbc"
 fi
 if [[ "$stage" == drive ]]; then
-  [[ -d "$task/main/$main_revision/OpenGothic" ]] || stop "missing main snapshot $task/main/$main_revision"
+  [[ -d "$task/main/${main_revision}-fonts/Jivat" ]] || stop "missing main snapshot $task/main/${main_revision}-fonts"
 fi
 df -h "$HOME" /mnt/shared
 python3 -c 'import pathlib,shutil; assert shutil.disk_usage(pathlib.Path.home()).free >= 26*1024**3, "Less than 26 GiB free"'
@@ -138,18 +143,18 @@ if [[ ! -x "$python" ]]; then uv venv --python 3.12 "$(dirname "$(dirname "$pyth
 uv pip install --python "$python" numpy pytest pillow matplotlib
 build() { # SOURCE BUILD TARGET...
   source "$source/scripts/ryzen-build.sh"
-  ryzen_cmake -S "$1" -B "$2" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-    "${RYZEN_CMAKE_FLAGS[@]}" -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+  ryzen_cmake -S "$1" -B "$2" -G Ninja -DJIVAT_BUILD_TOOLS=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+    "${RYZEN_CMAKE_FLAGS[@]}" -DJIVAT_JOLT_X86=x86-64-v3 \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
   ryzen_cmake --build "$2" --target "${@:3}" --parallel 12
 }
 build_dir="$task/build/$stage-$snapshot"  # each job keeps an independent runtime
-contract="$build_dir/opengothic/gothic-navpolicy-contract"
+contract="$build_dir/jivat/gothic-navpolicy-contract"
 game_environment() { # Read-only shared base and videos of this engine format; caches stay in the task.
   if [[ ! -e "$task/input/base" ]]; then ln -s "/mnt/shared/gothic-ai/base/$base_fingerprint" "$task/input/base"; fi
-  export GOTHIC_DIR="$HOME/gothic-ai/game-settings" OPENGOTHIC_BASE="$task/input/base"
-  export OPENGOTHIC_BASE_FINGERPRINT="$base_fingerprint" OPENGOTHIC_VIDEOS_FINGERPRINT="$videos_fingerprint"
-  export OPENGOTHIC_BASE_CACHE="$task/base-cache" OPENGOTHIC_BASE_STORE="$task/base-store"
+  export GOTHIC_DIR="$HOME/gothic-ai/game-settings" JIVAT_BASE="$task/input/base"
+  export JIVAT_BASE_FINGERPRINT="$base_fingerprint" JIVAT_VIDEOS_FINGERPRINT="$videos_fingerprint"
+  export JIVAT_BASE_CACHE="$task/base-cache" JIVAT_BASE_STORE="$task/base-store"
 }
 
 if [[ "$stage" == train-* ]]; then
@@ -157,11 +162,11 @@ if [[ "$stage" == train-* ]]; then
   uv pip install --python "$python" 'torch==2.9.1+cu128' --index-url https://download.pytorch.org/whl/cu128
   if [[ "$epochs" == 1 ]]; then
     [[ ! -f "$archive/run/last.pt" ]] || stop 'training already started; resume with train-5'
-    build "$source/OpenGothic" "$task/build" gothic-body-runner gothic-navpolicy-contract Gothic2Notr content-convert
-    eval "$("$python" scripts/ryzen_game.py --converter "$task/build/opengothic/content-convert")"
-    [[ "$OPENGOTHIC_BASE_FINGERPRINT" == "$base_fingerprint" ]] || stop 'prepared base differs from the pinned current-engine base'
+    build "$source/Jivat" "$task/build" gothic-body-runner gothic-navpolicy-contract Gothic2Notr content-convert
+    eval "$("$python" scripts/ryzen_game.py --converter "$task/build/jivat/content-convert")"
+    [[ "$JIVAT_BASE_FINGERPRINT" == "$base_fingerprint" ]] || stop 'prepared base differs from the pinned current-engine base'
     game_environment
-    "$task/build/opengothic/gothic-navpolicy-contract" --live-format
+    "$task/build/jivat/gothic-navpolicy-contract" --live-format
     "$python" -B -I scripts/nav_pace_convert.py --source "$hd" --output "$archive/pace-from-hd" --steps 256
     "$python" -X faulthandler -B -I - "$task/cache" "$v4" <<'PREPARE_HD'
 import json
@@ -196,9 +201,9 @@ assert [row["epoch"] for row in json.load(open(sys.argv[1]))] == list(range(1, 2
 FINAL_EPOCH
   "$python" -B -I scripts/check_nav_policy.py --weights "$archive/run/policy.navbc" --source "$v4" \
     --output "$task/parity" --steps 1000 --torch | tee "$archive/parity/python.json"
-  "$task/build/opengothic/gothic-navpolicy-contract" "$archive/run/policy.navbc" "$task/parity/parity.bin.gz" \
+  "$task/build/jivat/gothic-navpolicy-contract" "$archive/run/policy.navbc" "$task/parity/parity.bin.gz" \
     | tee "$archive/parity/cpp.json"
-  "$task/build/opengothic/gothic-navpolicy-contract" --memory "$archive/run/policy.navbc" | tee "$archive/parity/memory.json"
+  "$task/build/jivat/gothic-navpolicy-contract" --memory "$archive/run/policy.navbc" | tee "$archive/parity/memory.json"
   rm -rf "$task/parity" "$task/cache"
   exit
 fi
@@ -240,7 +245,7 @@ manifest, inputs = map(Path, sys.argv[7:9])
 limit = math.ceil(240000 * 3.064158265) if pace == "walk" else 240000
 original = rl.validation_commands
 rl.validation_commands = lambda args, value, seed: original(args, dict(value, limit_ms=limit), seed)
-argv = ["nav_rl.py", "drive", "--runner", task / "build/opengothic/gothic-body-runner",
+argv = ["nav_rl.py", "drive", "--runner", task / "build/jivat/gothic-body-runner",
         "--assets", os.environ["GOTHIC_DIR"], "--save", inputs / "save.sav",
         "--links", inputs / "accepted-links.txt", "--roads", inputs / "places.json",
         "--weights", weights, "--output", output, "--cache", task / "navmesh", "--physics", "cv",
@@ -260,14 +265,14 @@ selected = [ep for ep in episodes if ep["family"] in expected]
 assert Counter(ep["family"] for ep in selected) == expected, Counter(ep["family"] for ep in selected)
 assert {ep["action_seed"] for ep in selected} == {18102027}
 assert {ep["forced_pace"] for ep in selected} == {pace}
-assert {ep["base_fingerprint"] for ep in selected} == {os.environ["OPENGOTHIC_BASE_FINGERPRINT"]}
+assert {ep["base_fingerprint"] for ep in selected} == {os.environ["JIVAT_BASE_FINGERPRINT"]}
 for ep in selected:
     assert ep["action_counts"]["walk"] == (ep["decisions"] if pace == "walk" else 0)
 summary = rl.validation_summary(episodes, lean=True)
 rl.write_json(output / "metrics.json", summary)
-runner_digest = hashlib.sha256((task / "build/opengothic/gothic-body-runner").read_bytes()).hexdigest()
+runner_digest = hashlib.sha256((task / "build/jivat/gothic-body-runner").read_bytes()).hexdigest()
 rl.write_json(output / f"{part}-summary.json", dict(episodes=len(selected), seconds=time.monotonic()-started,
-              base_fingerprint=os.environ["OPENGOTHIC_BASE_FINGERPRINT"], limit_ms=limit,
+              base_fingerprint=os.environ["JIVAT_BASE_FINGERPRINT"], limit_ms=limit,
               binary_sha256=runner_digest))
 
 # The last completed part produces the full comparison and the live gate.
@@ -284,7 +289,7 @@ if any(Counter(ep["family"] for ep in value["episodes"]) !=
 episodes = [ep for value in measured.values() for ep in value["episodes"]]
 assert len(episodes) == 2048
 assert {ep["action_seed"] for ep in episodes} == {18102027}
-assert {ep["base_fingerprint"] for ep in episodes} == {os.environ["OPENGOTHIC_BASE_FINGERPRINT"]}
+assert {ep["base_fingerprint"] for ep in episodes} == {os.environ["JIVAT_BASE_FINGERPRINT"]}
 for name in names:
     for component in (("follow",) if "follow" in name else ("main", "detour")):
         assert rl.read_json(archive / "results" / name / f"{component}-summary.json")["binary_sha256"] == runner_digest
@@ -315,7 +320,7 @@ rows = [dict(configuration=name, family=family, **value)
         for name, value in measured.items() for family, value in value["by_family"].items()]
 rl.write_json(archive / "comparison.json", dict(complete=True, episodes=2048, criteria=9,
     gate_passed=not failures, gate_failures=failures, paired=paired, rows=rows,
-    base_fingerprint=os.environ["OPENGOTHIC_BASE_FINGERPRINT"], runner_sha256=runner_digest,
+    base_fingerprint=os.environ["JIVAT_BASE_FINGERPRINT"], runner_sha256=runner_digest,
     weights_sha256={name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in
                    (("v5", archive / "run/policy.navbc"),
                     ("HD", Path("/mnt/shared/gothic-ai/archive/nav-dagger3-20261030/hd-run/policy.navbc")))}))
@@ -336,7 +341,7 @@ if [[ "$stage" == smoke ]]; then
   "$python" -X faulthandler -B -m pytest -q -p no:cacheprovider --basetemp "$task/tmp/$stage/pytest" \
     scripts/tests/test_nav_bc_model.py scripts/tests/test_nav_bc_train.py scripts/tests/test_nav_bc_contract.py \
     scripts/tests/test_nav_bc_data.py scripts/tests/test_nav_rl.py scripts/tests/test_nav_drive.py
-  build "$source/OpenGothic" "$build_dir" gothic-body-runner gothic-navpolicy-contract
+  build "$source/Jivat" "$build_dir" gothic-body-runner gothic-navpolicy-contract
   "$contract" --live-format
   work="$task/work/smoke-$snapshot"
   parity() { # NAME WEIGHTS [synthetic version]: Torch/NumPy fixture, then the C++ reader on the same steps.
@@ -385,7 +390,7 @@ assert comparison["gate_passed"] is True, "Pace V5 comparison gate did not pass"
 assert hashlib.sha256(Path(sys.argv[2]).read_bytes()).hexdigest() == comparison["weights_sha256"]["v5"], "Live weights differ from the compared policy"
 GATE
   else
-    build "$source/OpenGothic" "$build_dir" Gothic2Notr
+    build "$source/Jivat" "$build_dir" Gothic2Notr
   fi
   game_environment
   # Windowed game on the admitted gq display slot, as in scripts/nav-live.sh.
@@ -427,7 +432,7 @@ LIVE_SUITE
       --runtime "$task" --output "$archive/live" --weights "$NAV_PACE_WEIGHTS,$hd/policy.navbc"
     exit
   fi
-  "$python" -X faulthandler -B -I - "$task" "$archive" "$build_dir/opengothic/Gothic2Notr" <<'LIVE'
+  "$python" -X faulthandler -B -I - "$task" "$archive" "$build_dir/jivat/Gothic2Notr" <<'LIVE'
 import json
 from pathlib import Path
 import shutil
@@ -478,9 +483,9 @@ LIVE
 fi
 
 # drive
-build "$source/OpenGothic" "$build_dir" gothic-body-runner
+build "$source/Jivat" "$build_dir" gothic-body-runner
 main_build="$task/build-main/$main_revision"
-build "$task/main/$main_revision/OpenGothic" "$main_build" gothic-body-runner
+build "$task/main/${main_revision}-fonts/Jivat" "$main_build" gothic-body-runner
 game_environment
 navmesh="$task/navmesh/$snapshot"
 for worker in 0 1 2; do
@@ -488,7 +493,7 @@ for worker in 0 1 2; do
   cp -n /mnt/shared/gothic-ai/archive/nav-dagger3-20261030/hd-measure-cache/ordinary/*.navmesh "$navmesh/ordinary/$worker/"
 done
 "$python" -X faulthandler -B -I - "$task/work/drive-$snapshot" "$archive" "$hd/policy.navbc" "$v5_validation" "$seed" \
-    "$build_dir/opengothic/gothic-body-runner" "$main_build/opengothic/gothic-body-runner" "$main_revision" \
+    "$build_dir/jivat/gothic-body-runner" "$main_build/jivat/gothic-body-runner" "$main_revision" \
     "$navmesh" "$v5_input" <<'DRIVE'
 import contextlib
 import hashlib
@@ -526,7 +531,7 @@ def drive(name, runner, weights, pace=None, configure=None):
             "--families", families, "--indices", ",".join(map(str, indices)), "--watchdog-seconds", 1800]
     if pace:
         argv += ["--force-pace", pace]
-    os.environ.pop("OPENGOTHIC_NAV_FORCE_PACE", None)
+    os.environ.pop("JIVAT_NAV_FORCE_PACE", None)
     sys.argv = list(map(str, argv))
     original = rl.configure_forced_pace
     if configure is not None:
@@ -540,7 +545,7 @@ def drive(name, runner, weights, pace=None, configure=None):
         raise RuntimeError(f"exit {error.code}: {stderr.getvalue().strip()}") from None
     finally:
         rl.configure_forced_pace = original
-        os.environ.pop("OPENGOTHIC_NAV_FORCE_PACE", None)
+        os.environ.pop("JIVAT_NAV_FORCE_PACE", None)
     episodes = {}
     for path in sorted(output.glob("validation/*/*/seed-*/episode.json")):
         episode = rl.read_json(path)
@@ -562,7 +567,7 @@ def drive(name, runner, weights, pace=None, configure=None):
 
 
 result = dict(seed=seed, families=families, indices=indices, manifest=str(manifest), main_revision=main_revision,
-              base_fingerprint=os.environ["OPENGOTHIC_BASE_FINGERPRINT"])
+              base_fingerprint=os.environ["JIVAT_BASE_FINGERPRINT"])
 for pace in ("run", "walk"):
     result[f"v5_{pace}"] = drive(f"v5-{pace}", branch, pace_weights, pace)
     for family, episode in result[f"v5_{pace}"].items():
@@ -584,7 +589,7 @@ try:
     drive("v5-runner-none", branch, pace_weights, configure=bypass)
     raise AssertionError("runner accepted v5 weights without a forced pace")
 except RuntimeError as error:  # The runner's refusal reaches nav_rl through the collector.
-    if "need OPENGOTHIC_NAV_FORCE_PACE" not in str(error) or any((work / "v5-runner-none").rglob("episode.json")):
+    if "need JIVAT_NAV_FORCE_PACE" not in str(error) or any((work / "v5-runner-none").rglob("episode.json")):
         raise
     result["refusal_runner"] = str(error)
 # Older formats without the flag: main and branch runners must act byte for byte alike.

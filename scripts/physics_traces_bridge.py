@@ -270,7 +270,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--save", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=ROOT / ".bench" / "physics-traces-bridge")
-    parser.add_argument("--game-bin", type=Path, default=ROOT / "OpenGothic/build/opengothic/Gothic2Notr")
+    parser.add_argument("--game-bin", type=Path, default=ROOT / "Jivat/build/jivat/Gothic2Notr")
     parser.add_argument("--gothic-dir", type=Path, default=Path(os.environ.get("GOTHIC_DIR", "/Volumes/DevSSD/Dev/games/Gothic II")))
     parser.add_argument("--port", type=int, default=47829)
     parser.add_argument("--timeout", type=float, default=120)

@@ -2900,13 +2900,63 @@ def test_pool_routes_around_quiet_and_does_not_retry_after_launch(gq, tmp_path, 
 
 
 @requires_posix
+@pytest.mark.parametrize("wait, rounds, expected, elapsed", [
+    (900, "-", 76, 0),
+    (900, "b" + "-" * 29 + "b" + "-" * 29 + "i", 0, 120),
+    (900, "b" + "-" * 30, 76, 60),
+    (30, "b" + "-" * 15, 75, 30),
+    (900, "bsi", 0, 4),
+    (900, "s", ValueError, 0),
+    (900, "b" + "s" * 30, 76, 60),
+], ids=["offline-at-start", "answer-resets-gap", "gap-expires", "wait-max-in-gap",
+        "only-smaller-runner-answers", "too-small-at-start", "only-smaller-runner-after-gap"])
+def test_pool_wait_survives_short_runner_gaps(tmp_path, monkeypatch, wait, rounds, expected, elapsed):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    import gq_pool as pool
+    from types import SimpleNamespace
+
+    def runner(profile, threads, jobs=()):
+        return dict(profile=profile, machine=profile, jobs=list(jobs), disk=100 * GIB, gpu=None,
+                    limits=dict(threads=threads, mem=8 * GIB, min_disk=GIB, quiet=True))
+
+    busy = {"class": "quiet", "threads": 1, "mem": GIB, "gpu_mem": 0}
+    # Missed, busy, idle, and only a runner too small for the job.
+    states = {"-": {}, "b": {"desktop": runner("ryzen", 8, [busy])},
+              "i": {"desktop": runner("ryzen", 8)}, "s": {"service": runner("dev-ubuntu", 1)}}
+    clock = SimpleNamespace(now=0)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(pool, "time", SimpleNamespace(
+        monotonic=lambda: clock.now, time_ns=lambda: 1,
+        sleep=lambda seconds: setattr(clock, "now", clock.now + seconds)))
+    replies = iter(rounds)
+    monkeypatch.setattr(pool, "hosts", lambda: states[next(replies)])
+    request = {"name": "sample", "profiles": ["ryzen", "dev-ubuntu"], "class": "batch",
+               "threads": 4, "mem": GIB, "gpu_mem": 0}
+    launched = []
+
+    def launch(host, profile, remaining):
+        launched.append(host)
+        return 0
+
+    if expected is ValueError:
+        with pytest.raises(ValueError, match="capacity"):
+            pool.dispatch(request, wait, launch)
+    else:
+        assert pool.dispatch(request, wait, launch) == expected
+    assert clock.now == elapsed
+    assert next(replies, None) is None
+    assert launched == (["desktop"] if expected == 0 else [])
+    assert not list(tmp_path.rglob("*.job"))
+
+
+@requires_posix
 def test_pool_bench_selects_linux_and_reclaims_dead_client(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(SCRIPT.parent))
     import gq_pool as pool
 
     monkeypatch.setenv("HOME", str(tmp_path))
-    for key in ("BENCH_HEADLESS", "KEEP", "RYZEN_BENCH_CLASS", "OPENGOTHIC_FPS_LOG",
-                "OPENGOTHIC_BENCH_VISIBLE", "RYZEN_BENCH_WINDOW", "TEMPEST_OFFSCREEN_FPS"):
+    for key in ("BENCH_HEADLESS", "KEEP", "RYZEN_BENCH_CLASS", "JIVAT_FPS_LOG",
+                "JIVAT_BENCH_VISIBLE", "RYZEN_BENCH_WINDOW", "TEMPEST_OFFSCREEN_FPS"):
         monkeypatch.delenv(key, raising=False)
     root = tmp_path / ".local/share/gothic-ai/dispatch"
     root.mkdir(parents=True)

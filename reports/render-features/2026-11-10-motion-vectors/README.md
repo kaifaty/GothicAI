@@ -115,7 +115,7 @@ Normals, UV and color are not counted for the second time. With `scene.motionVec
 ## Risks
 
 - **The price of the investment Mac.** Fourth attachment - plus 4 bytes per pixel to 16. If the measurement is above the benchmark, the spare path is a separate passage of speeds only for skinning and morphs with a depth test equal to "the test"; static objects with wind are left without vectors.
-- **Second position for all objects.** `T_OBJ` — it's thousands of fixed objects. Reading the second matrix (12 words) to the top is cheap, but we measure: `OPENGOTHIC_GPU_SKIP` and G buffer pass intervals.
+- **Second position for all objects.** `T_OBJ` — it's thousands of fixed objects. Reading the second matrix (12 words) to the top is cheap, but we measure: `JIVAT_GPU_SKIP` and G buffer pass intervals.
 - **Number of investments**  Tempest on Metal and Vulkan – check to shaders. Checked out: four colors and depth pass;  RG16F Tempest was only known on Metal (it was added to MetalFX), mapping Vulkan (`VK_FORMAT_R16G16_SFLOAT`) and DX12 step-in 1b.
 
 ## Acceptance
@@ -133,4 +133,4 @@ View takes the user by clips, numbers - only fences.
 - **Tests:** `InstanceStorage` — three-step rule on range lists (without device); `gothic-taa-test` — formula residue against direct projection of the `p` and `p+d` point by the previous camera, zero at `d=0`.
 - **Cost:** `perf.sh` market, forest, interior on Mac and Ryzen, before and after.
 
-Before accepting the form, the vectors were turned off by default. The user took the form 10.11.2026; since then, they have been turned on, turned off by `-mv 0`, `[INTERNAL] motionVectors=0`, or `OPENGOTHIC_MOTION_VECTORS=0`.
+Before accepting the form, the vectors were turned off by default. The user took the form 10.11.2026; since then, they have been turned on, turned off by `-mv 0`, `[INTERNAL] motionVectors=0`, or `JIVAT_MOTION_VECTORS=0`.

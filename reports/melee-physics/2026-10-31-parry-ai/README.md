@@ -8,7 +8,7 @@
 
  [`melee-parry-ai.bench`](../../../scripts/bench/melee-parry-ai.bench): seed 73013, new `NEWWORLD.ZEN`,  1H hero with `cheat god` and `still player on`, immortal `BDT_1013_BANDIT_L`, initial distance 160 cm, native `fight BDT_1013_BANDIT_L player`, 50 attack requests via 1400 ms. Talent of the bandit - 10: window 133 ms, σ 139 ms, aim 66,5 ms. Lead — 0. Bridge is off (`GOTHIC_AI=0`), AI services are not used.
 
-For each run: `BENCH_HOST=local WORLD=NEWWORLD.ZEN NO_BUILD=1 OPENGOTHIC_BODY_TRACE=1 MELEE_PARRY=1`, ready base selected through `OPENGOTHIC_BASE_FINGERPRINT`; later:
+For each run: `BENCH_HOST=local WORLD=NEWWORLD.ZEN NO_BUILD=1 JIVAT_BODY_TRACE=1 MELEE_PARRY=1`, ready base selected through `JIVAT_BASE_FINGERPRINT`; later:
 
 ```sh
 MELEE_PARRY_AI=1 scripts/bench.sh melee-parry-ai "$PWD/.bench/melee-parry-ai-on"
@@ -39,8 +39,8 @@ Preparation: In the first scenario, the hero pressed `action` only once; after t
 ## Checks
 
 -  `MAC_BUILD=0 ~/.codex/checks/gothic/engine-targets.sh . gothic-meleeparry-contract gothic-meleestamina-contract gothic-physics-contract` Requested: `gq` ’s Application Withdrawed Before Tests Launch  8 → 5 – Expectation to 13 200 s; exit 143. Under the repository rule, the same three contracts were transferred to the Mac.
-- `cmake --build OpenGothic/build --target gothic-meleeparry-contract gothic-meleestamina-contract gothic-physics-contract` and launch three binarys from `OpenGothic/build/opengothic/`:all 3 coded 0 first-launch. The paring contract checks σ 150/84/40, mid-window at zero error, past start → now, error/lead and approach/turn/hit at stunned.
-- `cmake --build OpenGothic/build --target check-bodypolicy`:  0, 1280 steps, 4 episode, 0 discrepancies; max logits error 9,313225746e−9, max hidden error 5,960464478e−8.
+- `cmake --build Jivat/build --target gothic-meleeparry-contract gothic-meleestamina-contract gothic-physics-contract` and launch three binarys from `Jivat/build/jivat/`:all 3 coded 0 first-launch. The paring contract checks σ 150/84/40, mid-window at zero error, past start → now, error/lead and approach/turn/hit at stunned.
+- `cmake --build Jivat/build --target check-bodypolicy`:  0, 1280 steps, 4 episode, 0 discrepancies; max logits error 9,313225746e−9, max hidden error 5,960464478e−8.
 - `scripts/build-engine.sh`:  0 code, first complete Mac build completed; final launch after contracts — `ninja: no work to do`.
 - `bash -n` for three modified shell scripts, AST parsing `body_sim_bench.py`, `git diff --check`: code 0.
 
@@ -62,7 +62,7 @@ Post-merger checks:
 - `check-bodypolicy`: 1280 steps, 4 episode, **0 divergence**, code 0.
 - Mac-smook `melee-parry-ai`, `MELEE_PARRY_AI=1`: code 0, `done`, 9078 events, 44 433 ms game time. The thug **2 `parade_timed`, `held_ms` = 200 and 100 ms**, both are bigger than zero. Expectation of start – 240 and 411 ms, predicted contact – via 287 ms;  10, aim 66,5 ms, 19,044571 and 190,496170 ms. The hero 9 `hit_attempt`, the bandit 18; `parry`, `guard` and `parade_skipped` — 0. This Smook checks for hold; no balance sheet conclusions.
 
-For this Smoak, the script turns the hero to a moving bandit before each of the 50 attack requests, the interval is 800 ms. Equilibrium is disabled only in (`MELEE_POSTURE=0`)so that knockdowns do not break the input; endurance, parrying and stunning included. The team used `GOTHIC_AI=0`, `BENCH_HOST=local`, `WORLD=NEWWORLD.ZEN`, `NO_BUILD=1`, `OPENGOTHIC_BODY_TRACE=1`, `MELEE_PARRY=1`, `MELEE_PARRY_AI=1` and ready base via `OPENGOTHIC_BASE_FINGERPRINT`. Log — `.bench/melee-parry-ai-wait-on/events.jsonl`.
+For this Smoak, the script turns the hero to a moving bandit before each of the 50 attack requests, the interval is 800 ms. Equilibrium is disabled only in (`MELEE_POSTURE=0`)so that knockdowns do not break the input; endurance, parrying and stunning included. The team used `GOTHIC_AI=0`, `BENCH_HOST=local`, `WORLD=NEWWORLD.ZEN`, `NO_BUILD=1`, `JIVAT_BODY_TRACE=1`, `MELEE_PARRY=1`, `MELEE_PARRY_AI=1` and ready base via `JIVAT_BASE_FINGERPRINT`. Log — `.bench/melee-parry-ai-wait-on/events.jsonl`.
 
 Preparation after main: the previous base was rejected before the script was launched due to the change in the format of the importer. New imported for 121 773 ms, then selected from local cache; preparation process stopped before the game (code 143). Two preliminary combat runs did not give a case of waiting for a swing: the original scenario chose the only PARRY with `held_ms=0`, and the option with a turn / interval 800 ms did not choose PARRY and gave 2 a knockdown of the hero. After the exclusion of knockdowns received two positive `held_ms`; C++ the green contracts have not changed.
 

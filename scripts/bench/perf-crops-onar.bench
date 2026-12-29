@@ -1,7 +1,7 @@
 # The crops of Onar's north field by time (reports/content/2026-11-19-crop-fields, «Поле Онара»): two plots of
 # 3 thousand m² each, 11.9 thousand objects of a set built by scripts/content/crop_field_set.py with
 # --field '…;578.1,-75.3;639.3,-76.4'. Four held views at noon. Compare with the content the set was copied from:
-#   PERF_ENV='OPENGOTHIC_GPU_PASSES=1' scripts/perf-content.sh <content today> <crop set> crops-onar
+#   PERF_ENV='JIVAT_GPU_PASSES=1' scripts/perf-content.sh <content today> <crop set> crops-onar
 # Frames for the eye: crop-onar.bench (perf commands need the perf build).
 # @timeout 600
 seed 73013

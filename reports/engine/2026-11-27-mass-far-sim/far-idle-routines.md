@@ -1,8 +1,8 @@
-# Expanding `OPENGOTHIC_FAR_IDLE` to the stationary routines of people
+# Expanding `JIVAT_FAR_IDLE` to the stationary routines of people
 
 ## Analysis of 24-hour profile `AiFar2` (`NEWWORLD.ZEN`, 288 slices by 5 min)
 
-After PR #1915 (`OPENGOTHIC_FAR_IDLE`), PR #1917 (`OPENGOTHIC_FAR_MONSTER`) and PR #1925 (`world-step-profile`) on `AiFar2` (> 60 m from the hero) **~60% all human slices (200+ NPC per slice)** is still not put to sleep and twisted `Npc::tick`:
+After PR #1915 (`JIVAT_FAR_IDLE`), PR #1917 (`JIVAT_FAR_MONSTER`) and PR #1925 (`world-step-profile`) on `AiFar2` (> 60 m from the hero) **~60% all human slices (200+ NPC per slice)** is still not put to sleep and twisted `Npc::tick`:
 
 | rutiny | sr. NPC/cut (24 h) | Proportion of `AiFar2` people | Why isn't she sleeping now |
 |---|---:|---:|---|
@@ -23,7 +23,7 @@ After PR #1915 (`OPENGOTHIC_FAR_IDLE`), PR #1917 (`OPENGOTHIC_FAR_MONSTER`) and 
    - All 16 Mobsy Rutin `ActivityEvents` (13 without timer + 3 s `mob->timer` `ZS_SAW`/`ZS_REPAIR_HUT`/`ZS_PRAY_INNOS`) in `Stage::Hold` at `currentInteract->hasSettledUser(*this)` and match `scheme`/`useState`;  SFX testing is only used in `trySocietyEarlyTick`  `owner.isInSfxRange(position())`.
 
 2. **Native stationary routines outside `ActivityEvents` (`npc_routine.cpp`, `worldobjects_faridle.cpp`):**
-   - New `Npc::tryFarNativeIdle(uint64_t& nextActionMs)` method (under the same flag as `OPENGOTHIC_FAR_IDLE`, `=0` turns everything off):
+   - New `Npc::tryFarNativeIdle(uint64_t& nextActionMs)` method (under the same flag as `JIVAT_FAR_IDLE`, `=0` turns everything off):
      - `ZS_SLEEP` / `ZS_SLEEP_DEEP` (`BS_LIE` + `settledFurniturePose()`) → sleep `aiState.eTime`;
      - `ZS_BANDIT` (`aivar[19] == 0`): sitting (`BS_SIT`) → `eTime`; standing upright `loopNextTime >= sTime + 6000`;
      - `ZS_GUARD_PASSAGE`: play-off `loopNextTime >= sTime + 3000`;

@@ -6,7 +6,7 @@ Comparison base: `main` (`5ba5554e2`, after PR #1936)
 
 ## 1. Measurements and profile `npc_simplified_tick`
 
-Dividing `OPENGOTHIC_FAR_CLASS_PROFILE=1` by steady window (150 frames) by `city`, `tower`, `city_scale`:
+Dividing `JIVAT_FAR_CLASS_PROFILE=1` by steady window (150 frames) by `city`, `tower`, `city_scale`:
 
 | Scenario | `far_combat` | `far_graph` | `far_fallback` | `far_mobsi` | `far_idle_sleeping` |
 |---|---:|---:|---:|---:|---:|

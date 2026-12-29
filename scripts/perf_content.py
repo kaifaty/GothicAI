@@ -30,8 +30,8 @@ def side_env(side, environ=os.environ):
     values = shlex.split(environ.get(f"PERF_ENV_{side}", ""))
     for value in values:
         name, sep, _ = value.partition("=")
-        if not sep or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or name == "OPENGOTHIC_CONTENT":
-            raise ValueError(f"PERF_ENV_{side} expects NAME=value assignments other than OPENGOTHIC_CONTENT: {value!r}")
+        if not sep or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or name == "JIVAT_CONTENT":
+            raise ValueError(f"PERF_ENV_{side} expects NAME=value assignments other than JIVAT_CONTENT: {value!r}")
     return values
 
 
@@ -215,7 +215,7 @@ def run_attempts(directory, content, args):
     base_env = os.environ.copy()
     extra = shlex.split(base_env.get("PERF_ENV", ""))
     # Every attempt explicitly selects its content, including the empty none case.
-    extra = [value for value in extra if not value.startswith("OPENGOTHIC_CONTENT=")]
+    extra = [value for value in extra if not value.startswith("JIVAT_CONTENT=")]
     own = {side: side_env(side, base_env) for side in ("A", "B")}
     for place in args.places:
         counts = {"A": 0, "B": 0}
@@ -224,8 +224,8 @@ def run_attempts(directory, content, args):
             name = args.a if side == "A" else args.b
             selected = "" if name == "none" else str(content / name)
             env = {**base_env, "PERF_REPEAT": "1", "NO_BUILD": "1", "PERF_REMOTE": "1",
-                   "OPENGOTHIC_CONTENT": selected,
-                   "PERF_ENV": shlex.join([*extra, *own[side], "OPENGOTHIC_CONTENT=" + selected])}
+                   "JIVAT_CONTENT": selected,
+                   "PERF_ENV": shlex.join([*extra, *own[side], "JIVAT_CONTENT=" + selected])}
             out = directory / side / place / f"attempt-{counts[side]}"
             print(f"perf-content: {place} {side}={name}, repeat {counts[side]}/2", flush=True)
             subprocess.run(["bash", str(ROOT / "scripts/perf.sh"), "__run", str(out), place], env=env, check=True)
@@ -253,11 +253,15 @@ def launch(args):
     staging = Path.home() / ".local/share/gothic-ai/content-staging"
     sha = {name: tree_sha(staging / name) for name in set((args.a, args.b)) if name != "none"}
     remote("df", "-h", home, "/mnt/shared")
-    remote("mkdir", "-p", source + "/OpenGothic", source + "/scripts/bench", task + "/content", remote_out)
+    remote("mkdir", "-p", source + "/Jivat", source + "/scripts/bench",
+           source + "/assets/engine-core/fonts", task + "/content", remote_out)
     out.mkdir(parents=True)
     def sync(local, destination, *flags):
         subprocess.run(["rsync", "-a", *flags, str(local), f"{host}:{destination}"], check=True)
-    sync(str(ROOT / "OpenGothic") + "/", source + "/OpenGothic/", "--delete", "--exclude=/build*/", "--exclude=.git")
+    sync(str(ROOT / "Jivat") + "/", source + "/Jivat/", "--delete", "--exclude=/build*/", "--exclude=.git")
+    sync(str(ROOT / "assets/engine-core/fonts") + "/", source + "/assets/engine-core/fonts/", "--delete")
+    sync(ROOT / "converters", source + "/", "--delete", "--exclude=build*/", "--exclude=.git")
+    sync(ROOT / "sdk", source + "/", "--delete", "--exclude=build*/", "--exclude=.git")
     sync(str(ROOT / "scripts/convert") + "/", source + "/scripts/convert/", "--delete", "--exclude=/build*/")
     for name in ("perf-content.sh", "perf_content.py", "perf.sh", "perf_report.py", "perf_gpu_log.py", "ryzen_game.py",
                  "base-ensure.sh", "ryzen-build.sh"):
@@ -272,8 +276,8 @@ def launch(args):
         if actual != digest or tree_sha(staging / name) != digest:
             raise ValueError(f"SHA-256 verification failed: {name}")
         print(f"perf-content: SHA-256 verified {name}: {digest}", flush=True)
-    pinned = [f"OPENGOTHIC_BASE_FINGERPRINT={os.environ['OPENGOTHIC_BASE_FINGERPRINT']}"] \
-        if os.environ.get("OPENGOTHIC_BASE_FINGERPRINT") else []
+    pinned = [f"JIVAT_BASE_FINGERPRINT={os.environ['JIVAT_BASE_FINGERPRINT']}"] \
+        if os.environ.get("JIVAT_BASE_FINGERPRINT") else []
     commit = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
     dirty = len(subprocess.check_output(["git", "-C", str(ROOT), "status", "--porcelain"], text=True).splitlines())
     settings = {key: os.environ.get(key, default) for key, default in
@@ -281,8 +285,8 @@ def launch(args):
                  ("PERF_ARGS", ""), ("PERF_ENV", ""), ("PERF_ENV_A", ""), ("PERF_ENV_B", ""),
                  ("PERF_INI", ""), ("PERF_WARMUP", ""), ("PERF_WARMUP_MAX", "300"),
                  ("PERF_GPU_STAMP", ""))}
-    environment = ["PERF_REMOTE=1", "OPENGOTHIC_BASE=", f"OPENGOTHIC_BASE_CACHE={task}/base-cache",
-                   f"OPENGOTHIC_BASE_STORE={task}/base-store", "OPENGOTHIC_VIDEOS_FINGERPRINT=",
+    environment = ["PERF_REMOTE=1", "JIVAT_BASE=", f"JIVAT_BASE_CACHE={task}/base-cache",
+                   f"JIVAT_BASE_STORE={task}/base-store", "JIVAT_VIDEOS_FINGERPRINT=",
                    f"PERF_COMMIT={commit}", f"PERF_DIRTY={dirty}"]
     environment += [f"{key}={value}" for key, value in settings.items()]
     queue = [str(ROOT / "scripts/gq"), "--host", host, "run"]
@@ -292,7 +296,7 @@ def launch(args):
                     "--", "env", *environment, f"RYZEN_JOBS={jobs}", "bash", source + "/scripts/perf.sh",
                     "__build", task + "/build-logs"], check=True)
     # Only now does the stand's content-convert exist to report this engine's importer format: Ryzen's
-    # game-base.json may name a base of another format. A caller's OPENGOTHIC_BASE_FINGERPRINT wins.
+    # game-base.json may name a base of another format. A caller's JIVAT_BASE_FINGERPRINT wins.
     base = remote("env", *pinned, "python3", source + "/scripts/perf_content.py", "__base", task,
                   stdout=subprocess.PIPE, text=True).stdout.strip()
     if not re.fullmatch("[0-9a-f]{64}", base):
@@ -307,7 +311,7 @@ def launch(args):
                              "--display", "--max", f"{10 + len(args.places) * 20}m", "--wait-max",
                              os.environ.get("RYZEN_LOCK_WAIT", "3600"), "--name", "content perf ABBA",
                              "--archive", remote_out, "--", "env", *environment,
-                             f"OPENGOTHIC_BASE_FINGERPRINT={base}", "python3",
+                             f"JIVAT_BASE_FINGERPRINT={base}", "python3",
                              source + "/scripts/perf_content.py", "__run", remote_out, task + "/content",
                              args.a, args.b, *args.places, "--noise-pct", str(args.noise_pct),
                              "--threshold-pct", str(args.threshold_pct)])
@@ -325,16 +329,16 @@ def prepare_base(task, converter=None):
 
     Reads the shared Ryzen cache and store, never imports, publishes or prunes them."""
     from ryzen_game import game_environment
-    converter = Path(converter or ROOT / "OpenGothic/build-perf/opengothic/content-convert")
+    converter = Path(converter or ROOT / "Jivat/build-perf/jivat/content-convert")
     if not os.access(converter, os.X_OK):
         raise ValueError(f"missing {converter}; build the stand first")
     cache = Path.home() / ".cache/gothic-ai/base"
     store = SHARED if SHARED.is_dir() else None
-    environ = {key: value for key, value in os.environ.items() if key != "OPENGOTHIC_BASE"}
+    environ = {key: value for key, value in os.environ.items() if key != "JIVAT_BASE"}
     # Look in the shared cache and store, not the task's; this stand runs without videos.
-    environ.update(OPENGOTHIC_BASE_CACHE=str(cache), OPENGOTHIC_BASE_STORE=str(store or ""),
-                   OPENGOTHIC_VIDEOS_FINGERPRINT="")
-    fingerprint = game_environment(environ=environ, converter=converter)["OPENGOTHIC_BASE_FINGERPRINT"]
+    environ.update(JIVAT_BASE_CACHE=str(cache), JIVAT_BASE_STORE=str(store or ""),
+                   JIVAT_VIDEOS_FINGERPRINT="")
+    fingerprint = game_environment(environ=environ, converter=converter)["JIVAT_BASE_FINGERPRINT"]
     roots = [cache] + ([store / "base"] if store else [])
     source = next((root / fingerprint for root in roots if (root / fingerprint / "base.json").is_file()), None)
     if source is None:

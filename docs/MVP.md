@@ -26,7 +26,7 @@ To each voiced NPC line, except for quick reactions and lines of the original, t
 
 `tts-service` voice-over Inworld TTS-2; there is no default backup provider: without Inworld NPC, they say subtitles (VoxCPM2 is stopped by the user's decision from the user's office 2026-10-27). By the decision of the user from 2026-10-27, the original voices are turned on by default without questions: the launcher transmits the `gothic-tts serve --game-dir DIR` folder to the Gothic II player. The service before receiving connections and response `/health` publishes ready-made clones, then prepares snapshots and missing voices in the background. While the clone of the character is not ready, his lines immediately go with a invented voice from the persona; next request after readiness uses the clone. The line in the game does not start cloning and does not wait for it. Shorts keep made-up voices alive.
 
- `gothic_tts.originals` takes texts via `storygraph --ou-messages` (`STORYGRAPH_TOOL` or `OpenGothic/ai_bridge/storygraph/build/storygraph`), speech – from `speech` class entries to `audio/audio.json` selected base. `gothic_tts/base.py` has the same contract as the server assistant: non-empty `OPENGOTHIC_BASE`, otherwise part of the `base` pointer of the canonical `OPENGOTHIC_BASE_CACHE` (game catalog by default `~/.cache/gothic-ai/base`). The installation is not read or imported.  `base.json` connection to `base-files.json`, size and SHA of read records checked; the lack of a base gives a clear reason. PCM16  IMA ADPCM is decoded with the previous code without the ffmpeg. Snapshots are prepared in a separate stream and do not delay event loop, `/health` or the first lines.
+ `gothic_tts.originals` takes texts via `storygraph --ou-messages` (`STORYGRAPH_TOOL` or `Jivat/ai_bridge/storygraph/build/storygraph`), speech – from `speech` class entries to `audio/audio.json` selected base. `gothic_tts/base.py` has the same contract as the server assistant: non-empty `JIVAT_BASE`, otherwise part of the `base` pointer of the canonical `JIVAT_BASE_CACHE` (game catalog by default `~/.cache/gothic-ai/base`). The installation is not read or imported.  `base.json` connection to `base-files.json`, size and SHA of read records checked; the lack of a base gives a clear reason. PCM16  IMA ADPCM is decoded with the previous code without the ffmpeg. Snapshots are prepared in a separate stream and do not delay event loop, `/health` or the first lines.
 
 The selection of lines of all 36 characters is fixed in [`original_lines.json`](../tts-service/src/gothic_tts/original_lines.json): only names from the manifest of the reference run with `Speech*.vdf`, in the same order of gluing. For these characters, the heuristic of choice doesn't work; the absence or error of decoding the specified line clearly stops its preparation. Previous volume normalization maintained. For characters off the list, heuristics work: with an equal `abs(s - 4.5)`, candidates are ordered by the name of the lines, so the order of the index does not affect the choice of the characters. Changing the fixed set requires an upgrade to the algorithm version.
 
@@ -80,20 +80,20 @@ Service switch – `gothic-tts serve --no-original-voices`, launcher setting –
 
 2026-10-28: P18c `originals.prepare` speech-reader `audio` a ready base, selected explicitly or by the pointer of the game; installation. The first acceptance without `Data`/`_work` built 36 samples/ 0 errors strace gives 0 the game's file openings. PCM it coincided with the old VDF path in 35/36: Larez has a different line because of the initial order of candidates not stored in the database. The user decided to keep all current voices: in `original_lines.json` the former line names and the order of gluing all 36 characters are fixed, normalization is saved, a missing or undecoded line causes a clear error. Off-list, no one's heuristic is broken by name. Algorithm version upgraded, format/import of the base did not change. The service checks the clone cache of still SHA-1 total WAV before calling `clone`; the baseprint is not included in this key. [Acceptance and numbers](asset-migration.md#plan-and-log).
 
-Original status: draft, 2026-10-10. Basis - [research](../reports/Выбор%20базы%20для%20ИИ%20в%20Gothic.md) and code parsing OpenGothic (HEAD `d2a94b4a`).
+Original status: draft, 2026-10-10. Basis - [research](../reports/Выбор%20базы%20для%20ИИ%20в%20Gothic.md) and code parsing Jivat (HEAD `d2a94b4a`).
 
 ## Goal
 
-Show that in Gothic 2 NotR on OpenGothic you can talk to NPC voice or text in Russian  NPC will respond and do something in the world, and the game will not break.
+Show that in Gothic 2 NotR on Jivat you can talk to NPC voice or text in Russian  NPC will respond and do something in the world, and the game will not break.
 
 ## Decisions taken
 
 | Question | Solution |
 |---|---|
-| Engine | OpenGothic  `OpenGothic/` of this repository (git subtree of the upstream `Try/OpenGothic`) |
+| Engine | Jivat Engine `Jivat/` of this repository (git subtree of the upstream `Try/OpenGothic`) |
 | Game and language | Gothic 2 NotR, russian localization (text and fonts) over the Steam version. Game folder – `/Volumes/DevSSD/Dev/games/Gothic II` on local SSD; before 2026-10-13, the game was read with NAS (`/Volumes/shared/projects/Gothic II`), and SMB crashes dropped both the game and the server. First there was English Gold Classic, the Russian localization set by the user. NPC they answer in Russian, people are built from Russian lines |
 | How to Start an AI Conversation | Separate key when hovering on NPC. Original dialogues and quests are not affected |
-| Repositories | Monorepo `gothic/`: `server/`, `asr-service/`, `docs/`, studies.  `OpenGothic/` fork remains a separate repository and is ignored in monorepo |
+| Repositories | Monorepo `gothic/`: `server/`, `asr-service/`, `docs/`, studies.  `Jivat/` fork remains a separate repository and is ignored in monorepo |
 | First NPC | Xardas (`NONE_100_XARDAS`, schedule `RTN_START_100`). He stands next to the player at the start of a new game, so he is easy to test. But it's important for the plot, so we're experimenting on individual saves, and `detach` has to reliably return the routine |
 | Speech recognition | Separate ASR service with interchangeable (providers local and external). Provider switches config, Whisper is not required |
 | Where does AI live | Separate process, AI server on Python (uv, asyncio, pydantic) |
@@ -163,7 +163,7 @@ Show that in Gothic 2 NotR on OpenGothic you can talk to NPC voice or text in Ru
 - **The microphone is recording the server, not the game.** The game only sends `ptt_start` and `ptt_stop`. The `voice-in` module on the server writes sound from the Mac microphone and sends it to the ASR service. No audio capture is required to be added to the engine.
 - **Expansion points in the upstream** (code-breaking):
   - flash-off (`gothic.cpp`);
-  -  `externalCtrl` flag and perception interception ([`npc_perception.cpp`](../OpenGothic/common/world/objects/npc_perception.cpp));
+  -  `externalCtrl` flag and perception interception ([`npc_perception.cpp`](../Jivat/common/world/objects/npc_perception.cpp));
   - register of generated lines in `messageByName`/`messageTime` (`gamescript.cpp:1325`);
   - jogging;
   - hook team-mates Marvin;

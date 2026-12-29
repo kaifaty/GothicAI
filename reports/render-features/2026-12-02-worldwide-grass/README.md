@@ -49,18 +49,18 @@ Sources: [world-census NEWWORLD/OLDWORLD/ADDONWORLD](../../engine/2026-11-12-wor
 4. **Direct joints between different grass biomes (`WALDBODEN_03` ↔ `DARKWOOD_BODEN_01` ↔ `WALDBODEN_TRANS_01`):**
    - *Code-checked (`grassborder.cpp:69-155`):* `openEdges`  `onGrass(px, pz)` tests all herbal triangles regardless of `slot`, so the grass flows from the meadow to the forest continuously without a gap at the junctions of roads (`PATH_*`, `DARKWOOD_PATH_*`) and rocks forms a soft edge (`edge` + `PastEdge = 35 см`) over the seam `LandscapeBlend`.
 5. **Clean Layer (`engine_layers.py`) and Hot Files (`debt.py`):**
-   - *Solution:* classifier and switches live in the new header `OpenGothic/common/graphics/grass/grassauto.h` (layer `platform`); the position of the hero in `WorldView::setGrassBender` transmits `World::updateLandscape` (layer `rpg` → `platform`).
+   - *Solution:* classifier and switches live in the new header `Jivat/common/graphics/grass/grassauto.h` (layer `platform`); the position of the hero in `WorldView::setGrassBender` transmits `World::updateLandscape` (layer `rpg` → `platform`).
 
 ## 3. Switches
 
-- `[INTERNAL] grass=0|1|2`, `OPENGOTHIC_GRASS=0|1|2|ground` — common switch of grass (as before).
-- `[INTERNAL] grassAuto=1`, `OPENGOTHIC_GRASS_AUTO=0|1` — automatic biome grass worldwide (by default `1`).
-- `[INTERNAL] grassBend=1`, `OPENGOTHIC_GRASS_BEND=0|1`,  `grass bend on|off|default` booth command - interactive grass divergence around the (hero by default `1`).
+- `[INTERNAL] grass=0|1|2`, `JIVAT_GRASS=0|1|2|ground` — common switch of grass (as before).
+- `[INTERNAL] grassAuto=1`, `JIVAT_GRASS_AUTO=0|1` — automatic biome grass worldwide (by default `1`).
+- `[INTERNAL] grassBend=1`, `JIVAT_GRASS_BEND=0|1`,  `grass bend on|off|default` booth command - interactive grass divergence around the (hero by default `1`).
 
 ## 4. Acceptance criteria
 
-1. **CPU-test (`gothic-grass-test`):** classification of all key materials `NEWWORLD`, `OLDWORLD`, `ADDONWORLD` by 5 biomasses; strict weeding of roads, arable land `ACKER`, sand, gravel, burns, snow, rocks, water, vegetation, city, monastery and rooms `S:*CAVE*` / `S:*HAUS*`;  `OPENGOTHIC_GRASS_AUTO` operation and `OPENGOTHIC_GRASS_BEND`.
-2. **Visual A/B pairs (`OPENGOTHIC_GRASS_AUTO=0` vs `1`, and `grass bend off` vs `on`) + walking clip in `newworld.zen` (`2560×1440` TAAU):**
+1. **CPU-test (`gothic-grass-test`):** classification of all key materials `NEWWORLD`, `OLDWORLD`, `ADDONWORLD` by 5 biomasses; strict weeding of roads, arable land `ACKER`, sand, gravel, burns, snow, rocks, water, vegetation, city, monastery and rooms `S:*CAVE*` / `S:*HAUS*`;  `JIVAT_GRASS_AUTO` operation and `JIVAT_GRASS_BEND`.
+2. **Visual A/B pairs (`JIVAT_GRASS_AUTO=0` vs `1`, and `grass bend off` vs `on`) + walking clip in `newworld.zen` (`2560×1440` TAAU):**
    - **Dark Forest (`DARKWOOD_BODEN_01` + Forest Trail):** forest litter has come to life with natural undergrowth, roots and trail are read, there is no grass on the road and rocks.
    - **Meadow `SWEETGRASS_01` /crossing `WALDBODEN_TRANS_01` / `WBODEN_VAR_03`:** the flat land was previously covered with juicy grass in the tone of its texture without seam with `WALDBODEN_03`.
    - **Controlling:** onara arable land (`ACKER`), Khorinis city (`NW_CITY_*`) and cave (`S:*CAVE*`) — 0 of excess grass grass.
@@ -69,7 +69,7 @@ Sources: [world-census NEWWORLD/OLDWORLD/ADDONWORLD](../../engine/2026-11-12-wor
 
 ## Outcome
 
-Implemented in the `platform` (`OpenGothic/common/graphics/grass/grassauto.h`, connection to `grassfield.cpp`, `mesh/landscape.cpp`, `sceneglobals.*`, `shader/grass/grass.vert`, and the position of the hero from the `world.cpp`).
+Implemented in the `platform` (`Jivat/common/graphics/grass/grassauto.h`, connection to `grassfield.cpp`, `mesh/landscape.cpp`, `sceneglobals.*`, `shader/grass/grass.vert`, and the position of the hero from the `world.cpp`).
 
 ### Circles of inspection and correction
 1. **Circle 1:**  `.zen`-data Gothic land materials (`WALDBODEN_03`, `DARKWOOD_BODEN_01`, `SWEETGRASS_01`, `WBODEN_VAR_03`) in the `wave_max_amplitude` field lie the debris of the Spacer (`1589`, `30`) when `wave_mode == NONE`. The `Grass::autoParams` test switch to `m.wave_mode != asset::WaveMode::NONE` immediately included autograss on all natural biomes fixed (in a separate test in the scalp `gothic-grass-test`).

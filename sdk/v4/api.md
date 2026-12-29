@@ -1,6 +1,6 @@
 # GothicAI Modkit SDK v4.0.0
 
-Auto-generated from `OpenGothic/common/modkit/sdkschema.h`.
+Auto-generated from `Jivat/common/modkit/sdkschema.h`.
 
 ## Mod Layout
 

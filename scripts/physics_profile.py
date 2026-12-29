@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Inject identical temporary physics wall-time profiling into an isolated engine source copy.
 
-The original checkout is left untouched. Run the copy with OPENGOTHIC_PHYSICS_TRACE=/path/trace.csv.
+The original checkout is left untouched. Run the copy with JIVAT_PHYSICS_TRACE=/path/trace.csv.
 Nested public queries count once; each tick writes physics work accumulated since the previous tick.
 """
 
@@ -29,7 +29,7 @@ struct PhysicsMigrationProfile {
       }
     if(tick) {
       static std::FILE* file=[]() {
-        const char* path=std::getenv("OPENGOTHIC_PHYSICS_TRACE");
+        const char* path=std::getenv("JIVAT_PHYSICS_TRACE");
         return path!=nullptr ? std::fopen(path,"w") : nullptr;
         }();
       const auto totalNs=physicsProfileNs.exchange(0,std::memory_order_relaxed);
@@ -48,7 +48,7 @@ struct PhysicsMigrationProfile {
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path, help="isolated OpenGothic source root")
+    parser.add_argument("source", type=Path, help="isolated Jivat source root")
     parser.add_argument("--method-breakdown", action="store_true", help="diagnostic inclusive/outer per-method timing in a separate trace")
     args = parser.parse_args()
     path = args.source / "common/physics/dynamicworld.cpp"
@@ -79,7 +79,7 @@ const char* physicsMethodNames[] = {METHOD_NAMES};
 """)
         profile = profile.replace("if(tick) {", """if(tick) {
       static std::FILE* methodsFile=[]() {
-        const char* path=std::getenv("OPENGOTHIC_PHYSICS_TRACE_METHODS");
+        const char* path=std::getenv("JIVAT_PHYSICS_TRACE_METHODS");
         return path!=nullptr ? std::fopen(path,"w") : nullptr;
         }();
       static uint64_t frame=0;

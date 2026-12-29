@@ -10,6 +10,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable, Mapping, MutableMapping
+from dataclasses import dataclass, field
 from typing import Any
 
 from .characters import Card
@@ -24,6 +25,28 @@ from .storyguard import StoryGuard, asleep
 log = logging.getLogger(__name__)
 ACTION_SECONDS = 5.0
 HUMAN_GUILD_LIMIT = 16  # Npc::isHuman(): guild < human_guild_separator
+
+
+@dataclass
+class _NpcCrimesIndex:
+    branch: str | None = None
+    seq: int = 0
+    crimes_by_id: dict[Any, Fact] = field(default_factory=dict)
+    crime_entries_by_id: dict[Any, list[tuple[int, Fact]]] = field(default_factory=dict)
+    settled_crimes: set[Any] = field(default_factory=set)
+    restituted_crimes: set[Any] = field(default_factory=set)
+    law_started_crimes: set[Any] = field(default_factory=set)
+    seen_ids_by_npc: dict[Any, set[Any]] = field(default_factory=dict)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.crimes_by_id.clear()
+        self.crime_entries_by_id.clear()
+        self.settled_crimes.clear()
+        self.restituted_crimes.clear()
+        self.law_started_crimes.clear()
+        self.seen_ids_by_npc.clear()
 
 
 class NpcCrimes:
@@ -61,16 +84,60 @@ class NpcCrimes:
         self._tasks.add(pending)
         pending.add_done_callback(self._tasks.discard)
 
+    def _sync_index(self) -> _NpcCrimesIndex | None:
+        if not isinstance(self.chronicle, Chronicle):
+            return None
+        idx = getattr(self, "_index", None)
+        if idx is None:
+            idx = self._index = _NpcCrimesIndex()
+        if idx.branch != self.chronicle.branch:
+            idx.reset(self.chronicle.branch)
+        branch, head, entries = self.chronicle.entries_since(idx.seq)
+        if branch != idx.branch or head < idx.seq:
+            idx.reset(branch)
+            branch, head, entries = self.chronicle.entries_since(0)
+            idx.branch = branch
+        for seq, fact in entries:
+            kind = fact.get("fact")
+            if kind == "npc_crime":
+                cid = fact.get("id")
+                idx.crimes_by_id.setdefault(cid, fact)
+                idx.crime_entries_by_id.setdefault(cid, []).append((seq, fact))
+            elif kind == "npc_crime_settled":
+                idx.settled_crimes.add(fact.get("crime"))
+            elif kind == "npc_crime_restitution":
+                idx.restituted_crimes.add(fact.get("crime"))
+            elif kind == "npc_crime_reaction":
+                if fact.get("reaction") == "fight" and fact.get("role") == "law":
+                    idx.law_started_crimes.add(fact.get("crime"))
+            elif kind == "npc_crime_seen":
+                idx.seen_ids_by_npc.setdefault(fact.get("npc"), set()).add(fact.get("crime"))
+        idx.seq = head
+        return idx
+
     def facts(self) -> list[Fact]:
         return self.chronicle.facts("npc_crime")
 
     def crime(self, crime: str) -> Fact | None:
+        if (idx := self._sync_index()) is not None:
+            return idx.crimes_by_id.get(crime)
         return next((f for f in self.facts() if f.get("id") == crime), None)
 
     def settled(self, crime: str) -> bool:
+        if (idx := self._sync_index()) is not None:
+            return crime in idx.settled_crimes
         return any(f.get("crime") == crime for f in self.chronicle.facts("npc_crime_settled"))
 
     def seen(self, npc: str) -> list[Fact]:
+        if (idx := self._sync_index()) is not None:
+            ids = idx.seen_ids_by_npc.get(npc.upper())
+            if not ids:
+                return []
+            matched = [
+                entry for cid in ids for entry in idx.crime_entries_by_id.get(cid, ())
+            ]
+            matched.sort(key=lambda pair: pair[0])
+            return [fact for _, fact in matched]
         ids = {
             f.get("crime") for f in self.chronicle.facts("npc_crime_seen")
             if f.get("npc") == npc.upper()
@@ -458,6 +525,8 @@ class NpcCrimes:
                 log.debug("NPC crime %s reaction of %s: %s", crime["id"], witness, error)
 
     def _law_started(self, crime: str) -> bool:
+        if (idx := self._sync_index()) is not None:
+            return crime in idx.law_started_crimes
         return any(
             f.get("crime") == crime and f.get("reaction") == "fight" and f.get("role") == "law"
             for f in self.chronicle.facts("npc_crime_reaction")
@@ -493,8 +562,13 @@ class NpcCrimes:
             crime["kind"] != "theft" or not crime["owner"] or not crime["item"]
             or crime["count"] <= 0 or key in self._reclaiming
             or (generation, crime["id"]) in self._restitution_started
-            or any(f.get("crime") == crime["id"] for f in self.chronicle.facts("npc_crime_restitution"))
         ):
+            return
+        idx = self._sync_index()
+        if idx is not None:
+            if crime["id"] in idx.restituted_crimes:
+                return
+        elif any(f.get("crime") == crime["id"] for f in self.chronicle.facts("npc_crime_restitution")):
             return
         self._reclaiming.add(key)
         self._spawn(self._reclaim(crime, fighter, generation, action_id))

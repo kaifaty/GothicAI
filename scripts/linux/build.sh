@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Builds the game of the Linux x64 release archive (.github/workflows/release.yml, docs/development.md):
-#   OpenGothic/build/opengothic/Gothic2Notr               the game with the AI bridge
-#   OpenGothic/build/opengothic/content-convert           the base and video converter (a dependency of the game)
-#   OpenGothic/ai_bridge/storygraph/build/storygraph      the offline story graph converter
-#   OpenGothic/ai_bridge/storygraph/build/storygraph-ou   the packaged server's native OU reader
+#   Jivat/build/jivat/Gothic2Notr               the game with the AI bridge
+#   Jivat/build/jivat/content-convert           the base and video converter
+#   Jivat/ai_bridge/storygraph/build/storygraph      the offline story graph converter
+#   Jivat/ai_bridge/storygraph/build/storygraph-ou   the packaged server's native OU reader
 #
 # For the players' archive, not for development: scripts/build-engine.sh stays the everyday build. The
 # differences are only flags given here, so the engine's CMakeLists.txt is the same for every system:
@@ -38,25 +38,25 @@ flags=(
   '-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG'
   "-DCMAKE_EXE_LINKER_FLAGS=$static_runtime"
   "-DCMAKE_SHARED_LINKER_FLAGS=$static_runtime"
-  '-DOPENGOTHIC_ENABLE_LTO=ON'
+  '-DJIVAT_ENABLE_LTO=ON'
 )
 parallel=()
 if [[ -n "${JOBS:-}" ]]; then parallel=(--parallel "$JOBS"); fi
 
-engine="$ROOT/OpenGothic"
+engine="$ROOT/Jivat"
 graph="$engine/ai_bridge/storygraph"
 # Ninja keeps compiling the other objects after an error (-k 0): one failed build reports every broken file.
-cmake -S "$engine" -B "$engine/build" "${flags[@]}"
-cmake --build "$engine/build" --target Gothic2Notr ${parallel[@]+"${parallel[@]}"} -- -k 0
+cmake -S "$engine" -B "$engine/build" -DJIVAT_BUILD_TOOLS=ON "${flags[@]}"
+cmake --build "$engine/build" --target Gothic2Notr content-convert ${parallel[@]+"${parallel[@]}"} -- -k 0
 cmake -S "$graph" -B "$graph/build" "${flags[@]}"
 cmake --build "$graph/build" --target storygraph storygraph-ou ${parallel[@]+"${parallel[@]}"} -- -k 0
 
-out="$engine/build/opengothic"
-built=("$out/Gothic2Notr" "$out/content-convert" "$graph/build/storygraph" "$graph/build/storygraph-ou")
+out="$engine/build/jivat"
+built=("$out/Gothic2Notr" "$out/content-convert" "$out/gothic2-import" "$graph/build/storygraph" "$graph/build/storygraph-ou")
 for file in "${built[@]}"; do
   [[ -x "$file" ]] || { echo "the build finished without $file" >&2; exit 1; }
 done
-# This fork, not a stock OpenGothic: the AI bridge reads its server address from GOTHIC_AI_URL.
+# This fork, not a stock Jivat: the AI bridge reads its server address from GOTHIC_AI_URL.
 if ! grep -q GOTHIC_AI_URL "$out/Gothic2Notr"; then
   echo "$out/Gothic2Notr has no AI bridge (GOTHIC_AI_URL not found)" >&2
   exit 1

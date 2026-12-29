@@ -109,7 +109,7 @@ class TestFracture(unittest.TestCase):
                 Path(command[2]).write_text(self.source)
 
             with (patch.dict(os.environ, {"GOTHIC_DIR": str(root / "game"),
-                                          "OPENGOTHIC_FRACTURE": str(root / "stock-fracture")}),
+                                          "JIVAT_FRACTURE": str(root / "stock-fracture")}),
                   patch.object(Path, "open", own_open),
                   patch.object(fracture.subprocess, "run", side_effect=extractor) as convert,
                   patch.object(fracture, "fracture", return_value=(self.v1, 8 / 6, 1)) as cut,

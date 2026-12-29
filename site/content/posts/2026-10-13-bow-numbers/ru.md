@@ -77,9 +77,9 @@ Gothic2.exe. Вблизи он 100% и к 15 м спускается до нав
 В планах: стоит ли NPC целиться в голову и проверка баланса с прицелом живого игрока вместо бота.
 
 Поиграть пока нельзя: проект запускается из исходников на macOS и требует своей копии Gothic II: Ночь
-Ворона. Движок — [OpenGothic](https://github.com/Try/OpenGothic). Устройство и замеры описаны в
+Ворона. Jivat Engine основан на [OpenGothic](https://github.com/Try/OpenGothic). Устройство и замеры описаны в
 [`docs/manual-aim.md`](https://github.com/kaifaty/GothicAI/blob/main/docs/manual-aim.md), числа лежат в
-[`archery.cpp`](https://github.com/kaifaty/GothicAI/blob/main/OpenGothic/common/game/archery.cpp) и
-[`damagecalculator.cpp`](https://github.com/kaifaty/GothicAI/blob/main/OpenGothic/common/game/damagecalculator.cpp).
+[`archery.cpp`](https://github.com/kaifaty/GothicAI/blob/main/Jivat/common/game/archery.cpp) и
+[`damagecalculator.cpp`](https://github.com/kaifaty/GothicAI/blob/main/Jivat/common/game/damagecalculator.cpp).
 Шортс снят на [тестовом стенде](https://github.com/kaifaty/GothicAI/tree/main/scripts/bench) и нарисован
 с помощью [`shorts/explain`](https://github.com/kaifaty/GothicAI/tree/0061fde837235378936b735d9669f20bfeef56f8/shorts/explain).

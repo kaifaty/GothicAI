@@ -4,7 +4,7 @@
 
 ## Source and base
 
-The base is main `9a72c18c388c72d7c30ea6cad21da2a09d2dab46` with tempo input from the parent branch `23adda065` (PR #843); tree `OpenGothic/`: `5bea2c6f9bc183b766594ae5d07196ff8d2ed564`. From one build obtained runner, contract, game and content-convert.
+The base is main `9a72c18c388c72d7c30ea6cad21da2a09d2dab46` with tempo input from the parent branch `23adda065` (PR #843); tree `Jivat/`: `5bea2c6f9bc183b766594ae5d07196ff8d2ed564`. From one build obtained runner, contract, game and content-convert.
 
 - Base: `032e902aee6fef6ccc54fd01fdc4f018e0a2cb80ed470cdae2e79d5ee150b14b`; format: `aece012711c9320c2e633d166168f2d705c346deef72d365496601e1a82966ca`.
 - Runner ten-part comparison: SHA-256 `27b96fe527b3631b6217c5f7885c07fef37b378d962004833f01bd520442001a`.

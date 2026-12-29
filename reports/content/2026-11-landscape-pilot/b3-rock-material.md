@@ -34,8 +34,8 @@ Source: [note-book](../../engine/2026-11-12-world-detail/research/terrain_materi
 
 ## Engine capabilities
 
-- Material by name of textures: `materials/materials.json` - color maps, normal and ORM, `scale`, `antitile`. The data of the material in the shader - `Bucket` (`OpenGothic/shader/scene.glsl`), fills in `drawbuckets.cpp`.
-- Shader `OpenGothic/shader/materials/main.frag` writes G buffer; normal from the card is built on the screen derivatives of the position and UV (`mappedNormal`), there are no tangents in the top. The world position of the pixel in this passage is.
+- Material by name of textures: `materials/materials.json` - color maps, normal and ORM, `scale`, `antitile`. The data of the material in the shader - `Bucket` (`Jivat/shader/scene.glsl`), fills in `drawbuckets.cpp`.
+- Shader `Jivat/shader/materials/main.frag` writes G buffer; normal from the card is built on the screen derivatives of the position and UV (`mappedNormal`), there are no tangents in the top. The world position of the pixel in this passage is.
 - What's not: projections across the world, second layer of material, major variation. The color of the top of the world mesh is free (not used in the frame), but the format of the pieces is now changing in step D3 No new data is added to the top with this step.
 - Reflected light takes the color of the material by sweeping the mesh; how he's going to behave with projection, figure out the problem 1.
 
@@ -80,7 +80,7 @@ Spare from the sample: `rock_face_03` (stone without layers), a set of boulders 
 
 ##  1 task: What happened
 
-2026-11-13.  `"projection": {"tile_m": 5.75}` recording field: record cards are taken by world position, `tile_m` meters of the world for repeat; `scale` fails. Code - [`material_projection.glsl`](../../../OpenGothic/shader/materials/material_projection.glsl), parsing and failure - `resources_textures.cpp`, `Material`, flag `BK_PROJECTION` in `drawbuckets.cpp`; how to do this: Projecting "the World" in [material](../../../docs/own-content-textures.md#maps-and-render).
+2026-11-13.  `"projection": {"tile_m": 5.75}` recording field: record cards are taken by world position, `tile_m` meters of the world for repeat; `scale` fails. Code - [`material_projection.glsl`](../../../Jivat/shader/materials/material_projection.glsl), parsing and failure - `resources_textures.cpp`, `Material`, flag `BK_PROJECTION` in `drawbuckets.cpp`; how to do this: Projecting "the World" in [material](../../../docs/own-content-textures.md#maps-and-render).
 
 **Approach.**
 - Two planes (Quilez): the main and middle axis of normal, the proportion of `clamp((|n| − 0,577)/0,423)` squared; the share below 1/64 is zeroed, both shares are recalculated the same (on 45° - exactly 0,5 and 0,5), so the second plane is selected only on the faces of 37–53° from the axis, otherwise one sample per card.
@@ -114,7 +114,7 @@ Spare from the sample: `rock_face_03` (stone without layers), a set of boulders 
 |---|---|---|
 | Scene, 1 I pair | 2,45 (two-level shots, p95 3,23 – warming up) | 2,79 |
 | Scene, 2 I pair | 2,78 | 2,83 |
-| Scene, couple with `OPENGOTHIC_GPU_PASSES=1` | 2,75 | 2,98 |
+| Scene, couple with `JIVAT_GPU_PASSES=1` | 2,75 | 2,98 |
 |  `GBuffer` pass in the same pair | 0,358 | 0,418 |
 
 Projection adds G buffer pass 0,06 ms (+16 %); the remaining passes in this pair diverge by the amount of noise (−0,13…+0,03 ms). By frame, the entire difference in 0,01–0,05 ms in the second pair, in pairs broken down - 0,23 ms, of which 0,06 — G buffer; repeats one by one, the spread between launches of the same set - up to 0,3 ms.  1920×1080 resolution, not 2560×1440 frames: screen Ryzen 1920×1080.
@@ -130,7 +130,7 @@ How measured: the test environment window on the Ryzen desktop was frame per sec
            "orm": "landscape_fringe/orm.dds", "tile_m": 2, "top": [0.20, 0.40], "bottom": [0.14, 0.26]}
 ```
 
-`top`  `bottom` is the proportion of v from the top edge (v = 0) and from the foot (v = 1): all the way to the first, bundles to the second; one-off.  `STRIPS` tests: `STEIN_02` has only `top` 0,20/0,40,  `STEIN_04` `top` 0,17/0,33 and `bottom` 0,14/0,26. Code - [`material_projection.glsl`](../../../OpenGothic/shader/materials/material_projection.glsl), parsing - `resources_textures.cpp`, `Material::Fringe`, flag `BK_FRINGE` in `drawbuckets.cpp`; how to do it – the "grass on the edge" item in [material](../../../docs/own-content-textures.md#maps-and-render).
+`top`  `bottom` is the proportion of v from the top edge (v = 0) and from the foot (v = 1): all the way to the first, bundles to the second; one-off.  `STRIPS` tests: `STEIN_02` has only `top` 0,20/0,40,  `STEIN_04` `top` 0,17/0,33 and `bottom` 0,14/0,26. Code - [`material_projection.glsl`](../../../Jivat/shader/materials/material_projection.glsl), parsing - `resources_textures.cpp`, `Material::Fringe`, flag `BK_FRINGE` in `drawbuckets.cpp`; how to do it – the "grass on the edge" item in [material](../../../docs/own-content-textures.md#maps-and-render).
 
 **Weight.**
 - Where: d – the proportion of v from the edge. `t = (d − сплошь)/(конец − сплошь)`: less 0 is grass, from 0 to 1 is the zone of beams, then stone.
@@ -190,7 +190,7 @@ The place of grass is checked with the sample layout (pixels of the original on 
 
 | Run |  UV messes | projection | Projection and edge |
 |---|---|---|---|
-| Frame, `OPENGOTHIC_GPU_PASSES=1` | 2,52 | 2,65; 2,54 | 2,57; 2,53 |
+| Frame, `JIVAT_GPU_PASSES=1` | 2,52 | 2,65; 2,54 | 2,57; 2,53 |
 |  `GBuffer` pass is also there | 0,315 | 0,380; 0,364 | 0,379; 0,375 |
 | Undistributed footage | 2,54 | 2,58 | 2,44 |
 | Slots (`-bl 0`): frame / `GBuffer` | — | 4,03 / 1,020 | 4,14 / 0,942 |
@@ -235,7 +235,7 @@ On top is one repeat, 4 × 4 m. Below - a layout of the wall 8 m: a solid band 1
 
 ### Colour calibration
 
-Original `OPENGOTHIC_CONTENT=`, "now" — `rock-fringe-2`. Average R / G / B and brightness in linear RGB frame, ratios are original/layer. Fences: average brightness within 10 %, scattering — 25 %. Table shot in 3 circle on the entire band, all sets - again. The numbers of 1 and 2 circles are taken on a part of the band and lie [below](#1-and-2-circles-cause-of-pallor-and-trial) as history: they cannot be compared with this table.
+Original `JIVAT_CONTENT=`, "now" — `rock-fringe-2`. Average R / G / B and brightness in linear RGB frame, ratios are original/layer. Fences: average brightness within 10 %, scattering — 25 %. Table shot in 3 circle on the entire band, all sets - again. The numbers of 1 and 2 circles are taken on a part of the band and lie [below](#1-and-2-circles-cause-of-pallor-and-trial) as history: they cannot be compared with this table.
 
 | View, pixels | Set | Average R / G / B | Brightness | Scattering | Original/layer, R / G / B | Brightness | Scattering |
 |---|---|---|---|---|---|---|---|
@@ -501,3 +501,251 @@ How to improve the plan when the arrangement or shape will touch:
 - **A bunch full of inflections.** Now 385 beams on the 300 m rib height 25–50 cm; these are rare bushes, not overgrown edges.
 - **Length in clusters:** long leaves in the middle of the heap, short at the edges and between the heaps ([higher](#the-veil-of-heaps-where-the-gaps-come-from)). A mixture of long and short forms is already there, but length chooses chance, not place in a bunch.
 - **Dry stems:** now it's 5 percent of grass on cards; there is no separate shape with sticking dry stems.
+
+## Projected rock candidate v2 (#2761)
+
+Staging only. The [joint pilot](#joint-pilot-2764) ruled out rollout. The local package is
+`.bench-out/relief/candidate/`. It has no installation or acceptance decision.
+All three pilot keys (`NW_NATURE_STEIN_02/03/04.TGA`) share the same maps,
+world origin, period and height parameters. No geometry or collision data changes.
+
+Goal: reduce repeated horizontal blocks without losing the close cracks, the
+warm grey-brown palette or the outline. Check the same wall in direct and low
+sun, the edge under the grass, the distant ledge and the bandit camp arch.
+
+Use the 4K [Poly Haven marble_cliff_03](https://polyhaven.com/a/marble_cliff_03)
+scan (CC0), including diffuse, OpenGL normal, ARM and displacement. The reference
+albedo is the colour-matched 4K DDS from the [material probe](layers-probe.md).
+Keep both inputs and generated DDS outside Git.
+
+```sh
+uv run --no-project --with numpy --with scipy --with pillow python scripts/content/rock_relief.py \
+  "$SCAN_DIR" "$PILOT_ALBEDO_DDS" "$NEW_OUTPUT"
+```
+
+A 5.75 m scan repeats twice per axis over 11.5 m, preserving 1.404 mm per
+texel at 8192². The material contract gives each map a single period. A tint
+alone would leave identical cracks every 5.75 m. Two periodic shears shift
+the beds along and across the grain with no random per-face choices. The
+same coordinates drive all maps and the Jacobian transforms the tangent slopes.
+The deformations preserve area, keep horizontal beds and wrap at 11.5 m.
+
+- Broad weathering varies linear RGB and roughness over metre scales.
+- Geometry uses the 1st–99th percentile range of the scan height, filtered
+  with a 6 mm Gaussian and packed in ORM alpha. The range is 24 cm, centered at 0.5.
+- DXT5nm combines the filtered height gradient in physical units with the scan's
+  high-frequency slope residual. The smooth surface used by the resolve shader
+  still needs the broad slope for lighting after geometry fades.
+
+The candidate uses existing SDK fields. A longer variation period costs
+four times as many texels. The three 14-level DDS files total 213.3 MiB.
+Encoding block rows in stripes bounds temporary palette memory. A 256²
+control produced identical bytes for BC1, DXT5nm and BC3 with linear alpha.
+Mean decoded RGB (8-bit, 1024² preview) was 96.25/83.19/58.26 versus
+96.30/83.18/58.20 in the reference. On the height preview the correlation
+at the old 5.75 m period fell from 1 to 0.409 horizontally and 0.126
+vertically. Mean absolute differences across the wrap were 2.24/1.83
+levels versus 2.32/2.44 between interior neighbours.
+
+**In-game handoff.** The same #2760 executable in full projection mode
+rendered both packages at 2560×1440 with TAA and confirmed the candidate
+loaded all three 8K maps. Local pairs live under `.bench-out/relief/`
+(`day-*-pair.jpg` and `low-*-pair.jpg`, reference left, candidate right).
+The road wall, ledge and arch use the [rock route](../../../scripts/bench/landscape-rock-material.bench)
+waypoints at 12:00 and 17:30. Repeated cracks are less regular on the
+ledge. The silhouette of the arch is intact and small fractures remain
+visible under the grass. In the close crop mean RGB changed from
+76/66/49 to 80/69/51 at noon and from 66/71/71 to 66/71/71 at low sun.
+No background leak was visible through the projected wall on the oblique
+view. A dark line along the separate ground material and triangular shadows
+remain visible on the road wall. Check that boundary during integration.
+This comparison does not establish a performance budget or user acceptance.
+
+Candidate v2 SHA-256, in albedo, normal and ORM order:
+
+```
+d054d12c004de8c237bc4d55eda9aa2ffbf2c0662799b0d92217f948c81c24a9
+0a14eadc2da3abf0466e70162c99043b3b56307a96c99ab04089cd47b6d07f6d
+d95f145d17bcf252e67d49058707921728ad65629737d7474d6fcabf282915cf
+```
+
+## Joint pilot (#2764)
+
+**Keep the installed rock materials.** The 4K projection comparison exceeded
+the GPU budget on two views. The [later 8K comparison](#optimized-8k-comparison-2857) missed the slide target.
+A dark line also appears at the road where displaced stone
+meets flat soil. Keep projected relief available for explicit static
+material records only. No package was installed and no owner acceptance
+or manifest change was recorded.
+
+### Comparison and rollback
+
+Use the original NEWWORLD triangles, Vulkan, TAA, 2560×1440, landscape
+blend, grass level 2, automatic grass assignment off and displacement on.
+Both runs used the #2763 executable. The control copies the installed
+overlay's six `NW_NATURE_` entries and their maps, leaving the original
+game's three rock textures in place. The candidate adds only the three
+v2 records above, with the existing 4 m grass fringe on 02 and 04.
+Both roots omit unrelated content. No mesh replacements or scattered
+tufts were added.
+
+Start the game with the candidate content root, then restart with the
+saved control root. This exercised rollback. The log showed nine entries
+and three 8192² rock textures followed by six entries and no 8K rock
+loads. Both routes finished. Peak device use was 4215 and 4002 MiB
+respectively. These functional runs do not establish frame costs.
+
+Use [the rock route](../../../scripts/bench/landscape-rock-material.bench)
+at noon with seed 73013. Local captures are in
+`.bench-out/relief/{live2764,pilot2764}` with the route in `pilot.bench`
+one directory above. In the paired previews the control is on the left.
+
+- Road views 2 and 3 lose the mirrored pattern and keep fine cracks in
+  oblique light. The candidate is lighter and less mottled. There is a
+  dark contact line at the foot of the wall even with terrain blending.
+- From the near ledge slide 302 cm along X in 3 s, keeping the viewing
+  direction fixed. The start, middle and end frames retain the grass edge
+  and rock layers. A triangular shadow remains on the grass. The #2762
+  out-and-back flight also crossed the 8–16 m fade without an obvious
+  pattern change in the sampled frames. These samples cannot exclude
+  brief shimmer. The distant ledge has less conspicuous repetition.
+- The arch keeps its opening and outline. The large rock to the right
+  also changes appearance. No broad highlight flash was apparent.
+- Outside the tuning area, use `goto pos 23244 997.9 -10263.6` and
+  `cam at 23244 1150 -10264 23469 1129 -10208` in the valley near Xardas.
+  The very close shaded wall resolves fractures in place of blurred
+  bands. Foliage partly obscures it. At 17:30 shadows limit the highlight
+  check. [City road view 4](../../../scripts/bench/landscape-pilot.bench)
+  at the same hour retains the distant skyline.
+
+### Budget and scope
+
+The [exclusive RTX 3080 comparison](../../../docs/own-content-textures.md#rock-projection-cost)
+isolated projection on the same 4K material at 5.75 m per repeat. It
+measures the technique before the 8K package and fringe changes. The
+reference uses projected height with UV shading. The limit is +0.20 ms
+for the median per-frame sum of displacement and resolve passes on
+**each** view. Positive headroom means time left before 8.33 ms.
+
+| View | Surface delta (ms) | Full GPU p50 / p95 (ms) | p95 headroom (ms) |
+|---|---:|---:|---:|
+| Road | +0.151 | 7.575 / 7.775 | +0.555 |
+| Ledge | +0.293 | 7.669 / 8.054 | +0.276 |
+| Slide | +0.282 | 8.004 / 8.340 | −0.010 |
+
+Keep the existing boulders and cave interiors. Neither has a dedicated
+acceptance pass. Retain layered ground and ruts without displacement,
+authored UV on paving and masonry, compatible POM on trim, and local UV on
+props and characters. See the [surface matrix](../../../docs/own-content-textures.md#choosing-relief-by-surface).
+The temporary routing controls stayed outside the shipped sources. No
+screen-space displacement pass or player algorithm selector was added.
+Reconsider rock rollout when the edge is sealed and all three views meet
+the surface budget with stable lighting in motion.
+
+## Optimized 8K comparison (#2857)
+
+**Keep the installed set.** After #2855 and #2856, two views meet the
++0.20 ms surface limit. The slide exceeds it by 0.0362 ms. The full
+GPU frame at p95 on that view exceeds 8.33 ms by 0.5092 ms.
+
+### Method
+
+One benchmark build from `2636c779a` with a temporary shading control,
+one exclusive RTX 3080 booking, Vulkan, TAA, 2560×1440. Both modes use
+the same nine-entry pilot package on original NEWWORLD geometry, noon,
+seed 73013, landscape blending, grass level 2, automatic grass assignment
+off, visibility tile binning on and POM off. The logs confirm all three
+8192² maps in each run. Both use a shared 11.5 m world height field,
+24 cm range, center 0.5, subdivision cap 8 and the 4 m fringe on 02 and 04.
+Both keep the projected tile classification. A uses mesh UV scale 2/2/1
+for rock albedo, normal and ORM. B projects all three maps. Only the
+benchmark copy contained the switch.
+
+Use [the rock views](../../../scripts/bench/perf-rock.bench) with 20 s
+warm-up and a 5 s sample at each static view. After the ledge, shift the
+camera and target 2 cm along X, settle for 590 ms, then slide both 3 m
+along X over 5 s. The oblique and out-and-back fade captures follow the
+timed segments. Local artifacts are under `.bench-out/relief/` in
+`uv2857`, `tri2857` and `route2857.bench`.
+
+### Results
+
+All times in ms. For each completed frame with valid GPU timestamps,
+sum every `VisBuffer-Disp*` and `VisBuffer-Resolve*` duration, then take
+the median of those sums. Delta is B minus A before rounding. Headroom
+is 8.33 minus full GPU p95. Peak device use across the whole run was
+4059 MiB in A and 3937 MiB in B.
+
+| View | Mode | Frames | Surface | Delta | GPU p50 | GPU p95 | Headroom |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Road | A | 642 | 1.17555 | — | 7.52435 | 7.79976 | +0.53024 |
+| Road | B | 614 | 1.31493 | +0.13938 | 7.93934 | 8.19786 | +0.13214 |
+| Ledge | A | 641 | 1.44083 | — | 7.62358 | 7.87955 | +0.45045 |
+| Ledge | B | 613 | 1.57389 | +0.13306 | 7.95251 | 8.20224 | +0.12776 |
+| Slide | A | 641 | 1.41651 | — | 7.51421 | 7.99338 | +0.33662 |
+| Slide | B | 586 | 1.65274 | +0.23622 | 8.25906 | 8.83924 | −0.50924 |
+
+Grouping by elapsed second from the first sampled slide frame gives
+surface deltas of +0.208, +0.236, +0.218, +0.254 and +0.281 ms. In the
+last second the median resolve delta reaches +0.285 ms. Displacement
+medians differ by less than 0.003 ms in every interval. These are
+time windows with different frame counts, not paired pixels. Investigate
+resolve near the end of the slide first. The full-frame difference
+also includes unrelated passes. One ordered pair cannot isolate the
+effect of each optimization. The earlier 4K run used different maps,
+routing and fringe settings and cannot serve as this run's baseline.
+
+Compared with the #2764 captures, fine cracks and the grass boundary
+remain visible at the ledge and slide end. No new opening is apparent
+at the oblique angle. The known triangular shadow on the grass remains.
+The narrow dark contact with soil is still visible along the road.
+Samples near 8, 12 and 16 m in both directions agree with the #2762
+pattern and band placement. Still frames cannot rule out transient
+shimmer. No installed asset or acceptance status changed.
+
+## Shared projection gradients (#2857)
+
+**All three views meet the +0.20 ms surface limit.** Keep the installed
+materials. The road contact still needs work and the full GPU frame on
+the slide exceeds 8.33 ms at p95 in both modes.
+
+The projected resolve now computes the original position and its two
+gradients once for the grass boundary and rock maps. The heavy shader
+with all maps emits three matrix-vector products for the base triangle
+in SPIR-V, down from six. This count does not predict driver timings.
+
+One build from `0f15e2c88` plus this change and a temporary UV control
+ran A then B in one exclusive RTX 3080 session. We repeated the
+[8K protocol](#optimized-8k-comparison-2857) on original NEWWORLD geometry
+with the same route, warm-up, noon light, Vulkan, TAA and 2560×1440.
+Both modes used 8192² albedo, normal and ORM, 11.5 m repeat, 24 cm height
+range centered at 0.5, subdivision cap 8 and 4 m grass fringe on 02 and 04.
+Only shading changed from mesh UV (A) to world projection (B).
+Peak device use was 4025 MiB for A and 4015 MiB for B.
+
+Times in ms. Surface is the median of per-frame sums of all
+`VisBuffer-Disp*` and `VisBuffer-Resolve*` passes on valid frames.
+Delta uses unrounded medians within this pair. Headroom is 8.33 minus
+full GPU p95.
+
+| View | Mode | Frames | Surface | Delta | GPU p50 | GPU p95 | Headroom |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Road | A | 618 | 1.18170 | — | 7.88891 | 8.10506 | +0.22494 |
+| Road | B | 605 | 1.24928 | +0.06758 | 8.00563 | 8.25487 | +0.07513 |
+| Ledge | A | 619 | 1.47258 | — | 7.88096 | 8.13097 | +0.19903 |
+| Ledge | B | 611 | 1.63533 | +0.16275 | 7.89805 | 8.25874 | +0.07126 |
+| Slide | A | 601 | 1.44323 | — | 8.10707 | 8.36787 | −0.03787 |
+| Slide | B | 586 | 1.60682 | +0.16358 | 8.34474 | 8.65286 | −0.32286 |
+
+The five one-second slide windows added 0.161, 0.152, 0.146, 0.177
+and 0.188 ms to surface time. Resolve accounts for most of the gap.
+The UV baseline also changed between sessions, so the two series cannot
+isolate the speedup from reusing gradients.
+
+Against the prior projected captures, cracks and the grass edge stay
+in place at the ledge and slide end. The oblique edge shows no new gap.
+The triangular shadow on the grass and dark line along the road remain.
+The outward and return samples at 8, 12 and 16 m match the earlier fade
+pattern. Still frames cannot exclude brief shimmer. The comparison
+control stayed outside the product. Local captures and profiles are in
+`.bench-out/relief/{uvgrad,trigrad}` alongside `route2857.bench`.

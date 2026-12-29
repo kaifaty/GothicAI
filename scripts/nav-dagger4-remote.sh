@@ -56,8 +56,8 @@ export NAVLIVE_DEADLINE="$(($(date +%s) + 7000))"
 export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 OPENGOTHIC_BODY_TRACE=0
-unset OPENGOTHIC_NAV_JOURNEY_MEMORY OPENGOTHIC_NAV_FAMILIAR_MAP
+export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 JIVAT_BODY_TRACE=0
+unset JIVAT_NAV_JOURNEY_MEMORY JIVAT_NAV_FAMILIAR_MAP
 round_exports="$(python3 - "$source/scripts" "$task" "$live" <<'LIVE_R1_ENV'
 from pathlib import Path
 import shlex
@@ -69,7 +69,7 @@ from nav_dagger4_round import round_environment
 if shutil.disk_usage(live).free < 26 * 1024**3:
     raise ValueError('Live R1 needs 26 GiB free including its build reserve')
 values = round_environment(task)
-values.update(OPENGOTHIC_BASE_CACHE=str(live / 'base-cache'), OPENGOTHIC_BASE_STORE=str(live / 'base-store'))
+values.update(JIVAT_BASE_CACHE=str(live / 'base-cache'), JIVAT_BASE_STORE=str(live / 'base-store'))
 for key, value in values.items():
     print(f'export {key}={shlex.quote(value)}')
 LIVE_R1_ENV
@@ -327,7 +327,7 @@ print(json.dumps(dict(event="dagger4_round1_collection_preserved", **counts)))
 TRAIN_CHECK
 TRAIN_INPUTS
   rsync -a --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.pytest_cache --exclude=.git \
-    "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+    "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
   rsync -rt --no-links "$ROOT/reports/navigation/2026-10-22-demos-v5/manifest.json" "$queue_host:$task/input/v5-compact.json"
   ssh "$queue_host" "mkdir -p '$task/source/reports/navigation/2026-10-31-eval-screen'"
   rsync -rt --no-links "$ROOT/reports/navigation/2026-10-31-eval-screen/eval-screen.jsonl" \
@@ -344,8 +344,8 @@ export TMPDIR="$task/tmp" UV_CACHE_DIR="$HOME/.cache/uv"
 export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
 export OMP_NUM_THREADS=6 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 OPENGOTHIC_BODY_TRACE=0
-unset OPENGOTHIC_NAV_JOURNEY_MEMORY OPENGOTHIC_NAV_FAMILIAR_MAP
+export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 JIVAT_BODY_TRACE=0
+unset JIVAT_NAV_JOURNEY_MEMORY JIVAT_NAV_FAMILIAR_MAP
 round_exports="$(python3 - "$task" <<'ROUND_ENVIRONMENT'
 from pathlib import Path
 import shlex
@@ -377,13 +377,13 @@ done
 "$python" -X faulthandler -B -m pytest -q -p no:cacheprovider --basetemp "$task/tmp/restart-tests" \
   scripts/tests/test_nav_bc_data.py scripts/tests/test_nav_bc_train.py scripts/tests/test_nav_rl.py
 source "$task/source/scripts/ryzen-build.sh"
-ryzen_cmake -S OpenGothic -B "$task/build" -G Ninja "${RYZEN_CACHE_FLAGS[@]}" \
+ryzen_cmake -S Jivat -B "$task/build" -G Ninja "${RYZEN_CACHE_FLAGS[@]}" \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-  -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+  -DJIVAT_JOLT_X86=x86-64-v3 \
   -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
 ryzen_cmake --build "$task/build" --target gothic-body-runner gothic-navpolicy-contract --parallel 3
-"$task/build/opengothic/gothic-navpolicy-contract" --live-format
-"$task/build/opengothic/gothic-navpolicy-contract" --memory "$archive/smoke/policy.navbc"
+"$task/build/jivat/gothic-navpolicy-contract" --live-format
+"$task/build/jivat/gothic-navpolicy-contract" --memory "$archive/smoke/policy.navbc"
 "$python" -X faulthandler -B -I scripts/nav_dagger4_round.py --task "$task" --step 2
 RESTART_PHASE
   "$ROOT/scripts/gq" submit --class batch --threads 6 --cpu-quota 600% --mem 16G --gpu-mem 4G --max 2h \
@@ -397,7 +397,7 @@ set -euo pipefail
 task="$1"; archive="$2"; stage="$3"; phase="$4"
 df -h "$HOME" /mnt/shared
 test -f "$archive/smoke/passed"
-test -x "$task/build/opengothic/gothic-body-runner"
+test -x "$task/build/jivat/gothic-body-runner"
 test -x "$task/.venv/bin/python"
 if [[ "$stage" == calibrate ]]; then
   test -f "$archive/round1/phase-1/passed"
@@ -436,9 +436,9 @@ python3 -c 'import pathlib,shutil; assert shutil.disk_usage(pathlib.Path.home())
 mkdir -p "$task/input" "$archive/round1" "$archive/logs"
 ROUND_INPUTS
   rsync -rt --no-links --exclude=__pycache__ "$ROOT/scripts/" "$queue_host:$task/source/scripts/"
-  rsync -rt --no-links "$ROOT/OpenGothic/common/navdemos.cpp" "$queue_host:$task/source/OpenGothic/common/"
+  rsync -rt --no-links "$ROOT/Jivat/common/navdemos.cpp" "$queue_host:$task/source/Jivat/common/"
   if [[ "$stage" == calibrate ]]; then
-    rsync -rt --no-links "$ROOT/OpenGothic/tests/navpolicy_contract.cpp" "$queue_host:$task/source/OpenGothic/tests/"
+    rsync -rt --no-links "$ROOT/Jivat/tests/navpolicy_contract.cpp" "$queue_host:$task/source/Jivat/tests/"
   else
   ssh "$queue_host" "'$task/.venv/bin/python' -B -I - '$task' '${task%/*}/nav-demos-v4' '${task%/*}/nav-demos-v5' '/mnt/shared/gothic-ai/nav-demos-v5'" <<'ROUND_SELECT'
 import json
@@ -524,16 +524,16 @@ destination="$archive/round1/phase-$phase"
 exec > >(tee -a "$archive/logs/collect-r1-$phase.log") 2>&1
 export TMPDIR="$task/tmp" UV_CACHE_DIR="$HOME/.cache/uv"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export OPENGOTHIC_BODY_TRACE=0 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
-export OPENGOTHIC_NAV_JOURNEY_MEMORY=1
-unset OPENGOTHIC_NAV_FAMILIAR_MAP
+export JIVAT_BODY_TRACE=0 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+export JIVAT_NAV_JOURNEY_MEMORY=1
+unset JIVAT_NAV_FAMILIAR_MAP
 cd "$task/source"
 python="$task/.venv/bin/python"
 df -h "$HOME" /mnt/shared
 "$python" -X faulthandler -B -I -c 'import pathlib,shutil; assert shutil.disk_usage(pathlib.Path.home()).free >= 70*1024**3, "Collection needs 70 GiB free including its reserve"'
 indices="$("$python" -X faulthandler -B -I -c 'import sys; phase=int(sys.argv[1]); print(",".join(map(str,range((phase-1)*100,phase*100))))' "$phase")"
 "$python" -X faulthandler -B -I scripts/nav_rl.py drive --dagger-scenarios "$task/input/round1-train.jsonl" \
-  --indices "$indices" --runner "$task/build/opengothic/gothic-body-runner" \
+  --indices "$indices" --runner "$task/build/jivat/gothic-body-runner" \
   --assets "$HOME/gothic-ai/game" --save "$task/input/save.sav" \
   --cache "$task/smoke-cache" --links "$task/input/accepted-links.txt" \
   --jump-links "$task/input/jump-links.txt" --roads "$task/input/places.json" \
@@ -685,23 +685,23 @@ export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
 export UV_CACHE_DIR="$HOME/.cache/uv" TMPDIR="$task/tmp"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export OPENGOTHIC_BODY_TRACE=0 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
-export OPENGOTHIC_NAV_JOURNEY_MEMORY=1
-unset OPENGOTHIC_NAV_FAMILIAR_MAP
+export JIVAT_BODY_TRACE=0 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+export JIVAT_NAV_JOURNEY_MEMORY=1
+unset JIVAT_NAV_FAMILIAR_MAP
 python="$task/.venv/bin/python"
 cd "$task/source"
 test -f "$archive/round1/phase-1/passed"
 test ! -e "$archive/calibration/quick/passed"
 cmp "$task/input/round1-train.jsonl" "$archive/round1/round1-train.jsonl"
 source "$task/source/scripts/ryzen-build.sh"
-ryzen_cmake -S OpenGothic -B "$task/build" -G Ninja "${RYZEN_CACHE_FLAGS[@]}" \
+ryzen_cmake -S Jivat -B "$task/build" -G Ninja "${RYZEN_CACHE_FLAGS[@]}" \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-  -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+  -DJIVAT_JOLT_X86=x86-64-v3 \
   -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
 ryzen_cmake --build "$task/build" --target gothic-body-runner gothic-navpolicy-contract --parallel 3
 "$python" -X faulthandler -B -I scripts/nav_rl.py dagger-calibrate \
   --source "$archive/round1/phase-1" --output "$archive/calibration/offline" \
-  --weights "$archive/smoke/policy.navbc" --runner "$task/build/opengothic/gothic-navpolicy-contract"
+  --weights "$archive/smoke/policy.navbc" --runner "$task/build/jivat/gothic-navpolicy-contract"
 "$python" -X faulthandler -B -I - "$archive/calibration/offline/calibration.json" "$task/input/round1-train.jsonl" <<'CALIBRATE_OFFLINE'
 import json
 from pathlib import Path
@@ -722,9 +722,9 @@ print(json.dumps(dict(event="dagger4_offline_threshold_estimate", approximate=Tr
     note="Fixed phase-1 trajectories; changed interventions would change the visited states.",
     **result["estimate"])), flush=True)
 CALIBRATE_OFFLINE
-"$task/build/opengothic/gothic-navpolicy-contract" --memory "$archive/smoke/policy.navbc"
+"$task/build/jivat/gothic-navpolicy-contract" --memory "$archive/smoke/policy.navbc"
 "$python" -X faulthandler -B -I scripts/nav_rl.py drive --dagger-scenarios "$task/input/round1-train.jsonl" \
-  --indices 0,1,2,3,4,5 --runner "$task/build/opengothic/gothic-body-runner" \
+  --indices 0,1,2,3,4,5 --runner "$task/build/jivat/gothic-body-runner" \
   --assets "$HOME/gothic-ai/game" --save "$task/input/save.sav" \
   --cache "$task/smoke-cache" --links "$task/input/accepted-links.txt" \
   --jump-links "$task/input/jump-links.txt" --roads "$task/input/places.json" \
@@ -811,24 +811,24 @@ export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
 export UV_CACHE_DIR="$HOME/.cache/uv" TMPDIR="$task/tmp"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export OPENGOTHIC_BODY_TRACE=0 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
-export OPENGOTHIC_NAV_JOURNEY_MEMORY=1
-unset OPENGOTHIC_NAV_FAMILIAR_MAP
+export JIVAT_BODY_TRACE=0 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+export JIVAT_NAV_JOURNEY_MEMORY=1
+unset JIVAT_NAV_FAMILIAR_MAP
 python="$task/.venv/bin/python"
 cd "$task/source"
 test -f "$archive/calibration/passed"
 test ! -e "$archive/calibration/follow-check/passed"
 cmp "$task/input/round1-train.jsonl" "$archive/round1/round1-train.jsonl"
 source "$task/source/scripts/ryzen-build.sh"
-ryzen_cmake -S OpenGothic -B "$task/build" -G Ninja "${RYZEN_CACHE_FLAGS[@]}" \
+ryzen_cmake -S Jivat -B "$task/build" -G Ninja "${RYZEN_CACHE_FLAGS[@]}" \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-  -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+  -DJIVAT_JOLT_X86=x86-64-v3 \
   -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
 ryzen_cmake --build "$task/build" --target gothic-body-runner --parallel 3
 "$python" -B -m pytest -q -p no:cacheprovider --basetemp "$task/tmp/pytest-follow-check" \
   scripts/tests/test_nav_rl.py -k dagger
 "$python" -X faulthandler -B -I scripts/nav_rl.py drive --dagger-scenarios "$task/input/round1-train.jsonl" \
-  --indices 27,87 --runner "$task/build/opengothic/gothic-body-runner" \
+  --indices 27,87 --runner "$task/build/jivat/gothic-body-runner" \
   --assets "$HOME/gothic-ai/game" --save "$task/input/save.sav" \
   --cache "$task/smoke-cache" --links "$task/input/accepted-links.txt" \
   --jump-links "$task/input/jump-links.txt" --roads "$task/input/places.json" \
@@ -965,7 +965,7 @@ target.write_text(content)
 SELECT
 INPUTS
 rsync -a --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.git \
-  "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
 ssh "$queue_host" "cat > '$task/smoke.sh'" <<'PHASE'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -976,9 +976,9 @@ export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
 export UV_CACHE_DIR="$HOME/.cache/uv" TMPDIR="$task/tmp"
 export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export OPENGOTHIC_BODY_TRACE=0 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
-export OPENGOTHIC_NAV_JOURNEY_MEMORY=1
-unset OPENGOTHIC_NAV_FAMILIAR_MAP
+export JIVAT_BODY_TRACE=0 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+export JIVAT_NAV_JOURNEY_MEMORY=1
+unset JIVAT_NAV_FAMILIAR_MAP
 cd "$task/source"
 df -h "$HOME" /mnt/shared
 python="$task/.venv/bin/python"
@@ -988,9 +988,9 @@ uv pip install --python "$python" 'torch==2.9.1+cu128' --index-url https://downl
 "$python" -B -m pytest -q -p no:cacheprovider --basetemp "$task/tmp/pytest" \
   scripts/tests/test_nav_rl.py scripts/tests/test_nav_bc_data.py scripts/tests/test_nav_bc_train.py
 source "$task/source/scripts/ryzen-build.sh"
-ryzen_cmake -S OpenGothic -B "$task/build" -G Ninja "${RYZEN_CACHE_FLAGS[@]}" \
+ryzen_cmake -S Jivat -B "$task/build" -G Ninja "${RYZEN_CACHE_FLAGS[@]}" \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-  -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+  -DJIVAT_JOLT_X86=x86-64-v3 \
   -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
 ryzen_cmake --build "$task/build" --target gothic-body-runner gothic-navpolicy-contract --parallel 3
 "$python" -X faulthandler -B -I - "$task" <<'EXPORT'
@@ -1020,9 +1020,9 @@ with weights.open("rb") as stream:
 if exported["version"] != 3 or exported["preprocessing"]["navigation_memory_version"] != 4:
     raise ValueError("HD export must retain format 3 and select memory 4")
 EXPORT
-"$task/build/opengothic/gothic-navpolicy-contract" --memory "$task/smoke/policy.navbc"
+"$task/build/jivat/gothic-navpolicy-contract" --memory "$task/smoke/policy.navbc"
 "$python" -X faulthandler -B -I scripts/nav_rl.py drive --dagger-scenarios "$task/input/smoke-train.jsonl" \
-  --runner "$task/build/opengothic/gothic-body-runner" \
+  --runner "$task/build/jivat/gothic-body-runner" \
   --assets "$HOME/gothic-ai/game" --save "$task/input/save.sav" \
   --cache "$task/smoke-cache" --links "$task/input/accepted-links.txt" \
   --jump-links "$task/input/jump-links.txt" --roads "$task/input/places.json" \

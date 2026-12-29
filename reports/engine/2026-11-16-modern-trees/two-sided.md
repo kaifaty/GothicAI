@@ -94,9 +94,9 @@ Number: median brightness (0–255) of half of a card with holes; in brackets - 
 - **`flip` = `proper`** light-up 0,3. In the shadow of `flip` below the neighbor on 2–3. It's a place in a row, not a material: in sets where `flip` and `proper`, `pair` and `same`, `proper-leaf` and `flip-leaf` switched places, numbers in places repeated to 0,1.
 - **Shadow** gives any two-way card for both rounds (69–78 on the plate 161). A one-sided bypass to the sun does not give shadows and from the rear is not visible.
 - **Light** (`sides-through`: the camera from the shadow side from the bottom looks to the)sun: the foliage is lighter than the same card without `foliage` on 8–9 and greener, `flip-leaf` - like `proper-leaf` in the same place.
-- **No membranes** (`OPENGOTHIC_MS=0`): all numbers are equal to the default run before 0,1.
-- **No rays** (`OPENGOTHIC_RT=0`, shadow VSM;  164): illuminated sides – 138,1 all; side of the shadow - 35,4 in `pair` and `same`, 30,6 in `proper`, `flip` and foliage; shadow of all pairs and two-sided cards - 81–87 (the foliage up to 93), in a one-sided bypass to the sun there is no shadow.
-- **No rays or no rays VSM** (`OPENGOTHIC_RT=0 OPENGOTHIC_VSM=0`, cascades:)same cards, shadows — 85–94; same `OPENGOTHIC_MS=0`.
+- **No membranes** (`JIVAT_MS=0`): all numbers are equal to the default run before 0,1.
+- **No rays** (`JIVAT_RT=0`, shadow VSM;  164): illuminated sides – 138,1 all; side of the shadow - 35,4 in `pair` and `same`, 30,6 in `proper`, `flip` and foliage; shadow of all pairs and two-sided cards - 81–87 (the foliage up to 93), in a one-sided bypass to the sun there is no shadow.
+- **No rays or no rays VSM** (`JIVAT_RT=0 JIVAT_VSM=0`, cascades:)same cards, shadows — 85–94; same `JIVAT_MS=0`.
 
 ## el
 
@@ -164,11 +164,11 @@ To save the frame without installing the game, pass the path to the test.  `goth
 ```sh
 U="uv run --no-project --with numpy --with scipy --with pillow python"
 $U scripts/content/own_glb_probe.py glb-probe-2
-OPENGOTHIC_CONTENT=$HOME/.local/share/gothic-ai/content-staging/glb-probe-2 TEMPEST_WINDOW_SIZE=2560x1440 \
+JIVAT_CONTENT=$HOME/.local/share/gothic-ai/content-staging/glb-probe-2 TEMPEST_WINDOW_SIZE=2560x1440 \
   BENCH_HOST=ryzen scripts/bench.sh own-glb-probe /absolute/out
 $U scripts/content/fir_set.py probe fir-probe-3 --textures $WORK/tex
-OPENGOTHIC_CONTENT=$HOME/.local/share/gothic-ai/remaster/trees-fir/fir-probe-3 TEMPEST_WINDOW_SIZE=2560x1440 \
+JIVAT_CONTENT=$HOME/.local/share/gothic-ai/remaster/trees-fir/fir-probe-3 TEMPEST_WINDOW_SIZE=2560x1440 \
   BENCH_HOST=ryzen scripts/bench.sh fir-probe /absolute/out
 ```
 
-`fir_set.py probe … --pairs` collects the former set with twins, `--sides flip` - spruce with a different field value. Without smacks, rays or VSM — `OPENGOTHIC_MS=0`, `OPENGOTHIC_RT=0`, `OPENGOTHIC_VSM=0` before `scripts/bench.sh`.
+`fir_set.py probe … --pairs` collects the former set with twins, `--sides flip` - spruce with a different field value. Without smacks, rays or VSM — `JIVAT_MS=0`, `JIVAT_RT=0`, `JIVAT_VSM=0` before `scripts/bench.sh`.

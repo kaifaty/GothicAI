@@ -10,7 +10,7 @@ first-motion. Continues [grass-system](../2026-11-14-grass-system/README.md) and
 Assembling made 2026-11-15 in three moves, draft kit `meadow-ground-1` (copy `meadow-grass-1` and new records);
 work contents untouched. In the score of the problem, these are circles from the second to the fourth: the first circle is a note of the plan,
 third-stroke — ["Fourth lap"](#fourth-lap). Footage in [`shots/`](shots/), clips - out git. Below
-"turned off" - `main` with `OPENGOTHIC_GRASS=0`, "was" - `main` with `meadow-grass-1` (set, became)"-" this
+"turned off" - `main` with `JIVAT_GRASS=0`, "was" - `main` with `meadow-grass-1` (set, became)"-" this
 branch `meadow-ground-1`; Ryzen, RTX 3080, 2560×1440, noon.
 
 **Summary.** The engine was taken by the leader after the first move: the boundary along the triangles of the piece, two layers of earth, a small one
@@ -100,12 +100,12 @@ The material of the road itself is the next task: [roadmark](../2026-11-15-meado
 - **Layer maps** baked in Blender from top to bottom from already lying scans of bundles and stones
   (`scripts/content/mesh3d/blender/meadow_patch.py`, recipe `grass_patch.py`), given to the color of the meadow and collected in
   script `scripts/content/landscape_meadow_ground.py`. No new land scan (leader's decision).
-- **Switch one.** `OPENGOTHIC_GRASS=0`  `[INTERNAL] grass=0` removes grass and new land; `ground`
+- **Switch one.** `JIVAT_GRASS=0`  `[INTERNAL] grass=0` removes grass and new land; `ground`
   shows new earth without grass ([frame](shots/meadow-2-ground.jpg): left `main` without grass, right branch with
   `ground`).
 - **Measurement of the variegated.** `scripts/grass_look.py variety` and test bench `landscape-meadow-variety.bench`; parsing
   parts - bits `grass parts 4096` (earth with layers is drawn as drawn) and `8192` (paint squares), and
-  `OPENGOTHIC_GRASS_FINE=0` (short turf - the former wide blades of grass,) and `OPENGOTHIC_GRASS_BROAD=<0..100>`
+  `JIVAT_GRASS_FINE=0` (short turf - the former wide blades of grass,) and `JIVAT_GRASS_BROAD=<0..100>`
   (the proportion of broad grass blades among small ones as a percentage, over the `broad` field of recording). They don't change anything in the game.
 
 ### Finds on the go
@@ -235,11 +235,11 @@ it is only in the company and only over the whole turf; nakedly land squirrel.**
   places when the camera is going. Behind the ring of small grass (20 m) the sod holds its wide as on `main`.
 
 Code: `graphics/grass/grassplace.cpp` (`buildCell`), numbers – `grasscover.h`, share by default —
-`Grass::BroadShare` in `grassparams.h`; test- `broadBlades` in `OpenGothic/tests/grass_cover_test.cpp`.
+`Grass::BroadShare` in `grassparams.h`; test- `broadBlades` in `Jivat/tests/grass_cover_test.cpp`.
 
 #### Testing
 
-Before the full shooting, one sample is taken: the proportions of 40, 70 and 100 % (`OPENGOTHIC_GRASS_BROAD`) under the same rule
+Before the full shooting, one sample is taken: the proportions of 40, 70 and 100 % (`JIVAT_GRASS_BROAD`) under the same rule
 yard.  3840×540 bands - the bottom middle of the frame, left to "right was" | 40 % | 70 % | 100 %:
 
 | The stripe | What do you see |
@@ -375,7 +375,7 @@ the source codes were then shared in a folder and collected there, and `NO_BUILD
 **Final measurement** — on your task booth: your source code and your assembly on each side of the task folder, those
 the same entry points `__build` and `__run` of the `scripts/perf.sh` script through the queue, each run recorded control
 binary. Branch post-merger vs `origin/main` `4c8b860cf`, both sides with default tracing
- `main` (on the RTX test bench it is included) and both with `OPENGOTHIC_RT=0`.
+ `main` (on the RTX test bench it is included) and both with `JIVAT_RT=0`.
 
 With default tracing (in the game log of both sides - `render: ray tracing on`), frame GPU, median, MS;
 `main` and the branch went interspersed:
@@ -387,7 +387,7 @@ With default tracing (in the game log of both sides - `render: ray tracing on`),
 | 3, `far` | 4,413; 4,505 | 5,397; 5,566 | **+1,02** | 5,189 (+0,73) | 5,392 | 4,396 |
 | 4, passageway | 4,774; 4,805 | 5,787; 5,840 | **+1,02** | 5,484 (+0,69) | 5,611 | 4,766 |
 
-With `OPENGOTHIC_RT=0` on both sides in (the journal — `ray tracing off - OPENGOTHIC_RT=0`):
+With `JIVAT_RT=0` on both sides in (the journal — `ray tracing off - JIVAT_RT=0`):
 
 | Type | `main`, grass off, two runs | branch, new earth, three runs | supplement |
 |---|---|---|---|
@@ -423,7 +423,7 @@ the same bit of bucket as the meadow land: `BK_WINDOW` and `BK_GROUND` were both
 `0x40000` and `0x80000`; window numbers and grass band numbers lie in the same bucket field, so the record with `verge` and
 `window` together rejected (case in test). The view hasn't changed. Checked on leaked code:
 
--  `OPENGOTHIC_RT=0` variegated test bench against shot frames of the fourth circle, five types: average difference 0,61–1,30
+-  `JIVAT_RT=0` variegated test bench against shot frames of the fourth circle, five types: average difference 0,61–1,30
   from 255, with a sign - no more 0,014. Two runs of the same code diverge on 0,64–1,29 (TAA jitter phase), then
   I've got the same shots;
 - price, one pair via `scripts/perf.sh meadow` (test bench already with its assembly on checkout), trace on the
@@ -471,12 +471,12 @@ tracing re-removed by the final code.
    0,09–1,6 mask difference from 255, with no more than a sign +0,025; the two branches of the line diverge 0,64–1,29
   (jittery TAA). With the run "was" shot in the same phase, `meadow-1` and `meadow-3` matched bits to bit
   (biggest difference 0–1).
-- **Disable switch.** `OPENGOTHIC_GRASS=0`, branch with a new set against `main`, `meadow-1..4`: by pixel 0,36–0,59 from
+- **Disable switch.** `JIVAT_GRASS=0`, branch with a new set against `main`, `meadow-1..4`: by pixel 0,36–0,59 from
   255, block-by-block 16 px — 0,042–0,057.
 - **Lane by lane.** View `meadow-3`, 211 530 pixels of the road further away (5,7 % of the frame): set with `verge` vs
   without it - the average difference of 0,024 from 255 in one phase of jitter (0,026 % of pixels greater than 8, the largest 30) and
   0,381 run-around; junction run-off — 0,372. The difference in the lane itself 16,8.
-- **Tracing.**  [`OPENGOTHIC_RT=0 | 1`](shots/meadow-3-rt.jpg) pair on `meadow-3`: land and border are the same;
+- **Tracing.**  [`JIVAT_RT=0 | 1`](shots/meadow-3-rt.jpg) pair on `meadow-3`: land and border are the same;
   traced shadow slightly darkens the trees.
 
 ### Cost
@@ -546,8 +546,8 @@ camera. The short turf, wedges and baldness are in ["What is seen against was“
 | [`bare-low`](shots/bare-low.jpg) | With 80 cm short sod stands, no wedges; the 1–1,5 m lane at the track was "smoother". Bald - warm brown earth with relief, from above the sod breaks down to her into bundles; the bottom left is still pretty clear | so is the turf, the rut is smoother; the baldness is better than the second move, the edge does not reach |
 | [`eve-pair`](shots/eve-pair.jpg) | Couple "was \| became," 19:30 vs. sun: in tall grass green and straw blades of grass next | better |
 | [`night-2-pair`](shots/night-2-pair.jpg) | Couple, 00:30: the meadow is dark, nothing glows | equally |
-| [`meadow-3-rt`](shots/meadow-3-rt.jpg) |  `OPENGOTHIC_RT=0 \| 1` pair: there is no difference on the ground and border | — |
-| [`meadow-2-ground`](shots/meadow-2-ground.jpg) | Couple: `main` without grass \| branch with `OPENGOTHIC_GRASS=ground`. Dorny without grasses mottled at 0,3–1 m, no tiles; flat-road borough-gray | — |
+| [`meadow-3-rt`](shots/meadow-3-rt.jpg) |  `JIVAT_RT=0 \| 1` pair: there is no difference on the ground and border | — |
+| [`meadow-2-ground`](shots/meadow-2-ground.jpg) | Couple: `main` without grass \| branch with `JIVAT_GRASS=ground`. Dorny without grasses mottled at 0,3–1 m, no tiles; flat-road borough-gray | — |
 | [`probe-game-bare`](shots/probe-game-bare.jpg), [`probe-game-verge-along`](shots/probe-game-verge-along.jpg), [`probe-bare-low`](shots/probe-bare-low.jpg) |  3840×540 sample strips: "was" \| share of wide grass grass 40 % \| 70 % \| 100 % (["Testing"](#testing)) | — |
 
 ### Clips
@@ -622,12 +622,12 @@ grass-plum — ["Fourth lap"](#fourth-lap).
   coverage rule on the processor (writing the rule in the GLSL test does not read the rule —
   [#1411](https://github.com/kaifaty/GothicAI/issues/1411)), border segments, rare blades of grass on bald spots, wide
   grass grass short sod (`broadBlades`), `ground`, `verge`, `grass.fine`, `grass.broad` records and their failures
-  (`OpenGothic/tests/grass_cover_test.cpp`, `grass_test.cpp`, `material_texture_test.cpp`). Both of them have been in the final code since the first launch; editing `gothic-grass-test`
+  (`Jivat/tests/grass_cover_test.cpp`, `grass_test.cpp`, `material_texture_test.cpp`). Both of them have been in the final code since the first launch; editing `gothic-grass-test`
   passed from fifth.
 - Eight shader options are coming together `glslangValidator`.
 - `scripts/island.sh` —  0: 900 frames, no forbidden paths.
 - Fourth circle: three lobes of a broad blade of grass (40, 70, 100) per cent `game-bare`, `game-verge-along` and
-  `bare-low`; one-off grass-board; colour-board; trace pairs (`OPENGOTHIC_RT=0` and `1`) and land
+  `bare-low`; one-off grass-board; colour-board; trace pairs (`JIVAT_RT=0` and `1`) and land
   grassless; `perf.sh meadow` before the shooting and the final on his test bench of the task. There was no reshoot.
 - Fourth round, tests: `gothic-grass-test` — 21 324 509 checks, `gothic-material-texture-test` — 821 611,
   code after first merging with `main`, both from first running (`MAC_BUILD=0`, build and run on the Ryzen). After
@@ -636,7 +636,7 @@ grass-plum — ["Fourth lap"](#fourth-lap).
   code. The world loading did not change – `scripts/island.sh` did not start in this circle.
 - Disorder, one: 2026-11-15 `scripts/perf.sh meadow` once launched for `main` without
   `BENCH_HOST=ryzen`. By default, the script runs on this machine, so it assembled the engine and about three minutes
-  he was playing Mac (`main`, `OPENGOTHIC_GRASS=0`), although assembling and playing Mac are prohibited. Result
+  he was playing Mac (`main`, `JIVAT_GRASS=0`), although assembling and playing Mac are prohibited. Result
   discarded and not included in any table, the build folder is deleted, run is repeated on Ryzen. New ground on Metal
   this launch was not checked - [#1409](https://github.com/kaifaty/GothicAI/issues/1409) remains.
 - Shooting the second move: test bench of parts on `1a9e32c0d`; first attempt; fixing (blindness miss); bottom-up
@@ -790,7 +790,7 @@ the far ground and multiplies the baldness by the "earth" color. The distance to
 - *When assembling a herb cell:* the stains of the stain and its neighbors are open ribs of grass (`Segment`), according to them
   distance is considered (`edgeDistance`). It depends on the band at the edge (55 % density on the edge, full through the
   `edge` = 150 cm) and roots behind the edge (up to 35 cm, not higher than 12 cm). The ribs are not on the video card.
-- In `OPENGOTHIC_GRASS=ground` mode, the summary is not built at all.
+- In `JIVAT_GRASS=ground` mode, the summary is not built at all.
 
 **Census of pilot boundaries** (16 pieces 39 835 triangle; one-time numpy counting by `.glb` pieces):
 
@@ -1012,13 +1012,13 @@ Purpose of the sod layer: 52–56° tone, brightness of the 0,90–1,10 grass me
 coloring and "earth" color of bald spots, the former round outline of baldness, the former color multipliers. Set
 `meadow-grass-1` paints as before; number.
 
-`OPENGOTHIC_GRASS=0` turns off the blades of grass and the new earth: one switch, as it is now. `OPENGOTHIC_GRASS=ground`
+`JIVAT_GRASS=0` turns off the blades of grass and the new earth: one switch, as it is now. `JIVAT_GRASS=ground`
 shows a new land without grass.
 
 ## 5. Cost
 
 Fencing: Grass and new earth together – no more than a 1,5 ms graphics card in its densest form, 2560×1440, vs
-`OPENGOTHIC_GRASS=0` on `main`. Now the grass is 0,80 ms in dense form and 1,07 ms on `far`.
+`JIVAT_GRASS=0` on `main`. Now the grass is 0,80 ms in dense form and 1,07 ms on `far`.
 
 | Part part | Assessment, MS | Based on what |
 |---|---|---|
@@ -1071,7 +1071,7 @@ weights at the tops for wide transitions; trampoline; parallax; jobless bindless
 2. **Road recording.** Can I give `PATH_06`, `PATH_06_TCROSS`, `PATH_06_END`, `PATH_05`, `PATH_05_TO_06` a record
    single-field `verge`? The road material is not replaced, but its painted side of the road (up to 50 cm from the edge) is closed
    in the layers of the meadow, the languages of the turf come to 90 cm.
-3. **One switch.** `OPENGOTHIC_GRASS=0` switch off new ground. Or the land should live separately from the grass?
+3. **One switch.** `JIVAT_GRASS=0` switch off new ground. Or the land should live separately from the grass?
 4. **Range of narrow blade of grass.** It thins to 20 m, then the short grass carries a layer of earth. I agree?
 5. **Fence on the fence `far`.** 1,5 ms is given for a dense view;  `far` grass is already worth 1,07 ms. Should I count
    fence?

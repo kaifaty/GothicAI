@@ -14,7 +14,7 @@ Main gate: no more than 16 parts, each reference vertex no further than 2 cm fro
 
 Runtime loads the finished convex parts and builds Jolt StaticCompoundShape. There is no shattering during the game. The former shell remains the source of mass and form of buoyancy; mass is defined explicitly, the center of mass and inertia are taken from the composite form. The shift of the center of mass of the buoyancy form is coordinated with the composite form. Fracture and his balance doesn't change.
 
-`[GAME] furniture_parts=1` default. `=0`, Marvin `toggle furniture_parts`  `FURNITURE_PARTS=0` selects the former shell; switching saves posture, speed and sleep of the whole body. Without a valid cache – shell and one message per visual. Launcher, `bench.sh` and `ryzen.sh` transmit `OPENGOTHIC_CONVEX_PARTS`.
+`[GAME] furniture_parts=1` default. `=0`, Marvin `toggle furniture_parts`  `FURNITURE_PARTS=0` selects the former shell; switching saves posture, speed and sleep of the whole body. Without a valid cache – shell and one message per visual. Launcher, `bench.sh` and `ryzen.sh` transmit `JIVAT_CONVEX_PARTS`.
 
 Default directory — `~/.local/share/gothic-ai/convex-parts/`. It contains 30 files `<VISUAL>.convex-parts` and `report.json`; cache and geometry are not included in the git. Own GLB squat `.convex-parts`, size-testable and CRC32 real-loaded bytes. For its furniture, working content is built by `scripts/convex-parts.sh content <staging-набор>` to `building_set.py enable`; without fresh cache at the table or closet `enable` refuses.
 
@@ -144,7 +144,7 @@ Adopted outputs: `.bench/furniture-parts-final-mac-v4-off-warm1/` and `.bench/fu
 
 Four attempts are completely excluded: `v3-off-warm1` (the start of the download is not covered by the monitor), `v3-on-warm1` (the launch race, only our game is stopped), `v4-on-warm1` and `v5-on-warm1` (an alien build during the measurement). Their data is stored in `.bench/`; separate physical samples from the received launches were not removed. Monitors and summary: `.bench/furniture-parts-checks/final-mac-{v4,v6}-process-overlap.jsonl`, `final-mac-summary.json`.
 
-Measured SHA-256 `78dd94ba0a017327d7ac450021edd0dbc59e8ccf3858aa92d0f3671c8fc44d54` stack binary, script `dd42c28003a1981259862c7eac737398ea686f7041247ff4be410240464ffe68`. The environment is the same, differs only `FURNITURE_PARTS=0|1`: `BENCH_HOST=local NO_BUILD=1 WORLD=NEWWORLD.ZEN OPENGOTHIC_LOADPROBE=1 GOTHIC_AI=0 TEMPEST_WINDOW_SIZE=640x360`, empty `OPENGOTHIC_CONTENT`, `OPENGOTHIC_TEXTURES`, `OPENGOTHIC_FRACTURE`, standard `OPENGOTHIC_CONVEX_PARTS`. `RYZEN_CLEAN_IDLE_HOURS=0` preserved. Team team: `scripts/bench.sh furniture-parts <абсолютный каталог>`.
+Measured SHA-256 `78dd94ba0a017327d7ac450021edd0dbc59e8ccf3858aa92d0f3671c8fc44d54` stack binary, script `dd42c28003a1981259862c7eac737398ea686f7041247ff4be410240464ffe68`. The environment is the same, differs only `FURNITURE_PARTS=0|1`: `BENCH_HOST=local NO_BUILD=1 WORLD=NEWWORLD.ZEN JIVAT_LOADPROBE=1 GOTHIC_AI=0 TEMPEST_WINDOW_SIZE=640x360`, empty `JIVAT_CONTENT`, `JIVAT_TEXTURES`, `JIVAT_FRACTURE`, standard `JIVAT_CONVEX_PARTS`. `RYZEN_CLEAN_IDLE_HOURS=0` preserved. Team team: `scripts/bench.sh furniture-parts <абсолютный каталог>`.
 
 ## Contracts and boundaries PR
 

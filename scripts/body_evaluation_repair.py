@@ -74,7 +74,7 @@ def archive_source_identity(path):
     with tarfile.open(path, "r:gz") as archive:
         for member in archive:
             name = Path(member.name)
-            if name.parts and name.parts[0] == "OpenGothic" and member.isfile():
+            if member.name.startswith(("Jivat/", "converters/zengin/", "sdk/content/native/")) and member.isfile():
                 require(".." not in name.parts and str(name) not in files, "ambiguous source archive")
                 stream = archive.extractfile(member)
                 require(stream is not None, "missing source archive member")

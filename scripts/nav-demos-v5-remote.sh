@@ -9,7 +9,7 @@ stage="${1:-build-chain}"
 export GQ_OWNER=nav-demos-v5
 # Validate the shared settings before creating task directories or queue jobs.
 game_env=()
-for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
+for key in JIVAT_VIDEOS_FINGERPRINT ${!JIVAT_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 printf -v game_command '%q ' env ${game_env[@]+"${game_env[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")"
@@ -17,7 +17,7 @@ queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
 game_settings="$(ssh -o ConnectTimeout=10 "$queue_host" "$game_command")"
 eval "$game_settings"
 game_env=()
-for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
+for key in JIVAT_VIDEOS_FINGERPRINT ${!JIVAT_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 task="$(ssh -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-demos-v5" "$HOME"')"
@@ -46,7 +46,7 @@ mkdir -p "$task/discovery"
 rsync -rlt --no-links --ignore-existing "$HOME/gothic-ai/nav-memory-v4/discovery/" "$task/discovery/"
 INPUTS
 rsync -a --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ \
-  "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
 rsync -rt --no-links --ignore-existing \
   "$ROOT/reports/navigation/2026-10-21-demos-v4/manifest.json" "$queue_host:$task/input/v4-manifest.json"
 ssh "$queue_host" "cat > '$task/phase.sh'" <<'PHASE'
@@ -60,9 +60,9 @@ stage="${1:?phase}"
 export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
 export UV_CACHE_DIR="$HOME/.cache/uv"
-export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OPENGOTHIC_BODY_TRACE=0
-export OPENGOTHIC_NAV_JOURNEY_MEMORY=1
-unset OPENGOTHIC_NAV_FAMILIAR_MAP
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 JIVAT_BODY_TRACE=0
+export JIVAT_NAV_JOURNEY_MEMORY=1
+unset JIVAT_NAV_FAMILIAR_MAP
 cd "$task/source"
 df -h "$HOME" /mnt/shared
 python3 -c 'import pathlib,shutil; assert shutil.disk_usage(pathlib.Path.home()).free >= 20*1024**3, "Less than 20 GiB free"'
@@ -72,16 +72,16 @@ if [[ "$stage" == build-chain ]]; then
   "$task/.venv/bin/python" -m pytest -q scripts/tests/test_nav_demos_v4_collect.py \
     scripts/tests/test_nav_demos_v5*.py
   source "$task/source/scripts/ryzen-build.sh"
-  ryzen_cmake -S "$task/source/OpenGothic" -B "$task/build" -G Ninja \
+  ryzen_cmake -S "$task/source/Jivat" -B "$task/build" -G Ninja \
     "${RYZEN_CMAKE_FLAGS[@]}" \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-    -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+    -DJIVAT_JOLT_X86=x86-64-v3 \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
   ryzen_cmake --build "$task/build" --target gothic-body-runner \
     check-navmemoryteacher --parallel 3
   next_stage=prepare
 else
-  test -x "$task/build/opengothic/gothic-body-runner"
+  test -x "$task/build/jivat/gothic-body-runner"
   next_stage=record
 fi
 exec "$task/.venv/bin/python" -X faulthandler -I scripts/nav_demos_v5_chain.py \

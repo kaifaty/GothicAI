@@ -1,6 +1,6 @@
 # The meadow east of the tavern under the grass system (reports/engine/2026-11-14-grass-system): the frame's GPU
 # time where the blades fill the frame, over the whole meadow from afar, and while walking the cart track. Run with the set under test in
-# PERF_ENV='OPENGOTHIC_CONTENT=<path on the host>'; off with OPENGOTHIC_GRASS=0 in the same PERF_ENV.
+# PERF_ENV='JIVAT_CONTENT=<path on the host>'; off with JIVAT_GRASS=0 in the same PERF_ENV.
 # view-5 stands on the track and looks along it (reports/engine/2026-11-15-meadow-road). The samples `-noroad` repeat
 # views 1, 3 and 5 with the road as its `verge` alone (`grass parts 16384`): the track's own material by difference
 # within one run.

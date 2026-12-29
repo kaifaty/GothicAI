@@ -60,5 +60,5 @@ characters, since for now only Xardas has one.
 Not playable yet: it runs from source on macOS and needs your own copy of Gothic II: Night of the Raven.
 How it is built: [docs/xardas-wrath.md](https://github.com/kaifaty/GothicAI/tree/main/docs/xardas-wrath.md),
 the scales in [wrath.py](https://github.com/kaifaty/GothicAI/tree/main/server/src/gothic_ai/wrath.py), the
-ending in [necromancy.cpp](https://github.com/kaifaty/GothicAI/tree/main/OpenGothic/ai_bridge/necromancy.cpp).
-The engine is [OpenGothic](https://github.com/Try/OpenGothic); Gothic II is Piranha Bytes' and THQ Nordic's.
+ending in [necromancy.cpp](https://github.com/kaifaty/GothicAI/tree/main/Jivat/ai_bridge/necromancy.cpp).
+Jivat Engine is based on [OpenGothic](https://github.com/Try/OpenGothic); Gothic II is Piranha Bytes' and THQ Nordic's.

@@ -199,9 +199,14 @@ from pathlib import Path
 root = Path(sys.argv[1])
 digest = hashlib.sha256()
 if sys.argv[2] == 'ON':
-    digest.update(b'OPENGOTHIC_ENABLE_FRAME_PROFILE=ON\0')
+    digest.update(b'JIVAT_ENABLE_FRAME_PROFILE=ON\0')
 digest.update((root / 'scripts/ryzen-build.sh').read_bytes())
-for source in ('OpenGothic', 'scripts/convert'):
+for source in ('converters/gothic2/main.cpp', 'sdk/content/validate.py'):
+    path = root / source
+    if path.is_file():
+        digest.update(source.encode() + b'\0')
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+for source in ('Jivat', 'converters/zengin', 'sdk/content/native', 'scripts/convert', 'assets/engine-core/fonts'):
     for path in sorted((root / source).rglob('*')):
         if 'build' in path.relative_to(root).parts:
             continue
@@ -308,8 +313,8 @@ PY
 
 link_storygraph() {
   # Both the server and its native-tool tests look for this conventional path.
-  mkdir -p "$ROOT/OpenGothic/ai_bridge/storygraph/build"
-  ln -sfn "$RYZEN_STORYGRAPH_BIN" "$ROOT/OpenGothic/ai_bridge/storygraph/build/storygraph"
+  mkdir -p "$ROOT/Jivat/ai_bridge/storygraph/build"
+  ln -sfn "$RYZEN_STORYGRAPH_BIN" "$ROOT/Jivat/ai_bridge/storygraph/build/storygraph"
 }
 
 build_storygraph() {
@@ -324,7 +329,7 @@ build_storygraph() {
     # Standalone execcheck.cpp uses std::find without <algorithm>. Supply the header
     # in the build flags so the wrapper works on GCC 15 without editing engine sources.
     source "$ROOT/scripts/ryzen-build.sh"
-    ryzen_cmake -S "$ROOT/OpenGothic/ai_bridge/storygraph" -B "$build" -G Ninja \
+    ryzen_cmake -S "$ROOT/Jivat/ai_bridge/storygraph" -B "$build" -G Ninja \
       -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
       "${RYZEN_CMAKE_FLAGS[@]}" \
       -DCMAKE_CXX_FLAGS='-include algorithm' \
@@ -350,11 +355,11 @@ engine_ready() {
   fi
   local settings="$state/build/runner-settings.txt"
   if [[ ! -f "$settings" ]]; then settings="$state/build/CMakeCache.txt"; fi
-  [[ -x "$state/build/opengothic/Gothic2Notr" && -x "$state/build/opengothic/content-convert" && -f "$state/build/source.sha256" && -f "$settings" ]] && \
+  [[ -x "$state/build/jivat/Gothic2Notr" && -x "$state/build/jivat/content-convert" && -f "$state/build/source.sha256" && -f "$settings" ]] && \
      [[ "$(cat "$state/build/source.sha256")" == "$digest" ]] && \
-     grep -qx 'OPENGOTHIC_ENABLE_APP_CADENCE:BOOL=ON' "$settings" || return 1
-  [[ "$require_runner" != 1 || -x "$state/build/opengothic/gothic-body-runner" ]] || return 1
-  export RYZEN_GAME_BIN="$state/build/opengothic/Gothic2Notr"
+     grep -qx 'JIVAT_ENABLE_APP_CADENCE:BOOL=ON' "$settings" || return 1
+  [[ "$require_runner" != 1 || -x "$state/build/jivat/gothic-body-runner" ]] || return 1
+  export RYZEN_GAME_BIN="$state/build/jivat/Gothic2Notr"
 }
 
 storygraph_ready() {
@@ -388,7 +393,7 @@ if not proto.is_file():
     proto = root / 'server/src/gothic_ai/protocol.py'
 server = int(re.search(r'^PROTOCOL_VERSION\s*=\s*(\d+)', proto.read_text(), re.M)[1])
 engine = int(re.search(r'\bProtocolVersion\s*=\s*(\d+)\s*;',
-                      (root / 'OpenGothic/ai_bridge/aibridge.cpp').read_text())[1])
+                      (root / 'Jivat/ai_bridge/aibridge.cpp').read_text())[1])
 if server != engine:
     raise SystemExit(f'Protocol mismatch: server={server}, engine={engine}')
 print(f'Ryzen: protocol {engine} (engine = server)', flush=True)
@@ -489,8 +494,8 @@ require_prepared() {
       echo "Ryzen: native base preparation is missing. Run preparation again." >&2
       return 1
     fi
-    export OPENGOTHIC_BASE="$prepared"
-    unset OPENGOTHIC_BASE_FINGERPRINT
+    export JIVAT_BASE="$prepared"
+    unset JIVAT_BASE_FINGERPRINT
   fi
   if [[ "$RYZEN_GAME_BIN" == "$HOME/gothic-ai/engine-cache/$digest/Gothic2Notr" ]]; then
     echo "Ryzen: engine from cache ${digest:0:12} (0s)"
@@ -510,7 +515,7 @@ build_engine() {
       converter="${RYZEN_GAME_BIN%/*}/content-convert"
       return
     fi
-    if [[ "$RYZEN_GAME_BIN" != "$state/build/opengothic/Gothic2Notr" ]]; then
+    if [[ "$RYZEN_GAME_BIN" != "$state/build/jivat/Gothic2Notr" ]]; then
       echo "Ryzen: engine from cache ${digest:0:12} (0s)"
       return
     fi
@@ -519,43 +524,43 @@ build_engine() {
     local jobs="${RYZEN_JOBS:-12}"
     [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || { echo 'RYZEN_JOBS must be positive' >&2; exit 2; }
     mkdir -p "$state/build"
-    # Reconfigure on tree changes: OpenGothic's source globs need this for new .cpp files.
+    # Reconfigure on tree changes: Jivat's source globs need this for new .cpp files.
     source "$ROOT/scripts/ryzen-build.sh"
     if [[ "${DEV_UBUNTU:-0}" == 1 ]]; then
       # Hash the same input as CI. Clear the override on a miss in a reused build.
       local key ix=""
-      key="$(sha256sum "$ROOT/OpenGothic/ai_bridge/CMakeLists.txt")"
+      key="$(sha256sum "$ROOT/Jivat/ai_bridge/CMakeLists.txt")"
       local cached_ix="$HOME/.cache/gothic-ai/fetchcontent/ixwebsocket-${key%% *}"
       if [[ -s "$cached_ix/CMakeLists.txt" ]]; then ix="$cached_ix"; fi
       RYZEN_CMAKE_FLAGS+=("-DFETCHCONTENT_SOURCE_DIR_IXWEBSOCKET=$ix")
     fi
-    ryzen_cmake -S "$ROOT/OpenGothic" -B "$state/build" -G Ninja \
+    ryzen_cmake -S "$ROOT/Jivat" -B "$state/build" -G Ninja -DJIVAT_BUILD_TOOLS=ON \
       -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
       "${RYZEN_CMAKE_FLAGS[@]}" \
-      -DOPENGOTHIC_ENABLE_APP_CADENCE=ON -DOPENGOTHIC_ENABLE_FRAME_PROFILE="$frame_profile" \
+      -DJIVAT_ENABLE_APP_CADENCE=ON -DJIVAT_ENABLE_FRAME_PROFILE="$frame_profile" \
       -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib" \
       >"$state/build/configure.log" 2>&1 || { local rc=$?; cat "$state/build/configure.log"; return "$rc"; }
     rm -f "$state/build/source.sha256"
-    local targets=(Gothic2Notr)
+    local targets=(Gothic2Notr content-convert)
     if [[ "${5:-}" == converter ]]; then
       targets=(content-convert)
     elif [[ "$require_runner" == 1 ]]; then
       targets+=(gothic-body-runner)
     else
-      rm -f "$state/build/opengothic/gothic-body-runner"
+      rm -f "$state/build/jivat/gothic-body-runner"
     fi
     ryzen_cmake --build "$state/build" --target "${targets[@]}" --parallel "$jobs" \
       >"$state/build/build.log" 2>&1 || { local rc=$?; tail -80 "$state/build/build.log"; return "$rc"; }
     tail -5 "$state/build/build.log"
     if [[ "${5:-}" == converter ]]; then
-      converter="$state/build/opengothic/content-convert"
+      converter="$state/build/jivat/content-convert"
       return
     fi
     printf '%s\n' "$digest" >"$state/build/source.sha256"
     echo "Ryzen: engine configure + build $((SECONDS - started))s"
   fi
   local cached
-  cached="$(cache_artifact publish engine "$digest" "$state/build/opengothic" "$require_runner")"
+  cached="$(cache_artifact publish engine "$digest" "$state/build/jivat" "$require_runner")"
   export RYZEN_GAME_BIN="$cached/Gothic2Notr"
 }
 
@@ -606,9 +611,9 @@ PY
   mkdir -p "$out"
   # The transport uploads only the scenario: a Society export asked for inside the output
   # is produced here with the same runner and base before the game reads it.
-  if [[ -n "${OPENGOTHIC_SOCIETY_WORLD:-}" && "$OPENGOTHIC_SOCIETY_WORLD" == "$out/"* && ! -f "$OPENGOTHIC_SOCIETY_WORLD" ]]; then
+  if [[ -n "${JIVAT_SOCIETY_WORLD:-}" && "$JIVAT_SOCIETY_WORLD" == "$out/"* && ! -f "$JIVAT_SOCIETY_WORLD" ]]; then
     "$(dirname "$RYZEN_GAME_BIN")/gothic-body-runner" -g "$GOTHIC_DIR" --world "${WORLD:-NEWWORLD.ZEN}" \
-      --society-export "$OPENGOTHIC_SOCIETY_WORLD" || return 1
+      --society-export "$JIVAT_SOCIETY_WORLD" || return 1
   fi
   if [[ "${BENCH_HEADLESS:-0}" == 1 ]]; then
     export GAME_BIN="$RYZEN_GAME_BIN"
@@ -642,14 +647,14 @@ remote_run() {
   if [[ "$action" == pytest ]]; then
     game_settings
     if [[ "${RYZEN_IMPORT_BASE:-0}" == 1 ]]; then
-      IFS= read -r OPENGOTHIC_BASE <"$state/inputs/$run/native-base-path"
-      export OPENGOTHIC_BASE
-      unset OPENGOTHIC_BASE_FINGERPRINT
+      IFS= read -r JIVAT_BASE <"$state/inputs/$run/native-base-path"
+      export JIVAT_BASE
+      unset JIVAT_BASE_FINGERPRINT
     fi
     digest="$(storygraph_digest)"
     build_storygraph "$state" "$digest"
     # A pinned base is already selected. Otherwise refresh the installation's pointer.
-    "$RYZEN_STORYGRAPH_BIN" "${OPENGOTHIC_BASE:-$GOTHIC_DIR}" --ou-messages >/dev/null
+    "$RYZEN_STORYGRAPH_BIN" "${JIVAT_BASE:-$GOTHIC_DIR}" --ou-messages >/dev/null
     cd "$ROOT/server"
     uv run pytest "$@" && rc=0 || rc=$?
     echo "Ryzen: pytest $((SECONDS - started))s, exit $rc"
@@ -675,7 +680,7 @@ remote_run() {
   echo "Ryzen: e2e slot $display_slot; ports $PORT/$ASR_PORT/$TTS_PORT; window $TEMPEST_WINDOW_SIZE at $TEMPEST_WINDOW_POS; screen $RYZEN_SCREEN_SIZE"
   require_prepared "$action" "$state" "$run" "${SCENARIO:-m0}"
   # Read a pinned base directly. Its path is inherited by the server and TTS.
-  "$RYZEN_STORYGRAPH_BIN" "${OPENGOTHIC_BASE:-$GOTHIC_DIR}" --ou-messages >/dev/null
+  "$RYZEN_STORYGRAPH_BIN" "${JIVAT_BASE:-$GOTHIC_DIR}" --ou-messages >/dev/null
   # Dependencies were synchronized without the display; uv run must not rebuild them here.
   export UV_NO_SYNC=1
   # Windowed on the logged-in desktop; never take it fullscreen or use a software display.
@@ -761,8 +766,8 @@ if [[ "$ACTION" == bench ]]; then
   if [[ "$DEV_UBUNTU" == 1 ]]; then
     if [[ "$BENCH_HEADLESS" == 0 ]]; then
       if [[ "${TEMPEST_OFFSCREEN:-0}" != 1 || "${RYZEN_BENCH_WINDOW:-0}" == 1 ||
-            "${KEEP:-0}" == 1 || "${OPENGOTHIC_BENCH_VISIBLE:-0}" == 1 ||
-            "${OPENGOTHIC_FPS_LOG:-0}" == 1 || "${RYZEN_BENCH_CLASS:-batch}" != batch ||
+            "${KEEP:-0}" == 1 || "${JIVAT_BENCH_VISIBLE:-0}" == 1 ||
+            "${JIVAT_FPS_LOG:-0}" == 1 || "${RYZEN_BENCH_CLASS:-batch}" != batch ||
             "${TEMPEST_WINDOW_SIZE:-640x480}" != 640x480 || -n "${TEMPEST_OFFSCREEN_FPS+x}" ]]; then
         echo 'dev-ubuntu requires an offscreen batch at 640x480 without FPS overrides, display or timing flags' >&2
         exit 2
@@ -849,28 +854,28 @@ sync_hd_textures() {
   # its own texture files while we prepare a queued job.
   remote mkdir -p "$STATE/hd-textures/textures"
   rsync -a --delete "$HD_TEXTURES/" "$RYZEN_HOST:$REMOTE/hd-textures/textures/"
-  ENV_ARGS+=("OPENGOTHIC_TEXTURES=$STATE/hd-textures/textures")
+  ENV_ARGS+=("JIVAT_TEXTURES=$STATE/hd-textures/textures")
 }
 
 sync_content() {
   # An unset variable keeps the engine's previous default. Each explicit upload
   # belongs to this run, so a later invocation cannot replace its input files.
-  [[ -n "${OPENGOTHIC_CONTENT+set}" ]] || return 0
-  if [[ -z "$OPENGOTHIC_CONTENT" ]]; then
-    ENV_ARGS+=("OPENGOTHIC_CONTENT=")
+  [[ -n "${JIVAT_CONTENT+set}" ]] || return 0
+  if [[ -z "$JIVAT_CONTENT" ]]; then
+    ENV_ARGS+=("JIVAT_CONTENT=")
     return 0
   fi
   local content
-  content="$(python3 - "$OPENGOTHIC_CONTENT" <<'PY'
+  content="$(python3 - "$JIVAT_CONTENT" <<'PY'
 import os
 import sys
 print(os.path.realpath(os.path.expanduser(sys.argv[1])))
 PY
 )"
-  [[ -d "$content" ]] || { echo "Missing OPENGOTHIC_CONTENT directory: $content" >&2; return 2; }
+  [[ -d "$content" ]] || { echo "Missing JIVAT_CONTENT directory: $content" >&2; return 2; }
   remote mkdir -p "$STATE/inputs/$RUN/content"
   rsync -a --delete "$content/" "$RYZEN_HOST:$REMOTE/inputs/$RUN/content/"
-  ENV_ARGS+=("OPENGOTHIC_CONTENT=$STATE/inputs/$RUN/content")
+  ENV_ARGS+=("JIVAT_CONTENT=$STATE/inputs/$RUN/content")
 }
 
 verify_base_part() {
@@ -941,20 +946,23 @@ PY
 }
 
 select_mac_base_parts() {
-  local parts
-  base_format='' videos_format='' base_catalog_version=''
+  local parts base_keys content_root="$ROOT/sdk/content/native"
+  # The shared launcher also runs checkouts from before the SDK extraction.
+  [[ -d "$content_root" ]] || content_root="$ROOT/Jivat"
+  base_format='' base_import='' videos_format='' base_catalog_version=''
   if [[ "$auto_base" == 1 ]]; then
-    base_format="$(cmake -DBASE_ROOT="$ROOT/OpenGothic" -P "$ROOT/OpenGothic/cmake/BaseFormat.cmake")"
+    base_keys="$(cmake -DBASE_ROOT="$content_root" -DPRINT_BASE_IMPORT=ON -P "$content_root/cmake/BaseFormat.cmake")"
+    read -r base_format base_import <<<"$base_keys"
     if [[ "$ACTION" != pytest ]]; then
       base_catalog_version="$(sed -nE 's/^inline constexpr int catalogVersion = ([0-9]+);$/\1/p' \
-        "$ROOT/OpenGothic/common/game/definitions/nativebasecatalog.h")"
+        "$content_root/common/game/definitions/nativebasecatalog.h")"
       [[ -n "$base_catalog_version" ]] || { echo 'Missing native catalog version' >&2; return 1; }
     fi
   fi
-  if [[ "$auto_videos" == 1 ]]; then videos_format="$(cmake -DVIDEO_ROOT="$ROOT/OpenGothic" -P "$ROOT/OpenGothic/cmake/VideoFormat.cmake")"; fi
+  if [[ "$auto_videos" == 1 ]]; then videos_format="$(cmake -DVIDEO_ROOT="$content_root" -P "$content_root/cmake/VideoFormat.cmake")"; fi
   GOTHIC_DIR="${GOTHIC_DIR:-/Volumes/DevSSD/Dev/games/Gothic II}"
   # Select checkout-compatible ready parts without identifying or changing the installation.
-  parts="$(python3 - "$GOTHIC_DIR" "$base_format" "$videos_format" "$auto_base" "$auto_videos" "$ACTION" "$ROOT/scripts" "$base_catalog_version" <<'PY'
+  parts="$(python3 - "$GOTHIC_DIR" "$base_format" "$videos_format" "$auto_base" "$auto_videos" "$ACTION" "$ROOT/scripts" "$base_catalog_version" "$base_import" <<'PY'
 import hashlib
 import json
 import os
@@ -974,6 +982,7 @@ def identity(kind, directory):
     return metadata if kind == 'base' else json.loads(metadata['identity'])
 
 action, catalog_version = sys.argv[6], int(sys.argv[8]) if sys.argv[8] else None
+base_import = sys.argv[9]
 
 # A settings-only setup still needs a ready pointer. A full installation
 # can instead supply a private snapshot to the queued converter.
@@ -1005,11 +1014,15 @@ def select(kind, expected):
         pointed = identity(kind, path)
     actual = pointed['format_sha256']
 
+    def compatible(metadata):
+        return metadata['format_sha256'] == expected and (
+            kind != 'base' or not base_import or metadata.get('import_sha256') == base_import)
+
     def ready(directory):
         return not native or _ready_script_base(directory, native=True, catalog_version=catalog_version)
 
     project = False
-    if actual != expected or not ready(path):
+    if not compatible(pointed) or not ready(path):
         sources = _installation_identity(pointed, kind)
         root = cache if kind == 'base' else cache / 'videos'
         candidates = [(fingerprint, path)]
@@ -1025,7 +1038,7 @@ def select(kind, expected):
         for candidate, directory in candidates:
             try:
                 cached = identity(kind, directory)
-                if cached['format_sha256'] != expected or _installation_identity(cached, kind) != sources:
+                if not compatible(cached) or _installation_identity(cached, kind) != sources:
                     continue
                 if not ready(directory):
                     if fallback is None and native and _ready_script_base(directory, native=False):
@@ -1039,6 +1052,10 @@ def select(kind, expected):
             if fallback is not None:
                 fingerprint, path = fallback
                 project = True
+            elif actual == expected and not compatible(pointed):
+                raise SystemExit(
+                    f'needs_decision: Mac base {fingerprint} requires reimport with {base_import}; '
+                    'set GOTHIC_DIR to the full installation or select a compatible base explicitly')
             else:
                 raise SystemExit(
                     f'needs_decision: Mac {kind} part {fingerprint} has importer format {actual}, '
@@ -1068,7 +1085,7 @@ except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
 
 for kind, expected, enabled in zip(('base', 'videos'), sys.argv[2:4], sys.argv[4:6]):
     if enabled != '1':
-        name = 'OPENGOTHIC_BASE_FINGERPRINT' if kind == 'base' else 'OPENGOTHIC_VIDEOS_FINGERPRINT'
+        name = 'JIVAT_BASE_FINGERPRINT' if kind == 'base' else 'JIVAT_VIDEOS_FINGERPRINT'
         print(os.environ.get(name, ''))
         print('')
         if kind == 'base':
@@ -1103,7 +1120,7 @@ export -f verify_base_part
   printf "__name__ = 'ryzen_game'\n"
   printf '%s\n' "$3"
   cat <<'PY_HOST'
-kind, expected, profile, version = sys.argv[1:]
+kind, expected, profile, version, base_import = sys.argv[1:]
 catalog_version = int(version) if version else None
 fingerprint = ''
 try:
@@ -1120,7 +1137,8 @@ try:
     game_base = kind == 'base' and profile != 'pytest'
     for projected in (True, False) if game_base else (False,):
         def ready(directory):
-            if kind == "base" and not _ready_script_base(directory, native=projected, catalog_version=catalog_version):
+            if kind == "base" and not _ready_script_base(directory, native=projected, catalog_version=catalog_version,
+                                                         import_sha256=base_import or None):
                 return False
             return subprocess.run(
                 ['bash', '-c', 'verify_base_part "$@"', '--', kind, str(directory), directory.name, 'quick'],
@@ -1144,9 +1162,9 @@ except (OSError, ValueError, KeyError, TypeError):
 print(fingerprint)
 sys.exit(3)
 PY_HOST
-} | python3 - "$1" "$2" "$4" "$5"
+} | python3 - "$1" "$2" "$4" "$5" "$6"
 REMOTE
-  } | remote bash -s -- "$1" "$2" "$(cat "$ROOT/scripts/ryzen_game.py")" "$ACTION" "$base_catalog_version"
+  } | remote bash -s -- "$1" "$2" "$(cat "$ROOT/scripts/ryzen_game.py")" "$ACTION" "$base_catalog_version" "$base_import"
 }
 
 resolve_host_base_parts() {
@@ -1266,7 +1284,7 @@ REMOTE
   fi
   remote mkdir -p gothic-ai/game-settings/system
   rsync -a --checksum "$GOTHIC_DIR/system/Gothic.ini" "$GOTHIC_DIR/system/SystemPack.ini" "$RYZEN_HOST:gothic-ai/game-settings/system/"
-  if [[ "$initialize" == 1 && "${import_required:-0}" == 0 && ( -n "$base_fingerprint" || -n "${OPENGOTHIC_BASE:-}" ) ]]; then
+  if [[ "$initialize" == 1 && "${import_required:-0}" == 0 && ( -n "$base_fingerprint" || -n "${JIVAT_BASE:-}" ) ]]; then
     remote python3 -c 'import json, os, pathlib, sys
 path = pathlib.Path.home() / "gothic-ai/game-base.json"
 base, videos, explicit = sys.argv[1:]
@@ -1274,7 +1292,7 @@ if not base and explicit:
     base = json.loads((pathlib.Path(explicit).expanduser() / "base.json").read_text())["fingerprint"]
 temporary = path.with_suffix(f".json.tmp-{os.getpid()}")
 temporary.write_text(json.dumps({"base": base, "videos": videos}) + "\n")
-os.replace(temporary, path)' "$base_fingerprint" "$videos_fingerprint" "${OPENGOTHIC_BASE:-}"
+os.replace(temporary, path)' "$base_fingerprint" "$videos_fingerprint" "${JIVAT_BASE:-}"
   fi
   [[ "$ACTION" != setup ]] || echo "Ryzen: $RYZEN_HOST game settings and ready fingerprints synchronized in $((SECONDS - started))s"
   trap - EXIT HUP INT TERM
@@ -1283,14 +1301,14 @@ os.replace(temporary, path)' "$base_fingerprint" "$videos_fingerprint" "${OPENGO
 import_required=0
 if [[ "$ACTION" == setup || "$ACTION" == bench || "$ACTION" == e2e || "$ACTION" == pytest ]]; then
   auto_base=1 auto_videos=1
-  if [[ -n "${OPENGOTHIC_BASE:-}" || -n "${OPENGOTHIC_BASE_FINGERPRINT:-}" ]]; then auto_base=0; fi
-  if [[ -n "${OPENGOTHIC_VIDEOS_FINGERPRINT+x}" ]]; then auto_videos=0; fi
+  if [[ -n "${JIVAT_BASE:-}" || -n "${JIVAT_BASE_FINGERPRINT:-}" ]]; then auto_base=0; fi
+  if [[ -n "${JIVAT_VIDEOS_FINGERPRINT+x}" ]]; then auto_videos=0; fi
   select_mac_base_parts
   if [[ "$ACTION" != setup || -z "$base_fingerprint" ]]; then resolve_host_base_parts; fi
   sync_base_parts
   if [[ "$ACTION" == setup && "$import_required" == 0 ]]; then exit 0; fi
-  if [[ "$auto_base" == 1 && "$import_required" == 0 ]]; then export OPENGOTHIC_BASE_FINGERPRINT="$base_fingerprint"; fi
-  if [[ "$auto_videos" == 1 ]]; then export OPENGOTHIC_VIDEOS_FINGERPRINT="$videos_fingerprint"; fi
+  if [[ "$auto_base" == 1 && "$import_required" == 0 ]]; then export JIVAT_BASE_FINGERPRINT="$base_fingerprint"; fi
+  if [[ "$auto_videos" == 1 ]]; then export JIVAT_VIDEOS_FINGERPRINT="$videos_fingerprint"; fi
 fi
 
 # Validate prepared content before creating a run directory, lock or queue request.
@@ -1299,7 +1317,7 @@ if [[ "$import_required" == 1 ]]; then BASE_ENV_ARGS+=("RYZEN_IMPORT_BASE=1"); f
 if [[ "${base_project:-}" == 1 ]]; then BASE_ENV_ARGS+=("RYZEN_PREPARE_NATIVE_BASE=1"); fi
 while IFS= read -r name; do
   case "$name" in
-    OPENGOTHIC_BASE*|OPENGOTHIC_VIDEOS_FINGERPRINT) BASE_ENV_ARGS+=("$name=${!name}") ;;
+    JIVAT_BASE*|JIVAT_VIDEOS_FINGERPRINT) BASE_ENV_ARGS+=("$name=${!name}") ;;
   esac
 done < <(compgen -e)
 if [[ "$ACTION" != clean && "$import_required" == 0 ]]; then
@@ -1627,10 +1645,10 @@ e2e_display_exclusive() {
 bench_window() {
   # A bench draws offscreen, without a window or gq's display, unless one of
   # these needs the window: a person (RYZEN_BENCH_WINDOW, KEEP, a visible bench),
-  # frame timing, which only presenting measures (OPENGOTHIC_FPS_LOG, the quiet
+  # frame timing, which only presenting measures (JIVAT_FPS_LOG, the quiet
   # class), or the streaming flythrough, which measures frames.
   [[ "${RYZEN_BENCH_WINDOW:-0}" != 1 && "${KEEP:-0}" != 1 ]] || return 0
-  [[ "${OPENGOTHIC_BENCH_VISIBLE:-0}" != 1 && "${OPENGOTHIC_FPS_LOG:-0}" != 1 ]] || return 0
+  [[ "${JIVAT_BENCH_VISIBLE:-0}" != 1 && "${JIVAT_FPS_LOG:-0}" != 1 ]] || return 0
   [[ "${TEMPEST_OFFSCREEN:-0}" != 1 ]] || return 1
   [[ "${BENCH_CLASS:-quick}" != quiet ]] || return 0
   case "$(basename "$BENCH_SCENARIO" .bench)" in streaming-flythrough|streaming-physics-*) return 0 ;; esac
@@ -1644,7 +1662,7 @@ bench_display_exclusive() {
   [[ "${RYZEN_DISPLAY_EXCLUSIVE:-}" != 1 ]] || return 0
   [[ "${TEMPEST_WINDOW_SIZE:-800x600}" == 800x600 && -z "${TEMPEST_WINDOW_POS+x}" ]] || return 0
   # KEEP leaves the window to a person; the visible flythrough measures frames.
-  [[ "${KEEP:-0}" != 1 && "${OPENGOTHIC_BENCH_VISIBLE:-0}" != 1 ]] || return 0
+  [[ "${KEEP:-0}" != 1 && "${JIVAT_BENCH_VISIBLE:-0}" != 1 ]] || return 0
   case "$(basename "$BENCH_SCENARIO" .bench)" in streaming-flythrough|streaming-physics-*) return 0 ;; esac
   return 1
 }
@@ -1803,8 +1821,8 @@ PY
   # Preserve game options, translating paths into this run's output directory.
   while IFS= read -r name; do
     case "$name" in
-      GOTHIC_DIR|OPENGOTHIC_BASE*|OPENGOTHIC_VIDEOS_FINGERPRINT|OPENGOTHIC_TEXTURES|OPENGOTHIC_FRACTURE|OPENGOTHIC_CONVEX_PARTS|OPENGOTHIC_CONTENT) continue ;;
-      OPENGOTHIC_*|GOTHIC_*|TEMPEST_*|WORLD|TIMEOUT|BENCH_HEADLESS|BENCH_PROGRESS|BENCH_STALL|SOUND|MUSIC|MOVABLE_VOBS|ITEM_HULLS|ITEM_DEEPEST_CONTACT|RAGDOLL_BIRTH_GUARD|RAGDOLL_BRACE|HIGH_FALL_RAGDOLL|TRAVERSAL|BUMP_REACTIONS|WALL_REACH|WALL_STOP|FURNITURE_PARTS|ARROW_STICKING|PHYSICS_NOISE|DESTRUCTION|BUOYANCY|CLOTH|ITEM_WAKE|PLACED_ITEMS|BODY_IMPACT_DAMAGE|BODY_TRACES|BLOOD|STATIC_COLLISION_SPLIT|CHARACTER_VIRTUAL|NPC_CHARACTER_VIRTUAL|MONSTER_CHARACTER_VIRTUAL|MELEE_BLADE_SHADOW|MELEE_PHYSICS_HITS|MELEE_POSTURE|MELEE_REACTIONS|MELEE_DOWN_TACTICS|MELEE_HITSTOP|MELEE_STAMINA|MELEE_PARRY|MELEE_PARRY_AI|MELEE_AI_DODGE|MELEE_AI_CHARGE|MELEE_STAGGER|MELEE_BEAST_POISE|MELEE_BACKSTAB|MELEE_DODGE|MELEE_CHARGE|MELEE_HEAL_INTERRUPT|MELEE_USE_IN_HAND|FOOD_OVER_TIME)
+      GOTHIC_DIR|JIVAT_BASE*|JIVAT_VIDEOS_FINGERPRINT|JIVAT_TEXTURES|JIVAT_FRACTURE|JIVAT_CONVEX_PARTS|JIVAT_CONTENT) continue ;;
+      JIVAT_*|GOTHIC_*|TEMPEST_*|WORLD|TIMEOUT|BENCH_HEADLESS|BENCH_PROGRESS|BENCH_STALL|SOUND|MUSIC|MOVABLE_VOBS|ITEM_HULLS|ITEM_DEEPEST_CONTACT|RAGDOLL_BIRTH_GUARD|RAGDOLL_BRACE|HIGH_FALL_RAGDOLL|TRAVERSAL|BUMP_REACTIONS|WALL_REACH|WALL_STOP|FURNITURE_PARTS|ARROW_STICKING|PHYSICS_NOISE|DESTRUCTION|BUOYANCY|CLOTH|ITEM_WAKE|PLACED_ITEMS|BODY_IMPACT_DAMAGE|BODY_TRACES|BLOOD|STATIC_COLLISION_SPLIT|CHARACTER_VIRTUAL|NPC_CHARACTER_VIRTUAL|MONSTER_CHARACTER_VIRTUAL|MELEE_BLADE_SHADOW|MELEE_PHYSICS_HITS|MELEE_POSTURE|MELEE_REACTIONS|MELEE_DOWN_TACTICS|MELEE_HITSTOP|MELEE_STAMINA|MELEE_PARRY|MELEE_PARRY_AI|MELEE_AI_DODGE|MELEE_AI_CHARGE|MELEE_STAGGER|MELEE_BEAST_POISE|MELEE_BACKSTAB|MELEE_DODGE|MELEE_CHARGE|MELEE_HEAL_INTERRUPT|MELEE_USE_IN_HAND|FOOD_OVER_TIME)
         value="$(bench_path "${!name}")"
         ENV_ARGS+=("$name=$value") ;;
     esac
@@ -1816,7 +1834,7 @@ import sys
 print(os.path.realpath(sys.argv[1]))
 PY
 )"
-  TEXTURES="${OPENGOTHIC_TEXTURES-$HD_TEXTURES}"
+  TEXTURES="${JIVAT_TEXTURES-$HD_TEXTURES}"
   if [[ -n "$TEXTURES" ]]; then
     TEXTURES="$(python3 - "$TEXTURES" <<'PY'
 import os
@@ -1829,13 +1847,13 @@ PY
     if [[ -d "$HD_TEXTURES" ]]; then
       sync_hd_textures
     else
-      ENV_ARGS+=("OPENGOTHIC_TEXTURES=")
+      ENV_ARGS+=("JIVAT_TEXTURES=")
     fi
   else
     # An explicit empty value disables HD textures, including on the remote host.
-    ENV_ARGS+=("OPENGOTHIC_TEXTURES=$(bench_path "${OPENGOTHIC_TEXTURES}")")
+    ENV_ARGS+=("JIVAT_TEXTURES=$(bench_path "${JIVAT_TEXTURES}")")
   fi
-  FRACTURE_CACHE="${OPENGOTHIC_FRACTURE-$HOME/.local/share/gothic-ai/fracture}"
+  FRACTURE_CACHE="${JIVAT_FRACTURE-$HOME/.local/share/gothic-ai/fracture}"
   if [[ -n "$FRACTURE_CACHE" ]]; then
     FRACTURE_CACHE="$(python3 - "$FRACTURE_CACHE" <<'PY'
 import os
@@ -1848,12 +1866,12 @@ PY
     # Keep this worktree's cache beside its source, away from other sessions.
     remote mkdir -p "$STATE/fracture"
     rsync -a --delete "$FRACTURE_CACHE/" "$RYZEN_HOST:$REMOTE/fracture/"
-    ENV_ARGS+=("OPENGOTHIC_FRACTURE=$STATE/fracture")
+    ENV_ARGS+=("JIVAT_FRACTURE=$STATE/fracture")
   else
     # Missing and explicitly disabled local caches must not select a remote default.
-    ENV_ARGS+=("OPENGOTHIC_FRACTURE=")
+    ENV_ARGS+=("JIVAT_FRACTURE=")
   fi
-  CONVEX_PARTS_CACHE="${OPENGOTHIC_CONVEX_PARTS-$HOME/.local/share/gothic-ai/convex-parts}"
+  CONVEX_PARTS_CACHE="${JIVAT_CONVEX_PARTS-$HOME/.local/share/gothic-ai/convex-parts}"
   if [[ -n "$CONVEX_PARTS_CACHE" ]]; then
     CONVEX_PARTS_CACHE="$(python3 - "$CONVEX_PARTS_CACHE" <<'PATHPY'
 import os
@@ -1865,9 +1883,9 @@ PATHPY
   if [[ -n "$CONVEX_PARTS_CACHE" && -d "$CONVEX_PARTS_CACHE" ]]; then
     remote mkdir -p "$STATE/convex-parts"
     rsync -a --delete "$CONVEX_PARTS_CACHE/" "$RYZEN_HOST:$REMOTE/convex-parts/"
-    ENV_ARGS+=("OPENGOTHIC_CONVEX_PARTS=$STATE/convex-parts")
+    ENV_ARGS+=("JIVAT_CONVEX_PARTS=$STATE/convex-parts")
   else
-    ENV_ARGS+=("OPENGOTHIC_CONVEX_PARTS=")
+    ENV_ARGS+=("JIVAT_CONVEX_PARTS=")
   fi
   rsync -a -- "$BENCH_SCENARIO" "$RYZEN_HOST:$REMOTE/inputs/$RUN/"
   if [[ -z "${WORLD:-}" ]]; then
@@ -1883,34 +1901,34 @@ fi
 # Carry e2e options, including scenario-specific GOTHIC_* settings; paths are remapped below.
 while IFS= read -r name; do
   case "$name" in
-    GOTHIC_DIR|GOTHIC_AI_URL|OPENGOTHIC_FRACTURE|OPENGOTHIC_CONVEX_PARTS|OPENGOTHIC_CONTENT) ;;
-    SCENARIO|LLM|ASR|PAID_ASR|TTS|PAID_TTS|A2F|TIMEOUT|PORT|ASR_PORT|TTS_PORT|DECIDER_URL|QUICK_URL|E2E_MAX_FPS|MEMPROBE_*|GAME_EXTRA_ENV|CHARACTER_VIRTUAL|NPC_CHARACTER_VIRTUAL|MONSTER_CHARACTER_VIRTUAL|MELEE_BLADE_SHADOW|MELEE_PHYSICS_HITS|MELEE_POSTURE|MELEE_REACTIONS|GOTHIC_*|OPENGOTHIC_*|TEMPEST_*|CHATGPT_*|OPENAI_*)
+    GOTHIC_DIR|GOTHIC_AI_URL|JIVAT_FRACTURE|JIVAT_CONVEX_PARTS|JIVAT_CONTENT) ;;
+    SCENARIO|LLM|ASR|PAID_ASR|TTS|PAID_TTS|A2F|TIMEOUT|PORT|ASR_PORT|TTS_PORT|DECIDER_URL|QUICK_URL|E2E_MAX_FPS|MEMPROBE_*|GAME_EXTRA_ENV|CHARACTER_VIRTUAL|NPC_CHARACTER_VIRTUAL|MONSTER_CHARACTER_VIRTUAL|MELEE_BLADE_SHADOW|MELEE_PHYSICS_HITS|MELEE_POSTURE|MELEE_REACTIONS|GOTHIC_*|JIVAT_*|TEMPEST_*|CHATGPT_*|OPENAI_*)
       ENV_ARGS+=("$name=${!name}") ;;
   esac
 done < <(compgen -e)
 if [[ "$ACTION" == e2e && ( "${SCENARIO:-m0}" == broken || "${SCENARIO:-m0}" == trace_crime ) ]]; then
-  FRACTURE_CACHE="${OPENGOTHIC_FRACTURE-$HOME/.local/share/gothic-ai/fracture}"
+  FRACTURE_CACHE="${JIVAT_FRACTURE-$HOME/.local/share/gothic-ai/fracture}"
   if [[ -n "$FRACTURE_CACHE" && -d "$FRACTURE_CACHE" ]]; then
     remote mkdir -p "$STATE/fracture"
     rsync -a --delete "$FRACTURE_CACHE/" "$RYZEN_HOST:$REMOTE/fracture/"
-    ENV_ARGS+=("OPENGOTHIC_FRACTURE=$STATE/fracture")
+    ENV_ARGS+=("JIVAT_FRACTURE=$STATE/fracture")
   else
-    ENV_ARGS+=("OPENGOTHIC_FRACTURE=")
+    ENV_ARGS+=("JIVAT_FRACTURE=")
   fi
-elif [[ -n "${OPENGOTHIC_FRACTURE+set}" ]]; then
-  ENV_ARGS+=("OPENGOTHIC_FRACTURE=$OPENGOTHIC_FRACTURE")
+elif [[ -n "${JIVAT_FRACTURE+set}" ]]; then
+  ENV_ARGS+=("JIVAT_FRACTURE=$JIVAT_FRACTURE")
 fi
 if [[ "$ACTION" == e2e ]]; then
-  CONVEX_PARTS_CACHE="${OPENGOTHIC_CONVEX_PARTS-$HOME/.local/share/gothic-ai/convex-parts}"
+  CONVEX_PARTS_CACHE="${JIVAT_CONVEX_PARTS-$HOME/.local/share/gothic-ai/convex-parts}"
   if [[ -n "$CONVEX_PARTS_CACHE" && -d "$CONVEX_PARTS_CACHE" ]]; then
     remote mkdir -p "$STATE/convex-parts"
     rsync -a --delete "$CONVEX_PARTS_CACHE/" "$RYZEN_HOST:$REMOTE/convex-parts/"
-    ENV_ARGS+=("OPENGOTHIC_CONVEX_PARTS=$STATE/convex-parts")
+    ENV_ARGS+=("JIVAT_CONVEX_PARTS=$STATE/convex-parts")
   else
-    ENV_ARGS+=("OPENGOTHIC_CONVEX_PARTS=")
+    ENV_ARGS+=("JIVAT_CONVEX_PARTS=")
   fi
-elif [[ -n "${OPENGOTHIC_CONVEX_PARTS+set}" ]]; then
-  ENV_ARGS+=("OPENGOTHIC_CONVEX_PARTS=$OPENGOTHIC_CONVEX_PARTS")
+elif [[ -n "${JIVAT_CONVEX_PARTS+set}" ]]; then
+  ENV_ARGS+=("JIVAT_CONVEX_PARTS=$JIVAT_CONVEX_PARTS")
 fi
 # Resolve the scenario's declared run settings here: its save is uploaded from this machine.
 # The remote e2e.sh takes TIMEOUT and SAVE as given; an empty SAVE= is a new game.

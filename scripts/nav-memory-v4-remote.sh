@@ -17,7 +17,7 @@ ssh "$queue_host" "mkdir -p '$task/source/scripts'"
 rsync -rt --no-links "$ROOT/scripts/nav_job.py" "$queue_host:$task/source/scripts/"
 if [[ "$stage" != cleanup ]]; then
   rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ \
-    "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+    "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
   rsync -a --ignore-existing "$ROOT/server/src/gothic_ai/gamedata/places.json" "$queue_host:$task/input/"
   ssh "$queue_host" "TASK='$task' bash -s" <<'INPUT'
 set -euo pipefail
@@ -51,22 +51,22 @@ fi
 export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
 export UV_CACHE_DIR="$HOME/.cache/uv"
-export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OPENGOTHIC_BODY_TRACE=0
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 JIVAT_BODY_TRACE=0
 cd "$task/source"
 if [[ "$stage" == build ]]; then
   if [[ ! -x "$task/.venv/bin/python" ]]; then uv venv "$task/.venv"; fi
   uv pip install --python "$task/.venv/bin/python" numpy pytest
   source "$task/source/scripts/ryzen-build.sh"
-  ryzen_cmake -S "$task/source/OpenGothic" -B "$task/build" -G Ninja \
+  ryzen_cmake -S "$task/source/Jivat" -B "$task/build" -G Ninja \
     "${RYZEN_CMAKE_FLAGS[@]}" \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-    -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+    -DJIVAT_JOLT_X86=x86-64-v3 \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
   ryzen_cmake --build "$task/build" --target gothic-body-runner \
     check-navigation-memory check-navmemoryteacher --parallel 3
   "$task/.venv/bin/python" -m pytest -q scripts/tests/test_nav_memory_v4.py scripts/tests/test_nav_demos.py
 elif [[ "$stage" == measure-mode ]]; then
-  test -x "$task/build/opengothic/gothic-body-runner"
+  test -x "$task/build/jivat/gothic-body-runner"
   "$task/.venv/bin/python" -c 'import json,sys; result=json.load(open(sys.argv[1])); assert result["unique_npc_count"] > 0 and result["npc_count"] == 300 and 0 < result["total_bytes_for_300_npcs"] <= 50_000_000' \
     "$task/bake-npcs/memory-cost.json"
   mode="${1:?memory comparison mode}"
@@ -76,7 +76,7 @@ elif [[ "$stage" == measure-mode ]]; then
   "$task/.venv/bin/python" -X faulthandler -I scripts/nav_memory_v4.py safety \
     --task "$task" --budget-seconds 420 --mode "$mode" "$@"
 else
-  test -x "$task/build/opengothic/gothic-body-runner"
+  test -x "$task/build/jivat/gothic-body-runner"
   "$task/.venv/bin/python" -X faulthandler -I scripts/nav_memory_v4.py "$stage" --task "$task" --budget-seconds 6500 "$@"
 fi
 PHASE

@@ -34,7 +34,7 @@ The output with the original geometry and images is stored locally, in git
 leave out. Census results and anchorage coordinates - in
 `reports/physics/2026-10-18-cloth/validation-notes.md`.
 
-`OpenGothic/data/cloth-vobs.csv` it contains four main fields without a title:
+`Jivat/data/cloth-vobs.csv` it contains four main fields without a title:
 visual without expansion, fastening, hardness of 0–1, glob fabric material.
 `x:min:1.5` it fixes the vertices in 1,5 cm from the minimum local X boundary;
 `y:max:22` —  22 cm from the maximum Y boundary. The border is considered only
@@ -47,7 +47,7 @@ Optional fifth field - capsule of own attachment:
 orced standard outside the measured rod without collision requests
 world; fixed points remain fixed.
 
-`OpenGothic/data/cloth-world.csv` it sets the material, geometry, fastening,
+`Jivat/data/cloth-world.csv` it sets the material, geometry, fastening,
 hardness, island filter and linear attenuation in 1/s. For the high chief
 the ship's flag is used 0,5 / s, for the rest of the cloths - 1,5 / s:
 excessive attenuation slows down the fall of a long canvas into hanging rest.

@@ -1,6 +1,6 @@
 # own_pairs.py <game run> <reference run> <out dir> [view ...] : the lamps' first search with the point's own texels
 # against the search before it (../README.md, "Правка в игре"). Both runs are lamp-own.bench: <view>-old, -new, -old2 of
-# one camera; the reference run is the same under OPENGOTHIC_VSM_LAMP=truth (32 search and 64 filter taps, no early
+# one camera; the reference run is the same under JIVAT_VSM_LAMP=truth (32 search and 64 filter taps, no early
 # exits). The world moves between the shots of a view (flames, smoke, the hero's breath), but two runs repeat each
 # other shot for shot, so a shot is compared with the reference's shot of the same moment. Particles (own fire and
 # smoke) do not repeat: there "before again" tells how much of "before" is them.

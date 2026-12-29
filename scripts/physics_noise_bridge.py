@@ -307,7 +307,7 @@ async def run(args) -> dict[str, Any]:
         serving = asyncio.create_task(server.serve_forever())
         await server.started.wait()
         env = dict(os.environ, GOTHIC_AI_URL=f"ws://127.0.0.1:{server.port}",
-                   OPENGOTHIC_BENCH_OUT=str(directory), TEMPEST_BACKGROUND="1")
+                   JIVAT_BENCH_OUT=str(directory), TEMPEST_BACKGROUND="1")
         game = None
         try:
             with (directory / "game.log").open("w") as stream:
@@ -346,7 +346,7 @@ def main() -> int:
     parser.add_argument("--save", type=Path, required=True)
     parser.add_argument("--decider-url", default=os.environ.get("DECIDER_URL"), required=not os.environ.get("DECIDER_URL"))
     parser.add_argument("--output", type=Path, default=ROOT / ".bench" / "physics-noise-bridge")
-    parser.add_argument("--game-bin", type=Path, default=ROOT / "OpenGothic/build/opengothic/Gothic2Notr")
+    parser.add_argument("--game-bin", type=Path, default=ROOT / "Jivat/build/jivat/Gothic2Notr")
     parser.add_argument("--gothic-dir", type=Path, default=Path(os.environ.get("GOTHIC_DIR", "/Volumes/DevSSD/Dev/games/Gothic II")))
     parser.add_argument("--trials", type=int, choices=range(1, 4), default=3)
     parser.add_argument("--cases", nargs="+", choices=("trials", "quiet", "dialogue", "combat", "throttle"),

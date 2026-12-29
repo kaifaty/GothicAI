@@ -28,7 +28,7 @@ By code (research 2026-11-09):
 - The device and pictures without a window already work in the tests of the engine (`tests/asset_digest.cpp:289-292`, `tests/material_texture_test.cpp:1071-1072`).
 - Window sizes: the interface is drawn by the `w()/h()` widget (`window.cpp:41-49`), the camera takes the size of the swap chain when changing the size and the size of the window when loading the world (`mainwindow.cpp:454, 1411-1412`).
 - Tempo: The frame is waiting for the fence of its slot (2 frame in flight, `resources.h:72`), showing FIFO and purchasing the picture (`vswapchain.cpp:529-561, 606, 620`), then the limiter `maxFpsInv` (`mainwindow.cpp:1597-1605`).
-- Without display loses meaning: the `Present` zone of the profiler, `LoadProbe::presented`, `[app-cadence]` by `OPENGOTHIC_FPS_LOG=1`, the FPS counter and low-1 %. Therefore, the frame measurements remain benches with a window.
+- Without display loses meaning: the `Present` zone of the profiler, `LoadProbe::presented`, `[app-cadence]` by `JIVAT_FPS_LOG=1`, the FPS counter and low-1 %. Therefore, the frame measurements remain benches with a window.
 - Screenless runner (`gothic-body-runner`, `BENCH_HEADLESS=1`) does not draw at all (`Resources` without a device, `bodyrunner.cpp:1495`), it is not suitable for drawing.
 
 ## Approach
@@ -36,7 +36,7 @@ By code (research 2026-11-09):
 1. Tempest  Linux gets a windowless mode (`TEMPEST_OFFSCREEN=1`): a window without a X window size `TEMPEST_WINDOW_SIZE`. Without `DISPLAY` X does not open at all, and Vulkan is created without surface extensions and without a queue of display.
 2. `MainWindow` in this mode, draws a frame not in the swap chain, but in his picture of the size of the window and does not show it. Captures don't change.
 3. Tempo holds the limiter: by default, the frame is no shorter than 5 ms (200 frames per second, like the window on the Ryzen screen), so that each frame is one step, as it is now. The frequency is given to the environment variable, 0 without limitation.
-4. `ryzen.sh` the default bench is `gq` without `--display`, without `desktop()` and window position. The window stays where it is needed: `RYZEN_BENCH_WINDOW=1`, `KEEP=1`, `OPENGOTHIC_BENCH_VISIBLE=1`, `quiet` (class measurement), `OPENGOTHIC_FPS_LOG=1`, `streaming-flythrough`. Mac change.
+4. `ryzen.sh` the default bench is `gq` without `--display`, without `desktop()` and window position. The window stays where it is needed: `RYZEN_BENCH_WINDOW=1`, `KEEP=1`, `JIVAT_BENCH_VISIBLE=1`, `quiet` (class measurement), `JIVAT_FPS_LOG=1`, `streaming-flythrough`. Mac change.
 
 ## Acceptance
 

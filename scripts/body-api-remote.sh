@@ -65,7 +65,7 @@ free_kib=$(df -Pk "$task_root" | awk 'NR==2 {print $4}')
 [[ "$free_kib" -ge 5242880 ]] || { echo 'Less than 5 GiB free' >&2; exit 1; }
 REMOTE_SCRIPT
   rsync -a --delete --exclude=build/ --exclude=.git/ --exclude=.DS_Store --exclude='*.o' --exclude='*.a' \
-    "$ROOT/OpenGothic/" "$HOST:$REMOTE/source/OpenGothic/"
+    "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$HOST:$REMOTE/source/"
   rsync -a --exclude=build/ --exclude=__pycache__/ "$ROOT/scripts/convert" "$HOST:$REMOTE/source/scripts/"
   rsync -a "$ROOT/scripts/body-api-remote.sh" "$ROOT/scripts/body_api_suite.py" "$ROOT/scripts/base-ensure.sh" "$ROOT/scripts/ryzen-build.sh" \
     "$ROOT/scripts/body_api_report.py" "$ROOT/scripts/body_observe_suite.py" \
@@ -77,7 +77,7 @@ REMOTE_SCRIPT
   local source_head source_patch
   source_head="$(git -C "$ROOT" rev-parse HEAD)"
   source_patch="$(mktemp)"
-  git -C "$ROOT" diff --binary HEAD -- OpenGothic > "$source_patch"
+  git -C "$ROOT" diff --binary HEAD -- Jivat converters/zengin sdk/content/native > "$source_patch"
   rsync -a "$source_patch" "$HOST:$REMOTE/provenance/source.patch"
   rm "$source_patch"
   remote_script "$REMOTE" "$source_head" <<'REMOTE_SCRIPT'
@@ -112,13 +112,13 @@ export PATH="$VULKAN_SDK/bin:$PATH"
 jolt_x86=portable
 grep -qw avx2 /proc/cpuinfo && grep -qw f16c /proc/cpuinfo && grep -qw bmi1 /proc/cpuinfo &&
   grep -qw abm /proc/cpuinfo && jolt_x86=x86-64-v3
-"$builder" -S "$task_root/source/OpenGothic" -B "$task_root/build" -G Ninja \
-  -DCMAKE_BUILD_TYPE=RelWithDebInfo ${RYZEN_CMAKE_FLAGS[@]+"${RYZEN_CMAKE_FLAGS[@]}"} -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DOPENGOTHIC_JOLT_X86="$jolt_x86" \
+"$builder" -S "$task_root/source/Jivat" -B "$task_root/build" -G Ninja \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo ${RYZEN_CMAKE_FLAGS[@]+"${RYZEN_CMAKE_FLAGS[@]}"} -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DJIVAT_JOLT_X86="$jolt_x86" \
   -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib" \
   > "$task_root/provenance/configure.log" 2>&1
 "$builder" --build "$task_root/build" --target gothic-body-runner gothic-body-resolver-test --parallel 2 \
   > "$task_root/provenance/build.log" 2>&1 || { tail -80 "$task_root/provenance/build.log" >&2; exit 1; }
-"$task_root/build/opengothic/gothic-body-resolver-test" > "$task_root/provenance/resolver-tests.json"
+"$task_root/build/jivat/gothic-body-resolver-test" > "$task_root/provenance/resolver-tests.json"
 tail -8 "$task_root/provenance/build.log"
 GQ_BUILD
 )"
@@ -132,13 +132,13 @@ else
   jolt_x86=portable
   grep -qw avx2 /proc/cpuinfo && grep -qw f16c /proc/cpuinfo && grep -qw bmi1 /proc/cpuinfo &&
     grep -qw abm /proc/cpuinfo && jolt_x86=x86-64-v3
-  nice -n 10 cmake -S "$task_root/source/OpenGothic" -B "$task_root/build" -G Ninja \
-    -DCMAKE_BUILD_TYPE=RelWithDebInfo ${RYZEN_CMAKE_FLAGS[@]+"${RYZEN_CMAKE_FLAGS[@]}"} -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DOPENGOTHIC_JOLT_X86="$jolt_x86" \
+  nice -n 10 cmake -S "$task_root/source/Jivat" -B "$task_root/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo ${RYZEN_CMAKE_FLAGS[@]+"${RYZEN_CMAKE_FLAGS[@]}"} -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DJIVAT_JOLT_X86="$jolt_x86" \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib" \
     > "$task_root/provenance/configure.log" 2>&1
   nice -n 10 cmake --build "$task_root/build" --target gothic-body-runner gothic-body-resolver-test --parallel 2 \
     > "$task_root/provenance/build.log" 2>&1 || { tail -80 "$task_root/provenance/build.log" >&2; exit 1; }
-  "$task_root/build/opengothic/gothic-body-resolver-test" > "$task_root/provenance/resolver-tests.json"
+  "$task_root/build/jivat/gothic-body-resolver-test" > "$task_root/provenance/resolver-tests.json"
   tail -8 "$task_root/provenance/build.log"
 fi
 REMOTE_SCRIPT
@@ -153,7 +153,7 @@ run_name="$3"
 suite_mode="$4"
 suite_args=()
 [[ "$suite_mode" != smoke ]] || suite_args+=(--smoke)
-binary="$task_root/build/opengothic/gothic-body-runner"
+binary="$task_root/build/jivat/gothic-body-runner"
 out="$task_root/runs/$run_name"
 source_root="$task_root/source"
 engine_library="$task_root/build"
@@ -178,8 +178,8 @@ cp "$binary" "$out/reference/gothic-body-runner"
 cp "$task_root/provenance/source-head.txt" "$task_root/provenance/source.patch" \
    "$task_root/provenance/configure.log" "$task_root/provenance/build.log" \
    "$task_root/provenance/resolver-tests.json" "$out/"
-cp "$task_root/build/opengothic/gothic-body-resolver-test" "$out/reference/"
-nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" OpenGothic scripts evals
+cp "$task_root/build/jivat/gothic-body-resolver-test" "$out/reference/"
+nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat converters/zengin sdk/content/native scripts evals
 if gq_available; then
   # Execute the exact archived bytes, including Python imports and scenarios.
   # Sync may replace the development tree while this run waits for admission.
@@ -187,7 +187,7 @@ if gq_available; then
   mkdir -p "$source_root"
   tar -xzf "$out/source.tar.gz" -C "$source_root"
   mkdir -p "$out/reference/engine-libraries"
-  for library in libOpenGothic.a libengine-platform.a; do
+  for library in libJivat.a libengine-platform.a; do
     [[ -f "$engine_library/$library" ]] || { echo "Engine library missing: $library" >&2; exit 1; }
   done
   while IFS= read -r -d '' library; do
@@ -205,8 +205,8 @@ if gq_available; then
     --max 40m --name "body-api-$run_name" -- env \
     "DISPLAY=" "WAYLAND_DISPLAY=" \
     "GOTHIC_AI=0" "VK_DRIVER_FILES=/nonexistent/body-api-no-vulkan.json" \
-    "VK_ICD_FILENAMES=/nonexistent/body-api-no-vulkan.json" "OPENGOTHIC_TEXTURES=" \
-    "OPENGOTHIC_BODY_TRACE=1" "OPENGOTHIC_BODY_ANIMATION_RNG=isolated")
+    "VK_ICD_FILENAMES=/nonexistent/body-api-no-vulkan.json" "JIVAT_TEXTURES=" \
+    "JIVAT_BODY_TRACE=1" "JIVAT_BODY_ANIMATION_RNG=isolated")
 else
   trap 'systemctl --user stop "$unit.service" >/dev/null 2>&1 || true' INT TERM
   launch=(systemd-run --user --wait --pipe --collect --unit="$unit" \
@@ -216,8 +216,8 @@ else
   --setenv="DISPLAY=" --setenv="WAYLAND_DISPLAY=" --setenv="GOTHIC_AI=0" \
   --setenv="VK_DRIVER_FILES=/nonexistent/body-api-no-vulkan.json" \
   --setenv="VK_ICD_FILENAMES=/nonexistent/body-api-no-vulkan.json" \
-  --setenv="OPENGOTHIC_TEXTURES=" --setenv="OPENGOTHIC_BODY_TRACE=1" \
-  --setenv="OPENGOTHIC_BODY_ANIMATION_RNG=isolated")
+  --setenv="JIVAT_TEXTURES=" --setenv="JIVAT_BODY_TRACE=1" \
+  --setenv="JIVAT_BODY_ANIMATION_RNG=isolated")
 fi
 set +e
 "${launch[@]}" \
@@ -226,7 +226,7 @@ set +e
     --runner "$out/reference/gothic-body-runner" \
     --assets "$HOME/gothic-ai/body-baseline/assets" --save "$reference/run/world-components/save_slot_1.sav" \
     --reference "$reference" \
-    --native-reference "$HOME/gothic-ai/body-headless/runs/stage3-v1/native-off" --source "$source_root/OpenGothic" \
+    --native-reference "$HOME/gothic-ai/body-headless/runs/stage3-v1/native-off" --source "$source_root/Jivat" \
     --engine-library "$engine_library" \
     --config "$source_root/evals/npc-body/body-api-v1.json" \
     --scenario "$source_root/scripts/bench/body-api.bench" \

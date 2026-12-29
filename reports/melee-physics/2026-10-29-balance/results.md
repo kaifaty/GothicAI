@@ -57,7 +57,7 @@ The battle of the hero with NPC this matrix does not cover: in the arena both fi
 
 User solution: knockdown frequency is part of pumping through Gothic talents, resilience also grows from them.
 
-Searching the common threshold multiplier (`OPENGOTHIC_MELEE_POSTURE_SCALE`), native, by 64 duels, the same seds:
+Searching the common threshold multiplier (`JIVAT_MELEE_POSTURE_SCALE`), native, by 64 duels, the same seds:
 
 | Multiplier | 1h: knockdown | 2h | 1h: knockdown duels | Duration of 1h, with |
 |---:|---:|---:|---:|---:|

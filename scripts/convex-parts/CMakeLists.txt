@@ -5,8 +5,8 @@ find_package(Threads REQUIRED)
 add_executable(convex-parts-vhacd vhacd.cpp)
 target_link_libraries(convex-parts-vhacd PRIVATE Threads::Threads)
 add_executable(convex-parts-extract extract.cpp
-  ../../OpenGothic/common/gltfmesh.cpp
-  ../../OpenGothic/common/gothicglb.cpp
-  ../../OpenGothic/common/basemesh.cpp)
+  ../../sdk/content/native/common/gltfmesh.cpp
+  ../../sdk/content/native/common/gothicglb.cpp
+  ../../sdk/content/native/common/basemesh.cpp)
 target_include_directories(convex-parts-extract PRIVATE
-  ../../OpenGothic/lib/ZenKit/include ../../OpenGothic/lib/rapidjson/include)
+  ../../sdk/content/native/lib/rapidjson/include)

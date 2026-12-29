@@ -345,7 +345,7 @@ def run(args, pairs, indices):
         raise ValueError("--parallel is reserved for short performance measurements")
     args.output.mkdir(parents=True, exist_ok=True)
     args.cache.mkdir(parents=True, exist_ok=True)
-    os.environ["OPENGOTHIC_BODY_TRACE"] = "0"
+    os.environ["JIVAT_BODY_TRACE"] = "0"
     states = dagger_states(args, pairs)
     if not indices:
         print("All selected episodes are already complete.")

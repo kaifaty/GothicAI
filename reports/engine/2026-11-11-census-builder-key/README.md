@@ -1,11 +1,11 @@
 # Automatic key of the census builder — 2026-11-11
 
- [#904](https://github.com/kaifaty/GothicAI/issues/904) Debt: Body Building Code and Census Rules Now Enter `PlacedCensusCache` Key via SHA-256 Sources. The print is generated during assembly `cmake -P`; dependency list — [`PlacedCensusBuilder.cmake`](../../../OpenGothic/cmake/PlacedCensusBuilder.cmake). `RulesVersion=3` denotes the file format with the saved builder's fingerprint.  `placedItemCensusInputs` format, census rules and other caches derivatives have not changed.
+ [#904](https://github.com/kaifaty/GothicAI/issues/904) Debt: Body Building Code and Census Rules Now Enter `PlacedCensusCache` Key via SHA-256 Sources. The print is generated during assembly `cmake -P`; dependency list — [`PlacedCensusBuilder.cmake`](../../../Jivat/cmake/PlacedCensusBuilder.cmake). `RulesVersion=3` denotes the file format with the saved builder's fingerprint.  `placedItemCensusInputs` format, census rules and other caches derivatives have not changed.
 
 ## Verification of assembly and contract
 
 ```sh
-REMOTE_ENV='OPENGOTHIC_BASE_CACHE=/home/kaifaty/gothic-ai/codex-check/codex-census-builder-key-/base-cache OPENGOTHIC_BASE_STORE=/home/kaifaty/gothic-ai/codex-check/codex-census-builder-key-/base-store' \
+REMOTE_ENV='JIVAT_BASE_CACHE=/home/kaifaty/gothic-ai/codex-check/codex-census-builder-key-/base-cache JIVAT_BASE_STORE=/home/kaifaty/gothic-ai/codex-check/codex-census-builder-key-/base-store' \
   ~/.codex/checks/gothic/engine-targets.sh . gothic-placed-items-contract
 ```
 
@@ -24,9 +24,9 @@ Reassembly A unchanged: `ninja: no work to do.`; mtime headline — `2026-11-11 
 
 ## Four NEWWORLD downloads on the Ryzen
 
-Ryzen 3950X / RTX 3080, one `gq quiet` (`e316f69d9ba4`, 12 streams application 10 GiB, GPU 2 GiB,)output 0. Inside, four `scripts/bench.sh loadprobe-idle` launches with `NO_BUILD=1`, `WORLD=NEWWORLD.ZEN`, `OPENGOTHIC_LOADPROBE=1`, `OPENGOTHIC_LOADPROBE_SERIAL=0`, `OPENGOTHIC_PLACED_CENSUS_CHECK=0`. Original mixes and textures, without external caches fracture/convex-parts. Render in `TEMPEST_OFFSCREEN=1`, 800×600, no window, sound off.
+Ryzen 3950X / RTX 3080, one `gq quiet` (`e316f69d9ba4`, 12 streams application 10 GiB, GPU 2 GiB,)output 0. Inside, four `scripts/bench.sh loadprobe-idle` launches with `NO_BUILD=1`, `WORLD=NEWWORLD.ZEN`, `JIVAT_LOADPROBE=1`, `JIVAT_LOADPROBE_SERIAL=0`, `JIVAT_PLACED_CENSUS_CHECK=0`. Original mixes and textures, without external caches fracture/convex-parts. Render in `TEMPEST_OFFSCREEN=1`, 800×600, no window, sound off.
 
-Work folder — `/home/kaifaty/gothic-ai/codex-check/codex-census-builder-key-`; absolute OUT -- hers `probe-runs/A1`, `A2`, `B1`, `B2`.  `c885037e…dfd09e` database copied to its own `base-cache`, `OPENGOTHIC_BASE_STORE` pointed to its own `base-store`. Before A1 only its own is removed `NEWWORLD.placed-census`; between A1/A2/B1/B2 cache not removed.  B build changed only comment. In all four starts - 2331 candidate, 228 admitted; one-on-one `session_end` and `rec_stop`.
+Work folder — `/home/kaifaty/gothic-ai/codex-check/codex-census-builder-key-`; absolute OUT -- hers `probe-runs/A1`, `A2`, `B1`, `B2`.  `c885037e…dfd09e` database copied to its own `base-cache`, `JIVAT_BASE_STORE` pointed to its own `base-store`. Before A1 only its own is removed `NEWWORLD.placed-census`; between A1/A2/B1/B2 cache not removed.  B build changed only comment. In all four starts - 2331 candidate, 228 admitted; one-on-one `session_end` and `rec_stop`.
 
 | Start | Cause/result | `placed_items`, ms | Native-census-body | Census requests | LA1 |
 |---|---|---:|---:|---:|---:|

@@ -109,24 +109,24 @@ and verify that a reload restores all regions to the same point in time. Gothic 
 
 - **[Modkit](../docs/modding.md)** — `#modkit` maps SDK v4 authoring tools, data and patches,
   Luau scripts, game packages, UI, distribution and cross-game mods. Game imports depend on
-  the [shared package loader](../OpenGothic/common/game/gamesession.cpp). Rules, story and
+  the [shared package loader](../Jivat/common/game/gamesession.cpp). Rules, story and
   asset overrides use their respective SDK features. The reload preview (`mod-preflight`)
   and upgrade checks (`mod-upgrades`) are proposed contributor tasks. The optional
   `mod-campaign` example depends on scoped references, world crossings and save rewinds.
   The trilogy can ship independently of these mod authoring proposals.
-- **Game imports** — [source validation](../OpenGothic/common/basesources.cpp) and
-  [base import](../OpenGothic/common/baseimport.cpp) target Gothic II. Use its four scenes
-  as the reference. For [Gothic I](../docs/gothic1-differences.md) start by checking the Old
+- **Game imports** — the [Gothic II importer](../converters/gothic2/) uses the
+  [ZenGin adapters](../converters/zengin/) and [shared codecs](../sdk/content/native/)
+  to produce a [portable package](../sdk/content/README.md). Use its four scenes as the reference. For [Gothic I](../docs/gothic1-differences.md) start by checking the Old
   Camp against the existing converter. Trelis is a proposed pilot for Gothic III so the
   Thorus story can be checked in all three games. Both imports still need verification.
 - **Transitions** (`regions`) — distinguish the [pass and portal](../reports/engine/2026-10-seamless-world/README.md),
   the transformation of one valley when the Barrier falls, and two sea journeys. Irdorath
   remains a separate scene. The crew must survive the transition to the mainland.
-- **Engine and physics** — [GameSession](../OpenGothic/common/game/gamesession.cpp) saves the
+- **Engine and physics** — [GameSession](../Jivat/common/game/gamesession.cpp) saves the
   departing scene and creates the next one. `region-stream` needs cell loading, textures and local
   teleportation. `physics-seams` then combines adjacent regions, the [collision window](../reports/engine/2026-12-18-physics-streaming/stage-9.md)
   and movement control. Check support under the hero on both sides of the pass.
-- **Simulation and AI** — [background districts](../OpenGothic/common/world/residentdistrict.cpp)
+- **Simulation and AI** — [background districts](../Jivat/common/world/residentdistrict.cpp)
   can move residents. `district-sync` needs stable identities, journeys that survive a reload and
   consistent handoffs to the active scene. `event-sync` joins this timeline to recorded facts.
   `shared-memory` must preserve what an individual could learn from witnesses or rumours.

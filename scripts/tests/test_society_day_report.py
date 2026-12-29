@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 import struct
 import sys
@@ -7,7 +8,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import society_day_report as rpt
+import society_poverty as poverty
+import society_storage as storage
 import society_worldgen as worldgen
+import society_viability_sweep as sweep
 
 
 def _write_v7_journal(path: Path, records: list[tuple[int, int, int, int, int, int, int, int]]) -> None:
@@ -212,3 +216,113 @@ def test_generated_pair_changes_only_assignments(tmp_path, monkeypatch):
                 assert len(routine) == 1 and routine[0]["state"] == "ZS_STAND_WP"
                 assert routine[0]["waypoint"] == npc["start_waypoint"]
     assert assigned == free
+
+
+def test_viability_recovery():
+    from collections import Counter
+
+    # Exactly 115% output, 5% persistent poverty and Gini 0.75. No conversions.
+    days = [Counter(day=d, food_made=23*d, food_eaten=20*d, poor_7d=1+d%2,
+                    treasury=10, gini=0.75) for d in range(45)]
+    assert not sweep.score(days, 1, 31)["failed"]
+    assert sweep.recovery(days, days)["confirmed"] == 43
+    days[31]["treasury"] = 0
+    assert sweep.recovery(days, days)["confirmed"] is None
+    days[31]["treasury"] = 10
+    days[31]["critical_person_sec"] = 300
+    assert sweep.score(days, 1, 31)["failed"] == "hunger"
+    days[31]["critical_person_sec"] = 0
+    days[31]["food_made"] -= 1
+    assert sweep.score(days, 1, 31)["failed"] == "production"
+
+
+def test_critical_percentile_across_midnight():
+    def crossing(t, reason):
+        return (t, 0, rpt.NEED_THRESHOLD, reason, 0, 0, 0, 0)
+
+    journal = dict(start=0, needs=["food"], records=[
+        crossing(1, rpt.DOWN), crossing(rpt.DAY-3600, rpt.DOWN), crossing(rpt.DAY+7200, 1),
+    ])
+    stats = rpt.critical_hours(journal, set(range(11)), 2, unused={(10, 0)})["food"]
+    assert stats["person_days"] == 20
+    assert (stats["median_h"], stats["p95_h"], stats["max_h"]) == (0, 1, 2)
+
+
+def test_poverty_windows_and_earnings(tmp_path):
+    import pytest
+
+    fields = ["gold", "food", "poor_7d", "critical_person_sec", "work_sec", "forage_sec",
+              "job_offers", "job_coin_in"]
+
+    def write(folder, last):
+        folder.mkdir()
+        with (folder/"society-flows.csv").open("w", newline="") as world, \
+             (folder/"society-residents.csv").open("w", newline="") as people:
+            totals, rows = csv.writer(world), csv.writer(people)
+            totals.writerow(["scope", "day", "people", *fields])
+            rows.writerow(["day", "npc", "home_gold", "home_food", "meal_funds", "base_meal_price", *fields])
+            for day in range(10):
+                # Poor on days 7-9 (three overlapping windows, one resident).
+                pay = int(day >= 7)
+                poor = [pay, 0, pay, last if day == 9 else 0, 0, 0, day, pay]
+                other = [10-pay, 0, 0, 0, 0, 0, 0, 0]
+                shared, ration = 5 * int(day == 8), int(day == 7)
+                rows.writerow([day, 1, shared, ration, shared+pay, 6, *poor])
+                rows.writerow([day, 2, shared, ration, shared+10-pay, 6, *other])
+                totals.writerow(["world", day, 2, *(x+y for x, y in zip(poor, other))])
+
+        (folder/"society-market.csv").write_text(
+            "npc,kind,critical,food,home_food,shops,closed,hostile,meal_offers,price,gold,home_gold\n"
+            "1,menu,1,0,0,2,0,2,0,0,12,0\n"
+            "1,menu,1,0,0,1,0,0,0,7,3,3\n"
+            "1,menu,1,0,0,1,0,0,1,7,3,4\n"
+            "1,menu,1,0,1,1,0,0,1,7,3,4\n")
+
+    old, new = tmp_path/"old", tmp_path/"new"
+    write(old, 0)
+    write(new, 3600)
+    report = poverty.compare(old, new)
+    assert report["increased_hunger_sec"] == {1: 3600}
+    run = report["variant"]
+    assert run["snapshots"] == 18 and run["unique_poor"] == 1
+    assert run["per_resident"] == dict(median_h=.5, p95_h=1, max_h=1)
+    npc = run["residents"][1]
+    assert npc["meal_access"] == {"all_hostile": 1, "unaffordable": 1, "offered": 1}
+    assert (npc["poor_7d_windows"], npc["poor_7d_streaks"]) == (3, 1)
+    assert (npc["shared_ration"], npc["funds_at_base_price"], npc["neither"]) == (1, 1, 1)
+    assert npc["flows_on_window_ends"] == {"job_offers": 3, "job_coin_in": 1}
+    assert (npc["least_hunger"]["last_day"], npc["most_hunger"]["last_day"]) == (7, 9)
+    with (new/"society-flows.csv").open("a") as stream:
+        stream.write("world,10,2\n")
+    with pytest.raises(ValueError):
+        poverty.summarize(new)
+
+
+def test_storage_receipts():
+    # Time, actor, deposit, partner, trip, block, poverty, next observed action.
+    end = 2*storage.DAY
+    events = [
+        (0, 1, True, 2, 0, "contract", False, end),
+        (1, 1, True, 2, -1, "", False, end),
+        (2, 1, True, 2, 0, "", False, end),
+        (3, 3, True, 4, 0, "", False, end),
+        (700, 3, False, 1, 0, "", False, end),  # stranger, owner absent
+        (800, 2, False, 1, 0, "", True, 900),   # interrupted, no charge
+        (900, 2, False, 1, 0, "", True, end),
+        (900, 2, False, 1, 0, "", True, end),   # duplicate
+        (901, 1, False, 2, 0, "", False, end),  # unused half still in transit
+        (1200, 1, False, 2, 0, "", False, end),
+    ]
+    def counts(access, budget=3):
+        return storage.replay(events, end, budget, access, 1, 1, 1)["counts"]
+
+    shared = counts("family")
+    assert shared["deposit_contract"] == shared["deposit_unreachable"] == shared["deposit_full"] == 1
+    assert shared["issue_restricted"] == shared["issue_no_time"] == shared["issue_not_ready_or_expiring"] == 1
+    assert shared["used_lots"] == shared["stored"] == shared["poor_meals"] == 1
+    assert shared["poor_recipients"] == 1 and shared["recipients"] == 2
+    assert shared["consumed"] == 2 and shared["fees"] == 3 and not shared["remaining"]
+    assert counts("private")["nonowner"] == 0
+    assert counts("public")["nonowner"] == 1
+    assert counts("family", 1)["expired"] == 2
+    assert counts("family", 0)["stored"] == 0

@@ -77,7 +77,7 @@ def archive_provenance(root: Path, manifest: dict[str, Any], config: Path, *, al
                 sha.update(block)
             hashes[member.name] = sha.digest()
     engine = hashlib.sha256()
-    engine_files = {name: sha for name, sha in hashes.items() if name.startswith("OpenGothic/")}
+    engine_files = {name: sha for name, sha in hashes.items() if name.startswith(("Jivat/", "converters/zengin/", "sdk/content/native/"))}
     for name in sorted(engine_files, key=Path):
         engine.update(name.encode()); engine.update(engine_files[name])
     require(engine.hexdigest() == manifest.get("source_sha256"), "frozen engine source SHA differs from runtime provenance")

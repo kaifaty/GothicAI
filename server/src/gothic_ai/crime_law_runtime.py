@@ -8,7 +8,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from .chronicle import Fact
-from .crime_law import CrimeLaw, game_minutes
+from .crime_law import CrimeLaw, crime_law_index, game_minutes
 from .crime_law_graph import (
     ABSOLUTION_DIALOGS,
     AMBIENT,
@@ -174,6 +174,36 @@ class CrimeLawRuntime:
         generation = self._generation
         # The deed carries eyewitness guild/NPCTYPE. Rumor recipients and legacy crime_seen facts
         # need the same existing VM fields, never an inferred guild from an NPC's symbol.
+        if (idx := crime_law_index(self.chronicle)) is not None:
+            for npc, (guild, npctype) in idx.evidence_meta.items():
+                person = self.crimes.people.get(npc)
+                if person is None or person.get("guild") != guild or person.get("npctype") != npctype:
+                    self.crimes.people[npc] = {**(person or {}), "guild": guild, "npctype": npctype}
+            for bucket in (idx.need_eval_seen, idx.need_eval_rumor, idx.need_eval_testimony):
+                for npc, attempts in tuple(bucket.items()):
+                    if "npctype" in self.crimes.people.get(npc, {}):
+                        continue
+                    for _ in range(attempts):
+                        try:
+                            values = await self.link.story_eval(
+                                npc,
+                                [
+                                    ["field", ["inst", "SELF"], "GUILD"],
+                                    ["field", ["inst", "SELF"], "NPCTYPE"],
+                                ],
+                            )
+                        except (GameError, TimeoutError):
+                            # A legacy eyewitness can be in another world. Its missing identity must not
+                            # prevent other communities' news, payments or already classified reports.
+                            continue
+                        if generation != self._generation:
+                            return
+                        if len(values) == 2 and all(isinstance(value, int) for value in values):
+                            self.crimes.people[npc] = {
+                                **self.crimes.people.get(npc, {}), "guild": values[0], "npctype": values[1]
+                            }
+                            break
+            return
         evidence = [*self.chronicle.facts("crime_seen"), *self.chronicle.facts("rumor"),
                     *self.chronicle.facts("testimony")]
         for fact in evidence:
@@ -207,12 +237,15 @@ class CrimeLawRuntime:
                 }
 
     def _news_levels(self) -> dict[str, int]:
-        recipients = {
-            str(f.get("to") or f.get("npc"))
-            for f in self.chronicle.facts()
-            if f.get("fact") in {"crime_seen", "rumor", "testimony"} and (f.get("to") or f.get("npc"))
-            and (f.get("fact") != "rumor" or rumor_subject(f) == "PLAYER")
-        }
+        if (idx := crime_law_index(self.chronicle)) is not None:
+            recipients: Iterable[str] = idx.news_recipients
+        else:
+            recipients = {
+                str(f.get("to") or f.get("npc"))
+                for f in self.chronicle.facts()
+                if f.get("fact") in {"crime_seen", "rumor", "testimony"} and (f.get("to") or f.get("npc"))
+                and (f.get("fact") != "rumor" or rumor_subject(f) == "PLAYER")
+            }
         return {
             npc: level
             for npc in recipients

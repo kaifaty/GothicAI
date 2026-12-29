@@ -16,7 +16,7 @@ if [[ "${1:-}" == --remote ]]; then
   export MATERIAL_CAPTURE_ROOT="$CAPTURE/runtime"
   game_environment="$(python3 "$(dirname "$0")/ryzen_game.py")"
   eval "$game_environment"
-  GAME_BIN="$MATERIAL_CAPTURE_ROOT/build/opengothic/Gothic2Notr" \
+  GAME_BIN="$MATERIAL_CAPTURE_ROOT/build/jivat/Gothic2Notr" \
     bash "$(dirname "$0")/base-ensure.sh" "$GOTHIC_DIR"
   OUT="$TASK/runs/$RUN"
   mkdir -p "$OUT"
@@ -27,7 +27,7 @@ if [[ "${1:-}" == --remote ]]; then
     [[ "$id" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid resource id: $id" >&2; exit 2; }
     printf '%s\t\t\n' "$id" >"$CAPTURE/config.tsv"
     # run-ryzen.sh is the original stand runner, with only its task root changed.
-    OPENGOTHIC_CONTENT="$content" GAME_TIMEOUT="${GAME_TIMEOUT:-180}" \
+    JIVAT_CONTENT="$content" GAME_TIMEOUT="${GAME_TIMEOUT:-180}" \
       bash "$MATERIAL_CAPTURE_ROOT/tools/run-ryzen.sh" "$OUT" "$MATERIAL_CAPTURE_ROOT/tools/city.bench" "$CAPTURE/config.tsv"
     D="$OUT/$id"
     [[ "$(cat "$D/exit.txt")" == 0 && -s "$D/city.png" ]] || {
@@ -83,7 +83,7 @@ while (( $# )); do
 done
 [[ -n "$CONTENT" && -n "$OUT" ]] || { echo 'need --content-root and --output (see --help)' >&2; exit 2; }
 GAME_ENV=()
-for name in OPENGOTHIC_BASE OPENGOTHIC_BASE_FINGERPRINT OPENGOTHIC_VIDEOS_FINGERPRINT OPENGOTHIC_BASE_CACHE OPENGOTHIC_BASE_STORE; do
+for name in JIVAT_BASE JIVAT_BASE_FINGERPRINT JIVAT_VIDEOS_FINGERPRINT JIVAT_BASE_CACHE JIVAT_BASE_STORE; do
   [[ ! ${!name+x} ]] || GAME_ENV+=("$name=${!name}")
 done
 printf -v GAME_CHECK '%q ' env ${GAME_ENV[@]+"${GAME_ENV[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")" --check
@@ -100,7 +100,7 @@ uv run --no-project --with numpy --with pillow python3 "$ROOT/scripts/content/pa
 
 # Mirror scripts/ryzen.sh's content hash exactly. The engine is reused only if
 # its entire current source tree, including uncommitted inputs, matches cache.
-DIGEST="$(python3 - "$ROOT/OpenGothic" <<'PY'
+DIGEST="$(python3 - "$ROOT/Jivat" <<'PY'
 import hashlib
 from pathlib import Path
 import sys
@@ -160,15 +160,15 @@ task="$1"; digest="$2"; run="$3"
 df -h "$HOME"
 bin="$HOME/gothic-ai/engine-cache/$digest/Gothic2Notr"
 [[ -x "$bin" ]] || { echo "no engine cache for source $digest; prepare this revision through gq first" >&2; exit 2; }
-grep -aq 'OPENGOTHIC_CONTENT' "$bin" || { echo 'cached engine lacks PBR content support' >&2; exit 2; }
+grep -aq 'JIVAT_CONTENT' "$bin" || { echo 'cached engine lacks PBR content support' >&2; exit 2; }
 mkdir -p "$task/inputs"
 # A run owns every mutable input, including the runner and its root helpers.
 # Reserve without -p so a duplicate run id cannot overwrite a queued capture.
 mkdir "$task/inputs/$run"
 runtime="$task/inputs/$run/runtime"
-mkdir -p "$runtime/build/opengothic" "$runtime/tools" "$runtime/hd-textures/textures" "$task/inputs/$run/content"
-cp -p "$bin" "$runtime/build/opengothic/Gothic2Notr"
-cp -p "$(dirname "$bin")/content-convert" "$runtime/build/opengothic/content-convert"
+mkdir -p "$runtime/build/jivat" "$runtime/tools" "$runtime/hd-textures/textures" "$task/inputs/$run/content"
+cp -p "$bin" "$runtime/build/jivat/Gothic2Notr"
+cp -p "$(dirname "$bin")"/{content-convert,gothic2-import,content-validate.py} "$runtime/build/jivat/"
 printf '%s\n' "$digest" >"$runtime/build/source.sha256"
 SH
 RUNTIME="$TASK/inputs/$RUN/runtime"

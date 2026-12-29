@@ -1,0 +1,60 @@
+#version 460
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_GOOGLE_include_directive    : enable
+
+// The groups of 8x8 cells with water in them or in a neighbour. Only these take part in the solver's steps and in the
+// surface (graphics/watersolver.h). DRAWS starts the surface's draws and the list of spray, each frame.
+
+#include "water_surface.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, std430) uniform Push {
+  ivec2 origin; // world cell of the window's corner
+  uint  stepId; // of the last step taken
+  } push;
+
+#if defined(DRAWS)
+struct Draw {
+  uint vertexCount, instanceCount, firstVertex, firstInstance;
+  };
+layout(binding = 0, std430) writeonly buffer Draws  { Draw draws[Densities]; };
+layout(binding = 1, std430) writeonly buffer Sprays { uint sprayCount; };
+#else
+layout(binding = 0, std430) readonly  buffer Wet    { uint  wet[]; };
+layout(binding = 1, std430) readonly  buffer Bounds { ivec4 bounds[]; };
+layout(binding = 2, std430) buffer Groups { uint sizeX, sizeY, sizeZ, pad; uint groups[]; };
+#endif
+
+#if defined(DRAWS)
+void main() {
+  if(gl_LocalInvocationIndex<uint(Densities)) {
+    const int i = int(gl_LocalInvocationIndex);
+    draws[i] = Draw(uint((TileCells>>i)*(TileCells>>i)*6), 0u, 0u, 0u);
+    }
+  if(gl_LocalInvocationIndex==0u)
+    sprayCount = 0u;
+  }
+#elif defined(CLEAR)
+void main() {
+  if(gl_GlobalInvocationID.xy!=uvec2(0))
+    return;
+  sizeX = 0u;
+  sizeY = 1u;
+  sizeZ = 1u;
+  }
+#else
+void main() {
+  const int   Side = SurfaceGrid/8;
+  const ivec2 g    = ivec2(gl_GlobalInvocationID.xy);
+  bool live = bounds[groupAt(push.origin + g*8)].w!=0; // has a surface, or one to take away
+  for(int z=-1; z<=1 && !live; ++z)
+    for(int x=-1; x<=1 && !live; ++x) {
+      const ivec2 n = g + ivec2(x,z);
+      if(all(greaterThanEqual(n, ivec2(0))) && all(lessThan(n, ivec2(Side))))
+        live = wet[groupAt(push.origin + n*8)]+WetSteps >= push.stepId;
+      }
+  if(live)
+    groups[atomicAdd(sizeX, 1u)] = uint(g.x) | (uint(g.y)<<16);
+  }
+#endif

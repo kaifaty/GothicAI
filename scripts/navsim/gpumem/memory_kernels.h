@@ -1,6 +1,6 @@
 #pragma once
-// Batched port of NavigationMemory (OpenGothic/common/game/navigationmemory.cpp)
-// and its fused HD readout (OpenGothic/tests/navsim_memory_bench.cpp).
+// Batched port of NavigationMemory (Jivat/common/game/navigationmemory.cpp)
+// and its fused HD readout (Jivat/tests/navsim_memory_bench.cpp).
 //
 // One source, two builds. CUDA runs every agent on one warp (L=32); the host
 // build (L=1) runs the same code sequentially and checks logic on a CPU. Rays

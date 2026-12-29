@@ -16,16 +16,16 @@ The reason is the debt of [#1480](https://github.com/kaifaty/GothicAI/issues/148
 
 ## Measurement
 
-Ryzen, RTX 3080, 2560×1440, default tracing, `main` on `a8c1fe891`, content `working-29`. `scripts/perf.sh meadow`  `OPENGOTHIC_GPU_PASSES=1`: on Vulkan, the pass tags get their time stamps, the result is `gpu_passes` in `report.json` ([how it's arranged](../../../docs/performance.md)). The runs were interspersed;  Ryzen 's line was empty at the beginning.
+Ryzen, RTX 3080, 2560×1440, default tracing, `main` on `a8c1fe891`, content `working-29`. `scripts/perf.sh meadow`  `JIVAT_GPU_PASSES=1`: on Vulkan, the pass tags get their time stamps, the result is `gpu_passes` in `report.json` ([how it's arranged](../../../docs/performance.md)). The runs were interspersed;  Ryzen 's line was empty at the beginning.
 
 | Variant | Variables | Runs |
 |---|---|---|
 | A - like a game | — | 2 |
-| B — probe-free | `OPENGOTHIC_GI_CONTACT_AO=0` | 2 |
-| C — grassless | `OPENGOTHIC_GRASS=0` | 2 |
-| D — grassless | `OPENGOTHIC_GRASS_CONTACT=0` | 1 |
-| E, F — A and C without pass markings | without `OPENGOTHIC_GPU_PASSES` | by 1 |
-| G — grassland | `OPENGOTHIC_GRASS=ground` | 1 (second-timeout) |
+| B — probe-free | `JIVAT_GI_CONTACT_AO=0` | 2 |
+| C — grassless | `JIVAT_GRASS=0` | 2 |
+| D — grassless | `JIVAT_GRASS_CONTACT=0` | 1 |
+| E, F — A and C without pass markings | without `JIVAT_GPU_PASSES` | by 1 |
+| G — grassland | `JIVAT_GRASS=ground` | 1 (second-timeout) |
 | H — post- 1 | — | 2 (time-out) |
 
 Types of `perf-meadow.bench`: 1 is the thickest, 2 — `stone`, 3 — `far`, 4 – pass, 5 – standing on track.
@@ -49,7 +49,7 @@ Other passes on the types 2, 4 and 5: `DirectSunLight-VSM` +0,11…0,15, `Ambien
 - **Noise between runs - 0,3–0,5 ms in total time of the video card:** the second run A is more expensive than the first in all five types.  `GBuffer` string is more stable: its spread 0,06–0,17 ms.
 - **Passage tags shift total time** by a magnitude from −0,17 to +0,39 ms. Without the meadow marks, +1,85…2,11 ms (E − F, one pair is released).
 - **Sunbeam and grass/earth breakdown - one run each.** The proportion of blades in `GBuffer` and the excess of the fence are visible on all runs.
-- **Shading of probes.** `OPENGOTHIC_GI_CONTACT_AO=0` nullifies the `SSAO` (0,09–0,12 ms) and `SSAO-blur` (0,15–0,20 ms) strings, which are available without grass. On grass, these passages are more expensive at 0,02–0,07 ms.
+- **Shading of probes.** `JIVAT_GI_CONTACT_AO=0` nullifies the `SSAO` (0,09–0,12 ms) and `SSAO-blur` (0,15–0,20 ms) strings, which are available without grass. On grass, these passages are more expensive at 0,02–0,07 ms.
 
 ## Study
 
@@ -105,7 +105,7 @@ What does this mean:
 
 ## How many blades of grass are wasted
 
-With `OPENGOTHIC_GRASS_WASTE=1`, the field holds blades of grass in the processor memory and once in 30 frames bypasses all submitted (`grasswaste.h`). About each it decides the same as the top shader: whether it went to the ground in its rank and distance and whether it is completely outside the pyramid of view. At the same time, he calculates how many blades of grass would be fed by cells cut into squares of 4, 2 and 1 m, according to the same rules that a 8 m cell now has: checking the box of square, ranks and the number of links at its near point. Numbers Writes `grass stats` in the Field `waste`. One run of `scripts/perf.sh grass`, `main` on `7b6ae442e`:
+With `JIVAT_GRASS_WASTE=1`, the field holds blades of grass in the processor memory and once in 30 frames bypasses all submitted (`grasswaste.h`). About each it decides the same as the top shader: whether it went to the ground in its rank and distance and whether it is completely outside the pyramid of view. At the same time, he calculates how many blades of grass would be fed by cells cut into squares of 4, 2 and 1 m, according to the same rules that a 8 m cell now has: checking the box of square, ranks and the number of links at its near point. Numbers Writes `grass stats` in the Field `waste`. One run of `scripts/perf.sh grass`, `main` on `7b6ae442e`:
 
 | Type | Grass grass served | Painting | Gone to the ground | Outside the view | It's coming to the screen |
 |---|---|---|---|---|---|
@@ -140,7 +140,7 @@ The herbs of the cell now lie in the buffer in squares 2 m, inside the square - 
 
 **Drawings.** The first option drew each square with its challenge: 780–1000 renders instead of 80–100 and +0,12…0,17 ms of work of the processor in `GrassField::draw` - almost all the winnings of the graphics card, and the frame in the test environment rests on the processor. In the final version, the squares of one earth and one type of grass are one challenge: its copies are blades of grass of visible squares in a row a the frame table (up to 16 of call segments, buffer `Spans`) tells the top shader what a blade of grass is in the cell buffer; shader finds a segment in four comparisons. Draw again 76–93.
 
-Ryzen, 2560×1440, `scripts/perf.sh grass`, run interspersed with `OPENGOTHIC_GRASS_SQUARES=0` (former path: one batch per cell):
+Ryzen, 2560×1440, `scripts/perf.sh grass`, run interspersed with `JIVAT_GRASS_SQUARES=0` (former path: one batch per cell):
 
 | Type | The grass was served, thousands: it was | Triangles, thousands. | `Grass`, ms: was (6 runs) | became | `draw` on the processor, MS: it was |
 |---|---|---|---|---|---|
@@ -163,7 +163,7 @@ Ryzen, 2560×1440, `scripts/perf.sh grass`, run interspersed with `OPENGOTHIC_GR
 
 ### How many rays are going through an empty rectangle
 
-Ryzen, RTX 3080, 2560×1440, content `working-34`. In `OPENGOTHIC_GRASS_CONTACT_STUDY=count`, the solar passage marks the illuminated pixels in red, after the entry conditions of the cycle in green, with an empty rectangle in blue. The rectangle from `px0` to `px1` is extended by one pixel and trimmed with a screen. For each of its Texel, the same `isGBufGrass` is tested as inside the beam.
+Ryzen, RTX 3080, 2560×1440, content `working-34`. In `JIVAT_GRASS_CONTACT_STUDY=count`, the solar passage marks the illuminated pixels in red, after the entry conditions of the cycle in green, with an empty rectangle in blue. The rectangle from `px0` to `px1` is extended by one pixel and trimmed with a screen. For each of its Texel, the same `isGBufGrass` is tested as inside the beam.
 
 In one launch, nine frames were shot. Five species `perf-meadow.bench` removed in the normal course of time, the passage - at the sixth second after the beginning of movement. Four species `grass-frames.bench` shot by the original script commands.  RGB score goes to tonmapping and smoothing. Passage time is assigned to step 5 [plan](../../../docs/grass-plan.md).
 
@@ -185,7 +185,7 @@ Three of the five `perf-meadow` species have passed the threshold 20 %. All nine
 
 After a G buffer, the compute pass collects one word per 64×64 pixel. Its 16 bit is marked by 16×16 cells that have at least one texel with a `isGBufGrass`. Before the cycle, the beam checks the bits of all cells crossing the extended rectangle. A skip is possible if all the necessary bits are zero. A full cycle is used when there is grass in these cells, going beyond four words, the risk of rounding behind the screen and insufficient projection accuracy.
 
-The mask is on by default where the beam is on. `OPENGOTHIC_GRASS_CONTACT_MASK=0` turn it off. In `OPENGOTHIC_GRASS_CONTACT_STUDY=compare` mode, the mask solution is calculated on the same pixel and the full beam is executed. Blue marks safe pass, purple - pass with hit of full beam.
+The mask is on by default where the beam is on. `JIVAT_GRASS_CONTACT_MASK=0` turn it off. In `JIVAT_GRASS_CONTACT_STUDY=compare` mode, the mask solution is calculated on the same pixel and the full beam is executed. Blue marks safe pass, purple - pass with hit of full beam.
 
 | Script and view | Entering the full beam cycle | Safe passes | Disparities |
 |---|---:|---:|---:|
@@ -215,7 +215,7 @@ Four launches of the original `grass-frames.bench` on Ryzen in order `маска
 
 Local PNG and counting commands are in `.bench/grass-sun-mask/`. Counting and comparison frames in `count/` and `compare/`, four acceptance series in `mask-1/`, `off-1/`, `mask-2/` and `off-2/`.
 
-**Metal.** The presenter checked the mask after the merger on Mac (`main` on `bf6486ef6`, content `working-34`, `grass-frames.bench`, `OPENGOTHIC_GRASS_CONTACT_STUDY=compare`). On Metal, the grass beam is turned off by default (`[INTERNAL] grassContact=0`), so in a normal game the mask does not work there. With `OPENGOTHIC_GRASS_CONTACT=1` on the types `far`, `game-verge-across`, `meadow-1` and `stone` entered the 66 421, 147 960, 179 324 and 218 653 pixels, respectively. The mask missed 51 158, 22 752, 46 397 and 11 pixels, discrepancies 0. Time on Metal was not measured.
+**Metal.** The presenter checked the mask after the merger on Mac (`main` on `bf6486ef6`, content `working-34`, `grass-frames.bench`, `JIVAT_GRASS_CONTACT_STUDY=compare`). On Metal, the grass beam is turned off by default (`[INTERNAL] grassContact=0`), so in a normal game the mask does not work there. With `JIVAT_GRASS_CONTACT=1` on the types `far`, `game-verge-across`, `meadow-1` and `stone` entered the 66 421, 147 960, 179 324 and 218 653 pixels, respectively. The mask missed 51 158, 22 752, 46 397 and 11 pixels, discrepancies 0. Time on Metal was not measured.
 
 ## Next steps
 
@@ -232,7 +232,7 @@ Measure 4 list (top shader) removed by measurement. The 2–4 steps are being ta
 
 After the measure 1, the material tracks on the difference of the full path and `-noroad` stands **0,15 ms in the form of 5 and 0,04 ms 1**. Previous 0,4…0,5 ms on the form 5 measured to measure 1, when the earth was drawn before grass grass. By breakdown, none of the pieces showed a price from 0,05 ms. There's nothing to cheapen in a rut.
 
-Ryzen, RTX 3080, 2560×1440, `working-34`, `OPENGOTHIC_GPU_PASSES=1`.  `scripts/perf.sh grass-track` breakup shot at `473274c04`, after 1 measure and before exact omissions. By 8 s per sample, 22 sample, 22 064 measured frame. Source — `.bench/perf-20261118T182001Z-63229/report.json`, `places.grass-track.views.<вид>.gpu_passes.GBuffer.mean_ms`.
+Ryzen, RTX 3080, 2560×1440, `working-34`, `JIVAT_GPU_PASSES=1`.  `scripts/perf.sh grass-track` breakup shot at `473274c04`, after 1 measure and before exact omissions. By 8 s per sample, 22 sample, 22 064 measured frame. Source — `.bench/perf-20261118T182001Z-63229/report.json`, `places.grass-track.views.<вид>.gpu_passes.GBuffer.mean_ms`.
 
 ### Breakdown to edits
 
@@ -258,7 +258,7 @@ Part masks go through bits 16–24 existing `viewFlags` (`sceneglobals.cpp`, `sc
 
 ### Final measurement
 
-One successful run of `scripts/perf.sh grass-track` on Ryzen, RTX 3080, 2560×1440, tracing enabled, `working-34`, `OPENGOTHIC_GPU_PASSES=1`, assembly `19def97fe`. Six samples on 8 c, 5 943 frame with mark `GBuffer`. Data in `.bench/perf-20261118T201407Z-19403/report.json`. Window launch ended with 1 code on 300 timeout from before the first sample. The state log at 282 second showed a 274 frame. Measurement was repeated on the same assembly with `TEMPEST_OFFSCREEN=1`, in the mode provided for [this window failure](../../../docs/map/tests.md). All six samples were recorded.
+One successful run of `scripts/perf.sh grass-track` on Ryzen, RTX 3080, 2560×1440, tracing enabled, `working-34`, `JIVAT_GPU_PASSES=1`, assembly `19def97fe`. Six samples on 8 c, 5 943 frame with mark `GBuffer`. Data in `.bench/perf-20261118T201407Z-19403/report.json`. Window launch ended with 1 code on 300 timeout from before the first sample. The state log at 282 second showed a 274 frame. Measurement was repeated on the same assembly with `TEMPEST_OFFSCREEN=1`, in the mode provided for [this window failure](../../../docs/map/tests.md). All six samples were recorded.
 
 | Type | Sample of exact passes, ms | Full way, ms | Without track material, MS | Winning accurate passes, MS |
 |---|---:|---:|---:|---:|
@@ -269,9 +269,9 @@ We tried to skip work at zero coverage and reduce noise and ORM samples with a k
 
 ## Step 5: Total measurement
 
-19 november 2026. Seven consecutive `scripts/perf.sh meadow` window runs on Ryzen (RTX 3080, Vulkan traced, actual frame size 2560×1440). All runs use pure `main` on `2ff325db3`, one build, `working-34` content and `OPENGOTHIC_GPU_PASSES=1`. There was no timeout. A₁, C₂, runaway mask and run the previous lines of the links started with an empty pipeline cache Vulkan. The first sample of each run began after the regular 20 with a waiting on the form.
+19 november 2026. Seven consecutive `scripts/perf.sh meadow` window runs on Ryzen (RTX 3080, Vulkan traced, actual frame size 2560×1440). All runs use pure `main` on `2ff325db3`, one build, `working-34` content and `JIVAT_GPU_PASSES=1`. There was no timeout. A₁, C₂, runaway mask and run the previous lines of the links started with an empty pipeline cache Vulkan. The first sample of each run began after the regular 20 with a waiting on the form.
 
-First march A₁ C₁, A₂ and C₂, later run-off `OPENGOTHIC_GRASS_ORDER=0`, `OPENGOTHIC_GRASS_CONTACT_MASK=0` and `OPENGOTHIC_GRASS_LINKS=1000,2500,4500`. A - default settings, C — `OPENGOTHIC_GRASS=0`. The calculation includes five main types, 39 362 frames with measured time of the graphics card.
+First march A₁ C₁, A₂ and C₂, later run-off `JIVAT_GRASS_ORDER=0`, `JIVAT_GRASS_CONTACT_MASK=0` and `JIVAT_GRASS_LINKS=1000,2500,4500`. A - default settings, C — `JIVAT_GRASS=0`. The calculation includes five main types, 39 362 frames with measured time of the graphics card.
 
 ### Price of a meadow, MS
 

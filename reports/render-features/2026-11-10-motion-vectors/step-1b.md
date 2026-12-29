@@ -17,12 +17,12 @@ Stepping 1b [schedule](../../../docs/graphics-plan.md)ok [design](README.md). Th
 - **Remainder in G buffer** (`shader/materials/main.frag`, `Renderer::drawGBuffer`). Fourth attachment `gbufMotion` RG16F, cleanup zero. The remainder to the camera vector is written in texture coordinates, from the current position to the past, according to the formula of the design under one denominator. Landscape and particles write 0. RG16F in Tempest, only Metal;  Vulkan and DX12 added (`lib/VENDORED.md`).
 - **Camera** (`Renderer::camHistory`, `Taa::motionCamera`). One pair of "this frame is past" without bias in TAA, SSAO history and vectors. Slice and jump her tear. The scene gets `reprojectClip` and `viewProjectPrev` with this frame's jitter; on the cut - single and current camera. Vectors are only in the main species.
 - **Consumers.**  TAA (`taa_resolve.frag`, both builds) adds the remainder to the nearest pixel depth of the 3×3 window, where the camera vector is already taken.  SSAO (`ssao.comp`) history adds it to the point of depth from which the texel traces.  MetalFX Temporal (`motion_camera.frag`) input adds it to the camera vector. Trimming, weights, depth test and ±0,1 clamping did not change.
-- **Debugging view.** `OPENGOTHIC_MOTION_VIEW=1` it shows vectors instead of frames: tone is direction, brightness is length, black is exactly 0. `OPENGOTHIC_MOTION_VIEW_PX` sets the length of the total brightness (2 px/frame).
+- **Debugging view.** `JIVAT_MOTION_VIEW=1` it shows vectors instead of frames: tone is direction, brightness is length, black is exactly 0. `JIVAT_MOTION_VIEW_PX` sets the length of the total brightness (2 px/frame).
 - **Tests.** `gothic-taa-test`: the remaining balance against the direct projection of the `p` and `p+d` point by the previous camera - 270 cases, the worst 0,0002 px;  `d = 0` is exactly 0; jitter doesn't get left over (0,00002 px); on the cut the remainder - the proper movement of the point.
 
 ## How to disable
 
-By default, enabled. Turn off `-mv 0` or `[INTERNAL] motionVectors=0`; `OPENGOTHIC_MOTION_VECTORS=0|1` more important than both. In the log line `render: motion vectors = 0|1`.  `-mv 0` has an attachment and it is cleaned, but it is zero, and all three consumers read exactly what they used to.
+By default, enabled. Turn off `-mv 0` or `[INTERNAL] motionVectors=0`; `JIVAT_MOTION_VECTORS=0|1` more important than both. In the log line `render: motion vectors = 0|1`.  `-mv 0` has an attachment and it is cleaned, but it is zero, and all three consumers read exactly what they used to.
 
 ## Sign and direction
 
@@ -48,13 +48,13 @@ Image check: clip a collected with a reverse sign in the TAA (resolution tempora
   The plume with vectors falls by 6 % (above the level of fixed pixels - by 10 %). The clarity of the walking figure is the same: it is cut by resampling history and cropping, not by vectors. The eye difference is visible more than in numbers: without vectors, the figure has a translucent torso and a blurred face and hand, the running hero has a wall through his back, the bandit has a blade disappearing ([crops](#clips)).
 
 - **SSAO** (" AO"only view, temporary sample, clip a, three frames). Differences only on the coming hero: 1300–2900 px is greater than 8 levels. With AO vectors on the body smoother, without them on the body block noise of discarded history. There is no dark trail on the ground behind the hero in any version ([crop](shots/crops/ssao-walk.png), [second](shots/crops/ssao-walk-2.png)).
-- **MetalFX Temporal** (Mac, `OPENGOTHIC_UPSCALE=temporal`, bench 50 %). It works with `-mv 0` and `-mv 1`. Lothar walking without vectors is blurred, the sword is not visible; vector-shaped ([crop](shots/crops/metalfx-npc.png)).
+- **MetalFX Temporal** (Mac, `JIVAT_UPSCALE=temporal`, bench 50 %). It works with `-mv 0` and `-mv 1`. Lothar walking without vectors is blurred, the sword is not visible; vector-shaped ([crop](shots/crops/metalfx-npc.png)).
 - **Vulkan validation** (2 step, Ryzen, synchronization check: no messages)are sent to copies of history, past buffer and its reading in the G buffer. RAW tethered #4 (67–91 for running) and one error layout of the image is `9858722b9`.
 - **Tests:** `gothic-taa-test`, `gothic-instance-storage-contract`, `scripts/check.py run` — pass.
 
 ## Clips
 
-Ryzen, Vulkan, 1920×1080, one `scripts/bench/motion-vectors-clips.bench` scenario with `OPENGOTHIC_MOTION_VECTORS=0` and `=1` (and `OPENGOTHIC_TAA=0` for measurement). Sluices "without | vectors with vectors":
+Ryzen, Vulkan, 1920×1080, one `scripts/bench/motion-vectors-clips.bench` scenario with `JIVAT_MOTION_VECTORS=0` and `=1` (and `JIVAT_TAA=0` for measurement). Sluices "without | vectors with vectors":
 
 - `.bench/mv-clips-joined/` working tree: `mv-a-walk.mp4`, `mv-b-run.mp4`, `mv-c-fight.mp4`, `mv-d-banner.mp4`, `mv-d-tree.mp4`, `mv-e-market.mp4` (3840×1080, left without vectors, right with vectors);
 - source clips and sheets on 16 frames - `.bench/mv-clips-mv0/`, `.bench/mv-clips-mv1/`, without TAA — `.bench/mv-clips-taa0/` (in it the video e was still standing after d and shot incorrectly: the camera remained on the road; only a is required for measurement and b).
@@ -63,7 +63,7 @@ Single frame crops (×2, next door:) `reports/render-features/2026-11-10-motion-
 
 ## Cost
 
-GPU frames and passages, MS. `perf.sh market forest interior`  `OPENGOTHIC_GPU_PASSES=1`, two repeats in a row on the same machine.
+GPU frames and passages, MS. `perf.sh market forest interior`  `JIVAT_GPU_PASSES=1`, two repeats in a row on the same machine.
 
 **Ryzen**, RTX 3080, Vulkan, 1920×1080, smacklets:
 

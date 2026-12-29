@@ -27,7 +27,7 @@ for name in save.sav accepted-links.txt jump-links.txt places.json familiar.bin;
 done
 SETUP
 rsync -a --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.git \
-  "$ROOT/OpenGothic" "$ROOT/scripts" "$queue_host:$runtime/source/"
+  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$queue_host:$runtime/source/"
 rsync -rt --no-links "$ROOT/reports/navigation/2026-10-31-eval-screen/eval-screen.jsonl" \
   "$queue_host:$runtime/input/"
 printf -v phase 'cat > %q' "$runtime/phase.sh"
@@ -44,15 +44,15 @@ cleanup() {
 }
 trap cleanup EXIT
 eval "$(python3 "$runtime/source/scripts/ryzen_game.py")"
-export OPENGOTHIC_BASE_CACHE="$runtime/base-cache" OPENGOTHIC_BASE_STORE="$runtime/base-store"
+export JIVAT_BASE_CACHE="$runtime/base-cache" JIVAT_BASE_STORE="$runtime/base-store"
 # Read the prepared base without publishing or modifying another task's cache.
-export OPENGOTHIC_BASE="/mnt/shared/gothic-ai/base/$OPENGOTHIC_BASE_FINGERPRINT"
-test -f "$OPENGOTHIC_BASE/base.json"
+export JIVAT_BASE="/mnt/shared/gothic-ai/base/$JIVAT_BASE_FINGERPRINT"
+test -f "$JIVAT_BASE/base.json"
 export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH" UV_CACHE_DIR="$runtime/uv-cache"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export OPENGOTHIC_BODY_TRACE=0 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
-unset OPENGOTHIC_NAV_JOURNEY_MEMORY OPENGOTHIC_NAV_FAMILIAR_MAP
+export JIVAT_BODY_TRACE=0 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+unset JIVAT_NAV_JOURNEY_MEMORY JIVAT_NAV_FAMILIAR_MAP
 cd "$runtime/source"
 uv venv --python 3.12 "$runtime/.venv"
 python="$runtime/.venv/bin/python"
@@ -70,13 +70,13 @@ runner_reused=true
 if [[ ! -x "$output/gothic-body-runner" ]]; then
   runner_reused=false
   source scripts/ryzen-build.sh
-  ryzen_cmake -S OpenGothic -B "$runtime/build" -G Ninja \
+  ryzen_cmake -S Jivat -B "$runtime/build" -G Ninja \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     "${RYZEN_CMAKE_FLAGS[@]}" \
-    -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+    -DJIVAT_JOLT_X86=x86-64-v3 \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
   ryzen_cmake --build "$runtime/build" --target gothic-body-runner --parallel 3
-  cp "$runtime/build/opengothic/gothic-body-runner" "$output/gothic-body-runner"
+  cp "$runtime/build/jivat/gothic-body-runner" "$output/gothic-body-runner"
 fi
 echo "Evaluation runner reused: $runner_reused"
 for mode in ordinary jump; do

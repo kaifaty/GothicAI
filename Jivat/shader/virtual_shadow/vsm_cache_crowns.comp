@@ -1,0 +1,166 @@
+#version 450
+
+#extension GL_GOOGLE_include_directive : enable
+#extension GL_ARB_separate_shader_objects : enable
+
+#include "common.glsl"
+#include "scene.glsl"
+#include "virtual_shadow/vsm_common.glsl"
+
+// Per active crown, compare exact object state before sun cache lookup.
+// A crown that sways stays cached too when windTurns is set: its pages are redrawn in turns, so a shadow is at most
+// that many frames behind the needles. Otherwise a moving crown is entirely in the dynamic overlay.
+layout(local_size_x = 64) in;
+
+struct CrownState {
+  uvec4 a, b, c; // twelve matrix words
+  uvec4 key;     // asset + 1 (0 = absent), bucket, 64-bit residency frame
+  ivec4 box;     // inclusive world bounds in mip-0 pages
+  };
+// Same layout as cacheTags in vsm_cache_sync. Keep world coordinates
+// separate so their load cannot race an atomic update to the slot.
+struct CacheTag {
+  ivec2 world;
+  int slot, epoch;
+  };
+
+layout(push_constant, std430) uniform UboPush {
+  uint count, previousCount, visible;
+  int firstMip; // finer levels are drawn every frame
+  uint windTurns; // frames to redraw every page of mips 0 and 1 under a swaying crown, a power of two. 0: no caching in the wind
+  uint frame;
+  } push;
+layout(binding = 0, std140) uniform UboScene { SceneDesc scene; };
+layout(binding = 1, std430) readonly buffer InstanceMem { uvec4 objects[]; };
+layout(binding = 2, std140) readonly buffer Buckets     { Bucket bucket[]; };
+layout(binding = 3, std430) buffer PagedInstBuf         { uvec4 instances[]; };
+layout(binding = 4, std430) readonly buffer TreePoses   { uvec4 poseMeta[]; };
+layout(binding = 5, std430) readonly buffer CrownJobs   { uvec4 jobs[]; };
+layout(binding = 6, std430) buffer History              { CrownState history[]; };
+layout(binding = 7, std430) buffer CacheTags            { CacheTag tags[]; };
+
+// Walk only the cells covered by this crown, including cached pages that
+// are not requested this frame. Keep the physical slot for in-place redraw.
+void dirtyPages(ivec4 box, int flag) {
+  const int n = VSM_PAGE_TBL_SIZE;
+  for(int mip=push.firstMip; mip<VSM_PAGE_MIPS; ++mip) {
+    // Cover one texel of drift since the last refresh of this mip.
+    const int pad = (1<<mip)/VSM_PAGE_SIZE;
+    const ivec2 lo = (box.xy-pad) >> mip;
+    const ivec2 hi = (box.zw+pad) >> mip;
+    const ivec2 end = min(lo+n,hi+1);
+    for(int y=lo.y; y<end.y; ++y)
+      for(int x=lo.x; x<end.x; ++x) {
+        const int i = (mip*n+(y & (n-1)))*n+(x & (n-1));
+        const ivec2 world = tags[i].world;
+        if(all(greaterThanEqual(world,lo)) && all(lessThanEqual(world,hi)))
+          atomicOr(tags[i].slot,flag);
+        }
+    }
+  }
+
+// The pages whose turn it is under a swaying crown, in the frame's own window of each mip only: a fine mip covers some
+// tens of metres around the camera, and most crowns of a forest have no page there. A hidden page beyond the window
+// takes its turn once it is back.
+void dirtyTurn(ivec4 box) {
+  const int n = VSM_PAGE_TBL_SIZE;
+  for(int mip=push.firstMip; mip<VSM_PAGE_MIPS; ++mip) {
+    // The same sway covers half the texels on the next mip, so its pages wait twice as long, up to 64 frames.
+    const uint period = min(push.windTurns<<uint(max(mip-1,0)),64u);
+    const ivec2 first = vsmMipWorldOrigin(mip,scene.vsmPageOrigin)-n/2;
+    const ivec2 lo = max(box.xy >> mip,first);
+    const ivec2 hi = min(box.zw >> mip,first+n-1);
+    // The low bits of the frame name the turn, as in vsmPageTurn: x takes the even bits of the period, y the odd ones
+    const int   bits   = findMSB(period);
+    const ivec2 stride = ivec2(1<<((bits+1)/2),1<<(bits/2));
+    const uvec3 fx = (uvec3(push.frame)>>uvec3(0,1,2))&uvec3(1,2,4);
+    const uvec3 fy = (uvec3(push.frame)>>uvec3(1,2,3))&uvec3(1,2,4);
+    const ivec2 phase  = ivec2(fx.x|fx.y|fx.z,fy.x|fy.y|fy.z);
+    const ivec2 start  = lo+((phase-lo)&(stride-1));
+    for(int y=start.y; y<=hi.y; y+=stride.y)
+      for(int x=start.x; x<=hi.x; x+=stride.x) {
+        const int i = (mip*n+(y & (n-1)))*n+(x & (n-1));
+        if(tags[i].world==ivec2(x,y))
+          atomicOr(tags[i].slot,VSM_CROWN_TURN);
+        }
+    }
+  }
+
+bool atRest(uvec4 job, uvec4 inst, uvec4 tail, out bool sways) {
+  sways = false;
+  if(push.visible==0u || job.y==0u || (tail.z & (1u|2u|16u))!=1u || tail.w==0u)
+    return false;
+  if(inst.y==0xffffffffu)
+    return false;
+  const uint flags = bucket[inst.z].flags;
+  const uvec4 obj = objects[4u*inst.y+3u];
+  sways = poseMeta[tail.w-1u].x!=0xffffffffu || (obj.z & GpuWindMask)==GpuWindTag;
+  return (flags & (BK_SKIN|BK_MORPH|BK_STRAND|BK_WATER))==0u &&
+         obj.x==0u && obj.w==0u && (!sways || push.windTurns!=0u);
+  }
+
+mat3 objectAxes(CrownState state) {
+  const vec4 a = uintBitsToFloat(state.a);
+  const vec4 b = uintBitsToFloat(state.b);
+  const vec4 c = uintBitsToFloat(state.c);
+  return mat3(a.xyz,vec3(a.w,b.xy),vec3(b.zw,c.x));
+  }
+
+ivec4 worldBox(CrownState state, float radius) {
+  const mat3 axes = objectAxes(state);
+  const vec2 center = (scene.viewProject*vec4(uintBitsToFloat(state.c.yzw),1.0)).xy;
+  const mat3 sun = transpose(mat3(scene.viewProject)*axes);
+  const vec2 extent = radius*vec2(length(sun[0]),length(sun[1]));
+  // Pad a mip-0 page for rounding at the world grid boundary.
+  const vec4 box = vec4(center-extent,center+extent)*(0.5*VSM_PAGE_TBL_SIZE);
+  return ivec4(floor(box))+scene.vsmPageOrigin.xyxy+ivec4(-1,-1,1,1);
+  }
+
+void main() {
+  const uint i = gl_GlobalInvocationID.x;
+  if(i>=max(push.count,push.previousCount))
+    return;
+  const bool had = i<push.previousCount && history[i].key.x!=0u;
+  if(i<push.count) {
+    const uvec4 job = jobs[i];
+    // GpuInstance = 3 uvec4, flags and rigPoseRef are its final two words.
+    const uvec4 inst = instances[3u*job.x];
+    const uvec4 tail = instances[3u*job.x+2u];
+    bool sways;
+    const bool rest = atRest(job,inst,tail,sways);
+    instances[3u*job.x+2u].z = rest ? tail.z|VsmRestedCrown : tail.z & ~VsmRestedCrown;
+    if(rest) {
+      CrownState cur;
+      cur.key = uvec4(inst.x+1u,inst.z|(sways ? 0x80000000u : 0u),job.zw);
+      cur.a = objects[4u*inst.y];
+      cur.b = objects[4u*inst.y+1u];
+      cur.c = objects[4u*inst.y+2u];
+      int flag = VSM_CROWN_DIRTY;
+      if(had && history[i].key.xy==cur.key.xy &&
+         history[i].a==cur.a && history[i].b==cur.b && history[i].c==cur.c) {
+        // Only the levels at hand have changed. The old picture will do until the page's turn.
+        if(push.windTurns!=0u)
+          flag = VSM_CROWN_LATE;
+        // A trunk lies on the pages of its crown, which refreshes them for both.
+        if((tail.z & VsmSkinnedCrown)==0u && history[i].key.zw==cur.key.zw)
+          return;
+        // The light's space turns with the sun: keep the crown's place in it. The pages follow the sun by their own
+        // epoch. Marking them here too redrew a page of a thick forest once for every crown above it.
+        history[i].box = worldBox(cur,float(job.y));
+        if(sways)
+          dirtyTurn(history[i].box);
+        if(history[i].key.zw==cur.key.zw)
+          return;
+        }
+      cur.box = worldBox(cur,float(job.y));
+      if(had && history[i].box!=cur.box)
+        dirtyPages(history[i].box,flag);
+      dirtyPages(cur.box,flag);
+      history[i] = cur;
+      return;
+      }
+    }
+  if(had)
+    dirtyPages(history[i].box,VSM_CROWN_DIRTY);
+  history[i].key = uvec4(0u);
+  }

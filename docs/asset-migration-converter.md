@@ -2,6 +2,174 @@
 
 Converter commands, common modules, numerical results and edits of pieces of the world. Summary - in the section ["How it works now"](asset-migration.md#how-it-works-now).
 
+## Reading, importing and preparing caches
+
+Use `content-convert formats` to inspect the keys. `cmake -DPRINT_BASE_IMPORT=ON -P sdk/content/native/cmake/BaseFormat.cmake` prints the reader and importer digests in that order. Without the option it prints only the reader digest.
+
+| Decision | Key and update rule |
+|---|---|
+| Can the reader open the base? | Check `gothic-base` version 2 and `format_sha256` against the verified v2 reader ID or a specific historical catalogue pair in `checkIdentity`. Change the reader ID when the storage contract becomes incompatible. Validate the catalogue profile and manifest as before. Unknown layouts fail before use. |
+| Can an automatic import reuse its output? | The combined fingerprint binds the ordered archive names, sizes, timestamps and hashes, relative loose file names, sizes and hashes, reader ID and `import_sha256`. The latter covers the fixed Gothic II expansion profile, output options, generated record fields and the enumerated implementation and dependency inputs. Update the input list for new dependencies. Bump `BASE_IMPORT_PROFILE` for changes in edition, selection policy, build flags affecting output or other settings outside those files. Native projections additionally bind their source fingerprint and catalogue. |
+| Can derived data be reused? | World directories use the selected fingerprint and `d4-v1` with per-world validation. Change the directory revision for incompatible world preparation. [Mesh archives](world-streaming.md) use the fingerprint plus a checked packing revision. Change that revision for new packing rules. Video selection has its own source identity and `VideoFormat.cmake`. |
+
+Implementation inputs contribute sorted pairs of basename and file digest. Moving directories while updating the source list preserves the key. Renaming a file conservatively invalidates it. If two files with the same basename exchange roles, bump the profile. Reconfigure after source moves. The fast pointer compares the importer and a metadata snapshot. As before, changes to loose bytes that preserve all observed metadata require a fresh identification. Keep the existing file verification and publication checks.
+
+### Transition and rollback
+
+Use an explicit compatible base or fingerprint for offline reads. Existing v2 data can lack the importer field. An automatic preparation from the originals with this converter needs a matching importer field and may create a new fingerprint on the first run. Use a separate cache for migration, retain the previous base, tools and lock, and compare the [baseline](../reports/engine/2026-12-28-import-baseline/README.md) before publishing. To roll back, reselect the previous tools, cache and pin. Never edit stored digests to make a mismatch pass.
+
+The release lock binds one particular base and tool set. `world_lock.py --build-format` checks the reader ID. It does not certify a new importer or replace the signed restore proof. Check the existing pin separately from a new import. Run `gothic-base-store-contract`, the engine build of `content-convert --self-test` and the cache tests in `scripts/tests/test_ryzen.py` for selection, relocation and isolated recooking.
+
+## Launcher import
+
+Run `gothic-launcher prepare DIR` for Gothic II or a ready SDK package. Select a provider explicitly with
+`gothic-launcher prepare DIR --game gothic2`. The underlying command is
+`content-convert resolve DIR [--game gothic1|gothic2|gothic3]`. It accepts a single source per invocation.
+Use separate invocations for separate installations. The launcher passes the configured repository’s authored `server/src/gothic_ai/gamedata` to Gothic II imports when present. The launcher’s game profile for play is independent of this option.
+
+- `resolve-base` selects the combined Gothic II base. `resolve-videos` selects the independent video cache.
+  `resolve` projects the native base and prepares world caches plus packed meshes in the engine build.
+  A nonempty `JIVAT_BASE` or fingerprint keeps the existing ready selection. An empty
+  `JIVAT_VIDEOS_FINGERPRINT` disables video preparation in `resolve`.
+- On a cache miss the [coordinator](../scripts/convert/provider.cpp) starts the sibling
+  `gothic2-import base DIR STAGE` or `gothic2-import videos DIR STAGE`. BaseStore holds the part lock,
+  validates metadata and payloads against the installation and publishes the completed directory by rename.
+  A failed video import warns in `resolve` and fails in `resolve-videos`.
+- A ready `manifest.json` bypasses provider execution. Keep `content-validate.py` beside the converter
+  and Python 3 on PATH for SDK packages. Validation uses the [SDK rules](../sdk/content/README.md).
+  Gothic II combined packages additionally require their loss report, base inventory and matching videos.
+  Author packages return their validated directory. Loading an author game still requires its game adapter.
+
+### Provider process contract
+
+Use trusted sibling executables only. On Windows append `.exe`. Progress goes to stderr.
+Exit zero after closing all output files and print one UTF-8 JSON object on stdout, at most 64 KiB.
+For example, a Gothic I provider would return
+`{"schema":1,"game":"gothic1","kind":"package","status":"complete"}`.
+Use the requested game and kind. A diagnostic result uses `"status":"diagnostic"` and cannot be published.
+The coordinator returns only the selected path on stdout, exits 1 on execution or validation failures and 2 for usage errors.
+
+The Gothic I and III interfaces are tested with synthetic providers. Neither game ships an importer yet.
+Automatic CLI detection uses the ZenGin edition markers or a root `Gothic3.exe`. Mixed executable markers fail.
+`gothic1-import package DIR STAGE` and `gothic3-import package DIR STAGE` receive an existing empty directory.
+Include `report.json` with the completion fields as a hashed resource. Validated packages are published
+under `packages/GAME/MANIFEST_SHA256` in the base cache. Concurrent producers may share only a validated winner.
+Pass the resulting directory directly to avoid another import. Separate video selection is specific to Gothic II.
+
+Run `python3 scripts/tests/test_content_package.py /path/to/content-convert` on Linux with pytest installed
+for Unicode paths, concurrent calls, interrupted imports, incompatible results and ready packages.
+For Gothic II compare a fresh import, repeated selection and a ready package using separate empty caches.
+Check `resolve-videos` independently and exercise `prepare` with the engine tools.
+
+## Standalone Gothic II package
+
+The [Gothic II project](../converters/gothic2/CMakeLists.txt) builds with CMake 3.21 or later, a C compiler and a C++20 compiler. It uses [ZenGin](../converters/zengin/) and the [native content SDK](../sdk/content/native/). A source checkout containing `converters/gothic2`, `converters/zengin` and `sdk/content` can import without Jivat, Tempest, a GPU or a server process. Use Python 3.9 or later for publication. From the repository root, set `INSTALL` to an original installation and `OUTPUT` to a new directory under an existing parent.
+
+```sh
+cmake -S converters/gothic2 -B build/gothic2 -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/gothic2 --target gothic2-import
+export GOTHIC_AI_GAMEDATA="$PWD/server/src/gothic_ai/gamedata"
+python3 converters/gothic2/package.py build/gothic2/gothic2-import "$INSTALL" "$OUTPUT"
+python3 -I sdk/content/validate.py "$OUTPUT"
+```
+
+For the full base, point `GOTHIC_AI_GAMEDATA` to the same [authored data](../server/src/gothic_ai/gamedata/) on every run. Supply a separate copy with a reduced checkout. Without that input the [AI exporter](../sdk/content/native/common/import/basegothic_ai.cpp) searches upward from the working directory and can omit `base/ai/`. The installation fingerprint alone does not identify those files.
+
+The [import command](../converters/gothic2/main.cpp) calls the same `BaseImport::build` and video implementation as `content-convert`. It selects the game, menu and dialogue library together. The supported [Night of the Raven profiles](../sdk/content/native/common/stocklanguage.h) are Russian (Windows-1251, including compatible replacement subtitles) and Polish Steam (Windows-1250). The [Polish media check](../sdk/content/native/common/polishmedia.cpp) verifies the selected font, glyphs, atlas and a speech sample. Unsupported selections fail.
+
+Use the [Python entry point](../converters/gothic2/package.py) to publish. It stages the combined base and separate videos beside the destination, writes the [SDK manifest](../sdk/content/mapping.md#the-gothic-ii-package) and `report.json`, runs the SDK validator, then renames the staged directory. It refuses an existing output. Review the report for resource, program, NPC, quest, dialogue, sound and video counts, uncaptured definitions, skipped sources and repeated video frames. Keep the installation, package and detailed logs private.
+
+### Verification and limitations
+
+Compare `OUTPUT/base` with the same edition's [combined baseline](../reports/engine/2026-12-28-import-baseline/README.md) using `scripts/content/import_baseline.py`. Repeat from a different installation directory and compare the manifest's placement IDs, parents and transforms. Compare the prepared story graph and output unit records as well as the sampled key and link hashes. Investigate every difference, including changes in the importer digest.
+
+The package keeps the original scene keys, imported program records and media. The game expects a native projection and Jivat owns derived caches. With the matching engine tools, run `content-convert native-base-v3 "$OUTPUT/base" "$NATIVE"` into a new directory. Select it with `JIVAT_BASE="$NATIVE"` for the mod and save replay. Server comparisons that require programs use `JIVAT_BASE="$OUTPUT/base"`. The [migration replay](../reports/engine/2026-12-28-import-baseline/README.md#migration-replay) describes both checks. Omit the package command to keep using the existing launcher workflow. The reader ID and published video format remain compatible. Changed implementation inputs can still invalidate automatic import reuse.
+
+## Component archives
+
+`content-convert prepare <base>` validates each world's catalogue and prepares
+`worlds/<fingerprint>/went-v1/<world directory>.wca` under the base cache.
+Automatic preparation uses the same path. A stale or damaged archive is rebuilt
+under the world cache lock and fully decoded before atomic replacement.
+If preparation fails, the previous file and the immutable base stay in place.
+Rerun preparation after repairing the source. An explicitly selected base without
+a cache can still read loose WENT files. A corrupt selected archive fails validation.
+
+For a standalone SDK world, run `content-convert world-entities <world> <provider> <new directory>`.
+Install the output as `entities/`, including `components.wca`. The placement input
+format is unchanged. For a sparse override, prepare a replacement catalogue and run
+`content-convert world-component-layer <base world> <replacement entities> <new components.wclayer>`.
+Install the file under `worlds/<name>/` in the content root. Apply local content first,
+then enabled packages in resolved order. The last layer addressing a block wins.
+Changes to placement or ownership, component membership or indexed defaults require
+a new catalogue. Layer hashes contribute to save requirements.
+
+[WCA1 and WCL1](../sdk/content/native/common/worldentityarchive.cpp) are little-endian.
+Raw records precede a directory and a 12-byte footer (four magic bytes, directory
+length and directory CRC32 as u32). The directory starts with 0x01020304 and
+64 lowercase ASCII hex digits. WCA1 uses the base fingerprint or the SDK index
+SHA-256, then a u32 byte count and canonical WENT v9 index. This index supplies
+the ordered cell pages and (kind, cell) blocks, owners, stored lengths and CRC32.
+Each page then each block has a u64 absolute offset and u32 decoded length.
+WCL1 binds the SHA-256 of the canonical base index, then stores a u32 count
+and strictly increasing records (u32 slot, stored length, CRC32, u64 offset,
+u32 decoded length). Both formats require contiguous ranges with equal stored
+and decoded lengths, at most 256 MiB per record and 512 MiB per directory.
+Runtime reads only the requested ranges, checks each CRC and decodes before
+publication. An entire layer must validate before any replacement becomes visible.
+
+## ZenGin import profiles
+
+[The ZenGin importer](../converters/zengin/Import.cmake) owns the source archives, models, animations, fonts, world and program adapters. [Profile detection](../converters/zengin/profile.cpp) checks regular files in the installation, ignoring ASCII case. `System/Gothic.exe` selects Gothic I and `System/Gothic2.exe` selects Gothic II. Both markers together are an error. For data-only installations the importer checks the directory of `Data/Worlds.vdf` for `WORLD.ZEN` (I) or `NEWWORLD.ZEN` (II). Both entries together are ambiguous. A partial export without any marker retains the Gothic II default.
+
+For Gothic I `WORLD.ZEN`, as for the four stock Gothic II worlds, `world` preserves the full source scene and builds the entity catalogue from supported components only. Other scene names require complete placement support.
+
+The selected edition controls VOBs, light presets, cameras and dialogue libraries, including repeat reads and serialization checks. It is independent of text encoding. A single external library has no installation marker. Use `content-convert outputunits-file <OU.BIN|OU.DAT> <record.json> [windows-1250|windows-1251] [gothic1|gothic2]`. Omitting the edition selects Gothic II. The converter self-test covers synthetic archives and loose files for both editions. This support covers resource import only. A playable Gothic I package still needs its own gameplay and content checks.
+
+Build `storygraph` with the source adapters for offline analysis. To read prepared lines without ZenKit, use a separate build directory from the repository root.
+
+```sh
+cmake -S Jivat/ai_bridge/storygraph -B build/ou -G Ninja -DSTORYGRAPH_TOOL=OFF
+cmake --build build/ou --target storygraph-ou
+```
+
+### Dependency inventory
+
+[Vendored revisions and local changes](../Jivat/lib/VENDORED.md) track the source snapshots. License links below point to the notices in those snapshots.
+
+| Component | Purpose and license |
+|---|---|
+| [ZenKit](../converters/zengin/vendor/ZenKit/license.md) | GothicKit archive and resource parsers, MIT. The separate Daedalus code in `sdk/content/native/common/daedalus/` derives from the same project. |
+| [libsquish](../converters/zengin/vendor/ZenKit/vendor/libsquish/LICENSE.txt) | ZenKit texture blocks, MIT. [Cluster fitting](../converters/zengin/vendor/ZenKit/vendor/libsquish/clusterfit.cpp) also credits Ignacio Castano. The importer uses distinct symbols from the copy in Tempest. |
+| [miniz](../sdk/content/native/lib/miniz/LICENSE) | Image and video compression in the converter, MIT. ZenKit's optional zipped VDF support is off by default. |
+| [RapidJSON](../sdk/content/native/lib/rapidjson/license.txt), [cgltf](../sdk/content/native/lib/cgltf/LICENSE), [meshoptimizer](../Jivat/lib/meshoptimizer/LICENSE.md) | Record I/O, GLB and geometry preparation. MIT, with separate third-party notices in the RapidJSON license. |
+| [dmusic](../sdk/content/native/lib/dmusic/LICENSE.md), [TinySoundFont](../sdk/content/native/lib/TinySoundFont/LICENSE) | DirectMusic parsing and soundfont processing, MIT Modern Variant and MIT respectively. |
+| [Tempest](../Jivat/lib/Tempest/LICENSE) | MIT. Jivat uses Tempest. The standalone Gothic II importer and offline libraries build independently. |
+
+## Offline libraries
+
+Build the C++20 record readers and capture tools without configuring the application, graphics, ZenKit, audio or server. From the repository root run
+
+```sh
+cmake -S sdk/content/native/cmake/offline -B build/offline -G Ninja
+cmake --build build/offline
+ctest --test-dir build/offline --output-on-failure
+```
+
+| Owner | Inputs and consumers |
+|---|---|
+| `gothic-content-codecs` | SHA-256, GLB file I/O, meshes, models, world data and chunks. The platform and offline tools use the same implementations. The world reader contract exercises versions 1 and 2. |
+| `gothic-definition-codecs` and `gothic-record-codecs` | The first reads NPC, helper, routine and activity records. The second adds RPG records, effects, dialogue metadata and output units. Only the RPG layer and tools link the second library. |
+| `gothic-program-index` | Read `programs.json` metadata. On a combined base, `storygraph-ou` uses this index to match the dialogue language without decoding bytecode. |
+| `gothic-program-codec` and `gothic-npc-snapshot` | Decode complete programs and evaluate constructors using the shared Daedalus data, state and bytecode targets. Generate field visitors from the record declarations and member bindings. Enabled script diagnostics go to stderr. |
+| `gothic-story-import` and `gothic-offline-bindings` | Capture story callbacks, dialogue and quest links, then retain slots from the selected client and prepared definitions. StoryGraphRuntime remains usable without the bytecode interpreter. |
+
+The standalone [binding recipe](../sdk/content/native/cmake/RuntimeBindingRecipe.cmake) scans the SDK sources. The integrated build also passes the client sources through `RUNTIME_CLIENT_ROOT`. To reproduce that client's literal references when building the offline libraries alone, pass `-DOFFLINE_BINDING_ROOTS=/absolute/path/to/runtimebindingroots.h` from its matching `runtime-bindings-generated` directory. Keep the relative layout of the SDK sources, RapidJSON, cgltf, schema generator and contract.
+
+The module is a library boundary. Raw archive conversion still uses the source adapters in `gothic-base-import`. Cache generation stays in `Jivat/tools/prepare`. The portable manifest validator never executes game rules. To compare captures, use a fresh directory with the reference programs, output units and worlds, regenerate definitions and story data, then compare their bytes against the combined base. Run `gothic-npc-snapshot-contract` with that base selected for the runtime comparison.
+
+## Converter commands
+
 - **converter** [`scripts/convert/convert.cpp`](../scripts/convert/convert.cpp),  CMake `content-convert` ( `gothic-base-import` / `gothic-video-import`, share with the game own codecs `gothic-base-runtime` / `gothic-video-runtime`, ZenKit, without a window):
   - `content-convert world <папка Gothic> NEWWORLD.ZEN <папка>` cuts the world's mess into pieces, writes five world data files next to each other and lists `archives` in `world.json`; read it all back and compare it to the original `.ZEN`;
   - `verify-world … <папка> [папка правок]` compares finished chunks, world data, `source` and archive list. The edit folder so far only applies to pieces;
@@ -10,20 +178,20 @@ Converter commands, common modules, numerical results and edits of pieces of the
   - `models <папка Gothic> <папка>`  `verify-models …`: All seven extensions of models, skeletons, animations, and morphs, including individual `_work` files, in JSON and adjacent files little-endian `.bin`; each entry is read back and checked, the index — `models.json`;
   - `zen <папка Gothic> <папка>`  `verify-zen …` – sets of items, `DIALOGCAMS.ZEN` and `LIGHTPRESETS.ZEN` from archives and individual `_work`, JSON by file name and `zen.json` with source list. `_work` mounted by the importer after the archives with `NONE`, the file selects the previous one `Vfs::find`. Unused `LENSFLARE.ZEN` engine skipped with message; unknown class: a name mistake;
   - `base <папка Gothic> <папка>` — the entire base of a single `BaseImport::build` function, including `base.json`; she's calling `build-base.sh`;
-  - `formats` reports SHA-256 database and video formats and the native catalog version. On Ryzen, automatic selection looks for the ready-made v3 database with this version of the directory or a full base for its preparation. `OPENGOTHIC_BASE` it fixes the clear path, and `OPENGOTHIC_BASE_FINGERPRINT` fixes the print of the ready base.
-  - `stress-base <готовая база> <папка> --subdivide N [--meshes M]` (N, M = 0–3, without `--meshes` M = N) – a weighted copy of the base for [stress-measurement](../reports/performance/2026-11-10-content-stress/README.md), code - [`scripts/convert/stressbase.cpp`](../scripts/convert/stressbase.cpp), static disturbances — [`stressmeshes.cpp`](../scripts/convert/stressmeshes.cpp). Each triangle of all N worlds is divided into four ribs in the middle: the `t` triangle becomes `4t…4t+3` with its material, flags, sector and silk lightmap; position, normal, UV and the color of the middle - the middle ends, the middle of the common rib (by the numbers of vertices and signs) one on all. The pieces are read by the game reader (`readWorldChunks`) and written by the import writer (`writeWorldChunks`), so the piece of the triangle is chosen by the same rule as when imported - by centroid; about 1,4 % of children fall into the next piece. Each recorded world is immediately baked in `.wcb` next to the pieces, the `chunks.wci` index and the `cloth.wcl` tissue set in the world folder (`cook-world`), they fall into the folder `base-files.json`. The list of `archives` in `world.json`, which is added after the writer and without which the game will not load, is transferred from the source, reconciliation requires its equality. The static mixes (`meshes/*.glb` from `meshes.json`) M are divided in the same way: the `t` submixture triangle becomes `4t…4t+3`, middle - one position per pair of position numbers (total and between mixings) and one wedge per pair of wedges of mixing, normal and UV - the middle ends; material and fields of mixing, their number and order, name, `alpha_test` and bbox former. Mesh reads the game reader and writes the import writer (`readBaseMesh`/`writeBaseMesh`). The mesh format stores the wedge position number and triangle wedge number in uint16, so a mesh that has more 65536 positions after division or more 65536 wedges in some submixture it does not divide at all: it remains a hard reference and falls into `meshes_skipped` in `stress.json` with a cause the (number of triangles mixed format does not limit the size of the link). Based on Mac at M = 1 and M = 2 divides all 1351 mesh  M = 3 passes 8 (trees, treasures, torture shells of the island). `--meshes 0` leaves `meshes/` referenced. Only files from `base-files.json` source are transferred to the copy; others (for example, `._*` macOS after copying the base from Mac) are skipped, their number is printed. `unreferenced.bin`, `bsp.bin`, `rooms.bin`, `sectors.json` and other families - hard references to the source (on another file system - copies): the numbers of triangles of the world in them are not, new vertices and signs are written at the end of the arrays.  `base.json` ’s fingerprint and identity are the same, `base-files.json` is recalculated and associated with it; `stress.json` it stores N, the print and manifest of the source, the number of triangles and pieces before and after by worlds, `meshes` (M, number of interstitials and separated, triangles before and after) and `meshes_skipped`. Failure without record: no base, output is not empty, output inside the source base, `~/.cache/gothic-ai/base`, `OPENGOTHIC_BASE_CACHE` or `~/.local/share/gothic-ai`, N outside 0–3, more 2^24 triangles in the world (limit of the piece format  N = 3 - Khorinis and Yarkendar).  `OPENGOTHIC_BASE=<папка>` and `OPENGOTHIC_BASE_CACHE=<папка>.cache`,  M > 0 is still empty `OPENGOTHIC_FRACTURE=` and `OPENGOTHIC_CONVEX_PARTS=<папка>.convex-parts` (caches are keyed only by the name of the mesh and lie in `~/.local/share/gothic-ai`): the copy retains the imprint a derivative caches (`derived/<отпечаток>/` - collision, path heights, census of objects) and the `current/` pointer are keyed on it, so without their cache they are mixed with real ones. `verify-stress-base <исходная база> <копия>` hashes the copy manifest, checks identity and unmodified files, reads each piece again by the game’s stream reader and every world checks: triangles x 4^NThe same volume, the area of the entire world with an error is no more 1e-5, material area - no more than 1e-5 or within the rounding range of the middle to float, the parts of each common edge (including at the edge of the pieces) are again common a triangle with the same number material, lightmap, flags and plane of the original, new degenerate and rotated. The initial "slivers" are thinner than the step float at their coordinates of the plane do not have; their children are considered separately. These rules are adopted (2026-11-10 decision): the piece of the child is centroid as in the import of dense smack (in Khorinis at N = 1 pieces 403 → 439), material area – 1e-5 or rounding boundary middle to float, chips are not judged, but are considered a separate line. Each divided mesh of reconciliation reads the reader of the game: triangles of mixing - the original × 4^M- And then mix them up `alpha_test` and bbox are equal to the original, the area of each submixture - according to the same rule, there are no new degenerate, turned and out of the plane; the missed mesh is byte equal to the source, and there can be no undivided and unlisted mesh with M > 0. Caches games that depend on the interference, and their isolation for copy - in [stress-measurement](../reports/performance/2026-11-10-content-stress/README.md#cache-games-that-depend-on-static-interference). N = 3 for Khorinis and Yarkendar is deflected: the numbers of vertices, signs and triangles in chunks are stored in float and are accurate only up to 2^24. Measured on Mac (2026-11-10): N = 1 — 22–24 s `worlds/` 166 → 329 MB (pieces of 101 → 264 MB) reconciliation 25 s; N = 2 — 26–29 s, 912 MB (pieces of 848 MB), 60 MB reconciliation with; with interstitial division (2026-11-10): N = M = 1 — 21 s `meshes/` 25 → 51 MB, 25 matching with; N = M = 2 — 27,5 s, `meshes/` 142 MB, 64 MB reconciliation with;
+  - `formats` reports SHA-256 database and video formats and the native catalog version. On Ryzen, automatic selection looks for the ready-made v3 database with this version of the directory or a full base for its preparation. `JIVAT_BASE` it fixes the clear path, and `JIVAT_BASE_FINGERPRINT` fixes the print of the ready base.
+  - `stress-base <готовая база> <папка> --subdivide N [--meshes M]` (N, M = 0–3, without `--meshes` M = N) – a weighted copy of the base for [stress-measurement](../reports/performance/2026-11-10-content-stress/README.md), code - [`scripts/convert/stressbase.cpp`](../scripts/convert/stressbase.cpp), static disturbances — [`stressmeshes.cpp`](../scripts/convert/stressmeshes.cpp). Each triangle of all N worlds is divided into four ribs in the middle: the `t` triangle becomes `4t…4t+3` with its material, flags, sector and silk lightmap; position, normal, UV and the color of the middle - the middle ends, the middle of the common rib (by the numbers of vertices and signs) one on all. The pieces are read by the game reader (`readWorldChunks`) and written by the import writer (`writeWorldChunks`), so the piece of the triangle is chosen by the same rule as when imported - by centroid; about 1,4 % of children fall into the next piece. Each recorded world is immediately baked in `.wcb` next to the pieces, the `chunks.wci` index and the `cloth.wcl` tissue set in the world folder (`cook-world`), they fall into the folder `base-files.json`. The list of `archives` in `world.json`, which is added after the writer and without which the game will not load, is transferred from the source, reconciliation requires its equality. The static mixes (`meshes/*.glb` from `meshes.json`) M are divided in the same way: the `t` submixture triangle becomes `4t…4t+3`, middle - one position per pair of position numbers (total and between mixings) and one wedge per pair of wedges of mixing, normal and UV - the middle ends; material and fields of mixing, their number and order, name, `alpha_test` and bbox former. Mesh reads the game reader and writes the import writer (`readBaseMesh`/`writeBaseMesh`). The mesh format stores the wedge position number and triangle wedge number in uint16, so a mesh that has more 65536 positions after division or more 65536 wedges in some submixture it does not divide at all: it remains a hard reference and falls into `meshes_skipped` in `stress.json` with a cause the (number of triangles mixed format does not limit the size of the link). Based on Mac at M = 1 and M = 2 divides all 1351 mesh  M = 3 passes 8 (trees, treasures, torture shells of the island). `--meshes 0` leaves `meshes/` referenced. Only files from `base-files.json` source are transferred to the copy; others (for example, `._*` macOS after copying the base from Mac) are skipped, their number is printed. `unreferenced.bin`, `bsp.bin`, `rooms.bin`, `sectors.json` and other families - hard references to the source (on another file system - copies): the numbers of triangles of the world in them are not, new vertices and signs are written at the end of the arrays.  `base.json` ’s fingerprint and identity are the same, `base-files.json` is recalculated and associated with it; `stress.json` it stores N, the print and manifest of the source, the number of triangles and pieces before and after by worlds, `meshes` (M, number of interstitials and separated, triangles before and after) and `meshes_skipped`. Failure without record: no base, output is not empty, output inside the source base, `~/.cache/gothic-ai/base`, `JIVAT_BASE_CACHE` or `~/.local/share/gothic-ai`, N outside 0–3, more 2^24 triangles in the world (limit of the piece format  N = 3 - Khorinis and Yarkendar).  `JIVAT_BASE=<папка>` and `JIVAT_BASE_CACHE=<папка>.cache`,  M > 0 is still empty `JIVAT_FRACTURE=` and `JIVAT_CONVEX_PARTS=<папка>.convex-parts` (caches are keyed only by the name of the mesh and lie in `~/.local/share/gothic-ai`): the copy retains the imprint a derivative caches (`derived/<отпечаток>/` - collision, path heights, census of objects) and the `current/` pointer are keyed on it, so without their cache they are mixed with real ones. `verify-stress-base <исходная база> <копия>` hashes the copy manifest, checks identity and unmodified files, reads each piece again by the game’s stream reader and every world checks: triangles x 4^NThe same volume, the area of the entire world with an error is no more 1e-5, material area - no more than 1e-5 or within the rounding range of the middle to float, the parts of each common edge (including at the edge of the pieces) are again common a triangle with the same number material, lightmap, flags and plane of the original, new degenerate and rotated. The initial "slivers" are thinner than the step float at their coordinates of the plane do not have; their children are considered separately. These rules are adopted (2026-11-10 decision): the piece of the child is centroid as in the import of dense smack (in Khorinis at N = 1 pieces 403 → 439), material area – 1e-5 or rounding boundary middle to float, chips are not judged, but are considered a separate line. Each divided mesh of reconciliation reads the reader of the game: triangles of mixing - the original × 4^M- And then mix them up `alpha_test` and bbox are equal to the original, the area of each submixture - according to the same rule, there are no new degenerate, turned and out of the plane; the missed mesh is byte equal to the source, and there can be no undivided and unlisted mesh with M > 0. Caches games that depend on the interference, and their isolation for copy - in [stress-measurement](../reports/performance/2026-11-10-content-stress/README.md#cache-games-that-depend-on-static-interference). N = 3 for Khorinis and Yarkendar is deflected: the numbers of vertices, signs and triangles in chunks are stored in float and are accurate only up to 2^24. Measured on Mac (2026-11-10): N = 1 — 22–24 s `worlds/` 166 → 329 MB (pieces of 101 → 264 MB) reconciliation 25 s; N = 2 — 26–29 s, 912 MB (pieces of 848 MB), 60 MB reconciliation with; with interstitial division (2026-11-10): N = M = 1 — 21 s `meshes/` 25 → 51 MB, 25 matching with; N = M = 2 — 27,5 s, `meshes/` 142 MB, 64 MB reconciliation with;
   - `cook-world <папка мира> [--content <папка правок мира>] [--out <папка>]` writes next to everyone GLB baking `.wcb` version 6 (`common/worldchunkbinary.*`, `common/worldchunkcook.*`): A cell with its original numbers GLB and `world.json`, cluster-graph6, texture entry section (`textures.json` and DDS-headings) and section 12 with rare interchanc non-manifold contacts; A piece of edits – next to GLB edits, `--out` puts everything in one folder. Everything that depends on the set of edits in the whole is in the `chunks.wci` (`common/worldchunkindex.*`): in the world folder, in the edit folder, if any, or in the `--out`. Next to the index lies a ready set of fabric of the world `cloth.wcl` (`common/physics/worldclothbundle.*`): the result of the search for the islands of cloth on the glued mesh and the triangles that leave each piece. All the baking of the folder is under the lock of the index folder: the second is waiting. A piece whose bytes are already on the disk is not rewritten; the team prints how many pieces it has written down and how many it has left, and whether the tissue set, the size of the sections of the graph, and the number of contacts are recorded. `verify-cooked-world` with the same arguments, collects the world from `.wcb` and an index without glTF and compares the mix and table of pieces with `readWorldChunks` field by field, comparing the length and SHA-256 of each GLB, sections of input textures and contacts and five sections of the v6 graph - byte with fresh assembly, and a set of fabric - with fresh search for islands the first (difference is called the surface of the surface); non-zero output code with first difference. `time-world …` prints the steps (five runs) of reading GLB, `.wcb` and index, finding fabric islands and reading and applying the set, constructing the static collision input from the pieces records (`common/physics/worldcollisionmesh.*`) and the `PackedMesh PK_Physic` packet from it and from the glued landscape (only in the assembly with the game: the package needs a Tempest graphics library), bytes and memory of the graph in the Near ring around the start point. The game reads v2–v5 as L0. V6 preserves the boundaries of bilateral sheets, non-manifold joints and interchance contacts, and leaves maps with alpha test on the L0. Conventional imports write GLB ([measurement](../reports/engine/2026-11-12-world-detail/research/d3_wcb_measure.md));
   - `cluster-lod-census <папка мира> [--out <файл>]` builds GLB level 0 detail graphs with zero border flags. TSV output to stdout or to the specified file. Lines of pieces go in order `world.json`, behind them `TOTAL`. For each level, the number of triangles and clusters is indicated, for the top - the sum of the completed branches. The proportion of the boundary is calculated by the triangles of the top concerning the local open chain. Time and bytes are summed up in pieces and take into account only the assembly and useful data of the graph. The following tables show positional and total error with engagement distances at 1 px, reasons for stopping and general positions outside of open chains. If the top exceeds 30 % of the 0 level, the census compares the separately removed restrictions on the same input data. [Plan and results](../reports/engine/2026-11-18-cluster-lod/README.md#task-1b-whats-changed).
-  - `cluster-lod-census --meshes <каталог контента>... [--out <файл>]` reads the `meshes/meshes.json` of each set.  TSV has a string of mesh and summaries for each set and the entire sample. `cook-mesh-lod <каталог контента>...` neighbourly `.clod` static GLB. To distinguish between statics and MOB, the team reads the finished base directories (`OPENGOTHIC_BASE` or cache), skips MOB -only substitutions, and reports every unread mesh. `stress-base <каталог контента> <пустая папка> --meshes M` copy the set and increase the density of its indexed GLB in 4^M one where M from 0 to 3. Discrete layer bags and files that go beyond the bootloader retain the original geometry. [Census and format](../reports/engine/2026-11-18-cluster-lod/README.md#5-task-what-is-built).
+  - `cluster-lod-census --meshes <каталог контента>... [--out <файл>]` reads the `meshes/meshes.json` of each set.  TSV has a string of mesh and summaries for each set and the entire sample. `cook-mesh-lod <каталог контента>...` neighbourly `.clod` static GLB. To distinguish between statics and MOB, the team reads the finished base directories (`JIVAT_BASE` or cache), skips MOB -only substitutions, and reports every unread mesh. `stress-base <каталог контента> <пустая папка> --meshes M` copy the set and increase the density of its indexed GLB in 4^M one where M from 0 to 3. Discrete layer bags and files that go beyond the bootloader retain the original geometry. [Census and format](../reports/engine/2026-11-18-cluster-lod/README.md#5-task-what-is-built).
   - `--self-test` — circle on the synthetic world and the mesh (and on the world with the banner across the boundary of the pieces: fabric set and its reading), all 44 classes vob, nested objects, shared decal, camera frames, network paths, BSP and enclosed room with portal;  latin-1 strings, zero sign, unnamed enum `anim_mode=3` and `light_type=17`. For cameras and lights that are not installed, the original BINARY and BIN_SAFE archives created by the installation are also checked ZenKit;
   - `content-convert resolve <папка Gothic>` selects or prepares the staff base of v3 of the verified "Night of the Raven" and prepares videos separately. `native-base-v3 <полная готовая база> <новая папка>` it also prepares the same game format from the existing full base. The catalog fixes ID states for v57 saves, NPC and item templates, routines, dialogues and engine definitions. World data tied to manifest. The game package contains prepared StoryGraph and lines, the `programs/` catalog and complete character tables are missing.
   - `resolve-base`  `base` is preparing a full base for offline tools. `native-base` creates a v2 profile for comparison checks. These teams work with the original data of the state game. Transferring DAT modes remains a separate task.
 - **Archives** converter mounts according to the same rules of the game: all `Data/*.vdf` with `OLDER`, each name wins the newest archive.
 - **Common modules**, they're taken by the engine loader:
-  - `common/baseimport.*` — imports with reconciliation and base identity; `common/basestore.*` — selection, locking, copying and storage; `cmake/BaseImport.cmake` — general library, `cmake/BaseFormat.cmake` - sum of source;
+  - `converters/zengin/baseimport.cpp` — imports with reconciliation and base identity; `common/basestore.*` — selection, locking, copying and storage; `cmake/BaseImport.cmake` — general library, `cmake/BaseFormat.cmake` defines the reader ID and importer digest;
   - `common/worlddata.{h,cpp}` — world data and other `.ZEN`, without Tempest: writing, reading, room volumes and independent verification through ASCII ZenKit;
   - `common/modeldata.{h,cpp}` — own records of models, skeletons, animations and morphs: JSON, binary arrays and reconciliation;
-  - `common/asset/` — their own mixes, materials, data of the world and models; `fromzenkit.*`, `worldfromzenkit.cpp`, `modelfromzenkit.cpp` — archetype;
+  - `common/asset/` contains the record types. [Source adapters](../converters/zengin/asset/) translate the ZenKit objects into these types.
   - `common/worldchunks.{h,cpp}` — chunks of the world (`asset::WorldMesh`): writing, reading with edits over, canonical view of the mesh and bit-by-bit comparison;
   - `common/basemesh.{h,cpp}` — (`asset::StaticMesh`): Write, read, and compare `.MRM` fields that the engine reads;
   - `common/gothicglb.{h,cpp}` — general format assistants: complete Gothic recording of `extras` material, accurate number recording, assembly and strict parsing GLB.
@@ -35,16 +203,16 @@ Converter commands, common modules, numerical results and edits of pieces of the
 
 The rest of what the plan is based on:
 
-- **Content catalogue** `~/.local/share/gothic-ai/content` (or `OPENGOTHIC_CONTENT`). It's got our replacements on top of the original:
+- **Content catalogue** `~/.local/share/gothic-ai/content` (or `JIVAT_CONTENT`). It's got our replacements on top of the original:
   - `materials/materials.json` replaces textures by name, including on the world's meddling and on particles (`visName_S`; particles are only taken `albedo`);
   - `meshes/meshes.json` replaces visual objects (`.MRM`) with visual objects `.glb`.
 - ** glTF loader items** `common/gltfmesh.cpp` — subset: only GLB, no more than 65 535 vertices, no color of vertices, no group `WATER`. Gives `asset::StaticMesh`.
 - **DDS** —  DXT1/3/5 with an old title (`pixmapcodecdds.cpp`).
-- **Inventory** `OPENGOTHIC_CENSUS` considers the original open files by type. A database of textures, mesh and models writes `replacements` with `base/textures/<файл>`, `base/meshes/<файл>`, `base/models/<файл>` paths and `basetexture`, `basemesh`, `basemodel`: individual rows and the Out of the "Base column" in `scripts/content-census.py`, without increasing the share of their content. The whole world from the base `baseworld` pathwise `base/worlds/<МИР>/world.json`others ZEN — `basezen` with `base/zen/<файл>`. Everybody's going "from base". Previous `worldmesh` records are also considered base, not our replacement;  `.ZEN` is considered as original `world`.
+- **Inventory** `JIVAT_CENSUS` considers the original open files by type. A database of textures, mesh and models writes `replacements` with `base/textures/<файл>`, `base/meshes/<файл>`, `base/models/<файл>` paths and `basetexture`, `basemesh`, `basemodel`: individual rows and the Out of the "Base column" in `scripts/content-census.py`, without increasing the share of their content. The whole world from the base `baseworld` pathwise `base/worlds/<МИР>/world.json`others ZEN — `basezen` with `base/zen/<файл>`. Everybody's going "from base". Previous `worldmesh` records are also considered base, not our replacement;  `.ZEN` is considered as original `world`.
 
 The entire database is one command - `scripts/content/build-base.sh [папка]` (by default `~/.local/share/gothic-ai/base/v1`): collects a converter, runs a self-test, four worlds, `zen/`, textures, mixes and models, each is checked with the source. Freeze to P6on Mac — 9 s 416 MB  104 MB (Khorinis 473 502 triangle, 87 963,  331 888, Dragon Island 93 002),  287 MB textures, mixing 25 MB. New dimensions and time of the data of the world are given in the journal P6below.  Ryzen – with an explicit task folder only.
 
-Collect and check the converter:
+Build and check the standalone converter in a full checkout. For engine-specific preparation commands use the [developer build](development.md#developer-tools).
 
 ```sh
 cmake -S scripts/convert -B ~/.cache/gothic-ai/content-convert-build -G Ninja -DCMAKE_BUILD_TYPE=Release

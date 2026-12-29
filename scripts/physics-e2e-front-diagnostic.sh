@@ -12,7 +12,7 @@ ssh -o BatchMode=yes "$HOST" "bash -s -- $quoted_run" <<'REMOTE'
 set -euo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 root="$HOME/gothic-ai/physics-stage1/e2e"
-binary="$HOME/gothic-ai/physics-stage1/bullet/reference/opengothic/Gothic2Notr"
+binary="$HOME/gothic-ai/physics-stage1/bullet/reference/jivat/Gothic2Notr"
 converter="$(dirname "$binary")/content-convert"
 [[ -x "$converter" ]] || { echo "Missing converter: $converter. Rebuild the engine before running physics e2e." >&2; exit 1; }
 out="$root/diagnostics/$1"
@@ -81,6 +81,10 @@ with socket.socket() as probe:
 PY
 cp "$binary" "$out/reference/Gothic2Notr"
 cp "$converter" "$out/"
+# Frozen reference builds may predate the external importer.
+for tool in "${converter%/*}"/{gothic2-import,content-validate.py}; do
+  if [[ -f "$tool" ]]; then cp "$tool" "$out/"; fi
+done
 binary="$out/reference/Gothic2Notr"
 sha256sum "$binary" > "$out/binary.sha256"
 sha256sum "$HOME/gothic-ai/body-baseline/reference/save_slot_1.sav" > "$out/save.sha256"
@@ -109,7 +113,7 @@ systemd-run --user --wait --pipe --collect --unit="$unit" \
   --setenv=VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json \
   --setenv=VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   --setenv=LP_NUM_THREADS=4 --setenv=ALSOFT_DRIVERS=null --setenv=GOTHIC_AI=1 \
-  --setenv=OPENGOTHIC_TEXTURES= --setenv=DECIDER_URL= \
+  --setenv=JIVAT_TEXTURES= --setenv=DECIDER_URL= \
   --setenv=LLM=off --setenv=ASR=fake --setenv=TTS=fake --setenv=UV_NO_DEV=1 --setenv=UV_FROZEN=1 \
   --setenv="PHYSICS_E2E_BINARY=$binary" --setenv="GAME_BIN=$out/game-wrapper.sh" \
   --setenv="GOTHIC_DIR=$HOME/gothic-ai/body-baseline/assets" \

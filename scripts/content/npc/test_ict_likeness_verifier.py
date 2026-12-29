@@ -102,7 +102,7 @@ def test_texture_sanitizer_handles_rgba_dxt5_and_pale_eyes(tmp_path: Path) -> No
     bake = tmp_path / "bake"
     bake.mkdir(parents=True, exist_ok=True)
     h, w = 512, 1024
-    # OpenGothic DXT5 normal layout: R=G=B=ny, A=nx
+    # Jivat DXT5 normal layout: R=G=B=ny, A=nx
     nrm = np.full((h, w, 4), [128, 128, 128, 128], dtype=np.uint8)
     rng = np.random.default_rng(7)
     nrm[215:280, 170:215, 3] = np.clip(128 + rng.normal(0, 20, size=(65, 45)), 0, 255).astype(np.uint8)

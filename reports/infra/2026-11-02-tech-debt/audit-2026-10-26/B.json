@@ -6,20 +6,20 @@
   {
    "match": "new",
    "kind": "workaround",
-   "path": "OpenGothic/common/physics/physicvbo.cpp",
+   "path": "Jivat/common/physics/physicvbo.cpp",
    "symbol": "splitTriangles",
    "severity": "medium",
    "title": "Ошибку контактов Jolt обходят дроблением статичной коллизии",
    "what": "Неверные EPA-нормали на крупных гранях обходят делением физической геометрии до ребра 4 м. Причина ошибки остаётся, увеличенные формы используются постоянно.",
    "evidence": [
     {
-     "path": "OpenGothic/common/physics/physicvbo.cpp",
+     "path": "Jivat/common/physics/physicvbo.cpp",
      "start": 31,
      "end": 64,
      "note": "Деление длинных рёбер продолжается до порога 4 м."
     },
     {
-     "path": "OpenGothic/common/physics/physicvbo.cpp",
+     "path": "Jivat/common/physics/physicvbo.cpp",
      "start": 501,
      "end": 516,
      "note": "Увеличенная геометрия передаётся построителю физических форм."
@@ -42,32 +42,32 @@
   {
    "match": "new",
    "kind": "duplicate-logic",
-   "path": "OpenGothic/common/world/objects/npc.cpp",
+   "path": "Jivat/common/world/objects/npc.cpp",
    "symbol": "Npc::takeDamage",
    "severity": "medium",
    "title": "Три копии правил защиты уже расходятся",
    "what": "Защита рассчитывается независимо для физического контакта, legacy-наблюдения и урона. Legacy-копия не содержит запретов блока и отскока при оглушении и нокдауне.",
    "evidence": [
     {
-     "path": "OpenGothic/common/world/objects/npc.cpp",
+     "path": "Jivat/common/world/objects/npc.cpp",
      "start": 2453,
      "end": 2456,
      "note": "Физический классификатор учитывает оглушение и нокдаун."
     },
     {
-     "path": "OpenGothic/common/world/objects/npc.cpp",
+     "path": "Jivat/common/world/objects/npc.cpp",
      "start": 5074,
      "end": 5088,
      "note": "Legacy-копия этих условий не содержит."
     },
     {
-     "path": "OpenGothic/common/world/objects/npc.cpp",
+     "path": "Jivat/common/world/objects/npc.cpp",
      "start": 5342,
      "end": 5347,
      "note": "Реальный расчёт защиты содержит оба запрета."
     },
     {
-     "path": "OpenGothic/common/world/objects/npc.cpp",
+     "path": "Jivat/common/world/objects/npc.cpp",
      "start": 2627,
      "end": 2637,
      "note": "Legacy-результат участвует в сравнении способов попадания."
@@ -86,20 +86,20 @@
   {
    "match": "new",
    "kind": "fragile-test",
-   "path": "OpenGothic/tests/body_watch_test.cpp",
+   "path": "Jivat/tests/body_watch_test.cpp",
    "symbol": "enginePolicy",
    "severity": "medium",
    "title": "Проверка watchdog зависит от планировщика",
    "what": "Тест требует получить решение до истечения реальных 500 мс, используя sleep между шагами.",
    "evidence": [
     {
-     "path": "OpenGothic/tests/body_watch_test.cpp",
+     "path": "Jivat/tests/body_watch_test.cpp",
      "start": 244,
      "end": 270,
      "note": "Timeout 500 мс, sleep и обязательное решение перед истечением."
     },
     {
-     "path": "OpenGothic/common/game/bodycontroller.cpp",
+     "path": "Jivat/common/game/bodycontroller.cpp",
      "start": 479,
      "end": 493,
      "note": "Watchdog использует фактически прошедшее время."
@@ -118,7 +118,7 @@
  "bugs": [],
  "notes": [
   "Проверено статически в указанном head; тесты не запускались.",
-  "Покрытие: physics_contract.cpp:testMeshRayEdges (OpenGothic/tests/physics_contract.cpp:2514–2544), meleedodge_contract (OpenGothic/tests/meleedodge_contract.cpp:141–156), gothic-body-watch-test (OpenGothic/CMakeLists.txt:316–320).",
+  "Покрытие: physics_contract.cpp:testMeshRayEdges (Jivat/tests/physics_contract.cpp:2514–2544), meleedodge_contract (Jivat/tests/meleedodge_contract.cpp:141–156), gothic-body-watch-test (Jivat/CMakeLists.txt:316–320).",
   "Визуальные алгоритмы и качество изображения не исследовались."
  ]
 }

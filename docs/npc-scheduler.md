@@ -2,9 +2,9 @@
 
 ## How it works now
 
-Free NPC Solutions Choose [decider-service](../decider-service/README.md), [`NpcPlanner`](../server/src/gothic_ai/brain/planner.py) Collects Applications, Bridge Controls Body [`npcobserver.cpp`](../OpenGothic/ai_bridge/npcobserver.cpp). Planner turns off `gothic-ai serve --no-brain`. Responses to threats go through `brain/reflex.py`First words after `approach_talk` through `initiative.py`.
+Free NPC Solutions Choose [decider-service](../decider-service/README.md), [`NpcPlanner`](../server/src/gothic_ai/brain/planner.py) Collects Applications, Bridge Controls Body [`npcobserver.cpp`](../Jivat/ai_bridge/npcobserver.cpp). Planner turns off `gothic-ai serve --no-brain`. Responses to threats go through `brain/reflex.py`First words after `approach_talk` through `initiative.py`.
 
-In both the (`plan` and `do`) menus, your activities and habits are checked against the `routine.event_activities` from the game. The selected option goes to `start_activity` with `catalog_only`. The engine checks the record before changing the state of NPC, leads to the place, disassembles the employment and at the end returns to the schedule. `OPENGOTHIC_ACTIVITY_EVENTS=0`  `OPENGOTHIC_ACTIVITY_RECORDS=0` gives the scheduler an empty directory. Old bridges without this field use the old menu. `--no-apply-day` it leaves `do` in the shadow and applies `plan`. `m5c` checks the choice and refusal of VM class request. [Protocol](protocol.md#planner-npc-v5) · [Eh4](../reports/engine/2026-11-14-npc-data/d4-event-executor.md#eh4-choosing-an-ai-class)
+In both the (`plan` and `do`) menus, your activities and habits are checked against the `routine.event_activities` from the game. The selected option goes to `start_activity` with `catalog_only`. The engine checks the record before changing the state of NPC, leads to the place, disassembles the employment and at the end returns to the schedule. `JIVAT_ACTIVITY_EVENTS=0`  `JIVAT_ACTIVITY_RECORDS=0` gives the scheduler an empty directory. Old bridges without this field use the old menu. `--no-apply-day` it leaves `do` in the shadow and applies `plan`. `m5c` checks the choice and refusal of VM class request. [Protocol](protocol.md#planner-npc-v5) · [Eh4](../reports/engine/2026-11-14-npc-data/d4-event-executor.md#eh4-choosing-an-ai-class)
 
 ## Plan and log
 
@@ -30,7 +30,7 @@ What is not there: a conversation with a hero `gpt-6.1-sol`. Threats and crimes 
 
 ## What's already in the engine
 
-| Distance to hero | What it does OpenGothic | Source |
+| Distance to hero | What it does Jivat | Source |
 |---|---|---|
 | up to 30 m | `AiNormal`: active and passive perceptions | `common/world/worldobjects.cpp` ~222–262 |
 | 30–60 m | `AiFar`: no perceptions, long SVM lines are skipped | there |
@@ -199,7 +199,7 @@ Refused:
    - decision-making.
 
    Tests on a fake service.
-3. ✅ 2026-10-11. **Bridge** ([OpenGothic/ai_bridge/npcobserver.cpp](../OpenGothic/ai_bridge/npcobserver.cpp); [protocol.md](protocol.md#planner-npc-v5)).
+3. ✅ 2026-10-11. **Bridge** ([Jivat/ai_bridge/npcobserver.cpp](../Jivat/ai_bridge/npcobserver.cpp); [protocol.md](protocol.md#planner-npc-v5)).
    - **New module `npcobserver`.** Communications `npc_roster`, `npc_event`, `npc_act` / `npc_act_result`, `npc_idle`.
    - **Editing in the engine - 3 lines.**  `Gothic::onObservedPerception` signal in `Npc::perceptionProcess`: a copy of NPC perceptions that live on scripts.
    - **Soft action.** Get in line AI in the same way as scripts, and NPC itself returns to routine: native voiced SVM lines, turn, look, animation, come, look away.
@@ -218,7 +218,7 @@ Refused:
 ## Sources
 
 **Games:**
-- OpenGothic, `common/world/worldobjects.cpp`, [`objects/npc_perception.cpp`](../OpenGothic/common/world/objects/npc_perception.cpp); [PR #720](https://github.com/Try/OpenGothic/pull/720);
+- OpenGothic, `common/world/worldobjects.cpp`, [`objects/npc_perception.cpp`](../Jivat/common/world/objects/npc_perception.cpp); [PR #720](https://github.com/Try/OpenGothic/pull/720);
 - script G2 [g2_classic](https://github.com/dosinabox/g2_classic) (`Perception.d`, `AI_Constants.d`);
 - [LOD Trader, Game AI Pro slur. 14](http://www.gameaipro.com/GameAIPro/GameAIPro_Chapter14_Phenomenal_AI_Level-of-Detail_Control_with_the_LOD_Trader.pdf);
 - [1000 NPCs at 60 FPS](http://www.gameaipro.com/GameAIPro3/GameAIPro3_Chapter34_1000_NPCs_at_60_FPS.pdf);

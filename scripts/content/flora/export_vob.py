@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Export a standalone botanical plant/herb/bush as an OpenGothic vob asset (GLB + DDS + meshes.json + materials.json).
+"""Export a standalone botanical plant/herb/bush as an Jivat vob asset (GLB + DDS + meshes.json + materials.json).
 
-Writes directly to a staged OPENGOTHIC_CONTENT root matching `pack_prop.py` conventions:
+Writes directly to a staged JIVAT_CONTENT root matching `pack_prop.py` conventions:
   - meshes/<slug>/model.glb          (binary glTF 2.0, Y-up Gothic cm/m scale, normals, tangents, UV0, mat=<MAT_KEY>.TGA)
   - meshes/meshes.json               ({"<VISUAL>": {"glb": "<slug>/model.glb"}})
   - materials/<slug>/albedo.dds      (DXT1 sRGB)
-  - materials/<slug>/normal.dds      (DXT5nm tangent-space with OpenGothic green-channel flip)
+  - materials/<slug>/normal.dds      (DXT5nm tangent-space with Jivat green-channel flip)
   - materials/<slug>/orm.dds         (DXT1 linear AO / Roughness / Metallic)
   - materials/materials.json         ({"<MAT_KEY>.TGA": {..., "two_sided": "flip"}})
 
@@ -209,7 +209,7 @@ def export_vob_bundle(
     orm_path: Path | None = None,
     write_dds_maps: bool = True,
 ) -> dict[str, Any]:
-    """Export one plant NPZ + PBR maps into a staged OpenGothic content root (`meshes/` + `materials/`)."""
+    """Export one plant NPZ + PBR maps into a staged Jivat content root (`meshes/` + `materials/`)."""
     d = np.load(npz_path)
     v = d["v"].astype(np.float32).copy()
     f = d["f"].astype(np.uint32)
@@ -236,7 +236,7 @@ def export_vob_bundle(
     if clean_shards:
         v, f, n, uv, tan4, clean_info = clean_floating_shards(v, f, n, uv, tan4, alb=alb)
 
-    # Normalize plant height & root/pivot placement into Gothic world units (meters -> OpenGothic glTF meters).
+    # Normalize plant height & root/pivot placement into Gothic world units (meters -> Jivat glTF meters).
     # Center XZ around basal mass (bottom 35% of height) so upright stems anchor at (0, 0).
     y_min, y_max = float(v[:, 1].min()), float(v[:, 1].max())
     cur_h = max(y_max - y_min, 1e-4)
@@ -272,14 +272,14 @@ def export_vob_bundle(
     if write_dds_maps:
         write_dds = _load_dds_writer()
         nrm_vec = nrm_01 * 2.0 - 1.0
-        nrm_vec[..., 1] *= -1.0  # OpenGL +Y up -> OpenGothic engine bitangent V-down convention (pack_prop.py)
+        nrm_vec[..., 1] *= -1.0  # OpenGL +Y up -> Jivat engine bitangent V-down convention (pack_prop.py)
         nrm_vec[..., 2] = np.maximum(nrm_vec[..., 2], 1e-3)
         nrm_vec /= np.maximum(np.linalg.norm(nrm_vec, axis=-1, keepdims=True), 1e-6)
         write_dds(mat_dir / "albedo.dds", alb, normal=False, linear_alpha=False)
         write_dds(mat_dir / "normal.dds", nrm_vec, normal=True, linear_alpha=False)
         write_dds(mat_dir / "orm.dds", orm_vob, normal=False, linear_alpha=False)
 
-    # OpenGothic resources_textures.cpp requires two_sided as a string ("flip" | "same" | "off"), never a boolean.
+    # Jivat resources_textures.cpp requires two_sided as a string ("flip" | "same" | "off"), never a boolean.
     mat_entry = {
         "albedo": f"{slug}/albedo.dds",
         "normal": f"{slug}/normal.dds",

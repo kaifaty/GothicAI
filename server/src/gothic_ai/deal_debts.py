@@ -10,7 +10,7 @@ from .chronicle import Fact
 from .contracts import Give, carried, split
 from .deal_models import Debt, NpcLater, Token, _link_closed, _list, _wait_stop_or_disconnect
 from .game import GameError
-from .npc_cheat import INTENT_LABELS, breach, hearers, keeps
+from .npc_cheat import INTENT_LABELS, breach, dishonest_intents, has_breach, hearers, keeps
 from .talk_text import notice
 from .worldpack import active_currency_item
 
@@ -54,18 +54,16 @@ class DealDebtsMixin:
         npc = npc.upper()
         lines = []
         if self.cheat:
-            for intent in self.chronicle.facts("npc_intent"):
-                if intent.get("npc") == npc and not intent.get("keeps", True):
-                    terms = ", ".join(INTENT_LABELS.get(h, h) for h in intent.get("how", ()))
-                    lines.append(
-                        f"You do not intend to honor these terms of deal {intent['deal']}: {terms}."
-                    )
+            for intent in dishonest_intents(self.chronicle, npc):
+                terms = ", ".join(INTENT_LABELS.get(h, h) for h in intent.get("how", ()))
+                lines.append(
+                    f"You do not intend to honor these terms of deal {intent['deal']}: {terms}."
+                )
         for later in self.npc_later.values():
             if later.npc != npc or later.paid:
                 continue
-            if not keeps(self.chronicle, later.deal, "npc_later") and any(
-                f.get("deal") == later.deal and f.get("how") == "unpaid"
-                for f in self.chronicle.facts("npc_broken")
+            if not keeps(self.chronicle, later.deal, "npc_later") and has_breach(
+                self.chronicle, later.deal, "unpaid"
             ):
                 lines.append("[The hero expects the promised goods or money. You decided to withhold them.]")
             else:

@@ -78,9 +78,9 @@ def record(args, directory, pairs, *, reference=False):
         cache=args.cache, ini=None, output=directory, physics="cv", seed=SEED, watchdog_seconds=1800)
     pair_file = rl.runner_pairs(directory / "pairs.txt", pairs)
     rl.write_json(directory / "validation-scenarios.json", pairs)
-    old_trace = os.environ.pop("OPENGOTHIC_NAV_PASSAGE_TRACE", None)
+    old_trace = os.environ.pop("JIVAT_NAV_PASSAGE_TRACE", None)
     if reference:
-        os.environ["OPENGOTHIC_NAV_PASSAGE_TRACE"] = "1"
+        os.environ["JIVAT_NAV_PASSAGE_TRACE"] = "1"
     process = None
     try:
         process = rl.new_runner(worker, "population")
@@ -94,9 +94,9 @@ def record(args, directory, pairs, *, reference=False):
                 process.close()
         finally:
             if old_trace is None:
-                os.environ.pop("OPENGOTHIC_NAV_PASSAGE_TRACE", None)
+                os.environ.pop("JIVAT_NAV_PASSAGE_TRACE", None)
             else:
-                os.environ["OPENGOTHIC_NAV_PASSAGE_TRACE"] = old_trace
+                os.environ["JIVAT_NAV_PASSAGE_TRACE"] = old_trace
     population = rl.read_json(directory / "population.json")
     if (population["episodes"] != len(pairs) or population["population"] != POPULATION
             or population["seed"] != SEED or population["sampling"] is not True or population["record"] is not True):
@@ -155,7 +155,7 @@ def provenance(args):
     return dict(engine_revision=args.revision, runner=str(args.runner), runner_sha256=digest(args.runner),
                 weights=str(args.weights), weights_sha256=digest(args.weights),
                 validation_manifest=str(args.manifest), validation_manifest_sha256=digest(args.manifest),
-                base_fingerprint=os.environ["OPENGOTHIC_BASE_FINGERPRINT"],
+                base_fingerprint=os.environ["JIVAT_BASE_FINGERPRINT"],
                 seed=SEED, population=POPULATION, limit_ms=LIMIT_MS, action_mode="sample", physics="cv",
                 npc=NPC, hero="far", recording_enabled=True)
 

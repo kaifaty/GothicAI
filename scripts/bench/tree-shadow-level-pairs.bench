@@ -1,5 +1,5 @@
-# VSM pair demand at the five views of perf-trees.bench, with OPENGOTHIC_VSM_STATS=1 and the default pair cap.
-# Use the NEWWORLD forest set and 1920x1080 window from tree-shadow-level.bench, with OPENGOTHIC_BENCH_REALTIME=1.
+# VSM pair demand at the five views of perf-trees.bench, with JIVAT_VSM_STATS=1 and the default pair cap.
+# Use the NEWWORLD forest set and 1920x1080 window from tree-shadow-level.bench, with JIVAT_BENCH_REALTIME=1.
 # VSM stats are logged every five wall seconds. Each static window lasts eleven seconds after settling.
 # @timeout 480
 seed 73013

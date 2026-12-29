@@ -1,7 +1,7 @@
 # Chamber and object Motion Blur (1 step of graphics plan)
 
 **Date:** 2026-12-02
-**Layer:** `platform` (`OpenGothic/common/graphics/`, `OpenGothic/shader/motionblur/`, `OpenGothic/common/testbench_camera.cpp`)
+**Layer:** `platform` (`Jivat/common/graphics/`, `Jivat/shader/motionblur/`, `Jivat/common/testbench_camera.cpp`)
 **Status:** implemented and verified (1 Circle → 2 Circle accepted)
 
 ## 1. Goal
@@ -23,9 +23,9 @@ Closing the last post-processing "gap" in [`docs/graphics-plan.md`](../../../doc
        - **Two-seed sample Guertin 2014 (`12` symmetrical samples + center = `13` samples from the sample Interleaved Gradient Noise):** odd pairs follow the dominant `v_max` (transfer of the fast foreground to the background), even pairs follow their own `v_center` (corrects block tiles artifacts when the camera and object are oncoming motion).
        - **Soft depth comparison (`softZ = max(z_center * 0.08, 12.0)` cm) + weight `cone`/`cylinder`:** the background behind the fixed object (`f == 0`, `speed_X < 0.5`) gets the weight strictly `0`, so the background never flows on the sharp silhouette of the hero or column.
 
-## 3. Traps and solutions for OpenGothic
+## 3. Traps and solutions for Jivat
 
-| Trap | Decision in OpenGothic |
+| Trap | Decision in Jivat |
 |---|---|
 | The spoiling of history TAA/TAAU | The pass is **strictly** `drawTaa`/`drawTaau`/`drawTemporalUpscale` (and after `drawDof`), **up to** `drawBloom` and `drawTonemapping*`.  `taa.history` buffer remains intact. |
 | Lubrication on 1 frame when teleporting / changing camera in dialogue | At `!camHistory.continuous` ( `Camera::cuts()`, `Taa::isCameraJump`, first frame) `motionBlur.activeThisFrame = false` — 0.000 ms GPU and 0 lubrication. |
@@ -38,7 +38,7 @@ Closing the last post-processing "gap" in [`docs/graphics-plan.md`](../../../doc
 ## 4. Control and switches
 
 - INI: `[INTERNAL] motionBlur=1` (`0`/`off` — off, `1`/`on` - on with standard `1.0` force, or fractional force `0.1..2.0`).
-- Environment variable: `OPENGOTHIC_MOTION_BLUR=0|1|off|on|<strength>` (overlapping INI).
+- Environment variable: `JIVAT_MOTION_BLUR=0|1|off|on|<strength>` (overlapping INI).
 - Test test bench team: `motionblur off|on|default [strength]`.
 - When switched off `0.000 мс` GPU and `0 Б` VRAM (all 4 the textures are created lazily through `usesAttachment`).
 

@@ -64,17 +64,17 @@ Complete `GameSession::save` — 9835218 / 9835218 bytes. Before and after the d
 
 ## Repeat and check
 
-Main run (repeat with `OPENGOTHIC_CONTENT=` and other `out` for original):
+Main run (repeat with `JIVAT_CONTENT=` and other `out` for original):
 
 ```bash
 out="$PWD/.bench/own-mesh-chest-glb"
 BENCH_HOST=ryzen RYZEN_WORKTREE=mob-chest RYZEN_CLEAN_IDLE_HOURS=0 \
-WORLD=NEWWORLD.ZEN GOTHIC_AI=0 OPENGOTHIC_TEXTURES= OPENGOTHIC_FRACTURE= \
-OPENGOTHIC_CONTENT="$HOME/.local/share/gothic-ai/content-staging/mesh3d-chest-atlas" \
-OPENGOTHIC_CENSUS="$out/census.json" MOVABLE_VOBS=0 \
+WORLD=NEWWORLD.ZEN GOTHIC_AI=0 JIVAT_TEXTURES= JIVAT_FRACTURE= \
+JIVAT_CONTENT="$HOME/.local/share/gothic-ai/content-staging/mesh3d-chest-atlas" \
+JIVAT_CENSUS="$out/census.json" MOVABLE_VOBS=0 \
 TEMPEST_WINDOW_SIZE=800x600 TIMEOUT=180 scripts/bench.sh own-mesh-chest "$out"
 ```
 
-For cross-load - A new process `bench.sh`, `SAVE=<другой прогон>/session-opened.sav` instead `WORLD`opposite `OPENGOTHIC_CONTENT`. Time scenario: `own-mesh-chest reload 7654 126 1238 23109`, then `rec own-mesh-chest-loaded novideo`, `wait 100`, `own-mesh-chest snapshot reloaded`, `stop`, `census`.
+For cross-load - A new process `bench.sh`, `SAVE=<другой прогон>/session-opened.sav` instead `WORLD`opposite `JIVAT_CONTENT`. Time scenario: `own-mesh-chest reload 7654 126 1238 23109`, then `rec own-mesh-chest-loaded novideo`, `wait 100`, `own-mesh-chest snapshot reloaded`, `stop`, `census`.
 
  `mob-chest/check.sh` — exit 0: **7990** checks for mesh **133** Materials Testing and **14** Python Tests. Both main and both cross-load runs — exit 0. Another successful GLB run was required before the camera approached; mechanical failures of opening/cover — **0**. Builds and games went through `gq`, build files — in `~/gothic-ai/mob-chest/`. The game was not launched on Mac. Nothing is on by default.

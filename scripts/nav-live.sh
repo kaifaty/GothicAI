@@ -38,7 +38,7 @@ from pathlib import Path
 import sys
 root, suite = map(Path, sys.argv[1:])
 hash = hashlib.sha256()
-for source in ('OpenGothic', 'scripts'):
+for source in ('Jivat', 'converters/zengin', 'sdk/content/native', 'scripts'):
     for path in sorted((root/source).rglob('*')):
         relative = path.relative_to(root)
         if (not path.is_file() or any(part.startswith('build') or part in ('.git', '__pycache__', '.pytest_cache')
@@ -69,7 +69,7 @@ mkdir -p "$source" "$output" "$task/logs"
 PREFLIGHT
 # Own immutable snapshots only; neither game installations nor other tasks are synced.
 rsync -a --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.pytest_cache --exclude=.git \
-  "$ROOT/OpenGothic" "$ROOT/scripts" "$queue_host:$source/"
+  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$queue_host:$source/"
 rsync -rt --no-links "$suite" "$queue_host:$source/suite.json"
 if [[ "$stage" == auto || "$stage" == baseline ]]; then
   if ssh "$queue_host" "python3 - '$source/scripts' '$task' '$output' '$weights'" <<'READY'
@@ -91,7 +91,7 @@ fi
 if [[ "$stage" == auto ]]; then
   stage="$(ssh "$queue_host" "bash -s -- '$task' '$output' '$snapshot'" <<'CHOOSE'
 set -euo pipefail
-python3 - "$2" "$1/source/$3/suite.json" "$1/build/opengothic/Gothic2Notr" "$1" "$3" <<'GATE'
+python3 - "$2" "$1/source/$3/suite.json" "$1/build/jivat/Gothic2Notr" "$1" "$3" <<'GATE'
 import hashlib
 import json
 from pathlib import Path
@@ -143,7 +143,7 @@ suite_bytes=Path(sys.argv[1]).read_bytes()
 suite=json.loads(suite_bytes)
 suite['qualified_suite_sha256']=hashlib.sha256(suite_bytes).hexdigest()
 pin=suite.get('evaluation_binary')
-binary_source=Path(pin['path']) if pin else Path(sys.argv[3])/'build/opengothic/Gothic2Notr'
+binary_source=Path(pin['path']) if pin else Path(sys.argv[3])/'build/jivat/Gothic2Notr'
 binary_data=binary_source.read_bytes()
 binary_digest=hashlib.sha256(binary_data).hexdigest()
 if pin and binary_digest!=pin['sha256']:
@@ -239,17 +239,17 @@ export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
 export UV_CACHE_DIR="$task/uv-cache"
 export PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export OPENGOTHIC_BODY_TRACE=0
+export JIVAT_BODY_TRACE=0
 # nav_live.py sets the frozen place pace per game for pace-input (.navbc v5) weights only.
-unset OPENGOTHIC_NAV_FORCE_PACE
+unset JIVAT_NAV_FORCE_PACE
 # Explicitly choose a ready shared base read-only; all caches/stores are task-owned.
-export OPENGOTHIC_BASE_CACHE="$task/base-cache"
-export OPENGOTHIC_BASE_STORE="/mnt/shared/gothic-ai/nav-live/base-store"
-if [[ -z "${OPENGOTHIC_BASE:-}" ]]; then
-  OPENGOTHIC_BASE="$(python3 - <<'PY'
+export JIVAT_BASE_CACHE="$task/base-cache"
+export JIVAT_BASE_STORE="/mnt/shared/gothic-ai/nav-live/base-store"
+if [[ -z "${JIVAT_BASE:-}" ]]; then
+  JIVAT_BASE="$(python3 - <<'PY'
 import os
 from pathlib import Path
-fingerprint=os.environ['OPENGOTHIC_BASE_FINGERPRINT']
+fingerprint=os.environ['JIVAT_BASE_FINGERPRINT']
 for path in (Path('/mnt/shared/gothic-ai/base')/fingerprint,
              Path.home()/'.cache/gothic-ai/base'/fingerprint):
     if (path/'base.json').is_file():
@@ -259,7 +259,7 @@ else:
     raise SystemExit('No ready base for the selected fingerprint; no implicit import in nav-live')
 PY
 )"
-  export OPENGOTHIC_BASE
+  export JIVAT_BASE
 fi
 if [[ "$phase" == qualify || "$phase" == requalify || "$phase" == extend || "$phase" == teacher || "$phase" == smoke || "$phase" == baseline ]]; then
   export XDG_RUNTIME_DIR="/run/user/$(id -u)"
@@ -305,31 +305,31 @@ if free < 22*1024**3:
 PY
   if [[ ! -x "$task/.venv/bin/python" ]]; then uv venv --python 3.12 "$task/.venv"; fi
   uv pip install --python "$task/.venv/bin/python" numpy pillow pytest
-  engine_hash="$(python3 - "$source/OpenGothic" <<'ENGINE'
+  engine_hash="$(python3 - "$source" <<'ENGINE'
 import hashlib
 from pathlib import Path
 import sys
 root=Path(sys.argv[1])
 hash=hashlib.sha256()
-for path in sorted(root.rglob('*')):
+for path in sorted(path for tree in ('Jivat', 'converters/zengin', 'sdk/content/native') for path in (root/tree).rglob('*')):
     if path.is_file():
         hash.update(path.relative_to(root).as_posix().encode()+b'\0')
         hash.update(path.read_bytes())
 print(hash.hexdigest())
 ENGINE
 )"
-  if [[ ! -x "$task/build/opengothic/Gothic2Notr" || ! -x "$task/build/opengothic/gothic-body-runner" || ! -x "$task/build/opengothic/gothic-navpolicy-contract" ||
+  if [[ ! -x "$task/build/jivat/Gothic2Notr" || ! -x "$task/build/jivat/gothic-body-runner" || ! -x "$task/build/jivat/gothic-navpolicy-contract" ||
         "$(cat "$task/build/engine.sha256" 2>/dev/null)" != "$engine_hash" ]]; then
     source "$source/scripts/ryzen-build.sh"
-    ryzen_cmake -S "$source/OpenGothic" -B "$task/build" -G Ninja \
+    ryzen_cmake -S "$source/Jivat" -B "$task/build" -G Ninja \
     "${RYZEN_CACHE_FLAGS[@]}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DCMAKE_CXX_FLAGS_RELEASE='-O2 -g0 -DNDEBUG' -DCMAKE_C_FLAGS_RELEASE='-O2 -g0 -DNDEBUG' \
-    -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF -DINTERPROCEDURAL_OPTIMIZATION=OFF -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+    -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF -DINTERPROCEDURAL_OPTIMIZATION=OFF -DJIVAT_JOLT_X86=x86-64-v3 \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
     ryzen_cmake --build "$task/build" --target Gothic2Notr gothic-body-runner gothic-navpolicy-contract --parallel 8
     printf '%s\n' "$engine_hash" > "$task/build/engine.sha256"
   fi
-  "$task/build/opengothic/gothic-navpolicy-contract" --live-format
+  "$task/build/jivat/gothic-navpolicy-contract" --live-format
   "$task/.venv/bin/python" -B -m pytest -q -p no:cacheprovider "$source/scripts/tests/test_nav_drive.py" -k live_trace_fixture
   qualification="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["qualification_status"])' "$source/suite.json")"
   if [[ "$phase" == prepare && "$qualification" == pending && ! -f "$output/preparation/complete.json" ]]; then

@@ -82,7 +82,7 @@ def test_scenario_groups_match_main_census():
         "bandit_parley": ("GIVEN", {"save": False, "timeout": 240}),
         "broken": ("GIVEN", {
             "save": True, "timeout": 240,
-            "env": {"OPENGOTHIC_FRACTURE": "~/.local/share/gothic-ai/fracture"},
+            "env": {"JIVAT_FRACTURE": "~/.local/share/gothic-ai/fracture"},
         }),
         "calm": ("GIVEN", {"save": False, "timeout": 240}),
         "cast": ("OFF", {"save": True, "timeout": 240}),
@@ -207,7 +207,7 @@ def test_scenario_groups_match_main_census():
         "trace": ("GIVEN", {"save": True, "timeout": 240}),
         "trace_crime": ("GIVEN", {
             "save": True, "timeout": 240,
-            "env": {"OPENGOTHIC_FRACTURE": "~/.local/share/gothic-ai/fracture"},
+            "env": {"JIVAT_FRACTURE": "~/.local/share/gothic-ai/fracture"},
         }),
         "trigger": ("OFF", {"save": True, "timeout": 240}),
         "tts": ("GIVEN", {"save": False, "timeout": 240}),
@@ -338,11 +338,11 @@ def test_cards_command_generates_from_the_connected_world(monkeypatch, capsys):
 def test_story_graph_is_optional_before_the_game_publishes_its_base(tmp_path, monkeypatch, caplog):
     game = tmp_path / "game"
     game.mkdir()
-    monkeypatch.delenv("OPENGOTHIC_BASE", raising=False)
-    monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.delenv("JIVAT_BASE", raising=False)
+    monkeypatch.setenv("JIVAT_BASE_CACHE", str(tmp_path / "cache"))
     assert cli._story_graph(SimpleNamespace(story_graph=None), game) is None
     assert f"no ready base for {game}" in caplog.text
-    assert "prepare it with content-convert resolve or set OPENGOTHIC_BASE" in caplog.text
+    assert "prepare it with content-convert resolve or set JIVAT_BASE" in caplog.text
 
 
 @pytest.mark.parametrize(("scenario", "backend_kind", "outcome", "code"), [

@@ -8,7 +8,7 @@ It’s not the 90 of different characters: one NPC can count in the morning and 
 
 ## How did you think
 
-- The detector is only activated through `OPENGOTHIC_STUCK_LOG=<абсолютный путь>`. It works with
+- The detector is only activated through `JIVAT_STUCK_LOG=<абсолютный путь>`. It works with
   `GOTHIC_AI=0`, serverless. Without a variable, there is no instance, subscriptions to beats and bypasses NPC.
   Bridge protocol hasn't changed.
 - There is an active goal of movement or a ready go-to in the head of the queue, but a shift over the sliding
@@ -108,7 +108,7 @@ play. Run on Ryzen from this repository copy; path `RUNNER`, `SAVE`,
 `GOTHIC_DIR`, `OUT` it should be absolute, `OUT` is a new folder. For the ordinary life:
 
 ```sh
-RUNNER=/absolute/build/opengothic/gothic-body-runner \
+RUNNER=/absolute/build/jivat/gothic-body-runner \
 SAVE=/absolute/save_slot_1.sav GOTHIC_DIR=/absolute/game OUT=/absolute/stuck-rerun \
   bash reports/navigation/2026-10-16-stuck/run.sh
 ```

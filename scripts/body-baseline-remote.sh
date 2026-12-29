@@ -45,7 +45,8 @@ free_kib=$(df -Pk "$task_root" | awk 'NR==2 {print $4}')
 [[ "$free_kib" -ge 10485760 ]] || { echo 'Less than 10 GiB free for reference build/assets' >&2; exit 1; }
 REMOTE_SCRIPT
   rsync -a --exclude=build/ --exclude=.git/ --exclude=.DS_Store --exclude='*.o' --exclude='*.a' \
-    "$ROOT/OpenGothic/" "$HOST:$REMOTE/source/OpenGothic/"
+    "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$HOST:$REMOTE/source/"
+  rsync -aR "$ROOT/./assets/engine-core/fonts" "$HOST:$REMOTE/source/"
   rsync -a --exclude=build/ --exclude=__pycache__/ "$ROOT/scripts/convert" "$HOST:$REMOTE/source/scripts/"
   rsync -a "$ROOT/scripts/body-baseline-toolchain.sh" "$ROOT/scripts/body-baseline-remote.sh" "$ROOT/scripts/base-ensure.sh" "$ROOT/scripts/ryzen-build.sh" \
     "$ROOT/scripts/body_baseline_report.py" \
@@ -57,7 +58,7 @@ REMOTE_SCRIPT
   local source_head source_patch
   source_head="$(git -C "$ROOT" rev-parse HEAD)"
   source_patch="$(mktemp)"
-  git -C "$ROOT" diff --binary HEAD -- OpenGothic > "$source_patch"
+  git -C "$ROOT" diff --binary HEAD -- Jivat converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py assets/engine-core/fonts > "$source_patch"
   rsync -a "$source_patch" "$HOST:$REMOTE/reference/source.patch"
   rm "$source_patch"
   remote_script "$REMOTE" "$source_head" <<'REMOTE_SCRIPT'
@@ -104,11 +105,11 @@ export PATH="$VULKAN_SDK/bin:$PATH"
 [[ -x "$VULKAN_SDK/bin/glslangValidator" && -f "$VULKAN_SDK/include/vulkan/vulkan.h" ]] || {
   echo 'Prepare the user-local toolchain first' >&2; exit 1;
 }
-"$builder" -S "$task_root/source/OpenGothic" -B "$task_root/build" -G Ninja \
+"$builder" -S "$task_root/source/Jivat" -B "$task_root/build" -G Ninja -DJIVAT_BUILD_TOOLS=ON \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo ${RYZEN_CACHE_FLAGS[@]+"${RYZEN_CACHE_FLAGS[@]}"} -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
   -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib" \
   > "$task_root/reference/configure.log" 2>&1
-"$builder" --build "$task_root/build" --target Gothic2Notr --parallel 2 \
+"$builder" --build "$task_root/build" --target Gothic2Notr content-convert --parallel 2 \
   > "$task_root/reference/build.log" 2>&1 || {
   tail -60 "$task_root/reference/build.log" >&2; exit 1;
 }
@@ -125,11 +126,11 @@ else
   [[ -x "$VULKAN_SDK/bin/glslangValidator" && -f "$VULKAN_SDK/include/vulkan/vulkan.h" ]] || {
     echo 'Prepare the user-local toolchain first' >&2; exit 1;
   }
-  nice -n 10 cmake -S "$task_root/source/OpenGothic" -B "$task_root/build" -G Ninja \
+  nice -n 10 cmake -S "$task_root/source/Jivat" -B "$task_root/build" -G Ninja -DJIVAT_BUILD_TOOLS=ON \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib" \
     > "$task_root/reference/configure.log" 2>&1
-  nice -n 10 cmake --build "$task_root/build" --target Gothic2Notr --parallel 2 \
+  nice -n 10 cmake --build "$task_root/build" --target Gothic2Notr content-convert --parallel 2 \
     > "$task_root/reference/build.log" 2>&1 || {
     tail -60 "$task_root/reference/build.log" >&2; exit 1;
   }
@@ -143,7 +144,7 @@ run_reference() {
 set -euo pipefail
 task_root="$HOME/$1"
 run_name="$2"
-binary="$task_root/$3/opengothic/Gothic2Notr"
+binary="$task_root/$3/jivat/Gothic2Notr"
 out="$task_root/runs/$run_name"
 [[ -x "$binary" ]] || { echo 'Build reference engine first' >&2; exit 1; }
 exec 9>"$task_root/reference-run.lock"
@@ -162,20 +163,20 @@ cp "$task_root/reference/save_slot_1.sav" "$out/run/world-components/save_slot_1
 mkdir -p "$out/reference"
 cp "$binary" "$out/reference/Gothic2Notr"
 if [[ -x "$(dirname "$binary")/content-convert" ]]; then
-  cp "$(dirname "$binary")/content-convert" "$out/reference/"
+  cp "$(dirname "$binary")"/{content-convert,gothic2-import,content-validate.py} "$out/reference/"
 fi
 [[ ! -f "$task_root/reference/source.patch" ]] || cp "$task_root/reference/source.patch" "$out/source.patch"
 suite_source="$task_root/source"
 source_provenance="$task_root/reference"
 if gq_available; then
-  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" OpenGothic scripts evals
+  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py assets/engine-core/fonts scripts evals
   suite_source="$out/reference/source"
   mkdir -p "$suite_source"
   tar -xzf "$out/source.tar.gz" -C "$suite_source"
   [[ ! -f "$task_root/reference/source-head.txt" ]] || cp "$task_root/reference/source-head.txt" "$out/source-head.txt"
   source_provenance="$out"
 else
-  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" OpenGothic
+  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py assets/engine-core/fonts
 fi
 cat > "$out/run/Gothic.ini" <<'INI'
 [INTERNAL]
@@ -196,7 +197,8 @@ def sha(path):
     return h.hexdigest()
 source = hashlib.sha256()
 count = 0
-for path in sorted((suite_source / 'OpenGothic').rglob('*')):
+for path in sorted(path for tree in ('Jivat', 'converters/zengin', 'sdk/content/native')
+                   for path in (suite_source / tree).rglob('*')):
     if path.is_file():
         source.update(str(path.relative_to(suite_source)).encode())
         source.update(bytes.fromhex(sha(path)))
@@ -270,9 +272,9 @@ if gq_available; then
     "VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json" "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json" \
     "LP_NUM_THREADS=2" "ALSOFT_DRIVERS=null" \
     "GOTHIC_AI=0" "TEMPEST_BACKGROUND=1" \
-    "TEMPEST_WINDOW_SIZE=640x480" "OPENGOTHIC_TEXTURES=" \
-    "OPENGOTHIC_BODY_TRACE=1" "OPENGOTHIC_BENCH_REALTIME=1" \
-    "OPENGOTHIC_BENCH=$suite_source/scripts/bench/body-melee.bench" "OPENGOTHIC_BENCH_OUT=$out" \
+    "TEMPEST_WINDOW_SIZE=640x480" "JIVAT_TEXTURES=" \
+    "JIVAT_BODY_TRACE=1" "JIVAT_BENCH_REALTIME=1" \
+    "JIVAT_BENCH=$suite_source/scripts/bench/body-melee.bench" "JIVAT_BENCH_OUT=$out" \
     "ASAN_OPTIONS=abort_on_error=0:halt_on_error=1:detect_leaks=0:exitcode=86:allow_addr2line=1:log_path=$out/asan")
 else
   # Only this launcher's own transient unit can be stopped by the watchdog.
@@ -285,10 +287,10 @@ else
   --setenv="VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json" \
   --setenv="LP_NUM_THREADS=2" --setenv="ALSOFT_DRIVERS=null" --setenv="GOTHIC_AI=0" \
   --setenv="TEMPEST_BACKGROUND=1" --setenv="TEMPEST_WINDOW_SIZE=640x480" \
-  --setenv="OPENGOTHIC_TEXTURES=" --setenv="OPENGOTHIC_BODY_TRACE=1" \
-  --setenv="OPENGOTHIC_BENCH_REALTIME=1" \
-  --setenv="OPENGOTHIC_BENCH=$task_root/source/scripts/bench/body-melee.bench" \
-  --setenv="OPENGOTHIC_BENCH_OUT=$out" \
+  --setenv="JIVAT_TEXTURES=" --setenv="JIVAT_BODY_TRACE=1" \
+  --setenv="JIVAT_BENCH_REALTIME=1" \
+  --setenv="JIVAT_BENCH=$task_root/source/scripts/bench/body-melee.bench" \
+  --setenv="JIVAT_BENCH_OUT=$out" \
   --setenv="ASAN_OPTIONS=abort_on_error=0:halt_on_error=1:detect_leaks=0:exitcode=86:allow_addr2line=1:log_path=$out/asan")
 fi
 GQ_JOB_ID_FILE="$out/gq-job-id" "${launch[@]}" \

@@ -1,7 +1,7 @@
 # Onar's north field after step B of reports/content/2026-11-19-crop-fields/alive.md: the wind's waves shown by the
 # field's light and the depth shade of a wall of rye (anchor "field" of the foliage record). Three cameras of
 # crop-onar-alive.bench for the pairs «шаг А | шаг Б» and two clips of a gust.
-#   TEMPEST_WINDOW_SIZE=2560x1440 OPENGOTHIC_CONTENT=<set> scripts/bench.sh crop-onar-wave <out>
+#   TEMPEST_WINDOW_SIZE=2560x1440 JIVAT_CONTENT=<set> scripts/bench.sh crop-onar-wave <out>
 # @timeout 600
 seed 73013
 cheat god

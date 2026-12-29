@@ -4,7 +4,7 @@
 
 S #581 (`c079e8389`, 2026-10-31) streaming branch `World::World` built `WorldView` from `worldMesh.bbox`.
 The compiled world mix has a zero box (`worlds/NEWWORLD/sectors.json`, comment in the article
-`worlddata.cpp` check-up `isIndoor`). A whole path (`OPENGOTHIC_STREAMING=0`before #581 always)
+`worlddata.cpp` check-up `isIndoor`). A whole path (`JIVAT_STREAMING=0`before #581 always)
 takes a `PackedMesh(PK_VisualLnd)` box on top of the landscape. We need to bring back the streaming paths
 it is a sign of the changes in the sky and the fog.
 
@@ -40,7 +40,7 @@ sky on the horizon is a little clearer; it's a return to the view 2026-10-31.
  [`sky-height-shots.bench`](sky-height-shots.bench) scenario: four points of `streaming-shots` (market,
 harbour, forest, lighthouse view of the city) in 12:00 and 20:00 (sun ~18°), `deterministic on`. Three runs on
 Ryzen  `now` — main with streaming load, `fix` – streaming loading branch, `ref` – branch with streaming loading
-`OPENGOTHIC_STREAMING=0` (whole-way). Sheets and the difference — [`pairs.py`](pairs.py).
+`JIVAT_STREAMING=0` (whole-way). Sheets and the difference — [`pairs.py`](pairs.py).
 
 Acceptance: in `World bounds` magazine, the streaming box matches the one-piece; `fix` is consistent with `ref`
 noise-proof;  `now | fix` is received by the user on the sheets.
@@ -53,7 +53,7 @@ noise-proof;  `now | fix` is received by the user on the sheets.
 |---|---|---|
 | main, stream-loading | 0; 0; 0 (`worldMesh.bbox` = `bbox` in `sectors.json`) | 0; 0; 0 |
 | branch, streaming | −55 912,5; −22 965,9; −82 036,1 | 99 558,8; 17 599,2; 88 573,0 |
-| branch, `OPENGOTHIC_STREAMING=0` | −55 912,5; −22 965,9; −82 036,1 | 99 558,8; 17 599,2; 88 573,0 |
+| branch, `JIVAT_STREAMING=0` | −55 912,5; −22 965,9; −82 036,1 | 99 558,8; 17 599,2; 88 573,0 |
 | root BSP | −55 912,5; −22 965,9; −82 036,1 | 99 558,8; 17 599,2; 88 573,0 |
 
 **Footage.** Three runs in a row on one host (`now` — main `51bcf5bc5` plus texture waiting adjustments below,

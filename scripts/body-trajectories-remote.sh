@@ -85,7 +85,7 @@ suite_mode="$5"
 suite_args=()
 [[ "$suite_mode" != smoke ]] || suite_args+=(--smoke)
 out="$task_root/data/$run_name"
-binary="$engine_root/build/opengothic/gothic-body-runner"
+binary="$engine_root/build/jivat/gothic-body-runner"
 [[ -x "$binary" ]] || { echo 'Build runner first' >&2; exit 1; }
 if gq_available; then
   exec 8>"$engine_root/build.lock"
@@ -105,18 +105,18 @@ cp "$binary" "$out/reference/gothic-body-runner"
 cp "$task_root/provenance/source-head.txt" "$task_root/provenance/source.patch" \
    "$task_root/provenance/configure.log" "$task_root/provenance/build.log" \
    "$task_root/provenance/resolver-tests.json" "$out/"
-cp "$engine_root/build/opengothic/gothic-body-resolver-test" "$out/reference/"
-nice -n 10 tar -czf "$out/source.tar.gz" -C "$engine_root/source" OpenGothic -C "$task_root/source" scripts evals
+cp "$engine_root/build/jivat/gothic-body-resolver-test" "$out/reference/"
+nice -n 10 tar -czf "$out/source.tar.gz" -C "$engine_root/source" Jivat converters/zengin sdk/content/native -C "$task_root/source" scripts evals
 suite_source="$task_root/source"
-engine_source="$engine_root/source/OpenGothic"
+engine_source="$engine_root/source/Jivat"
 engine_library="$engine_root/build"
 if gq_available; then
   suite_source="$out/reference/source"
   mkdir -p "$suite_source"
   tar -xzf "$out/source.tar.gz" -C "$suite_source"
-  engine_source="$suite_source/OpenGothic"
+  engine_source="$suite_source/Jivat"
   mkdir -p "$out/reference/engine-libraries"
-  for library in libOpenGothic.a libengine-platform.a; do
+  for library in libJivat.a libengine-platform.a; do
     [[ -f "$engine_library/$library" ]] || { echo "Engine library missing: $library" >&2; exit 1; }
   done
   while IFS= read -r -d '' library; do
@@ -136,8 +136,8 @@ if gq_available; then
     --max 40m --name "body-trajectories-$run_name" -- env \
     "DISPLAY=" "WAYLAND_DISPLAY=" \
     "GOTHIC_AI=0" "VK_DRIVER_FILES=/nonexistent/body-trajectories-no-vulkan.json" \
-    "VK_ICD_FILENAMES=/nonexistent/body-trajectories-no-vulkan.json" "OPENGOTHIC_TEXTURES=" \
-    "OPENGOTHIC_BODY_TRACE=1" "OPENGOTHIC_BODY_ANIMATION_RNG=isolated")
+    "VK_ICD_FILENAMES=/nonexistent/body-trajectories-no-vulkan.json" "JIVAT_TEXTURES=" \
+    "JIVAT_BODY_TRACE=1" "JIVAT_BODY_ANIMATION_RNG=isolated")
 else
   trap 'systemctl --user stop "$unit.service" >/dev/null 2>&1 || true' INT TERM
   launch=(systemd-run --user --wait --pipe --collect --unit="$unit" \
@@ -147,8 +147,8 @@ else
   --setenv="DISPLAY=" --setenv="WAYLAND_DISPLAY=" --setenv="GOTHIC_AI=0" \
   --setenv="VK_DRIVER_FILES=/nonexistent/body-trajectories-no-vulkan.json" \
   --setenv="VK_ICD_FILENAMES=/nonexistent/body-trajectories-no-vulkan.json" \
-  --setenv="OPENGOTHIC_TEXTURES=" --setenv="OPENGOTHIC_BODY_TRACE=1" \
-  --setenv="OPENGOTHIC_BODY_ANIMATION_RNG=isolated")
+  --setenv="JIVAT_TEXTURES=" --setenv="JIVAT_BODY_TRACE=1" \
+  --setenv="JIVAT_BODY_ANIMATION_RNG=isolated")
 fi
 collector=(/usr/bin/time -v -o "$out/resources.txt" \
   python3 "$suite_source/scripts/body_trajectory_suite.py" \

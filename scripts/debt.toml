@@ -1,4 +1,4 @@
-exclude = ["OpenGothic/lib", "reports", "research_notes"]
+exclude = ["Jivat/lib", "sdk/content/native/lib", "converters/zengin/vendor/ZenKit", "reports", "research_notes"]
 
 [ratchet]
 # Warn before this UTC date; fail on growth from this date onward.
@@ -79,5 +79,5 @@ reopen_factor = 1.5
 
 [codex]
 kinds = ["duplicate-logic", "workaround", "stale-flag", "dead-code", "layer-breach", "untested-logic", "fragile-test", "doc-drift"]
-exclude = ["OpenGothic/shader", "OpenGothic/common/graphics", "OpenGothic/common/ui", "scripts/content", "scripts/meshes", "scripts/hd", "site", "launcher/app"]
+exclude = ["Jivat/shader", "Jivat/common/graphics", "Jivat/common/ui", "scripts/content", "scripts/meshes", "scripts/hd", "site", "launcher/app"]
 max_new = 3

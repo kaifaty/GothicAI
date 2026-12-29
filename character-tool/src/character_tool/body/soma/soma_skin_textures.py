@@ -1,7 +1,7 @@
 """Anatomically zoned 4K realistic body skin PBR texture synthesizer for NVIDIA SOMA-X bodies.
 
 Transforms raw Tripo 3.5 / Cycles baked skin maps into AAA skin maps matching hero-head-v2 and
-driving OpenGothic's multi-scatter dermal AO + per-pixel ORM.b skin biology shader:
+driving Jivat's multi-scatter dermal AO + per-pixel ORM.b skin biology shader:
 
 1. **3D-to-UV anatomical zone map** derived directly from SOMA-X 110-joint skin weights & 3D coordinates
    (neck, nape, clavicles/chest, shoulders, forearms, elbows/knees, dorsal hands/knuckles, thin fingers).
@@ -477,7 +477,7 @@ def build_realistic_body_skin(
     head_glb_path: Path | None = None,
     seed: int = 202612,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, float]]:
-    """Synthesize AAA 4K body skin albedo, normal, and ORM maps driving OpenGothic's skin shader.
+    """Synthesize AAA 4K body skin albedo, normal, and ORM maps driving Jivat's skin shader.
 
     Returns:
         albedo_srgb: float32 `(H, W, 3)` in `[0, 1]`
@@ -613,7 +613,7 @@ def build_realistic_body_skin(
     base_boost /= np.maximum(np.linalg.norm(base_boost, axis=-1, keepdims=True), 1e-6)
     normal_xyz = _rnm_blend(base_boost, micro_n, strength=0.78)
 
-    # 6. Build 4K zoned ORM (R=AO, G=Roughness, B=Skin Biology / Thickness for OpenGothic shader!)
+    # 6. Build 4K zoned ORM (R=AO, G=Roughness, B=Skin Biology / Thickness for Jivat shader!)
     # R: softened baked AO * pore/crease cavity AO (drives chromatic skinMultiScatterAo!)
     ao_macro = np.clip(1.0 - 0.48 * (1.0 - skin_ao_base.astype(np.float32)), 0.42, 1.0)
     ao_final = np.clip(ao_macro * (1.0 - 0.16 * pore_cav_mod), 0.36, 1.0)
@@ -637,7 +637,7 @@ def build_realistic_body_skin(
     r_final = np.clip(r_final, 0.50, 0.88)
     r_final = _toksvig_roughness(normal_xyz, r_final, sigma=1.0)
 
-    # B: per-pixel skin biology/thickness for OpenGothic skin_brdf.glsl (>= 0.02 activates explicit mode):
+    # B: per-pixel skin biology/thickness for Jivat skin_brdf.glsl (>= 0.02 activates explicit mode):
     #   0.50 = normal thick body skin (full SSS wrap, restrained backscatter)
     #   0.88..0.96 = thin translucent fingers & webs (warm sunlit backlit glow)
     #   0.28..0.36 = dry calloused elbows & knuckles

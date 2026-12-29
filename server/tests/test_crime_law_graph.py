@@ -536,7 +536,7 @@ def native_program_reader(tmp_path_factory):
     if compiler is None:
         pytest.skip("needs a C++ compiler for the native bridge program reader")
     repo = Path(__file__).resolve().parents[2]
-    bridge = repo / "OpenGothic" / "ai_bridge"
+    bridge = repo / "sdk/content/native/ai_bridge"
     directory = tmp_path_factory.mktemp("crime-gate-reader")
     source = directory / "reader.cpp"
     source.write_text(

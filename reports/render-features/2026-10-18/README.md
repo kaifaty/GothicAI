@@ -1,6 +1,6 @@
-# Modern OpenGothic rendering functions on Mac and Ryzen — 2026-10-18
+# Modern Jivat rendering functions on Mac and Ryzen — 2026-10-18
 
-Checked out what modern Tempest/OpenGothic render functions work on our machines today, without editing the engine code. One `main` (`f3751c1f`), two booth points, 1920×1080, for each setting - a separate game.
+Checked out what modern Tempest/Jivat render functions work on our machines today, without editing the engine code. One `main` (`f3751c1f`), two booth points, 1920×1080, for each setting - a separate game.
 
 - ** Ryzen (RTX 3080, Vulkan) is used to draw everything.** The test bench rests on the processor: **136–146 FPS** at any setting. The video card frame is **≈1,4 ms** by default and **≈2,6 ms** with the heaviest set of `-vsm 1 -gi 2` (in terms of 2100 MHz).
 - ** Mac (M1 Pro, Metal) runs everything except the trace path.** It's a narrow machine: by default **62 FPS**, GPU is occupied by **≈69 %**. GI-samples load it up to **99 %**, FPS fall **41–45**.
@@ -38,7 +38,7 @@ Checked out what modern Tempest/OpenGothic render functions work on our machines
   - `-vsm 1`  `-gi 2` – Remove the counters from the screen first;
   - tracing path – no characters and time of day, on Metal it is broken;
   - `-aa 2` — flag-breaking.
-- **For the OpenGothic solution or UE5.** Render functions mostly work on both machines. On 3080, the video card has a large margin: the frame of the test bench rests on the processor. Bottleneck — M1 Pro. The main gap with modern graphics is in the content: materials only have a diffuse texture (see below), and this cannot be corrected with render flags.
+- **For the Jivat solution or UE5.** Render functions mostly work on both machines. On 3080, the video card has a large margin: the frame of the test bench rests on the processor. Bottleneck — M1 Pro. The main gap with modern graphics is in the content: materials only have a diffuse texture (see below), and this cannot be corrected with render flags.
 
 ![Ryzen, town, noon](ryzen-city.jpg)
 
@@ -46,8 +46,8 @@ Checked out what modern Tempest/OpenGothic render functions work on our machines
 
 ## Measurement method
 
-- **Engine:** `main` on `f3751c1f`, RelWithDebInfo. Constructed with a ready-made CMake option `OPENGOTHIC_ENABLE_FRAME_PROFILE=ON` - it writes the time of each pass of the main cycle in the CSV (`common/frameprofile.*`). The engine code hasn't changed. Mac — separate assembly in the session work folder, Ryzen — `~/gothic-ai/render-features/build`.
-- **Scene:** staff test bench (`OPENGOTHIC_BENCH`), scenario [`tools/rf.bench`](tools/rf.bench). Two dots, noon, game camera behind hero:
+- **Engine:** `main` on `f3751c1f`, RelWithDebInfo. Constructed with a ready-made CMake option `JIVAT_ENABLE_FRAME_PROFILE=ON` - it writes the time of each pass of the main cycle in the CSV (`common/frameprofile.*`). The engine code hasn't changed. Mac — separate assembly in the session work folder, Ryzen — `~/gothic-ai/render-features/build`.
+- **Scene:** staff test bench (`JIVAT_BENCH`), scenario [`tools/rf.bench`](tools/rf.bench). Two dots, noon, game camera behind hero:
   - **township** — square at the gate to the upper quarter (`NW_CITY_MERCHANT_SHOP01_FRONT_03`, 0° view): stone, NPC, staircase, houses;
   - **farm** — lobart courtyard (`NW_FARM1_OUT_01`, 90° view): house with illuminated door, sheep, grass, distant view of the city.
 
@@ -81,7 +81,7 @@ Without flags, the render is already delayed and quite modern, on both machines 
 - cutting off the invisible through HiZ: two passes of visibility compute (`visibility_pass*`, `shader/hiz`);
 - sun shadows: two cascading maps 2048×2048;
 - physical sky on LUT (transmission, multiple scattering, sky view), clouds, volumetric fog with sun rays (`zFogRadial=1`);
-- SSAO (`zCloudShadowScale=1` in `system/Gothic.ini`; built-in OpenGothic silence includes it only on a discrete graphics card, that is, not on the M1);
+- SSAO (`zCloudShadowScale=1` in `system/Gothic.ini`; built-in Jivat silence includes it only on a discrete graphics card, that is, not on the M1);
 - water reflection through SSR (`zEnvMappingEnabled=1`), autoexposure, tonmapping;
 - bindless-resources (`-bl`, enabled by default).
 
@@ -174,16 +174,16 @@ The Mac trace run ended after the farm transition, with 0 code and no log errors
 
 Not a mistake, but easy to get caught:
 - CMAA2 silently switch off `vidResIndex` ≠ 0. Stand on Mac default `vidResIndex=2`So in the usual benches Mac AA never.
--  OpenGothic 's built-in silence includes SSAO only on discrete graphics card. We have it incorporating `zCloudShadowScale=1` in `system/Gothic.ini` games, on both machines.
+-  Jivat 's built-in silence includes SSAO only on discrete graphics card. We have it incorporating `zCloudShadowScale=1` in `system/Gothic.ini` games, on both machines.
 
 ## How to reproduce
 
 The scripts lie in [`tools/`](tools/).
 
-- Build: `cmake -S OpenGothic -B <build> -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DOPENGOTHIC_ENABLE_FRAME_PROFILE=ON`, on Ryzen — [`tools/build-ryzen.sh`](tools/build-ryzen.sh) through `scripts/gq run --class quick`.
+- Build: `cmake -S Jivat -B <build> -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DJIVAT_ENABLE_FRAME_PROFILE=ON`, on Ryzen — [`tools/build-ryzen.sh`](tools/build-ryzen.sh) through `scripts/gq run --class quick`.
 - Ryzen: sources, HD texts, saves and files from `tools/` – in `~/gothic-ai/render-features/`, then
   `scripts/gq submit --class quiet --threads 28 --mem 8G --gpu-mem 6G --display --max 40m -- ~/gothic-ai/render-features/run-ryzen.sh <out> <rf.bench> <cfg-ryzen.txt>`.
-- Mac: `BIN=<build>/opengothic/Gothic2Notr tools/run-mac.sh <out> tools/rf.bench tools/cfg-mac.txt`. Before launch — `pgrep -fl Gothic2Notr`.
+- Mac: `BIN=<build>/jivat/Gothic2Notr tools/run-mac.sh <out> tools/rf.bench tools/cfg-mac.txt`. Before launch — `pgrep -fl Gothic2Notr`.
 - Discussion: `python3 tools/analyze.py <out> city farm` → `summary.json` and table; `python3 tools/imgdiff.py <out> default city farm city_night farm_night` → PSNR; `uv run --with pillow python tools/sheets.py …` → snapshot; `tools/final_table.py` → table this report.
 - In the settings file, the fields are separated by tab: tag, flags, console commands before the script. In the first run of Ryzen, the runner was disassembling a string through `read`, and the empty field of flags collapsed: `toggle pathtrace` went into the game's arguments. The tracing path had to be removed with a second application. In `tools/`, runners are already parsing a string through `cut`.
 

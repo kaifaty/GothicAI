@@ -3,14 +3,14 @@
 
     uv run --no-project --with numpy python scripts/content/test-material.py \
         --output /tmp/gothic-pbr-content --albedo
-    OPENGOTHIC_CONTENT=/tmp/gothic-pbr-content <render-bench runner>
+    JIVAT_CONTENT=/tmp/gothic-pbr-content <render-bench runner>
 
 The defaults replace the pavement beside the lamp in rf.bench's city view and
 one city stone wall. --textures accepts other original Gothic texture names.
 Roughness sweeps from polished to matte, with a warm metallic band between them.
 Albedo is optional: without --albedo the original Gothic colour is retained.
 For separate normal/AO comparisons generate otherwise identical directories
-with --flat-normal or --no-ao. Removing the directory, or OPENGOTHIC_CONTENT=,
+with --flat-normal or --no-ao. Removing the directory, or JIVAT_CONTENT=,
 restores the original materials. Output is a local fixture, never game content
 to commit. Only numpy and the Python standard library are required, including
 for the DDS compressor. DXT5nm stores X in alpha, Y in green, positive Z implicit.
@@ -165,7 +165,7 @@ def autocorrelation(rgb: np.ndarray, period: int, radius: int, axis: str,
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--output", type=Path, default=Path.home() / ".local/share/gothic-ai/content", help="OPENGOTHIC_CONTENT root (default: %(default)s)")
+    parser.add_argument("--output", type=Path, default=Path.home() / ".local/share/gothic-ai/content", help="JIVAT_CONTENT root (default: %(default)s)")
     parser.add_argument("--textures", nargs="+", default=DEFAULT_TEXTURES, help="original Gothic texture names; default: %(default)s")
     parser.add_argument("--size", type=int, default=256, help="square power-of-two map size (default: %(default)s)")
     parser.add_argument("--scale", type=float, default=1.0, help="UV multiplier stored in materials.json")
@@ -254,7 +254,7 @@ def main() -> None:
     index_path.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
     print(f"Wrote {args.size}x{args.size} DDS maps with mipmaps to {fixture_dir}")
     print(f"Materials: {', '.join(args.textures)}")
-    print(f"OPENGOTHIC_CONTENT={material_dir.parent}")
+    print(f"JIVAT_CONTENT={material_dir.parent}")
 
 
 if __name__ == "__main__":

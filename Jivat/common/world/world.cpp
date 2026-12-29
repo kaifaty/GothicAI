@@ -1,0 +1,1202 @@
+#include "world.h"
+#include "worldchunkcatalogue.h"
+#include "world/waymatrix.h"
+#include "game/worldstatestorage.h"
+
+#include "camera.h"
+#include "entitysimulation.h"
+#include "frameprofile.h"
+#include "game/gamehost.h"
+#include "game/gamerules.h"
+#include "game/gametime.h"
+#include "game/globaleffects.h"
+#include "game/guildtraits.h"
+#include "game/rpgvocabulary.h"
+#include "game/serialize.h"
+#include "graphics/clothvisual.h"
+#include "graphics/foliageactorselection.h"
+#include "graphics/grass/grassauto.h"
+#include "graphics/grass/grassfield.h"
+#include "graphics/landscapestart.h"
+#include "graphics/mesh/submesh/packedmesh.h"
+#include "graphics/riverstate.h"
+#include "graphics/watermap.h"
+#include "graphics/waterfallstream.h"
+#include "graphics/worldview.h"
+#include "loadprobe.h"
+#include "modkit/contentregistry.h"
+#include "modkit/worldadapter.h"
+#include "objects/attachmentgroup.h"
+#include "physics/cloth.h"
+#include "physics/collisionworld.h"
+#include "physics/dynamicworld.h"
+#include "physics/physicsdemand.h"
+#include "physics/physicsnoise.h"
+#include "physics/terrainobjects.h"
+#include "physics/terrainqueries.h"
+#include "physics/watervelocityfield.h"
+#include "physics/worldcloth.h"
+#include "physics/worldcollisionmesh.h"
+#include "resources.h"
+#include "scenecomponents.h"
+#include "settings.h"
+#include "staticobjects.h"
+#include "triggers/movetrigger.h"
+#include "utils/workers.h"
+#include "world/bullet.h"
+#include "world/chunkresidency.h"
+#include "world/componentstream.h"
+#include "world/npcsimtier.h"
+#include "world/objects/interactive.h"
+#include "world/objects/item.h"
+#include "world/objects/npc.h"
+#include "world/residentdistrict.h"
+#include "world/simhooks.h"
+#include "world/societyprojection.h"
+#include "world/worldobjects.h"
+#include "worldbase.h"
+#include "worldchunkcookedsource.h"
+#include "worldsoundcomponents.h"
+
+#include <Tempest/Log>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <future>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+World::ObjectStorage::ObjectStorage(World& world) : ptr(new WorldObjects(world)) {
+  }
+
+World::ObjectStorage::~ObjectStorage() {
+  delete ptr;
+  }
+
+static bool hasLocalView(GameSession& session) {
+  return !Resources::isHeadless() || GameHost::inst().sessionCamera(session)!=nullptr;
+  }
+
+namespace {
+struct WorldStreaming {
+  const char* flag=std::getenv("JIVAT_PHYSICS_STREAMING");
+  const char* cell=std::getenv("JIVAT_TERRAIN_QUERY_CELL");
+  NpcSimTiers::Mode tier=NpcSimTiers::mode();
+  bool compatible=tier==NpcSimTiers::Mode::Auto || tier==NpcSimTiers::Mode::Physics;
+
+  bool canPair() const {
+    return !Resources::isStandaloneMode() && !Resources::isHeadless() && !GameHost::inst().isBenchmarkMode() &&
+           ChunkResidency::enabled() && worldCatalogueEnabled() && compatible &&
+           (!flag || std::string_view(flag)=="1") && (!cell || !*cell) && collisionMeshEnabled() &&
+           WorldRegions::installedPassages().oreTrail;
+    }
+  };
+}
+
+std::future<std::shared_ptr<PreparedWorld>> World::prepare(std::string_view file,bool allowPair) {
+  if(file.empty() || Resources::isStandaloneMode() || Resources::isHeadless() || GameHost::inst().isBenchmarkMode())
+    return {};
+  const bool paired=allowPair && WorldRegions::find(file) && WorldStreaming{}.canPair();
+  return prepareWorld(file,paired);
+  }
+
+World::World(GameSession& game, GameRules& rules, std::string_view file, bool startup,
+             std::function<void(int)> loadProgress, bool allowPair, std::shared_ptr<PreparedWorld> prepared)
+  :wname(std::move(file)), game(game), tickCountPtr(GameHost::inst().sessionTickCountPtr(game)), gameRules(&rules), guildKinds(rules.guildTraits()),
+   wsound(game,*this), objectStorage(*this) {
+  const auto loadStarted = std::chrono::steady_clock::now();
+  // Keep the entire fresh roster in collision queries until routine placement
+  // has finished. The session clock can already be running on a level change.
+  placingNpcs = startup;
+  Resources::configureTextures(Settings::getS("GAME","texture_budget_mb"),Settings::getS("GAME","texture_far_skip_mips"),
+                               Settings::getS("GAME","texture_target_mb"),Settings::getS("GAME","texture_screen_mips"),
+                               Settings::getS("GAME","texture_lookahead"));
+  // Until the first frame's completion: textures that can have a tail are read at their coarsest level.
+  textureStartup.begin();
+  if(LoadProbe::enabled())
+    LoadProbe::mark("world_begin",-1,"world="+std::string(wname));
+  try {
+    WorldData::Data world;
+    asset::WorldMesh worldMesh;
+    const auto* active=WorldRegions::find(wname);
+    const WorldStreaming streaming;
+    const auto* flag=streaming.flag;
+    const auto* cell=streaming.cell;
+    const bool compatible=streaming.compatible;
+    const bool paired=allowPair && active && streaming.canPair();
+    // Keep active and parked snapshots under the same name as regional-story.
+    // Existing single-world saves retain their original directory-qualified path.
+    if(paired && startup)
+      wname=active->world;
+    loadWorld(world,worldMesh,wname,&chunks,paired,prepared.get());
+    // Launchers and level changes can pass a lower-case filename. Bind packages
+    // using the same canonical world as the imported placement keys.
+    simulation=std::make_unique<WorldEntities::Simulation>(world.source.world);
+    if(LoadProbe::enabled())
+      LoadProbe::mark("world_read_total",LoadProbe::msSince(loadStarted));
+    // Without a view every chunk would stay Outside, suspending NPC bodies.
+    if(hasLocalView(game))
+      residency = ChunkResidency::create(chunks);
+    loadProgress(20);
+    auto worldCloth=WorldCloth::extract(worldMesh,&chunks);
+    const bool clothBundle=WorldCloth::lastPath()==WorldCloth::Path::Bundle;
+    // With the ray scene a chunk brings its BLAS when it is published (Landscape) and takes them when it goes
+    const bool serverPhysics=!hasLocalView(game) && ChunkResidency::enabled();
+    const bool streamLandscape=residency && !Resources::isHeadless() && !GameHost::inst().isBenchmarkMode();
+    if(residency && !Resources::isHeadless() && !streamLandscape)
+      Tempest::Log::i("Landscape streaming disabled: built-in benchmark requires the complete landscape");
+
+    // Keep the active ZEN's coordinates for scripts, saves and live objects.
+    // Neighbouring terrain and authored objects share the same translation.
+    std::unique_ptr<ChunkTable> adjacent;
+    asset::WorldMesh neighbourMesh;
+    Tempest::Vec3 shift={};
+    if(paired) {
+      if(!streamLandscape ||
+         !chunks.source || !chunks.source->catalogue())
+        throw std::runtime_error("Regional streaming requires streamed graphics and cooked physics");
+      layout=GameHost::inst().sessionRegions(game);
+      if(!layout)
+        throw std::runtime_error("Cannot open the shared region index");
+      adjacent=std::make_unique<ChunkTable>();
+      neighbourMesh=layout->openNeighbour(*active,*adjacent,shift,prepared.get());
+      passages=WorldRegions::passages(chunks,*adjacent);
+      }
+    const bool probeSerial = LoadProbe::serial();
+    const auto probeLaunch = probeSerial ? std::launch::deferred : std::launch::async;
+    double probePhysicsMs = 0, probeViewMs = 0;
+    std::string probeInput;
+    auto wdynamicFut = std::async(probeLaunch, [&]() {
+      Workers::setThreadName("Loading: BVH thread");
+      const auto t = LoadProbe::now();
+      WorldCollisionSource collision(chunks,clothBundle,worldMesh); // read and built only if the collision cache misses
+      std::unique_ptr<DynamicWorld> ret;
+      const bool required=adjacent || (ChunkResidency::enabled() && flag && std::string_view(flag)=="1");
+      const bool automatic=!flag && (streamLandscape || serverPhysics) && compatible && world.physicsStreaming &&
+                           !Resources::isStandaloneMode() && collisionMeshEnabled();
+      if(required && !compatible)
+        throw std::runtime_error("physics streaming requires NPC simulation tier auto or physics");
+      if(required && cell && *cell)
+        throw std::runtime_error("cannot combine fixed terrain query bench and physics streaming");
+      if(cell && *cell) {
+        ret=TerrainQueries::createBench(*this,chunks,clothBundle,worldCloth.original,cell,probeInput);
+        } else {
+        ret=std::make_unique<DynamicWorld>(this,std::ref(collision),&worldCloth.original,nullptr);
+        probeInput=collision.probe();
+        if(required || automatic)
+          TerrainQueries::startGame(*ret,chunks,clothBundle,required,probeInput,adjacent.get(),shift);
+        }
+      ret->setBulletTrace(ArrowTrace::hook());
+      probePhysicsMs = LoadProbe::msSince(t);
+      return ret;
+      });
+    std::future<std::unique_ptr<WorldView>> wviewFut;
+    if(!Resources::isHeadless()) {
+      wviewFut = std::async(probeLaunch, [&]() {
+        Workers::setThreadName("Loading: PackedMesh thread");
+        const auto t = LoadProbe::now();
+        std::unique_ptr<WorldView> view;
+        if(streamLandscape) {
+          // Initially used materials are decoded before publishing landscape chunks.
+          view=streamingWorldView(worldMesh,chunks,wname,adjacent.get(),shift);
+          }
+        else if(chunks.source && chunks.source->catalogue()) {
+          // Non-streaming complete landscape (-benchmark, JIVAT_STREAMING=0) from .wcb without a whole WorldMesh (Д3 task 9).
+          view=streamingWorldView(worldMesh,chunks,wname);
+          view->loadCompleteLandscape(worldMesh,chunks);
+          }
+        else {
+          PackedMesh vmesh(worldMesh,PackedMesh::PK_VisualLnd);
+          if(LoadProbe::enabled())
+            LoadProbe::mark("landscape_pack",LoadProbe::msSince(t),
+                            "vertices="+std::to_string(vmesh.vertices.size())+" indices="+std::to_string(vmesh.indices.size())+
+                            " meshlet_bytes="+std::to_string(vmesh.vertices.size()*sizeof(vmesh.vertices[0])+vmesh.indices.size()*sizeof(vmesh.indices[0])));
+          view=std::make_unique<WorldView>(vmesh,wname);
+          }
+        if(!worldCloth.original.polygons.material_indices.empty()) {
+          PackedMesh originalCloth(worldCloth.original,PackedMesh::PK_VisualLnd);
+          view->setOriginalClothMesh(originalCloth);
+          view->setOriginalClothVisible(!Settings::physicsFlags().cloth);
+          }
+        probeViewMs = LoadProbe::msSince(t);
+        return view;
+        });
+      }
+
+    const auto currents=WaterVelocityField::load(Resources::worldOverrideDir(wname));
+    double probeWaterMs = 0;
+    std::shared_ptr<const RiverStateLoad> riverState;
+    auto waterFut = std::async(probeLaunch, [&]() -> std::shared_ptr<const WaterMap> {
+      Workers::setThreadName("Loading: water thread");
+      const auto t = LoadProbe::now();
+      try {
+        const auto key = WaterMap::gameCache(wname,GameHost::inst().ungroupedGround());
+        auto water = WaterMap::load(wname,chunks,worldMesh,key,GameHost::inst().ungroupedGround());
+        if(GameHost::inst().simulatesWater(wname))
+          riverState = std::make_shared<const RiverStateLoad>(water,key,Resources::isHeadless());
+        probeWaterMs = LoadProbe::msSince(t);
+        return water;
+        }
+      catch(const std::exception& e) {
+        // Swimming then asks the collision; the shore band and river flow stay off.
+        Tempest::Log::e("[water-map] ",std::string(wname),": ",e.what());
+        }
+      return nullptr;
+      });
+
+    loadProgress(30);
+
+    bsp.init(world);
+    world.bsp=asset::BspTree();
+    loadProgress(50);
+
+    auto probeT = LoadProbe::now();
+    if(wviewFut.valid())
+      wview = wviewFut.get();
+    if(wview) {
+      const auto vb=wview->bbox(), bb=bspBounds();
+      char line[320];
+      std::snprintf(line,sizeof(line),"World bounds (streaming=%d): view min=(%.1f %.1f %.1f) max=(%.1f %.1f %.1f)"
+                    " bsp min=(%.1f %.1f %.1f) max=(%.1f %.1f %.1f)",int(streamLandscape),
+                    vb.first.x,vb.first.y,vb.first.z,vb.second.x,vb.second.y,vb.second.z,
+                    bb.first.x,bb.first.y,bb.first.z,bb.second.x,bb.second.y,bb.second.z);
+      Tempest::Log::i(line);
+      wview->setTextureResidency(residency.get());
+      }
+    if(LoadProbe::enabled() && !streamLandscape)
+      LoadProbe::mark("landscape_view",probeViewMs,"wait_ms="+std::to_string(LoadProbe::msSince(probeT)));
+    loadProgress(60);
+
+    probeT = LoadProbe::now();
+    wdynamic = wdynamicFut.get();
+    wdynamic->demand().begin(startup ? PhysicsDemand::Phase::Startup : PhysicsDemand::Phase::Restore);
+    wdynamic->setFurniturePartsEnabled(Settings::physicsFlags().furnitureParts);
+    if(LoadProbe::enabled()) {
+      const auto& collision=wdynamic->staticCollisionLoadStats();
+      LoadProbe::mark("physics_static",probePhysicsMs,"wait_ms="+std::to_string(LoadProbe::msSince(probeT))+probeInput+
+                      " collision="+(collision.cacheHit ? "cache" : "build")+
+                      " key_ms="+std::to_string(collision.keyMs)+" read_ms="+std::to_string(collision.readMs)+
+                      " build_ms="+std::to_string(collision.buildMs)+" write_ms="+std::to_string(collision.writeMs));
+      }
+    probeT = LoadProbe::now();
+    wdynamic->cloth().setExposureTest([this](const Tempest::Vec3& point) { return !isIndoor(point); });
+    wdynamic->setPhysicsNoiseEnabled(Settings::physicsFlags().physicsNoise);
+    wdynamic->setDestructionEnabled(Settings::physicsFlags().destruction);
+    wdynamic->setBuoyancyEnabled(Settings::physicsFlags().buoyancy);
+    wdynamic->setWaterVelocityField(currents);
+    {
+    const auto waited=LoadProbe::now();
+    auto water=waterFut.get();
+    if(LoadProbe::enabled())
+      LoadProbe::mark("water_map",probeWaterMs,"wait_ms="+std::to_string(LoadProbe::msSince(waited)));
+    const bool simulated=GameHost::inst().simulatesWater(wname);
+    const auto live=simulated && water!=nullptr ? std::make_shared<LiveWater>() : nullptr;
+    if(live!=nullptr)
+      live->setRivers(riverState);
+    if(wview)
+      wview->setWaterMap(water,simulated,live,riverState);
+    wdynamic->setWaterMap(std::move(water),live);
+    }
+    auto streams = std::make_shared<WaterfallStream>();
+    streams->load(Resources::worldOverrideDir(wname));
+    if(!streams->empty()) {
+      wdynamic->collision().setStreams(streams);
+      if(wview)
+        wview->setStreams(streams);
+      }
+    wdynamic->setClothEnabled(Settings::physicsFlags().cloth);
+    wdynamic->setItemWakeEnabled(Settings::physicsFlags().itemWake);
+    wdynamic->setItemDeepestContactEnabled(Settings::physicsFlags().itemDeepestContact);
+    wdynamic->setRagdollBirthGuardEnabled(Settings::physicsFlags().ragdollBirthGuard);
+    wdynamic->setPhysicsNoiseCallback([this](const PhysicsNoise& noise) { emitPhysicsNoise(noise); });
+    for(auto& surface:worldCloth.surfaces)
+      if(auto visual=ClothVisual::createSurface(*this,surface.mesh,surface.pins,surface.visual,surface.id,surface.stiffness,surface.linearDamping))
+        clothSurfaces.push_back(std::move(visual));
+    if(LoadProbe::enabled())
+      LoadProbe::mark("cloth_surfaces",LoadProbe::msSince(probeT),"surfaces="+std::to_string(clothSurfaces.size()));
+    probeT = LoadProbe::now();
+    const auto neighbourSource=hasJoinedPass() ? adjacent->source : nullptr;
+    if(streamLandscape) {
+      wview->startLandscapeStreaming(std::move(worldMesh),*residency,probeViewMs);
+      if(adjacent)
+        wview->startNeighbour(std::move(neighbourMesh),std::move(*adjacent),shift);
+      if(auto* grass=wview->grassField())
+        grass->setItems([this](float x0, float z0, float x1, float z1, std::vector<Grass::Disc>& out) {
+          for(size_t i=0; i<wobj().itmCount(); ++i)
+            if(const auto p=wobj().itm(i).position(); p.x>=x0 && p.x<=x1 && p.z>=z0 && p.z<=z1)
+              out.push_back(Grass::Disc{int32_t(std::lround(p.x*float(Grass::Unit))),int32_t(std::lround(p.z*float(Grass::Unit)))});
+          });
+      // The visual consumer owns its selected file IDs; the stitched mesh is gone.
+      std::vector<uint32_t>().swap(chunks.triangleChunks);
+      std::vector<uint32_t>().swap(chunks.triangleSources);
+      }
+    else {
+      worldMesh = {};
+      chunks.source.reset();
+      std::vector<uint32_t>().swap(chunks.triangleSources);
+      }
+    loadProgress(70);
+
+    globFx.reset(new GlobalEffects(*this));
+    decltype(world.scene) neighbour;
+    WorldEntities::Mechanisms neighbourMechanisms;
+    std::shared_ptr<const WorldEntities::Catalogue> other;
+    if(adjacent) {
+      const auto dir=Resources::worldBaseDir(WorldRegions::neighbour(*active).world);
+      other=WorldEntities::Simulation::loadCatalogue(dir,readWorldChunkManifest(dir));
+      WorldData::Data rooms;
+      neighbour=layout->neighbourObjects(*active,world,passages,*other,neighbourMechanisms,&rooms,prepared.get());
+      neighbourBsp.init(rooms);
+      }
+    wmatrix.reset(new WayMatrix(*this, *world.waynet));
+    if(LoadProbe::enabled())
+      LoadProbe::mark("waynet",LoadProbe::msSince(probeT));
+    double probeVobsMs=0;
+    {
+    LoadProbe::Vobs::Stage probe;
+    {
+    Resources::TextureLoadScope textureLoadScope{bool(residency)};
+    const bool stream=streamLandscape || (residency && !wview);
+    if(!world.scene.empty() || other) {
+      const auto& catalogue=simulation->openCatalogue(Resources::worldBaseDir(wname));
+      if(stream && other) simulation->attachNeighbour(WorldRegions::neighbour(*active).world,other);
+      if(stream && wview) wsound.enableComponentStream();
+      staticParts=std::make_unique<WorldEntities::StaticObjects>(catalogue,bool(wview),wsound.streamSources()!=nullptr);
+      }
+    if(stream) {
+      using Stream=WorldEntities::ComponentStream;
+      auto* audio=wsound.streamSources();
+      constexpr uint64_t block=1024*1024;
+      componentStream=std::make_unique<Stream>(components(),Stream::Limits{512,8*block,block},
+                                               audio ? audio->owner() : Stream::Owner{});
+      if(wview) wview->startVisualStreaming(*residency,*componentStream);
+      }
+    for(const auto& placement:world.authored)
+      scene().add(placement);
+    wobj().installScene(world.scene,startup);
+    if(other) {
+      staticParts->addCatalogue(*other,bool(wview),wsound.streamSources()!=nullptr);
+      components().mechanisms().merge(neighbourMechanisms);
+      if(!neighbourMechanisms.empty())
+        throw std::runtime_error("Conflicting regional placement keys");
+      wobj().installScene(neighbour,startup,PlacedObject::Neighbour);
+      neighbour.clear();
+      other.reset();
+      }
+    scene().addPackagePlacements();
+    if(staticParts) staticParts->report();
+    if(Resources::isStandaloneMode())
+      modkit::spawnStandaloneWorldMobs(*this,startup);
+    }
+    probeVobsMs=probe.stop();
+    }
+    if(LoadProbe::enabled())
+      LoadProbe::mark("vobs",probeVobsMs,
+                      "items="+std::to_string(wobj().itmCount())+" mobsi="+std::to_string(wobj().mobsiCount()));
+    probeT = LoadProbe::now();
+    wdynamic->finalizeMovableVobs();
+    if(LoadProbe::enabled())
+      LoadProbe::mark("movable_vobs",LoadProbe::msSince(probeT));
+
+    probeT = LoadProbe::now();
+    wobj().finalizePlacedItems();
+    if(startup) bindComponents(nullptr);
+    if(LoadProbe::enabled()) {
+      // Tempest limits a log line to 255 bytes: census timings get their own record.
+      const auto& census=wobj().placedCensusLoad();
+      LoadProbe::mark("placed_items",LoadProbe::msSince(probeT),"census="+census.status);
+      char line[240];
+      std::snprintf(line,sizeof(line),"[loadprobe-placed-census] status=%s items=%zu key_ms=%.3f read_ms=%.3f "
+                    "build_ms=%.3f write_ms=%.3f check_ms=%.3f",census.status.c_str(),census.items,census.keyMs,
+                    census.readMs,census.censusMs,census.writeMs,census.checkMs);
+      Tempest::Log::i(line);
+      }
+
+    probeT = LoadProbe::now();
+    wmatrix->buildIndex(neighbourSource ? neighbourSource->cooked().cookedSet() : nullptr,shift);
+    if(auto* terrain=wdynamic->collision().terrainQueries()) {
+      if(terrain->starting())
+        for(size_t i=0;i<wobj().mobsiCount();++i)
+          wobj().mobsi(i).prepareInteractionFloor();
+      terrain->finishBench();
+      if(auto* objects=terrain->objects()) objects->setComponentQueue(componentStream.get());
+      }
+    if(LoadProbe::enabled())
+      TerrainQueries::reportStartup(*wdynamic);
+    if(LoadProbe::enabled())
+      LoadProbe::mark("waynet_index",LoadProbe::msSince(probeT));
+    loadProgress(100);
+    }
+  catch(...) {
+    Tempest::Log::e("unable to load landscape mesh");
+    throw;
+    }
+  worldLoadMs = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-loadStarted).count();
+  if(LoadProbe::enabled())
+    LoadProbe::mark("world_end",worldLoadMs);
+  }
+
+WorldEntities::Mechanism* World::mechanism(const WorldEntities::SceneEntry& source) {
+  if(source.placement.path.empty()) return nullptr;
+  auto& state=components().mechanisms()[source.placement];
+  if(source.role==WorldEntities::Role::Level && state.signal) {
+    const auto& target=state.signal->destination;
+    if(!target.empty() && !(hasJoinedPass() && WorldRegions::find(target)) &&
+       Resources::worldContentDir({},target)!=Resources::worldContentDir({},wname)) {
+      const auto path=std::string_view(source.placement.path);
+      const bool other=hasJoinedPass() && path.substr(0,path.find('/'))!=components().activeWorld();
+      levelPortals.push_back({source.bounds,&state,other});
+      }
+    }
+  return &state;
+  }
+
+std::string_view World::nearbyPortal(const Tempest::Vec3& p,float radius) const {
+  float nearest=radius*radius;
+  std::string_view result;
+  for(const auto& portal:levelPortals) {
+    if(portal.neighbour!=storyInNeighbour || portal.mechanism->receiver.disabled)
+      continue;
+    const auto& b=portal.bounds;
+    const Tempest::Vec3 closest(std::clamp(p.x,b.min.x,b.max.x),std::clamp(p.y,b.min.y,b.max.y),
+                               std::clamp(p.z,b.min.z,b.max.z));
+    const auto distance=(p-closest).quadLength();
+    if(distance<=nearest) {
+      nearest=distance;
+      result=portal.mechanism->signal->destination;
+      }
+    }
+  return result;
+  }
+
+void World::bindComponents(Serialize* saved) {
+  // Native IDs have been assigned (or restored) by WorldObjects at this point.
+  std::vector<modkit::EntityId> retired;
+  auto* const probe = bindComponentsProbe;
+  std::unordered_map<std::string_view, modkit::EntityId>               mobsiByKey;
+  bool                                                                 mobsiIndexBuilt = false;
+  std::unordered_map<std::string_view, const WorldObjects::PlacedItem*> pickupByKey;
+  bool                                                                 pickupIndexBuilt = false;
+  auto resolve=[this,probe,&retired,&mobsiByKey,&mobsiIndexBuilt,&pickupByKey,&pickupIndexBuilt](const WorldEntities::Key& key,modkit::EntityId previous) -> modkit::EntityId {
+    const auto* catalogue=components().catalogueFor(key);
+    const auto* row=catalogue ? catalogue->find(key) : nullptr;
+    if(!row && !scene().contains(key)) return {};
+    if(row && row->has(WorldEntities::Kind::Interaction)) {
+      if(bindComponentsBypass) {
+        for(size_t i=0;i<wobj().mobsiCount();++i) {
+          if(probe) ++probe->searchSteps;
+          if(wobj().mobsi(i).placementKey()==key) return wobj().mobsi(i).entityId();
+          }
+        return {};
+        }
+      if(!mobsiIndexBuilt) {
+        mobsiIndexBuilt=true;
+        const size_t count=wobj().mobsiCount();
+        mobsiByKey.reserve(count);
+        for(size_t i=0;i<count;++i) {
+          const auto& mob=wobj().mobsi(i);
+          mobsiByKey.try_emplace(std::string_view(mob.placementKey().path), mob.entityId());
+          }
+        if(probe) {
+          ++probe->indexBuilds;
+          probe->searchSteps+=uint64_t(count);
+          probe->mobsiEntries=uint64_t(mobsiByKey.size());
+          }
+        }
+      if(probe) ++probe->searchSteps;
+      const auto it=mobsiByKey.find(std::string_view(key.path));
+      return it!=mobsiByKey.end() ? it->second : modkit::EntityId{};
+      }
+    if(row && row->has(WorldEntities::Kind::Pickup)) {
+      if(bindComponentsBypass) {
+        const auto& items=wobj().placedItemCensus();
+        const WorldObjects::PlacedItem* found=nullptr;
+        for(const auto& entry:items) {
+          if(probe) ++probe->searchSteps;
+          if(entry.placement==key.path) {
+            found=&entry;
+            break;
+            }
+          }
+        if(!found) return {};
+        if(found->item) return found->item->entityId();
+        if(!previous) return {};
+        retired.push_back(previous);
+        }
+      else {
+        if(!pickupIndexBuilt) {
+          pickupIndexBuilt=true;
+          const auto& items=wobj().placedItemCensus();
+          pickupByKey.reserve(items.size());
+          for(const auto& entry:items)
+            pickupByKey.try_emplace(std::string_view(entry.placement), &entry);
+          if(probe) {
+            ++probe->indexBuilds;
+            probe->searchSteps+=uint64_t(items.size());
+            probe->pickupEntries=uint64_t(pickupByKey.size());
+            }
+          }
+        if(probe) ++probe->searchSteps;
+        const auto it=pickupByKey.find(std::string_view(key.path));
+        if(it==pickupByKey.end()) return {};
+        if(it->second->item) return it->second->item->entityId();
+        if(!previous) return {};
+        retired.push_back(previous);
+        }
+      }
+    if(!previous) return allocEntityId();
+    if(findInteractiveByEntityId(previous) || findNpcByEntityId(previous) || findItemByEntityId(previous))
+      throw std::runtime_error("component entity id already in use: "+key.path);
+    observeEntityId(previous);
+    return previous;
+    };
+  auto open=[this](modkit::EntityId id) {
+    auto* target=findInteractiveByEntityId(id);
+    if(!target || !target->isDoor() || target->userCount()!=0) return false;
+    if(!target->setMobState(target->schemeName(),std::max(1,target->stateCount()))) return false;
+    target->setAsCracked(true);
+    return true;
+    };
+  simulation->bindSession(modHost(),saved,resolve,open);
+  // A picked-up stack no longer owns its placement, including after reload.
+  for(auto id:retired) simulation->remove(id);
+  }
+
+void World::adoptComponentThread() {
+  if(componentStream) componentStream->adoptOwnerThread();
+  }
+
+World::~World() {
+  // Join reads and shape jobs before detaching the component queue or its owners.
+  if(wdynamic->movingTerrain())
+    wdynamic->terrainWindow().stop();
+  wobj().releaseSocietyWalks();
+  if(societyProjection)
+    societyProjection->wakeAll(*this);
+  wobj().wakeAllFarIdle();
+  if(componentStream) {
+    if(wview) wview->detachVisualQueue();
+    if(auto* terrain=wdynamic->collision().terrainQueries())
+      if(auto* objects=terrain->objects()) objects->setComponentQueue(nullptr);
+    }
+  }
+
+bool World::landscapeReady() const {
+  return !wview || wview->landscapeReady();
+  }
+
+void World::pumpComponents() {
+  if(staticParts && wdynamic->movingTerrain()) staticParts->releaseIdleShapes();
+  for(auto* group:attachments) group->tick();
+  auto* audio=SimHooks::arenaFrozenWorld() ? nullptr : wsound.streamSources();
+  if(audio) audio->request(*componentStream);
+  using Stream=WorldEntities::ComponentStream;
+  constexpr uint64_t block=1024*1024;
+  const bool jump=transfer.phase==Transfer::Idle && (textureLoadingPending || residency->viewJumped());
+  const Stream::Frame frame{block,block,Stream::Clock::now()+std::chrono::milliseconds(1),jump};
+  componentStream->pump(frame);
+  if(audio) {
+    FrameProfile::Scope sound(FrameProfile::Zone::VobSoundLoad);
+    audio->update(*componentStream,time(),frame);
+    }
+  }
+
+void World::updateLandscape(const Camera& camera) {
+  Resources::setTextureView(float(camera.viewportHeight()),camera.fovY());
+  if(wview) {
+    if(npcPlayer!=nullptr && Grass::bendEnabled())
+      wview->setGrassBender(npcPlayer->position(), Grass::BendRadiusCm);
+    else
+      wview->setGrassBender(Tempest::Vec3(), 0.f);
+
+    // Feed hero + up to 15 nearby NPCs into RiverSystem for live 2.5D water wakes (platform-agnostic).
+    std::array<RiverFlow::ActorInput, RiverFlow::MaxActors> riverActors;
+    size_t riverActorCount = 0;
+    std::vector<LiveWater::Body> wetActors;
+    std::vector<WaterActor>      nowInWater;
+    const float sinceLast = float(tickCount()-waterActorsTime)*.001f;
+    const auto camOrigin = camera.originLwc();
+    const float maxDistSq = RiverFlow::ActorQueryRadiusCm * RiverFlow::ActorQueryRadiusCm;
+    auto pushRiverActor = [&](const Npc& npc) {
+      if(riverActorCount >= riverActors.size())
+        return;
+      const auto p = npc.position();
+      const float dx = p.x - camOrigin.x;
+      const float dz = p.z - camOrigin.z;
+      if(dx*dx + dz*dz > maxDistSq)
+        return;
+      auto& dst = riverActors[riverActorCount++];
+      dst.id       = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&npc));
+      dst.pos      = p;
+      dst.radiusCm = 38.f;
+      // A swimmer moves the water around, a diver far below it does not.
+      const float share = npc.isDive() ? 0.f : npc.waterImmersion();
+      if(share<=0.f)
+        return;
+      Tempest::Vec3 speed;
+      for(const auto& was : waterActors)
+        if(was.id==dst.id && sinceLast>0.f)
+          speed = (p-was.pos)*(.01f/sinceLast);
+      if(speed.length()>8.f)
+        speed = {}; // a teleport
+      wetActors.push_back(LiveWater::body(p,npc.waterLevel(),dst.radiusCm,ActorVolume*share,speed,LiveWater::SwimDrag));
+      nowInWater.push_back({dst.id,p});
+      };
+    if(npcPlayer!=nullptr)
+      pushRiverActor(*npcPlayer);
+    wobj().detectNpcNear([&](Npc& npc) {
+      if(&npc == npcPlayer)
+        return;
+      pushRiverActor(npc);
+      });
+    wview->setRiverActors(riverActors.data(), riverActorCount);
+    if(sinceLast>0.f || nowInWater.empty()) {
+      waterActors     = std::move(nowInWater);
+      waterActorsTime = tickCount();
+      }
+    { FrameProfile::Scope timing(FrameProfile::Zone::Water); wdynamic->advanceWater(camOrigin,tickCount(),std::move(wetActors)); }
+    }
+  const bool hasFocus = npcPlayer || camera.isFree();
+  if(!residency || !hasFocus) {
+    if(textureLoadingPending && hasFocus) {
+      Resources::finishTextureLoading();
+      textureLoadingPending=false;
+      textureStartup.end();
+      }
+    Resources::updateTextures(nullptr);
+    return;
+    }
+  if(wview)
+    wview->prepareLandscapeWork(transfer.phase!=Transfer::Idle);
+  residency->setLookAhead(Resources::textureLookAhead());
+  // While casting, keep the old camera cell and preload the destination as Near.
+  const auto focus=!npcPlayer ? camera.originLwc() :
+                   transfer.phase==Transfer::Idle ? npcPlayer->position() : transfer.goal();
+  residency->update(focus,teleporting() ? focus : camera.originLwc(),camera.zFar());
+  if(staticParts && wview) wobj().detectMover([](MoveTrigger& mover){ mover.updateView(); });
+  // Rendering has joined. Collect the latest camera, mover and attachment
+  // demand before publishing anything, including while a teleport waits.
+  if(componentStream && wview) pumpComponents();
+  if(wview)
+    wview->finishLandscapeUpdate();
+  if(componentStream && wview) componentStream->predictModels(wview->predictedModels());
+  if(textureLoadingPending) {
+    if(wview)
+      wview->flushTextureDemand();
+    textureStartup.end();
+    Resources::finishTextureLoading();
+    textureLoadingPending=false;
+    }
+  else if(transfer.phase==Transfer::Idle && residency->viewJumped() && Resources::textureScreenMips()) {
+    // A teleport: every owner due is evaluated now and the textures left far short complete before the frame.
+    if(wview)
+      wview->flushTextureDemand();
+    Resources::completeTextureJump();
+    }
+  Resources::updateTextures(residency.get());
+  }
+
+bool World::npcPhysicsStreaming() const {
+  if(placingNpcs)
+    return false;
+  const auto mode=NpcSimTiers::mode();
+  return mode==NpcSimTiers::Mode::Physics || (mode==NpcSimTiers::Mode::Auto && wdynamic && (wdynamic->movingTerrain() || !otherPlayers.empty()));
+  }
+
+void World::createPlayer(std::string_view cls) {
+  if(!hasLocalView(game))
+    throw std::logic_error("Server sessions cannot create a local player");
+  size_t id = rules().findSymbolIndex(cls);
+  if(id==size_t(-1))
+    return;
+  std::string_view waypoint = wmatrix->startPoint().name;
+  auto             npc      = std::make_unique<Npc>(*this, id, waypoint, NpcProcessPolicy::Player);
+  npcPlayer = wobj().insertPlayer(std::move(npc), waypoint);
+  rules().setInstanceNPC("HERO",*npcPlayer);
+  }
+
+void World::insertPlayer(std::unique_ptr<Npc> &&npc, std::string_view waypoint) {
+  if(!hasLocalView(game))
+    throw std::logic_error("Server sessions cannot create a local player");
+  if(npc==nullptr)
+    return;
+  npcPlayer = wobj().insertPlayer(std::move(npc),waypoint);
+  rules().setInstanceNPC("HERO",*npcPlayer);
+  }
+
+Npc* World::player(PlayerId id) const {
+  if(id==PlayerId::Local)
+    return npcPlayer;
+  auto it = otherPlayers.find(id);
+  return it==otherPlayers.end() ? nullptr : it->second;
+  }
+
+bool World::emptyPhysicsWindow() const {
+  return !hasPlayers() && wdynamic && wdynamic->movingTerrain() && !wdynamic->collision().terrainQueries()->starting();
+  }
+
+bool World::inPlayerPhysicsRange(const Tempest::Vec3& position) const {
+  if(npcPlayer && NpcSimTiers::inPhysicsRange(physicsFocus(),position))
+    return true;
+  for(const auto& entry:otherPlayers)
+    if(NpcSimTiers::inPhysicsRange(entry.second->position(),position))
+      return true;
+  return false;
+  }
+
+// Preview a handoff or a teleport without changing ownership before publication.
+std::span<const TerrainDemand> World::playerAreas(PlayerId replace,const Tempest::Vec3& target) {
+  physicsAreas.clear();
+  const auto add=[&](const Tempest::Vec3& pos) {
+    physicsAreas.push_back(terrainDemand(pos,NpcSimTiers::PhysicsRadius,0,0,0));
+    };
+  if(replace==PlayerId::Local)
+    add(target);
+  else if(npcPlayer)
+    add(npcPlayer->position());
+  for(const auto& [id,npc]:otherPlayers)
+    add(id==replace ? target : npc->position());
+  if(replace!=PlayerId{} && replace!=PlayerId::Local && !otherPlayers.contains(replace))
+    add(target);
+  return physicsAreas;
+  }
+
+bool World::assignPlayer(PlayerId id, Npc& npc) {
+  if(id==PlayerId::Local && !hasLocalView(game))
+    return false;
+  if(id==PlayerId{} || !wobj().validateNpc(&npc) || findNpcByEntityId(npc.entityId())!=&npc)
+    return false;
+  auto* old = player(id);
+  if(old==&npc)
+    return true;
+  if(npc.isPlayer() || npc.isExternalControl() || npc.isDown())
+    return false;
+  if(transfer.phase!=Transfer::Idle)
+    return false;
+  // Never give up the current player for an actor without a safe first step.
+  if((old || id!=PlayerId::Local || !otherPlayers.empty()) && wdynamic->movingTerrain()) {
+    auto& window=wdynamic->terrainWindow();
+    const auto areas=playerAreas(id,npc.position());
+    if(wdynamic->collision().terrainQueries()->starting())
+      wmatrix->prepareFreePointVisibility();
+    if(!std::all_of(areas.begin(),areas.end(),[&](const auto& area){ return window.coversStep(area); }) &&
+       !window.tryPrime(areas)) {
+      window.cancelPreparation();
+      return false;
+      }
+    }
+
+  if(old!=nullptr)
+    releasePlayer(id);
+  npc.setProcessPolicy(NpcProcessPolicy::Player);
+  npc.clearState(true);
+  npc.clearAiQueue();
+  npc.clearPerceptions();
+  if(id==PlayerId::Local)
+    npcPlayer = &npc;
+  else
+    otherPlayers.emplace(id,&npc);
+  if(npcPhysicsStreaming())
+    wobj().updateSimTiers();
+  if(wdynamic->movingTerrain() && !wdynamic->collision().terrainQueries()->starting())
+    lastCoveredPosition[&npc]=npc.position();
+  return true;
+  }
+
+bool World::releasePlayer(PlayerId id) {
+  auto* npc = player(id);
+  if(!npc || (id==PlayerId::Local && transfer.phase!=Transfer::Idle))
+    return false;
+  forgetPlayer(*npc);
+  npc->setProcessPolicy(NpcProcessPolicy::AiNormal);
+  if(!npc->isDown())
+    npc->resumeAiRoutine();
+  return true;
+  }
+
+void World::forgetPlayer(Npc& npc) {
+  lastCoveredPosition.erase(&npc);
+  if(npcPlayer==&npc) {
+    npcPlayer = nullptr;
+    }
+  else if(!otherPlayers.empty())
+    std::erase_if(otherPlayers,[&](const auto& entry){ return entry.second==&npc; });
+  }
+
+void World::requireSinglePlayer() const {
+  // Save v65 only records a Player policy, not the owner of each body.
+  if(!otherPlayers.empty())
+    throw std::runtime_error("Additional players must leave before saving or changing worlds");
+  }
+
+void World::postInit() {
+  // NOTE: level inspector override player stats globaly
+  // lvlInspector.reset(new Npc(*this,rules().getSymbolIndex("PC_Levelinspektor"),""));
+
+  // game.rules()->inserNpc("Snapper",wmatrix->startPoint().name);
+  }
+
+void World::load(Serialize &fin) {
+  wobj().releaseSocietyWalks();
+  if(societyProjection)
+    societyProjection->wakeAll(*this);
+  wobj().wakeAllFarIdle();
+  societyProjection.reset();
+  spellFields.clear();
+  stuckArrows.clear();
+  nextArrowTraceId = 1;
+  blood.clear();
+  nextBloodStainId = 1;
+  fin.setContext(this);
+  fin.setEntry("worlds/",wname,"/world");
+
+  const auto loadRooms=[&](BspTreeState& tree) {
+    uint32_t sz=0;
+    fin.read(sz);
+    std::string tag;
+    for(size_t i=0;i<sz;++i) {
+      int32_t guild=GuildNone;
+      fin.read(tag,guild);
+      if(auto p=tree.portalAt(tag))
+        p->guild=guild;
+      }
+    };
+  loadRooms(bsp);
+  if(hasJoinedPass()) {
+    if(fin.setEntry("worlds/",wname,"/regional-rooms"))
+      loadRooms(neighbourBsp);
+    const auto saved=RegionalSave::read(fin,*WorldRegions::find(wname));
+    if(saved.pair!=passages)
+      throw std::runtime_error("Regional save does not match the loaded terrain pair");
+    storyInNeighbour=saved.other;
+    visitedNeighbour=saved.visited;
+    }
+  loadTeleport(fin);
+  // Loading replaces the NPCs. Pose updates must not sample the previous hero.
+  lastCoveredPosition.clear();
+  npcPlayer = nullptr;
+  otherPlayers.clear();
+  wobj().load(fin);
+  bindComponents(&fin);
+  npcPlayer = wobj().findHero();
+  if(transfer.phase!=Transfer::Idle && (!npcPlayer || !transfer.owns(npcPlayer->entityId())))
+    throw std::runtime_error("teleport save belongs to another actor");
+  if(teleporting())
+    detachTraveller();
+  bodySweepMinute = -1;
+  loadBodyTraces(fin);
+  wdynamic->setTraceTime(gameMinute());
+  wdynamic->loadDynamicGroups(fin);
+  loadElementalField(fin);
+  clearClothGpu();
+  loadStuckArrows(fin);
+  loadBloodStains(fin);
+  residents=ResidentDistrict::load(fin,*this);
+  if(npcPhysicsStreaming())
+    wobj().updateSimTiers();
+  if(const char* env=std::getenv("JIVAT_PLACED_CENSUS_DIGEST"); env!=nullptr && std::string_view(env)=="1") {
+    // Same moment for every run: the save is restored, no tick has run.
+    // Two lines: Tempest truncates a log line at 255 bytes.
+    const auto digest=physicsDigest();
+    Tempest::Log::i("physics digest: phase=restore bodies=",digest.native.bodies," active=",digest.native.active,
+                    " bodies_sha256=",digest.native.digest);
+    Tempest::Log::i("physics digest: phase=restore movables=",digest.native.movables," owners_sha256=",digest.native.owners,
+                    " item_bodies=",digest.itemBodies," items_sha256=",digest.items);
+    }
+  }
+
+void World::save(Serialize &fout) {
+  requireSinglePlayer();
+  if(!wobj().walkEnds.empty())
+    Tempest::Log::i("Society walk: materializing ",wobj().walkEnds.size()," intervals for save");
+  wobj().releaseSocietyWalks();
+  // The pose is saved with its solved bones: no NPC may still owe frames to the animation LOD.
+  if(persistentSocietyEnabled())
+    societyProjection->wakeAll(*this);
+  wobj().wakeAllFarIdle();
+  wobj().syncDeferredAnimation();
+  fout.setContext(this);
+  fout.setEntry("worlds/",wname,"/world");
+
+  const auto saveRooms=[&](const BspTreeState& tree) {
+    fout.write(uint32_t(tree.sectorsData.size()));
+    for(size_t i=0;i<tree.sectorsData.size();++i)
+      fout.write(tree.sectors[i].name,tree.sectorsData[i].guild);
+    };
+  saveRooms(bsp);
+  if(hasJoinedPass()) {
+    fout.setEntry("worlds/",wname,"/regional-rooms");
+    saveRooms(neighbourBsp);
+    }
+
+  wobj().save(fout);
+  regionalSave().save(fout);
+  saveTeleport(fout);
+  wdynamic->saveDynamicGroups(fout);
+  saveElementalField(fout);
+  saveStuckArrows(fout);
+  wobj().savePlacedItems(fout);
+  saveBodyTraces(fout);
+  saveBloodStains(fout);
+  if(residents)
+    residents->save(fout,*this);
+  }
+
+void World::updateAnimation(uint64_t dt) {
+  wobj().updateAnimation(dt);
+  if(wdynamic!=nullptr)
+    wdynamic->finishCloth();
+  if(wview!=nullptr && FoliageActors::enabled()) {
+    std::array<Tempest::Vec4,FoliageActors::MaxActors> packed = {};
+    uint32_t count = 0;
+    if(npcPlayer!=nullptr) {
+      const auto p = npcPlayer->position();
+      const auto c = npcPlayer->navigationCapsule();
+      const auto hero = FoliageActors::packCapsule(p, c.x, c.y);
+      auto& close = foliageNear;
+      close.clear();
+      wobj().detectNpc(p.x, p.y, p.z, FoliageActors::MaxRangeCm, [&](Npc& n) {
+        if(&n==npcPlayer || n.isDead())
+          return;
+        const auto np = n.position();
+        const auto d  = np - p;
+        const auto nc = n.navigationCapsule();
+        close.push_back({FoliageActors::packCapsule(np, nc.x, nc.y), d.quadLength()});
+        });
+      count = FoliageActors::select(&hero, close.data(), close.size(), packed);
+      }
+    wview->setFoliageActors(packed.data(), count);
+    }
+  }
+
+void World::catchUpAnimation() {
+  updateSocietyInterest();
+  wobj().catchUpAnimation();
+  if(societyProjection)
+    societyProjection->writeProfile();
+  }
+
+void World::resetPositionToTA() {
+  wobj().resetPositionToTA();
+  }
+
+std::unique_ptr<Npc> World::takeHero() {
+  lastCoveredPosition.erase(npcPlayer);
+  return wobj().takeNpc(npcPlayer);
+  }
+
+void World::scaleTime(uint64_t& dt) {
+  globFx->scaleTime(dt);
+  }
+
+bool World::preparePhysicsStep(uint64_t dt,uint64_t& installed) {
+  installed=0;
+  if(emptyPhysicsWindow() && !physicsAreas.empty()) {
+    wdynamic->terrainWindow().reset();
+    physicsAreas.clear();
+    }
+  if(hasPlayers() && wdynamic->movingTerrain()) {
+    auto& window=wdynamic->terrainWindow();
+    // Only rewind uncovered actors. Keep gravity and input running at the edge.
+    const auto recover=[&](Npc& npc) {
+      const auto covered=[&](const auto& p) {
+        return window.coversStep(terrainDemand(p,NpcSimTiers::PhysicsRadius,0,0,0));
+        };
+      if(covered(npc.position()))
+        return true;
+      auto last=lastCoveredPosition.find(&npc);
+      if(last==lastCoveredPosition.end() || !covered(last->second))
+        return false;
+      auto pos=last->second;
+      const bool airborne=npc.isInAir() || npc.isFalling();
+      if(airborne)
+        pos.y=npc.position().y;
+      if(!npc.setPosition(pos))
+        return false;
+      if(!airborne)
+        npc.clearSpeed();
+      npc.updateTransform();
+      return true;
+      };
+    // The local transfer owns the pending terrain batch. Other players
+    // can still walk on published ground while the destination is loading.
+    if(transfer.phase!=Transfer::Idle) {
+      for(auto& entry:otherPlayers) {
+        if(!recover(*entry.second))
+          return false;
+        lastCoveredPosition[entry.second]=entry.second->position();
+        }
+      return true;
+      }
+    const auto started=LoadProbe::now();
+    const auto areas=playerAreas();
+    const auto demandMs=LoadProbe::msSince(started);
+    const auto before=LoadProbe::enabled() ? window.installs() : 0;
+    if(wdynamic->collision().terrainQueries()->starting()) {
+      if(npcPhysicsStreaming())
+        wmatrix->prepareFreePointVisibility();
+      if(!window.tryPrime(areas))
+        throw std::runtime_error(window.error());
+      }
+    else {
+      const auto step=window.walk(areas);
+      if(step==TerrainWindow::State::Loading)
+        return false;
+      if(step==TerrainWindow::State::Failed) {
+        if(npcPlayer && !recover(*npcPlayer))
+          return false;
+        for(auto& entry:otherPlayers)
+          if(!recover(*entry.second))
+            return false;
+        }
+      }
+    if(npcPlayer)
+      lastCoveredPosition[npcPlayer]=npcPlayer->position();
+    for(auto& entry:otherPlayers)
+      lastCoveredPosition[entry.second]=entry.second->position();
+    if(LoadProbe::enabled() && before!=window.installs())
+      installed=window.installs();
+    if(LoadProbe::enabled() && tickCount()%500<dt) {
+      const auto s=window.stats();
+      Tempest::Log::i("[physics-window] tick=",tickCount()," demand_ms=",demandMs," installs=",s.installs,
+                      " pending_max=",s.pendingMax," stalls=",s.stalls," cancelled=",s.cancelled,
+                      " peak_pair=",s.peakSurfaceBytes," peak_pages=",s.peakBytes);
+      }
+    }
+  return true;
+  }
+
+void World::tick(uint64_t dt,uint64_t installed) {
+  if(LoadProbe::enabled() && tickCount()%500<dt) {
+    double rss=0,footprint=0;
+    LoadProbe::processMb(rss,footprint);
+    const auto p=wdynamic->physicsStats();
+    Tempest::Log::i("[physics-sample] tick=",tickCount()," rss_mb=",rss," footprint_mb=",footprint,
+                    " bodies=",p.bodies," step_ms=",p.stepMilliseconds);
+    }
+  wdynamic->setTraceTime(gameMinute());
+  wdynamic->setFurniturePartsEnabled(Settings::physicsFlags().furnitureParts);
+  wdynamic->setMovableVobsEnabled(Settings::physicsFlags().movableVobs);
+  wdynamic->setPhysicsNoiseEnabled(Settings::physicsFlags().physicsNoise);
+  wdynamic->setDestructionEnabled(Settings::physicsFlags().destruction);
+  wdynamic->setBuoyancyEnabled(Settings::physicsFlags().buoyancy);
+  wdynamic->setClothEnabled(Settings::physicsFlags().cloth);
+  wdynamic->setItemWakeEnabled(Settings::physicsFlags().itemWake);
+  wdynamic->setItemDeepestContactEnabled(Settings::physicsFlags().itemDeepestContact);
+  wdynamic->setRagdollBirthGuardEnabled(Settings::physicsFlags().ragdollBirthGuard);
+  if(!Settings::physicsFlags().arrowSticking)
+    stuckArrows.clear();
+  static bool doTicks=true;
+  if(!doTicks)
+    return;
+  if(residents)
+    residents->tick(*this);
+  if(societyProjection) {
+    societyProjection->writeProfile();
+    if(!societyProjection->advance(*this)) {
+      societyProjection->wakeAll(*this);
+      societyProjection.reset();
+      }
+    }
+  tickSpellFields(dt);
+  { FrameProfile::Scope timing(FrameProfile::Zone::WorldLogic); wobj().tick(dt,dt); }
+  { FrameProfile::Scope timing(FrameProfile::Zone::Prepare); wobj().prepareRagdolls(); }
+  if(const auto* pl=player())
+    wdynamic->setFragmentObserver(pl->position());
+  tickElemental(dt);
+  { FrameProfile::Scope timing(FrameProfile::Zone::Physics); wdynamic->tick(dt,true); }
+  if(installed)
+    Tempest::Log::i("[physics-after-install] id=",installed," tick=",tickCount(),
+                    " step_ms=",wdynamic->physicsStats().stepMilliseconds);
+  if(auto* streams=wdynamic->collision().waterfall()) {
+    FrameProfile::Scope waterContacts(FrameProfile::Zone::WaterContacts);
+    streams->beginContacts();
+    auto actor = [&](Npc& npc) {
+      streams->obstacle(uint64_t(reinterpret_cast<uintptr_t>(&npc)),
+                        npc.position()+Tempest::Vec3(0,88,0),{38,88,38},{},true);
+      };
+    if(npcPlayer)
+      actor(*npcPlayer);
+    wobj().detectNpcNear([&](Npc& npc) { if(&npc!=npcPlayer) actor(npc); });
+    for(const auto& b:wdynamic->collision().flowBodies())
+      streams->obstacle(b.id,b.center,b.halfSize,b.velocity,false);
+    waterContacts.finish();
+    streams->advance(wdynamic.get(),tickCount());
+    }
+  updateStuckArrows(dt);
+  { FrameProfile::Scope timing(FrameProfile::Zone::Sync); wobj().syncRagdolls(); }
+  tickClothGpu(dt);
+  sweepBodies();
+  if(societyProjection)
+    societyProjection->sample(*this);
+  FrameProfile::Scope timing(FrameProfile::Zone::WorldMisc);
+  if(auto pl = player(); pl!=nullptr && !SimHooks::arenaFrozenWorld())
+    wsound.tick(*pl);
+  if(!componentStream) {
+    for(auto* group:attachments) group->tick();
+    }
+  else if(!wview)
+    pumpComponents();
+  globFx->tick(dt);
+  tickTeleport();
+  }
+
+uint64_t World::implTickCount() const {
+  return GameHost::inst().sessionTickCount(game);
+  }
+
+void World::setDayTime(int32_t h, int32_t min) {
+  wobj().releaseSocietyWalks();
+  wobj().wakeAllFarIdle();
+  // The script sets the clock and repositions all native routines; the startup projection
+  // cannot follow that discontinuity from its captured world.
+  if(societyProjection) {
+    Tempest::Log::i("Society shadow stopped: native routine placement reset");
+    societyProjection->wakeAll(*this);
+    societyProjection.reset();
+    }
+  gtime now     = GameHost::inst().sessionTime(game);
+  auto  day     = now.day();
+  gtime dayTime = now.timeInDay();
+  gtime next    = gtime(h,min);
+
+  if(dayTime<=next){
+    GameHost::inst().setSessionTime(game,gtime(day,h,min));
+    } else {
+    GameHost::inst().setSessionTime(game,gtime(day+1,h,min));
+    }
+  wobj().resetPositionToTA();
+  }
+
+gtime World::time() const {
+  return GameHost::inst().sessionTime(game);
+  }
+
+void World::probeMemory(std::string_view stage) const {
+  if(!LoadProbe::enabled()) return;
+  if(wdynamic && wdynamic->demand().enabled()) {
+    const auto stats=wdynamic->demand().stats();
+    const auto shape=wdynamic->staticCollisionStats();
+    Tempest::Log::i("[loadprobe-demand] stage=",stage," queries=",stats.queries," cells=",stats.cells,
+                    " outside=",stats.outside," wakes=",stats.wakes," shape_bytes=",shape.shapeBytes,
+                    " triangles=",shape.triangles);
+    }
+  Resources::probeMemory(stage);
+  if(wview) wview->probeMemory(stage);
+  Tempest::Log::i("[loadprobe-owner] stage=",stage," name=waynet_cpu bytes=",wmatrix->probeCpuBytes());
+  Tempest::Log::i("[loadprobe-owner] stage=",stage," name=vob_objects_cpu bytes=",wobj().probeVobBytes());
+  Tempest::Log::i("[loadprobe-owner] stage=",stage," name=script_state_payload_cpu bytes=",
+                 rules().scriptStatePayloadSize());
+  }

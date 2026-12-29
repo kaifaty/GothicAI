@@ -15,10 +15,10 @@ Continues [research](README.md). The pattern of samples on the frames under TAA 
 Everything is through the environment variables. Without them, the game takes the previous shader `light_vsm(_orm).frag`, in which there is no measurement code.
 
 - **`light_vsm_probe(_orm).frag`** — same `light.frag` with `-DVSM_LAMP_PROBE`. The game takes it if any of the variables below is set.
-- **`OPENGOTHIC_VSM_LAMP=hard`** — "hard" shadow: one sample of `textureGather` in the center, as `faint`.
-- **`OPENGOTHIC_VSM_LAMP=flat`** — samples are the same, but each texel is compared to the depth of the receiver `Pf.z`, without a plane along the beam.
-- **`OPENGOTHIC_VSM_LAMP_NARROW=<тексели>`** — penumbra `OmniNarrow` (1,5); `0` — always 12 filter samples, i.e. filter to lever.
-- **`OPENGOTHIC_VSM_STATS=1`** — page-line VSM time 5 c add two lines:
+- **`JIVAT_VSM_LAMP=hard`** — "hard" shadow: one sample of `textureGather` in the center, as `faint`.
+- **`JIVAT_VSM_LAMP=flat`** — samples are the same, but each texel is compared to the depth of the receiver `Pf.z`, without a plane along the beam.
+- **`JIVAT_VSM_LAMP_NARROW=<тексели>`** — penumbra `OmniNarrow` (1,5); `0` — always 12 filter samples, i.e. filter to lever.
+- **`JIVAT_VSM_STATS=1`** — page-line VSM time 5 c add two lines:
   - `vsm lamp stats` — "lamp-pixel pairs at" the filter, pixels illuminated by at least one lamp, lamps per pixel, pairs without `faint`, share of outputs after the first 4 samples (lit / in the shadow), samples per pair, the proportion of samples with checking the neighboring edge and reading from it;
   - `vsm lamp filter` — histogram of penumbra `filterR` in the texels of the center of the face (1 - floor ≤1,5, ≤2, ≤3, ≤6, wider), the search share on the 1,5 texel floor and the proportion of pairs that filter the 4 sample.
 
@@ -28,7 +28,7 @@ Interval analysis – [`lamp_passes.py`](lamp_passes.py): average per frame enco
 
 ## Cost
 
-M1 Pro, `scripts/perf.sh interior harbour-night`, `PERF_WINDOW=2560x1440`, `OPENGOTHIC_GPU_PASSES=1`, build `build-perf`. The window rests on the screen drawable — 5120×1918, 9,8 Mpix, like a step 2b. Each column is the average of four types of place, MS per frame of the encoder lighting. Two runs of each option, options mixed.
+M1 Pro, `scripts/perf.sh interior harbour-night`, `PERF_WINDOW=2560x1440`, `JIVAT_GPU_PASSES=1`, build `build-perf`. The window rests on the screen drawable — 5120×1918, 9,8 Mpix, like a step 2b. Each column is the average of four types of place, MS per frame of the encoder lighting. Two runs of each option, options mixed.
 
 **Round 1** — lever-lever (`19f2f0c6`):
 
@@ -61,7 +61,7 @@ Folders (on storage - `/Volumes/shared/gothic-ai/lamp-pcss/bench-2026-11-04/`, w
 
 ## Counters
 
- `perf-20261104T130650Z-95745` (`OPENGOTHIC_VSM_LAMP_NARROW=0`, filter to lever) and `…T131101Z-4778` (runs lever lever). Line times in 5 s: the species is determined by the number of pairs. The values of both runs in one form are equal to fractions of a percent, except for samples and the proportion of 4 samples.
+ `perf-20261104T130650Z-95745` (`JIVAT_VSM_LAMP_NARROW=0`, filter to lever) and `…T131101Z-4778` (runs lever lever). Line times in 5 s: the species is determined by the number of pairs. The values of both runs in one form are equal to fractions of a percent, except for samples and the proportion of 4 samples.
 
 | Location | Couples | pixel-light | No `faint` | Exit after 4 (lit/in shadow) | Samples a couple before the after | Filter on 4 samples | Half-dawn on the floor 1 texel |
 |---|---:|---:|---:|---|---|---:|---:|
@@ -91,13 +91,13 @@ Folders (on storage - `/Volumes/shared/gothic-ai/lamp-pcss/bench-2026-11-04/`, w
 
 `shader/lighting/light.frag`, `omniShadow`:
 - **Narrow penumbra.** If `filterR ≤ OmniNarrow·texel/(1 + x²)`, the filter is 4 of the sample on a square of radius 0,7071·`filterR` with the same rotation IGN. Here `OmniNarrow` = 1,5, `x` is the largest receiver coordinate on the edge.  12 samples on the disk have the same second moment (r²/2). Widely, the old 12.
-- ** 1,5 threshold selected by personnel.** With the 3 (`OPENGOTHIC_VSM_LAMP_NARROW=3`) threshold, the difference from code to lever is twice as large p99.9 to 7 levels, greater than 8 levels – 0,02–0,05 % pixels.
+- ** 1,5 threshold selected by personnel.** With the 3 (`JIVAT_VSM_LAMP_NARROW=3`) threshold, the difference from code to lever is twice as large p99.9 to 7 levels, greater than 8 levels – 0,02–0,05 % pixels.
 - **Checking the neighbouring edge** — separately for search (`searchHome`, `searchR`) and for filter (`filterHome`, `filterR`), formerly one for 24 texels. Multiplier -- 2,5 instead 2. Turning to a small angle shifts the coordinate of the face to √(1+x²)·√(1+x²+y²) more than that 2 in the middle of the edge, 2,45 in the corner. The sample that stays on its edge reads the same thing in both ways, so the `homeOnly` extension does not change the view.
 - **Searching for the shutter** unabridged. Second 4 search samples are obtained only by pairs with mixed response of the first four, ≈1,2 samples per pair in heavy species. Reducing them means changing your assessment d₁/d₂ and penumbra width, and it's not the same "species anymore"; place in the pattern of the staff.
 
 ## Type
 
-`scripts/bench.sh vsm-clips`, Mac, `TEMPEST_WINDOW_SIZE=1920x1080`, `OPENGOTHIC_VSM=1`;  1920×959 (frames window rests against screen).  `b1` and `b2` runs to the lever, `a15` runs to the lever, `a3` runs to the threshold 3. Difference by largest channel, 8 bit:
+`scripts/bench.sh vsm-clips`, Mac, `TEMPEST_WINDOW_SIZE=1920x1080`, `JIVAT_VSM=1`;  1920×959 (frames window rests against screen).  `b1` and `b2` runs to the lever, `a15` runs to the lever, `a3` runs to the threshold 3. Difference by largest channel, 8 bit:
 
 | Frame | b1 ↔ b2 (noise) | b1 ↔ a15: medium / p99.9 /max / >8 | b1 ↔ a3: mean / p99.9 / >8 | next-facing frame via 100 ms: average / p99.9 / >8 |
 |---|---|---|---|---|

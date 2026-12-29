@@ -36,8 +36,8 @@
 //       The dialog line library (OU.BIN/OU.DAT) of every engine, server and storygraph choice as
 //       WorldData ZenFile records of kind cutscene_library (common/outputunits.h); the import fails
 //       when the server's native message view differs from its original scanner.
-//   content-convert outputunits-file <OU.BIN|OU.DAT> <record.json> [windows-1250|windows-1251]
-//       One external library to a native record, e.g. for storygraph --ou. Import only.
+//   content-convert outputunits-file <OU.BIN|OU.DAT> <record.json> [windows-1250|windows-1251] [gothic1|gothic2]
+//       One external library to a native record. Standalone files default to Gothic II.
 //   content-convert audio|verify-audio <gothic dir> <dir>
 //       Every .WAV/.OGG request of the runtime VFS copied byte for byte (common/audiodata.h);
 //       audio.json maps the request names to payloads, provenance and header facts.
@@ -48,11 +48,12 @@
 //   content-convert sources|verify-sources <gothic dir> <dir>
 //       sources.json: selected FNT/audio/BIK/music/DAT/OU inputs of the engine
 //       and server readers, their origin and SHA-256; no payload conversion.
+//   content-convert prepare <combined base>  (engine build, no installation)
 //   content-convert resolve-base|resolve <gothic dir>
 //       Select or import the base through BaseStore; resolve also prepares videos.
 //       Progress goes to stderr and the selected base path goes to stdout.
 //   content-convert formats
-//       Print the compiled base and video importer hashes and accepted script base profile as JSON.
+//       Print the base format, import and video hashes and accepted script base profile as JSON.
 //   content-convert no-programs-fixture <ready stock base> <new dir>
 //       Copy a ready base for metadata tests, extracting stock game symbols and omitting executable programs.
 //   content-convert native-base <ready stock base> <new dir>
@@ -78,16 +79,15 @@
 #include "baseimport.h"
 #include "utils/utf8path.h"
 #include "baseformat.h"
-#include "basestoreimport.h"
+#include "basestore.h"
+#include "provider.h"
 #include "videodata.h"
 #include "sha256.h"
 #include "asset/fromzenkit.h"
+#include "profile.h"
 #include "daedalus/script.h"
 #include "definitionjson.h"
 #include "basemesh.h"
-#if CONTENT_CONVERT_PACKED_MESH
-#include "graphics/mesh/submesh/packedmesh.h"
-#endif
 #include "fontdata.h"
 #include "programdata.h"
 #include "outputunits.h"
@@ -119,7 +119,8 @@
 #include "npcsnapshot.h"
 #include "nativebasecatalogimport.h"
 #include "nativeworldplacementimport.h"
-#include "worldcook.h"
+#include "prepare/worldcook.h"
+#include "prepare/prepare.h"
 #include "treenanitecook.h"
 
 #include <zenkit/Archive.hh>
@@ -183,6 +184,24 @@ constexpr char clusterLodCensusUsage[] =
   "       content-convert stress-base <content dir> <out dir> --meshes 0..3\n";
 void require(bool ok, const std::string& what) {
   if(!ok) throw std::runtime_error(what);
+  }
+
+struct OutputUnitOptions {
+  std::optional<GothicText::Codepage> encoding;
+  zenkit::GameVersion version = zenkit::GameVersion::GOTHIC_2;
+  };
+
+OutputUnitOptions outputUnitOptions(const std::vector<std::string>& args) {
+  OutputUnitOptions options;
+  size_t end=args.size();
+  if(end>3 && (args.back()=="gothic1" || args.back()=="gothic2")) {
+    options.version=args.back()=="gothic1" ? zenkit::GameVersion::GOTHIC_1 : zenkit::GameVersion::GOTHIC_2;
+    --end;
+    }
+  if(end==4 && args[3]=="windows-1250") options.encoding=GothicText::Codepage::Windows1250;
+  else if(end==4 && args[3]=="windows-1251") options.encoding=GothicText::Codepage::Windows1251;
+  else if(end!=3) throw std::runtime_error("outputunits-file expects [windows-1250|windows-1251] [gothic1|gothic2]");
+  return options;
   }
 
 rapidjson::Document fixtureJson(const fs::path& file, std::string* sha=nullptr) {
@@ -400,6 +419,13 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
               << " (" << identity.fingerprint << ", " << programs.size() << " program files omitted).\n";
   }
 
+BaseStore::Selection resolveCombined(const fs::path& input, const BaseImport::Files& archives,
+                                     const BaseImport::Progress& progress) {
+  return BaseStore::resolve(input,archives,progress,[&](const auto& out) {
+    Provider::gothic2("base",input,out);
+    });
+  }
+
 BaseStore::Selection resolveNativeBase(const fs::path& gothic, const BaseImport::Files& archives,
                                       const BaseImport::Progress& progress, bool explicitBase) {
   const BaseStore::Profile profile{.projectedOnly=true,.catalogVersion=NativeBaseCatalog::catalogVersion,
@@ -415,7 +441,7 @@ BaseStore::Selection resolveNativeBase(const fs::path& gothic, const BaseImport:
     progress(error.what());
     }
 
-  auto combined=BaseStore::ensure(gothic,archives,progress);
+  auto combined=resolveCombined(gothic,archives,progress);
   if(combined.publication.valid())
     combined.publication.get();
   const auto identity=BaseStore::nativeCatalogIdentity(combined.path,NativeBaseCatalog::catalogVersion);
@@ -676,7 +702,17 @@ int selfTest() {
 
   // A dialog line library: archive order, duplicate names, a nested block shared by two roots, a null
   // message and raw bytes, through the import, the record and the three views.
-  {
+  for(const auto version:{zenkit::GameVersion::GOTHIC_1,zenkit::GameVersion::GOTHIC_2}) {
+  const bool classic = version==zenkit::GameVersion::GOTHIC_1;
+  const auto profileDir = dir/(classic ? "gothic1" : "gothic2");
+  const auto game = profileDir/"game";
+  const auto loose = game/"_work/Data/Scripts/CONTENT/CUTSCENE/OU.BIN";
+  fs::create_directories(loose.parent_path());
+  fs::create_directories(game/"System");
+  fs::create_directories(game/"Data");
+  gothicglb::writeFile(game/"System"/(classic ? "Gothic.exe" : "Gothic2.exe"),"test",4);
+  require(ZenGin::detect(game)==version,"installation marker must select the expected ZenGin profile");
+  WorldData::selfTest(profileDir/"world-data",version);
   const auto msg = [](std::string text, std::string name) {
     auto m = std::make_shared<zenkit::ConversationMessageEvent>();
     m->text = std::move(text); m->name = std::move(name);
@@ -702,17 +738,19 @@ int selfTest() {
                      block("DIA_B_OUTER",shared),
                      block("DIA_E",shared),
                      block("DIA_D_NULL",atomic(nullptr))};
-  std::vector<std::byte> bytes;
-  {
-  auto stream = zenkit::Write::to(&bytes);
-  auto archive = zenkit::WriteArchive::to(stream.get(),zenkit::ArchiveFormat::BINSAFE);
-  archive->write_object(library,zenkit::GameVersion::GOTHIC_2);
-  archive->write_header();
-  }
-  const auto ouFile = dir/"OU.BIN";
+  const auto serialize = [version](const auto& lib) {
+    std::vector<std::byte> bytes;
+    auto stream = zenkit::Write::to(&bytes);
+    auto archive = zenkit::WriteArchive::to(stream.get(),zenkit::ArchiveFormat::BINSAFE);
+    archive->write_object(lib,version);
+    archive->write_header();
+    return bytes;
+    };
+  const auto bytes = serialize(library);
+  const auto ouFile = profileDir/"OU.BIN";
   gothicglb::writeFile(ouFile,bytes.data(),bytes.size());
   WorldData::ZenFile own;
-  WorldData::loadCutsceneLibrary(bytes,{"OU.BIN",bytes.size(),worldChunkCrc32(bytes.data(),bytes.size())},own,GothicText::Codepage::Windows1251);
+  WorldData::loadCutsceneLibrary(bytes,{"OU.BIN",bytes.size(),worldChunkCrc32(bytes.data(),bytes.size())},own,GothicText::Codepage::Windows1251,version);
   const auto names = [](const std::vector<std::shared_ptr<asset::CutsceneBlock>>& blocks) {
     std::string out;
     for(const auto& b:blocks) out += b->name+";";
@@ -723,7 +761,7 @@ int selfTest() {
           "cutscene library roots must keep archive order");
   const auto nestedOf = [](const asset::CutsceneBlock& b) { return std::get<std::shared_ptr<asset::CutsceneBlock>>(b.block); };
   require(nestedOf(*own.blocks[3])==nestedOf(*own.blocks[4]),"a shared nested block must stay one object");
-  const auto record = dir/"ou.json";
+  const auto record = profileDir/"ou.json";
   const auto identity = OutputUnits::writeLibrary(own,record);
   std::string actual;
   const auto read = OutputUnits::readLibrary(record,&actual);
@@ -743,12 +781,61 @@ int selfTest() {
   require(messages.size()==4 && messages[0]->text==std::string("c\0d",3) && messages[1]->text=="first" &&
           messages[2]->text=="second" && messages[3]->text==nestedText,
           "server view: archive definition order, aliases once, raw bytes");
-  require(BaseImport::convertOutputUnitsFile(ouFile,dir/"ou-file.json")==0 &&
-          WorldData::compareZen(own,OutputUnits::readLibrary(dir/"ou-file.json")).empty(),
+  std::vector<std::string> command = {"outputunits-file","OU.BIN","ou-file.json"};
+  if(classic) command.push_back("gothic1");
+  const auto options = outputUnitOptions(command);
+  require(options.version==version && !options.encoding,"single-file profile without an explicit code page");
+  require(BaseImport::convertOutputUnitsFile(ouFile,profileDir/"ou-file.json",options.encoding,options.version)==0 &&
+          WorldData::compareZen(own,OutputUnits::readLibrary(profileDir/"ou-file.json")).empty(),
           "one-file conversion must give the same record");
-  require(BaseImport::convertOutputUnitsFile(ouFile,dir/"ou-file-pl.json",GothicText::Codepage::Windows1250)==0 &&
-          OutputUnits::messagesInArchiveOrder(OutputUnits::readLibrary(dir/"ou-file-pl.json")).back()->text=="�ą nested\xC2\xA0",
+  command.insert(command.begin()+3,"windows-1250");
+  const auto polish = outputUnitOptions(command);
+  require(polish.version==version && polish.encoding==GothicText::Codepage::Windows1250,"profile and code page are independent");
+  require(BaseImport::convertOutputUnitsFile(ouFile,profileDir/"ou-file-pl.json",polish.encoding,polish.version)==0 &&
+          OutputUnits::messagesInArchiveOrder(OutputUnits::readLibrary(profileDir/"ou-file-pl.json")).back()->text=="�ą nested\xC2\xA0",
           "Polish single-file OU conversion must decode Windows-1250 before serializing Unicode");
+
+  // The game reads the archive winner while the physical server path selects the loose file.
+  auto hostLibrary = std::make_shared<zenkit::CutsceneLibrary>();
+  hostLibrary->blocks = {block("LOOSE",atomic(msg("loose","LOOSE.WAV")))};
+  const auto hostBytes = serialize(hostLibrary);
+  gothicglb::writeFile(loose,hostBytes.data(),hostBytes.size());
+  {
+  zenkit::Vfs vdf;
+  vdf.mkdir("/_WORK/DATA/SCRIPTS/CONTENT/CUTSCENE");
+  vdf.mount(zenkit::VfsNode::file("OU.BIN",zenkit::VfsFileDescriptor{bytes.data(),bytes.size(),false}),
+            "/_WORK/DATA/SCRIPTS/CONTENT/CUTSCENE");
+  auto archive = zenkit::Write::to(game/"Data/OU.VDF");
+  vdf.save(archive.get(),version);
+  }
+  // Reduced exports can omit the executable. World payloads need not be opened.
+  const auto dataOnly = profileDir/"data-only";
+  fs::create_directories(dataOnly/"Data");
+  {
+  zenkit::Vfs vdf;
+  vdf.mount(zenkit::VfsNode::file(classic ? "WORLD.ZEN" : "NEWWORLD.ZEN",
+            zenkit::VfsFileDescriptor{bytes.data(),bytes.size(),false}),"/");
+  auto archive = zenkit::Write::to(dataOnly/"Data/worlds.VDF");
+  vdf.save(archive.get(),version);
+  }
+  require(ZenGin::detect(dataOnly)==version,"world archive must identify a data-only export");
+  const auto output = profileDir/"outputunits";
+  require(BaseImport::convertOutputUnits(game,output,false)==0 && BaseImport::convertOutputUnits(game,output,true)==0,
+          "output unit index must reproduce for the selected profile");
+  const auto units = OutputUnits::readIndex(output);
+  const auto* vfs = units.findVfs("OU.BIN");
+  const auto* host = units.serverOuPy();
+  require(vfs && vfs->origin=="archive" && vfs->recordSha256==identity,"VDF must reproduce the imported record");
+  require(host && host->origin=="host" && host->record!=vfs->record,"loose library must remain distinct");
+  const auto hostRecord = OutputUnits::readLibrary(units.path(*host));
+  const auto hostMessages = OutputUnits::messagesInArchiveOrder(hostRecord);
+  require(hostMessages.size()==1 && hostMessages.front()->text=="loose","loose output unit text");
+  if(classic) {
+    gothicglb::writeFile(game/"System/Gothic2.exe","test",4);
+    rejected=false;
+    try { (void)ZenGin::detect(game); } catch(const std::exception&) { rejected=true; }
+    require(rejected,"ambiguous ZenGin installation must be rejected");
+    }
   fs::resize_file(record,fs::file_size(record)-2);
   rejected = false;
   try { OutputUnits::readLibrary(record); } catch(const std::exception&) { rejected = true; }
@@ -1032,7 +1119,6 @@ int selfTest() {
   require(emptyIndex.tracks.empty(),"an installation without music gives an empty tracks index");
   }
 
-  WorldData::selfTest(dir/"world-data");
   StressBase::selfTest(dir);
   // Native catalog selection keeps the matching locale and the selected fight identity.
   {
@@ -1420,6 +1506,7 @@ int selfTest() {
   require(!videoId.fingerprint.empty(),"VideoData::identify must tolerate non-UTF8 VFS entries");
   }
 
+  ContentPrepare::selfTest(dir);
   fs::remove_all(dir);
   std::cout << "self-test passed\n";
   return 0;
@@ -1443,13 +1530,21 @@ int main(int argc, char** argv) {
     for(size_t i=0; i<rawArgs.size(); ++i) {
       if(rawArgs[i]=="--ai-gamedata" && i+1<rawArgs.size()) {
         BaseGothicAi::setGamedataDir(FileUtil::pathFromUtf8(rawArgs[++i]));
+        (void)BaseGothicAi::resolveGamedataDir();
+        // A provider inherits the same authored data override as its caller.
+#ifdef _WIN32
+        require(_wputenv_s(L"GOTHIC_AI_GAMEDATA",FileUtil::pathFromUtf8(rawArgs[i]).c_str())==0,"cannot set gamedata");
+#else
+        require(setenv("GOTHIC_AI_GAMEDATA",rawArgs[i].c_str(),1)==0,"cannot set gamedata");
+#endif
         continue;
         }
       args.push_back(rawArgs[i]);
       }
     const auto path=[&](size_t i) { return FileUtil::pathFromUtf8(args[i]); };
     if(args.size()==1 && args[0]=="formats") {
-      std::cout << "{\"base\":\"" << BaseFormatSha256 << "\",\"videos\":\"" << VideoData::formatSha256()
+      std::cout << "{\"base\":\"" << BaseFormatSha256 << "\",\"import_sha256\":\"" << BaseImportSha256
+                << "\",\"videos\":\"" << VideoData::formatSha256()
                 << "\",\"script_base\":\"native\",\"catalog_version\":" << NativeBaseCatalog::catalogVersion << "}\n";
       return 0;
       }
@@ -1461,6 +1556,10 @@ int main(int argc, char** argv) {
       return 0;
       }
     if(const auto stress=StressBase::run(args)) return *stress;
+    if(args.size()==2 && args[0]=="prepare") {
+      ContentPrepare::prepare(path(1));
+      return 0;
+      }
     if(const auto cooked=WorldCook::run(args)) return *cooked;
     if(!args.empty() && args[0]=="cook-tree-nanite") {
       if(args.size()!=4 && args.size()!=5) {
@@ -1579,6 +1678,12 @@ int main(int argc, char** argv) {
                 << " removed, " << result.moved << " moved)\n";
       return 0;
       }
+    if(args.size()==4 && args[0]=="world-component-layer") {
+      const auto manifest=readWorldChunkManifest(path(1));
+      const auto base=WorldEntities::Catalogue::open(path(1)/"entities",manifest);
+      base.writeLayer(path(3),WorldEntities::Catalogue::open(path(2),manifest));
+      return 0;
+      }
     if(args.size()==4 && args[0]=="world-entities") {
       WorldEntities::writeStandalone(path(1),args[2],path(3));
       return 0;
@@ -1601,14 +1706,10 @@ int main(int argc, char** argv) {
     if(args.size()==3 && (args[0]=="zen" || args[0]=="verify-zen"))
       return BaseImport::convertZen(path(1),path(2),args[0]=="verify-zen");
     if(!args.empty() && args[0]=="pack-meshes") {
-#if CONTENT_CONVERT_PACKED_MESH
       if(args.size()!=4 || (args[3]!="raw" && args[3]!="meshopt"))
         throw std::runtime_error("usage: content-convert pack-meshes <base meshes dir> <cache dir or .gpa file> raw|meshopt");
-      PackedMesh::cookCache(path(1),path(2),args[3]=="meshopt");
+      ContentPrepare::packMeshes(path(1),path(2),args[3]=="meshopt");
       return 0;
-#else
-      throw std::runtime_error("pack-meshes requires the engine build of content-convert");
-#endif
       }
     if(args.size()==3 && (args[0]=="meshes" || args[0]=="verify-meshes"))
       return BaseImport::convertMeshes(path(1),path(2),args[0]=="verify-meshes");
@@ -1632,14 +1733,9 @@ int main(int argc, char** argv) {
       return BaseImport::convertPrograms(path(1),path(2),args[0]=="verify-programs");
     if(args.size()==3 && (args[0]=="outputunits" || args[0]=="verify-outputunits"))
       return BaseImport::convertOutputUnits(path(1),path(2),args[0]=="verify-outputunits");
-    if((args.size()==3 || args.size()==4) && args[0]=="outputunits-file") {
-      std::optional<GothicText::Codepage> encoding;
-      if(args.size()==4) {
-        if(args[3]=="windows-1250") encoding=GothicText::Codepage::Windows1250;
-        else if(args[3]=="windows-1251") encoding=GothicText::Codepage::Windows1251;
-        else throw std::runtime_error("outputunits-file expects windows-1250 or windows-1251");
-        }
-      return BaseImport::convertOutputUnitsFile(path(1),path(2),encoding);
+    if(args.size()>=3 && args[0]=="outputunits-file") {
+      const auto options = outputUnitOptions(args);
+      return BaseImport::convertOutputUnitsFile(path(1),path(2),options.encoding,options.version);
       }
     if(args.size()==3 && (args[0]=="audio" || args[0]=="verify-audio"))
       return BaseImport::convertAudio(path(1),path(2),args[0]=="verify-audio");
@@ -1647,7 +1743,7 @@ int main(int argc, char** argv) {
       return BaseImport::convertMusic(path(1),path(2),args[0]=="verify-music");
     if(args.size()==3 && (args[0]=="videos" || args[0]=="verify-videos"))
       return VideoData::convert(path(1),path(2),args[0]=="verify-videos");
-    if(args.size()==2 && (args[0]=="resolve-base" || args[0]=="resolve" || args[0]=="resolve-videos")) {
+    if((args.size()==2 || (args.size()==4 && args[2]=="--game")) && (args[0]=="resolve-base" || args[0]=="resolve" || args[0]=="resolve-videos")) {
       const auto installation=path(1);
       // Importers also write detailed reports to cout. Keep stdout exclusively for the result path.
       struct StdoutRedirect {
@@ -1657,44 +1753,58 @@ int main(int argc, char** argv) {
       std::ostream output(redirect.original);
       const auto progress=[](std::string_view message) { std::cerr << message << '\n'; };
       fs::path selected;
+      const auto* explicitBase=std::getenv("JIVAT_BASE");
+      const auto* fingerprint=std::getenv("JIVAT_BASE_FINGERPRINT");
+      const auto* videoFingerprint=std::getenv("JIVAT_VIDEOS_FINGERPRINT");
+      const bool pinned=args[0]=="resolve-videos" ? videoFingerprint!=nullptr :
+                        (explicitBase && *explicitBase) || (fingerprint && *fingerprint);
+      if(args.size()==4 && args[3].empty()) throw std::runtime_error("empty game");
+      const auto package=Provider::package(installation,args.size()==4 ? args[3] : "",args[0],pinned);
+      if(package && (!package->combined || args[0]=="resolve-base")) {
+        output << FileUtil::pathToUtf8(package->path) << std::endl;
+        return 0;
+        }
       BaseStore::Selection base;
-      if(args[0]!="resolve-videos") {
+      if(package && args[0]=="resolve") {
+        const auto identity=BaseStore::nativeCatalogIdentity(package->path,NativeBaseCatalog::catalogVersion);
+        base=BaseStore::resolve(installation,{},progress,[&](const auto& temporary) {
+          prepareProgramProjection(package->path,temporary,ProgramProjection::NativeCatalogs,true);
+          },{.projectedOnly=true,.catalogVersion=NativeBaseCatalog::catalogVersion},&identity);
+        }
+      else if(args[0]!="resolve-videos") {
         BaseImport::Files archives;
-        const auto* explicitBase=std::getenv("OPENGOTHIC_BASE");
-        const auto* fingerprint=std::getenv("OPENGOTHIC_BASE_FINGERPRINT");
         if((explicitBase && *explicitBase) || !fingerprint || !*fingerprint)
           for(const auto& archive:BaseImport::runtimeArchives(installation))
             if(!archive.mod) archives.emplace_back(archive.name,archive.size);
         if(args[0]=="resolve")
           base=resolveNativeBase(installation,archives,progress,explicitBase && *explicitBase);
         else
-          base=BaseStore::ensure(installation,archives,progress);
+          base=resolveCombined(installation,archives,progress);
+        }
+      if(args[0]!="resolve-videos") {
         if(base.publication.valid()) base.publication.get();
         selected=base.path;
-        if(args[0]=="resolve") {
-          const auto baseKey=BaseImport::readIdentity(selected).fingerprint;
-          WorldCook::prepareWorlds(selected,baseKey);
-#if CONTENT_CONVERT_PACKED_MESH
-          if(!std::getenv("OPENGOTHIC_PACKED_MESHES")) {
-            try {
-              BaseStore::preparePackedMeshes(baseKey,
-                [](const auto& file) { PackedMesh::openCache(file); },
-                [&](const auto& file) { PackedMesh::cookCache(selected/"content"/"meshes",file,true); });
-              }
-            catch(const std::exception& e) {
-              std::cerr << "PackedMesh: " << e.what() << ", using source assets if unavailable\n";
-              }
-            }
-#endif
-          }
+        if(args[0]=="resolve") ContentPrepare::prepareResolved(selected);
         }
-      const auto* videoFingerprint=std::getenv("OPENGOTHIC_VIDEOS_FINGERPRINT");
       const bool videosDisabled=args[0]=="resolve" && videoFingerprint && !*videoFingerprint;
       if(videosDisabled)
-        std::cerr << "video base: disabled by OPENGOTHIC_VIDEOS_FINGERPRINT\n";
+        std::cerr << "video base: disabled by JIVAT_VIDEOS_FINGERPRINT\n";
       else if(args[0]!="resolve-base") {
         try {
-          auto videos=BaseStore::ensureVideos(installation,progress);
+          BaseStore::Selection videos;
+          if(package) {
+            const auto source=installation/"videos";
+            videos=BaseStore::resolveVideos(installation,package->path,progress,{},[&](const auto& temporary) {
+              fs::copy_file(source/"videos.json",temporary/"videos.json");
+              for(const auto& entry:VideoData::readIndex(source))
+                fs::copy_file(source/entry.file,temporary/entry.file);
+              });
+            }
+          else {
+            videos=BaseStore::resolveVideos(installation,{},progress,{},
+              [&](const auto& out) { Provider::gothic2("videos",installation,out); },
+              [&] { return VideoData::identify(installation); });
+            }
           if(videos.publication.valid()) videos.publication.get();
           if(args[0]=="resolve-videos") selected=videos.path;
           else if(VideoData::readIndex(videos.path).empty())
@@ -1716,6 +1826,7 @@ int main(int argc, char** argv) {
       return BaseImport::verifyWorld(path(1),args[2],path(3),args.size()==5 ? path(4) : fs::path());
       }
     std::cerr << "usage: content-convert world|verify-world <gothic dir> <WORLD.ZEN> <dir> [override]\n"
+                 "       content-convert world-component-layer <base world dir> <replacement entities dir> <new components.wclayer>\n"
                  "       content-convert world-entities <standalone world dir> <provider> <new directory>\n"
                  "       content-convert check-vob-layer <base world dir> <layer.json> [content dir]\n"
                  "       content-convert check-vob-tree <base root> <tree.json> [content root]\n"
@@ -1726,17 +1837,18 @@ int main(int argc, char** argv) {
                  "       content-convert npc-snapshot|verify-npc-snapshot <ready base> <dir>\n"
                  "       content-convert programs|verify-programs <gothic dir> <dir>\n"
                  "       content-convert outputunits|verify-outputunits <gothic dir> <dir>\n"
-                 "       content-convert outputunits-file <OU.BIN|OU.DAT> <record.json> [windows-1250|windows-1251]\n"
+                 "       content-convert outputunits-file <OU.BIN|OU.DAT> <record.json> [windows-1250|windows-1251] [gothic1|gothic2]\n"
                  "       content-convert audio|verify-audio <gothic dir> <dir>\n"
                  "       content-convert music|verify-music <gothic dir> <dir>\n"
                  "       content-convert videos|verify-videos <gothic dir> <dir>\n"
-                 "       content-convert resolve-base|resolve-videos|resolve <gothic dir>\n"
+                 "       content-convert resolve-base|resolve-videos|resolve <directory> [--game gothic1|gothic2|gothic3]\n"
                  "       content-convert sources|verify-sources <gothic dir> <dir>\n"
                  "       content-convert base <gothic dir> <dir>\n"
                  "       content-convert no-programs-fixture <ready stock base> <new dir>\n"
                  "       content-convert native-base <ready stock base> <new dir>\n"
                  "       content-convert native-base-v3 <ready stock base> <new dir>\n"
                  "       content-convert formats\n"
+                 "       content-convert prepare <combined base>\n"
                  "       content-convert cook-tree-nanite <glb|firg> <materials.json> <out> [rig.json]\n" << StressBase::usage << WorldCook::usage <<
                  "       " << clusterLodCensusUsage <<
                  "       content-convert --self-test\n";

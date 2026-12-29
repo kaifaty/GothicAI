@@ -10,9 +10,10 @@ copied by whitelist into the repository's own layout, so the launcher finds ever
   scripts\windows\                       the entry points' PowerShell and Python helpers, Russian messages
   launcher\core, server, asr-service, tts-service, libs\chatgpt-auth, libs\gothic-common
                                          sources, pyproject.toml, uv.lock, .python-version (no tests)
-  OpenGothic\build\opengothic\           Gothic2Notr.exe and its app-local DLLs
-  OpenGothic\ai_bridge\storygraph\build\ storygraph.exe (native OU reader)
+  Jivat\build\jivat\           Gothic2Notr.exe and its app-local DLLs
+  Jivat\ai_bridge\storygraph\build\ storygraph.exe (native OU reader)
   tools\uv\                              the pinned official uv.exe and its licenses
+  sdk\content\validate.py                portable package reader
   licenses\                              the licenses of everything compiled in or shipped
 The tools archive keeps the original paths of content-convert.exe and the offline storygraph.exe.
 The Microsoft C++ runtime DLLs go beside the executables (app-local, from the Visual Studio redist
@@ -44,9 +45,8 @@ param(
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 
 $PythonProjects = @('launcher\core', 'server', 'asr-service', 'tts-service', 'libs\chatgpt-auth', 'libs\gothic-common')
-$Game = 'OpenGothic\build\opengothic'
-$Storygraph = 'OpenGothic\ai_bridge\storygraph\build'
-$LicenseName = '^(licen[cs]e|copying|notice|unlicense)([.\-_].*)?$|\.license$'
+$Game = 'Jivat\build\jivat'
+$Storygraph = 'Jivat\ai_bridge\storygraph\build'
 # build-only files, game data, saves, settings, keys, sign-ins, venvs, tests and the internal port briefs
 $Forbidden = '(?i)(\.(pdb|ilk|obj|lib|exp|pyc|pyo|sav|vdf|zen|log)$)' +
     '|(^|\\)(\.env[^\\]*|secrets\.toml|settings\.toml|chatgpt\.json|launcher\.json|ou\.bin|gothic\.dat' +
@@ -98,6 +98,7 @@ foreach ($project in $PythonProjects) {
 $gameDir = Join-Path $Root $Game
 Copy-FromRepo "$Game\Gothic2Notr.exe"
 Copy-FromRepo "$Game\native-catalog-version.txt"
+Copy-FromRepo 'sdk\content\validate.py'
 # NVIDIA's DLSS runtime of a -Dlss build is not ours to give out
 Get-ChildItem -LiteralPath $gameDir -Filter '*.dll' -File | Where-Object { $_.Name -notlike 'nvngx_*' } |
     ForEach-Object { Copy-FromRepo "$Game\$($_.Name)" }
@@ -142,15 +143,18 @@ function Add-License([string]$Source, [string]$Relative) {
     Copy-Into $Source "licenses\$Relative"
     $licenses.Add($Relative)
 }
-Add-License (Join-Path $Root 'OpenGothic\LICENSE') 'OpenGothic\LICENSE'
+Add-License (Join-Path $Root 'Jivat\LICENSE') 'Jivat\LICENSE'
+Add-License (Join-Path $Root 'Jivat\THIRD_PARTY_NOTICES.md') 'Jivat\THIRD_PARTY_NOTICES.md'
 Add-License (Join-Path $Root 'assets\engine-core\fonts\OFL.txt') 'ptserif\OFL.txt'
-Add-License (Join-Path $Root 'OpenGothic\common\utils\Unicode-LICENSE.txt') 'unicode\Unicode-LICENSE.txt'
-Add-License (Join-Path $Root 'OpenGothic\lib\VENDORED.md') 'OpenGothic\lib\VENDORED.md'
-$lib = Join-Path $Root 'OpenGothic\lib'
+Add-License (Join-Path $Root 'Jivat\common\utils\Unicode-LICENSE.txt') 'unicode\Unicode-LICENSE.txt'
+Add-License (Join-Path $Root 'Jivat\lib\VENDORED.md') 'Jivat\lib\VENDORED.md'
+Add-License (Join-Path $Root 'converters\zengin\vendor\ZenKit\license.md') 'converters\zengin\vendor\ZenKit\license.md'
+Add-License (Join-Path $Root 'converters\zengin\vendor\ZenKit\vendor\libsquish\LICENSE.txt') 'converters\zengin\vendor\ZenKit\vendor\libsquish\LICENSE.txt'
+$lib = Join-Path $Root 'Jivat\lib'
 Get-ChildItem -LiteralPath $lib -Recurse -File | Where-Object { $_.Name -match $LicenseName } |
-    ForEach-Object { Add-License $_.FullName "OpenGothic\lib\$(Get-Relative $_.FullName $lib)" }
+    ForEach-Object { Add-License $_.FullName "Jivat\lib\$(Get-Relative $_.FullName $lib)" }
 foreach ($fetched in 'ixwebsocket', 'directxshadercompiler') {  # linked into the game, or shipped beside it
-    $dep = Join-Path $Root "OpenGothic\build\_deps\$fetched-src"
+    $dep = Join-Path $Root "Jivat\build\_deps\$fetched-src"
     $found = @(Get-ChildItem -LiteralPath $dep -Recurse -File -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -match $LicenseName })
     if ($found.Count -eq 0) { throw "no license file in $dep" }
@@ -170,7 +174,7 @@ $source = Join-Path $OutDir 'SOURCE.txt'
 [System.IO.File]::WriteAllLines($source, @(
     "Built from $Repository at commit $Commit.",
     'The complete corresponding source of every binary here, including Tempest.dll with OpenAL Soft',
-    '(LGPL, OpenGothic\lib\Tempest\Engine\thirdparty\openal-soft\COPYING), is that commit of the repository;',
+    '(LGPL, Jivat\lib\Tempest\Engine\thirdparty\openal-soft\COPYING), is that commit of the repository;',
     'scripts\build-engine.ps1 rebuilds it.'
 ))
 Add-License $source 'SOURCE.txt'
@@ -180,6 +184,8 @@ Remove-Item -LiteralPath $source
 $gameStage = $stage
 $stage = $toolStage
 Copy-FromRepo "$Game\content-convert.exe"
+Copy-FromRepo "$Game\gothic2-import.exe"
+Copy-FromRepo "$Game\content-validate.py"
 Copy-FromRepo "$Storygraph\storygraph.exe"
 Copy-FromRepo 'LICENSE'
 foreach ($relative in $Game, $Storygraph) {
@@ -205,7 +211,7 @@ function Test-X64([string]$Path) {
 function Write-Archive([string]$ArchiveName, [string[]]$RequiredBinaries, [string[]]$RequiredFiles, [string]$PackagedUv) {
     $stage = Join-Path $OutDir $ArchiveName
     # refuse anything private or build-only
-    $files = @(Get-ChildItem -LiteralPath $stage -Recurse -File)
+    $files = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Force)
     $bad = @($files | Where-Object { (Get-Relative $_.FullName $stage) -match $Forbidden })
     if ($bad.Count -gt 0) { throw "not for the archive: $(($bad | ForEach-Object { Get-Relative $_.FullName $stage }) -join ', ')" }
 
@@ -261,6 +267,16 @@ function Write-Archive([string]$ArchiveName, [string[]]$RequiredBinaries, [strin
         uv = $PackagedUv
         files = $entries.Count
         binaries = $binaries
+        # Preserve the file count and binary dependency records. Cover scripts and notices too.
+        resources = @(
+            foreach ($file in @($files | Where-Object { $_.Extension -notin '.exe', '.dll' })) {
+                [ordered]@{
+                    path = (Get-Relative $file.FullName $stage).Replace('\', '/')
+                    bytes = $file.Length
+                    sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                }
+            }
+        )
         licenses = @($licenses | ForEach-Object { $_.Replace('\', '/') })
         verified = 'built and unit-tested on windows-2022; gameplay, graphics and microphone not yet tested on a real PC'
     }
@@ -272,21 +288,23 @@ function Write-Archive([string]$ArchiveName, [string[]]$RequiredBinaries, [strin
     return $zip, $manifestFile
 }
 
-$gameBinaries = @('OpenGothic/build/opengothic/Gothic2Notr.exe', 'OpenGothic/ai_bridge/storygraph/build/storygraph.exe',
+$gameBinaries = @('Jivat/build/jivat/Gothic2Notr.exe', 'Jivat/ai_bridge/storygraph/build/storygraph.exe',
                   'tools/uv/uv.exe')
 $gameFiles = @('Start-GothicAI.cmd', 'Setup-GothicAI.cmd', 'Prepare-GothicAI-Game.cmd', 'Check-Microphone.cmd',
-               'OpenGothic/build/opengothic/native-catalog-version.txt',
+               'Jivat/build/jivat/native-catalog-version.txt',
                'scripts/windows/game_profile.py', 'scripts/windows/microphone-check.ps1', 'server/uv.lock')
-$toolBinaries = @('OpenGothic/build/opengothic/content-convert.exe', 'OpenGothic/ai_bridge/storygraph/build/storygraph.exe')
+$toolBinaries = @('Jivat/build/jivat/content-convert.exe', 'Jivat/build/jivat/gothic2-import.exe', 'Jivat/ai_bridge/storygraph/build/storygraph.exe')
 try {
     $outputs = @(Write-Archive $Name $gameBinaries $gameFiles $UvVersion)
-    $outputs += @(Write-Archive $toolName $toolBinaries @() '')
+    $outputs += @(Write-Archive $toolName $toolBinaries @('Jivat/build/jivat/content-validate.py') '')
     $sums = foreach ($file in $outputs) {
         '{0}  {1}' -f (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path -Leaf $file)
     }
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     $checksums = Join-Path $packageWork 'SHA256SUMS'
     [System.IO.File]::WriteAllLines($checksums, [string[]]$sums, $utf8)
+    & python -I (Join-Path $PSScriptRoot '..\check_release_archives.py') $packageWork $Name
+    if ($LASTEXITCODE) { throw 'release archive validation failed' }
     Move-Item -LiteralPath ($outputs + $checksums) -Destination $OutDir -Force
 } finally {
     Remove-Item -LiteralPath $packageWork -Recurse -Force

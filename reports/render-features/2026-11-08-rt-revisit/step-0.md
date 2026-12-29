@@ -15,7 +15,7 @@ Conclusion: on 3080 tracing is cheap. Only the ray scene is expensive. The 1 ste
 
 ## Measurement method
 
-Ryzen, RTX 3080, Vulkan,  `perf.sh` build with profiler, `main` `5f12378d`. Window and frame 2560×1440 (`PERF_WINDOW=2560x1440`, `vid_res 0`), `OPENGOTHIC_GPU_PASSES=1`, five seats of the test bench in 4 perspective, one repeat.  GPU time is the sum of time of the timestamp command buffers. Passes - pairs of `BOTTOM_OF_PIPE` around each mark, they are not folded into `gpu_ns`.
+Ryzen, RTX 3080, Vulkan,  `perf.sh` build with profiler, `main` `5f12378d`. Window and frame 2560×1440 (`PERF_WINDOW=2560x1440`, `vid_res 0`), `JIVAT_GPU_PASSES=1`, five seats of the test bench in 4 perspective, one repeat.  GPU time is the sum of time of the timestamp command buffers. Passes - pairs of `BOTTOM_OF_PIPE` around each mark, they are not folded into `gpu_ns`.
 
 | Variant | Flags | What's included |
 |---|---|---|

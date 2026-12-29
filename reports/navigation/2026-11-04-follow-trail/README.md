@@ -23,23 +23,23 @@ Summary:
 
   The path itself is usually tracked according to the pure pursuit rule: the robot travels to a point on the path that lies at a given distance forward. The further away that point, the more the robot cuts corners; the closer it gets, the more it rocks.
 
-**Like we did** (`guidanceFor` in [`navdemos.cpp`](../../../OpenGothic/common/navdemos.cpp)):
+**Like we did** (`guidanceFor` in [`navdemos.cpp`](../../../Jivat/common/navdemos.cpp)):
 
 - the follow carrot stood straight from NPC to the object, 2,5 m to the object;
-- memory teacher ([`navmemoryteacher.cpp`](../../../OpenGothic/common/navmemoryteacher.cpp)) built to this point A* by near/far-card. The wall blocks the path only if the teacher has already seen it, and the unknown cell is 4 (). So around the corner, the plan stretched straight through the house;
+- memory teacher ([`navmemoryteacher.cpp`](../../../Jivat/common/navmemoryteacher.cpp)) built to this point A* by near/far-card. The wall blocks the path only if the teacher has already seen it, and the unknown cell is 4 (). So around the corner, the plan stretched straight through the house;
 - the teacher chose the pace by the observed movement of the goal: running further than 4 m, step closer to 3 m;
 - lively 03-follow-hero teacher held the strip 2–5 m 28,3% horizon ([kit](../2026-10-30-live-suite/README.md)).  v5 and HD also had 105 and 82 contact for 3 run  41% band and 55% ([pace-v5](../2026-11-04-pace-v5/README.md)).
 
 **What Engines and Tools Can Do** (coded):
 
-- **ray.** `DynamicWorld::navigationRay` — same ray as the eye ([`navigationeye.cpp`](../../../OpenGothic/common/game/navigationeye.cpp)). He sees the world, static and moving objects, NPC rigs and water, and does not see his own rig;
+- **ray.** `DynamicWorld::navigationRay` — same ray as the eye ([`navigationeye.cpp`](../../../Jivat/common/game/navigationeye.cpp)). He sees the world, static and moving objects, NPC rigs and water, and does not see his own rig;
 - **near-map** — 64×64 cells on 25 cm in the axes of the (body right = (−f.z, 0, f.x)). When reading, the turn transfers the cells pointwise, so on diagonals some of the cells are empty. The rule "every cell under the line is seen free" is not valid;
-- **carrot** ([`knownroads.cpp`](../../../OpenGothic/common/game/knownroads.cpp)): preventing 6 m along the broken, progress does not decrease. It is not touched; it is changed by a parallel task nav-carrot;
+- **carrot** ([`knownroads.cpp`](../../../Jivat/common/game/knownroads.cpp)): preventing 6 m along the broken, progress does not decrease. It is not touched; it is changed by a parallel task nav-carrot;
 - **gaps.** There is no field of view (cone) – it is one ray without a sector. It is impossible to know by the beam whose ring is touched, so getting into NPC no further than 80 cm from the object body is considered to be "seeing the object".
 
 ## Rules
 
- [`common/game/followtrail.*`](../../../OpenGothic/common/game/followtrail.h) module – pure geometry, without access to the world. The test bench in `guidanceFor` gives a beam of visibility and transmits the module the same near card that the student sees. There are no new network inputs, only carrots change.
+ [`common/game/followtrail.*`](../../../Jivat/common/game/followtrail.h) module – pure geometry, without access to the world. The test bench in `guidanceFor` gives a beam of visibility and transmits the module the same near card that the student sees. There are no new network inputs, only carrots change.
 
 1. **Vision** — one `navigationRay` beam from the eyes of the next (`navigationEyePose`) to the body of the object (legs + 100 cm). The object is visible if the beam did not hit or hit the NPC rig no further than 80 cm from this point.
 2. **Track.** A point is added when an object is visible and moved ≥25 cm from the last point. Until the object is visible, the last point seen remains the end of the trail. Memory is short: ≤40 m of track is stored. Progress is the projection of the next on the broken, it does not decrease; points passed are forgotten.
@@ -61,7 +61,7 @@ Summary:
 5. **Tempo.**  follow teacher always runs: v3 and v2 put `walk=0` on after their decision. Politics runs through imposed run pace as before.
 6. **Comparison.** `navdemos follow-guidance line` returns the previous straight carrot and the teacher's previous pace to measure "to" on the same binary. Default — `trail`.
 
-Student gets carrots through former fields (`carrot_direction`, `carrot_distance`, `beyond_known=0`). The module checks [contract](../../../OpenGothic/tests/followtrail_contract.cpp) `gothic-followtrail-contract` (`check-followtrail`):
+Student gets carrots through former fields (`carrot_direction`, `carrot_distance`, `beyond_known=0`). The module checks [contract](../../../Jivat/tests/followtrail_contract.cpp) `gothic-followtrail-contract` (`check-followtrail`):
 
 - the object goes around the wall and hides behind it; the next one is on the trail without a line of sight, and none of his carrots crosses the wall;
 - invisible positions do not fall behind;

@@ -1,0 +1,62 @@
+{
+  "southWorld": "OLDWORLD.ZEN", "boundaryZ": -45500, "margin": 100,
+  "portals": [
+    {"from":"NEWWORLD.ZEN", "to":"ADDONWORLD.ZEN", "entry":"START_ADDON"},
+    {"from":"ADDONWORLD.ZEN", "to":"NEWWORLD.ZEN", "entry":"EXIT_ADDON"}
+  ],
+  "routes": [
+    {
+      "start": "NW_PASS_ORKS_12",
+      "end": "WP_INTRO03",
+      "prefix": "REGION_ORE_",
+      "requiresMine": false,
+      "points": [[30630, 4890, -44700],
+                 [30650, 4930, -45500],
+                 [30650, 4960, -46300]],
+      "centerX": 30650,
+      "halfWidth": 600,
+      "halfDepth": 2000,
+      "northEntry": "START_NW_ORETRAIL_OW",
+      "southEntry": "START_OW_ORETRAIL",
+      "northTrigger": "OW_2_NW_ORETRAIL",
+      "southTrigger": "NW_2_OW_ORETRAIL"
+    },
+    {
+      "start": "NW_PASS_SECRET_17",
+      "end": "OW_VM_ENTRANCE",
+      "prefix": "REGION_MINE_",
+      "requiresMine": true,
+      "points": [[28540, 5404, -35655],
+                 [28095, 5404, -35790],
+                 [27756, 5404, -36100],
+                 [27558, 5404, -36512],
+                 [27514, 5404, -36959],
+                 [27597, 5404, -37560],
+                 [27786, 5320, -38600],
+                 [28010, 5080, -40500],
+                 [27710, 4800, -42500],
+                 [27830, 4420, -45500],
+                 [27940, 4120, -47300],
+                 [27595, 3850, -49600],
+                 [27900, 3730, -51400],
+                 [29150, 3750, -53700],
+                 [30200, 4020, -55500],
+                 [30350, 4210, -57700],
+                 [30710, 4310, -59500],
+                 [30740, 4330, -60200],
+                 [30620, 4330, -60780],
+                 [30360, 4330, -61150],
+                 [29956, 4330, -61315],
+                 [29635, 4332, -61327],
+                 [29328, 4347, -61201],
+                 [29028, 4378, -60935]],
+      "centerX": 27830,
+      "halfWidth": 600,
+      "halfDepth": 2000,
+      "northEntry": "START_NW_ABANDONEDMINE_OW",
+      "southEntry": "START_OW_ABANDONEDMINE",
+      "northTrigger": "OW_2_NW_ABANDONEDMINE",
+      "southTrigger": "NW_2_OW_ABANDONEDMINE"
+    }
+  ]
+}
