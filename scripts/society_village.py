@@ -137,6 +137,8 @@ def main():
     inherit_shift = not (args.delivery or args.field_shift or args.export_market)
     if args.mentoring and not (inherit_shift or args.skilled_shift):
         parser.error("--mentoring requires inherited or explicit skilled field shifts")
+    if args.mentoring and args.shift_pay in ("mixed", "food"):
+        parser.error("--mentoring requires cash wages")
     paired = args.profile == "paired"
     if paired and args.seed is not None and args.seed not in SEEDS:
         parser.error("paired requires seed 1, 41 or 73")

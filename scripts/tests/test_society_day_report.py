@@ -308,6 +308,7 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
 
     for options in (["--profile", "experimental", "--export-market", "--export-policy", "closed"],
                     ["--mentoring"], ["--profile", "experimental", "--delivery", "--mentoring"],
+                    ["--profile", "experimental", "--field-shift", "--skilled-shift", "--shift-pay", "food", "--mentoring"],
                     ["--profile", "experimental", "--field-shift", "--mentoring"]):
         monkeypatch.setattr(sys, "argv", ["village", "--runner", "day", "--out", str(tmp_path / "conflict"), *options])
         with pytest.raises(SystemExit):

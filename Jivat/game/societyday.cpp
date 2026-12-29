@@ -369,8 +369,8 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--work-trial requires --access, economic_memory, private_hiring and no duty trial");
     if(skilledShift && !fieldShift)
       throw std::runtime_error("--skilled-shift requires --field-shift");
-    if(mentoring && !skilledShift)
-      throw std::runtime_error("--mentoring requires --skilled-shift");
+    if(mentoring && (!skilledShift || (shiftPay && *shiftPay!="cash")))
+      throw std::runtime_error("--mentoring requires --skilled-shift and cash wages");
     if(shiftPay && (!fieldShift || (*shiftPay!="cash" && *shiftPay!="food" && *shiftPay!="mixed") ||
                     w.config.social.baseMealPrice<1 || w.config.social.baseMealPrice>(Society::HireMax-Society::HireBase)/2))
       throw std::runtime_error("--shift-pay requires cash, food or mixed, --field-shift and a representable two-meal wage");
