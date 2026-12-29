@@ -5,6 +5,7 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 | Feature | How to disable | Module | Verification | Document |
 |---|---|---|---|---|
 | Prepare world and model caches without the original installation | Omit `prepare` | `Jivat/tools/prepare/` | Run `content-convert prepare <base>` twice and compare cache modification times | [Offline preparation](../world-streaming.md#offline-preparation) |
+| Gothic I Old Camp sample | Omit the provider | [Importer](../../converters/gothic1/) | `python3 -I converters/gothic1/check.py PACKAGE` | [Build and scope](../asset-migration-converter.md#gothic-i-old-camp-sample) |
 | Standalone Gothic II package, loss report and [launcher import](../asset-migration-converter.md#launcher-import) | Omit the command or use a ready package. Select the provider with `prepare DIR --game` | [Importer](../../converters/gothic2/), [shared content libraries](../../sdk/content/native/) | Run `package.py`, validate the package and compare the combined base with the same edition | [Instructions](../asset-migration-converter.md#standalone-gothic-ii-package) |
 | Portable content validator | Omit the command | `sdk/content/validate.py` | `python3 -I sdk/content/validate.py sdk/content/example` | [Contract](../../sdk/content/README.md) |
 | Interrupted personal field work in Society Lab | Disable `social.strict_economy` | `common/society/{sim,social,snapshot}.cpp` | `gothic-society-social-contract` and paired village runs | [Field work](../society-sim.md#interrupted-field-work-2925) |
