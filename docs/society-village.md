@@ -11,17 +11,17 @@ python3 scripts/society_village.py --runner "$DAY" --out cook --profile experime
 python3 scripts/society_village.py --runner "$DAY" --out solo --profile experimental --hearth control
 ```
 
-- `current` is [v3](#current-v3). Both layouts cook and harvest for themselves. Assigned uses skilled field shifts at the posted bid and adds seller 6 with evening clerk 29 and no checkout aid. Free retains delivery contracts and has no designated seller. Use `--profile experimental --counter solo` for daytime civic sales only, or `--profile experimental --delivery` for v2. Add `--counter off` to delivery for v1. By default `experimental` inherits v3. Override only the rule being studied. The two examples keep cooking and solo production respectively. Control switches retain diagnostics. Omitting all overrides must reproduce current simulation files.
+- `current` is [v4](#current-v4). Both layouts cook and harvest for themselves. Assigned uses skilled field shifts at the posted bid and adds seller 6 with evening clerk 29 and no checkout aid. Free retains delivery contracts and uses [local demand](#local-demand-and-hiring-3162) without a designated seller. Use `--profile experimental --counter solo` for daytime civic sales only, or `--profile experimental --demand-plan shelf` for v3, add `--delivery` for v2. Add `--counter off` to delivery for v1. By default `experimental` inherits v4. Override only the rule being studied. The two examples keep cooking and solo production respectively. Control switches retain diagnostics. Omitting all overrides must reproduce current simulation files.
 - `reference` reproduces the [#3038 contract-credit arm](society-sim.md#annual-transfer-decision-3038) without either switch. For an immutable replay use revision `13de64320e7480f4144eadad97b7efd9692abae1` for both executables. The input test pins the two SHA-256 digests from #3038. Future runner changes must also be compared with the archived outputs since identical inputs alone do not freeze behavior.
 - `--profile paired` preserves [#2773](society-sim.md#paired-village-protocol-2773), including the older three seeds, four modes and CSV schema. Use the raw runner for the separate historical policies below. Other experiments, the game and Khorinis do not inherit these village defaults.
-- `comparison.csv` records the profile, resolved food, seller, counter, aid, pay and export settings at days 7, 30 and the final day. Each `SEED/full/LAYOUT` holds generated inputs and reports. With `--access`, `society-critical.csv` counts world person-seconds per need over the preceding day using five-minute left endpoints for present, living people with needs. Needs can overlap. Do not equate these samples with exact journal crossings.
+- `comparison.csv` records the profile, resolved food, seller, counter, aid, pay, demand and export settings at days 7, 30 and the final day. Each `SEED/full/LAYOUT` holds generated inputs and reports. With `--access`, `society-critical.csv` counts world person-seconds per need over the preceding day using five-minute left endpoints for present, living people with needs. Needs can overlap. Do not equate these samples with exact journal crossings.
 
 ### Generated inputs
 
 - `--pair` fixes the village at 30. Both groups share the same graph, private homes, speeds, field access, cards and personal supplies. Everyone has guild 0. Free residents have only a neutral home routine. Assigned occupations come from explicit schedules and a merchant list. `social.uniform_start` gives everyone the configured wallet and rations plus one nonfood good, with zero shop food. Omit it or set it false for the original shop capital, food and producer bonuses.
 - Keep `scenario.json` and replay with the same seed, policy and revision. `cards.json` supplies six traits. [society_village.py](../scripts/society_village.py) maps farming, trade and local knowledge from `skills.json` to `social.farming_skill`, `social.trade_skill` and `social.local_knowledge` by resident ID. Craft is unused.
 
-**Historical commands.** Through #3130, `current` in the logs below means v1. On the v3 runner replay those profiles with `--profile experimental --counter off` and keep any other experimental overrides. Add `--delivery` unless testing field shifts. Raw day commands are unchanged.
+**Historical commands.** Through #3130, `current` in the logs below means v1. On the v4 runner add `--demand-plan shelf` to experimental replays through #3161. Replay v1 with `--profile experimental --demand-plan shelf --counter off` and keep any other experimental overrides. Add `--delivery` unless testing field shifts. Raw day commands are unchanged.
 
 ## Inventory before consolidation (#3149)
 
@@ -653,3 +653,109 @@ Annual totals, mean Gini and poverty share use [v1 definitions](#by-world). Refe
 Neither layout lost an annual pass. All twelve v3 villages still fail #3131 criteria. In #3162 test whether repeated demand raises realized margins before spending money on retention. In #3164 compare the wage forms again on skilled hours. Explicit `--field-shift` alone replays fixed hours in both layouts. Add `--skilled-shift` to test skilled hours in both. The historical export trial still implies delivery, so compare it with `--delivery` and report that change of baseline.
 
 **Profile replay.** All twelve default years matched their selected arms byte for byte in the seed directories. Both layouts of 101 reproduced default, explicit current, inherited experimental, v2, fixed and skilled outputs. The historical control and paired profiles retain their original contract rules.
+
+## Local demand and hiring (#3162)
+
+**Before the run.** With v3 and the shelf rule, independent deliveries usually arrive before a shop reaches its two-portion trigger. Expect a short history of paid sales and funded failures to reveal additional profitable work after day two. If recent deliveries already cover demand or stockouts are actually cash and service failures, payroll should stay near zero. Compare a three-day forecast with the existing rule on identical inputs, separate observed requests from hidden needs and track realized margins, supply, spoilage and severe hunger. Require exact ledgers, time and replay. Adopt by layout only with more paid work after day two and sustained food access, without higher severe counts, individual losses of 365 hours or more, or a comparable cost shifted to other needs. Evaluate the throughput and margin prediction separately from annual transfer.
+
+**Design.** At `39a84b9e44b6ed98d7a9fe5dd232fb2a2796279a` run the village command above twice with `--profile experimental --demand-plan shelf` and `--profile experimental --demand-plan history` in fresh directories. Both start with assigned skilled shifts plus the municipal relay and free delivery. No exports, wage overrides, checkout grants or dated inventory. The first-hour emergency posting is identical. The control keeps the two-portion reorder point.
+
+**Information.** [Anupindi, Dada and Gupta](https://ideas.repec.org/a/inm/ormksc/v17y1998i4p406-423.html) study substitution during vending stockouts. Here the seller can observe attempted purchases, but residents can also trade elsewhere or never approach a shop. Expect sales alone to miss some demand. At settlement count shelf meals and bulk portions. A funded stock refusal replaces that buyer's previous unfilled request at this shop for the day. A sale clears it. Unavailable service and insufficient funds are separate attempt counts and never enter the forecast. This does not infer demand from menus, hidden hunger, other shops, future orders or ration use.
+
+**Reading society-demand.csv.** One row per active shop at daily review. Day d closes realized sales, unfilled portions, cash and service failures, independent deliveries and actual owner output. Forecast for d+1 rounds up the mean of sold plus outstanding funded portions over at most three completed days. Expected independent arrivals round down the matching supply mean. Score against the next observation. This is a forecast of visible demand only. The shelf rule is a stock threshold, so use yesterday's observed demand as the naive forecast on each path.
+
+**Choice.** Shelf inventory loses one portion at review above half the capacity under the undated village rule. The reserve is measured after weekly loss. The target protects the six-portion bulk buffer when the forecast is positive and keeps two portions otherwise, capped at shelf capacity. Deduct usable shelf stock, reserve and funded slots once, then expected independent arrivals. The wallet excludes escrow. Compare one lot's conservative proceeds after levy (lower of bulk or two meals) to the current bid, two-slot cash commitment and owner time valued at the wage for the skill-adjusted harvest duration. A small residual of one or two can justify one cheaper owner block. Only actual uninterrupted field work stocks it, with no second wage or personal cargo. A residual and forecast both at least three can fund two hires. Otherwise accept affordable lots as needed or wait. Buying is a bid, not an instant delivery. Pause describes the closing decision. Spot bids can still fill gaps in accessible shelf stock after allowing for funded slots and planned owner work, unless the daily affordability check disabled purchases. Reserve releases only below two portions. Consignment and stock constraints still apply.
+
+**Recheck.** The first comparison counted pending orders at review, when yesterday's contracts normally had already closed. Between reviews a spot purchase could still cover the same target as newly funded slots. Count two portions per remaining slot when accepting spot bids as well, without blocking delivery against that slot. Recheck both layouts against v3. Expect the largest changes around new hires and no effect on a shop without an active posting.
+
+**Results.** At `39a84b9` assigned hunger rose to 5,723.33 hours. Counting posted slots at purchase in `7b849deb80517dfa581cd413bd43544f2842c015` reduced this to 5,606.17. Free totals held. Below, shelf is v3 and forecast is history after the correction. All 24 strict Teacher years passed the daily accounting checks. The shelf outputs match archived v3 simulation files except for the new demand report. History replayed seed 101 byte for byte. No artificial demand entered these worlds. The social contract separately switches sales from six to zero and back for three days each.
+
+| Seed | Arm | Hunger h 7/30/365 | Poor % | Gini | Gross | Loss | Work h | Price | Lots | Other needs h (sleep/social/water/work/leisure/safety/faith) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| assigned 1 | shelf | 0.8/32.0/525.4 | 5.55 | 0.678 | 43477.4 | 10663 | 58008 | 6.28 | 14785 | 169.7/5.1/26.0/7902.6/1.7/0.0/0.0 |
+| assigned 1 | forecast | 0.8/21.9/618.2 | 5.91 | 0.668 | 42837.2 | 10122 | 57881 | 6.32 | 14615 | 201.3/0.6/23.3/8206.0/2.3/0.0/0.0 |
+| assigned 41 | shelf | 0.3/163.5/1388.2 | 10.68 | 0.745 | 40751.5 | 8999 | 58270 | 6.17 | 12860 | 175.0/2.9/27.7/10185.3/5.1/0.0/0.0 |
+| assigned 41 | forecast | 0.8/101.7/1053.4 | 9.40 | 0.735 | 40327.6 | 8617 | 58252 | 6.29 | 13037 | 159.2/0.1/27.0/10065.3/1.8/0.0/0.0 |
+| assigned 73 | shelf | 1.1/131.1/1173.2 | 10.71 | 0.722 | 42054.3 | 9703 | 58354 | 6.16 | 13011 | 209.3/3.1/20.6/7235.5/2.4/0.0/0.0 |
+| assigned 73 | forecast | 0.4/104.2/1100.9 | 8.71 | 0.716 | 41296.7 | 9005 | 58273 | 6.23 | 13438 | 166.5/4.1/27.0/7604.7/2.3/0.0/0.0 |
+| assigned 101 | shelf | 2.6/121.7/1465.5 | 10.19 | 0.694 | 43692.1 | 10890 | 58964 | 6.14 | 14101 | 178.8/4.7/52.6/9160.7/3.0/0.0/0.0 |
+| assigned 101 | forecast | 4.1/78.8/1561.6 | 7.48 | 0.682 | 43580.9 | 10884 | 58872 | 6.38 | 13886 | 188.3/7.6/51.0/9762.3/1.6/0.0/0.0 |
+| assigned 102 | shelf | 1.1/14.1/598.7 | 4.60 | 0.650 | 42399.8 | 10007 | 58079 | 6.32 | 14201 | 134.0/44.7/28.6/9797.3/5.0/0.0/0.0 |
+| assigned 102 | forecast | 1.2/11.9/812.6 | 3.63 | 0.663 | 40773.1 | 8520 | 58104 | 6.37 | 13531 | 119.2/153.0/34.6/9755.3/3.2/0.0/0.0 |
+| assigned 103 | shelf | 3.0/25.9/324.3 | 5.81 | 0.661 | 41918.9 | 10259 | 58582 | 6.22 | 14427 | 170.6/3.5/62.3/9829.2/0.8/0.0/0.0 |
+| assigned 103 | forecast | 0.8/16.8/459.5 | 4.50 | 0.651 | 41992.3 | 10484 | 58071 | 6.36 | 13866 | 162.7/3.7/58.9/8549.5/3.4/0.0/0.0 |
+| free 1 | shelf | 0.2/6.2/17939.2 | 65.66 | 0.807 | 36241.8 | 9822 | 49268 | 6.24 | 3648 | 5.7/5.6/20.0/15618.1/1.7/0.0/0.0 |
+| free 1 | forecast | 0.2/3.4/11987.2 | 53.98 | 0.789 | 37452.4 | 9751 | 49020 | 6.36 | 5503 | 7.1/4.2/17.3/11413.1/1.2/0.0/0.0 |
+| free 41 | shelf | 0.0/62.1/17443.8 | 60.03 | 0.868 | 35183.6 | 9592 | 49398 | 6.14 | 3996 | 10.9/1.2/11.8/19699.0/1.5/0.0/0.0 |
+| free 41 | forecast | 0.1/103.4/5595.4 | 44.12 | 0.751 | 37889.4 | 9434 | 49007 | 6.58 | 7278 | 1.9/0.2/12.2/13199.2/1.8/0.0/0.0 |
+| free 73 | shelf | 0.8/30.0/17774.0 | 60.08 | 0.752 | 35378.7 | 9082 | 49480 | 6.25 | 4444 | 7.1/3.7/19.8/17032.6/4.4/0.0/0.0 |
+| free 73 | forecast | 0.3/48.2/8763.0 | 48.16 | 0.780 | 37139.4 | 8884 | 49312 | 6.82 | 6823 | 5.7/2.8/10.8/13239.3/1.1/0.0/0.0 |
+| free 101 | shelf | 0.6/1.5/20358.3 | 64.32 | 0.798 | 35577.7 | 8785 | 49476 | 6.30 | 3962 | 3.5/6.7/14.8/16217.3/1.0/0.0/0.0 |
+| free 101 | forecast | 0.1/5.2/18732.6 | 60.88 | 0.788 | 36026.6 | 8861 | 49478 | 6.53 | 4367 | 3.9/27.1/19.0/16572.1/1.7/0.0/0.0 |
+| free 102 | shelf | 0.2/6.0/19300.2 | 63.42 | 0.770 | 35791.9 | 9159 | 49505 | 6.10 | 3527 | 5.7/17.0/17.9/16984.5/0.2/0.0/0.0 |
+| free 102 | forecast | 0.1/20.8/11511.8 | 55.65 | 0.779 | 37343.4 | 9476 | 49277 | 6.52 | 4840 | 8.7/16.2/14.7/12460.3/1.5/0.0/0.0 |
+| free 103 | shelf | 0.7/1.6/20122.3 | 70.71 | 0.806 | 34698.2 | 9437 | 49525 | 6.11 | 2994 | 5.1/11.1/15.9/19333.9/1.6/0.0/0.0 |
+| free 103 | forecast | 1.3/24.2/9909.3 | 52.21 | 0.775 | 37000.4 | 9810 | 49228 | 6.49 | 5309 | 5.2/5.4/12.7/15710.8/0.3/0.0/0.0 |
+
+Use the same definitions and archived #3038 reference as #3161. Severe means at least 365 hunger hours per resident. Poor days sum daily seven-day poverty flags. Gini is averaged over six worlds. Gross is food equivalent, loss includes spoilage and lots cover the wider market. Needs can overlap.
+
+| Layout | Arm | Hunger h 7/30/365 | Severe | Poor days | Poor % | Gini | Gross | Loss | Work h | Price | Lots | Other needs h (sleep/social/water/work/leisure/safety/faith) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| assigned | shelf | 8.83/488.25/5475.25 | 0 | 5206 | 7.92 | 0.692 | 254294.1 | 60521 | 350257 | 6.22 | 83385 | 1037.3/64.0/217.7/54110.6/17.9/0.0/0.0 |
+| assigned | forecast | 8.00/335.25/5606.17 | 1 | 4340 | 6.61 | 0.686 | 250807.7 | 57632 | 349455 | 6.33 | 82373 | 997.1/169.0/221.8/53943.0/14.6/0.0/0.0 |
+| free | shelf | 2.42/107.33/112937.92 | 147 | 42073 | 64.04 | 0.800 | 212871.9 | 55877 | 296652 | 6.19 | 22571 | 37.9/45.3/100.2/104885.4/10.4/0.0/0.0 |
+| free | forecast | 2.08/205.25/66499.25 | 81 | 34493 | 52.50 | 0.777 | 222851.6 | 56216 | 295323 | 6.55 | 34120 | 32.5/55.8/86.7/82594.8/7.6/0.0/0.0 |
+| assigned | reference | 4.1/1282.8/39049.58 | 25 | – | 8.94 | 0.70 | 258184.5 | 68033 | 350580 | 6.20 | 89378 | 1045.3/122.7/215.7/55267.4/15.4/0/0 |
+| free | reference | 2.3/717.2/811012.08 | 180 | – | 65.09 | 0.84 | 157808.8 | 75366 | 301504 | 6.12 | 24263 | 17.9/2376.8/84.7/252572.1/0.6/0/0 |
+
+**Private contracts.** Paid hours follow actual work intervals of paid jobs intersected with each window. Margin is gross shop receipts including consignment sales less levy, goods purchases, remittances to consignors and private job payments. Shop 6 and other retail receipts below exclude consignment, as does the forecast. It excludes imputed owner time and the public clerk.
+
+| Layout | Arm | Shops with hires / matched shops | Hires | Field hours | Accepted lots | h / lot | Payroll | Shelf sales / lost (portions) | Revenue / purchases / levy | Margin |
+|---|---|---|---|---|---|---|---|---|---|---|
+| assigned | shelf | 12 / 12 | 14 | 13.507 | 14 | 0.965 | 94 | 39281 / 2967 | 222853 / 150387 / 31997 | 40375 |
+| assigned | forecast | 12 / 12 | 25 | 22.463 | 26 | 0.864 | 148 | 38440 / 2208 | 203145 / 131596 / 28883 | 42518 |
+| free | shelf | 6 / 6 | 11 | 13.264 | 9 | 1.474 | 63 | 5670 / 597 | 34136 / 22351 / 5204 | 6518 |
+| free | forecast | 2 / 6 | 5 | 4.786 | 4 | 1.197 | 26 | 5904 / 357 | 35429 / 20642 / 5117 | 9644 |
+
+| Layout | Arm | Total field h | Paid contract h | Field h after day 2 | Paid h days 3–7 / 3–30 / 3–365 | Jobs / workers with paid work after day 2 | Coins paid after day 2 | Last hire (s) | Last pay day | End escrow |
+|---|---|---|---|---|---|---|---|---|---|---|
+| assigned | shelf | 13.507 | 13.507 | 0.000 | 0.000 / 0.000 / 0.000 | 0 / 0 | 0 | 49391 | 1 | 0 |
+| assigned | forecast | 22.463 | 22.463 | 8.956 | 3.330 / 5.330 / 8.956 | 10 / 8 | 54 | 12483630 | 145 | 0 |
+| free | shelf | 13.264 | 10.251 | 2.257 | 2.257 / 2.257 / 2.257 | 2 / 2 | 14 | 206131 | 3 | 0 |
+| free | forecast | 4.786 | 3.786 | 4.786 | 1.668 / 3.786 / 3.786 | 4 / 3 | 26 | 829455 | 10 | 0 |
+
+| Layout | Arm | Hires / done / paid people | Latest hire (s) / pay day | Private coins + portions | Eaten worker / other | Counter h / due / paid / missed | 29 gross / work h / hunger h | Shop 6 / other retail receipts |
+|---|---|---|---|---|---|---|---|---|
+| assigned | shelf | 14 / 13 / 12 | 49391 / 1 | 94 + 0 | 0 / 0 | 2017.9 / 12105 / 12105 / 0 | 8410.1 / 7381.5 / 263.7 | 20072 / 183437 |
+| assigned | forecast | 25 / 21 / 19 | 12483630 / 145 | 148 + 0 | 0 / 0 | 2071.0 / 12424 / 12424 / 0 | 8651.9 / 7469.5 / 231.7 | 15120 / 186073 |
+| free | shelf | 11 / 9 / 7 | 206131 / 3 | 63 + 0 | 0 / 0 | 0.0 / 0 / 0 / 0 | 6586.9 / 9261.5 / 4867.5 | 4995 / 27085 |
+| free | forecast | 5 / 4 / 3 | 829455 / 10 | 26 + 0 | 0 / 0 | 0.0 / 0 / 0 / 0 | 7045.1 / 9450.5 / 3687.0 | 5387 / 29498 |
+
+**Observed changes.** Score shop days 4–365 after three observations. A drop halves visible demand or more from at least four portions. Rebound reaches the pre-drop level the next day. These subsets depend on the arm. MAE compares yesterday's three-day projection and yesterday's demand against today's sales plus funded shortfall. Report outstanding portions and empty closes as totals, excess above the history target after loss, cash margin and paid hours as daily means.
+
+| Layout | Arm | Event | Days | MAE history / naive | Short / empty | Excess | Margin | Paid h |
+|---|---|---|---|---|---|---|---|---|
+| assigned | shelf | all | 4344 | 3.105 / 3.786 | 5 / 509 | 1.982 | 9.332 | 0.000 |
+| assigned | shelf | drop | 423 | 5.998 / 8.348 | 0 / 0 | 3.314 | 3.376 | 0.000 |
+| assigned | shelf | rebound | 97 | 5.258 / 9.804 | 0 / 0 | 2.546 | 17.041 | 0.000 |
+| assigned | forecast | all | 4344 | 2.775 / 3.355 | 12 / 1308 | 0.234 | 9.813 | 0.002 |
+| assigned | forecast | drop | 330 | 7.142 / 9.200 | 0 / 1 | 0.894 | 1.773 | 0.009 |
+| assigned | forecast | rebound | 79 | 4.722 / 9.987 | 2 / 0 | 0.241 | 23.544 | 0.000 |
+| free | shelf | all | 2172 | 1.216 / 1.380 | 0 / 0 | 3.607 | 3.037 | 0.000 |
+| free | shelf | drop | 121 | 4.975 / 6.529 | 0 / 0 | 5.223 | 3.231 | 0.000 |
+| free | shelf | rebound | 34 | 3.559 / 6.794 | 0 / 0 | 6.147 | 12.118 | 0.000 |
+| free | forecast | all | 2172 | 1.292 / 1.500 | 2 / 860 | 0.713 | 4.447 | 0.001 |
+| free | forecast | drop | 165 | 4.073 / 5.600 | 0 / 1 | 0.855 | 1.970 | 0.013 |
+| free | forecast | rebound | 37 | 3.730 / 6.378 | 0 / 0 | 0.054 | 18.243 | 0.000 |
+
+Assigned history recorded 3,841 pauses, 482 buy decisions, 16 owner plans and five postings over this window. Free recorded 2,098, 62, 11 and one respectively. Owners actually supplied 26 and 18 portions. Cash and unavailable attempts moved from 4/3,748 to 6/3,746 assigned and 0/739 to 1/561 free. Three-day smoothing beats persistence within each path but free forecast error rises across arms. Empty closes increase even where sales rise. The rule buys less speculative stock and accepts the risk of missing a later buyer.
+
+## Current v4
+
+**Free adopts history.** Hunger rose at day 30 but fell by 46,438.67 hours at year end. Across 180 residents, 164 gained and 16 lost. Sixty-seven left severe hunger and 101/5 entered it. Nobody lost another 365 hours. At the first divergence in 101 the shelf shop locked 14 coins at day one close and history skipped that posting. Worst loss 101/20 went from 708.83 to 1,040 hours despite buying 328 bulk portions versus 280 and receiving 1,229 versus 1,040 in goods and peer sales. Household outflow rose from 24 to 511, intake from 65 to 301, food eaten fell from 791 to 756 and urgent menus without quotes rose from 881 to 1,353. Check access and household sharing before assuming wage relief reaches this resident. Neither arm paid them private contract wages.
+
+Sales and margin rose and shop loss fell. Overall paid hours fell. After day two two workers on seed 73 gave way to three workers on 102 and 103, with no pay beyond day ten. This supports a food access improvement but cannot establish sustained employment or isolate the effect of any single procurement action.
+
+**Assigned keeps the shelf rule.** In seed 1 cargo sales diverged on day two (21 versus 18). History generated paid work after day two only on 101 and 103. Margin improved but shelf sales fell, hunger rose 130.92 hours, social need rose 105 hours and 101/21 became severe. Of 180 residents 87 improved, 89 worsened and four tied. Best change 73/26 saved 204 hours. Worst loss 101/28 rose from 83.75 to 226.33 hours. No additional loss reached 365 hours. Neither layout gained or lost an annual pass. All twelve selected worlds still fail the transfer criteria.
+
+**Replay and next test.** All twelve default years reproduced the selected outputs. Seed 101 matched explicit current and inherited experimental, and both forced rules replayed. Export and mixed skilled pay completed separate 14-day smoke runs. For #3163 compare finite external orders with matched delivery rules and measure household displacement. For #3164 separate recurring public service from sporadic field work. Reserve independent worlds and transfer for #3131.

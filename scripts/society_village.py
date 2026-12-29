@@ -112,6 +112,7 @@ def main():
     parser.add_argument("--hearth", choices=("control", "cook"), help="experimental override")
     parser.add_argument("--pantry", choices=("control", "solo"), help="experimental override")
     parser.add_argument("--counter", choices=("off", "solo", "relay"), help="assigned village counter override")
+    parser.add_argument("--demand-plan", choices=("shelf", "history"), help="compare shelf and local demand planning")
     parser.add_argument("--export-market", action="store_true", help="weekly foreign buyer with finite funds")
     contracts = parser.add_mutually_exclusive_group()
     contracts.add_argument("--delivery", action="store_true", help="use v2 delivery contracts in both layouts")
@@ -126,7 +127,8 @@ def main():
     if args.skilled_shift and not args.field_shift:
         parser.error("--skilled-shift requires --field-shift")
     if args.profile != "experimental" and (
-            args.hearth or args.pantry or args.counter or args.delivery or args.field_shift or args.export_market):
+            args.hearth or args.pantry or args.counter or args.delivery or args.field_shift or args.export_market or
+            args.demand_plan):
         parser.error("only --profile experimental accepts overrides")
     paired = args.profile == "paired"
     if paired and args.seed is not None and args.seed not in SEEDS:
@@ -163,6 +165,9 @@ def main():
                     skilled = inherited or args.skilled_shift
                     shift = inherited or args.field_shift
                     labor = ["--field-shift"] if shift else []
+                    plan = (args.demand_plan or ("history" if layout == "free" else "shelf")) if rules else "off"
+                    if plan != "off":
+                        labor.extend(["--demand-plan", plan])
                     if skilled:
                         labor.append("--skilled-shift")
                     if args.shift_pay:
@@ -178,7 +183,7 @@ def main():
                             result.update(profile=args.profile, hearth=rules.get("hearth", "off"),
                                           pantry=rules.get("pantry", "off"), counter=counter, civic_seller=seller,
                                           meal_aid=False, export_market=args.export_market, field_shift=shift,
-                                          skilled_shift=skilled,
+                                          skilled_shift=skilled, demand_plan=plan,
                                           shift_pay=args.shift_pay or ("bid" if shift else "delivery"))
                             result.update({k: files["config.json"]["social"][k] for k in (
                                 "market_exchange", "economic_memory", "households", "private_hiring",

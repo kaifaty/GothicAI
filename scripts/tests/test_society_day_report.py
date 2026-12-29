@@ -240,11 +240,13 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
         ("default", [], "relay"),
         ("current", ["--profile", "current"], "relay"),
         ("inherit", ["--profile", "experimental"], "relay"),
+        ("shelf", ["--profile", "experimental", "--demand-plan", "shelf"], "relay"),
+        ("history", ["--profile", "experimental", "--demand-plan", "history"], "relay"),
         ("solo", ["--profile", "experimental", "--counter", "solo"], "solo"),
         ("shift", ["--profile", "experimental", "--field-shift"], "relay"),
         ("skilled", ["--profile", "experimental", "--field-shift", "--skilled-shift"], "relay"),
-        ("v2", ["--profile", "experimental", "--delivery"], "relay"),
-        ("v1", ["--profile", "experimental", "--delivery", "--counter", "off"], "off"),
+        ("v2", ["--profile", "experimental", "--delivery", "--demand-plan", "shelf"], "relay"),
+        ("v1", ["--profile", "experimental", "--delivery", "--counter", "off", "--demand-plan", "shelf"], "off"),
         ("export", ["--profile", "experimental", "--export-market"], "relay"),
         ("reference", ["--profile", "reference"], "off"),
         ("paired", ["--profile", "paired"], "off"),
@@ -258,12 +260,21 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
             for cmd, row in zip(calls, csv.DictReader(stream), strict=True):
                 counter = expected if cmd[-1].name == "assigned" else "off"
                 assert row.get("counter", "off") == counter
-                skilled = name == "skilled" or (name in ("default", "current", "inherit", "solo") and
-                                                cmd[-1].name == "assigned")
+                inherited = name in ("default", "current", "inherit", "solo", "shelf", "history")
+                skilled = name == "skilled" or (inherited and cmd[-1].name == "assigned")
                 assert ("--skilled-shift" in cmd) == skilled
                 assert ("--field-shift" in cmd) == (skilled or name == "shift")
                 if name != "paired":
                     assert row["skilled_shift"] == str(skilled)
+                plan = "history" if cmd[-1].name == "free" else "shelf"
+                if name in ("shelf", "v1", "v2", "history"):
+                    plan = "history" if name == "history" else "shelf"
+                if name in ("reference", "paired"):
+                    plan = "off"
+                assert row.get("demand_plan", "off") == plan
+                assert ("--demand-plan" in cmd) == (plan != "off")
+                if plan != "off":
+                    assert cmd[cmd.index("--demand-plan") + 1] == plan
                 assert "--meal-aid" not in cmd
                 if counter == "off":
                     assert "--counter" not in cmd and "--civic-seller" not in cmd

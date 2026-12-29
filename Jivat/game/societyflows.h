@@ -207,7 +207,7 @@ class FlowReport {
       }
     };
 
-  std::ofstream out, residents, market, contracts, freshness, duty, prices, critical;
+  std::ofstream demand, out, residents, market, contracts, freshness, duty, prices, critical;
   DayDurations durations;
   std::vector<Stocks> opening;
   int64_t treasury;
@@ -410,6 +410,7 @@ class FlowReport {
       balances.push_back(s.gold[i]);
       for(auto c:columns)
         sum.*c.value += sim.flows[i].*c.value;
+      sum.ownLots += sim.flows[i].ownLots;
       sum.fieldLots += sim.flows[i].fieldLots;
       sum.exportLots += sim.flows[i].exportLots;
       sum.exportRevenue += sim.flows[i].exportRevenue;
@@ -436,6 +437,8 @@ class FlowReport {
       out << ",,,";
     for(auto c:columns)
       out << ',' << sum.*c.value;
+    if(sim.planDemand)
+      out << ',' << sum.ownLots;
     if(sim.fieldShift)
       out << ',' << sum.fieldLots;
     if(sim.exportBudget>=0) {
@@ -478,6 +481,12 @@ class FlowReport {
         treasury(sim.s.social.treasuryGold), poorDays(sim.world->npcs.size()), activity(poorDays.size()) {
       if(sim.hearthKind==NoKind)
         columns = columns.first(columns.size()-1);
+      if(sim.trackDemand) {
+        demand.exceptions(std::ios::failbit | std::ios::badbit);
+        demand.open(dir/"society-demand.csv",std::ios::binary);
+        demand << "day,shop,sold,shortfall,cash,closed,incoming,shelf,reserve,due_loss,committed,wallet,wage,net,"
+                  "forecast,expected,target,own_cost,made,action\n";
+        }
       out.exceptions(std::ios::failbit | std::ios::badbit);
       duty.exceptions(std::ios::failbit | std::ios::badbit);
       duty.open(dir/"society-duty.csv",std::ios::binary);
@@ -525,6 +534,8 @@ class FlowReport {
              "critical_person_sec,critical_max_sec,treasury,required_sec,covered_sec,vacant_sec";
       for(auto c:columns)
         out << ',' << c.name;
+      if(sim.planDemand)
+        out << ",own_lots";
       if(sim.fieldShift)
         out << ",field_lots";
       if(sim.exportBudget>=0)
@@ -554,6 +565,12 @@ class FlowReport {
       }
 
     void mark(Sim& sim, Time elapsed, Time end) {
+      for(const auto& d:sim.demandLog)
+        demand << d.day << ',' << d.shop << ',' << d.sold << ',' << d.shortfall << ',' << d.cash << ',' << d.closed
+               << ',' << d.incoming << ',' << d.shelf << ',' << d.reserve << ',' << d.dueLoss << ',' << d.committed
+               << ',' << d.wallet << ',' << d.wage << ',' << d.net << ',' << d.forecast << ',' << d.expected
+               << ',' << d.target << ',' << d.ownCost << ',' << d.made << ',' << d.action << '\n';
+      sim.demandLog.clear();
       if(sim.counter.shop!=NoNpc && elapsed<end)
         detail::sampleCounter(sim);
       if(sim.traceMarket) {
@@ -623,7 +640,7 @@ class FlowReport {
               throw std::runtime_error("supply order mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
             }
           if(now.gold!=before.gold+f.goldDelta() || now.food!=before.food+f.foodDelta() ||
-             now.cargo!=before.cargo+f.harvested-f.fieldLots-f.exportLots-f.cooked-f.cargoSold-f.cargoSpoiled-f.peerSold-f.deposited+f.returned || now.cargo>now.goods ||
+             now.cargo!=before.cargo+f.harvested-f.ownLots-f.fieldLots-f.exportLots-f.cooked-f.cargoSold-f.cargoSpoiled-f.peerSold-f.deposited+f.returned || now.cargo>now.goods ||
              now.goods!=before.goods+f.goodsDelta() || now.shop!=before.shop+f.shopDelta())
             throw std::runtime_error("flow mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
           expected += f.treasuryDelta(config.strictEconomy);

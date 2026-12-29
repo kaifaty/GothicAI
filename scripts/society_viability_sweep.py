@@ -73,6 +73,8 @@ def score(daily, start, end):
     direct = delta("food_made") + gather
     made = direct + 2 * delta("harvested")
     ready = direct + 2 * sum(delta(k) for k in ("cargo_sold", "peer_sold", "consigned_sales"))
+    if "own_lots" in daily[end]:
+        ready += 2 * delta("own_lots")
     if "field_lots" in daily[end]:
         ready += 2 * delta("field_lots")  # paid output went straight to the employer
     if "cooked" in daily[end]:

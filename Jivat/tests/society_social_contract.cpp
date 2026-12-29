@@ -2826,6 +2826,48 @@ int main() {
           const auto field = uint16_t(std::find(market.stateNames.begin(),market.stateNames.end(),"ZS_PICK_FP")-
                                       market.stateNames.begin());
           if(!reserve) {
+            {
+            Society::ShopDemand history;
+            // Each observation influences only the next day. A three-day drought clears the forecast.
+            const int expected[] = {6,6,6,4,2,0,2,4,6};
+            for(unsigned day=0;day<9;++day) {
+              history.sold = day>=3 && day<6 ? 0 : 6;
+              Society::DemandDay row;
+              history.close(row);
+              check(row.forecast==expected[day],"forecast follows a fall and recovery without future orders");
+              }
+            auto owner = town;
+            owner.trackDemand = owner.planDemand = true;
+            auto& plan = owner.demand[0];
+            plan.own = true;
+            plan.target = 4;
+            owner.s.now += 3600;
+            Society::detail::socialOnNeedFilled(owner,0,field,3600);
+            Society::detail::socialOnNeedFilled(owner,0,field,3600);
+            check(owner.s.social.merchantFood.at(0)==2 && owner.flows[0].ownLots==1 &&
+                  owner.flows[0].harvested==1 && !owner.flows[0].workPay && plan.made==2,
+                  "one owner block supplies the shelf once without wages or duplicate cargo");
+            auto requests = town;
+            requests.trackDemand = requests.planDemand = true;
+            const auto meal = Society::SocialAction::TradeBuyMeal;
+            requests.s.social.gold[6] = 40;
+            actAtShop(requests,meal,0,6);
+            actAtShop(requests,meal,0,6);
+            const auto& observed = requests.demand.at(0);
+            check(observed.refused.size()==1 && observed.refused.at(6)==1 && !observed.sold,
+                  "repeated funded requests for an unavailable meal count once");
+            requests.s.social.merchantFood[0] = 2;
+            actAtShop(requests,meal,0,6);
+            check(observed.refused.empty() && observed.sold==1 && requests.flows[0].shopMeals==1,
+                  "serving a waiting buyer replaces the refusal with a single actual sale");
+            requests.s.social.gold[5] = 0;
+            actAtShop(requests,meal,0,5);
+            requests.s.state[0] = sleepSt;
+            actAtShop(requests,meal,0,6);
+            check(observed.cash==1 && observed.closed==1 && observed.refused.empty() && observed.sold==1 &&
+                  requests.s.social.merchantFood.at(0)==1,
+                  "cash and service failures are distinct and add no funded demand");
+            }
             auto shift = town;
             auto& ledger = shift.s.social;
             ledger.goodsStock[5] = ledger.foodCargo[5] = 1;

@@ -186,7 +186,7 @@ int usage() {
   std::fprintf(stderr,"usage: gothic-society-day --world <export.json> --out <dir> [--days N] [--seed S] [--config <config.json>] "
                       "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only "
                       "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] [--export-market] [--field-shift [--skilled-shift] [--shift-pay cash|food|mixed]] "
-                      "[--civic-seller <npc_key> [--counter solo|relay] [--meal-aid]] "
+                      "[--demand-plan shelf|history] [--civic-seller <npc_key> [--counter solo|relay] [--meal-aid]] "
                       "[--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
   }
@@ -208,7 +208,7 @@ int main(int argc, char** argv) {
   bool reliefTrial = false;
   bool fieldShift = false, skilledShift = false, exportMarket = false;
   bool mealAid = false;
-  std::optional<std::string> civicSeller, counter, hearth, pantry, shiftPay;
+  std::optional<std::string> civicSeller, counter, hearth, pantry, shiftPay, demandPlan;
   unsigned long days = 1;
   unsigned long long seed = 0;
   for(int i=1; i<argc; ++i) {
@@ -249,6 +249,8 @@ int main(int argc, char** argv) {
       workTrial = true;
     else if(std::strcmp(argv[i],"--shift-pay")==0 && hasValue && !shiftPay)
       shiftPay = argv[++i];
+    else if(std::strcmp(argv[i],"--demand-plan")==0 && hasValue && !demandPlan)
+      demandPlan = argv[++i];
     else if(std::strcmp(argv[i],"--export-market")==0 && !exportMarket)
       exportMarket = true;
     else if(std::strcmp(argv[i],"--field-shift")==0 && !fieldShift)
@@ -328,11 +330,13 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--shift-pay requires cash, food or mixed, --field-shift and a representable two-meal wage");
     if(exportMarket && (fieldShift || w.config.social.foodLifetime))
       throw std::runtime_error("--export-market requires undated goods and delivery contracts");
-    if((fieldShift || exportMarket) && (!access || w.npcs.size()!=30 || w.people!=30 || !w.config.social.marketExchange ||
+    if(demandPlan && ((*demandPlan!="shelf" && *demandPlan!="history") || w.config.social.foodLifetime || !w.config.social.strictEconomy))
+      throw std::runtime_error("--demand-plan requires shelf or history, strict economy and undated goods");
+    if((fieldShift || exportMarket || demandPlan) && (!access || w.npcs.size()!=30 || w.people!=30 || !w.config.social.marketExchange ||
                       !w.config.social.economicMemory || !w.config.social.privateHiring || !w.config.social.harvestContracts ||
                       !w.config.social.supplyOrders || shock || dutyTrial || priceTrial || workTrial || mealTrip ||
                       (civicSeller && !counter) || mealAid || reliefTrial))
-      throw std::runtime_error("Field and export trials require --access, 30 residents, exchange, memory, private hiring, "
+      throw std::runtime_error("Field, export and demand trials require --access, 30 residents, exchange, memory, private hiring, "
                                "harvest contracts, supply orders and no unrelated trials");
     if(dutyTrial && (!flows || policy!="teacher" || !w.config.social.strictEconomy || shock ||
                      (*dutyTrial!="meal" && *dutyTrial!="handoff")))
@@ -384,6 +388,8 @@ int main(int argc, char** argv) {
       sim.exportBudget = Society::Sim::ExportPurse;
     sim.fieldShift = fieldShift;
     sim.skilledShift = skilledShift;
+    sim.trackDemand = demandPlan.has_value();
+    sim.planDemand = demandPlan=="history";
     sim.matchedPay = shiftPay.has_value();
     sim.shiftRations = shiftPay=="food" ? 2 : shiftPay=="mixed" ? 1 : 0;
     sim.pantryTrial = pantry.has_value();
