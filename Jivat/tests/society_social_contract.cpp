@@ -3751,7 +3751,11 @@ int main() {
             Society::detail::creditCounter(booth,s.now+600);
             trade(booth,5,0,Action::TradeBuyMeal,0);
             check(ss.merchantFood[0]==19 && ss.gold[1]==opening+5 && ss.treasuryGold==treasury-5 &&
-                  booth.flows[1].shiftPay==5,"close on time and round down 59 minutes of attendance once");
+                  booth.flows[1].shiftPay==5 && booth.counter.remainder==540,"close on time and carry unpaid minutes");
+            s.now += Society::DaySeconds-60;
+            Society::detail::creditCounter(booth,s.now+60);
+            check(booth.flows[1].shiftPay==6 && ss.gold[1]==opening+6 && !booth.counter.remainder,
+                  "one minute the next evening completes the outstanding coin");
           }
           const auto opening = ledger.treasuryGold;
           const auto price = Society::mealPrice(town,0);

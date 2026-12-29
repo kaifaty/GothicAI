@@ -1341,7 +1341,7 @@ struct Sim {
   // Optional day-runner experiments, disabled by empty vectors.
   struct {
     uint32_t shop=NoNpc, point=NoPoint, relief=NoNpc;
-    Time seconds=0;
+    Time seconds=0, remainder=0;
     } counter;
   std::vector<uint8_t> civicSellers;
   std::vector<Time> nextRelief;

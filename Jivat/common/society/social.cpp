@@ -2665,7 +2665,10 @@ void creditCounter(Sim& sim,Time until) {
   if(until<close)
     return;
   auto& ss = sim.s.social;
-  const auto wage = int32_t(c.seconds/600);
+  // A short visit still counts toward the next whole coin.
+  const auto earned = c.seconds+c.remainder;
+  const auto wage = int32_t(earned/600);
+  c.remainder = earned%600;
   if(wage && ss.treasuryGold>=wage) {
     ss.treasuryGold -= wage;
     ss.gold[c.relief] += wage;
