@@ -11,7 +11,7 @@ python3 scripts/society_village.py --runner "$DAY" --out cook --profile experime
 python3 scripts/society_village.py --runner "$DAY" --out solo --profile experimental --hearth control
 ```
 
-- `current` is [v5](#current-v5). Both layouts cook and harvest for themselves. Assigned uses skilled field shifts at the posted bid and adds seller 6 with evening clerk 29 and no checkout aid. Assigned also sells ready lots at [weekly pickup](#advance-export-orders-3163) with no raw reserve. Free retains delivery contracts and uses [local demand](#local-demand-and-hiring-3162) without a designated seller. Use `--profile experimental --counter solo` for daytime civic sales only, or `--profile experimental --export-policy closed` for v4, add `--demand-plan shelf` for v3, add `--delivery` for v2. Add `--counter off` to delivery for v1. By default `experimental` inherits v5. Override only the rule being studied. The two examples keep cooking and solo production respectively. Control switches retain diagnostics. Omitting all overrides must reproduce current simulation files.
+- `current` is [v6](#current-v6). Both layouts cook and harvest for themselves. Assigned uses skilled field shifts at the posted bid and adds seller 6 with [daily renewable evening shifts](#renewable-evening-service-3164) for 29 and 28 and no checkout aid. Assigned also sells ready lots at [weekly pickup](#advance-export-orders-3163) with no raw reserve. Free retains delivery contracts and uses [local demand](#local-demand-and-hiring-3162) without a designated seller. Use `--profile experimental --counter solo` for daytime civic sales only, or `--profile experimental --counter relay` for v5, add `--export-policy closed` for v4, add `--demand-plan shelf` for v3, add `--delivery` for v2. For v1 replace `--counter relay` with `--counter off` in the v2 command. By default `experimental` inherits v6. Override only the rule being studied. The two examples keep cooking and solo production respectively. Control switches retain diagnostics. Omitting all overrides must reproduce current simulation files.
 - `reference` reproduces the [#3038 contract-credit arm](society-sim.md#annual-transfer-decision-3038) without either switch. For an immutable replay use revision `13de64320e7480f4144eadad97b7efd9692abae1` for both executables. The input test pins the two SHA-256 digests from #3038. Future runner changes must also be compared with the archived outputs since identical inputs alone do not freeze behavior.
 - `--profile paired` preserves [#2773](society-sim.md#paired-village-protocol-2773), including the older three seeds, four modes and CSV schema. Use the raw runner for the separate historical policies below. Other experiments, the game and Khorinis do not inherit these village defaults.
 - `comparison.csv` records the profile, resolved food, seller, counter, aid, pay, demand and export settings at days 7, 30 and the final day. Each `SEED/full/LAYOUT` holds generated inputs and reports. With `--access`, `society-critical.csv` counts world person-seconds per need over the preceding day using five-minute left endpoints for present, living people with needs. Needs can overlap. Do not equate these samples with exact journal crossings.
@@ -21,7 +21,7 @@ python3 scripts/society_village.py --runner "$DAY" --out solo --profile experime
 - `--pair` fixes the village at 30. Both groups share the same graph, private homes, speeds, field access, cards and personal supplies. Everyone has guild 0. Free residents have only a neutral home routine. Assigned occupations come from explicit schedules and a merchant list. `social.uniform_start` gives everyone the configured wallet and rations plus one nonfood good, with zero shop food. Omit it or set it false for the original shop capital, food and producer bonuses.
 - Keep `scenario.json` and replay with the same seed, policy and revision. `cards.json` supplies six traits. [society_village.py](../scripts/society_village.py) maps farming, trade and local knowledge from `skills.json` to `social.farming_skill`, `social.trade_skill` and `social.local_knowledge` by resident ID. Craft is unused.
 
-**Historical commands.** Through #3130, `current` in the logs below means v1. On the v5 runner use `--export-policy closed` for pre-export experiments unless using legacy `--export-market`. Also add `--demand-plan shelf` to experimental replays through #3161. Replay v1 with `--profile experimental --export-policy closed --demand-plan shelf --counter off` and keep any other experimental overrides. Add `--delivery` unless testing field shifts. Raw day commands are unchanged.
+**Historical commands.** Through #3130, `current` in the logs below means v1. On the v6 runner add `--counter relay` to replay the v2–v5 appointment unless testing another counter rule. Use `--export-policy closed` for pre-export experiments unless using legacy `--export-market`. Also add `--demand-plan shelf` to experimental replays through #3161. Replay v1 with `--profile experimental --export-policy closed --demand-plan shelf --counter off` and keep any other experimental overrides. Add `--delivery` unless testing field shifts. Raw day commands are unchanged.
 
 ## Inventory before consolidation (#3149)
 
@@ -931,3 +931,123 @@ In free 1 the advance rule raised harvest from 324 to 325 lots by day seven, wit
 **Attendance hypothesis.** In the first comparison weekly covered 2,031.88 hours versus 1,801.34 daily and 2,408.97 appointed. Weekly had 905 no-shows in 2,037 appointments. The calendar changes where the routine goes, but a signed commitment has no weight in the Teacher's next menu. After the accounting recheck, give the funded counter routine priority only within the shift, with enough time left to arrive, no ongoing chosen activity and no critical non-work need. Compare each term to its previous rule. Expect more staffed time and fewer cancellations. If absences persist, check actual menu availability and prior activities. Reject a rollout that buys attendance by shifting severe hunger or comparable harm to other needs. Track public spending and displaced earnings.
 
 **Work accounting hypothesis.** Signed priority at `fd140fbde0c090877c52887e8540a3229d668c55` reduced weekly hunger by 803.50 hours against v5 but critical work need rose by 1,557.8 hours. The counter uses an idle standing state even while actually serving. Test credit for verified service at settlement, using the existing two-hour work fill of the village field and yard. No extra pay, production or credit for travel or missed hours. Expect less unmet work and fewer competing tasks. If hunger or severe counts rise, examine who lost access and reject unsafe defaults. Keep the existing sampled work-state metric separate from exact attended counter hours for comparison with historical runs.
+
+**Intermediate checks.** All rows use six assigned villages. The replenishment fix at `e912d8c36ba6f14b0734ee8932cdeec65659c1ac` left daily seed files unchanged and changed weekly. Scheduling alone left many signed shifts empty. Only the next two rows give the accepted shift priority over discretionary activities. The final experiment below also credits service toward the work need at 22:00.
+
+| Treatment | Term | Service h | Missed shifts | Wage | Hunger h | Severe | Poor days |
+|---|---|---|---|---|---|---|---|
+| Calendar only, before replenishment fix | Weekly | 2031.88 | 905 | 12196 | 6186.33 | 0 | 4551 |
+| Calendar only, corrected | Daily | 1801.34 | 958 | 10815 | 6494.42 | 1 | 4593 |
+| Calendar only, corrected | Weekly | 1924.85 | 910 | 11555 | 6821.75 | 0 | 5557 |
+| Priority only, corrected | Daily | 6874.30 | 83 | 41253 | 4860.08 | 0 | 3939 |
+| Priority only, corrected | Weekly | 6898.23 | 89 | 41395 | 4524.75 | 0 | 4247 |
+
+**Reading the comparison.** `current` in the tables is v5. The two contract arms use `2960957a59588821b5f06c6ac2efd19bfb10532f`. A decline includes unavailability and a skipped renewal after absence. A replacement is a change of contract holder. Worker changes count actual switches between attended shifts. Repeat signs after day two require at least one previous agreement with the same person. Missed shifts have zero credited seconds. Anything under four hours is partial, including time lost to normal travel. Idle hours cover all unstaffed time inside the 2,190 four-hour windows. Private field jobs are reported separately.
+
+For each clerk, report the mean and population standard deviation of weekly counter pay over 52 complete weeks, averaged across worlds. Zero weeks and days on which pay alone covers one or two meals at the configured base price are counts summed over worlds. This measures purchasing power, not actual access. Total receipts include local and external sales and private wages. Critical needs can overlap. Gross, local lots, severe hunger and prior net buyer definitions follow #3163.
+
+<details>
+<summary>Annual development worlds and critical hours at days 7, 30 and 365</summary>
+
+| World | Arm | Hunger h 7/30/365 | Severe | Poor days | Poor % | Gini | Gross | Loss | Work h | Price | Local lots | Other needs h (sleep/social/water/work/leisure/safety/faith) | Export lots / coins | Jobs done | Retail margin |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| assigned 1 | current | 0.75/14.92/564.92 | 0 | 503 | 4.59 | 0.699 | 43020.4 | 10466 | 57988 | 6.36 | 14759 | 224.8/12.7/28.8/8148.9/5.7/0.0/0.0 | 128 / 596 | 2 | 9174 |
+| assigned 1 | daily | 1.08/13.17/401.00 | 0 | 511 | 4.67 | 0.661 | 43905.5 | 11609 | 57872 | 6.39 | 15128 | 227.9/7.0/29.7/7626.9/2.7/0.0/0.0 | 130 / 598 | 2 | 9660 |
+| assigned 1 | weekly | 0.75/17.58/348.17 | 0 | 568 | 5.19 | 0.664 | 44174.0 | 11753 | 57794 | 6.36 | 14963 | 236.9/5.2/26.3/7114.6/2.8/0.0/0.0 | 130 / 596 | 2 | 9733 |
+| assigned 41 | current | 0.33/117.33/1672.50 | 0 | 1293 | 11.81 | 0.764 | 41992.4 | 10439 | 58256 | 6.18 | 12800 | 175.8/0.7/24.8/11222.8/4.4/0.0/0.0 | 122 / 598 | 2 | 5927 |
+| assigned 41 | daily | 0.75/29.58/965.25 | 0 | 1031 | 9.42 | 0.709 | 42668.3 | 11128 | 58171 | 6.28 | 13594 | 198.5/5.4/30.8/9498.6/8.9/0.0/0.0 | 127 / 597 | 2 | 7372 |
+| assigned 41 | weekly | 0.75/29.58/1016.08 | 0 | 997 | 9.11 | 0.708 | 42455.8 | 11035 | 58164 | 6.26 | 13598 | 194.0/6.8/27.0/9809.9/6.7/0.0/0.0 | 130 / 599 | 2 | 7360 |
+| assigned 73 | current | 1.08/110.08/1244.00 | 0 | 1037 | 9.47 | 0.746 | 41915.0 | 9784 | 58285 | 6.17 | 12981 | 237.0/0.7/26.4/7587.1/6.8/0.0/0.0 | 125 / 596 | 2 | 6721 |
+| assigned 73 | daily | 0.17/85.58/951.33 | 0 | 834 | 7.62 | 0.720 | 42603.8 | 10750 | 58199 | 6.30 | 13403 | 219.1/1.2/27.9/6895.4/3.2/0.0/0.0 | 128 / 596 | 2 | 8852 |
+| assigned 73 | weekly | 0.58/34.33/733.50 | 0 | 1046 | 9.55 | 0.722 | 42339.5 | 10418 | 58249 | 6.23 | 13611 | 204.6/2.4/25.0/6710.4/3.8/0.0/0.0 | 123 / 600 | 2 | 7990 |
+| assigned 101 | current | 2.58/35.92/907.50 | 0 | 861 | 7.86 | 0.707 | 43760.7 | 11114 | 58794 | 6.16 | 14074 | 160.9/2.2/49.8/8891.0/2.2/0.0/0.0 | 126 / 596 | 2 | 6147 |
+| assigned 101 | daily | 1.17/25.42/1155.25 | 0 | 625 | 5.71 | 0.686 | 44082.8 | 11472 | 58836 | 6.18 | 14468 | 175.7/3.0/64.0/8941.8/8.3/0.0/0.0 | 126 / 597 | 2 | 7449 |
+| assigned 101 | weekly | 1.17/29.25/938.67 | 0 | 621 | 5.67 | 0.686 | 44005.9 | 11032 | 58753 | 6.16 | 14652 | 173.4/4.8/54.9/8006.8/5.2/0.0/0.0 | 129 / 599 | 2 | 6859 |
+| assigned 102 | current | 1.08/25.50/654.92 | 0 | 428 | 3.91 | 0.690 | 42282.8 | 10046 | 57982 | 6.41 | 13816 | 147.0/140.8/34.3/10164.8/2.5/0.0/0.0 | 129 / 598 | 2 | 8092 |
+| assigned 102 | daily | 0.00/22.33/562.92 | 0 | 327 | 2.99 | 0.653 | 42282.0 | 10464 | 57955 | 6.49 | 14698 | 141.2/117.4/37.9/9410.1/1.9/0.0/0.0 | 128 / 598 | 2 | 9938 |
+| assigned 102 | weekly | 0.00/25.42/672.92 | 0 | 440 | 4.02 | 0.655 | 42881.0 | 10995 | 57968 | 6.45 | 14313 | 154.7/53.2/43.2/8559.0/3.4/0.0/0.0 | 128 / 598 | 2 | 9263 |
+| assigned 103 | current | 3.00/20.75/284.42 | 0 | 551 | 5.03 | 0.680 | 42554.3 | 10909 | 58080 | 6.23 | 14564 | 169.9/3.5/72.7/8030.8/6.1/0.0/0.0 | 129 / 597 | 3 | 6307 |
+| assigned 103 | daily | 0.42/30.75/331.33 | 0 | 491 | 4.48 | 0.662 | 42158.7 | 10487 | 58217 | 6.20 | 14285 | 171.2/3.8/71.6/8025.4/8.3/0.0/0.0 | 127 / 596 | 3 | 5699 |
+| assigned 103 | weekly | 0.58/50.42/581.75 | 0 | 619 | 5.65 | 0.670 | 42558.5 | 11103 | 58300 | 6.22 | 14088 | 175.9/4.7/82.4/9012.9/4.8/0.0/0.0 | 130 / 598 | 3 | 5352 |
+| free 1 | current | 0.17/3.42/11987.17 | 14 | 5911 | 53.98 | 0.789 | 37452.4 | 9751 | 49020 | 6.36 | 5503 | 7.1/4.2/17.3/11413.1/1.2/0.0/0.0 | 0 / 0 | 0 | 1487 |
+| free 1 | daily | 0.17/3.42/11987.17 | 14 | 5911 | 53.98 | 0.789 | 37452.4 | 9751 | 49020 | 6.36 | 5503 | 7.1/4.2/17.3/11413.1/1.2/0.0/0.0 | 0 / 0 | 0 | 1487 |
+| free 1 | weekly | 0.17/3.42/11987.17 | 14 | 5911 | 53.98 | 0.789 | 37452.4 | 9751 | 49020 | 6.36 | 5503 | 7.1/4.2/17.3/11413.1/1.2/0.0/0.0 | 0 / 0 | 0 | 1487 |
+| free 41 | current | 0.08/103.42/5595.42 | 5 | 4831 | 44.12 | 0.751 | 37889.4 | 9434 | 49007 | 6.58 | 7278 | 1.9/0.2/12.2/13199.2/1.8/0.0/0.0 | 0 / 0 | 0 | 1525 |
+| free 41 | daily | 0.08/103.42/5595.42 | 5 | 4831 | 44.12 | 0.751 | 37889.4 | 9434 | 49007 | 6.58 | 7278 | 1.9/0.2/12.2/13199.2/1.8/0.0/0.0 | 0 / 0 | 0 | 1525 |
+| free 41 | weekly | 0.08/103.42/5595.42 | 5 | 4831 | 44.12 | 0.751 | 37889.4 | 9434 | 49007 | 6.58 | 7278 | 1.9/0.2/12.2/13199.2/1.8/0.0/0.0 | 0 / 0 | 0 | 1525 |
+| free 73 | current | 0.33/48.17/8763.00 | 10 | 5274 | 48.16 | 0.780 | 37139.4 | 8884 | 49312 | 6.82 | 6823 | 5.7/2.8/10.8/13239.3/1.1/0.0/0.0 | 0 / 0 | 0 | 1861 |
+| free 73 | daily | 0.33/48.17/8763.00 | 10 | 5274 | 48.16 | 0.780 | 37139.4 | 8884 | 49312 | 6.82 | 6823 | 5.7/2.8/10.8/13239.3/1.1/0.0/0.0 | 0 / 0 | 0 | 1861 |
+| free 73 | weekly | 0.33/48.17/8763.00 | 10 | 5274 | 48.16 | 0.780 | 37139.4 | 8884 | 49312 | 6.82 | 6823 | 5.7/2.8/10.8/13239.3/1.1/0.0/0.0 | 0 / 0 | 0 | 1861 |
+| free 101 | current | 0.08/5.25/18732.58 | 24 | 6666 | 60.88 | 0.788 | 36026.6 | 8861 | 49478 | 6.53 | 4367 | 3.9/27.1/19.0/16572.1/1.7/0.0/0.0 | 0 / 0 | 0 | 1681 |
+| free 101 | daily | 0.08/5.25/18732.58 | 24 | 6666 | 60.88 | 0.788 | 36026.6 | 8861 | 49478 | 6.53 | 4367 | 3.9/27.1/19.0/16572.1/1.7/0.0/0.0 | 0 / 0 | 0 | 1681 |
+| free 101 | weekly | 0.08/5.25/18732.58 | 24 | 6666 | 60.88 | 0.788 | 36026.6 | 8861 | 49478 | 6.53 | 4367 | 3.9/27.1/19.0/16572.1/1.7/0.0/0.0 | 0 / 0 | 0 | 1681 |
+| free 102 | current | 0.08/20.83/11511.75 | 15 | 6094 | 55.65 | 0.779 | 37343.4 | 9476 | 49277 | 6.52 | 4840 | 8.7/16.2/14.7/12460.3/1.5/0.0/0.0 | 0 / 0 | 2 | 1566 |
+| free 102 | daily | 0.08/20.83/11511.75 | 15 | 6094 | 55.65 | 0.779 | 37343.4 | 9476 | 49277 | 6.52 | 4840 | 8.7/16.2/14.7/12460.3/1.5/0.0/0.0 | 0 / 0 | 2 | 1566 |
+| free 102 | weekly | 0.08/20.83/11511.75 | 15 | 6094 | 55.65 | 0.779 | 37343.4 | 9476 | 49277 | 6.52 | 4840 | 8.7/16.2/14.7/12460.3/1.5/0.0/0.0 | 0 / 0 | 2 | 1566 |
+| free 103 | current | 1.33/24.17/9909.33 | 13 | 5717 | 52.21 | 0.775 | 37000.4 | 9810 | 49228 | 6.49 | 5309 | 5.2/5.4/12.7/15710.8/0.3/0.0/0.0 | 0 / 0 | 2 | 1524 |
+| free 103 | daily | 1.33/24.17/9909.33 | 13 | 5717 | 52.21 | 0.775 | 37000.4 | 9810 | 49228 | 6.49 | 5309 | 5.2/5.4/12.7/15710.8/0.3/0.0/0.0 | 0 / 0 | 2 | 1524 |
+| free 103 | weekly | 1.33/24.17/9909.33 | 13 | 5717 | 52.21 | 0.775 | 37000.4 | 9810 | 49228 | 6.49 | 5309 | 5.2/5.4/12.7/15710.8/0.3/0.0/0.0 | 0 / 0 | 2 | 1524 |
+
+</details>
+
+| Layout | Arm | Hunger h 7/30/365 | Severe | Poor days | Poor % | Gini | Gross | Loss | Work h | Price | Local lots | Other needs h (sleep/social/water/work/leisure/safety/faith) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| assigned | current | 8.83/324.50/5328.25 | 0 | 4673 | 7.11 | 0.714 | 255525.6 | 62758 | 349386 | 6.26 | 82994 | 1115.5/160.6/236.8/54045.5/27.6/0.0/0.0 |
+| assigned | daily | 3.58/206.83/4367.08 | 0 | 3819 | 5.81 | 0.682 | 257701.1 | 65910 | 349250 | 6.31 | 85576 | 1133.7/137.7/261.9/50398.2/33.5/0.0/0.0 |
+| assigned | weekly | 3.83/186.58/4291.08 | 0 | 4291 | 6.53 | 0.684 | 258414.7 | 66336 | 349229 | 6.29 | 85225 | 1139.6/77.0/258.8/49213.7/26.8/0.0/0.0 |
+| free | current | 2.08/205.25/66499.25 | 81 | 34493 | 52.50 | 0.777 | 222851.6 | 56216 | 295323 | 6.55 | 34120 | 32.5/55.8/86.7/82594.8/7.6/0.0/0.0 |
+| free | daily | 2.08/205.25/66499.25 | 81 | 34493 | 52.50 | 0.777 | 222851.6 | 56216 | 295323 | 6.55 | 34120 | 32.5/55.8/86.7/82594.8/7.6/0.0/0.0 |
+| free | weekly | 2.08/205.25/66499.25 | 81 | 34493 | 52.50 | 0.777 | 222851.6 | 56216 | 295323 | 6.55 | 34120 | 32.5/55.8/86.7/82594.8/7.6/0.0/0.0 |
+| assigned | reference | 4.1/1282.8/39049.58 | 25 | – | 8.94 | 0.70 | 258184.5 | 68033 | 350580 | 6.20 | 89378 | 1045.3/122.7/215.7/55267.4/15.4/0/0 |
+| free | reference | 2.3/717.2/811012.08 | 180 | – | 65.09 | 0.84 | 157808.8 | 75366 | 301504 | 6.12 | 24263 | 17.9/2376.8/84.7/252572.1/0.6/0/0 |
+
+| Layout | Arm | Export lots / coins | Sellers | Hires / done / after day 2 | Rehires after day 2 / same shop | Paid h total / after day 2 | Last pay day | Payroll | Retail margin | Raw lots lost | Local ready | Shelf sales |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| assigned | current | 759 / 3581 | 149 | 14 / 13 / 0 | 0 / 0 | 13.507 / 0.000 | 1 | 94 | 42368 | 23727 | 206529.6 | 39707 |
+| assigned | daily | 766 / 3582 | 142 | 13 / 13 / 0 | 0 / 0 | 13.000 / 0.000 | 1 | 91 | 48970 | 24431 | 207275.1 | 43525 |
+| assigned | weekly | 770 / 3590 | 142 | 13 / 13 / 0 | 0 / 0 | 13.000 / 0.000 | 1 | 91 | 46557 | 24589 | 207672.7 | 42699 |
+| free | current | 0 / 0 | 0 | 5 / 4 / 5 | 1 / 1 | 3.786 / 3.786 | 10 | 26 | 9644 | 26234 | 170383.6 | 5904 |
+| free | daily | 0 / 0 | 0 | 5 / 4 / 5 | 1 / 1 | 3.786 / 3.786 | 10 | 26 | 9644 | 26234 | 170383.6 | 5904 |
+| free | weekly | 0 / 0 | 0 | 5 / 4 / 5 | 1 / 1 | 3.786 / 3.786 | 10 | 26 | 9644 | 26234 | 170383.6 | 5904 |
+
+| Layout | Contrast | Δ hunger h | Better / worse | Severe in / out | Lost ≥365 h | Worst loss h | Passes lost / gained | Prior net buyers | Buyer hunger h before / after |
+|---|---|---|---|---|---|---|---|---|---|
+| assigned | current → daily | -961.17 | 99 / 78 | 0 / 0 | 0 | 101/29 (+145.17) | 0 / 1 | 54 | 1411.42 / 1335.75 |
+| assigned | current → weekly | -1037.17 | 97 / 78 | 0 / 0 | 0 | 41/27 (+98.08) | 0 / 0 | 54 | 1411.42 / 1809.67 |
+| assigned | daily → weekly | -76.00 | 84 / 88 | 0 / 0 | 0 | 101/21 (+121.50) | 1 / 0 | 55 | 1192.08 / 1574.83 |
+| free | current → daily | +0.00 | 0 / 0 | 0 / 0 | 0 | 1/0 (+0.00) | 0 / 0 | 50 | 20694.83 / 20694.83 |
+| free | current → weekly | +0.00 | 0 / 0 | 0 / 0 | 0 | 1/0 (+0.00) | 0 / 0 | 50 | 20694.83 / 20694.83 |
+| free | daily → weekly | +0.00 | 0 / 0 | 0 / 0 | 0 | 1/0 (+0.00) | 0 / 0 | 50 | 20694.83 / 20694.83 |
+
+| Arm | Signed | Repeat signs after day 2 | Declines | Cancels | Replacements | Full / partial / absent / unassigned | Worker changes | Repeat service after day 2 | Staffed / idle h | Treasury pay | Shop 6 sales | Shop 6 margin |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| current | 0 | 0 | 0 | 0 | 0 | 0 / 1272 / 918 / 0 | 0 | 1263 | 2408.97 / 6351.03 | 14450 | 21443 | 6130 |
+| daily | 2185 | 2168 | 21 | 0 | 268 | 0 / 2111 / 74 / 5 | 260 | 2096 | 6868.99 / 1891.01 | 41218 | 37384 | 9690 |
+| weekly | 350 | 338 | 28 | 71 | 89 | 0 / 2099 / 79 / 12 | 91 | 2084 | 6813.85 / 1946.15 | 40890 | 36018 | 9428 |
+
+| Arm | Worker | Counter h | Pay | Paid days | Mean / SD per week | Zero weeks | Days covering one / two meals | Goods and peer receipts plus private and counter pay | Poor days | Hunger h | Gross |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| current | 28 | 0.00 | 0 | 0 | 0.00 / 0.00 | 312 | 0 / 0 | 14738 | 315 | 398.00 | 8949.7 |
+| current | 29 | 2408.97 | 14450 | 1254 | 46.21 / 23.04 | 17 | 1019 / 592 | 29683 | 94 | 237.42 | 8339.0 |
+| daily | 28 | 3904.89 | 23432 | 1188 | 74.87 / 51.27 | 60 | 1168 / 1100 | 32600 | 52 | 60.67 | 5383.8 |
+| daily | 29 | 2964.10 | 17786 | 921 | 56.89 / 50.31 | 87 | 896 / 835 | 30024 | 56 | 222.67 | 6904.2 |
+| weekly | 28 | 3826.98 | 22965 | 1171 | 73.41 / 56.41 | 108 | 1142 / 1081 | 32179 | 82 | 115.83 | 5695.2 |
+| weekly | 29 | 2986.87 | 17925 | 926 | 57.24 / 54.81 | 142 | 907 / 841 | 30570 | 110 | 269.08 | 7202.6 |
+
+**Time and money.** Reconciled daily wallets, goods, public funds, private shifts, exports and every contract in the 36 years. No overlapping private field labor for the two candidates, missed pay or outstanding commitments. Of 52,440 coins committed over daily terms, 41,218 went to workers and 11,222 were released. Weekly committed 58,224, paid 40,890, returned 5,952 on cancellation of 248 future shifts and released 11,382 for unattended time. Neither spent the full signed maximum. The contract test separately exercised insufficient funds, a repeated partial attendance callback, absence and replacement with prior earnings preserved.
+
+**First divergence.** In assigned 1 the new timetable and policy already changed day-one cargo sales from 11 to 13 versus v5. Daily and weekly paid the same 14 and 10 coins for 8,391 and 5,485 seconds on the first two evenings. Below two hours on evening two, daily offered the next shift to 28. Weekly kept 29. Evening three yielded 14,075 versus 13,019 staffed seconds. A signature is not attendance. All three groups lost some time even on attended evenings.
+
+**Who benefits.** Evening receipts at shop 6 rose from 7,859 coins for 1,310 portions to 21,861 for 3,712 daily and 21,050 for 3,559 weekly. Annual shop margin rose by 3,560 daily, but public pay rose by 26,768. Charging the full wage to the owner would leave a loss of 31,528. This is a public service and cannot establish the profitability of an equivalent private contract. No assigned field hire after day two emerged.
+
+**Who loses.** Under daily offers 73/28 earned 2,279 in new clerk pay. Their local sales receipts fell from 2,350 to 2,102, but bulk purchases rose from 580 to 900 portions and hunger fell by 189.17 hours. The worst loss was the original clerk 101/29 (+145.17 hours). Their pay fell from 2,961 to 2,419, meal purchases from 216 to 169 and local receipts from 2,054 to 1,710. Of 260 urgent menus without rations, 236 lacked a quote. Even across all six worlds the original clerk now has 87 weeks without counter pay versus 17 under the fixed appointment.
+
+## Current v6
+
+**Adopt daily renewal in assigned.** The daily rule reduced hunger by 961.17 hours, reduced poverty by 854 person-days, and brought 99 individual gains, 78 losses and three ties. No severe case appeared. Critical sleep and water rose 18.2 and 25.1 hours. Work need fell 3,647.25 hours. Free has no eligible vacancy and all its seed files matched v5.
+
+Weekly saved another 76 hunger hours over daily and reduced actual clerk switches from 260 to 91. It also left the two candidates with 250 unpaid weeks combined versus 147 daily, larger within-worker weekly pay deviations, 472 more poverty days across the village cohort and 55.14 fewer staffed hours. The net buyers identified under v5 got worse under weekly. Predictable tenure for one worker can lock the other out. Keep weekly as a comparison. The main improvement came from honoring accepted work, not the length of the promise.
+
+Assigned 103 passed all annual gates under daily. V5 missed the 5% poverty ceiling at 5.03%. Daily reached 4.48% with 22.83 closing versus 30.75 opening hunger hours, despite more annual hunger than v5. Weekly lost this pass at 5.65% poverty and 72.08 versus 50.42 hours. Eleven selected worlds still fail. No independent transfer claim follows. Before extending the arrangement to private firms under #2645, test whether actual revenue and avoided replacement costs cover the full wage. For #3131 check service funding and non-clerk food access on unseen worlds.
+
+**Replay.** All twelve v6 years matched the selected seed outputs byte for byte. Seed 101 reproduced default, explicit current, inherited experimental, forced v5 and both contract trials. Historical delivery completed a 14-day smoke run, and the legacy export trial with relay reproduced the previous 14 days.
