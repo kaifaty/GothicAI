@@ -365,6 +365,7 @@ struct SocialFlows {
   int64_t paidOrderAt=0, paidHireAt=0, paidWalkAt=0, paidRecoveryAt=0; // first payment
   int64_t homeFoodIn=0, homeFoodOut=0, homeGoldIn=0, homeGoldOut=0;
   int64_t homeJoined=0, homeLeft=0, homeWork=0;
+  int64_t soloWork=0, splitFood=0, splitGold=0; // Splits are included in homeFoodIn/homeGoldIn.
   int64_t jobOffers=0, jobStarted=0, jobDone=0, jobLapsed=0, jobRejected=0;
   int64_t jobCoinIn=0, jobCoinOut=0, jobFoodIn=0, jobFoodOut=0, learned=0, openedShop=0, leftService=0;
   int64_t shiftPay=0, shiftMiss=0, workPay=0, workMiss=0;

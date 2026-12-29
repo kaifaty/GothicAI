@@ -2686,6 +2686,8 @@ int main() {
           shared.config.social.privateHiring = hiring;
           auto family = Society::makeSim(shared,cfg);
           family.flows.resize(shared.npcs.size());
+          family.pantryTrial = true;
+          family.soloPantry = true;
           auto& stock = family.s.social;
           const auto daily = [&] {
             stock.nextDailyAt = Society::detail::toSimTime(family.s.now);
@@ -2728,6 +2730,20 @@ int main() {
           check(!stock.pool(5) && !stock.pool(6) && stock.gold[5]==3 && stock.gold[6]==27 &&
                 stock.foodStock[5]==2 && !stock.foodStock[6] && !Society::takeHomeRation(family,6),
                 "withdrawal splits the purse and leaves the odd ration with the remaining member");
+          check(family.flows[5].splitFood==1 && family.flows[6].splitFood==0 &&
+                family.flows[5].splitGold==3 && family.flows[6].splitGold==3 &&
+                family.flows[5].homeFoodIn==2 && family.flows[6].homeFoodIn==1 &&
+                diner.flows[5].splitGold==0,"a property return is distinct from a meal withdrawal");
+          Society::detail::socialOnNeedFilled(family,6,field,3600);
+          check(stock.foodStock[6]==2 && family.flows[6].soloWork==1 && !family.flows[6].homeWork &&
+                family.flows[6].foodMade==2 && !family.flows[6].harvested && !family.flows[6].workPay &&
+                stock.gold[6]==27,"a newly single worker keeps the two portions instead of selling or earning wages");
+          Society::upsertRelation(family,6,5,100,+120,+80,0);
+          daily();
+          check(stock.homes[5].partner==6 && stock.homes[5].food==2 && stock.foodStock[5]==1 &&
+                stock.foodStock[6]==1 && family.flows[6].homeJoined==2 && family.flows[6].homeLeft==1 &&
+                stock.gold[5]+stock.gold[6]+stock.homes[5].gold==30,
+                "rejoining pools one existing portion per partner and preserves total money");
 
           if(hiring) {
             auto loss = Society::makeSim(shared,cfg);
@@ -3714,6 +3730,28 @@ int main() {
                                       dated.stateNames.begin());
           const auto first = dated.startTime()+Society::DaySeconds-1;
           const auto second = first+1800;
+          {
+            auto solo = town;
+            solo.pantryTrial = true;
+            solo.soloPantry = true;
+            solo.s.social.homes.resize(dated.npcs.size());
+            solo.flows.resize(dated.npcs.size());
+            solo.s.now = first;
+            auto shortVisit = solo;
+            Society::detail::socialOnNeedFilled(shortVisit,2,field,3599);
+            check(!shortVisit.flows[2].soloWork && !shortVisit.s.social.foodStock[2],
+                  "a short field visit cannot fill a personal pantry");
+            Society::detail::socialOnNeedFilled(solo,2,field,3600);
+            solo.s.now += 3600;
+            Society::detail::socialOnNeedFilled(solo,2,field,3600);
+            check(solo.flows[2].soloWork==1 && solo.s.social.foodStock[2]==2 && solo.flows[2].harvested>0,
+                  "once stocked, the grower can harvest for sale again");
+            solo.s.now = first+policy.foodLifetime;
+            Society::detail::expireFood(solo);
+            check(!solo.s.social.foodStock[2] && solo.flows[2].foodSpoiled==2 && solo.s.social.foodCargo[2]>0,
+                  "personal portions expire without removing the younger crop");
+            Society::validateFoodDates(solo.s.social,solo.s.now,policy.foodLifetime);
+          }
           town.s.now = first;
           Society::detail::socialOnNeedFilled(town,2,field,1800);
           ++town.s.now;

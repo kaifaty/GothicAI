@@ -1328,6 +1328,7 @@ struct Cooking {
   };
 
 struct Sim {
+  bool pantryTrial=false, soloPantry=false;
   uint16_t hearthKind=NoKind;
   std::vector<Cooking> cooking;
   // Optional day-runner experiments, disabled by empty vectors.

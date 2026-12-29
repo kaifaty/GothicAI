@@ -925,6 +925,10 @@ void leaveHome(Sim& sim, uint32_t npc, bool dead) {
     recordFlow(sim,member,&SocialFlows::homeGoldIn,share);
     recordFlow(sim,member,&SocialFlows::homeFoodIn,ration);
     recordFlow(sim,member,&SocialFlows::foodSpoiled,ration-kept);
+    if(sim.pantryTrial) {
+      recordFlow(sim,member,&SocialFlows::splitFood,ration);
+      recordFlow(sim,member,&SocialFlows::splitGold,share);
+      }
     recordFlow(sim,member,&SocialFlows::homeLeft);
     gold -= share;
     food -= ration;
@@ -2133,13 +2137,17 @@ bool takeHomeRation(Sim& sim, uint32_t npc) {
 bool homeGrower(const Sim& sim, uint32_t npc) {
   const auto& ss = sim.s.social;
   const auto* pool = ss.pool(npc);
-  if(!pool || pool->food>=2)
+  if(!pool && !sim.soloPantry)
     return false;
-  const auto other = ss.homes[npc].partner;
   const auto available = [&](uint32_t i) {
     return !ss.merchantFood.count(i) && !ss.privateJobs.count(i) &&
            ss.activeTask[i]==NoTask && !isOnDutyShift(sim,i,sim.s.now);
     };
+  if(!pool)
+    return ss.foodStock[npc]<2 && available(npc);
+  if(pool->food>=2)
+    return false;
+  const auto other = ss.homes[npc].partner;
   // The poorer available member supplies food while the other can earn cash.
   return available(npc) && (!available(other) || ss.gold[npc]<ss.gold[other] ||
                            (ss.gold[npc]==ss.gold[other] && npc<other));
@@ -2964,11 +2972,19 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
       // Divert one field work block to the pantry instead of earning wages or a saleable lot.
       if(durationSec>=3600 && homeGrower(sim,npc) && matchesAny(w.stateNames[state],cfg.foodStates) &&
          !isOnDutyShift(sim,npc,sim.s.now-1)) {
-        addFood(sim,Store::Home,std::min(npc,ss.homes[npc].partner),{sim.s.now},2);
-        ss.homes[std::min(npc,ss.homes[npc].partner)].food += 2;
+        if(ss.pool(npc)) {
+          const auto owner = std::min(npc,ss.homes[npc].partner);
+          addFood(sim,Store::Home,owner,{sim.s.now},2);
+          ss.homes[owner].food += 2;
+          recordFlow(sim,npc,&SocialFlows::homeFoodOut,2);
+          recordFlow(sim,npc,&SocialFlows::homeWork);
+          } else {
+          // A single resident owns the harvest directly, including its expiry date.
+          addFood(sim,Store::Personal,npc,{sim.s.now},2);
+          ss.foodStock[npc] += 2;
+          recordFlow(sim,npc,&SocialFlows::soloWork);
+          }
         recordFlow(sim,npc,&SocialFlows::foodMade,2);
-        recordFlow(sim,npc,&SocialFlows::homeFoodOut,2);
-        recordFlow(sim,npc,&SocialFlows::homeWork);
         return;
         }
       // Poor residents can take production work without changing their permanent role.

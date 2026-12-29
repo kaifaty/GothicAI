@@ -139,7 +139,7 @@ struct DutyTrial {
 int usage() {
   std::fprintf(stderr,"usage: gothic-society-day --world <export.json> --out <dir> [--days N] [--seed S] [--config <config.json>] "
                       "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only "
-                      "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] [--hearth control|cook] [--meal-trip control|visit] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
+                      "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] [--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
   }
 
@@ -159,7 +159,7 @@ int main(int argc, char** argv) {
   bool summaryOnly = false, flows = false, access = false, workTrial = false;
   bool reliefTrial = false;
   bool mealAid = false;
-  std::optional<std::string> civicSeller, hearth;
+  std::optional<std::string> civicSeller, hearth, pantry;
   unsigned long days = 1;
   unsigned long long seed = 0;
   for(int i=1; i<argc; ++i) {
@@ -184,6 +184,8 @@ int main(int argc, char** argv) {
       civicSeller = argv[++i];
     else if(std::strcmp(argv[i],"--relief-trial")==0 && !reliefTrial)
       reliefTrial = true;
+    else if(std::strcmp(argv[i],"--pantry")==0 && hasValue && !pantry)
+      pantry = argv[++i];
     else if(std::strcmp(argv[i],"--hearth")==0 && hasValue && !hearth)
       hearth = argv[++i];
     else if(std::strcmp(argv[i],"--meal-aid")==0 && !mealAid)
@@ -297,8 +299,14 @@ int main(int argc, char** argv) {
     if(hearth && ((*hearth!="control" && *hearth!="cook") || !access || !w.config.social.economicMemory ||
                   !w.config.social.marketExchange || reliefTrial || priceTrial || workTrial || dutyTrial || mealTrip || shock))
       throw std::runtime_error("--hearth requires control or cook, --access, exchange, memory and no unrelated trials");
+    if(pantry && ((*pantry!="control" && *pantry!="solo") || !access || !w.config.social.households ||
+                  !w.config.social.marketExchange || !w.config.social.economicMemory || w.npcs.size()!=30 ||
+                  reliefTrial || priceTrial || workTrial || dutyTrial || mealTrip || shock))
+      throw std::runtime_error("--pantry requires control or solo, --access, village households, exchange and memory");
     const auto hearthKind = hearth ? addHearths(w) : Society::NoKind;
     auto sim = Society::makeSim(w,config);
+    sim.pantryTrial = pantry.has_value();
+    sim.soloPantry = pantry=="solo";
     sim.hearthKind = hearthKind;
     if(hearth=="cook")
       sim.cooking.resize(w.npcs.size());
