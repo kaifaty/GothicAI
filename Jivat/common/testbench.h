@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <functional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -13,6 +14,7 @@ class Pixmap;
 }
 class PlayerControl;
 class Npc;
+class Item;
 class World;
 struct PhysicsNoise;
 enum class BenchNpcTick : uint8_t;
@@ -88,6 +90,8 @@ namespace TestBench {
   void     destructionMeleeHit(const Npc& actor, size_t affected, float damage);
   void     movementImpulseHandoff(const Npc& actor, std::string_view backend, uint32_t fromState,
                                   uint32_t toState, const Tempest::Vec3& velocity);
+  // The bodies World::wakeItems has given to resting Items, in its order; weapon: for the way of an arrow or a blade.
+  void     itemsWoken(World& world, size_t budget, bool weapon, std::span<const Item* const> given);
   // Native monster charge collision callback; inert outside its explicit bench fixture.
   void     monsterCharacterCollision(const Npc& actor, const Npc* target);
   // Devmode-only live bridge stand, reusing the actual Coragon tavern fixture.

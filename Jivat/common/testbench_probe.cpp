@@ -121,6 +121,9 @@ class Probe final : public BenchHooks {
                                 const Tempest::Vec3& velocity) override {
       TestBench::movementImpulseHandoff(actor,backend,fromState,toState,velocity);
       }
+    void itemsWoken(World& world, size_t budget, bool weapon, std::span<const Item* const> given) override {
+      TestBench::itemsWoken(world,budget,weapon,given);
+      }
     void monsterCharacterCollision(const Npc& actor, const Npc* target) override {
       TestBench::monsterCharacterCollision(actor,target);
       }

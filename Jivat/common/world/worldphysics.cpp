@@ -1,4 +1,5 @@
 #include "world.h"
+#include "benchhooks.h"
 #include "graphics/worldview.h"
 #include "physics/terrainwindow.h"
 #include "physics/terrainobjects.h"
@@ -89,13 +90,21 @@ size_t World::wakeItems(const Tempest::Vec3& min, const Tempest::Vec3& max, std:
   const float radius=(max-min).length()*.5f;
   size_t created=0;
   std::vector<std::pair<ItemWakeTurn,Item*>> turns;
+  std::vector<const Item*>                   given; // for the test bench only
+  const auto wake=[&](Item& item) {
+    if(!item.wakePhysics())
+      return;
+    ++created;
+    if(Bench::isActive())
+      given.push_back(&item);
+    };
   detectItem(center,radius,[&](Item& item) {
     const auto p=item.position();
     if(p.x<min.x || p.x>max.x || p.y<min.y || p.y>max.y || p.z<min.z || p.z>max.z)
       return;
     if(way.empty() || item.isDynamic()) {
       if(item.isDynamic() || created<budget)
-        created+=item.wakePhysics() ? 1 : 0;
+        wake(item);
       return;
       }
     if(const auto* mesh=item.physicsProto())
@@ -106,8 +115,10 @@ size_t World::wakeItems(const Tempest::Vec3& min, const Tempest::Vec3& max, std:
   for(auto& [turn,item]:turns) {
     if(created>=budget)
       break;
-    created+=item->wakePhysics() ? 1 : 0;
+    wake(*item);
     }
+  if(Bench::isActive())
+    Bench::itemsWoken(*this,budget,!way.empty(),given);
   return created;
   }
 

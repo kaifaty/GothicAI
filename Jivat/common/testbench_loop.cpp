@@ -723,6 +723,7 @@ bool TestBench::tick(uint64_t dt, PlayerControl& ctrl) {
   waterFields(bench.water,waterContext(),*world);
   iceFields(bench.ice,*world);
   itemWakeFields(*world);
+  itemTableFields(bench.itemTable,*world);
   savedItemSample(*world);
   waterFilmTick(waterFilmContext(),*world);
   clothFields(clothContext(),*world);

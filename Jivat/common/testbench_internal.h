@@ -686,6 +686,7 @@ struct ItemWake {
   std::unique_ptr<ObjVisual> itemWakeTableVisual;
   Tempest::Vec3 itemWakeBladePoints[3],itemWakePreviousTip,itemWakePreviousGrip,itemWakeSwordRoot;
   std::vector<Tempest::Vec3> itemWakeBladePath;
+  std::vector<Tempest::Vec3> itemWakeBladeStroke; // grip and tip of the whole sampled swing
   size_t itemWakeBladePathEnd=0;
   bool itemWakeBladeCrossed[3]{};
   float itemWakeBladeSpeed=0,itemWakeSwordLength=0;
@@ -701,6 +702,27 @@ struct ItemWake {
   float itemWakeMinimumGap=std::numeric_limits<float>::infinity();
   size_t itemWakeQueryOverlaps=0,itemWakeInitiallyBodyless=0;
   std::vector<float> itemWakePhysics;
+  };
+
+// Items without bodies on the table of ItemWake, the first of them on the way of the weapon (testbench_item_table.cpp).
+struct ItemTable {
+  struct Entry {
+    Item*         item=nullptr;
+    Tempest::Vec3 initial;
+    float         travel=0;
+    bool          body=false;
+    };
+  std::vector<Entry>          items;
+  std::unique_ptr<PhysicMesh> wall;
+  std::unique_ptr<ObjVisual>  wallVisual;
+  std::string   fitted; // the weapon the table stands for
+  Tempest::Vec3 target,velocity;
+  uint32_t order=0;
+  bool     blade=false,hasWall=false,running=false,failed=false;
+  uint64_t start=0,sample=0,step=0,queryStep=uint64_t(-1);
+  size_t   bodyless=0,queries=0,stepQueries=0,stepBodies=0,mostQueries=0,mostBodies=0,blows=0;
+  float    speed=0;
+  std::vector<float> steps; // ms
   };
 
 struct Living {
@@ -1899,6 +1921,9 @@ void itemWakeEventDebris(World& world,Npc& player);
 void itemWakeCheckpoint(World& world);
 bool itemWakeCommand(const std::vector<std::string>& a,World& w,Npc& pl);
 ItemWakeContext itemWakeContext();
+void itemTableWoken(ItemTable& table,World& world,size_t budget,bool weapon,std::span<const Item* const> given);
+void itemTableFields(ItemTable& table,World& world);
+bool itemTableCommand(ItemTable& table,const std::vector<std::string>& a,World& w,Npc& pl); // testbench_item_table.cpp: a full table on the way of a weapon
 
 const char* leanLineName(Aim::LeanLine line);
 bool aimPoint(Npc& n, HitZones::Zone z, bool leg, Tempest::Vec3& out);
@@ -2065,6 +2090,7 @@ struct Bench : OverlayBench, CameraBench {
 
 
   ItemWake itemWake;
+  ItemTable itemTable;
 
   WaterFilm waterFilm;
   Ice ice;
