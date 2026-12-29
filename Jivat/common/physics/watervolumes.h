@@ -140,6 +140,28 @@ class WaterVolumes final {
       Tempest::Vec3 flow      = {};
       };
 
+    struct ActiveFlowPort final {
+      Tempest::Vec3 pos    = {};
+      float         radius = 0.f;
+      float         radSq  = 0.f;
+      Tempest::Vec3 flow   = {};
+      float         rate   = 0.f;
+      float         sign   = 1.f;
+      };
+
+    struct BodyFlowIndex final {
+      static constexpr size_t kGridDim = 32;
+      std::vector<ActiveFlowPort> ports;
+      std::vector<uint32_t>       globalIndices;
+      std::vector<uint32_t>       cellOffsets;
+      std::vector<uint32_t>       cellPortIds;
+      Tempest::Vec3               minCm    = {};
+      Tempest::Vec3               maxCm    = {};
+      float                       invCellX = 0.f;
+      float                       invCellZ = 0.f;
+      bool                        hasGrid  = false;
+      };
+
     void          updateBodyFlowFlag(size_t bodyIdx);
     Tempest::Vec3 computeFlowAt(size_t bodyIdx, const Tempest::Vec3& posCm) const;
 
@@ -152,6 +174,7 @@ class WaterVolumes final {
     std::vector<std::vector<size_t>> bodySourceIndices_;
     std::vector<std::vector<size_t>> bodySinkIndices_;
     std::vector<uint8_t>             bodyMayFlow_;
+    std::vector<BodyFlowIndex>       bodyFlowIndices_;
     std::vector<double>              stepNetRates_;
     std::vector<uint8_t>             stepPersistentDrivers_;
     uint64_t                         revision_          = 0;

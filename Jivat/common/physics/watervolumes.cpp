@@ -121,29 +121,6 @@ namespace {
     return dx * dx + dy * dy + dz * dz <= b.radius * b.radius;
     }
 
-  void addPortContribution(const WaterVolumes::Port& port, bool isSink, const Tempest::Vec3& posCm, Tempest::Vec3& accum) {
-    if(!port.enabled || !std::isfinite(port.radius) || port.radius <= 0.f || !isFiniteVec3(port.pos))
-      return;
-    const Tempest::Vec3 delta = posCm - port.pos;
-    const float distSq = delta.quadLength();
-    const float radSq  = port.radius * port.radius;
-    if(!std::isfinite(distSq) || !std::isfinite(radSq) || distSq >= radSq)
-      return;
-    const float dist   = std::sqrt(distSq);
-    const float weight = 1.f - dist / port.radius;
-    const Tempest::Vec3 portFlow = sanitizeFlowVec3(port.flow);
-    if(portFlow.quadLength() > 0.f) {
-      accum += portFlow * weight;
-      return;
-      }
-    const float rate = sanitizeFiniteClamp(port.rate, 0.f, WaterVolumes::kMaxPortRateCmS, 0.f);
-    if(dist > 1e-4f && rate > 0.f) {
-      const float sign = isSink ? -1.f : 1.f;
-      const Tempest::Vec3 dir = delta * (sign / dist);
-      accum += dir * (rate * weight);
-      }
-    }
-
   bool portCanFlow(const WaterVolumes::Port& port) noexcept {
     if(!port.enabled || !std::isfinite(port.radius) || port.radius <= 0.f || !isFiniteVec3(port.pos))
       return false;
@@ -208,6 +185,7 @@ void WaterVolumes::clear() {
   bodySourceIndices_.clear();
   bodySinkIndices_.clear();
   bodyMayFlow_.clear();
+  bodyFlowIndices_.clear();
   stepNetRates_.clear();
   stepPersistentDrivers_.clear();
   ++structureRevision_;
@@ -227,6 +205,7 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
   bodySourceIndices_.assign(bodies_.size(), {});
   bodySinkIndices_.assign(bodies_.size(), {});
   bodyMayFlow_.assign(bodies_.size(), uint8_t{0});
+  bodyFlowIndices_.assign(bodies_.size(), BodyFlowIndex{});
   stepNetRates_.assign(bodies_.size(), 0.0);
   stepPersistentDrivers_.assign(bodies_.size(), uint8_t{0});
 
@@ -355,24 +334,113 @@ void WaterVolumes::updateBodyFlowFlag(size_t bodyIdx) {
     return;
   if(bodyMayFlow_.size() != bodies_.size())
     bodyMayFlow_.assign(bodies_.size(), uint8_t{0});
-  uint8_t mayFlow = sanitizeFlowVec3(bodies_[bodyIdx].flow).quadLength() > 0.f ? 1u : 0u;
-  if(mayFlow == 0u) {
-    for(const size_t srcIdx : bodySourceIndices_[bodyIdx]) {
-      if(portCanFlow(sources_[srcIdx])) {
-        mayFlow = 1u;
-        break;
-        }
+  if(bodyFlowIndices_.size() != bodies_.size())
+    bodyFlowIndices_.assign(bodies_.size(), BodyFlowIndex{});
+
+  auto& idx = bodyFlowIndices_[bodyIdx];
+  idx.ports.clear();
+  idx.globalIndices.clear();
+  idx.cellOffsets.clear();
+  idx.cellPortIds.clear();
+  idx.minCm    = {};
+  idx.maxCm    = {};
+  idx.invCellX = 0.f;
+  idx.invCellZ = 0.f;
+  idx.hasGrid  = false;
+
+  auto appendPort = [&](const Port& p, float sign) {
+    if(!portCanFlow(p))
+      return;
+    ActiveFlowPort ap;
+    ap.pos    = p.pos;
+    ap.radius = p.radius;
+    ap.radSq  = p.radius * p.radius;
+    ap.flow   = sanitizeFlowVec3(p.flow);
+    ap.rate   = sanitizeFiniteClamp(p.rate, 0.f, kMaxPortRateCmS, 0.f);
+    ap.sign   = sign;
+    if(std::isfinite(ap.radSq) && ap.radSq > 0.f)
+      idx.ports.push_back(ap);
+    };
+
+  for(const size_t srcIdx : bodySourceIndices_[bodyIdx])
+    appendPort(sources_[srcIdx], 1.f);
+  for(const size_t snkIdx : bodySinkIndices_[bodyIdx])
+    appendPort(sinks_[snkIdx], -1.f);
+
+  const bool hasAmbient = sanitizeFlowVec3(bodies_[bodyIdx].flow).quadLength() > 0.f;
+  bodyMayFlow_[bodyIdx] = (hasAmbient || !idx.ports.empty()) ? 1u : 0u;
+  if(idx.ports.empty())
+    return;
+
+  idx.minCm = idx.ports[0].pos - Tempest::Vec3(idx.ports[0].radius, idx.ports[0].radius, idx.ports[0].radius);
+  idx.maxCm = idx.ports[0].pos + Tempest::Vec3(idx.ports[0].radius, idx.ports[0].radius, idx.ports[0].radius);
+  for(size_t i = 1; i < idx.ports.size(); ++i) {
+    const auto& ap = idx.ports[i];
+    idx.minCm.x = std::min(idx.minCm.x, ap.pos.x - ap.radius);
+    idx.minCm.y = std::min(idx.minCm.y, ap.pos.y - ap.radius);
+    idx.minCm.z = std::min(idx.minCm.z, ap.pos.z - ap.radius);
+    idx.maxCm.x = std::max(idx.maxCm.x, ap.pos.x + ap.radius);
+    idx.maxCm.y = std::max(idx.maxCm.y, ap.pos.y + ap.radius);
+    idx.maxCm.z = std::max(idx.maxCm.z, ap.pos.z + ap.radius);
+    }
+
+  if(idx.ports.size() <= 8)
+    return;
+
+  constexpr size_t kMaxLocalCellSpan = 8;
+  const float spanX = std::max(1.f, idx.maxCm.x - idx.minCm.x);
+  const float spanZ = std::max(1.f, idx.maxCm.z - idx.minCm.z);
+  idx.invCellX = float(BodyFlowIndex::kGridDim) / spanX;
+  idx.invCellZ = float(BodyFlowIndex::kGridDim) / spanZ;
+  if(!std::isfinite(idx.invCellX) || !std::isfinite(idx.invCellZ))
+    return;
+
+  const size_t totalCells = BodyFlowIndex::kGridDim * BodyFlowIndex::kGridDim;
+  auto cellRange = [&](const ActiveFlowPort& ap, size_t& cx0, size_t& cx1, size_t& cz0, size_t& cz1) {
+    const int maxC = int(BodyFlowIndex::kGridDim - 1);
+    const int x0 = std::clamp(int(std::floor((ap.pos.x - ap.radius - idx.minCm.x) * idx.invCellX)), 0, maxC);
+    const int x1 = std::clamp(int(std::floor((ap.pos.x + ap.radius - idx.minCm.x) * idx.invCellX)), 0, maxC);
+    const int z0 = std::clamp(int(std::floor((ap.pos.z - ap.radius - idx.minCm.z) * idx.invCellZ)), 0, maxC);
+    const int z1 = std::clamp(int(std::floor((ap.pos.z + ap.radius - idx.minCm.z) * idx.invCellZ)), 0, maxC);
+    cx0 = size_t(x0);
+    cx1 = size_t(std::max(x0, x1));
+    cz0 = size_t(z0);
+    cz1 = size_t(std::max(z0, z1));
+    };
+
+  std::vector<uint32_t> counts(totalCells, 0u);
+  for(size_t pi = 0; pi < idx.ports.size(); ++pi) {
+    size_t cx0 = 0, cx1 = 0, cz0 = 0, cz1 = 0;
+    cellRange(idx.ports[pi], cx0, cx1, cz0, cz1);
+    if((cx1 - cx0 + 1) > kMaxLocalCellSpan || (cz1 - cz0 + 1) > kMaxLocalCellSpan) {
+      idx.globalIndices.push_back(uint32_t(pi));
+      continue;
+      }
+    for(size_t cz = cz0; cz <= cz1; ++cz) {
+      const size_t row = cz * BodyFlowIndex::kGridDim;
+      for(size_t cx = cx0; cx <= cx1; ++cx)
+        ++counts[row + cx];
       }
     }
-  if(mayFlow == 0u) {
-    for(const size_t snkIdx : bodySinkIndices_[bodyIdx]) {
-      if(portCanFlow(sinks_[snkIdx])) {
-        mayFlow = 1u;
-        break;
-        }
+
+  idx.cellOffsets.assign(totalCells + 1, 0u);
+  for(size_t c = 0; c < totalCells; ++c)
+    idx.cellOffsets[c + 1] = idx.cellOffsets[c] + counts[c];
+
+  idx.cellPortIds.assign(idx.cellOffsets[totalCells], 0u);
+  std::vector<uint32_t> cursors = idx.cellOffsets;
+  for(size_t pi = 0; pi < idx.ports.size(); ++pi) {
+    size_t cx0 = 0, cx1 = 0, cz0 = 0, cz1 = 0;
+    cellRange(idx.ports[pi], cx0, cx1, cz0, cz1);
+    if((cx1 - cx0 + 1) > kMaxLocalCellSpan || (cz1 - cz0 + 1) > kMaxLocalCellSpan)
+      continue;
+    for(size_t cz = cz0; cz <= cz1; ++cz) {
+      const size_t row = cz * BodyFlowIndex::kGridDim;
+      for(size_t cx = cx0; cx <= cx1; ++cx)
+        idx.cellPortIds[cursors[row + cx]++] = uint32_t(pi);
       }
     }
-  bodyMayFlow_[bodyIdx] = mayFlow;
+  idx.hasGrid = true;
   }
 
 bool WaterVolumes::bodyMayFlow(size_t bodyIdx) const noexcept {
@@ -383,10 +451,50 @@ Tempest::Vec3 WaterVolumes::computeFlowAt(size_t bodyIdx, const Tempest::Vec3& p
   if(bodyIdx >= bodies_.size() || (bodyIdx < bodyMayFlow_.size() && bodyMayFlow_[bodyIdx] == 0u))
     return {};
   Tempest::Vec3 accum = sanitizeFlowVec3(bodies_[bodyIdx].flow);
-  for(const size_t srcIdx : bodySourceIndices_[bodyIdx])
-    addPortContribution(sources_[srcIdx], false, posCm, accum);
-  for(const size_t snkIdx : bodySinkIndices_[bodyIdx])
-    addPortContribution(sinks_[snkIdx], true, posCm, accum);
+  if(bodyIdx >= bodyFlowIndices_.size())
+    return accum;
+  const auto& idx = bodyFlowIndices_[bodyIdx];
+  if(idx.ports.empty())
+    return accum;
+  if(posCm.x < idx.minCm.x || posCm.x > idx.maxCm.x ||
+     posCm.y < idx.minCm.y || posCm.y > idx.maxCm.y ||
+     posCm.z < idx.minCm.z || posCm.z > idx.maxCm.z)
+    return accum;
+
+  const auto evalPort = [&](const ActiveFlowPort& ap) {
+    const Tempest::Vec3 delta = posCm - ap.pos;
+    const float distSq = delta.quadLength();
+    if(!std::isfinite(distSq) || distSq >= ap.radSq)
+      return;
+    const float dist   = std::sqrt(distSq);
+    const float weight = 1.f - dist / ap.radius;
+    if(ap.flow.quadLength() > 0.f) {
+      accum += ap.flow * weight;
+      return;
+      }
+    if(dist > 1e-4f && ap.rate > 0.f) {
+      const Tempest::Vec3 dir = delta * (ap.sign / dist);
+      accum += dir * (ap.rate * weight);
+      }
+    };
+
+  if(!idx.hasGrid) {
+    for(const auto& ap : idx.ports)
+      evalPort(ap);
+    return sanitizeFlowVec3(accum);
+    }
+
+  for(const uint32_t pi : idx.globalIndices)
+    evalPort(idx.ports[pi]);
+
+  const int maxC = int(BodyFlowIndex::kGridDim - 1);
+  const size_t cx = size_t(std::clamp(int(std::floor((posCm.x - idx.minCm.x) * idx.invCellX)), 0, maxC));
+  const size_t cz = size_t(std::clamp(int(std::floor((posCm.z - idx.minCm.z) * idx.invCellZ)), 0, maxC));
+  const size_t cell = cz * BodyFlowIndex::kGridDim + cx;
+  const uint32_t begin = idx.cellOffsets[cell];
+  const uint32_t end   = idx.cellOffsets[cell + 1];
+  for(uint32_t k = begin; k < end; ++k)
+    evalPort(idx.ports[idx.cellPortIds[k]]);
   return sanitizeFlowVec3(accum);
   }
 

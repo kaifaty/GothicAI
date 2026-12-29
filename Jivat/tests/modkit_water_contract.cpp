@@ -734,6 +734,61 @@ void testPhysicsWaterVolumes() {
     CHECK(!zeroFlowVols.bodyMayFlow(0));
   }
 
+  // 1j. PRRT_kwDOVE4YF87KIIBc: Spatial grid indexing for 512 active sources + 512 active sinks.
+  {
+    WaterVolumes gridVols;
+    WaterVolumes::Body gb;
+    gb.id           = "phys:grid_basin";
+    gb.shape        = WaterVolumes::Shape::Box;
+    gb.center       = {50000.f, 100.f, 50000.f};
+    gb.halfExtents  = {60000.f, 100.f, 60000.f};
+    gb.defaultLevel = 80.f;
+    gb.level        = 80.f;
+    gb.minLevel     = 0.f;
+    gb.maxLevel     = 200.f;
+
+    std::vector<WaterVolumes::Port> gSources(512);
+    std::vector<WaterVolumes::Port> gSinks(512);
+    for(size_t i = 0; i < 512; ++i) {
+      const float px = float((i % 32) * 3000);
+      const float pz = float((i / 32) * 3000);
+      gSources[i].id      = "phys:gsrc_" + std::to_string(i);
+      gSources[i].bodyId  = "phys:grid_basin";
+      gSources[i].pos     = {px, 50.f, pz};
+      gSources[i].radius  = 200.f;
+      gSources[i].rate    = 10.f;
+      gSources[i].enabled = true;
+
+      gSinks[i].id        = "phys:gsnk_" + std::to_string(i);
+      gSinks[i].bodyId    = "phys:grid_basin";
+      gSinks[i].pos       = {px + 1000.f, 50.f, pz + 1000.f};
+      gSinks[i].radius    = 200.f;
+      gSinks[i].rate      = 10.f;
+      gSinks[i].enabled   = true;
+      }
+
+    gridVols.setBodiesAndPorts({gb}, gSources, gSinks);
+    CHECK(gridVols.bodyMayFlow(0));
+
+    // Near source 35 (x=9000, z=3000): outward +X flow at (9050, 50, 3000) -> 10 * (1 - 50/200) = 7.5 cm/s.
+    const auto sgSrc = gridVols.sample({9050.f, 50.f, 3000.f});
+    CHECK(sgSrc.submerged && std::fabs(sgSrc.flowCmS.x - 7.5f) < 1e-2f && std::fabs(sgSrc.flowCmS.z) < 1e-2f);
+
+    // Near sink 35 (x=10000, z=4000): inward -X flow at (10050, 50, 4000) -> -7.5 cm/s.
+    const auto sgSnk = gridVols.sample({10050.f, 50.f, 4000.f});
+    CHECK(sgSnk.submerged && std::fabs(sgSnk.flowCmS.x + 7.5f) < 1e-2f && std::fabs(sgSnk.flowCmS.z) < 1e-2f);
+
+    // Outside every port radius inside the grid: exactly 0 flow.
+    const auto sgEmpty = gridVols.sample({9500.f, 50.f, 3500.f});
+    CHECK(sgEmpty.submerged && sgEmpty.flowCmS.quadLength() < 1e-4f);
+
+    // Wide port covering many grid cells falls into globalIndices and still contributes.
+    CHECK(gridVols.setSourceState("phys:gsrc_0", std::nullopt, std::nullopt,
+                                  Tempest::Vec3{2.f, 0.f, 0.f}, 50000.f, std::nullopt));
+    const auto sgWide = gridVols.sample({9500.f, 50.f, 3500.f});
+    CHECK(sgWide.submerged && sgWide.flowCmS.x > 1.f);
+  }
+
   std::cout << "PASS: physics WaterVolumes (waterRay, ceiling occlusion, flow, viscosity, sleep wake & sweep)\n";
   }
 
