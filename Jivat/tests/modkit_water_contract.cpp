@@ -1361,16 +1361,17 @@ end)
 
   // PRRT_kwDOVE4YF87KI_yt: Removing a body from a later mod update must preserve remaining saved water state.
   {
-    const fs::path reducedRoot = tmpRoot / "persist_reduced_mod";
+    const fs::path reducedRoot = tmpRoot / "persist_reduced_mods";
+    const fs::path reducedMod  = reducedRoot / "water_persist";
     fs::remove_all(reducedRoot);
-    writeTextFile(reducedRoot / "mod.json", R"({
+    writeTextFile(reducedMod / "mod.json", R"({
       "id": "water_persist",
       "version": "1.1.0",
       "sdk_api": "^4.0",
       "data": ["data/worlds.json"],
       "scripts": []
     })");
-    writeTextFile(reducedRoot / "data" / "worlds.json", R"({
+    writeTextFile(reducedMod / "data" / "worlds.json", R"({
       "worlds": [
         {
           "id": "water_persist:world_a",
