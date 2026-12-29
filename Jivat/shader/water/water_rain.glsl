@@ -85,12 +85,14 @@ vec3 rainSeen(vec2 at, vec2 current, float timeSec, float share, float footprint
     rings += rainRings(at/k, current/k, timeSec, share)*((1.0 - other)*weak);
   if(other>0.0 && own+1.0<RainSizes)
     rings += rainRings(at/(2.0*k) + vec2(37.0, 37.0), current/(2.0*k), timeSec, share)*(other*weak*0.85);
+  // Near the camera the drops of a crown are particles, a white spot there would look like snow.
+  rings.z *= smoothstep(0.4*RainFine, 1.2*RainFine, footprint);
   return rings;
   }
 
 #if defined(WATER_RAIN_SCENE)
 const float RainDulls  = 0.3;  // of the reflection, that full rain takes
-const float RainWhite  = 0.7;  // of a crown over the water
+const float RainWhite  = 0.35; // of a crown over the water
 const int   RainGrid   = 64;
 const float RainGridCm = 75.0;
 
