@@ -10,7 +10,7 @@
 #include "graphics/displacement.h"
 #include "graphics/foliagewindparams.h"
 #include "graphics/grass/grassground.h"
-#include "graphics/grass/grassparams.h"
+#include "graphics/grass/grassmaterial.h"
 #include "graphics/grass/grasstrack.h"
 #include "graphics/parallax.h"
 #include "graphics/skinwrinkle.h"
