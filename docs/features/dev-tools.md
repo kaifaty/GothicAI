@@ -5,6 +5,7 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 | Feature | How to disable | Module | Verification | Document |
 |---|---|---|---|---|
 | Prepare world and model caches without the original installation | Omit `prepare` | `Jivat/tools/prepare/` | Run `content-convert prepare <base>` twice and compare cache modification times | [Offline preparation](../world-streaming.md#offline-preparation) |
+| Gothic I Old Camp sample | Omit the provider | [Importer](../../converters/gothic1/) | `python3 -I converters/gothic1/check.py PACKAGE` | [Build and scope](../asset-migration-converter.md#gothic-i-old-camp-sample) |
 | Standalone Gothic II package, loss report and [launcher import](../asset-migration-converter.md#launcher-import) | Omit the command or use a ready package. Select the provider with `prepare DIR --game` | [Importer](../../converters/gothic2/), [shared content libraries](../../sdk/content/native/) | Run `package.py`, validate the package and compare the combined base with the same edition | [Instructions](../asset-migration-converter.md#standalone-gothic-ii-package) |
 | Portable content validator | Omit the command | `sdk/content/validate.py` | `python3 -I sdk/content/validate.py sdk/content/example` | [Contract](../../sdk/content/README.md) |
 | Interrupted personal field work in Society Lab | Disable `social.strict_economy` | `common/society/{sim,social,snapshot}.cpp` | `gothic-society-social-contract` and paired village runs | [Field work](../society-sim.md#interrupted-field-work-2925) |
@@ -17,6 +18,8 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 | Society Lab buyer access | Omit `--trace` with `--access` | `game/societybuyer.h` | Matched village trials | [Evidence](../society-sim.md#buyer-access-3027) |
 | Society Lab village factors | Run only on demand | `scripts/society_factors.py` | Matched village trials | [Evidence](../society-sim.md#village-factors-3028) |
 | Society Lab remembered meal trips | Omit `--meal-trip` | `game/societyday.cpp` | Matched village trials | [Evidence](../society-sim.md#remembered-meal-trips-3029) |
+| Society Lab personal pantry | Omit `--pantry` | `game/societyday.cpp` | Social contract and paired years | [Pantry](../society-sim.md#personal-pantry-3127) |
+| Society Lab voluntary cooking | Omit `--hearth` | `game/societyday.cpp` | Social contract and paired years | [Hearth](../society-sim.md#voluntary-home-cooking-3126) |
 | Society Lab municipal meal aid | Omit `--meal-aid` | `game/societyday.cpp` | Social contract and paired years | [Aid](../society-sim.md#municipal-meal-aid-3109) |
 | Society Lab civic food sales | Omit `--civic-seller` | `game/societyday.cpp` | Social contract and assigned villages | [Access](../society-sim.md#civic-food-service-3087) |
 | Society Lab levy-funded relief | Omit `--relief-trial` | `game/societyday.cpp` | Social contract and weekly cash | [Budget](../society-sim.md#civic-food-service-3087) |

@@ -6,11 +6,31 @@
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
 
+#include <charconv>
+#include <stdexcept>
 #include <utility>
 
 namespace modkit {
 
 namespace {
+
+bool validScope(std::string_view scope) {
+  if(scope == "world")
+    return true;
+  const auto colon = scope.find(':');
+  if(colon == std::string_view::npos)
+    return false;
+  const auto kind = scope.substr(0, colon);
+  if(kind != "party" && kind != "player" && kind != "object")
+    return false;
+  const auto id = scope.substr(colon + 1);
+  if(id.empty() || id.front() == '0')
+    return false;
+  uint64_t value = 0;
+  const auto end = id.data() + id.size();
+  const auto result = std::from_chars(id.data(), end, value);
+  return result.ec == std::errc{} && result.ptr == end;
+  }
 
 void writePropValue(rapidjson::Writer<rapidjson::StringBuffer>& w, const ItemPropValue& v) {
   switch(v.index()) {
@@ -29,6 +49,15 @@ void writePropValue(rapidjson::Writer<rapidjson::StringBuffer>& w, const ItemPro
       break;
       }
     }
+  }
+
+void writeValues(rapidjson::Writer<rapidjson::StringBuffer>& w, const PackageState::ModBucket::Values& values) {
+  w.StartObject();
+  for(const auto& [key, value] : values) {
+    w.Key(key.data(), rapidjson::SizeType(key.size()));
+    writePropValue(w, value);
+    }
+  w.EndObject();
   }
 
 bool readPropValue(const rapidjson::Value& v, ItemPropValue& out) {
@@ -69,6 +98,25 @@ std::optional<ItemPropValue> PackageState::get(std::string_view modId, std::stri
 
 void PackageState::set(const std::string& modId, const std::string& key, ItemPropValue value) {
   stateByMod[modId].values[key] = std::move(value);
+  }
+
+std::optional<ItemPropValue> PackageState::getScoped(std::string_view modId, std::string_view scope, std::string_view key) const {
+  const auto* b = bucket(modId);
+  if(!b)
+    return std::nullopt;
+  const auto group = b->scoped.find(scope);
+  if(group == b->scoped.end())
+    return std::nullopt;
+  const auto entry = group->second.find(key);
+  if(entry == group->second.end())
+    return std::nullopt;
+  return entry->second;
+  }
+
+void PackageState::setScoped(const std::string& modId, const std::string& scope, const std::string& key, ItemPropValue value) {
+  if(!validScope(scope))
+    throw std::invalid_argument("Invalid package state scope");
+  stateByMod[modId].scoped[scope][key] = std::move(value);
   }
 
 void PackageState::erase(const std::string& modId, std::string_view key) {
@@ -117,18 +165,23 @@ std::string PackageState::serializeModJson(std::string_view modId) const {
   rapidjson::StringBuffer sb;
   rapidjson::Writer<rapidjson::StringBuffer> w(sb);
   w.StartObject();
+  const ModBucket empty;
   const auto* b = bucket(modId);
+  if(!b)
+    b = &empty;
   w.Key("state_schema");
-  w.Uint(b ? b->schema : 1u);
+  w.Uint(b->schema);
   w.Key("values");
-  w.StartObject();
-  if(b) {
-    for(const auto& [k, v] : b->values) {
-      w.Key(k.data(), rapidjson::SizeType(k.size()));
-      writePropValue(w, v);
+  writeValues(w, b->values);
+  if(!b->scoped.empty()) {
+    w.Key("scopes");
+    w.StartObject();
+    for(const auto& [scope, values] : b->scoped) {
+      w.Key(scope.data(), rapidjson::SizeType(scope.size()));
+      writeValues(w, values);
       }
+    w.EndObject();
     }
-  w.EndObject();
   w.EndObject();
   return std::string(sb.GetString(), sb.GetSize());
   }
@@ -151,6 +204,32 @@ bool PackageState::deserializeModJson(const std::string& modId, std::string_view
         return false;
         }
       b.values.emplace(std::string(m->name.GetString(), m->name.GetStringLength()), std::move(pv));
+      }
+    }
+  bool seenScopes = false;
+  for(const auto& field : doc.GetObject()) {
+    if(std::string_view(field.name.GetString(), field.name.GetStringLength()) != "scopes")
+      continue;
+    if(seenScopes || !field.value.IsObject()) {
+      error = "Expected one state scopes object for '" + modId + "'";
+      return false;
+      }
+    seenScopes = true;
+    for(const auto& group : field.value.GetObject()) {
+      const std::string scope(group.name.GetString(), group.name.GetStringLength());
+      if(!validScope(scope) || !group.value.IsObject() || b.scoped.contains(scope)) {
+        error = "Invalid or duplicate state scope for '" + modId + "'";
+        return false;
+        }
+      auto& values = b.scoped[scope];
+      for(const auto& entry : group.value.GetObject()) {
+        ItemPropValue value;
+        if((entry.value.IsUint64() && !entry.value.IsInt64()) || !readPropValue(entry.value, value) ||
+           !values.emplace(std::string(entry.name.GetString(), entry.name.GetStringLength()), std::move(value)).second) {
+          error = "Invalid or duplicate scoped value for '" + modId + "'";
+          return false;
+          }
+        }
       }
     }
   stateByMod[modId] = std::move(b);

@@ -236,7 +236,7 @@ struct PackageHost::Runtime {
       ItemPropValue value;
       if(!detail::readLuaPropValue(L,3,value))
         luaL_error(L,"tx:set_state: value must be scalar");
-      rt.pending.push_back({PackageCommand::SetState{std::string(key),std::move(value)}});
+      rt.pending.push_back({PackageCommand::SetState{std::string(key),std::move(value),{}}});
       }
     lua_pushboolean(L,1);
     return 1;

@@ -234,6 +234,9 @@ def test_viability_recovery():
     days[31]["critical_person_sec"] = 0
     days[31]["food_made"] -= 1
     assert sweep.score(days, 1, 31)["failed"] == "production"
+    days[31].update(harvested=1, cooked=1)
+    result = sweep.score(days, 1, 31)
+    assert result["gross"] == result["ready"] == 23*30 + 1
 
 
 def test_critical_percentile_across_midnight():

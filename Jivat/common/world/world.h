@@ -156,6 +156,11 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     bool                 assignPlayer(PlayerId id, Npc& npc);
     bool                 releasePlayer(PlayerId id);
     Npc*                 player(PlayerId id) const;
+    Npc*                 solePlayer() const {
+      if(otherPlayers.empty())
+        return npcPlayer;
+      return !npcPlayer && otherPlayers.size()==1 ? otherPlayers.begin()->second : nullptr;
+      }
     void                 requireSinglePlayer() const;
     void                 postInit();
     void                 addResidentDistrict(const std::filesystem::path& path, double clockRate);

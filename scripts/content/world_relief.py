@@ -13,7 +13,7 @@ from PIL import Image
 
 from landscape_probe import WALLS, sibling
 from rock_relief import write_maps
-from world.relief_sets import HOLD, SETS
+from world.relief_sets import HOLD, SETS, map_paths
 
 # Scan period (m), range (cm), regional colour references. The stored
 # supertile spans two repeats on both axes, including the periodic warp.
@@ -164,19 +164,11 @@ def build(sources: Path, textures: Path, pilot: Path, output: Path):
         path.write_text(json.dumps(data, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
     # Copy the referenced pilot layers only. Keep this staging root self-contained.
-    def inherit(value):
-        if isinstance(value, dict):
-            for item in value.values():
-                inherit(item)
-        elif isinstance(value, str) and value.lower().endswith(".dds"):
-            if Path(value).is_absolute() or ".." in Path(value).parts:
-                raise ValueError(f"Invalid pilot path {value}")
-            dest = root / value
-            if not dest.exists():
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(pilot / value, dest)
-
-    inherit(old)
+    for name in sorted(set(map_paths(old))):
+        dest = root / name
+        if not dest.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(pilot / name, dest)
     save(output / "rollback.json", originals)
     save(root / "materials.json", old | records)
     files = {f.relative_to(root).as_posix(): [digest(f), f.stat().st_size]

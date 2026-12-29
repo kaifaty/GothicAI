@@ -1437,6 +1437,15 @@ endif()
   add_custom_target(check-pose-combat-layers
     COMMAND $<TARGET_FILE:gothic-pose-combat-layers-contract>
     DEPENDS gothic-pose-combat-layers-contract USES_TERMINAL)
+  # Pose 1-layer SBO, lazy speeds/logicalInputQueue, MeshObjects::Mesh 1-Item SBO, lazy cpuSub & empty-submeshId bindMesh guard; no game data.
+  add_executable(gothic-pose-mesh-sbo-contract EXCLUDE_FROM_ALL tests/pose_mesh_sbo_contract.cpp)
+  target_link_libraries(gothic-pose-mesh-sbo-contract PRIVATE Jivat AiBridge)
+  if(NOT MSVC)
+    target_compile_options(gothic-pose-mesh-sbo-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-pose-mesh-sbo
+    COMMAND $<TARGET_FILE:gothic-pose-mesh-sbo-contract>
+    DEPENDS gothic-pose-mesh-sbo-contract USES_TERMINAL)
   # Thread-safe O(1) Animation lookup indices (seqIndex/askIndex/aliasTargets) & zero-alloc AnimationSolver formatting; no game data.
   add_executable(gothic-animation-lookup-contract EXCLUDE_FROM_ALL tests/animation_lookup_contract.cpp)
   target_link_libraries(gothic-animation-lookup-contract PRIVATE engine-platform)

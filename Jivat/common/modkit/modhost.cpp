@@ -122,6 +122,21 @@ bool ModHost::invokeProtected(ModRuntime& mod, int fnRef, int nresults, uint32_t
   return true;
   }
 
+std::string ModHost::scopeKey(lua_State* s, int index) const {
+  const auto scope = detail::checkedText(s,index);
+  if(participant && !inReadOnlyHook && !componentFrame) {
+    if(scope=="world")
+      return "world";
+    if(scope=="player")
+      return "player:"+std::to_string(participant->player);
+    if(scope=="party" && participant->party)
+      return "party:"+std::to_string(participant->party);
+    if(scope=="object" && participant->object.valid())
+      return "object:"+std::to_string(participant->object.raw);
+    }
+  luaL_error(s,"unavailable participant state scope");
+  }
+
 void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
   auto pushFn = [&](lua_CFunction fn, const char* dbgName) {
     lua_pushlightuserdata(L, &mod);
@@ -195,6 +210,17 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
     return 0;
     }, "state.set");
   lua_setfield(L, -2, "set");
+  pushFn([](lua_State* s) -> int {
+    auto* rt = runtimeFromUpvalue(s);
+    const auto key = detail::checkedText(s,2);
+    const auto value = rt->host->state.getScoped(rt->manifest.id, rt->host->scopeKey(s,1), key);
+    if(value)
+      pushPropValue(s,*value);
+    else
+      lua_pushnil(s);
+    return 1;
+    }, "state.get_scoped");
+  lua_setfield(L,-2,"get_scoped");
   lua_setglobal(L, "state");
 
   // query.*
@@ -202,7 +228,7 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
   pushFn([](lua_State* s) -> int {
     auto* rt = runtimeFromUpvalue(s);
     const auto* w = rt->host->currentWorld;
-    lua_pushnumber(s, w ? double(w->heroId().raw) : 0.0);
+    lua_pushnumber(s, w ? double(w->solePlayerId().raw) : 0.0);
     return 1;
     }, "query.hero_id");
   lua_setfield(L, -2, "hero_id");
@@ -310,6 +336,29 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
     return 1;
     }, "query.npc_symbol");
   lua_setfield(L, -2, "npc_symbol");
+  pushFn([](lua_State* s) -> int {
+    auto* host = runtimeFromUpvalue(s)->host;
+    const auto* ctx = host->participant;
+    if(!ctx || host->inReadOnlyHook || host->componentFrame) {
+      lua_pushnil(s);
+      return 1;
+      }
+    lua_newtable(s);
+    lua_pushnumber(s,ctx->player);
+    lua_setfield(s,-2,"player");
+    if(ctx->party) {
+      lua_pushnumber(s,ctx->party);
+      lua_setfield(s,-2,"party");
+      }
+    lua_pushnumber(s,double(ctx->actor.raw));
+    lua_setfield(s,-2,"actor");
+    if(ctx->object.valid()) {
+      lua_pushnumber(s,double(ctx->object.raw));
+      lua_setfield(s,-2,"object");
+      }
+    return 1;
+    }, "query.participant");
+  lua_setfield(L,-2,"participant");
   bindPhase4QueryGlobals(mod, L);
   bindV2QueryGlobals(mod, L);
   lua_setglobal(L, "query");
@@ -606,6 +655,31 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
       return 1;
       }, "emit_fact");
 
+    bindTx([](lua_State* ls) -> int {
+      auto* host = runtimeFromUpvalue(ls)->host;
+      if(!host->currentTx) luaL_error(ls,"transaction expired");
+      const auto key = detail::checkedText(ls,3);
+      ItemPropValue value;
+      if(!readLuaPropValue(ls,4,value))
+        luaL_error(ls,"tx:set_scoped requires a scalar");
+      host->currentTx->addSetState(std::string(key),std::move(value),host->scopeKey(ls,2));
+      return 0;
+      }, "set_scoped");
+    bindTx([](lua_State* ls) -> int {
+      auto* host = runtimeFromUpvalue(ls)->host;
+      const auto* ctx = host->participant;
+      const auto id = luaL_checknumber(ls,2);
+      if(!host->currentTx || !ctx || !(id>=1 && id<=UINT32_MAX && std::floor(id)==id) ||
+         !ctx->routes.contains(uint32_t(id)))
+        luaL_error(ls,"unavailable notification recipient");
+      const auto name = detail::checkedText(ls,3);
+      ItemPropValue value;
+      if(name.empty() || !readLuaPropValue(ls,4,value))
+        luaL_error(ls,"tx:notify requires a name and a scalar");
+      host->currentTx->notifications.emplace_back(ctx->routes.at(uint32_t(id)),
+          ModEvent{std::string(name),{{"value",std::move(value)}}});
+      return 0;
+      }, "notify");
     host->bindPhase4TxMethods(*rt, s);
     host->bindV2TxMethods(*rt, s);
     host->bindStatusTxMethods(*rt, s);
@@ -631,9 +705,15 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
     storyHooks.advanceChapter = [host, savedWorld, &queuedEvents](int32_t nextCh) {
       return host->advanceStoryChapter(*savedWorld, nextCh, &queuedEvents);
       };
+    // Nested events and hooks during commit do not inherit sender privileges.
+    const auto* sender = host->participant;
+    detail::ScopeValue<const Participant*> clearSender(host->participant,nullptr);
     const bool ok = plan.commit(*savedWorld, *host->activeRegistry, host->state,
                                 queuedEvents, givenUids, txErr, storyHooks);
     if(ok) {
+      if(sender)
+        for(const auto& [route,event]:plan.notifications)
+          sender->deliver(route,event);
       const auto xpEnts = plan.xpTargets();
       for(const auto& ev : queuedEvents)
         host->emitEvent(*savedWorld, ev, 1);
@@ -1022,7 +1102,8 @@ void ModHost::tick(IWorldAdapter& world, uint64_t dtMs) {
   tickV2(world, dtMs);
   }
 
-void ModHost::emitEvent(IWorldAdapter& world, const ModEvent& evt, uint32_t depth) {
+void ModHost::emitEvent(IWorldAdapter& world, const ModEvent& evt, uint32_t depth, const Participant* sender) {
+  detail::ScopeValue<const Participant*> context(participant,sender);
   if(depth >= config.maxEventDepth) {
     logLines.push_back("[warn] event depth limit exceeded for '" + evt.name + "'");
     return;
