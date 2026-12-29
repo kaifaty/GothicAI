@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import society_day_report as rpt
 import society_poverty as poverty
+import society_retention as retention
 import society_storage as storage
 import society_worldgen as worldgen
 import society_viability_sweep as sweep
@@ -313,6 +314,24 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
         monkeypatch.setattr(sys, "argv", ["village", "--runner", "day", "--out", str(tmp_path / "conflict"), *options])
         with pytest.raises(SystemExit):
             village.main()
+
+
+def test_retention_orders():
+    book = (2, 2, 2, 2)
+    peer = retention.orders(book)
+    keep = retention.orders(book, premium=2)
+    assert peer["profit"] - keep["profit"] == 8
+    assert keep["profit"] > retention.orders(book, search=1)["profit"]
+    assert retention.orders(book, premium=2, wallet=8)["unfunded"] == 4
+    assert retention.orders(book, premium=2, travel=2, outside=2)["refusals"] == 4
+    trained = retention.orders(book, novice=True, train=True, absent=(0,))
+    assert trained["training"] == 7 and trained["wages"] == 21 and trained["made"] == 3
+    assert trained["cash"] == 50 + trained["profit"]
+    for short in (True, False):
+        low = retention.orders((1, 1, 1), short=short, premium=2)
+        assert low["sold"] == 3 and low["stock"] == int(not short)
+        assert low["made"] == low["sold"] + low["stock"]
+        assert low["idle_seconds"] == (5400 if short else 3600)
 
 
 def test_viability_recovery():
