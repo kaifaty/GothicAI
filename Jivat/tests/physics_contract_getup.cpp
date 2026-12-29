@@ -130,18 +130,28 @@ void testGetupRoom() {
         require(place.room && place.at.length()>100.f,"with a head at 180 cm he gets up beside the canopy"); else
         require(place.room && place.at==Vec3(0,0,0),"in a low passage he gets up where he lies");
       }
-    // The foot that pushes off reaches farther than the body: a little aside from a wall, but not between two.
-    for(const bool both:{false,true}) {
+    // On the rise the foot pushes off behind and the head leans out: as much aside as they would go into something.
+    struct Limb { const char* what; std::vector<Box> boxes; std::vector<Vec3> limbs; Vec3 aside; };
+    const std::vector<Limb> rises = {
+      {"on the open floor",        {}, {{80,10,0},{0,165,0}}, {0,0,0}},
+      {"with a foot at a wall",    {{{20,300,600},{80,150,0}}}, {{80,10,0},{-30,10,0}}, {-18,0,0}},
+      {"with a foot at a step",    {{{100,40,600},{120,20,0}}}, {{80,10,0}}, {-18,0,0}},
+      {"with the head at a canopy",{{{200,10,200},{150,135,0}}}, {{47,135,0},{60,10,0}}, {-5,0,0}},
+      {"in a corner",              {{{20,300,600},{80,150,0}},{{600,300,20},{0,150,80}}}, {{80,10,0},{0,10,72}}, {-18,0,-10}},
+      {"between two walls",        {{{20,300,600},{80,150,0}},{{20,300,600},{-80,150,0}}}, {{80,10,0},{-80,10,0}}, {0,0,0}},
+      };
+    for(const auto& c:rises) {
       DynamicWorld world(nullptr,movableFloor());
-      const auto wall = shape({20,300,600});
-      auto a = world.addStaticObj(wall.get(),at(50,150,0)), b = DynamicWorld::Item();
-      if(both)
-        b = world.addStaticObj(wall.get(),at(-50,150,0));
+      std::vector<std::unique_ptr<PhysicMeshShape>> shapes;
+      std::vector<DynamicWorld::Item>               boxes;
+      for(const auto& b:c.boxes) {
+        shapes.push_back(shape(b.size));
+        boxes.push_back(world.addStaticObj(shapes.back().get(),at(b.center.x,b.center.y,b.center.z)));
+        }
       world.tick(17);
-      const auto place = world.addGhostObj(&man).getupPlace({0,15,0},Step,180);
-      if(both)
-        require(place.room && place.at==Vec3(0,0,0),"between two walls he gets up where he lies"); else
-        require(place.room && place.at.x<=-15.f && place.at.length()<=45.1f,"40 cm from a wall he moves a little aside");
+      const auto place = world.addGhostObj(&man).getupAside({0,0,0},c.limbs,Step,180);
+      std::printf("Getting up %-26s %5.1f %5.1f cm aside\n",c.what,double(place.x),double(place.z));
+      require((place-c.aside).length()<1.f,"a person gets up as much aside as the limbs need");
       }
   }
 

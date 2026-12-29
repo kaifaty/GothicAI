@@ -293,19 +293,6 @@ void Npc::releaseRagdoll(bool blend) {
     physic.setEnable(!isDead());
   }
 
-// Up to the top of the head as the skeleton stands at rest, cm.
-static float standingHeight(const Skeleton* sk) {
-  constexpr float Skull = 20.f; // over the joint of the head
-  const size_t head = sk!=nullptr ? sk->findRole(BoneRole::Head) : SkeletonProfile::Invalid;
-  if(head==SkeletonProfile::Invalid)
-    return 0;
-  Matrix4x4 m;
-  m.identity();
-  for(size_t n=head; n<sk->nodes.size(); n=sk->nodes[n].parent)
-    m = sk->nodes[n].tr*m;
-  return m.at(3,1)+Skull;
-  }
-
 bool Npc::recoverRagdoll(bool force) {
   if(!ragdoll)
     return true;
@@ -329,7 +316,7 @@ bool Npc::recoverRagdoll(bool force) {
     return false;
   const bool onBack = ragdoll->onBack();
   const auto pelvis = ragdoll->pelvisTransform();
-  const auto place  = physic.getupPlace({pelvis.at(3,0),pelvis.at(3,1),pelvis.at(3,2)},mvAlgo.stepHeight(),standingHeight(visual.visualSkeleton()));
+  const auto place  = physic.getupPlace({pelvis.at(3,0),pelvis.at(3,1),pelvis.at(3,2)},mvAlgo.stepHeight(),standingHeight());
   Vec3       at     = place.at;
   // A timed live get-up must not release the body into a ravine before the
   // usual ten-metre hazard has had time to arm the quest return.
@@ -436,6 +423,8 @@ bool Npc::recoverRagdoll(bool force) {
         angle = 90.f-std::atan2(fx,fz)*180.f/float(M_PI);
       }
     }
+  if(!returnToAnchor && place.floor && place.room)
+    at = physic.getupAside(at,getupLimbs(onBack),mvAlgo.stepHeight(),standingHeight());
   setViewPosition(at);
   physic.setPosition(at);
   auto& objMat = ensureRagdollState().objectMatrix;
