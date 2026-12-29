@@ -1209,7 +1209,9 @@ void updateShelf(Sim& sim, uint32_t shop, bool delivery) {
     }
   if(stock>=2 && shop<sim.flows.size() && sim.flows[shop].shortageAt)
     firstFlowEvent(sim,shop,&SocialFlows::restoredAt);
-  const int full = sim.planDemand ? std::max(4,sim.demand[shop].target) : 4;
+  int full = sim.planDemand ? std::max(4,sim.demand[shop].target) : 4;
+  if(sim.portHiring && sim.portShop==shop)
+    full = std::max(full,bulkThreshold(cfg)+2);
   if(stock>=full && cfg.supplyOrders)
     closeOrder(sim,shop,ss.supply[shop],false);
   }
@@ -1272,6 +1274,8 @@ bool planSupply(Sim& sim, uint32_t shop, int wage) {
   return false;
   }
 
+constexpr int PortBids[] = {10,9};
+
 void reviewSupply(Sim& sim, uint32_t shop, Time deadline) {
   auto& ss = sim.s.social;
   auto& order = ss.supply[shop];
@@ -1285,8 +1289,21 @@ void reviewSupply(Sim& sim, uint32_t shop, Time deadline) {
     return;
   const int wage = sim.matchedPay ? 2*sim.world->config.social.baseMealPrice :
                    std::clamp(goodsPrice(sim,shop),1,int(HireMax-HireBase));
-  if(!planSupply(sim,shop,wage))
-    return;
+  if(!planSupply(sim,shop,wage)) {
+    // Only a fully backed pair of export lots can justify two extra
+    // prepaid slots. The buyer never advances the shop's payroll.
+    if(!sim.portHiring || sim.portShop!=shop || order.remaining)
+      return;
+    const auto voyage = (sim.exportDue-sim.world->startTime())/(7*DaySeconds);
+    const auto& trader = sim.traders[size_t(voyage-1)%sim.traders.size()];
+    const int stock = ss.merchantFood.at(shop);
+    const auto& cfg = sim.world->config.social;
+    constexpr int value = PortBids[0]+PortBids[1];
+    if(trader.coins<value || 2*wage>=value || stock>bulkThreshold(cfg)-2 ||
+       stock+shiftSpace(sim,shop)>cfg.merchantTargetFood)
+      return;
+    traceJob(sim,shop,shop,"port_demand",0,wage);
+    }
   if(ss.merchantFood.at(shop)<2)
     firstFlowEvent(sim,shop,&SocialFlows::shortageAt);
   firstFlowEvent(sim,shop,&SocialFlows::detectedAt);
@@ -1376,6 +1393,70 @@ void collectExports(Sim& sim) {
     }
   }
 
+// One ship calls each week. The two merchants alternate and carry their
+// remaining cash between calls. Local retail can still use the goods.
+void portVisit(Sim& sim) {
+  auto& ss = sim.s.social;
+  const auto day = (sim.s.now-sim.world->startTime())/DaySeconds;
+  const auto trace = [&](uint32_t shop, const char* event, int bid, size_t buyer) {
+    if(sim.traceMarket)
+      marketEvent(sim,shop,event,NoNpc,1,buyer==0 ? "trader_a" : "trader_b").price = bid;
+    };
+  if(sim.portShop!=NoNpc && sim.s.now>=sim.exportDue) {
+    const auto shop = sim.portShop;
+    const auto voyage = (sim.exportDue-sim.world->startTime())/(7*DaySeconds);
+    const auto buyer = size_t(voyage-1)%sim.traders.size();
+    auto& trader = sim.traders[buyer];
+    const auto shelf = ss.merchantFood.find(shop);
+    for(const int bid:PortBids) {
+      if(trader.coins<bid)
+        break;
+      if(sim.s.now!=sim.exportDue || !isHumanActive(sim,shop) || shelf==ss.merchantFood.end() ||
+         shelf->second<bulkThreshold(sim.world->config.social)) {
+        trace(shop,"port_expire",bid,buyer);
+        continue;
+        }
+      takeFood(sim,Store::Shelf,shop);
+      takeFood(sim,Store::Shelf,shop);
+      shelf->second -= 2;
+      trader.coins -= bid;
+      ++trader.lots;
+      sim.exportBudget -= bid;
+      ss.gold[shop] += bid;
+      recordFlow(sim,shop,&SocialFlows::goodsSold);
+      recordFlow(sim,shop,&SocialFlows::goodsRevenue,bid);
+      recordFlow(sim,shop,&SocialFlows::portLots);
+      recordFlow(sim,shop,&SocialFlows::exportLots);
+      recordFlow(sim,shop,&SocialFlows::exportRevenue,bid);
+      trace(shop,"port_sale",bid,buyer);
+      }
+    sim.portShop = NoNpc;
+    sim.exportDue = 0;
+    }
+  if(day%7!=6 || sim.portShop!=NoNpc)
+    return;
+  const auto buyer = size_t(day/7)%sim.traders.size();
+  int available = sim.traders[buyer].coins;
+  if(available<PortBids[0])
+    return;
+  const auto n = uint32_t(sim.world->npcs.size());
+  for(uint32_t offset=0;offset<n;++offset) {
+    const auto shop = (sim.nextPortShop+offset)%n;
+    if(!ss.merchantFood.count(shop) || !isHumanActive(sim,shop))
+      continue;
+    sim.portShop = shop;
+    sim.nextPortShop = (shop+1)%n;
+    sim.exportDue = sim.s.now+DaySeconds;
+    for(const int bid:PortBids) {
+      if(available<bid)
+        break;
+      available -= bid;
+      trace(shop,"port_order",bid,buyer);
+      }
+    break;
+    }
+  }
+
 void runDailyMaintenance(Sim& sim) {
   for(auto* prices:{&sim.directPrices,&sim.shelfPrices})
     for(auto& history:*prices) {
@@ -1391,7 +1472,9 @@ void runDailyMaintenance(Sim& sim) {
     settleHomes(sim);
   if(cfg.strictEconomy && cfg.privateHiring)
     openReplacementShop(sim);
-  if(cfg.strictEconomy && sim.exportBudget>0)
+  if(cfg.strictEconomy && sim.portTrade)
+    portVisit(sim);
+  else if(cfg.strictEconomy && sim.exportBudget>0)
     collectExports(sim);
   // Decide once for the district so collection never depends on resident order.
   // Moving city funds into a payroll reserve is not expenditure.

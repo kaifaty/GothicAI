@@ -1501,3 +1501,15 @@ No outstanding wages or private escrow remained at year end.
 For a future retention test, vary only funded repeat demand and hold
 reach fixed. A premium requires overlapping bids while a second slot
 remains valuable. Keep independent validation and transfer in #3131.
+
+## Visiting port traders
+
+**Before the run.** Relative to v8, a weekly buyer of shop output should
+create private paid work after day two. If shops already have enough
+stock or cannot prepay two workers, shipment alone will not create jobs.
+Compare closed, v8, port pickup from stock and the same visits with
+advance hiring. Expect producers to gain at the risk of dearer meals
+for buyers. Test both layouts and six development seeds at 7/30/365
+days. Reject a default on accounting drift, a new severe case, a loss
+of 365 hunger hours or more for anyone, or worse aggregate hunger.
+Require repeatable paid work beyond the opening days for adoption.

@@ -353,7 +353,7 @@ struct SocialConfig {
 // Optional per-resident totals for the single-world summary runner. Kept outside
 // State so the journal, checkpoint layout and normal player costs stay unchanged.
 struct SocialFlows {
-  int64_t exportLots=0, exportRevenue=0; // Subsets of goodsSold and goodsRevenue.
+  int64_t exportLots=0, exportRevenue=0, portLots=0; // Port lots come from shelves, other exports from cargo.
   int64_t homeSpoiled=0, agedUnits=0, overflowUnits=0, closedUnits=0, convertedLots=0;
   int64_t lostRawNoAttempt=0, lostRawCapacity=0, lostRawPrice=0, lostRawOther=0;
   int64_t firstTradeAt=0, firstHireAt=0, firstReserveAt=0;
@@ -399,8 +399,8 @@ struct SocialFlows {
   int64_t foodDelta() const {
     return 2*cooked+homeFoodIn-homeFoodOut+jobFoodIn-jobFoodOut+foodMade+foodBought-foodEaten-foodSpoiled+foodSubsidy+helpFoodIn-helpFoodOut+theftFoodIn-theftFoodOut;
     }
-  int64_t goodsDelta() const { return goodsMade-cooked-ownLots+toolsReceived+barterIn-barterOut-goodsSold-goodsWorn-cargoSpoiled-peerSold-deposited+returned; }
-  int64_t shopDelta() const { return reserveOut-reserveIn+2*(goodsReceived-toolsReceived+ownLots)+shopRestock-shopSpoiled-shopMeals-shopBulk; }
+  int64_t goodsDelta() const { return goodsMade-cooked-ownLots+toolsReceived+barterIn-barterOut-goodsSold+portLots-goodsWorn-cargoSpoiled-peerSold-deposited+returned; }
+  int64_t shopDelta() const { return reserveOut-reserveIn+2*(goodsReceived-toolsReceived+ownLots)+shopRestock-shopSpoiled-shopMeals-shopBulk-2*portLots; }
   int64_t treasuryDelta(bool strict) const { return tax-shiftPay-clearing-(strict ? workPay+publicReward : 0); }
   };
 

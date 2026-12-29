@@ -3409,6 +3409,58 @@ int main() {
           check(stock.foodCargo[5]==2 && sales.exportLots==1,"an empty outside purse cannot buy another lot");
         }
         {
+          auto port = wMage;
+          port.config.social.supplyOrders = true;
+          port.config.social.merchantTargetFood = 24;
+          const int reserve = port.config.social.merchantTargetFood/4;
+          auto village = Society::makeSim(port,cfg);
+          village.flows.resize(port.npcs.size());
+          village.portTrade = village.portHiring = true;
+          village.exportBudget = Society::Sim::ExportPurse;
+          auto& stock = village.s.social;
+          stock.merchantFood[0] = stock.merchantFood[1] = reserve+4;
+          stock.gold[0] = 50;
+          const auto day = [&](Society::Sim& town, int d) {
+            town.s.now = port.startTime()+d*Society::DaySeconds;
+            Society::detail::onSocialEvent(town,0);
+            };
+          auto hiring = village;
+          hiring.s.social.merchantFood[0] = reserve;
+          const auto wage = Society::goodsPrice(hiring,0);
+          auto unfunded = hiring;
+          unfunded.s.social.gold[0] = 2*wage-1;
+          day(unfunded,6);
+          check(!unfunded.flows[0].orderLocked && unfunded.s.social.gold[0]==2*wage-1,
+                "a future shipment cannot fund missing wages");
+          day(hiring,6);
+          check(hiring.s.social.supply.at(0).remaining==2 && hiring.flows[0].orderLocked==2*wage &&
+                hiring.s.social.gold[0]==50-2*wage,"a port shortfall locks two wages from the shop wallet");
+          day(village,6);
+          check(village.portShop==0 && stock.gold[0]==50 && !village.flows[0].orderLocked,
+                "a stocked port shop can accept an order without hiring or advance payment");
+          for(int surplus:{1,3,4}) {
+            auto pickup = village;
+            auto& seller = pickup.s.social;
+            seller.merchantFood[0] = reserve+surplus;
+            day(pickup,7);
+            const int lots = surplus/2;
+            const int paid = lots==2 ? 19 : lots*10;
+            check(pickup.portShop==Society::NoNpc && pickup.flows[0].portLots==lots &&
+                  pickup.flows[0].exportRevenue==paid && seller.merchantFood[0]==reserve+surplus-2*lots &&
+                  seller.gold[0]==50+paid && pickup.exportBudget==Society::Sim::ExportPurse-paid &&
+                  pickup.traders[0].coins==300-paid && pickup.traders[0].lots==lots && pickup.traders[1].coins==300,
+                  "the first trader pays only for whole pairs above the local reserve");
+            }
+          day(village,8);
+          check(village.portShop==Society::NoNpc && !village.flows[0].portLots && stock.merchantFood[0]==reserve+4 &&
+                stock.gold[0]==50 && village.exportBudget==Society::Sim::ExportPurse,
+                "missing a pickup releases the order without a late transfer");
+          day(village,13);
+          day(village,14);
+          check(village.traders[0].coins==300 && village.traders[1].lots==2 && village.traders[1].coins==281,
+                "the next week's shipment draws on the second trader's own purse");
+        }
+        {
           auto village = Society::makeSim(wMage,cfg);
           village.flows.resize(wMage.npcs.size());
           village.advanceExport = true;

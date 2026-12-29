@@ -115,8 +115,8 @@ def main():
     parser.add_argument("--demand-plan", choices=("shelf", "history"), help="compare shelf and local demand planning")
     exports = parser.add_mutually_exclusive_group()
     exports.add_argument("--export-market", action="store_true", help="legacy spot buyer with delivery contracts")
-    exports.add_argument("--export-policy", choices=("closed", "spot", "spot-open", "advance", "advance-open"),
-                         help="weekly buyer under the selected labor rules, -open allows selling the last lot")
+    exports.add_argument("--export-policy", choices=("closed", "spot", "spot-open", "advance", "advance-open", "port", "port-stock"),
+                         help="weekly buyer (-open allows the last lot) or wholesale port orders (port-stock excludes hiring)")
     contracts = parser.add_mutually_exclusive_group()
     contracts.add_argument("--delivery", action="store_true", help="use v2 delivery contracts in both layouts")
     contracts.add_argument("--field-shift", action="store_true", help="pay for field time instead of delivery")
