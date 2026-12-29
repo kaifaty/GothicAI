@@ -178,9 +178,13 @@ void main() {
   foam *= exp(-push.seconds/mix(FadeSec.x, FadeSec.y, smoothstep(0.2, 1.5, speed)));
   foam  = 1.0-(1.0-foam)*exp(-born*push.seconds);
   for(uint i=0u; i<push.splashes; ++i) { // things that fell in since the last time
-    const Splash s = splashes[i];
-    const float  d = distance((vec2(p)+0.5)*Cell, s.at)/s.radius;
-    foam = max(foam, s.strength*(1.0-smoothstep(0.55, 1.0, d*(0.8+0.4*hash(uvec3(p,push.stepId))))));
+    const Splash s    = splashes[i];
+    const vec2   off  = (vec2(p)+0.5)*Cell - s.at;
+    const float  d    = length(off)/s.radius;
+    const float  way  = atan(off.y, off.x), turn = float(push.stepId & 63u);
+    const float  rim  = 0.78 + 0.14*sin(way*3.0 + turn) + 0.08*sin(way*7.0 - 2.0*turn); // torn, and thinner in the middle
+    const float  torn = 0.45 + 0.55*hash(uvec3(p,push.stepId));
+    foam = max(foam, s.strength*torn*mix(0.6, 1.0, smoothstep(0.0, 0.5, d))*(1.0-smoothstep(rim-0.3, rim, d)));
     }
   foam  = mix(calm, foam, smoothstep(float(EdgeCells), float(EdgeCells)+32.0, float(in1))); // as the river beyond has it
   imageStore(outFoam, a, vec4(foam<0.004 ? 0.0 : foam, 0.0, 0.0, 0.0));
