@@ -16,5 +16,6 @@
   "data": [
     "data/items.json"
   ],
+  "scripts": ["scripts/main.luau", "scripts/party.luau"],
   "patches": []
 }

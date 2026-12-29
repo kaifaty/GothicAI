@@ -605,7 +605,7 @@ void testServerInputs(Gothic& gothic) {
   checkHeroQuery(session, {});
   const auto one = session.bindInput(p1, 11, 7);
   CHECK(!session.bindInput(p2, 11, 7));
-  const auto two = session.bindInput(p2, 22, 7);
+  auto two = session.bindInput(p2, 22, 7);
   CHECK(one && two && one != two);
   CHECK(!session.bindInput(p1));
   std::vector<uint32_t> delivered;
@@ -639,6 +639,42 @@ void testServerInputs(Gothic& gothic) {
   CHECK(restored.get("empty_game","shared_seen")==modkit::ItemPropValue(true));
   CHECK(!restored.deserializeModJson("empty_game",R"({"scopes":{"player:0":{"flag":true}}})",err));
   CHECK(flag("player:22")==modkit::ItemPropValue(false));
+  // The host supplies the destination. The package owns membership and consent.
+  std::vector<uint32_t> recipients;
+  auto party = [&](uint32_t route, const modkit::ModEvent& request,
+                   std::string_view expected={}, int64_t vote=0, size_t count=0) {
+    recipients.clear();
+    CHECK(session.dispatchModEvent(route,object,request,[&](uint32_t dst,const modkit::ModEvent& reply) {
+      CHECK(reply.name==expected && reply.payload.at("value")==modkit::ItemPropValue(vote));
+      CHECK(dst==one || dst==two);
+      CHECK(std::find(recipients.begin(),recipients.end(),dst)==recipients.end());
+      recipients.push_back(dst);
+      }));
+    CHECK(recipients.size()==count);
+    };
+  const modkit::ModEvent join{"empty_game:party_join",{}}, travel{"empty_game:propose_travel",{}};
+  auto answer = [](int64_t id, bool accept) {
+    return modkit::ModEvent{"empty_game:answer_travel",{{"id",id},{"accept",accept}}};
+    };
+  party(one,join);
+  party(one,travel);
+  party(two,join);
+  party(one,travel,"empty_game:travel_vote",1,2);
+  party(two,answer(1,false),"empty_game:travel_cancelled",1,2);
+  party(one,travel,"empty_game:travel_vote",2,2);
+  CHECK(session.disconnectInput(two));
+  party(one,answer(2,true),"empty_game:travel_cancelled",2,1);
+  two=session.reconnectInput(p2,22,7);
+  CHECK(two && world->player(p2)==second);
+  party(two,join);
+  party(one,travel,"empty_game:travel_vote",3,2);
+  party(two,answer(2,true));
+  party(two,answer(3,true),"empty_game:travel_ready",3,2);
+  party(two,answer(3,true));
+  party(two,travel,"empty_game:travel_vote",4,2);
+  party(one,{"empty_game:party_leave",{}},"empty_game:travel_cancelled",4,2);
+  party(two,travel);
+
   first->setDirection(90.f);
   second->setDirection(90.f);
   PlayerCommand right, left, move;
