@@ -5,10 +5,12 @@
 #include <cctype>
 #include <cmath>
 
+#include "camera.h"
 #include "game/archerai.h"
 #include "game/archery.h"
 #include "game/gamerules.h"
 #include "game/playercontrol.h"
+#include "gothic.h"
 #include "settings.h"
 #include "graphics/mesh/aim.h"
 #include "graphics/mesh/bowdraw.h"
@@ -301,6 +303,138 @@ float aimBoxDistance(const Vec3& from, const Vec3& to, const Vec3 (&box)[2]) {
     }
   return std::sqrt(closest);
   }
+
+namespace {
+
+struct AimMet { Npc* npc=nullptr; HitZones::Zone zone=HitZones::None; float distance=0, middle=0; };
+
+// everybody whose zones the segment meets, the nearest zone first; `middle`: how far along the middle of the body
+// is, the order the sight and an exact arrow took people in before #2583
+std::vector<AimMet> aimMet(World& w,const Npc& shooter,const Vec3& from,const Vec3& to) {
+  std::vector<AimMet> met;
+  const Vec3  dir = Vec3::normalize(to-from);
+  const float len = (to-from).length();
+  for(uint32_t i=0;i<w.npcCount();++i) {
+    Npc* n = w.npcById(i);
+    if(n==nullptr || n==&shooter)
+      continue;
+    const Vec3  c = n->collosionCenter()-from;
+    const float m = std::clamp(Vec3::dotProduct(c,dir),0.f,len);
+    if((c-dir*m).length()>400.f)
+      continue;
+    float t = 0;
+    if(const auto z=n->rayHitZone(from,to,t); z!=HitZones::None)
+      met.push_back({n,z,t,m});
+    }
+  std::sort(met.begin(),met.end(),[](const AimMet& a,const AimMet& b){ return a.distance<b.distance; });
+  return met;
+  }
+
+const AimMet* nearestMiddle(const std::vector<AimMet>& met) {
+  const auto it = std::min_element(met.begin(),met.end(),[](const AimMet& a,const AimMet& b){ return a.middle<b.middle; });
+  return it!=met.end() ? &*it : nullptr;
+  }
+
+// the ray of the sight as PlayerControl has it: from the camera, or from the head at the point of `aimat`
+void sightRay(Npc& pl,const ArcheryBench& state,Vec3& from,Vec3& dir) {
+  if(const auto* cam=Gothic::inst().camera(); cam!=nullptr && state.aimMouse) {
+    cam->aimRay(from,dir);
+    return;
+    }
+  from = pl.mapHeadBone();
+  dir  = Vec3::normalize(pl.manualAimPoint()-from);
+  }
+
+void aimOrderLine(World& w,Npc& pl,const char* name,const Vec3& from,const Vec3& dir) {
+  constexpr float Reach = 3000; // cm
+  const auto  wall  = w.physic()->ray(from,from+dir*Reach);
+  const Vec3  to    = wall.hasCol ? wall.v : from+dir*Reach;
+  const auto  met   = aimMet(w,pl,from,to);
+  const auto  taken = w.physic()->rayArrow(from,from+dir*Reach,[&pl](Npc& n,const Vec3& a,const Vec3& b,float& t) {
+    return &n!=&pl && n.rayHitZone(a,b,t)!=HitZones::None;
+    });
+  std::string text = std::string("aim order ")+name+":";
+  char buf[160];
+  for(const auto& m:met) {
+    std::snprintf(buf,sizeof(buf)," %s %s at %.1f middle %.1f,",symName(w,m.npc).c_str(),
+                  std::string(HitZones::name(m.zone)).c_str(),double(m.distance),double(m.middle));
+    text += buf;
+    }
+  const auto* old = nearestMiddle(met);
+  std::snprintf(buf,sizeof(buf)," wall %.1f, first %s, by middles %s, taken %s at %.1f",
+                wall.hasCol ? double((wall.v-from).length()) : -1.0,
+                met.empty() ? "-" : symName(w,met.front().npc).c_str(),old==nullptr ? "-" : symName(w,old->npc).c_str(),
+                taken.npcHit==nullptr ? "-" : symName(w,taken.npcHit).c_str(),double((taken.v-from).length()));
+  say(text+buf);
+  }
+
+// aim across <front> <behind>: aims at a point of the front one that the sight and the arrow meet before the other,
+// whose middle is nearer
+bool aimAcross(World& w,Npc& pl,PlayerControl& ctrl,ArcheryBench& state,Npc& front,Npc& behind) {
+  Vec3 eye, nock, dir;
+  sightRay(pl,state,eye,dir);
+  if(!pl.arrowRay(nock,dir))
+    return false;
+  std::vector<HitZones::Posed> caps;
+  front.hitZonesPosed(caps);
+  float lead = 0;
+  Vec3  best;
+  for(const auto& c:caps)
+    for(float k:{0.f,0.5f,1.f}) {
+      const Vec3 at    = c.a+(c.b-c.a)*k;
+      float      least = 1e6f;
+      for(const Vec3& from:{eye,nock}) {
+        const auto met = aimMet(w,pl,from,from+Vec3::normalize(at-from)*2000.f);
+        const bool ok  = met.size()>1 && met[0].npc==&front && met[1].npc==&behind && met[1].middle<met[0].middle;
+        least = ok ? std::min(least,met[1].distance-met[0].distance) : -1.f;
+        if(!ok)
+          break;
+        }
+      if(least>lead) {
+        lead = least;
+        best = at;
+        }
+      }
+  if(lead<=0)
+    return false;
+  state.aimNpc   = nullptr;
+  state.aimFixed = true;
+  state.aimAt    = best;
+  ctrl.setAimOverride(!state.aimMouse,best);
+  char buf[160];
+  std::snprintf(buf,sizeof(buf),"aim across: at %.1f %.1f %.1f, the other %.1f cm behind",
+                double(best.x),double(best.y),double(best.z),double(lead));
+  say(buf);
+  return true;
+  }
+
+// aim order: whom the sight and the arrow meet now, how far, and who is taken. The game looks for the focus at the start
+// of a step, before the bodies move: looked for again, it is of the same poses as the lines
+void aimOrder(World& w,Npc& pl,PlayerControl& ctrl) {
+  const auto was = pl.target()!=nullptr ? symName(w,pl.target()) : std::string("-");
+  ctrl.tickFocus();
+  Vec3 from, dir;
+  sightRay(pl,archeryContext().archery,from,dir);
+  aimOrderLine(w,pl,"sight",from,dir);
+  if(pl.arrowRay(from,dir))
+    aimOrderLine(w,pl,"arrow",from,Vec3::normalize(dir));
+  say("aim order focus: "+(pl.target()!=nullptr ? symName(w,pl.target()) : std::string("-"))+", at the start of the step "+was);
+  }
+
+// aim marks: how many pushes and stuck arrows everybody within 10 m has got so far
+void aimMarks(World& w,Npc& pl) {
+  std::string text = "aim marks:";
+  for(uint32_t i=0;i<w.npcCount();++i) {
+    const Npc* n = w.npcById(i);
+    if(n==nullptr || n==&pl || (n->position()-pl.position()).length()>1000.f)
+      continue;
+    text += " "+symName(w,n)+" pushes "+std::to_string(n->arrowPhysicsProbe().applied)+
+            " stuck "+std::to_string(n->stuckArrowCount())+",";
+    }
+  say(text);
+  }
+
+}
 
 bool archeryCommand(const ArcheryContext& context,const std::string& line,const std::vector<std::string>& a,
                     World& w,Npc& pl,PlayerControl& ctrl) {
@@ -613,6 +747,16 @@ bool archeryCommand(const ArcheryContext& context,const std::string& line,const 
     state.aimRaw  = a.size()>3 && a[3]=="raw";
     say("aimat " + symName(w,n) + " " + std::string(HitZones::name(state.aimZone)) + (state.aimRaw ? " raw" : "") +
         (state.aimMouse ? " mouse" : ""));
+    }
+  else if(c=="aim" && a.size()==2 && a[1]=="order")
+    aimOrder(w,pl,ctrl);
+  else if(c=="aim" && a.size()==2 && a[1]=="marks")
+    aimMarks(w,pl);
+  else if(c=="aim" && a.size()==4 && a[1]=="across") {
+    Npc* front  = findNpc(w,pl,a[2]);
+    Npc* behind = findNpc(w,pl,a[3]);
+    if(front==nullptr || behind==nullptr || front==behind || !aimAcross(w,pl,ctrl,state,*front,*behind))
+      say("aim across: no such line, or the bow is not raised: "+line);
     }
   else if(c=="aim") {
     // aim on|off: the upper body turns and bends to the target with a bow, a crossbow, a spell

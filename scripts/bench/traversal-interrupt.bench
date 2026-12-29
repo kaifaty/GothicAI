@@ -1,5 +1,5 @@
 # A climb that is broken off after the hands have the ledge (#2400). The jump is pressed again on the way down, and
-# after every break the same climb is made once more from the ground. The climbs at rest are in traversal-smoke.bench.
+# after the table and the blow the same climb is made once more from the ground. The climbs at rest are in traversal-smoke.bench.
 # 1) Coragon's table is pushed from under the hero -> lets go and lands on the feet
 # 2) A blow in the middle of the climb onto the table -> a fall as a ragdoll, then gets up
 # 3) Somebody stands where a vault over the fence of Lobart's farm would end -> lets go and comes down on the rail or beside it
