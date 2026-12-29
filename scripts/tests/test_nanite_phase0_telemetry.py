@@ -427,9 +427,9 @@ def test_run_perf_1440p_ps1_contracts():
         assert required_token in text, f"missing contract token in run_perf_1440p.ps1: {required_token}"
 
     # AllowedPostBenchExitCodes contract: must verify bench completion, 1440p drawable,
-    # no OOM/timeout, and non-empty frameprofile.csv + frameprofile.csv.gpu.csv.
+    # no OOM/ragdoll_error/timeout, and non-empty frameprofile.csv + frameprofile.csv.gpu.csv.
     post_bench_block = re.search(
-        r"\$postBenchExitAllowed\s*=\s*\((.*?)\r?\n\)",
+        r"\$postBenchExitAllowed\s*=\s*\((.*?)\r?\n[ \t]*\)",
         text,
         flags=re.DOTALL,
     )
@@ -440,11 +440,14 @@ def test_run_perf_1440p_ps1_contracts():
         "$benchDone",
         "$drawableVerified",
         "-not $oomDetected",
+        "-not $ragdollErrorDetected",
         "-not $timedOut",
         "$frameProfileReady",
         "$gpuProfileReady",
     ):
         assert guard_token in guard_expr, f"missing $postBenchExitAllowed guard condition: {guard_token}"
+    assert "ragdoll_error_detected" in text
+    assert "ragdoll arena failed:" in text
     assert "frameprofile.csv.gpu.csv" in text
     assert re.search(r"\$frameProfileReady\s*=.*\$frameProfilePath.*Length\s*-gt\s*0", text)
     assert re.search(r"\$gpuProfileReady\s*=.*\$gpuProfilePath.*Length\s*-gt\s*0", text)

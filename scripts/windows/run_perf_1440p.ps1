@@ -99,6 +99,336 @@ function Find-NvidiaSmi {
     return $null
 }
 
+function Get-PerfRunInspection {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)] [string]$OutDir,
+        [Parameter(Mandatory = $true)] [string]$RunDir,
+        [int]$Width = 2560,
+        [int]$Height = 1440,
+        [int]$ExitCode = 0,
+        [bool]$TimedOut = $false,
+        [int[]]$AllowedPostBenchExitCodes = @()
+    )
+
+    $outResolved = (Resolve-Path -LiteralPath $OutDir).Path
+    $exitCode = $ExitCode
+    $timedOut = $TimedOut
+
+    # Copy run\log.txt to OutDir\log.txt
+    $runLogPath = Join-Path $RunDir 'log.txt'
+    $outLogPath = Join-Path $outResolved 'log.txt'
+    if (Test-Path -LiteralPath $runLogPath -PathType Leaf) {
+        Copy-Item -LiteralPath $runLogPath -Destination $outLogPath -Force
+    }
+
+    # Inspect log.txt and bench.log
+    $drawableHistory = New-Object System.Collections.Generic.List[string]
+    $benchDone = $false
+    $oomDetected = $false
+    $oomReasons = New-Object System.Collections.Generic.List[string]
+    $oomRegex = 'VK_ERROR_OUT_OF_DEVICE_MEMORY|VK_ERROR_OUT_OF_HOST_MEMORY|OutOfDeviceMemory|OutOfHostMemory|\bout of (?:device |video |gpu )?memory\b|std::bad_alloc'
+    $ragdollErrorDetected = $false
+    $ragdollErrorReasons = New-Object System.Collections.Generic.List[string]
+    $ragdollSummaryReasons = New-Object System.Collections.Generic.List[string]
+    $ragdollArenaRegex = '^(?:\[bench\]\s+)?ragdoll arena failed:\s*(.*)$'
+
+    $benchLogPath = Join-Path $outResolved 'bench.log'
+    foreach ($logFile in @($outLogPath, $benchLogPath)) {
+        if (Test-Path -LiteralPath $logFile -PathType Leaf) {
+            $lines = Get-Content -LiteralPath $logFile -ErrorAction SilentlyContinue
+            if ($null -ne $lines) {
+                $logLeaf = Split-Path -Leaf $logFile
+                foreach ($line in @($lines)) {
+                    if ($null -eq $line) { continue }
+                    $trimmed = ([string]$line).Trim()
+                    if ($trimmed -match '\[bench\]\s+drawable\s+(\d+x\d+)') {
+                        $drawableHistory.Add($Matches[1])
+                    }
+                    if ($trimmed -match '\[bench\]\s+done\b' -or $trimmed -eq 'done') {
+                        $benchDone = $true
+                    }
+                    if ($trimmed -match $oomRegex) {
+                        $oomDetected = $true
+                        $oomReasons.Add("${logLeaf}: $trimmed")
+                    }
+                    if ($trimmed -match $ragdollArenaRegex) {
+                        $ragdollErrorDetected = $true
+                        $reason = $Matches[1].Trim()
+                        if ([string]::IsNullOrWhiteSpace($reason)) {
+                            $reason = 'ragdoll arena failed'
+                        }
+                        $ragdollErrorReasons.Add("${logLeaf}: $reason")
+                        $ragdollSummaryReasons.Add($reason)
+                    } elseif ($trimmed -match '\bragdoll_error\b') {
+                        $ragdollErrorDetected = $true
+                        $ragdollErrorReasons.Add("${logLeaf}: $trimmed")
+                        $ragdollSummaryReasons.Add($trimmed)
+                    }
+                }
+            }
+        }
+    }
+
+    # Inspect events.jsonl for ragdoll_error events
+    $eventsPath = Join-Path $outResolved 'events.jsonl'
+    if (Test-Path -LiteralPath $eventsPath -PathType Leaf) {
+        $eventLines = Get-Content -LiteralPath $eventsPath -ErrorAction SilentlyContinue
+        if ($null -ne $eventLines) {
+            foreach ($line in @($eventLines)) {
+                if ($null -eq $line) { continue }
+                $trimmed = ([string]$line).Trim()
+                if ([string]::IsNullOrEmpty($trimmed)) { continue }
+                if ($trimmed -notmatch 'ragdoll_error') { continue }
+
+                $ev = $null
+                $parseFailed = $false
+                try {
+                    $ev = $trimmed | ConvertFrom-Json -ErrorAction Stop
+                } catch {
+                    $parseFailed = $true
+                }
+
+                if (-not $parseFailed -and $null -ne $ev) {
+                    $kindProp = $ev.PSObject.Properties['kind']
+                    if ($null -ne $kindProp -and [string]$kindProp.Value -eq 'ragdoll_error') {
+                        $ragdollErrorDetected = $true
+                        $reason = $null
+                        $reasonProp = $ev.PSObject.Properties['reason']
+                        if ($null -ne $reasonProp -and $null -ne $reasonProp.Value) {
+                            $candidate = ([string]$reasonProp.Value).Trim()
+                            if (-not [string]::IsNullOrWhiteSpace($candidate)) {
+                                $reason = $candidate
+                            }
+                        }
+                        if ([string]::IsNullOrWhiteSpace($reason)) {
+                            $cmdProp = $ev.PSObject.Properties['command']
+                            if ($null -ne $cmdProp -and $null -ne $cmdProp.Value) {
+                                $cmdCandidate = ([string]$cmdProp.Value).Trim()
+                                if (-not [string]::IsNullOrWhiteSpace($cmdCandidate)) {
+                                    $reason = "command: $cmdCandidate"
+                                }
+                            }
+                        }
+                        if ([string]::IsNullOrWhiteSpace($reason)) {
+                            $reason = 'ragdoll_error'
+                        }
+                        $ragdollErrorReasons.Add("events.jsonl: $reason")
+                        $ragdollSummaryReasons.Add($reason)
+                    }
+                } elseif ($parseFailed -and $trimmed -match '"kind"\s*:\s*"ragdoll_error"') {
+                    $ragdollErrorDetected = $true
+                    $ragdollErrorReasons.Add("events.jsonl: $trimmed")
+                    $ragdollSummaryReasons.Add($trimmed)
+                }
+            }
+        }
+    }
+
+    $uniqueSummaryReasons = New-Object System.Collections.Generic.List[string]
+    foreach ($item in $ragdollSummaryReasons) {
+        if (-not [string]::IsNullOrWhiteSpace($item) -and -not $uniqueSummaryReasons.Contains($item)) {
+            $uniqueSummaryReasons.Add($item)
+        }
+    }
+    $ragdollErrorSummary = if ($uniqueSummaryReasons.Count -gt 0) {
+        $uniqueSummaryReasons -join '; '
+    } elseif ($ragdollErrorReasons.Count -gt 0) {
+        $ragdollErrorReasons -join '; '
+    } else {
+        'ragdoll_error'
+    }
+
+    $expectedDrawable = "${Width}x${Height}"
+    $finalDrawable = if ($drawableHistory.Count -gt 0) { $drawableHistory[$drawableHistory.Count - 1] } else { $null }
+    $drawableVerified = ($finalDrawable -eq $expectedDrawable)
+
+    $frameProfilePath = Join-Path $outResolved 'frameprofile.csv'
+    $frameProfileReady = (Test-Path -LiteralPath $frameProfilePath -PathType Leaf) -and ((Get-Item -LiteralPath $frameProfilePath).Length -gt 0)
+    $gpuProfilePath = Join-Path $outResolved 'frameprofile.csv.gpu.csv'
+    $gpuProfileReady = (Test-Path -LiteralPath $gpuProfilePath -PathType Leaf) -and ((Get-Item -LiteralPath $gpuProfilePath).Length -gt 0)
+    $postBenchExitAllowed = (
+        ($exitCode -ne 0) -and
+        ($null -ne $AllowedPostBenchExitCodes) -and
+        ($AllowedPostBenchExitCodes -contains $exitCode) -and
+        $benchDone -and
+        $drawableVerified -and
+        (-not $oomDetected) -and
+        (-not $ragdollErrorDetected) -and
+        (-not $timedOut) -and
+        $frameProfileReady -and
+        $gpuProfileReady
+    )
+
+    # Summarize nvidia-smi.csv if present
+    $smiCsvPath = Join-Path $outResolved 'nvidia-smi.csv'
+    $smiSamples = 0
+    $smiPeakUsed = $null
+    $smiSumUsed = 0.0
+    $smiValidUsed = 0
+
+    if (Test-Path -LiteralPath $smiCsvPath -PathType Leaf) {
+        $csvRows = Import-Csv -LiteralPath $smiCsvPath -ErrorAction SilentlyContinue
+        if ($csvRows) {
+            foreach ($row in $csvRows) {
+                $smiSamples++
+                $usedProp = $row.PSObject.Properties | Where-Object { $_.Name -like 'memory.used*' } | Select-Object -First 1
+                if ($null -ne $usedProp) {
+                    $val = Parse-OptionalDouble ([string]$usedProp.Value)
+                    if ($null -ne $val) {
+                        $smiValidUsed++
+                        $smiSumUsed += $val
+                        if ($null -eq $smiPeakUsed -or $val -gt $smiPeakUsed) {
+                            $smiPeakUsed = $val
+                        }
+                    }
+                }
+            }
+        }
+    }
+    $smiMeanUsed = if ($smiValidUsed -gt 0) { [Math]::Round($smiSumUsed / $smiValidUsed, 2) } else { $null }
+
+    return [ordered]@{
+        out_dir = $outResolved
+        out_log_path = $outLogPath
+        expected_drawable = $expectedDrawable
+        drawable_history = [string[]]$drawableHistory.ToArray()
+        final_drawable = $finalDrawable
+        drawable_verified = $drawableVerified
+        bench_done = $benchDone
+        oom_detected = $oomDetected
+        oom_reasons = [string[]]$oomReasons.ToArray()
+        ragdoll_error_detected = $ragdollErrorDetected
+        ragdoll_error_reasons = [string[]]$ragdollErrorReasons.ToArray()
+        ragdoll_error_summary = $ragdollErrorSummary
+        frame_profile_ready = $frameProfileReady
+        gpu_profile_ready = $gpuProfileReady
+        post_bench_exit_allowed = [bool]$postBenchExitAllowed
+        smi_samples = $smiSamples
+        smi_peak_used_mib = $smiPeakUsed
+        smi_mean_used_mib = $smiMeanUsed
+    }
+}
+
+function Complete-PerfRun {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)] $Inspection,
+        [Parameter(Mandatory = $true)] [string]$OutDir,
+        [AllowEmptyString()] [string]$ExePath = '',
+        [AllowEmptyString()] [string]$GothicDir = '',
+        [AllowEmptyString()] [string]$BaseDir = '',
+        [AllowEmptyString()] [string]$ContentDir = '',
+        [AllowEmptyString()] [string]$BenchPath = '',
+        [string]$World = 'NEWWORLD.ZEN',
+        [int]$Width = 2560,
+        [int]$Height = 1440,
+        [string]$ClusterLod = '1',
+        [string]$FarTiles = '1',
+        [int]$PollMs = 250,
+        [int]$TimeoutSec = 600,
+        [DateTime]$StartedUtc = ([DateTime]::UtcNow),
+        [DateTime]$FinishedUtc = ([DateTime]::UtcNow),
+        [int]$ExitCode = 0,
+        [bool]$TimedOut = $false,
+        [bool]$ResizeApplied = $false,
+        [bool]$ClientVerified = $false,
+        [int]$LastClientW = 0,
+        [int]$LastClientH = 0,
+        [int64]$PeakWorkingSet = 0,
+        [int64]$PeakPrivateBytes = 0,
+        [AllowEmptyString()] [string]$ArchiveId = $null
+    )
+
+    $outResolved = (Resolve-Path -LiteralPath $OutDir).Path
+    $outLogPath = Join-Path $outResolved 'log.txt'
+    $durationSec = [Math]::Round(($FinishedUtc - $StartedUtc).TotalSeconds, 3)
+    $exitCode = $ExitCode
+    $timedOut = $TimedOut
+    $benchDone = [bool]$Inspection.bench_done
+    $drawableVerified = [bool]$Inspection.drawable_verified
+    $finalDrawable = $Inspection.final_drawable
+    $expectedDrawable = "${Width}x${Height}"
+    $oomDetected = [bool]$Inspection.oom_detected
+    $ragdollErrorDetected = [bool]$Inspection.ragdoll_error_detected
+    $postBenchExitAllowed = [bool]$Inspection.post_bench_exit_allowed
+    $smiPeakUsed = $Inspection.smi_peak_used_mib
+
+    $drawableHistoryArr = if ($null -ne $Inspection.drawable_history) { [string[]]$Inspection.drawable_history } else { [string[]]@() }
+    $oomReasonsArr = if ($null -ne $Inspection.oom_reasons) { [string[]]$Inspection.oom_reasons } else { [string[]]@() }
+    $ragdollErrorReasonsArr = if ($null -ne $Inspection.ragdoll_error_reasons) { [string[]]$Inspection.ragdoll_error_reasons } else { [string[]]@() }
+
+    $meta = [ordered]@{
+        schema_version = 1
+        exe_path = $ExePath
+        gothic_dir = $GothicDir
+        base_dir = $BaseDir
+        content_dir = $ContentDir
+        bench_path = $BenchPath
+        out_dir = $outResolved
+        world = $World
+        width = $Width
+        height = $Height
+        cluster_lod = $ClusterLod
+        far_tiles = $FarTiles
+        poll_ms = $PollMs
+        timeout_sec = $TimeoutSec
+        started_utc = $StartedUtc.ToString('o')
+        finished_utc = $FinishedUtc.ToString('o')
+        duration_s = $durationSec
+        exit_code = $exitCode
+        post_bench_exit_allowed = [bool]$postBenchExitAllowed
+        timed_out = $timedOut
+        bench_done = $benchDone
+        resize_applied = $ResizeApplied
+        win32_client_verified = $ClientVerified
+        last_win32_client = "${LastClientW}x${LastClientH}"
+        drawable_verified = $drawableVerified
+        final_drawable = $finalDrawable
+        drawable_history = $drawableHistoryArr
+        oom_detected = $oomDetected
+        oom_reasons = $oomReasonsArr
+        ragdoll_error_detected = $ragdollErrorDetected
+        ragdoll_error_reasons = $ragdollErrorReasonsArr
+        peak_working_set_bytes = $PeakWorkingSet
+        peak_private_bytes = $PeakPrivateBytes
+        nvidia_smi_samples = $Inspection.smi_samples
+        nvidia_smi_peak_used_mib = $smiPeakUsed
+        nvidia_smi_mean_used_mib = $Inspection.smi_mean_used_mib
+    }
+
+    $metaPath = Join-Path $outResolved 'run_meta.json'
+    if (-not [string]::IsNullOrWhiteSpace($ArchiveId)) {
+        $meta['ryzen_archive_id'] = $ArchiveId
+    }
+    Write-Utf8NoBom $metaPath (($meta | ConvertTo-Json -Depth 6) + "`n")
+
+    Write-Host "run_perf_1440p: exit=$exitCode duration=${durationSec}s drawable=$finalDrawable done=$benchDone oom=$oomDetected ragdoll_error=$ragdollErrorDetected post_bench_exit_allowed=$postBenchExitAllowed smi_peak_mib=$smiPeakUsed out=$outResolved"
+
+    if ($timedOut) {
+        throw "Gothic2Notr.exe timed out after ${TimeoutSec}s (artifacts preserved in $outResolved)"
+    }
+    if ($oomDetected) {
+        [Console]::Error.WriteLine("OOM detected during run (exit=$exitCode, peak_vram_mib=$smiPeakUsed). Artifacts preserved in $outResolved")
+        if ($exitCode -ne 0) { exit $exitCode }
+        exit 1
+    }
+    if ($ragdollErrorDetected) {
+        $ragdollReasonSummary = [string]$Inspection.ragdoll_error_summary
+        if ([string]::IsNullOrWhiteSpace($ragdollReasonSummary)) {
+            $ragdollReasonSummary = 'ragdoll_error'
+        }
+        [Console]::Error.WriteLine("ragdoll_error detected during run (exit=$exitCode, bench_done=$benchDone): $ragdollReasonSummary. Artifacts preserved in $outResolved")
+        throw "TestBench aborted with ragdoll_error: $ragdollReasonSummary (exit_code=$exitCode, bench_done=$benchDone). Inspect $outResolved"
+    }
+    if (-not $drawableVerified) {
+        throw "[bench] drawable $expectedDrawable not found as final drawable in log.txt (found: $finalDrawable)"
+    }
+    if (($exitCode -ne 0 -and -not $postBenchExitAllowed) -or -not $benchDone) {
+        throw "Run did not complete cleanly (exit_code=$exitCode, bench_done=$benchDone, post_bench_exit_allowed=$postBenchExitAllowed). Inspect $outLogPath"
+    }
+}
+
 # Validate paths and non-empty JIVAT_CONTENT contract
 if ([string]::IsNullOrWhiteSpace($ContentDir)) {
     throw 'ContentDir must be a non-empty directory path (pass an explicit empty directory for stock runs so user content is never implicitly loaded).'
@@ -459,149 +789,45 @@ try {
 }
 
 $finishedUtc = [DateTime]::UtcNow
-$durationSec = [Math]::Round(($finishedUtc - $startedUtc).TotalSeconds, 3)
 $exitCode = if ($null -ne $gameProc) { $gameProc.ExitCode } else { -1 }
 
-# Copy run\log.txt to OutDir\log.txt
-$runLogPath = Join-Path $runDir 'log.txt'
-$outLogPath = Join-Path $outResolved 'log.txt'
-if (Test-Path -LiteralPath $runLogPath -PathType Leaf) {
-    Copy-Item -LiteralPath $runLogPath -Destination $outLogPath -Force
-}
+$inspection = Get-PerfRunInspection `
+    -OutDir $outResolved `
+    -RunDir $runDir `
+    -Width $Width `
+    -Height $Height `
+    -ExitCode $exitCode `
+    -TimedOut $timedOut `
+    -AllowedPostBenchExitCodes $AllowedPostBenchExitCodes
 
-# Inspect log.txt and bench.log
-$drawableHistory = New-Object System.Collections.Generic.List[string]
-$benchDone = $false
-$oomDetected = $false
-$oomReasons = New-Object System.Collections.Generic.List[string]
-$oomRegex = 'VK_ERROR_OUT_OF_DEVICE_MEMORY|VK_ERROR_OUT_OF_HOST_MEMORY|OutOfDeviceMemory|OutOfHostMemory|\bout of (?:device |video |gpu )?memory\b|std::bad_alloc'
+$archiveId = if ($runnerOutput -and $newRun) { [guid]::NewGuid().ToString('N') } else { $null }
 
-$benchLogPath = Join-Path $outResolved 'bench.log'
-foreach ($logFile in @($outLogPath, $benchLogPath)) {
-    if (Test-Path -LiteralPath $logFile -PathType Leaf) {
-        $lines = Get-Content -LiteralPath $logFile -ErrorAction SilentlyContinue
-        if ($null -ne $lines) {
-            foreach ($line in $lines) {
-                if ($line -match '\[bench\]\s+drawable\s+(\d+x\d+)') {
-                    $drawableHistory.Add($Matches[1])
-                }
-                if ($line -match '\[bench\]\s+done\b' -or $line.Trim() -eq 'done') {
-                    $benchDone = $true
-                }
-                if ($line -match $oomRegex) {
-                    $oomDetected = $true
-                    $oomReasons.Add("$(Split-Path -Leaf $logFile): $($line.Trim())")
-                }
-            }
-        }
-    }
-}
-
-$expectedDrawable = "${Width}x${Height}"
-$finalDrawable = if ($drawableHistory.Count -gt 0) { $drawableHistory[$drawableHistory.Count - 1] } else { $null }
-$drawableVerified = ($finalDrawable -eq $expectedDrawable)
-
-$frameProfileReady = (Test-Path -LiteralPath $frameProfilePath -PathType Leaf) -and ((Get-Item -LiteralPath $frameProfilePath).Length -gt 0)
-$gpuProfilePath = Join-Path $outResolved 'frameprofile.csv.gpu.csv'
-$gpuProfileReady = (Test-Path -LiteralPath $gpuProfilePath -PathType Leaf) -and ((Get-Item -LiteralPath $gpuProfilePath).Length -gt 0)
-$postBenchExitAllowed = (
-    ($exitCode -ne 0) -and
-    ($null -ne $AllowedPostBenchExitCodes) -and
-    ($AllowedPostBenchExitCodes -contains $exitCode) -and
-    $benchDone -and
-    $drawableVerified -and
-    (-not $oomDetected) -and
-    (-not $timedOut) -and
-    $frameProfileReady -and
-    $gpuProfileReady
-)
-
-# Summarize nvidia-smi.csv if present
-$smiSamples = 0
-$smiPeakUsed = $null
-$smiSumUsed = 0.0
-$smiValidUsed = 0
-
-if (Test-Path -LiteralPath $smiCsvPath -PathType Leaf) {
-    $csvRows = Import-Csv -LiteralPath $smiCsvPath -ErrorAction SilentlyContinue
-    if ($csvRows) {
-        foreach ($row in $csvRows) {
-            $smiSamples++
-            $usedProp = $row.PSObject.Properties | Where-Object { $_.Name -like 'memory.used*' } | Select-Object -First 1
-            if ($null -ne $usedProp) {
-                $val = Parse-OptionalDouble ([string]$usedProp.Value)
-                if ($null -ne $val) {
-                    $smiValidUsed++
-                    $smiSumUsed += $val
-                    if ($null -eq $smiPeakUsed -or $val -gt $smiPeakUsed) {
-                        $smiPeakUsed = $val
-                    }
-                }
-            }
-        }
-    }
-}
-$smiMeanUsed = if ($smiValidUsed -gt 0) { [Math]::Round($smiSumUsed / $smiValidUsed, 2) } else { $null }
-
-$meta = [ordered]@{
-    schema_version = 1
-    exe_path = $exeResolved
-    gothic_dir = $gothicResolved
-    base_dir = $baseResolved
-    content_dir = $contentResolved
-    bench_path = $benchResolved
-    out_dir = $outResolved
-    world = $World
-    width = $Width
-    height = $Height
-    cluster_lod = $ClusterLod
-    far_tiles = $FarTiles
-    poll_ms = $PollMs
-    timeout_sec = $TimeoutSec
-    started_utc = $startedUtc.ToString('o')
-    finished_utc = $finishedUtc.ToString('o')
-    duration_s = $durationSec
-    exit_code = $exitCode
-    post_bench_exit_allowed = [bool]$postBenchExitAllowed
-    timed_out = $timedOut
-    bench_done = $benchDone
-    resize_applied = $resizeApplied
-    win32_client_verified = $clientVerified
-    last_win32_client = "${lastClientW}x${lastClientH}"
-    drawable_verified = $drawableVerified
-    final_drawable = $finalDrawable
-    drawable_history = [string[]]$drawableHistory.ToArray()
-    oom_detected = $oomDetected
-    oom_reasons = [string[]]$oomReasons.ToArray()
-    peak_working_set_bytes = $peakWorkingSet
-    peak_private_bytes = $peakPrivateBytes
-    nvidia_smi_samples = $smiSamples
-    nvidia_smi_peak_used_mib = $smiPeakUsed
-    nvidia_smi_mean_used_mib = $smiMeanUsed
-}
-
-$metaPath = Join-Path $outResolved 'run_meta.json'
-if ($runnerOutput -and $newRun) {
-    $meta['ryzen_archive_id'] = [guid]::NewGuid().ToString('N')
-}
-Write-Utf8NoBom $metaPath (($meta | ConvertTo-Json -Depth 6) + "`n")
-
-Write-Host "run_perf_1440p: exit=$exitCode duration=${durationSec}s drawable=$finalDrawable done=$benchDone oom=$oomDetected post_bench_exit_allowed=$postBenchExitAllowed smi_peak_mib=$smiPeakUsed out=$outResolved"
-
-if ($timedOut) {
-    throw "Gothic2Notr.exe timed out after ${TimeoutSec}s (artifacts preserved in $outResolved)"
-}
-if ($oomDetected) {
-    [Console]::Error.WriteLine("OOM detected during run (exit=$exitCode, peak_vram_mib=$smiPeakUsed). Artifacts preserved in $outResolved")
-    if ($exitCode -ne 0) { exit $exitCode }
-    exit 1
-}
-if (-not $drawableVerified) {
-    throw "[bench] drawable $expectedDrawable not found as final drawable in log.txt (found: $finalDrawable)"
-}
-if (($exitCode -ne 0 -and -not $postBenchExitAllowed) -or -not $benchDone) {
-    throw "Run did not complete cleanly (exit_code=$exitCode, bench_done=$benchDone, post_bench_exit_allowed=$postBenchExitAllowed). Inspect $outLogPath"
-}
+Complete-PerfRun `
+    -Inspection $inspection `
+    -OutDir $outResolved `
+    -ExePath $exeResolved `
+    -GothicDir $gothicResolved `
+    -BaseDir $baseResolved `
+    -ContentDir $contentResolved `
+    -BenchPath $benchResolved `
+    -World $World `
+    -Width $Width `
+    -Height $Height `
+    -ClusterLod $ClusterLod `
+    -FarTiles $FarTiles `
+    -PollMs $PollMs `
+    -TimeoutSec $TimeoutSec `
+    -StartedUtc $startedUtc `
+    -FinishedUtc $finishedUtc `
+    -ExitCode $exitCode `
+    -TimedOut $timedOut `
+    -ResizeApplied $resizeApplied `
+    -ClientVerified $clientVerified `
+    -LastClientW $lastClientW `
+    -LastClientH $lastClientH `
+    -PeakWorkingSet $peakWorkingSet `
+    -PeakPrivateBytes $peakPrivateBytes `
+    -ArchiveId $archiveId
 
 exit 0
 } finally {
