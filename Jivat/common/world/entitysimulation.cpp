@@ -207,11 +207,15 @@ void Simulation::State::bind() {
         });
   }
 
+void Simulation::State::placeMover(Mechanism& m, const Instance& obj) {
+  m.movement.place(*m.motion,matrix(obj.transform.local));
+  }
+
 void Simulation::State::bindInstance(EntityId id, const Instance& obj) {
   if(const auto d=definitions.find(obj.prototype); d!=definitions.end()) {
     auto [it,inserted]=mechanisms.try_emplace(id,d->second);
     auto& m=it->second;
-    if(inserted && m.motion) m.movement.place(*m.motion,matrix(obj.transform.local));
+    if(inserted && m.motion) placeMover(m,obj);
     if(m.signal && !m.signal->name.empty()) {
       auto& group=routes[m.signal->name].triggers;
       const auto pos=std::find_if(group.begin(),group.end(),[&](const Receiver& r) {
@@ -246,19 +250,24 @@ void Simulation::State::unbind(EntityId id, const Instance& obj) {
   if(!name.empty()) std::erase(routes.at(name).sounds,id);
   }
 
+void Simulation::seedPlacements() {
+  // WECS reconstructs placement IDs and pickup UIDs in world and source key order.
+  for(auto& [name,w]:worlds) {
+    for(auto& [key,source]:w.sources)
+      source.id=ids.allocEntity();
+    for(const auto& [key,source]:w.sources) {
+      auto obj=w.initial(key);
+      if(source.pickup) obj.item=ids.allocItem();
+      w.objects.emplace(source.id,std::move(obj));
+      }
+    }
+  }
+
 Simulation Simulation::newGame(std::string edition, std::span<const Scene> scenes, std::string first,
                                 const std::filesystem::path& packages) {
   Simulation game(std::move(edition),scenes,packages);
-  for(auto& [name,w]:game.worlds) {
-    for(auto& [key,source]:w.sources)
-      source.id=game.ids.allocEntity();
-    for(const auto& [key,source]:w.sources) {
-      auto obj=w.initial(key);
-      if(source.pickup) obj.item=game.ids.allocItem();
-      w.objects.emplace(source.id,std::move(obj));
-      }
-    w.bind();
-    }
+  game.seedPlacements();
+  for(auto& [name,w]:game.worlds) w.bind();
   game.enter(std::move(first));
   return game;
   }
@@ -271,6 +280,7 @@ void Simulation::enter(std::string name) {
     }
   active=std::move(name);
   auto& w=current();
+  w.savedBlock.clear();
   if(!w.entered && !w.onStart.empty()) post(w.onStart,"",now);
   w.entered=true;
   }
@@ -318,9 +328,30 @@ modkit::ItemUid Simulation::takeItem(EntityId id) {
   return uid;
   }
 
+// The catalogue owns the payload. Import only the prototype of a carried
+// pickup, never its original placement ID, socket or parent.
+void Simulation::importPickup(State& into,const Key& key) {
+  if(into.sources.contains(key)) return;
+  for(const auto& [name,from]:worlds) {
+    const auto src=from.sources.find(key);
+    if(src==from.sources.end() || !src->second.id || !src->second.pickup) continue;
+    if(from.bindings.contains(key) || from.definitions.contains(key))
+      throw std::invalid_argument("cannot transfer a pickup with world-local behavior");
+    auto source=src->second;
+    source.id={};
+    source.parent={};
+    source.transform={};
+    into.importedPickups.emplace(key,from.catalogue);
+    into.sources.emplace(key,std::move(source));
+    return;
+    }
+  throw std::invalid_argument("unknown pickup prototype");
+  }
+
 EntityId Simulation::dropItem(modkit::ItemUid item, Attachment transform) {
   const auto it=inventory.find(item);
   if(it==inventory.end()) throw std::invalid_argument("missing inventory item");
+  importPickup(current(),it->second);
   const auto id=instantiate(it->second,std::move(transform),item);
   inventory.erase(it);
   return id;
@@ -380,11 +411,10 @@ void Simulation::remove(EntityId id) {
 void Simulation::move(EntityId id, Attachment transform) {
   auto& w=current();
   w.checkTransform(id,transform);
-  w.live(id).transform=std::move(transform);
-  if(auto it=w.mechanisms.find(id);it!=w.mechanisms.end() && it->second.motion) {
-    auto& m=it->second;
-    m.movement.place(*m.motion,matrix(w.live(id).transform.local));
-    }
+  auto& obj=w.live(id);
+  obj.transform=std::move(transform);
+  if(auto it=w.mechanisms.find(id);it!=w.mechanisms.end() && it->second.motion)
+    State::placeMover(it->second,obj);
   changed(id);
   }
 

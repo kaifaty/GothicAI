@@ -146,6 +146,7 @@ class SaveArchive {
     static void readValue(Archive& archive, std::vector<bool>& s) {
       uint32_t sz=0;
       archive.read(sz);
+      archive.requireBytes(sz);
       s.resize(sz);
       for(size_t i=0; i<s.size(); ++i) {
         bool b=false;
@@ -182,6 +183,7 @@ class SaveArchive {
     static void implReadVec(Archive& archive, std::vector<T>& s,std::true_type) {
       uint32_t sz=0;
       archive.read(sz);
+      archive.requireBytes(sz,sizeof(T));
       s.resize(sz);
       archive.readBytes(s.data(),sz*sizeof(T));
       }
@@ -230,6 +232,7 @@ class SaveArchive {
     static size_t readFunc (void *pOpaque, uint64_t file_ofs, void *pBuf, size_t n);
 
     void   closeEntry();
+    void   requireBytes(size_t count, size_t stride=1) const;
     bool   implSetEntry(std::string_view e);
     uint32_t implDirectorySize(std::string_view e);
 

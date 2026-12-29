@@ -61,7 +61,7 @@ SaveArchive::SaveArchive(Tempest::ODevice& fout) : fout(&fout) {
   }
 
 SaveArchive::SaveArchive(Tempest::IDevice& fin) : fin(&fin) {
-  entryBuf .resize(1*1024*1024);
+  entryBuf .reserve(1*1024*1024);
   entryName.reserve(256);
 
   impl.m_pRead            = SaveArchive::readFunc;
@@ -142,16 +142,22 @@ bool SaveArchive::implSetEntry(std::string_view fname) {
     return true;
     }
   if(fin!=nullptr) {
+    readOffset = 0;
     mz_uint32 id = mz_uint32(-1);
     if(mz_zip_reader_locate_file_v2(&impl, entryName.c_str(), nullptr, 0, &id)) {
       mz_zip_archive_file_stat stat = {};
-      mz_zip_reader_file_stat(&impl,id,&stat);
+      if(!mz_zip_reader_file_stat(&impl,id,&stat) || stat.m_uncomp_size>entryBuf.max_size()) {
+        entryBuf.clear();
+        throw std::runtime_error("invalid game archive entry size: "+entryName);
+        }
       entryBuf.resize(size_t(stat.m_uncomp_size));
-      mz_zip_reader_extract_file_to_mem(&impl,entryName.c_str(),entryBuf.data(),entryBuf.size(),0);
+      if(!mz_zip_reader_extract_to_mem(&impl,id,entryBuf.data(),entryBuf.size(),0)) {
+        entryBuf.clear();
+        throw std::runtime_error("corrupt game archive entry: "+entryName);
+        }
       } else {
       entryBuf.clear();
       }
-    readOffset = 0;
     return !entryBuf.empty();
     }
   return false;
@@ -194,10 +200,16 @@ void SaveArchive::writeBytes(const void* buf, size_t sz) {
   std::memcpy(&entryBuf[at],buf,sz);
   }
 
-void SaveArchive::readBytes(void* buf, size_t sz) {
-  if(fin==nullptr || readOffset+sz>entryBuf.size())
+void SaveArchive::requireBytes(size_t count, size_t stride) const {
+  if(fin==nullptr || readOffset>entryBuf.size() || count>(entryBuf.size()-readOffset)/stride)
     throw std::runtime_error("unable to read save-game file");
-  std::memcpy(buf,&entryBuf[size_t(readOffset)],sz);
+  }
+
+void SaveArchive::readBytes(void* buf, size_t sz) {
+  requireBytes(sz);
+  if(sz==0)
+    return;
+  std::memcpy(buf,entryBuf.data()+readOffset,sz);
   readOffset+=sz;
   }
 
@@ -210,6 +222,7 @@ void SaveArchive::implWrite(const std::string& s) {
 void SaveArchive::implRead(std::string& s) {
   uint32_t sz=0;
   implRead(sz);
+  requireBytes(sz);
   s.resize(sz);
   if(sz>0)
     readBytes(&s[0],sz);
@@ -234,6 +247,7 @@ void SaveArchive::implWrite(const Tempest::Pixmap& p, const char* ext) {
   }
 
 void SaveArchive::implRead(Tempest::Pixmap& p) {
+  requireBytes(1);
   Tempest::MemReader r{&entryBuf[size_t(readOffset)],size_t(entryBuf.size()-readOffset)};
   p = Tempest::Pixmap(r);
   readOffset += r.cursorPosition();

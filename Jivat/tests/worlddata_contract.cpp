@@ -851,6 +851,15 @@ components.define("ruins:rune_lock", {
       game=Simulation::load(profile,8,"mechanisms",scenes);
       Attachment drop;
       drop.local.position.x=13000;
+      game.enter("CELLAR");
+      const auto moved=game.dropItem(uid,drop);
+      game.save(profile,8);
+      game=Simulation::load(profile,8,"mechanisms",scenes);
+      require(game.find(moved) && game.find(moved)->item==uid && !game.placed(key("cargo")) &&
+              game.catalogueFor(key("cargo"))->find(key("cargo")) && game.takeItem(moved)==uid,
+              "lost transferred pickup or its catalogue");
+      game.enter("KEEP");
+      require(!game.placed(key("cargo")),"transfer restored original pickup");
       const auto cargo=game.dropItem(uid,drop);
       require(cargo!=placed && !game.find(placed) && game.find(cargo)->item==uid &&
               game.worldPose(cargo).position.x==13000,"dropped item reused its placement or position");
@@ -1011,16 +1020,27 @@ components.define("ruins:rune_lock", {
       const auto a=joined.placed(local), b=joined.placed(remote);
       require(a!=b && joined.activateSound("AWAY/CONTRACT_SHARED"),"missing regional sound");
       std::vector<uint8_t> bytes;
+      constexpr std::string_view marker="region checksum fixture";
       {
       Tempest::MemWriter writer(bytes);
       Serialize out(writer);
       joined.saveSession(out);
+      out.setEntry("checksum");
+      out.writeBytes(marker.data(),marker.size());
       }
       {
       Tempest::MemReader reader(bytes);
       Serialize in(reader);
       joined=attach(&in);
       }
+      const auto payload=std::search(bytes.begin(),bytes.end(),marker.begin(),marker.end());
+      require(payload!=bytes.end(),"missing uncompressed checksum fixture");
+      *payload^=1;
+      reject([&]{
+        Tempest::MemReader reader(bytes);
+        Serialize in(reader);
+        in.setEntry("checksum");
+        },"corrupt game archive entry: checksum");
       require(joined.placed(local)==a && joined.placed(remote)==b && !joined.find(a)->sound.value() &&
               joined.find(b)->sound.value(),"regional sound identity or activation lost");
       std::map<Key,std::string> clips;
@@ -1107,6 +1127,34 @@ components.define("ruins:rune_lock", {
               "same-deadline order, emitter or trigger group changed");
       if(fresh) {
         game.save(profile,1);
+        // Preserve the two continuation slots while exercising replacement.
+        game.save(profile,10);
+        auto directory=slot(10);
+        directory+=".regions";
+        std::map<fs::path,fs::file_time_type> times;
+        for(const auto& entry:fs::directory_iterator(directory)) {
+          fs::last_write_time(entry.path(),entry.last_write_time()-std::chrono::hours(1));
+          times.emplace(entry.path(),fs::last_write_time(entry.path()));
+          }
+        require(times.size()==2,"expected two world blocks");
+        game.save(profile,10);
+        for(const auto& [path,time]:times)
+          require(fs::last_write_time(path)==time,"unchanged block rewritten");
+        auto alt=Simulation::load(profile,10,"edition",scenes);
+        alt.setLight(original,true);
+        alt.save(profile,10);
+        size_t reused=0;
+        for(const auto& entry:fs::directory_iterator(directory))
+          if(times.contains(entry.path()) && times.at(entry.path())==entry.last_write_time()) ++reused;
+        require(reused==1 && Simulation::load(profile,10,"edition",scenes).find(original)->light.value(),
+                "changed world did not reuse just the inactive block");
+        const auto block=fs::directory_iterator(directory)->path();
+        auto broken=readText(block);
+        broken.back()^=1;
+        writeText(block,broken);
+        reject([&]{ Simulation::load(profile,10,"edition",scenes); },"block checksum");
+        broken.back()^=1;
+        writeText(block,broken);
         const auto previous=readText(slot(0));
         auto obstacle=slot(0);
         obstacle+=".tmp";
@@ -1118,6 +1166,10 @@ components.define("ruins:rune_lock", {
         auto changed=scenes;
         std::swap(changed[0].triggers[1],changed[0].triggers[2]);
         reject([&]{ Simulation::load(profile,1,"edition",changed); },"binding mismatch");
+        auto outdated=previous;
+        outdated[4]=6;
+        writeText(slot(9),outdated);
+        reject([&]{ Simulation::load(profile,9,"edition",scenes); },"incompatible format");
         auto damaged=previous;
         damaged.back()^=1;
         writeText(slot(9),damaged);

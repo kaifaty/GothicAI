@@ -21,8 +21,8 @@ namespace WorldEntities {
 namespace {
 namespace fs=std::filesystem;
 constexpr uint32_t Magic=0x53434557; // WECS, standalone simulation snapshots
-constexpr uint32_t Version=6;
-enum Flags : uint8_t { Created=1, Removed=2, Moved=4, LightChanged=8, SoundChanged=16 };
+constexpr uint32_t Version=7;
+enum Flags : uint8_t { Created=1, Removed=2, Moved=4, LightChanged=8, SoundChanged=16, LogicChanged=32 };
 
 void check(bool valid, const char* message) {
   if(!valid) throw std::runtime_error(std::string("world slot: ")+message);
@@ -314,6 +314,148 @@ void readLogic(Reader& in,Mechanism& m) {
     }
   }
 
+template<class State>
+void writeWorld(Writer& out,const State& w) {
+  out.text(w.indexHash);
+  out.text(w.onStart);
+  out.count(w.triggers.size());
+  for(const auto& t:w.triggers) {
+    out.text(t.owner.path);
+    out.text(t.address);
+    out.u8(uint8_t(t.handler));
+    out.text(t.target);
+    out.text(t.event);
+    }
+  writeBindings(out,w);
+  out.u8(w.entered);
+  Writer logic,defaults;
+  for(const auto& [id,obj]:w.objects) {
+    if(obj.removed) {
+      out.u64(id.raw);
+      out.u8(Removed);
+      continue;
+      }
+    const auto initial=w.initial(obj.prototype);
+    uint8_t changes=obj.created ? Created|Moved : 0;
+    if(obj.transform!=initial.transform) changes|=Moved;
+    if(obj.light!=initial.light) changes|=LightChanged;
+    if(obj.sound!=initial.sound || obj.soundReadyAt!=0) changes|=SoundChanged;
+    if(auto it=w.mechanisms.find(id);it!=w.mechanisms.end()) {
+      logic.out.clear();
+      defaults.out.clear();
+      writeLogic(logic,it->second);
+      const auto& def=w.definitions.at(obj.prototype);
+      if(def.motion) {
+        auto placed=def;
+        State::placeMover(placed,obj);
+        writeLogic(defaults,placed);
+        }
+      else writeLogic(defaults,def);
+      if(logic.out!=defaults.out) changes|=LogicChanged;
+      }
+    if(!changes) continue;
+    out.u64(id.raw);
+    out.u8(changes);
+    if(changes&Created) {
+      out.text(obj.prototype.path);
+      if(obj.item) out.u64(obj.item.raw);
+      }
+    if(changes&Moved) {
+      out.u64(obj.transform.parent.raw);
+      out.text(obj.transform.socket);
+      out.vec(obj.transform.local.position);
+      for(const auto& col:obj.transform.local.rotation.columns) out.vec(col);
+      }
+    if(changes&LightChanged) out.u8(obj.light.value());
+    if(changes&SoundChanged) {
+      out.u8(obj.sound.value());
+      out.u64(obj.soundReadyAt);
+      }
+    if(changes&LogicChanged) out.out.insert(out.out.end(),logic.out.begin(),logic.out.end());
+    }
+  out.u64(0); // End of sparse records. Entity IDs start at one.
+  writeChanges(out,w,false);
+  }
+
+// A dropped pickup keeps its UID even if the new entity belongs to another world.
+struct SlotValidation {
+  uint64_t firstCreated,nextId,nextItem,nextEvent;
+  std::set<uint64_t> assigned{},items{},queued{};
+
+  void checkItem(modkit::ItemUid uid) {
+    check(uid && uid.raw<nextItem && items.insert(uid.raw).second,"invalid or duplicate item UID");
+    }
+  };
+
+template<class State>
+void readWorld(Reader& in,State& w,SlotValidation& ids,const auto& importPickup) {
+  check(in.text()==w.indexHash,"catalogue mismatch");
+  check(in.text()==w.onStart && in.number(4)==w.triggers.size(),"world logic changed");
+  for(const auto& t:w.triggers)
+    check(in.text()==t.owner.path && in.text()==t.address && in.number(1)==uint8_t(t.handler) &&
+          in.text()==t.target && in.text()==t.event,"trigger binding mismatch");
+  checkBindings(in,w);
+  w.entered=in.boolean();
+  uint64_t previous=0;
+  for(;;) {
+    const EntityId id{in.number(8)};
+    if(!id) break;
+    check(previous<id.raw && id.raw<ids.nextId,"invalid or duplicate ID");
+    previous=id.raw;
+    const auto changes=in.number(1);
+    check(changes && !(changes&~uint64_t(Created|Removed|Moved|LightChanged|SoundChanged|LogicChanged)) &&
+          (!(changes&Removed) || changes==Removed) && (!(changes&Created) || (changes&Moved)),"invalid changes");
+    auto it=w.objects.find(id);
+    if(changes&Created) {
+      check(id.raw>=ids.firstCreated && ids.assigned.insert(id.raw).second,"invalid or duplicate ID");
+      const Key key{in.text()};
+      importPickup(key);
+      const auto source=w.sources.find(key);
+      check(source!=w.sources.end(),"unknown prototype");
+      auto created=w.initial(key);
+      created.created=true;
+      if(source->second.pickup) created.item=modkit::ItemUid{in.number(8)};
+      it=w.objects.emplace(id,std::move(created)).first;
+      }
+    check(it!=w.objects.end(),"unknown placement");
+    auto& obj=it->second;
+    if(changes&Removed) {
+      obj.removed=true;
+      obj.item={};
+      continue;
+      }
+    if(changes&Moved) {
+      obj.transform.parent.raw=in.number(8);
+      obj.transform.socket=in.text();
+      obj.transform.local.position=in.vec();
+      for(auto& col:obj.transform.local.rotation.columns) col=in.vec();
+      }
+    if(changes&LightChanged) {
+      check(obj.light.has_value(),"missing light component");
+      obj.light=in.boolean();
+      }
+    if(changes&SoundChanged) {
+      check(obj.sound.has_value(),"missing sound component");
+      obj.sound=in.boolean();
+      obj.soundReadyAt=in.number(8);
+      }
+    if(changes&LogicChanged) {
+      const auto def=w.definitions.find(obj.prototype);
+      check(def!=w.definitions.end(),"unknown mechanism");
+      readLogic(in,w.mechanisms.emplace(id,def->second).first->second);
+      }
+    }
+  // Resolve forward references and count only surviving pickup owners.
+  for(const auto& [id,obj]:w.objects) {
+    if(obj.removed) continue;
+    w.checkTransform(id,obj.transform);
+    if(w.sources.at(obj.prototype).pickup) ids.checkItem(obj.item);
+    }
+  w.bind();
+  readChanges(in,w,ids.nextEvent,ids.queued,false);
+  check(in.data.empty(),"trailing world data");
+  }
+
 Reader header(std::span<const uint8_t> bytes, const std::string& edition) {
   check(bytes.size()>=12,"missing header");
   Reader in{bytes.first(bytes.size()-4)};
@@ -323,13 +465,38 @@ Reader header(std::span<const uint8_t> bytes, const std::string& edition) {
   return in;
   }
 
-void publish(const fs::path& path, const std::vector<uint8_t>& bytes) {
-  fs::create_directories(path.parent_path());
-  auto stage=path;
-  stage+=".tmp";
-  check(fs::create_directory(stage),"staging path in use");
-  try {
-    const auto file=stage/"slot";
+bool validDigest(std::string_view value) {
+  return value.size()==64 && value.find_first_not_of("0123456789abcdef")==std::string_view::npos;
+  }
+
+std::string digest(const std::vector<uint8_t>& bytes) {
+  return BaseImport::sha256({reinterpret_cast<const char*>(bytes.data()),bytes.size()});
+  }
+
+fs::path regions(fs::path slot) {
+  return slot+=".regions";
+  }
+
+// Only the manifest rename commits a generation. Readers never follow a chain
+// of earlier saves. Keep the staging lock until obsolete blocks are reclaimed.
+struct Publication {
+  fs::path stage;
+  std::set<std::string> live;
+
+  explicit Publication(fs::path path) : stage(std::move(path)) {
+    stage+=".tmp";
+    fs::create_directories(stage.parent_path());
+    check(fs::create_directory(stage),"staging path in use");
+    }
+
+  ~Publication() {
+    std::error_code ignore;
+    fs::remove(stage/"pending",ignore);
+    fs::remove(stage,ignore);
+    }
+
+  void write(const fs::path& path,const std::vector<uint8_t>& bytes) const {
+    const auto file=stage/"pending";
     std::ofstream out;
     out.exceptions(std::ios::failbit|std::ios::badbit);
     out.open(file,std::ios::binary);
@@ -338,15 +505,18 @@ void publish(const fs::path& path, const std::vector<uint8_t>& bytes) {
     check(gothicglb::readFile(file)==bytes,"write verification failed");
     fs::rename(file,path);
     }
-  catch(...) {
-    std::error_code ignore;
-    fs::remove(stage/"slot",ignore);
-    fs::remove(stage,ignore);
-    throw;
+
+  void collect(const fs::path& directory) const noexcept {
+    try {
+      for(const auto& entry:fs::directory_iterator(directory)) {
+        const auto name=entry.path().filename().string();
+        if(validDigest(name) && !live.contains(name) && fs::is_regular_file(entry.symlink_status()))
+          fs::remove(entry.path());
+        }
+      }
+    catch(...) { /* Retry cleanup on the next save. The manifest is committed. */ }
     }
-  std::error_code ignore;
-  fs::remove(stage,ignore);
-  }
+  };
 }
 
 namespace {
@@ -691,7 +861,15 @@ void Simulation::bindSession(modkit::ModHost* scripts,Serialize* saved,
 void Simulation::save(const fs::path& profile, uint32_t slot) const {
   check(!ticking,"cannot save an unfinished tick");
   const auto path=slotPath(profile,slot);
-  if(fs::exists(path)) header(gothicglb::readFile(path),edition);
+  Publication publication(path);
+  std::vector<uint8_t> previous;
+  if(fs::exists(path)) {
+    previous=gothicglb::readFile(path);
+    header(previous,edition);
+    }
+  const auto directory=regions(path);
+  fs::create_directories(directory);
+  check(!fs::is_symlink(directory),"invalid regions directory");
   Writer out;
   out.u32(Magic);
   out.u32(Version);
@@ -711,58 +889,28 @@ void Simulation::save(const fs::path& profile, uint32_t slot) const {
   out.count(worlds.size());
   for(const auto& [name,w]:worlds) {
     out.text(name);
-    out.text(w.indexHash);
-    out.text(w.onStart);
-    out.count(w.triggers.size());
-    for(const auto& t:w.triggers) {
-      out.text(t.owner.path);
-      out.text(t.address);
-      out.u8(uint8_t(t.handler));
-      out.text(t.target);
-      out.text(t.event);
+    if(!w.savedBlock.empty() && fs::exists(directory/w.savedBlock)) {
+      const auto file=directory/w.savedBlock;
+      check(BaseImport::sha256File(file)==w.savedBlock,"world block checksum mismatch");
+      out.count(fs::file_size(file));
+      out.text(w.savedBlock);
+      publication.live.insert(w.savedBlock);
+      continue;
       }
-    writeBindings(out,w);
-    out.u8(w.entered);
-    out.count(w.objects.size());
-    for(const auto& [id,obj]:w.objects) {
-      out.u64(id.raw);
-      out.text(obj.prototype.path);
-      out.u8(obj.created ? Created : obj.removed ? Removed : 0);
-      if(obj.item) out.u64(obj.item.raw);
-      }
-    }
-  // The second pass is in the same world and entity ID order. Omit unchanged
-  // component fields and all payloads of deleted placements.
-  for(const auto& [name,w]:worlds) {
-    for(const auto& [id,obj]:w.objects) {
-      if(obj.removed) continue;
-      const auto initial=w.initial(obj.prototype);
-      uint8_t changes=0;
-      if(obj.created || obj.transform!=initial.transform) changes|=Moved;
-      if(obj.light!=initial.light) changes|=LightChanged;
-      if(obj.sound!=initial.sound || obj.soundReadyAt>now) changes|=SoundChanged;
-      out.u8(changes);
-      if(changes&Moved) {
-        out.u64(obj.transform.parent.raw);
-        out.text(obj.transform.socket);
-        out.vec(obj.transform.local.position);
-        for(const auto& col:obj.transform.local.rotation.columns) out.vec(col);
-        }
-      if(changes&LightChanged) out.u8(obj.light.value());
-      if(changes&SoundChanged) {
-        out.u8(obj.sound.value());
-        out.u64(obj.soundReadyAt>now ? obj.soundReadyAt : 0);
-        }
-      }
-    out.count(w.mechanisms.size());
-    for(const auto& [id,m]:w.mechanisms) {
-      out.u64(id.raw);
-      writeLogic(out,m);
-      }
-    writeChanges(out,w,false);
+    Writer block;
+    writeWorld(block,w);
+    out.count(block.out.size());
+    const auto hash=digest(block.out);
+    out.text(hash);
+    publication.live.insert(hash);
+    const auto file=directory/hash;
+    if(!fs::exists(file)) publication.write(file,block.out);
+    else check(gothicglb::readFile(file)==block.out,"world block checksum mismatch");
+    if(name!=active) w.savedBlock=hash;
     }
   out.u32(worldChunkCrc32(out.out.data(),out.out.size()));
-  publish(path,out.out);
+  if(previous!=out.out) publication.write(path,out.out);
+  publication.collect(directory);
   }
 
 Simulation Simulation::load(const fs::path& profile, uint32_t slot, std::string edition,
@@ -781,16 +929,14 @@ Simulation Simulation::load(const fs::path& profile, uint32_t slot, std::string 
   const auto nextId=in.number(8);
   game.nextEvent=in.number(8);
   const auto nextItem=in.number(8);
-  check(nextId>0 && game.nextEvent>0 && nextItem>0,"invalid counters");
+  game.seedPlacements();
+  const auto firstCreated=game.ids.peekNextEntity();
+  check(nextId>=firstCreated && game.nextEvent>0 && nextItem>=game.ids.peekNextItem(),"invalid counters");
   game.ids.observeItem(modkit::ItemUid{nextItem-1});
-  std::set<uint64_t> items;
-  const auto readItem=[&] {
-    const modkit::ItemUid uid{in.number(8)};
-    check(uid && uid.raw<nextItem && items.insert(uid.raw).second,"invalid or duplicate item UID");
-    return uid;
-    };
+  SlotValidation slotIds{firstCreated,nextId,nextItem,game.nextEvent};
   for(auto n=in.number(4);n>0;--n) {
-    const auto uid=readItem();
+    const modkit::ItemUid uid{in.number(8)};
+    slotIds.checkItem(uid);
     Key key{in.text()};
     bool known=false;
     for(const auto& [name,w]:game.worlds)
@@ -800,80 +946,20 @@ Simulation Simulation::load(const fs::path& profile, uint32_t slot, std::string 
     }
   game.ids.observeEntity(EntityId{nextId-1});
   check(in.number(4)==game.worlds.size(),"world set changed");
-  std::set<uint64_t> assigned;
   for(auto& [name,w]:game.worlds) {
-    check(in.text()==name && in.text()==w.indexHash,"catalogue mismatch");
-    check(in.text()==w.onStart && in.number(4)==w.triggers.size(),"world logic changed");
-    for(const auto& t:w.triggers)
-      check(in.text()==t.owner.path && in.text()==t.address && in.number(1)==uint8_t(t.handler) &&
-            in.text()==t.target && in.text()==t.event,"trigger binding mismatch");
-    checkBindings(in,w);
-    w.entered=in.boolean();
-    const auto count=in.number(4);
-    for(uint64_t i=0;i<count;++i) {
-      const EntityId id{in.number(8)};
-      check(id && id.raw<nextId && assigned.insert(id.raw).second &&
-            (w.objects.empty() || w.objects.rbegin()->first<id),"invalid or duplicate ID");
-      auto& obj=w.objects[id];
-      obj.prototype.path=in.text();
-      const auto flags=in.number(1);
-      check(flags==0 || flags==Created || flags==Removed,"invalid lifetime");
-      obj.created=flags==Created;
-      obj.removed=flags==Removed;
-      auto source=w.sources.find(obj.prototype);
-      check(source!=w.sources.end(),"unknown prototype");
-      if(source->second.pickup && !obj.removed) obj.item=readItem();
-      if(!obj.created) {
-        check(!source->second.id,"duplicate placement");
-        source->second.id=id;
-        }
-      }
-    for(const auto& [key,source]:w.sources)
-      check(source.id.valid(),"missing placement");
+    check(in.text()==name,"catalogue mismatch");
+    const auto size=in.number(4);
+    const auto hash=in.text();
+    check(validDigest(hash),"invalid block digest");
+    const auto file=regions(slotPath(profile,slot))/hash;
+    check(fs::file_size(file)==size,"invalid world block size");
+    const auto data=gothicglb::readFile(file);
+    check(digest(data)==hash,"world block checksum mismatch");
+    Reader block{data};
+    readWorld(block,w,slotIds,[&](const Key& key){ game.importPickup(w,key); });
+    if(name!=game.active) w.savedBlock=hash;
     }
   check(game.worlds.contains(game.active) && game.current().entered,"invalid active world");
-  std::set<uint64_t> queued;
-  for(auto& [name,w]:game.worlds) {
-    for(auto& [id,obj]:w.objects) {
-      if(obj.removed) continue;
-      auto initial=w.initial(obj.prototype);
-      initial.created=obj.created;
-      initial.item=obj.item;
-      obj=std::move(initial);
-      const auto changes=in.number(1);
-      check((changes&~uint64_t(Moved|LightChanged|SoundChanged))==0 &&
-            (!obj.created || (changes&Moved)),"invalid changes");
-      if(changes&Moved) {
-        obj.transform.parent.raw=in.number(8);
-        obj.transform.socket=in.text();
-        obj.transform.local.position=in.vec();
-        for(auto& col:obj.transform.local.rotation.columns) col=in.vec();
-        }
-      if(changes&LightChanged) {
-        check(obj.light.has_value(),"missing light component");
-        obj.light=in.boolean();
-        }
-      if(changes&SoundChanged) {
-        check(obj.sound.has_value(),"missing sound component");
-        obj.sound=in.boolean();
-        obj.soundReadyAt=in.number(8);
-        }
-      }
-    for(const auto& [id,obj]:w.objects)
-      if(!obj.removed) w.checkTransform(id,obj.transform);
-    for(const auto& [id,obj]:w.objects) {
-      if(obj.removed) continue;
-      const auto d=w.definitions.find(obj.prototype);
-      if(d!=w.definitions.end()) w.mechanisms.emplace(id,d->second);
-      }
-    check(in.number(4)==w.mechanisms.size(),"missing mechanisms");
-    for(auto& [id,m]:w.mechanisms) {
-      check(in.number(8)==id.raw,"unknown mechanism");
-      readLogic(in,m);
-      }
-    w.bind();
-    readChanges(in,w,game.nextEvent,queued,false);
-    }
   check(in.data.empty(),"trailing bytes");
   return game; // Do not call enter() or replay startup on restore.
   }

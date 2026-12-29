@@ -210,10 +210,13 @@ class Simulation final {
       std::string indexHash, onStart;
       std::shared_ptr<const Catalogue> catalogue, neighbour;
       std::string neighbourPrefix;
+      std::map<Key,std::shared_ptr<const Catalogue>> importedPickups;
       bool isNeighbour(const Key& key) const {
         return neighbour && key.path.starts_with(neighbourPrefix);
         }
       const std::shared_ptr<const Catalogue>& catalogueFor(const Key& key) const {
+        if(!importedPickups.empty())
+          if(auto i=importedPickups.find(key);i!=importedPickups.end()) return i->second;
         return isNeighbour(key) ? neighbour : catalogue;
         }
       std::vector<TriggerBinding> triggers;
@@ -228,8 +231,11 @@ class Simulation final {
       std::map<std::string,Group,std::less<>> routes;
       std::map<std::pair<uint64_t,uint64_t>,Event> pending;
       bool entered=false;
+      // Only inactive standalone worlds can reuse a previously written block.
+      mutable std::string savedBlock;
 
       Instance initial(const Key& key) const;
+      static void placeMover(Mechanism& m, const Instance& obj);
       void bind();
       void bindInstance(EntityId id, const Instance& obj);
       void unbind(EntityId id, const Instance& obj);
@@ -238,6 +244,8 @@ class Simulation final {
       };
 
     Simulation(std::string edition, std::span<const Scene> scenes, const std::filesystem::path& packages);
+    void seedPlacements();
+    void importPickup(State& into,const Key& prototype);
     State& current() { return worlds.at(active); }
     Requirements required;
     std::string edition, active, destination;
