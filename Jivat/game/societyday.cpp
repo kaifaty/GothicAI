@@ -327,7 +327,7 @@ int main(int argc, char** argv) {
     if((fieldShift || exportMarket) && (!access || w.npcs.size()!=30 || w.people!=30 || !w.config.social.marketExchange ||
                       !w.config.social.economicMemory || !w.config.social.privateHiring || !w.config.social.harvestContracts ||
                       !w.config.social.supplyOrders || shock || dutyTrial || priceTrial || workTrial || mealTrip ||
-                      civicSeller || mealAid || reliefTrial))
+                      (civicSeller && !counter) || mealAid || reliefTrial))
       throw std::runtime_error("Field and export trials require --access, 30 residents, exchange, memory, private hiring, "
                                "harvest contracts, supply orders and no unrelated trials");
     if(dutyTrial && (!flows || policy!="teacher" || !w.config.social.strictEconomy || shock ||

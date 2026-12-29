@@ -9,7 +9,9 @@ Read [the simulation guide](../../../docs/society-sim.md), the relevant issue or
 
 ## Village comparisons
 
-Start from the latest accepted `current` in the [village log](../../../docs/society-village.md). Keep `reference` frozen at #3038 to measure cumulative change. Compare `experimental` against `current` with one deliberate change on matched inputs. Record the resolved rules in each run, including defaults. If `current` changes before adoption, repeat the comparison against the new version. Evaluate NPC capabilities separately from institutional policies and their funding.
+Start from the latest accepted `current` in the [village log](../../../docs/society-village.md). Keep `reference` frozen at #3038 to measure cumulative change. Each `experimental` run inherits the defaults of its layout. Record the resolved rules in each run. Compare one change against `current` on matched inputs. For combinations, also isolate each component where feasible. If `current` changes, repeat pending comparisons and revisit earlier deferrals affected by the change. Evaluate NPC capabilities separately from institutional policies and their funding.
+
+Before running, name the expected benefit, who should gain, what local losses would be tolerable and what would block adoption. Compare totals with outcomes by seed and resident, including new severe cases and the worst loss. Investigate any lost annual pass and report the failing criterion and its magnitude. A lost pass alone does not veto adoption.
 
 ## After every experiment
 
@@ -29,4 +31,6 @@ Summarize findings that affect the decision. Include evidence links, observed ve
 
 For each village change, record the SHA, inputs, rules and outcomes by world in the village log. Compare with the previous version and `reference` on hunger, poverty, inequality, production, spoilage, employment, prices, sales and other needs. Identify the worst losses and who bears them. Explain what residents gained, which earlier actions became more or less effective, what new problem appeared and whether evidence points to implementation, choices or institutions. State what becomes possible next.
 
-Promote accepted changes into the next `current`. Block adoption for broken accounting, duplicate resource or labor use, nondeterminism, incorrect mechanics or serious regressions. For local losses document scale, cause and follow-up. If a capability is misused, inspect decision making and access before removing it. Explain any deferral or rejection. Assess whole-system stability and transfer separately under #3131.
+Promote demonstrated improvements into the next `current` for each applicable layout. Block adoption for broken accounting, duplicate resource or labor use, nondeterminism, incorrect mechanics or serious regressions. For local losses document scale, cause and follow-up. If a capability is misused, inspect decision making and access before removing it. Explain each deferral or rejection against the stated criteria. Assess whole-system stability and transfer separately under #3131.
+
+On promotion, update the runner defaults and log the new version, inherited rules and replay command for the previous version. Add regression coverage for default and explicit `current`, unmodified `experimental`, unaffected layouts and historical profiles. Verify matched replays against the accepted experiment.
