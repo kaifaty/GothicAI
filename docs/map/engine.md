@@ -8,6 +8,8 @@ Part of the engine map: platform, layers, AI bridge, native rules of "Crow’s N
 
 [Server saves and reconnect](../architecture.md#rejoining-a-server-world) – `common/game/gamesession.*` restores participant ownership and party membership. Check with `check-standalone-game`.
 
+[Co-op launcher](../network-session.md#launcher-menu) – `launcher/app/src/screens/Coop.svelte`, `launcher/core/src/gothic_launcher/coop.py` and `Jivat/network/coopmain.cpp`, `coopworld.*` own menu actions, direct invitations and server saves.
+
 [Private game sessions](../network-session.md) – `network/session.*` admits invited participants independently of game rules and AI Bridge. `network/replication.*` publishes public poses per viewer. `network/prediction.h` and `network/interpolation.h` retain local inputs and remote poses. Check with `check-network` and `check-replication`.
 
 Platform settings – `common/settings.*`: custom and system INI, omissions, `Options`, `PhysicsFlags` cache and change signal; owner and previous update points - `Gothic`, its `settings*` remain forwarding for the upper layers. Verification - `gothic-settings-test` and `gothic-body-watch-test`.

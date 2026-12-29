@@ -1616,6 +1616,28 @@ add_custom_target(check-standalone-game
   COMMAND $<TARGET_FILE:gothic-standalone-game-contract>
   DEPENDS gothic-standalone-game-contract USES_TERMINAL)
 
+if(JIVAT_ENABLE_NETWORK)
+  add_executable(jivat-coop network/coopmain.cpp network/coopworld.cpp)
+  target_link_libraries(jivat-coop PRIVATE Jivat AiBridge jivat-network)
+  if(WIN32)
+    target_link_libraries(jivat-coop PRIVATE shell32)
+  endif()
+  target_include_directories(jivat-coop SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
+  # Reuse the standalone package builder. Its output belongs to this build, never a user save.
+  file(GLOB_RECURSE coopInputs CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/../mods/examples/empty_game/*")
+  set(coopDir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+  if(CMAKE_CONFIGURATION_TYPES)
+    string(APPEND coopDir "/$<CONFIG>")
+  endif()
+  add_custom_command(OUTPUT "${coopDir}/coop-game/mod.json"
+    COMMAND $<TARGET_FILE:gothic-standalone-game-contract> --write-world "${coopDir}/coop-game"
+    COMMAND ${CMAKE_COMMAND} -E touch_nocreate "${coopDir}/coop-game/mod.json"
+    DEPENDS gothic-standalone-game-contract ${coopInputs}
+    VERBATIM)
+  add_custom_target(coop-game-data DEPENDS "${coopDir}/coop-game/mod.json")
+  add_dependencies(jivat-coop coop-game-data)
+endif()
+
 if(UNIX)
   # Post-load glibc malloc_trim(0) policy, env switches, [loadprobe-malloc] & Gothic::finishLoading contract (zero Gothic II files).
   add_executable(gothic-postload-trim-contract EXCLUDE_FROM_ALL tests/postload_trim_contract.cpp)

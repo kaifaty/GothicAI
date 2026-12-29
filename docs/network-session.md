@@ -41,6 +41,50 @@ delivers one ordered reliable hello (36 bytes of fields) and one decision (two b
 Refusals distinguish protocol, package set and capacity before world access.
 Transport failure is separate. No game messages are allowed during admission.
 
+### Launcher menu
+
+Build `jivat-coop` with `JIVAT_ENABLE_NETWORK=ON` on both machines.
+The target prepares the standalone Meadow package in `coop-game` next
+to the executable. Keep those together beside the configured game
+binary. Use the launcher from a checkout with `assets/engine-core`.
+A network-disabled build omits the helper. Normal single-player launch
+does not open a port.
+
+1. Choose **Совместная игра** in the launcher's main menu. On **Открыть
+   мир**, select a character and type the computer's LAN IPv4 address
+   and a free UDP port. For a routed connection expand **Прямой вход
+   через интернет** and enter the public endpoint separately. Choose
+   **Создать игру**.
+2. Select **Пригласить** for another character. Send the displayed
+   address and private code directly to that player. The code grants
+   control of that character. Treat a replacement code as a new
+   invitation, not revocation of a previously issued code.
+3. On the other machine choose **Войти по адресу**, enter both fields
+   and press **Войти**. Confirm that the same two characters appear
+   online on both computers. There are four places including the host.
+4. Disconnect the guest. After the slot goes offline use **Новый код**
+   for that character. Paste the new code on the guest and choose
+   **Вернуться**. The host keeps advancing one world and binds the
+   original actor to a new input source. No level change is involved.
+5. On the host choose **Сохранить и выйти**. Verify the displayed
+   save under the configured game home's `coop` directory and the
+   guest's disconnect notice. A failed manual save keeps the host
+   running for a retry. Preserve the save's companion region directory.
+
+The [menu](../launcher/app/src/screens/Coop.svelte) calls the launcher's
+[control methods](../launcher/core/src/gothic_launcher/coop.py).
+Each launcher owns one [helper](../Jivat/network/coopmain.cpp) via
+private pipes. The host runs [one server GameSession](../Jivat/network/coopworld.cpp)
+without a renderer. Guests receive periodic roster snapshots over UDP.
+The package fingerprint covers the relative paths and contents of
+the prepared game. The AI Bridge protocol is independent.
+
+**Scope.** This is session management for the standalone Meadow game.
+The lobby displays presence and connection state. It has no 3D client,
+movement input, campaign selection, or saved-world browser. Re-entry
+works during the host's session. There is no live host handover.
+Closing the transport alone does not certify that a save was committed.
+
 ### Joining a private game
 
 On a LAN, use the host's reachable IPv4 address and UDP port. The host
@@ -163,7 +207,7 @@ crash recovery inside the adapter commit.
 
 ### Limitations
 
-This milestone does not define invitation delivery UI, host discovery, NAT traversal,
+The transport does not provide host discovery, NAT traversal,
 package digest generation or player persistence. The host supplies trusted IDs
 and compatibility data. No player authority comes from the compatibility check.
 The bounded view is for small scenes. Selection scans the supplied candidates.
@@ -171,7 +215,7 @@ Larger worlds need spatial preselection by the caller. The test command format
 is private to the fixture. The fixture uses static scenery, synchronized clocks and
 a single jump per guest. Its short input numbers are specific to this scenario.
 At 120 FPS the 60 Hz owner repeats every other pose. Release protocol versioning
-and interactive multiplayer windows remain outside this contract.
+and 3D multiplayer windows remain outside this contract.
 
 ### Check
 
@@ -282,3 +326,5 @@ M6 (#2797) adds owner reconciliation, buffered remote poses, a motion matrix and
 M8 (#2799) checks shared pickup, private replies and trade retries over UDP.
 
 M13a (#2806) distinguishes terminal guest outcomes locally. The two-bit admission decision stays unchanged.
+
+M13a (#2806) connects the launcher to a private Meadow session, rebinds players and publishes the host save before shutdown.

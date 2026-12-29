@@ -1,5 +1,6 @@
 <script lang="ts">
   import Header from "../components/Header.svelte";
+  import Coop from "./Coop.svelte";
   import Icon from "../components/Icon.svelte";
   import StatusRow from "../components/StatusRow.svelte";
   import UpdateNotice from "../components/UpdateNotice.svelte";
@@ -13,6 +14,7 @@
   const rows = $derived(beforeGame(launcher.providers, launcher.checking, s.problems, s.settings.game.dir));
   const save = $derived(s.last_save);
   let starting = $state(false);
+  let coop = $state(false);
   const update = $derived(updateKind(s.update));
   // the checkout changes under the core: nothing starts until the app comes back on the new version
   const busy = $derived(starting || update === "updating" || update === "restarting");
@@ -50,6 +52,9 @@
   });
 </script>
 
+{#if coop}
+  <Coop onBack={() => (coop = false)} />
+{:else}
 <div class="screen">
   <Header subtitle="живые NPC">
     <button class="btn btn-ghost" onclick={onSettings}><Icon name="sliders" size={18} />Настройки</button>
@@ -79,6 +84,7 @@
         </button>
       {/if}
       <div class="more">
+        <button class="btn btn-ghost" disabled={busy} onclick={() => (coop = true)}>Совместная игра</button>
         {#if save}<button class="btn btn-ghost" disabled={busy} onclick={() => start("menu")}>Меню игры</button>{/if}
         <button class="btn btn-ghost" disabled={busy} onclick={() => start("new")}>Новая игра</button>
       </div>
@@ -104,6 +110,7 @@
     </div>
   </footer>
 </div>
+{/if}
 
 <style>
   .screen {
