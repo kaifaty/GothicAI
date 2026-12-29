@@ -19,13 +19,17 @@ namespace modkit {
 class PackageState {
   public:
     struct ModBucket final {
-      uint32_t                                          schema = 1;
-      std::map<std::string, ItemPropValue, std::less<>> values;
+      using Values = std::map<std::string, ItemPropValue, std::less<>>;
+      uint32_t schema = 1;
+      Values values;
+      std::map<std::string, Values, std::less<>> scoped;
       };
 
     std::optional<ItemPropValue> get(std::string_view modId, std::string_view key) const;
     void                         set(const std::string& modId, const std::string& key, ItemPropValue value);
     void                         erase(const std::string& modId, std::string_view key);
+    std::optional<ItemPropValue> getScoped(std::string_view modId, std::string_view scope, std::string_view key) const;
+    void                         setScoped(const std::string& modId, const std::string& scope, const std::string& key, ItemPropValue value);
 
     uint32_t                     schemaOf(std::string_view modId) const;
     void                         setSchema(const std::string& modId, uint32_t schema);

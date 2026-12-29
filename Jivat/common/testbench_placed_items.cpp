@@ -4,6 +4,7 @@
 #include <Tempest/Pixmap>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -770,9 +771,80 @@ void placedItemsNpcTake(PlacedItems& state,World& world,Npc& player) {
   arenaAbort("No NPC accepted the retired floor item");
 }
 
+static void regionalItems(World& world,Npc& player,bool prepare) {
+  std::string name(world.name());
+  for(auto& c:name)c=char(std::tolower(static_cast<unsigned char>(c)));
+  if(name!="newworld.zen" && name!="addonworld.zen") {arenaAbort("unexpected regional item world");return;}
+  const auto path="regional-item-"+name+".txt";
+  modkit::EntityId original,moved,removed;
+  modkit::ItemUid uid,deleted;
+  uint32_t placement=0;
+  size_t instance=0;
+  Vec3 target;
+  if(prepare) {
+    // Use a distant, inactive pickup so gravity and nearby NPCs cannot change
+    // its pose between the save command and the next simulation tick.
+    for(const auto& row:world.placedItemCensus()) {
+      auto* item=row.item;
+      if(!item || item->isDynamic() || item->isMission() || item->count()!=1 ||
+         (item->position()-player.position()).length()<15000.f)continue;
+      original=item->entityId();
+      uid=item->uid();
+      instance=item->clsId();
+      placement=row.zenId;
+      target=item->position()+Vec3(200.f,0.f,0.f);
+      auto taken=world.takeItem(*item);
+      if(!taken || taken->uid()!=uid || row.item) {arenaAbort("regional item pickup failed");return;}
+      auto* drop=world.addItem(instance,target);
+      if(!drop) {arenaAbort("regional item drop failed");return;}
+      drop->setUid(uid);
+      moved=drop->entityId();
+      auto* temporary=world.addItem(instance,target);
+      if(!temporary) {arenaAbort("regional item creation failed");return;}
+      removed=temporary->entityId();
+      deleted=temporary->uid();
+      world.removeItem(*temporary);
+      break;
+      }
+    if(!moved) {arenaAbort("missing distant regional pickup");return;}
+    std::ofstream out(path);
+    out.precision(std::numeric_limits<float>::max_digits10);
+    out<<original.raw<<' '<<moved.raw<<' '<<removed.raw<<' '<<uid.raw<<' '<<deleted.raw<<' '
+       <<placement<<' '<<instance<<' '<<target.x<<' '<<target.y<<' '<<target.z<<'\n';
+    out.close();
+    if(!out) {arenaAbort("cannot write regional item expectation");return;}
+    }
+  else {
+    std::ifstream in(path);
+    if(!(in>>original.raw>>moved.raw>>removed.raw>>uid.raw>>deleted.raw
+           >>placement>>instance>>target.x>>target.y>>target.z)) {
+      arenaAbort("missing regional item expectation");return;
+      }
+    }
+  size_t copies=0;
+  for(uint32_t i=0;auto* item=world.itmById(i);++i) {
+    if(item->uid()==deleted || (item->isPlacedItem() && item->placedItemZenId()==placement)) {
+      arenaAbort("regional item resurrected");return;
+      }
+    copies+=item->uid()==uid;
+    }
+  const auto* drop=world.findItemByEntityId(moved);
+  if(!original || !removed || !uid || !deleted || world.findItemByEntityId(original) ||
+     world.findItemByEntityId(removed) || copies!=1 || !drop || drop->uid()!=uid ||
+     drop->clsId()!=instance || drop->count()!=1 || drop->isPlacedItem() ||
+     !((drop->position()-target).length()<.01f)) {
+    arenaAbort("regional item identity, count or pose changed");return;
+    }
+  event("placed_items_regional","\"world\":"+jsonStr(world.name())+",\"phase\":"+jsonStr(prepare?"prepare":"check")+
+        ",\"uid\":"+std::to_string(uid.raw)+",\"entity\":"+std::to_string(moved.raw)+",\"copies\":"+std::to_string(copies)+
+        ",\"removed\":"+std::to_string(removed.raw)+",\"position_cm\":"+ragdollVector(drop->position()));
+  }
+
 bool placedItemsCommand(PlacedItems& state,const std::vector<std::string>& a,World& w,Npc& pl,PlayerControl& ctrl) {
   const std::string& c = a[0];
-  if(c=="placed-items" && a.size()==2 && a[1]=="floor")placedItemsFloor(state,w,pl);
+  if(c=="placed-items" && a.size()==2 && (a[1]=="regional-prepare" || a[1]=="regional-check"))
+    regionalItems(w,pl,a[1]=="regional-prepare");
+  else if(c=="placed-items" && a.size()==2 && a[1]=="floor")placedItemsFloor(state,w,pl);
   else if(c=="placed-items" && a.size()==2 && a[1]=="walk")placedItemsWalk(state,w,pl);
   else if(c=="placed-items" && a.size()==2 && a[1]=="walk-report")placedItemsWalkReport(state,w,pl);
   else if(c=="placed-items" && a.size()==2 && a[1]=="arrow-ready")placedItemsArrowReady(state,w,pl);

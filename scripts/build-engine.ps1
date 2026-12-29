@@ -106,6 +106,19 @@ try {
         $dest = Join-Path $engine 'build'
         $runtime = Join-Path $dest 'jivat'
         foreach ($target in $targets) { Copy-RunnerTarget $build $target $runtime }
+        Copy-Item -LiteralPath "$build\jivat\native-catalog-version.txt" -Destination $runtime -Force
+        # The packer must see the notices from this build after the pool slot is released.
+        foreach ($dep in 'ixwebsocket', 'directxshadercompiler') {
+            $source = "$build\_deps\$dep-src"
+            $override = Select-String -LiteralPath "$build\CMakeCache.txt" -Pattern "^FETCHCONTENT_SOURCE_DIR_${dep}:[^=]+=(.+)$"
+            if ($override) { $source = (Get-Item -LiteralPath $override.Matches[0].Groups[1].Value).FullName }
+            Get-ChildItem -LiteralPath $source -Recurse -File |
+                Where-Object { $_.Name -match $LicenseName } | ForEach-Object {
+                    $path = Join-Path "$dest\_deps\$dep-src" $_.FullName.Substring($source.Length + 1)
+                    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $path))
+                    Copy-Item -LiteralPath $_.FullName -Destination $path -Force
+                }
+        }
         Copy-Item "$build\island" $dest -Recurse -Force
         $build = $dest
         $dest = Join-Path $graph 'build'

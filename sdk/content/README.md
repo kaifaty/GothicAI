@@ -12,6 +12,12 @@ Copy [validate.py](validate.py) and the [example directory](example/manifest.jso
 
 For Gothic II, follow the [standalone build and package instructions](../../docs/asset-migration-converter.md#standalone-gothic-ii-package). The [producer](../../converters/gothic2/package.py) runs this validator before publishing. See [the Gothic II mapping](mapping.md#the-gothic-ii-package) for the combined base, videos and placement IDs. The [C++20 libraries](native/cmake/offline/CMakeLists.txt) provide shared record readers and capture tools. The Python validator needs only the standard library.
 
+### Distribution checks
+
+The game archive includes `sdk/content/validate.py`. Its `validate(directory)` function returns the checked manifest. The tools archive includes a matching copy beside `content-convert`. Both packers reopen each archive and verify its inventory, notices, file hashes and SHA256SUMS before moving it into the output directory. Windows manifests list non-binary files under `resources`.
+
+Use the manual Release workflow with `release: none` to check a platform without publishing. The smoke check runs the unpacked tools on a synthetic world and prepares the author example with only the coordinator and validator present. The SDK reader from the game archive follows the instance and template to the text resource. This checks data access. A playable world still requires a game adapter.
+
 ### Directory contract
 
 Each directory has a UTF-8 JSON object in `manifest.json`. Use unique JSON member names. All fields below are required unless marked optional. See the [mapping and rebuild criteria](mapping.md) for codec choices and game boundaries.

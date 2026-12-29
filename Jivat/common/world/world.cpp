@@ -857,7 +857,7 @@ void World::forgetPlayer(Npc& npc) {
   }
 
 void World::requireSinglePlayer() const {
-  // Save v65 only records a Player policy, not the owner of each body.
+  // A standalone world snapshot has no session roster.
   if(!otherPlayers.empty())
     throw std::runtime_error("Additional players must leave before saving or changing worlds");
   }
@@ -940,6 +940,10 @@ void World::load(Serialize &fin) {
 
 void World::save(Serialize &fout) {
   requireSinglePlayer();
+  saveSnapshot(fout);
+  }
+
+void World::saveSnapshot(Serialize& fout) {
   if(!wobj().walkEnds.empty())
     Tempest::Log::i("Society walk: materializing ",wobj().walkEnds.size()," intervals for save");
   wobj().releaseSocietyWalks();
@@ -1009,8 +1013,8 @@ void World::catchUpAnimation() {
     societyProjection->writeProfile();
   }
 
-void World::resetPositionToTA() {
-  wobj().resetPositionToTA();
+void World::resetPositionToTA(bool restoringWorld) {
+  wobj().resetPositionToTA(restoringWorld);
   }
 
 std::unique_ptr<Npc> World::takeHero() {

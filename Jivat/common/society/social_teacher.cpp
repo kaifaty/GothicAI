@@ -136,7 +136,9 @@ double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const do
         return 2.5-walkPen;
       if(o.payloadSlot>=HireBase && o.payloadSlot<=HireMax && npc<ss.careers.size()) {
         const auto& career = ss.careers[npc];
-        const double value = o.goldDelta ? 0.06*o.goldDelta : (ss.foodStock[npc]==0 ? 0.6 : 0.1);
+        const double value = sim.shiftRations ?
+          0.06*o.goldDelta + o.foodDelta*(ss.hasRation(npc) ? 0.10 : 0.60) :
+          o.goldDelta ? 0.06*o.goldDelta : (ss.foodStock[npc]==0 ? 0.6 : 0.1);
         return value+0.12*career.missed+0.04*career.experience+0.08*double(courage)+0.15*aff+
                (ss.gold[npc]<20 ? 0.4 : 0.0)-walkPen;
         }

@@ -7,16 +7,16 @@
 #include "asset/material.h"
 #include "asset/worldtypes.h"
 #include "records/definitions.h"
-#include "graphics/displacement.h"
+#include "graphics/displacementparams.h"
 #include "graphics/foliagewindparams.h"
 #include "graphics/grass/grassground.h"
-#include "graphics/grass/grassparams.h"
+#include "graphics/grass/grassmaterial.h"
 #include "graphics/grass/grasstrack.h"
 #include "graphics/parallax.h"
 #include "graphics/skinwrinkle.h"
-#include "graphics/waterfalls.h"
+#include "graphics/waterfallkind.h"
 #include "graphics/windowglow.h"
-#include "graphics/watermaterial.h"
+#include "graphics/watermaterialparams.h"
 
 class Material final {
   public:
@@ -169,7 +169,7 @@ class Material final {
     Grass::Params             grass;                   // a ground that grows grass (materials.json): BK_GRASS
     Layers                    layers;                  // its own two layers, or a verge's (materials.json): BK_GROUND, BK_VERGE
     WindowGlow::Params        window;                  // the glow is a window's (materials.json): BK_WINDOW
-    WaterMaterial::Params     water;                   // "water": water/waterfall v2 params (graphics/watermaterial.h)
+    WaterMaterial::Params     water;                   // "water": water/waterfall v2 params (graphics/watermaterialparams.h)
     Parallax::Params          parallax;                // height-map POM (materials.json): BK_PARALLAX, step D4
     DisplacementMap           displacement;            // Nanite geometric displacement (materials.json): BK2_DISPLACEMENT, Phase 3
     uint16_t                  reliefKey        = 0;    // shared height field of a projected landscape material

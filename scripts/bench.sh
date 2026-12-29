@@ -301,11 +301,18 @@ fi
 # the game reads Gothic.ini and saves from its working directory
 RUN="$OUT/run"
 mkdir -p "$RUN/world-components"
+copy_bench_slot() {
+  local target="$RUN/world-components/save_slot_$1.sav"
+  if [[ -d "$SAVE.regions" && ! -L "$SAVE.regions" ]]; then
+    rsync -rt --exclude='*/' -- "$SAVE.regions/" "$target.regions/"
+  fi
+  cp "$SAVE" "$target"
+}
 if [[ "$NAME" == modkit-save-mismatch-ui ]]; then
-  cp "$SAVE" "$RUN/world-components/save_slot_0.sav"
-  cp "$SAVE" "$RUN/world-components/save_slot_1.sav"
+  copy_bench_slot 0
+  copy_bench_slot 1
 elif [[ -z "${WORLD:-}" ]]; then
-  cp "$SAVE" "$RUN/world-components/save_slot_1.sav"
+  copy_bench_slot 1
 fi
 # macOS captures half of its Retina backing size; X11 client sizes are already pixels.
 VID_RES_INDEX=2

@@ -1,4 +1,4 @@
-"""Run the paired village protocol in docs/society-sim.md with gothic-society-day."""
+"""Run the village profiles in docs/society-village.md with gothic-society-day."""
 
 import argparse
 import csv
@@ -9,6 +9,7 @@ from pathlib import Path
 from society_worldgen import encode, generate
 
 SEEDS = (1, 41, 73)
+VILLAGE_SEEDS = (*SEEDS, 101, 102, 103)
 MODES = ("full", "no_exchange", "no_hiring", "no_memory")
 
 
@@ -66,7 +67,7 @@ def summarize(path, seed, layout, mode, days):
     work = forage = workers = hunger = previous = 0
     for day, row in enumerate(daily):
         coins = sum(int(row[k]) for k in ("gold", "treasury", "home_gold", "order_escrow"))
-        if coins != 10900 or int(row["day"]) != day or row["people"] != "30":
+        if coins != 10900 + int(row.get("export_revenue", 0)) or int(row["day"]) != day or row["people"] != "30":
             raise ValueError(f"{path}: invalid balance or population at day {day}")
         if (mode == "no_exchange" and row["first_trade_sec"]) or (mode == "no_hiring" and row["first_hire_sec"]):
             raise ValueError(f"{path}: disabled activity at day {day}")
@@ -92,6 +93,7 @@ def summarize(path, seed, layout, mode, days):
                        critical_hours=round(hunger / 3600, 2), workers_daily=round(workers / day, 2),
                        work_hours=round(work / 3600, 2), forage_share=round(forage / (work + forage), 4)
                        if work + forage else None,
+                       **{k: row[k] for k in ("export_lots", "export_revenue") if k in row},
                        stable_producers=row["stable_producers"] if day >= 14 else None,
                        **{k: row[k] for k in ("repeat_traders", "first_trade_sec",
                                               "first_hire_sec", "first_reserve_sec", "hungry_now",
@@ -103,16 +105,45 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runner", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--seed", type=int, choices=SEEDS)
+    parser.add_argument("--seed", type=int, choices=VILLAGE_SEEDS)
     parser.add_argument("--days", type=int, default=365)
+    parser.add_argument("--profile", choices=("current", "reference", "experimental", "paired"),
+                        default="current", help="paired replays the original three-seed #2773 protocol")
+    parser.add_argument("--hearth", choices=("control", "cook"), help="experimental override")
+    parser.add_argument("--pantry", choices=("control", "solo"), help="experimental override")
+    parser.add_argument("--export-market", action="store_true", help="weekly foreign buyer with finite funds")
+    parser.add_argument("--field-shift", action="store_true", help="pay for field time instead of delivery")
+    parser.add_argument("--shift-pay", choices=("cash", "food", "mixed"), help="compare two-meal wages")
     args = parser.parse_args()
+    if args.export_market and args.field_shift:
+        parser.error("--export-market requires delivery contracts")
+    if args.shift_pay and not args.field_shift:
+        parser.error("--shift-pay requires --field-shift")
+    if args.profile != "experimental" and (args.hearth or args.pantry or args.field_shift or args.export_market):
+        parser.error("only --profile experimental accepts overrides")
+    paired = args.profile == "paired"
+    if paired and args.seed is not None and args.seed not in SEEDS:
+        parser.error("paired requires seed 1, 41 or 73")
+    seeds = SEEDS if paired else VILLAGE_SEEDS
+    options = [] if paired else ["--access"]
+    rules = {}
+    if args.profile in ("current", "experimental"):
+        rules = {"hearth": args.hearth or "cook", "pantry": args.pantry or "solo"}
+        for name, value in rules.items():
+            options.extend(["--" + name, value])
+        if args.export_market:
+            options.append("--export-market")
+        if args.field_shift:
+            options.append("--field-shift")
+            if args.shift_pay:
+                options.extend(["--shift-pay", args.shift_pay])
     if not 1 <= args.days <= 365:
         parser.error("days must be in 1..365")
     args.out.mkdir(parents=True, exist_ok=False)
     with (args.out / "comparison.csv").open("w", newline="") as stream:
         writer = None
-        for seed in SEEDS if args.seed is None else [args.seed]:
-            for mode in MODES:
+        for seed in seeds if args.seed is None else [args.seed]:
+            for mode in MODES if paired else ("full",):
                 assigned = village(seed, False, mode)
                 free = village(seed, True, mode)
                 if comparable(assigned) != comparable(free):
@@ -124,9 +155,16 @@ def main():
                         (folder / name).write_text(encode(value), encoding="utf-8")
                     subprocess.run([args.runner.resolve(), "--world", folder / "world.json", "--config",
                                     folder / "config.json", "--policy", "teacher", "--seed", str(seed),
-                                    "--days", str(args.days), "--summary-only", "--flows", "--out", folder],
+                                    "--days", str(args.days), "--summary-only", "--flows", *options, "--out", folder],
                                    check=True)
                     for result in summarize(folder / "society-flows.csv", seed, layout, mode, args.days):
+                        if not paired:
+                            result.update(profile=args.profile, hearth=rules.get("hearth", "off"),
+                                          pantry=rules.get("pantry", "off"), field_shift=args.field_shift,
+                                          shift_pay=args.shift_pay or ("bid" if args.field_shift else "delivery"))
+                            result.update({k: files["config.json"]["social"][k] for k in (
+                                "market_exchange", "economic_memory", "households", "private_hiring",
+                                "harvest_contracts", "supply_orders", "food_reserve")})
                         if writer is None:
                             writer = csv.DictWriter(stream, fieldnames=result, lineterminator="\n")
                             writer.writeheader()

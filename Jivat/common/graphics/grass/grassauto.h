@@ -9,7 +9,8 @@
 #include <string_view>
 
 #include "asset/material.h"
-#include "graphics/grass/grassparams.h"
+#include "graphics/grass/grassflora.h"
+#include "graphics/grass/grassmaterial.h"
 
 // World-wide automatic GPU grass biome classifier and interactive hero grass-bending settings
 // (reports/render-features/2026-12-02-worldwide-grass/README.md; docs/grass-plan.md).

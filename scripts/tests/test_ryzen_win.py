@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import os
 import shutil
@@ -379,10 +380,11 @@ def test_sync_source_stamps_uploaded_files_with_current_time(tmp_path):
         assert "obsolete.cpp" in remote.call_args.args[1]
 
 
-def test_cmd_island_preserves_remote_output_on_download_failure(tmp_path, capsys):
+def test_cmd_island_preserves_remote_output_on_download_failure(tmp_path, capsys, monkeypatch):
     """If download_dir fails, cleanup removes only frames/home/data and preserves output."""
     import argparse
 
+    monkeypatch.delenv("GQ_HOME", raising=False)  # Set when the tests run in a queue job.
     out = tmp_path / "out"
     cleanup_scripts: list[str] = []
     held = set()
@@ -398,26 +400,48 @@ def test_cmd_island_preserves_remote_output_on_download_failure(tmp_path, capsys
             return 0
 
         def release(self):
-            held.remove(self.path)
+            held.discard(self.path)
             return 0
 
         def check(self):
-            assert self.path in held
+            if self.path not in held:
+                raise RuntimeError("lost lock")
 
     def fake_run_ps(host, script, **kwargs):
         if "Get-RunnerSlotOrder '" in script:
             return subprocess.CompletedProcess([], 0, stdout="2\n1\n", stderr="")
         if "Initialize-IslandSlot '" in script:
             return subprocess.CompletedProcess([], 0, stdout='{"old.cpp":"old"}', stderr="")
-        if "-Target " in script:
-            assert "-Benchmark" in script and "-NoCompilerCache" not in script
-            assert r"\e2e\wt\runtime\run-" in script
-        if "-Action run " in script:
-            assert r"D:\gothic-ai\e2e\wt.active" in script
-            assert r"D:\gothic-ai\island-pool\slot-2.active" in script
+        assert "-Action run " not in script and "-Action build " not in script
+        if "-Action stop-trace " in script:
+            stopped.append(script)
         if "Remove-Item" in script:
             cleanup_scripts.append(script)
         return subprocess.CompletedProcess([], 0, stdout="", stderr="")
+
+    queued = []
+    stopped = []
+    queue_codes = {}
+
+    def fake_gq(cmd, *, env, check):
+        assert Path(cmd[1]).name == "gq" and cmd[2:5] == ["run", "--class", "quick"]
+        assert env["GQ_OWNER"] == "wt" and cmd[cmd.index("--wait-max") + 1] == "5"
+        name = cmd[cmd.index("--name") + 1]
+        script = base64.b64decode(cmd[-1]).decode("utf-16le")
+        target = name.removeprefix("build-") if name.startswith("build-") else None
+        assert f"-Action {'build' if target else name.removeprefix('island-')} " in script
+        assert cmd[cmd.index("--max") + 1] == ("2h" if target else "30m")
+        assert (f"-Target '{target}' -Benchmark" in script) == bool(target)
+        assert (r"\e2e\wt\runtime\run-" in script) == bool(target)
+        assert r"D:\gothic-ai\e2e\wt.active" in script
+        assert r"D:\gothic-ai\island-pool\slot-2.active" in script
+        assert ("--display" in cmd) == (name == "island-run")
+        queued.append(name)
+        code = queue_codes.get(name, 0)
+        if code == "lost":
+            held.discard(r"D:\gothic-ai\island-pool\slot-2.lock")
+            code = 0
+        return subprocess.CompletedProcess(cmd, code)
 
     args = argparse.Namespace(
         root=str(tmp_path), worktree="wt", out=str(out),
@@ -428,6 +452,10 @@ def test_cmd_island_preserves_remote_output_on_download_failure(tmp_path, capsys
         mock.patch.object(ryzen_win, "sync_source", return_value=(1, 0)) as sync,
         mock.patch.object(ryzen_win, "run_ps", side_effect=fake_run_ps),
         mock.patch.object(ryzen_win, "download_dir", side_effect=RuntimeError("network drop")),
+        mock.patch.object(ryzen_win.subprocess, "run", side_effect=fake_gq),
+        mock.patch.dict(os.environ, RYZEN_LOCK_WAIT="5"),
+        mock.patch.dict("sys.modules", gq=mock.Mock(routes=lambda: {"ryzen-win": {"ssh": ["test-win"]}})),
+        mock.patch.object(ryzen_win.signal, "signal") as handler,
     ):
         first = r"D:\gothic-ai\island-pool\slot-1"
         second = r"D:\gothic-ai\island-pool\slot-2"
@@ -435,13 +463,35 @@ def test_cmd_island_preserves_remote_output_on_download_failure(tmp_path, capsys
         assert ryzen_win.cmd_island(args) == 75
         sync.assert_not_called()
         held.clear()
+        build = ["build", str(tmp_path), "wt", "Gothic2Notr", "--benchmark", "--host"]
+        with pytest.raises(SystemExit):
+            ryzen_win.main([*build, "other-win"])
+        with mock.patch.dict(os.environ, GQ_HOME="job"):
+            assert ryzen_win.main([*build, "test-win"]) == 76
+        assert ryzen_win.signal.SIGTERM in [call.args[0] for call in handler.call_args_list]
+        assert not queued
+        sync.assert_not_called()
         for target in ("Gothic2Notr", "check-navmesh"):
-            assert ryzen_win.main(["build", str(tmp_path), "wt", target, "--benchmark", "--host", "test-win"]) == 0
-            assert not held
-        assert sync.call_count == 2
+            build[3] = target
+            for code, expected in ((0, 0), (1, 1), (75, 75), (76, 76), (2, 76), (124, 76), (143, 76), ("lost", 76)):
+                queue_codes[f"build-{target}"] = code
+                queued.clear()
+                assert ryzen_win.main([*build, "test-win"]) == expected
+                assert queued == [f"build-{target}"]
+                assert not held
         assert all(call.args[2] == second for call in sync.call_args_list)
-        sync.reset_mock()
         held.add(first + ".lock")
+        for phase, code, expected in (("build", 75, 75), ("build", 76, 76), ("build", 1, 1), ("build", 143, 76),
+                                      ("build", "lost", 76), ("run", 75, 75), ("run", 124, 76), ("run", "lost", 76)):
+            queue_codes.update({"island-build": 0, "island-run": 0, f"island-{phase}": code})
+            queued.clear()
+            stopped.clear()
+            assert ryzen_win.cmd_island(args) == expected
+            assert queued == ["island-build", "island-run"][:1 if phase == "build" else 2]
+            assert len(stopped) == (phase == "run" and code != 75)
+            assert held == {first + ".lock"}
+        queue_codes.clear()
+        sync.reset_mock()
         rc = ryzen_win.cmd_island(args)
         sync.assert_called_once_with("ryzen-win", tmp_path.resolve(), second, slot_files={"old.cpp": "old"})
         assert held == {first + ".lock"}

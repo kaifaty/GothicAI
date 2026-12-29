@@ -3,6 +3,7 @@
 #include "settings.h"
 #include "gameservices.h"
 #include "renderer_internal.h"
+#include "graphics/waterfalls.h"
 #include "physics/cloth.h"
 #include "physics/dynamicworld.h"
 

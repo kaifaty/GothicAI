@@ -156,6 +156,11 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     bool                 assignPlayer(PlayerId id, Npc& npc);
     bool                 releasePlayer(PlayerId id);
     Npc*                 player(PlayerId id) const;
+    Npc*                 solePlayer() const {
+      if(otherPlayers.empty())
+        return npcPlayer;
+      return !npcPlayer && otherPlayers.size()==1 ? otherPlayers.begin()->second : nullptr;
+      }
     void                 requireSinglePlayer() const;
     void                 postInit();
     void                 addResidentDistrict(const std::filesystem::path& path, double clockRate);
@@ -425,7 +430,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     void                 updateAnimation(uint64_t dt);
     void                 catchUpAnimation();
-    void                 resetPositionToTA();
+    void                 resetPositionToTA(bool restoringWorld = false);
 
     auto                 takeHero() -> std::unique_ptr<Npc>;
     Npc*                 player() const { return npcPlayer; }
@@ -564,6 +569,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     std::vector<PlacedObject::AttachmentSnapshot> vobAttachmentSnapshot(const WorldEntities::Key& key) const;
 
   private:
+    friend class GameSession;
+    void saveSnapshot(Serialize& fout);
     friend class WorldObjects;
     void                 forgetPlayer(Npc& npc);
     friend class SocietyProjection;

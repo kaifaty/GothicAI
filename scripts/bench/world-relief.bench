@@ -1,0 +1,223 @@
+# Three-world package comparison. Capture outside timing windows.
+# @timeout 1200
+# @world NEWWORLD.ZEN
+seed 73013
+cheat god
+cadence normal
+overlay off
+ui off
+view full
+walkmode run
+watch player
+world-check NEWWORLD.ZEN
+
+cam game
+set time 16 30
+goto NW_FARM2_TO_TAVERN_02
+clear 3000
+cam lift off
+cam at 32138 4365 3116 32732 4365 4687
+wait 500
+perf sample streaming-flythrough/dense
+streaming wait
+perf stop
+wait 20000
+perf sample perf-rock/dense
+wait 5000
+perf stop
+wait 350
+shot dense
+wait 500
+
+cam game
+set time 16 30
+goto pos 34800 3830 900
+clear 3000
+cam lift off
+cam at 34800 3990 900 34800 4040 1390
+perf sample streaming-flythrough/ledge
+streaming wait
+perf stop
+wait 20000
+shot ledge-start
+wait 500
+perf sample perf-rock/ledge
+cam fly 35102 3990 900 35102 4040 1390 5000
+wait 5000
+perf stop
+wait 350
+shot ledge
+wait 500
+
+cam game
+set time 16 30
+goto pos 30947 4173 89
+clear 3000
+cam lift off
+cam at 30947 4333 89 30992 4308 -691
+perf sample streaming-flythrough/arch
+streaming wait
+perf stop
+wait 20000
+perf sample perf-rock/arch
+wait 5000
+perf stop
+wait 350
+shot arch
+wait 500
+
+cam game
+set time 16 30
+goto pos 26374 480 -16651
+clear 3000
+cam lift off
+cam at 26374 640 -16651 26059 600 -17869
+perf sample streaming-flythrough/valley
+streaming wait
+perf stop
+wait 20000
+shot valley-start
+wait 500
+perf sample perf-rock/valley
+cam fly 26574 740 -16451 26059 600 -17869 5000
+wait 5000
+perf stop
+wait 350
+shot valley
+wait 500
+
+cam game
+world ADDONWORLD.ZEN
+world-check ADDONWORLD.ZEN
+set time 16 30
+goto pos -33971 -1385 14816
+clear 3000
+cam lift off
+cam at -33971 -1225 14816 -34191 -987 13995
+perf sample streaming-flythrough/canyon-wide
+streaming wait
+perf stop
+wait 20000
+perf sample perf-rock/canyon-wide
+wait 5000
+perf stop
+wait 350
+shot canyon-wide
+wait 500
+
+cam game
+set time 16 30
+goto pos -5553 -2695 25270
+clear 3000
+cam lift off
+cam at -5153 -2535 25670 -5053 -2685 25870
+perf sample streaming-flythrough/canyon
+streaming wait
+perf stop
+wait 20000
+shot canyon-start
+wait 500
+perf sample perf-rock/canyon
+cam fly -4953 -2535 25670 -5053 -2685 25870 5000
+wait 5000
+perf stop
+wait 350
+shot canyon
+wait 500
+
+cam game
+set time 16 30
+goto pos 31225 -4465 -6957
+clear 3000
+cam lift off
+cam at 31625 -4305 -6557 31625 -4455 -6357
+perf sample streaming-flythrough/east
+streaming wait
+perf stop
+wait 20000
+shot east-start
+wait 500
+perf sample perf-rock/east
+cam fly 31825 -4205 -6857 31625 -4455 -6357 5000
+wait 5000
+perf stop
+wait 350
+shot east
+wait 500
+
+cam game
+world OLDWORLD.ZEN
+world-check OLDWORLD.ZEN
+set time 16 30
+goto pos 17254 5784 -36849
+clear 3000
+cam lift off
+cam at 17254 5944 -36849 17034 6182 -36028
+perf sample streaming-flythrough/ridge
+streaming wait
+perf stop
+wait 20000
+perf sample perf-rock/ridge
+wait 5000
+perf stop
+wait 350
+shot ridge
+wait 500
+
+cam game
+set time 16 30
+goto pos -11013 -859 4827
+clear 3000
+cam lift off
+cam at -11013 -699 4827 -11834 -461 5047
+perf sample streaming-flythrough/mountain
+streaming wait
+perf stop
+wait 20000
+perf sample perf-rock/mountain
+wait 5000
+perf stop
+wait 350
+shot mountain
+wait 500
+
+cam game
+set time 16 30
+goto pos -31900 737 4856
+clear 3000
+cam lift off
+cam at -31900 897 4856 -31475 1135 4120
+perf sample streaming-flythrough/ice
+streaming wait
+perf stop
+wait 20000
+shot ice-start
+wait 500
+perf sample perf-rock/ice
+cam fly -31600 1027 5056 -31475 1135 4120 5000
+wait 5000
+perf stop
+wait 350
+shot ice
+wait 500
+
+cam game
+world NEWWORLD.ZEN
+world-check NEWWORLD.ZEN
+set time 16 30
+goto NW_FARM2_TO_TAVERN_02
+clear 3000
+cam lift off
+cam at 32138 4365 3116 32732 4365 4687
+perf sample streaming-flythrough/return
+streaming wait
+perf stop
+wait 20000
+perf sample perf-rock/return
+wait 5000
+perf stop
+wait 350
+shot return
+wait 500
+cadence wait
+stop

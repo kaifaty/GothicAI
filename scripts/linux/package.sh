@@ -10,6 +10,7 @@
 #   Jivat/build/jivat/           Gothic2Notr
 #   Jivat/ai_bridge/storygraph/build/ storygraph (native OU reader)
 #   tools/uv/                              the pinned official uv and its licenses
+#   sdk/content/validate.py                 portable package reader
 #   licenses/                              the licenses of everything compiled in or shipped
 # tar keeps the executable bits. Python and the locked wheels are not packed: Setup downloads them once
 # through uv.
@@ -124,6 +125,7 @@ while IFS= read -r -d '' file; do
 done < <(find "$ROOT/$GAME" -maxdepth 1 -type f -print0)
 copy_from_repo "$GAME/Gothic2Notr"
 copy_from_repo "$GAME/native-catalog-version.txt"
+copy_from_repo sdk/content/validate.py
 copy_into "$ROOT/$STORYGRAPH/storygraph-ou" "$STORYGRAPH/storygraph"
 
 # uv, pinned and checked by the caller
@@ -163,7 +165,7 @@ while IFS= read -r -d '' file; do
 done < <(find "$dep" -type f -print0 2> /dev/null | sort -z)
 ((found)) || fail "no license file in $dep"
 cat > "$work/GCC-Runtime.txt" << EOF
-libstdc++ and libgcc of ${COMPILER:-GCC} are linked statically into Gothic2Notr, content-convert and
+libstdc++ and libgcc of ${COMPILER:-GCC} are linked statically into Gothic2Notr, content-convert, gothic2-import and
 storygraph. They are licensed under the GNU GPL version 3 with the GCC Runtime Library Exception, which
 permits this: https://www.gnu.org/licenses/gcc-exception-3.1.html
 EOF
@@ -325,5 +327,6 @@ pack_stage "$tools_name" '' "$GAME/content-convert" "$GAME/gothic2-import" "$STO
     done
   done
 ) > "$work/SHA256SUMS"
+python3 -I "$(dirname "${BASH_SOURCE[0]}")/../check_release_archives.py" "$work" "$NAME"
 mv "$work/$NAME.tar.gz" "$work/$NAME.manifest.json" "$work/$tools_name.tar.gz" "$work/$tools_name.manifest.json" \
    "$work/SHA256SUMS" "$OUT_DIR/"
