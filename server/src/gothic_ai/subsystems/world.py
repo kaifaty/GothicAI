@@ -7,6 +7,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from .. import lore
@@ -53,6 +54,11 @@ if TYPE_CHECKING:
     from ..worldpack import WorldPack
 
 log = logging.getLogger("gothic_ai")
+
+
+@lru_cache(maxsize=1024)
+def _intent_agenda(saved: str) -> str | None:
+    return Intent.from_json(saved).agenda
 
 
 async def native_combat_available(link: GameLink, pilot: BodyPilot | None, npc: str) -> bool:
@@ -367,7 +373,7 @@ class WorldSubsystem:
         def agenda_of(npc: str, dlg: DialogueManager = dialogue) -> str | None:
             """What it wants of the hero: the conversation's agenda, else its most pressing concern."""
             saved = memory.intent(dlg.branch, npc) if dlg.branch else None
-            agenda = Intent.from_json(saved).agenda if saved else None
+            agenda = _intent_agenda(saved) if saved else None
             return concerns.current(npc, agenda) or concerns.agenda(npc)
 
         planner = self.brain = planner_cls(
