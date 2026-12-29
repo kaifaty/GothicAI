@@ -367,6 +367,14 @@ void GpuParticles::simulate(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     cmd.setBinding(10, *scene.envFieldTex, Sampler::bilinear(ClampMode::ClampToEdge));
   else
     cmd.setBinding(10, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
+  const bool water = scene.waterSurfaceTex!=nullptr && scene.waterFlowTex!=nullptr;
+  if(water) {
+    cmd.setBinding(11, *scene.waterSurfaceTex, Sampler::nearest());
+    cmd.setBinding(12, *scene.waterFlowTex,    Sampler::bilinear(ClampMode::Repeat));
+    } else {
+    cmd.setBinding(11, Resources::fallbackBlack(), Sampler::nearest());
+    cmd.setBinding(12, Resources::fallbackBlack(), Sampler::nearest());
+    }
   cmd.setPushData(simPush);
   cmd.dispatchIndirect(counters, GpuPfx::OffsetSimDispatch);
 
