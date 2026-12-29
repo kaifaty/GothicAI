@@ -4,6 +4,12 @@
 #include <Tempest/Matrix4x4>
 #include <Tempest/UniformBuffer>
 
+#include <algorithm>
+#include <cstddef>
+#include <memory>
+#include <utility>
+#include <vector>
+
 #include "resourcetypes.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/submesh/staticmesh.h"
@@ -15,6 +21,7 @@ class Pose;
 class ProtoMesh;
 class LightSource;
 class Npc;
+struct PoseMeshSboContract;
 namespace TestBench { bool ragdollBodyDrawable(const Npc& npc); }
 
 class MeshObjects final {
@@ -84,7 +91,7 @@ class MeshObjects final {
         void   setRootSlope(uint32_t packedSlope);
         void   setVisible  (bool visible);
         bool   setStaticActive(bool active) {
-          return VisualObjects::setStaticActive({sub.get(),subCount},active);
+          return VisualObjects::setStaticActive({subData(),subCount},active);
           }
         void   setHeadPartVisible(const GltfHeadMesh& head, std::string_view partName, bool visible);
         void   setDeformation(const std::vector<Tempest::Vec4>& vertices);
@@ -100,8 +107,8 @@ class MeshObjects final {
         VisualObjects::MorphSample morphSample(std::string_view anim, uint64_t tick) const;
 
         bool   isEmpty()    const { return nodesCount()==0; }
-        size_t nodesCount() const { return subCount+cpuSub.size(); }
-        Node   node(size_t i) const { return cpuOnly ? Node(&cpuSub[i]) : Node(&sub[i]); }
+        size_t nodesCount() const { return subCount+(cpuSub ? cpuSub->size() : 0); }
+        Node   node(size_t i) const { return cpuOnly ? Node(&(*cpuSub)[i]) : Node(&subData()[i]); }
 
         const Bounds& bounds() const { return cachedBounds; }
         const ProtoMesh* protoMesh() const { return proto; }
@@ -111,7 +118,12 @@ class MeshObjects final {
       private:
         void implSetObjMatrix(const Tempest::Matrix4x4& mt, const Tempest::Matrix4x4* tr);
         void updateBounds();
+        Item*       subData() noexcept { return sub ? sub.get() : &inlineSub; }
+        const Item* subData() const noexcept { return sub ? sub.get() : &inlineSub; }
+        void        appendSub(Item&& it, size_t maxReserve);
+        std::vector<CpuNode>& ensureCpuSub();
 
+        Item                    inlineSub;
         std::unique_ptr<Item[]> sub;
         size_t                  subCount=0;
 
@@ -126,8 +138,9 @@ class MeshObjects final {
         Tempest::Vec3           textureOwnerAnchor;
         float                   textureOwnerReach = 0;
         Bounds                  cachedBounds;
-        std::vector<CpuNode>     cpuSub;
+        std::unique_ptr<std::vector<CpuNode>> cpuSub;
         friend bool TestBench::ragdollBodyDrawable(const Npc& npc);
+        friend struct PoseMeshSboContract;
       };
 
   private:
