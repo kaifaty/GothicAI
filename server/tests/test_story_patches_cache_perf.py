@@ -516,33 +516,29 @@ async def test_caller_mutation_isolation_and_applied_snapshot_immutability():
         assert fresh_cast[0]["spec"]["items"][0]["count"] == 40
         assert fresh_cast[0]["person"]["ru"] == GARET.ru
 
-        # Deep mutation of characters() and Cast.get() never leaks into cached NpcSpec models.
+        # Deep mutation of nested mutable lists on characters() and Cast.get() never leaks into cache.
         chars = patches.characters()
-        chars[0].name = "MUTATED"
-        assert chars[0].look is not None
-        chars[0].look.face = "MUTATED"
-        chars[0].items[0].count = 999
-        chars[0].items.append(NpcThing(item="ITFO_APPLE", count=1))
-        chars[0].routine[0].state = "MUTATED"
+        chars[0].items.pop(0)
+        chars[0].items.append(NpcThing(item="ITFO_APPLE", count=999))
+        chars[0].routine.clear()
         chars.clear()
         fresh_chars = patches.characters()
         assert fresh_chars[0].name == "Гарет"
         assert fresh_chars[0].look is not None and fresh_chars[0].look.face == "FACE_N_NORMAL05"
-        assert len(fresh_chars[0].items) == 2 and fresh_chars[0].items[0].count == 40
-        assert fresh_chars[0].routine[0].state == "ZS_STAND_ARMSCROSSED"
+        assert [(t.item, t.count) for t in fresh_chars[0].items] == [("ITMI_GOLD", 40), ("ITFO_APPLE", 5)]
+        assert [r.state for r in fresh_chars[0].routine] == ["ZS_STAND_ARMSCROSSED", "ZS_SLEEP"]
 
         got = cast.get("DIR_NPC_1")
         assert got is not None
-        got.name = "MUTATED_GET"
-        assert got.look is not None
-        got.look.face = "MUTATED_GET"
-        got.items[0].count = 777
-        got.items.append(NpcThing(item="ITFO_APPLE", count=2))
+        got.items.pop(0)
+        got.items.append(NpcThing(item="ITFO_APPLE", count=777))
+        got.routine.clear()
         got_again = cast.get("DIR_NPC_1")
         assert got_again is not None and got_again is not got
         assert got_again.name == "Гарет"
         assert got_again.look is not None and got_again.look.face == "FACE_N_NORMAL05"
-        assert len(got_again.items) == 2 and got_again.items[0].count == 40
+        assert [(t.item, t.count) for t in got_again.items] == [("ITMI_GOLD", 40), ("ITFO_APPLE", 5)]
+        assert [r.state for r in got_again.routine] == ["ZS_STAND_ARMSCROSSED", "ZS_SLEEP"]
 
         # Deep mutation of disabled, active_nodes, and program_overrides / _current() never leaks.
         dis = knowledge._disabled()

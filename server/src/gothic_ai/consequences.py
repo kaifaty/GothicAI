@@ -557,7 +557,12 @@ class LieConsequences:
         for op in self.patches.ops():
             if op.get("op") == "program":
                 node = script_symbol(str(op.get("node", "")))
-                out[(node, op.get("part") or "information")] = op.get("steps")
+                part = op.get("part") or "information"
+                try:
+                    hash(part)
+                except TypeError:
+                    continue
+                out[(node, part)] = op.get("steps")
         return out
 
     async def _make(self, op: dict[str, Any], story: Story, *, token: Token) -> bool:

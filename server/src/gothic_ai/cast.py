@@ -28,7 +28,7 @@ from .characters import SCALES, Card
 from .chronicle import Chronicle
 from .game import GameError, GameLink
 from .protocol import NpcSpec
-from .story import StoryPatches, uses_default_cast, uses_default_characters
+from .story import StoryPatches, is_default_method, uses_default_cast, uses_default_characters
 from .worldpack import active_currency_item, active_story_policy, default_story_policy
 
 log = logging.getLogger(__name__)
@@ -321,11 +321,7 @@ class Cast:
         return {npc: {t.npc: t.how for t in p.ties} for npc, (_, p) in self.people().items() if p.ties}
 
     def _characters_by_id(self) -> dict[str, NpcSpec] | None:
-        if (
-            "characters" in self.__dict__
-            or type(self).characters is not Cast.characters
-            or not uses_default_characters(self.patches)
-        ):
+        if not is_default_method(self, Cast, "characters") or not uses_default_characters(self.patches):
             return None
         ver = self.patches.cast_version
         if self._by_npc[0] is not self.patches or self._by_npc[1] != ver:

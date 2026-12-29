@@ -75,30 +75,30 @@ def _is_hashable(value: Any) -> bool:
     return True
 
 
+def is_default_method(obj: Any, cls: type[Any], name: str) -> bool:
+    cls_fn = getattr(cls, name)
+    if getattr(type(obj), name) is not cls_fn:
+        return False
+    if name not in obj.__dict__:
+        return True
+    bound = obj.__dict__[name]
+    return getattr(bound, "__self__", None) is obj and getattr(bound, "__func__", None) is cls_fn
+
+
 def uses_default_ops(patches: Any) -> bool:
-    return (
-        isinstance(patches, StoryPatches)
-        and "ops" not in patches.__dict__
-        and type(patches).ops is StoryPatches.ops
-    )
+    return isinstance(patches, StoryPatches) and is_default_method(patches, StoryPatches, "ops")
 
 
 def uses_default_cast(patches: Any) -> bool:
     return (
         isinstance(patches, StoryPatches)
-        and "cast" not in patches.__dict__
-        and type(patches).cast is StoryPatches.cast
-        and "records" not in patches.__dict__
-        and type(patches).records is StoryPatches.records
+        and is_default_method(patches, StoryPatches, "cast")
+        and is_default_method(patches, StoryPatches, "records")
     )
 
 
 def uses_default_characters(patches: Any) -> bool:
-    return (
-        uses_default_cast(patches)
-        and "characters" not in patches.__dict__
-        and type(patches).characters is StoryPatches.characters
-    )
+    return uses_default_cast(patches) and is_default_method(patches, StoryPatches, "characters")
 
 
 def applied_patches(patches: Any) -> Patches:
@@ -156,11 +156,7 @@ class StoryPatches:
 
     def _can_cache_memory(self) -> bool:
         memory = self.memory
-        return (
-            isinstance(memory, MemoryStore)
-            and "patches" not in memory.__dict__
-            and type(memory).patches is MemoryStore.patches
-        )
+        return isinstance(memory, MemoryStore) and is_default_method(memory, MemoryStore, "patches")
 
     def _reset_cache_data(self) -> None:
         self._cache_ready = False
