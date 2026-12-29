@@ -31,7 +31,7 @@ Omit party events for single-player play.
   An isolated attacker keeps the full bonus. Leaving ends protection.
 - With a standing ally, lethal combat damage leaves the victim at 1 HP.
   This is a package wound, not engine death. Wounded players can still move
-  but cannot help, earn XP or sleep. Another hit can kill them. For
+  but cannot help, receive the party bonus or sleep. Another hit can kill them. For
   `empty_game:assist`, supply the wounded ally as the host-selected object.
   Within 2.5 m, assistance restores half maximum HP. If a hit leaves nobody
   standing, the wounded die and the package emits `empty_game:party_defeated`.
