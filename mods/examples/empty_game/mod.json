@@ -1,6 +1,6 @@
 {
   "id": "empty_game",
-  "version": "0.2.0",
+  "version": "0.1.1",
   "kind": "game",
   "title": "Empty RPG Template",
   "description": "Minimal standalone Action-RPG package running on engine-core + engine-rpg with zero Gothic II files.",

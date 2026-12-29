@@ -770,13 +770,18 @@ void testParty(Gothic& gothic) {
   send(four,{"empty_game:party_leave",{}});
   CHECK(session.disconnectInput(three) && session.disconnectInput(four));
   hit(enemy,b,100);
-  CHECK(hp(b)==1 && !b->isDead());
+  CHECK(hp(b)==2 && !b->isDown());
   record("wounded");
   send(one,{"empty_game:assist",{}},{},0,0,second);
-  CHECK(hp(b)==50);
+  CHECK(hp(b)==50 && !b->isDown());
   record("help");
+  CHECK(adapter.modifyAttr(second,"hp",5-hp(b)));
+  CHECK(b->applyFarCombatHit(*enemy,{},COLL_DOEVERYTHING,-1,false,false,0));
+  CHECK(hp(b)==2 && !b->isDown());
+  send(one,{"empty_game:assist",{}},{},0,0,second);
+  CHECK(hp(b)==50 && !b->isDown());
   hit(enemy,b,100);
-  hit(enemy,a,hp(a)-1); // Both reach exactly one HP. Neither can help.
+  hit(enemy,a,hp(a)-2); // Both reach the wound threshold. Neither can help.
   CHECK(hp(a)==0 && hp(b)==0);
   CHECK(host.stateStore().get("empty_game","party_defeated")==modkit::ItemPropValue(true));
   record("defeat");

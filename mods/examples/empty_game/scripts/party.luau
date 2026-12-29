@@ -4,9 +4,10 @@ local members = {}
 local vote
 local serial = 0
 local combatMs = 0
+local woundHP = 2 -- At 1 HP a non-hostile melee hit can trigger native unconsciousness.
 
 local function standing(actor)
-  return query.is_player(actor) and query.attr(actor, "hp") > 1
+  return query.is_player(actor) and query.attr(actor, "hp") > woundHP
     and not query.is_dead(actor) and not query.is_unconscious(actor)
 end
 
@@ -131,9 +132,9 @@ hooks.register("damage.calculate", function(hit)
   if hit.attacker ~= hit.victim and member(hit.attacker) then return 0 end
   -- Last chance for an ally to help. A second hit can finish the wounded.
   local hp = query.attr(hit.victim, "hp")
-  if hp > 1 and hit.current_damage >= hp then
+  if hp > woundHP and hit.current_damage >= hp - woundHP then
     for _, actor in pairs(members) do
-      if actor ~= hit.victim and standing(actor) then return hp - 1 end
+      if actor ~= hit.victim and standing(actor) then return hp - woundHP end
     end
   end
 end)
@@ -142,9 +143,9 @@ events.on("empty_game:assist", function()
   local c = current()
   if not c or not standing(c.actor) or not member(c.object) then return end
   local target = c.object
-  if query.attr(target, "hp") ~= 1 or query.is_dead(target) or not nearby(c.actor, target, 250) then return end
+  if query.attr(target, "hp") ~= woundHP or query.is_dead(target) or not nearby(c.actor, target, 250) then return end
   assert(world.transaction(function(tx)
-    tx:modify_attr(target, "hp", math.max(1, math.floor(query.attr(target, "hp_max") / 2) - 1))
+    tx:modify_attr(target, "hp", math.max(1, math.floor(query.attr(target, "hp_max") / 2) - woundHP))
   end))
 end)
 
@@ -163,8 +164,9 @@ events.on("modkit:combat_hit", function(hit)
     end
     assert(world.transaction(function(tx)
       for _, actor in pairs(members) do
-        if query.is_player(actor) and query.attr(actor, "hp") == 1 then
-          tx:modify_attr(actor, "hp", -1)
+        local hp = query.attr(actor, "hp")
+        if query.is_player(actor) and hp > 0 and hp <= woundHP then
+          tx:modify_attr(actor, "hp", -hp)
         end
       end
       tx:emit_event("empty_game:party_defeated", {})

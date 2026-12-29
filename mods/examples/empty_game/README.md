@@ -29,7 +29,7 @@ Omit party events for single-player play.
 - Friendly hits deal zero damage. The killer keeps normal RPG victory XP. A member killing a non-player splits
   120 bonus XP equally between standing members within 30 m of the attacker.
   An isolated attacker keeps the full bonus. Leaving ends protection.
-- With a standing ally, lethal combat damage leaves the victim at 1 HP.
+- With a standing ally, a critical wound leaves the victim at 2 HP.
   This is a package wound, not engine death. Wounded players can still move
   but cannot help, receive the party bonus or sleep. Another hit can kill them. For
   `empty_game:assist`, supply the wounded ally as the host-selected object.
@@ -56,7 +56,7 @@ Real inter-region streaming belongs to #3221.
 **Plan and log.** #2804 replaced travel consent with sleep consent. Run
 `check-standalone-game`. Its server scenario drives two actors across the
 meadow cell boundary and back, tests the local pause flag, inventory and
-progress, uses native ranged hits, and checks consent with two
+progress, uses native ranged and melee hits, and checks consent with two
 and four participants. The `[party]` rows report stage, both X/Z pairs
 in centimetres, XP, HP, absolute world minutes and both HP limits.
-Version 0.2.0 preserves schema 1 saves through an identity migration.
+Version 0.1.1 preserves schema 1 saves through an identity migration.
