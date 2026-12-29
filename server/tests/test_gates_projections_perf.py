@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+import gothic_ai.gates as gate_code
 from gothic_ai.chronicle import Chronicle, Fact
 from gothic_ai.crime_law import DAY_MINUTES
 from gothic_ai.gates import (
@@ -264,7 +265,7 @@ def _norm_facts(facts: list[Fact]) -> list[Fact]:
 
 async def _run_once(gates: Gates, link: _StubLink) -> None:
     task = asyncio.create_task(gates.run())
-    await asyncio.sleep(0.02)
+    await asyncio.sleep(0.05)
     link.closed.set()
     await asyncio.wait_for(task, timeout=1.0)
     link.closed.clear()
@@ -389,7 +390,7 @@ async def test_all_projection_methods_parity_with_stub_chronicle() -> None:
         assert idx_sys.gates.news(CITY, "VLK_903_DEAL") is None
         assert ref_sys.gates.news(CITY, "VLK_903_DEAL") is None
 
-        # 4) Morning check_claims() + run() on a fresh false claim
+        # 4) Morning check_claims() + run() on a fresh false claim (HARAD has no relationship fact)
         _record_both(
             idx_sys,
             ref_sys,
@@ -397,8 +398,8 @@ async def test_all_projection_methods_parity_with_stub_chronicle() -> None:
                 "fact": "gate_claim",
                 "id": "c-morning",
                 "npc": PAIR,
-                "about": BOSPER,
-                "claim": "Боспер ждёт меня.",
+                "about": HARAD,
+                "claim": "Гарад ждёт меня.",
                 "believed": True,
                 "day": NOW // DAY_MINUTES,
                 "hour": 9,
@@ -909,12 +910,23 @@ async def test_malformed_persisted_records_and_defensive_helpers(monkeypatch) ->
     assert _safe_claim_id({"npc": CITY, "day": True, "hour": 2, "minute": 3}) is None
     assert _safe_claim_id({"npc": "", "day": 1, "hour": 2, "minute": 3}) is None
 
+    # Direct unit test for unhashable `fact` kind in _GatesIndex.ingest() (Chronicle._ingest
+    # assumes hashable `fact` kind when loading from SQLite).
+    scratch_idx = gate_code._GatesIndex()
+    scratch_idx.ingest(1, {"fact": ["bad"], "npc": ["bad"], "giver": {"x": 1}})
+    assert scratch_idx.relationship_npcs == set()
+
     idx_sys = _build_stack(indexed=True)
     ref_sys = _build_stack(indexed=False)
     try:
+        idx_sys.gates._on_fact({"fact": ["bad"]})
+        ref_sys.gates._on_fact({"fact": ["bad"]})
+
         day = NOW // DAY_MINUTES
         malformed_and_valid: list[Fact] = [
-            {"fact": ["bad"]},
+            {"fact": "unknown_kind", "npc": ["bad"]},
+            {"fact": None},
+            {"fact": 123},
             {"fact": "gate_vouch", "id": ["bad"], "npc": LOTHAR, "at": 0, "expires": NOW + 5000},
             {"fact": "gate_vouch", "id": "v-bad-npc", "npc": ["bad"], "at": 0, "expires": NOW + 5000},
             {"fact": "gate_vouch", "id": "v-bad-at", "npc": LOTHAR, "at": True, "expires": NOW + 5000},
