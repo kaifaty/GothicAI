@@ -2,6 +2,8 @@
 
 Part of the engine map: platform, layers, AI bridge, native rules of "Crow’s Night", StoryGraph and Modkit. Other parts: [rendering, materials and light](engine-render.md), [base of assets, streaming and test benchs](engine-streaming.md), [physics, animation, combat and modules](engine-physics.md), [navigation: Research and Training](engine-navigation.md).
 
+[Server saves and reconnect](../architecture.md#rejoining-a-server-world) – `common/game/gamesession.*` restores participant ownership and party membership. Check with `check-standalone-game`.
+
 [Private game sessions](../network-session.md) – `network/session.*` admits invited participants independently of game rules and AI Bridge. `network/replication.*` publishes public poses per viewer. `network/prediction.h` and `network/interpolation.h` retain local inputs and remote poses. Check with `check-network` and `check-replication`.
 
 Platform settings – `common/settings.*`: custom and system INI, omissions, `Options`, `PhysicsFlags` cache and change signal; owner and previous update points - `Gothic`, its `settings*` remain forwarding for the upper layers. Verification - `gothic-settings-test` and `gothic-body-watch-test`.
@@ -44,7 +46,8 @@ Unless otherwise stated, the subsystems below are enabled by default.  `JIVAT_*=
 
 | Subsystem | Location | Disable switch | Document |
 |---|---|---|---|
-| Gothic II import baseline | [Aggregate comparison](../../scripts/content/import_baseline.py) | Manual check | [Selection, measurements and migration checks](../../reports/engine/2026-12-28-import-baseline/README.md) |
+| Gothic II import baseline | [Aggregate comparison](../../scripts/content/import_baseline.py) | Manual check | [Selection, measurements and migration checks](../../reports/engine/2026-12-28-import-baseline/README.md), [migration and recovery](../../reports/engine/2026-12-29-import-migration/README.md) |
+| Gothic I Old Camp sample | [Standalone importer](../../converters/gothic1/) | Omit the provider | [Build and scope](../asset-migration-converter.md#gothic-i-old-camp-sample) |
 | Gothic I source inventory | ZenGin archives, programs and the Old Camp sample | Manual check | [Reading matrix and contract example](../../reports/engine/2026-12-28-gothic1-sources/README.md) |
 | Standalone Gothic II importer | [C++ project](../../converters/gothic2/CMakeLists.txt), [package command](../../converters/gothic2/package.py), [native SDK](../../sdk/content/native/) | Import the combined base and videos, validate the manifest and inspect the report | [Build and replay](../asset-migration-converter.md#standalone-gothic-ii-package) |
 | Portable content package | sdk/content | Standalone Python validator | [Contract](../../sdk/content/README.md) and [mapping](../../sdk/content/mapping.md) |

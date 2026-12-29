@@ -72,7 +72,7 @@ digest. Restore non-null values in the rollback table and remove keys
 with null values to recover the input index. The reconstructed index
 matched the pilot. Switch back to the untouched pilot root for rollback.
 
-All 61 paths resolve and have complete block-compressed mip chains.
+After the #2946 fix all 73 maps resolve and have complete block-compressed mip chains.
 In a 2048² top-left sample of each rock, decoded XY normals agreed in sign
 with height slopes on at least 98.3% of samples with absolute dot product
 above .002 (unscaled central differences). Both mask channels span 0–255.
@@ -87,8 +87,8 @@ The loader caches material textures by resolved path and interpretation.
 Palettes of a scan reuse normal and ORM. Each extra colour costs
 2.67 MiB at 2K or 10.67 MiB at 4K. Full chains of the warm rock, grass,
 new regional maps including snow, road and meadow total respectively
-213.33, 42.67, 253.33, 24.67 and 21.33 MiB. That is 555.33 MiB of
-unique payload, versus 3344.67 MiB summing references. Excludes GPU
+213.33, 42.67, 253.33, 24.67 and 37.33 MiB. That is 571.33 MiB of
+unique payload, versus 3360.67 MiB summing references. Excludes GPU
 alignment, residency changes, mesh data and the rest of the world.
 
 ## Plan and log
@@ -99,3 +99,11 @@ snow boundaries and forest bands via UV-controlled second layers.
 A camera inventory estimates visibility before installation. It ranks
 the reverse Akil road first with 27 referenced maps and 353.33 MiB
 of full chains. Verify residency separately in #2945.
+
+2026-12-29. [Khorinis assembly](khorinis.md) exposed missing carpet
+slices in both original packages. The initial checker made the same
+mistake as the baker by traversing objects only. Include maps inside
+arrays. An independent scan of all DDS references verified 73 files,
+including all 61 original maps with identical hashes. The reverse road
+now references 39 files (369.33 MiB). The earlier GPU figures describe
+the original package.

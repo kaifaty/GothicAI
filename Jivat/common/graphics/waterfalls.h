@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "waterfallkind.h"
 #include "worldchunkmanifest.h"
 
 namespace asset {
@@ -22,13 +23,6 @@ class PackedMesh;
 // (reports/render-features/2026-12-02-waterfalls/README.md).
 // Toggle: [INTERNAL] waterfalls=1, JIVAT_WATERFALLS=0|1, bench `waterfall on|off|default`.
 namespace Waterfalls {
-
-enum class Kind : uint8_t {
-  None        = 0,
-  Body        = 1, // Falling water curtain (OWODWFALL_A0, OWODWFALL_WATERFALL_01, NW_NATURE_LAKE01_WATERFALL_01)
-  HitSurface  = 2, // Plunge-pool impact collar (OWODWFALL_HITSURFACE_A0)
-  StoneSplash = 3, // Ledge/rock splash decals & meshes (OWODWFALL_STONE_A0)
-  };
 
 Kind classify(std::string_view matName, std::string_view texName);
 bool parseSwitch(std::string_view s, bool& out);

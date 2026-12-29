@@ -4,6 +4,7 @@
 
 #include <rapidjson/document.h>
 
+#include <stdexcept>
 #include <utility>
 
 #include "bridge_host.h"
@@ -21,13 +22,30 @@ void SessionBranch::writeSaveEntry(Serialize& fout) {
   }
 
 void SessionBranch::onSessionStart(Serialize* fin) {
-  std::string rec;
-  if(fin!=nullptr && fin->setEntry(BridgeHost::SaveEntry))
+  std::string parent;
+  int64_t parentSeq = 0;
+  if(fin && fin->entrySize(BridgeHost::SaveEntry)) {
+    if(!fin->setEntry(BridgeHost::SaveEntry))
+      throw std::runtime_error("Empty AI session entry");
+    std::string rec;
     fin->read(rec);
+    if(fin->remainingBytes()!=0)
+      throw std::runtime_error("Invalid AI session record length");
+    if(!rec.empty()) {
+      rapidjson::Document doc;
+      doc.Parse(rec.c_str(),rec.size());
+      parent = JsonRead::str(doc,"branch");
+      if(doc.HasParseError() || parent.empty() || !doc.HasMember("seq") ||
+         !doc["seq"].IsInt64() || doc["seq"].GetInt64()<0)
+        throw std::runtime_error("Invalid AI session record");
+      parentSeq = doc["seq"].GetInt64();
+      }
+    }
   std::lock_guard<std::mutex> guard(saveSync);
   pendingSession  = true;
   pendingFromSave = fin!=nullptr;
-  pendingRecord   = std::move(rec);
+  pendingParent   = std::move(parent);
+  pendingParentSeq = parentSeq;
   }
 
 bool SessionBranch::beginStartLoading() {
@@ -51,12 +69,14 @@ bool SessionBranch::finishSaved(const SendFn& send) {
 bool SessionBranch::takePending(const SendFn& send, const std::function<void()>& onBranchStarted) {
   bool        pending  = false;
   bool        fromSave = false;
-  std::string rec;
+  std::string parent;
+  int64_t parentSeq = 0;
   {
     std::lock_guard<std::mutex> guard(saveSync);
     std::swap(pending,pendingSession);
     fromSave = pendingFromSave;
-    rec      = std::move(pendingRecord);
+    parent   = std::move(pendingParent);
+    parentSeq = pendingParentSeq;
     }
   if(!pending) {
     // a world change: same line of play
@@ -64,16 +84,6 @@ bool SessionBranch::takePending(const SendFn& send, const std::function<void()>&
       return false;
     startBranch("",0,"new_game",send,onBranchStarted);
     return true;
-    }
-  std::string parent;
-  int64_t     parentSeq = 0;
-  if(fromSave && !rec.empty()) {
-    rapidjson::Document doc;
-    doc.Parse(rec.c_str(),rec.size());
-    if(!doc.HasParseError() && doc.IsObject()) {
-      parent    = std::string(JsonRead::str(doc,"branch"));
-      parentSeq = JsonRead::integer(doc,"seq",0);
-      }
     }
   startBranch(std::move(parent),parentSeq,fromSave ? "load" : "new_game",send,onBranchStarted);
   return !fromSave;

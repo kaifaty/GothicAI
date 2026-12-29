@@ -397,7 +397,7 @@ void updateSavTitle(Item& sel) {
 
   try {
     RFile     fin(fname);
-    Serialize reader(fin);
+    Serialize reader(fin,fname);
     auto hdr = SaveGameHeader::load(reader, GameHost::inst().saveGameProfile());
     if(!hdr.isCompatible()) {
       sel.savCompatible   = false;

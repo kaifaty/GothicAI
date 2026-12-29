@@ -285,6 +285,7 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
   else if(c=="firehaze" && fireHazeCommand(a,w)) return;
   else if(c=="clothgpu" && clothGpuCommand(a,w)) return;
   else if(c=="elemental" && elementalCommand(a,w)) return;
+  else if(c=="ice" && iceCommand(bench.ice,bench.destruction,bench.cam,a,w,pl)) return;
   else if(waterCommand(bench.water,waterContext(),a,w,pl,ctrl)) return;
   else if(c=="item-save" && a.size()==2 && a[1]=="initial") {
     arenaAbort("item save initial must be the first scenario command before simulation");

@@ -8,6 +8,7 @@
 #include <future>
 #include <map>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 
 #include "game/scripttypes.h"
@@ -91,7 +92,11 @@ class GameSession final {
     gtime        time() const { return  wrldTime; }
     void         setTime(gtime t);
     bool         tick(uint64_t dt);
-    uint32_t     bindInput(PlayerId id);
+    uint32_t     bindInput(PlayerId id, uint32_t participant = 0, uint32_t party = 0);
+    uint32_t     reconnectInput(PlayerId slot, uint32_t participant, std::optional<uint32_t> party = {});
+    // The host chooses the event and authorized object. Only payload values may come from a client.
+    bool         dispatchModEvent(uint32_t source, modkit::EntityId object, const modkit::ModEvent& event,
+                                  const std::function<void(uint32_t,const modkit::ModEvent&)>& deliver);
     bool         submitInput(uint32_t source, uint64_t step, const PlayerCommand& command);
     bool         disconnectInput(uint32_t source);
     uint64_t     nextInputStep() const { return inputStep; }
@@ -129,11 +134,21 @@ class GameSession final {
       };
 
     struct HeroStorage {
+      struct Member {
+        modkit::EntityId body;
+        uint32_t         party;
+        };
+      using Roster = std::map<uint32_t,Member>;
+      static Roster        readRoster(Serialize& in, std::vector<modkit::EntityId>& connected);
+      static void          writeRoster(Serialize& out, const Roster& roster, const World& world);
       void                 save(Npc& npc);
       void                 putToWorld(World &owner, std::string_view wayPoint) const;
 
       std::vector<uint8_t> storage;
       };
+
+    HeroStorage::Roster participantBodies;
+    static void stopInput(Npc& npc);
 
     bool         isWorldKnown(std::string_view name) const;
     void         initRpg(std::unique_ptr<GameRules> customRules, Serialize* archive);

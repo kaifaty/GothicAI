@@ -1,0 +1,68 @@
+# @world NEWWORLD.ZEN
+seed 73013
+cheat god
+set time 22 0
+overlay off
+ui off
+destruction setup fireball
+clear 3000
+equip ItRu_InstantFireball
+tap spell
+wait 4000
+
+
+cam at 8130 300 1480 8227 262 1950
+wait 6000
+shot spell
+wait 300
+press action
+wait 900
+tap forward
+wait 100
+shot cast0
+wait 100
+shot cast1
+wait 100
+shot cast2
+wait 100
+shot cast3
+wait 100
+shot cast4
+wait 100
+shot cast5
+wait 100
+shot cast6
+wait 100
+shot cast7
+wait 100
+shot cast8
+wait 100
+shot cast9
+wait 100
+shot cast10
+wait 100
+shot cast11
+wait 100
+shot cast12
+wait 100
+shot cast13
+wait 100
+shot cast14
+release action
+wait 100
+shot after0
+wait 100
+shot after1
+wait 200
+shot after2
+wait 400
+shot after3
+wait 800
+shot after4
+wait 1600
+shot after5
+wait 3000
+shot after6
+wait 4000
+shot after7
+wait 300

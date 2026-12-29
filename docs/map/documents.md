@@ -30,6 +30,7 @@
 | [Discussion of reflection](../../.paseo/plugins/playbooks/reflect-review.yaml) | Playbook Paseo checks new lessons and project suggestions on code and GitHub. Results available in the launch report. | workflow |
 | [`tech-debt.md`](../tech-debt.md) | tech debt accounting: issues with a label `долг`; weekly job `debt.yml` (`scripts/debt.py scan\|sync`) measures hot files, partitions "How it works now", map and registry, ruff, scripts without links and leads to the find one issue without duplicates;  Codex (`debt.py ingest`) audit looks for meaningful debt in PR week and disassembles issues;  `debt.py check` ratchet in `pr-checks` (`tests.yml`) job checks the growth of hot files and large partitions on each PR | now + magazine |
 | [`e2e.md`](../e2e.md) |  e2e, `scripts/e2e-regression.sh`, `scenarios/groups.py:RUN` parameters, general TTS/ASR announcement for launch and preparation in `scripts/e2e-services.sh`, known defects main; manual live sets: cases, fact-based scores, expenditure and decryption | now + magazine |
+| [`tests.md`](tests.md) | Tests and runs map index (CI, PR gates, queues, Modkit, native migration), split across [animation & IK](tests-animation-ik.md), [physics](tests-physics.md), [world & performance](tests-world-perf.md), [rendering](tests-render.md), [foliage & world editing](tests-foliage-world.md) and [e2e & society](tests-e2e-society.md). | Test map |
 | [`compute.md`](../compute.md), [`ryzen.md`](../ryzen.md) | cars, `gq` queue, run on Ryzen | reference |
 | [`ryzen-runs.md`](../ryzen-runs.md) | preparation of base and environments, e2e group, launch and logs | subsystem |
 | [`ryzen-queue.md`](../ryzen-queue.md) |  gq resources, windows, locks, repeats and build caches | subsystem |
@@ -156,6 +157,9 @@
 | [Repetitiveness of stand stop frames](../../reports/engine/2026-11-10-still-shots-repeat/README.md) | why two `streaming-shots` runs of one binary diverged in 1920×1080: SSAO phase by frame, two VSM shader errors (order of threads), second frame state from waiting for streaming; what's left to do, how to compare couples | measurement report |
 | [Relief map selection](../../reports/engine/2026-12-28-world-relief/materials.md) | Scan controls, synthetic candidates, physical scale and DDS verification. |
 | [Regional relief staging](../../reports/engine/2026-12-28-world-relief/staging.md) | Source and palette choices, texture sharing, packaging and rollback. |
+| [Projected shading cost](../../reports/engine/2026-12-28-world-relief/projection.md) | Matched Khorinis views, GPU frame distributions, streaming and close-up limits. |
+| [Khorinis relief overlay](../../reports/engine/2026-12-28-world-relief/khorinis.md) | Assembly, coverage, static contacts, exclusions and rollback. |
+| [Three-world relief overlay](../../reports/engine/2026-12-28-world-relief/regions.md) | Installed snapshot, regional coverage, comparison and rollback. |
 | [World relief inventory](../../reports/engine/2026-12-28-world-relief/README.md) | Three-region area, shared texture keys, boundary risks and silhouette priorities. |
 | [Rock profile](../../reports/engine/2026-12-28-world-relief/profile.md) | Local edge selection, contour limits and walkability of the bandit arch. |
 | [Grass fringe shadow](../../reports/engine/2026-12-28-world-relief/shadow.md) | Depth, sunlight and movement checks on the Khorinis ledge. |
@@ -243,6 +247,9 @@
 | [`npc-body-combat-gate.md`](../npc-body-combat-gate.md), [`npc-body-stage8-stop-report.md`](../npc-body-stage8-stop-report.md) |  8 stage: log to admission and stop 14.10 |  gate passed 15.10, the result of the plan |
 | [`npc-scheduler.md`](../npc-scheduler.md) | planner NPC | project 11.10;  1–3 steps are done, the scheduler works in `brain/` |
 | [`society-sim.md`](../society-sim.md) |  NPC society stand, common encoder and core, package of worlds, politics, game pilot, battle line | operating modes, commands, measurements C2-S5 and acceptance of transfer of possession |
+| [`society-district-pilot.md`](../society-district-pilot.md) | `ResidentDistrict`, in-game pilot, far walking/idle/monsters and far combat | subsystem |
+| [`society-core.md`](../society-core.md) | `society-core` event engine, parity, needs, decisions, contracts and speed | subsystem |
+| [`society-social-economy.md`](../society-social-economy.md) | S6-a social core, strict economy, Society Lab 1.5, flows and synthetic worlds | subsystem |
 | [NPC social simulation policy architecture](../../reports/society/2026-12-15-social-policy-architecture/README.md) | groomed S6 architecture for 1M NPCs @ 120 FPS with zero runtime LLM: `FiLM-SetPointer + minGRU` (`SocPolicy` + `ReactPolicy`), `SmallNet` SIMD, sparse relations/beliefs/tasks, 3-resource economy, paired protocol, universal `DutyGroup`, Astra 6.3 offline distillation, KL-PPO MARL and `Strands Decider 2B` removal | approved spec 2026-12-15 |
 | [Economy and social institutions](../../reports/society/2026-12-15-social-policy-architecture/economy-and-society-research.md) | Research for Society Lab, institutions and emergent quests |
 | [Scaling `ResidentDistrict` to 1 million NPC](../../reports/engine/2026-12-04-society-1m-scale/README.md) · [Window 120 FPS on 1M](../../reports/engine/2026-12-04-society-1m-windowed/README.md) | lazy spatial index `Timeline`, three `IndexedDeadlineHeap`, asynchronous copying of `Sim`, non-blocking `bgWave` and O(1) caches; 1440p Ryzen on 1M NPC:all 4 segment `178–195 FPS`, `p99 = 6,38–7,64 мс ≤ 8,33 мс` (`farm-approach tsub p99 −95,2%`), peak RSS `−414 МиБ` | reportage 2026-12-04 |

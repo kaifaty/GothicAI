@@ -16,7 +16,6 @@ import json
 import logging
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 from typing import Any
@@ -24,6 +23,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "server" / "src"))
 
+from export_save import export_save
 from gothic_ai.game import GameLink, GameServer
 from gothic_ai.protocol import DebugCmd, NpcViewCmd, Saved
 
@@ -219,7 +219,7 @@ async def process(args, phase: str, save: Path, exercise) -> dict[str, Any]:
     runtime = directory / "run"
     runtime.mkdir(parents=True)
     (runtime / "world-components").mkdir(exist_ok=True)
-    shutil.copyfile(save, runtime / "world-components/save_slot_1.sav")
+    export_save(save, runtime / "world-components/save_slot_1.sav")
     (runtime / "Gothic.ini").write_text(
         "[INTERNAL]\nvidResIndex=2\n[SOUND]\nsoundVolume=0\nmusicVolume=0\n"
         "[GAME]\nmovable_vobs=1\narrow_sticking=1\nphysics_noise=1\n", encoding="utf-8")
@@ -261,7 +261,7 @@ async def run(args) -> dict[str, Any]:
     saved = args.output / "create" / "run" / "world-components/save_slot_2.sav"
     loaded = await process(args, "reload", saved, lambda link, directory: reload(link, directory, created))
     m5b = args.output / "m5b-input.sav"
-    shutil.copyfile(args.output / "reload" / "run" / "world-components/save_slot_9.sav", m5b)
+    export_save(args.output / "reload" / "run" / "world-components/save_slot_9.sav", m5b)
     return {"pass": True, "game_processes": 2, "create": created, "reload": loaded,
             "m5b_input": str(m5b)}
 

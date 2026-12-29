@@ -382,7 +382,8 @@ void Npc::postValidate() {
 
 void Npc::saveAiState(Serialize& fout) const {
   fout.write(aniWaitTime,waitTime,faiWaitTime,outWaitTime);
-  fout.write(uint8_t(aiPolicy));
+  // Only a local hero may be rediscovered as Player by World::findHero.
+  fout.write(uint8_t(isPlayer() && owner.player()!=this ? NpcProcessPolicy::AiNormal : aiPolicy));
   const bool handover = !aiState.started && activityEvents.activity && activityEvents.activity->point;
   const auto nextLoop = aiState.loopNextTime | (handover ? PointHandover : 0);
   fout.write(aiState.funcIni,aiState.funcLoop,aiState.funcEnd,aiState.sTime,aiState.eTime,aiState.started,nextLoop);

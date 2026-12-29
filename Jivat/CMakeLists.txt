@@ -1437,6 +1437,15 @@ endif()
   add_custom_target(check-pose-combat-layers
     COMMAND $<TARGET_FILE:gothic-pose-combat-layers-contract>
     DEPENDS gothic-pose-combat-layers-contract USES_TERMINAL)
+  # Pose 1-layer SBO, lazy speeds/logicalInputQueue, MeshObjects::Mesh 1-Item SBO, lazy cpuSub & empty-submeshId bindMesh guard; no game data.
+  add_executable(gothic-pose-mesh-sbo-contract EXCLUDE_FROM_ALL tests/pose_mesh_sbo_contract.cpp)
+  target_link_libraries(gothic-pose-mesh-sbo-contract PRIVATE Jivat AiBridge)
+  if(NOT MSVC)
+    target_compile_options(gothic-pose-mesh-sbo-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-pose-mesh-sbo
+    COMMAND $<TARGET_FILE:gothic-pose-mesh-sbo-contract>
+    DEPENDS gothic-pose-mesh-sbo-contract USES_TERMINAL)
   # Thread-safe O(1) Animation lookup indices (seqIndex/askIndex/aliasTargets) & zero-alloc AnimationSolver formatting; no game data.
   add_executable(gothic-animation-lookup-contract EXCLUDE_FROM_ALL tests/animation_lookup_contract.cpp)
   target_link_libraries(gothic-animation-lookup-contract PRIVATE engine-platform)
@@ -1573,6 +1582,10 @@ add_custom_target(check-modkit-phase3
 # Phase 4 modkit contract tests (synchronous <=0.25 ms combat/spell/tooltip hooks, loot.roll, declarative UI panels).
 add_executable(gothic-modkit-phase4-contract EXCLUDE_FROM_ALL tests/modkit_phase4_contract.cpp)
 target_link_libraries(gothic-modkit-phase4-contract PRIVATE Jivat)
+if(JIVAT_ENABLE_NETWORK)
+  target_link_libraries(gothic-modkit-phase4-contract PRIVATE jivat-network)
+  target_compile_definitions(gothic-modkit-phase4-contract PRIVATE INVENTORY_NETWORK)
+endif()
 target_compile_definitions(gothic-modkit-phase4-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 if(NOT MSVC)
   target_compile_options(gothic-modkit-phase4-contract PRIVATE -Wall -Wconversion -Werror)
@@ -1593,7 +1606,8 @@ add_custom_target(check-modkit-phase5
 
 # Phase R1 standalone RPG contract (UTF-8 GthFont, kind="game", ModGameRules, --game session & v58 save without Gothic II).
 add_executable(gothic-standalone-game-contract EXCLUDE_FROM_ALL tests/standalone_game_contract.cpp)
-target_link_libraries(gothic-standalone-game-contract PRIVATE Jivat)
+target_link_libraries(gothic-standalone-game-contract PRIVATE Jivat AiBridge)
+target_include_directories(gothic-standalone-game-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
 target_compile_definitions(gothic-standalone-game-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 if(NOT MSVC)
   target_compile_options(gothic-standalone-game-contract PRIVATE -Wall -Wconversion -Werror)

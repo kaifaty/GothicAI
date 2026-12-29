@@ -3,6 +3,7 @@
 // StandaloneMenu — with ZERO Gothic II files, ZERO GOTHIC_DIR, ZERO JIVAT_BASE.
 //
 // Optional helper modes:
+//   --save-coop <file> and --load-coop <file> run opposite halves of the server restart check.
 //   gothic-standalone-game-contract --write-solar-clock <new_dir> for the playerless scene
 //   gothic-standalone-game-contract --write-world <out_dir>
 //   Copies mods/examples/empty_game into <out_dir> and generates content/worlds/meadow.zen
@@ -13,7 +14,10 @@
 #include "modkit/worldadapter.h"
 #include "game/gamesession.h"
 #include "game/playercontrol.h"
+#include "game/questlog.h"
 #include "game/serialize.h"
+#include "jsonread.h"
+#include "sessionbranch.h"
 #include "gothic.h"
 #include "modkit/contentregistry.h"
 #include "modkit/modcontent.h"
@@ -539,6 +543,14 @@ void testServerRegions(Gothic& gothic) {
   CHECK(east->target() == second && !east->hasPerc(PERC_ASSESSDAMAGE));
   }
 
+void checkHeroQuery(GameSession& session, modkit::EntityId expected) {
+  modkit::RealWorldAdapter adapter(*session.world());
+  auto& host = session.modHost();
+  host.stateStore().erase("empty_game", "observed_hero");
+  host.emitEvent(adapter, {"empty_game:query_hero", {}});
+  CHECK(host.stateStore().get("empty_game", "observed_hero") == modkit::ItemPropValue(int64_t(expected.raw)));
+  }
+
 void testServerInputs(Gothic& gothic) {
   GameSession session("meadow.zen", gothic.createStandaloneRules(), GameSession::Mode::Server);
   auto* world = session.world();
@@ -549,10 +561,48 @@ void testServerInputs(Gothic& gothic) {
   if(!first || !second)
     return;
   const auto p1 = PlayerId(2), p2 = PlayerId(3);
-  CHECK(world->assignPlayer(p1, *first) && world->assignPlayer(p2, *second));
-  const auto one = session.bindInput(p1), two = session.bindInput(p2);
+  checkHeroQuery(session, {});
+  CHECK(world->assignPlayer(p1, *first));
+  CHECK(first->entityId().valid());
+  checkHeroQuery(session, first->entityId());
+  CHECK(world->assignPlayer(p2, *second));
+  checkHeroQuery(session, {});
+  const auto one = session.bindInput(p1, 11, 7);
+  CHECK(!session.bindInput(p2, 11, 7));
+  const auto two = session.bindInput(p2, 22, 7);
   CHECK(one && two && one != two);
   CHECK(!session.bindInput(p1));
+  std::vector<uint32_t> delivered;
+  const auto notify = [&](uint32_t route, const modkit::ModEvent& event) {
+    CHECK(event.name == "empty_game:notice");
+    CHECK(std::get<std::string>(event.payload.at("value")) == "ready");
+    delivered.push_back(route);
+    };
+  // The host chooses the object. Spoofed player, actor and party fields are just data.
+  const modkit::ModEvent visit{"empty_game:visit", {{"player",int64_t(22)}, {"party",int64_t(9)},
+                                                   {"actor",int64_t(second->entityId().raw)}}};
+  const auto object = first->entityId();
+  CHECK(!session.dispatchModEvent(0, object, visit, notify));
+  CHECK(!session.dispatchModEvent(one, modkit::EntityId{999999}, visit, notify));
+  CHECK(session.dispatchModEvent(one, object, visit, notify));
+  CHECK(session.dispatchModEvent(two, object, visit, notify));
+  CHECK(delivered.size()==1 && delivered.front()==two);
+  auto& state = session.modHost().stateStore();
+  modkit::ModStateStore restored;
+  std::string err;
+  CHECK(restored.deserializeModJson("empty_game",state.serializeModJson("empty_game"),err));
+  auto flag = [&](const std::string& scope) { return restored.getScoped("empty_game",scope,"flag"); };
+  CHECK(flag("world")==modkit::ItemPropValue(true));
+  CHECK(flag("party:7")==modkit::ItemPropValue(true) && !flag("party:9"));
+  CHECK(flag("player:11")==modkit::ItemPropValue(true));
+  CHECK(flag("player:22")==modkit::ItemPropValue(false));
+  CHECK(flag("object:"+std::to_string(object.raw))==modkit::ItemPropValue(true));
+  CHECK(!flag("object:"+std::to_string(second->entityId().raw)));
+  CHECK(!restored.getScoped("empty_game","player:11","rollback"));
+  CHECK(restored.get("empty_game","nested")==modkit::ItemPropValue(true));
+  CHECK(restored.get("empty_game","shared_seen")==modkit::ItemPropValue(true));
+  CHECK(!restored.deserializeModJson("empty_game",R"({"scopes":{"player:0":{"flag":true}}})",err));
+  CHECK(flag("player:22")==modkit::ItemPropValue(false));
   first->setDirection(90.f);
   second->setDirection(90.f);
   PlayerCommand right, left, move;
@@ -585,6 +635,11 @@ void testServerInputs(Gothic& gothic) {
   CHECK(first->rotation() == 85.f && second->rotation() == 93.f);
   CHECK(session.submitInput(two, 92, left));
   CHECK(session.disconnectInput(two));
+  CHECK(!session.dispatchModEvent(two, object, visit, notify));
+  CHECK(session.dispatchModEvent(one, {}, {"empty_game:invalid",{}}, notify));
+  CHECK(state.get("empty_game","rejected")==modkit::ItemPropValue(true));
+  CHECK(delivered.size()==1);
+  checkHeroQuery(session, first->entityId());
   CHECK(!second->isPlayer() && !world->player(p2) && world->player(p1) == first);
   CHECK(!session.submitInput(two, 92, right));
   for(int i = 0; i < 30; ++i)
@@ -600,20 +655,167 @@ void testServerInputs(Gothic& gothic) {
     }
   CHECK(distance(*first, stopped) > 20.f);
   const auto released = first->position();
+  const auto count = world->npcCount();
+  CHECK(!session.reconnectInput(p2,11,7));
+  CHECK(!world->player(p2) && world->player(p1)==first);
   CHECK(session.disconnectInput(one));
-  CHECK(world->assignPlayer(p2, *second));
-  const auto replacement = session.bindInput(p2);
+  CHECK(!first->isPlayer() && !second->isPlayer());
+  CHECK(!session.reconnectInput(p1,99,7));
+  CHECK(world->assignPlayer(p2,*second));
+  CHECK(!session.bindInput(p2,11,8) && !session.bindInput(p2));
+  CHECK(world->releasePlayer(p2));
+  // Reverse the join order and swap slots. Each participant keeps their original body.
+  const auto returning = session.reconnectInput(p1,22,7);
+  CHECK(returning && returning!=two && world->player(p1)==second);
+  CHECK(!session.reconnectInput(p1,11,8));
+  const auto replacement = session.reconnectInput(p2,11,8);
+  CHECK(world->player(p2)==first && world->player(p1)==second && world->npcCount()==count);
+  CHECK(!session.reconnectInput(PlayerId(4),11,8));
+  CHECK(session.disconnectInput(returning));
+  CHECK(session.dispatchModEvent(replacement, {}, {"empty_game:rejoin",{}}, notify));
+  CHECK(state.get("empty_game","rejoined")==modkit::ItemPropValue(true));
   CHECK(replacement && replacement != one && replacement != two);
+  CHECK(!session.dispatchModEvent(two, object, visit, notify));
   CHECK(!session.submitInput(one, session.nextInputStep(), right));
   for(int i = 0; i < 30; ++i)
     session.advanceServer(16, {});
   CHECK(distance(*first, released) < 5.f);
   CHECK(world->releasePlayer(p2));
+  CHECK(!session.dispatchModEvent(replacement, object, visit, notify));
+  checkHeroQuery(session, {});
   auto detached = session.clearWorld();
   CHECK(detached && !session.disconnectInput(replacement));
+  CHECK(!session.reconnectInput(p1,11,8));
   }
 
-void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpGameDir, bool solar) {
+void testCoopRestart(Gothic& gothic, std::string_view mode, const fs::path& path) {
+  const auto server = GameSession::Mode::Server;
+  const auto left = PlayerId(2), right = PlayerId(3);
+  SessionBranch branch;
+  std::string message, savedBranch;
+  modkit::EntityId saved11{}, saved22{};
+  auto send = [&](std::string&& json) { message = std::move(json); };
+  gothic.saveExtFn = [&](Serialize& out) { branch.writeSaveEntry(out); };
+  gothic.sessionStartFn = [&](Serialize* in) { branch.onSessionStart(in); };
+  auto notify = [](uint32_t, const modkit::ModEvent&) {};
+  auto inspect = [&](GameSession& session, Npc& first, Npc& second, std::string_view parent) {
+    const auto id11 = first.entityId(), id22 = second.entityId();
+    CHECK(id11.valid() && id22.valid() && id11 != id22);
+    CHECK(session.world()->npcCount()==2);
+    const auto herb = session.rules()->findSymbolIndex("empty_game:meadow_herb");
+    CHECK(first.itemCount(herb)==3 && second.itemCount(herb)==7);
+    const auto& state = session.modHost().stateStore();
+    auto flag = [&](const std::string& scope) { return state.getScoped("empty_game",scope,"flag"); };
+    auto active = [&](const std::string& scope) { return flag(scope)==modkit::ItemPropValue(true); };
+    const auto object = "object:"+std::to_string(id11.raw);
+    CHECK(active("world") && active("party:7") && active(object));
+    CHECK(active("player:11") && flag("player:22")==modkit::ItemPropValue(false));
+    CHECK(!flag("object:"+std::to_string(id22.raw)));
+    const auto* quest = state.questState("empty_game:arrival");
+    CHECK(quest && quest->entries.size()==1 && quest->entries.front()=="Both travelers arrived.");
+    const auto* journal = session.rules()->rulesQuestLog()->findQuest("Arrival");
+    CHECK(journal && quest && journal->entry==quest->entries);
+    CHECK(state.facts().size()==1 && state.hasFact("empty_game:arrival") &&
+          state.facts().front().text=="Both travelers arrived.");
+    CHECK(!branch.branch().empty() && branch.seq()==17);
+    std::cout << "M12 " << (parent.empty() ? "save" : "load")
+              << " id11=" << id11.raw << " id22=" << id22.raw << " count=" << session.world()->npcCount()
+              << " herbs11=" << first.itemCount(herb) << " herbs22=" << second.itemCount(herb)
+              << " flag11=" << active("player:11") << " flag22=" << active("player:22")
+              << " party=" << (active("party:7") ? 7 : 0) << " world=" << active("world") << " object=" << active(object)
+              << " quests=" << state.quests().size() << " facts=" << state.facts().size()
+              << " branch=" << branch.branch() << " parent=" << (parent.empty() ? "-" : parent) << " seq=" << branch.seq() << '\n';
+    };
+
+  std::vector<uint8_t> bytes;
+  if(mode=="--load-coop") {
+    std::ifstream file(path,std::ios::binary);
+    file.exceptions(std::ios::badbit | std::ios::failbit);
+    bytes.assign(std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>());
+    }
+  else {
+    GameSession session("meadow.zen",gothic.createStandaloneRules(),server);
+    CHECK(branch.takePending(send,{}));
+    savedBranch = branch.branch();
+    branch.onMemory(savedBranch,17);
+    auto& world = *session.world();
+    const auto hero = session.rules()->findSymbolIndex("PC_HERO");
+    const auto herb = session.rules()->findSymbolIndex("empty_game:meadow_herb");
+    auto* first = world.addNpc(hero,Tempest::Vec3{-1000.f,160.f,0.f});
+    auto* second = world.addNpc(hero,Tempest::Vec3{1000.f,160.f,0.f});
+    if(!first || !second || herb==size_t(-1))
+      throw std::runtime_error("Missing co-op fixture");
+    CHECK(world.assignPlayer(left,*first) && world.assignPlayer(right,*second));
+    const auto one = session.bindInput(left,11,7), two = session.bindInput(right,22,7);
+    saved11 = first->entityId();
+    saved22 = second->entityId();
+    CHECK(first->addItem(herb,3) && second->addItem(herb,7));
+    CHECK(session.dispatchModEvent(one,saved11,{"empty_game:visit",{}},notify));
+    CHECK(session.dispatchModEvent(two,saved11,{"empty_game:visit",{}},notify));
+    auto& state = session.modHost().stateStore();
+    auto& quest = state.startQuest("empty_game:arrival","Arrival",modkit::QuestSection::Mission,"empty_game",session.tickCount());
+    CHECK(state.addQuestEntry(quest.id,"Both travelers arrived.",session.tickCount()));
+    session.rules()->syncModQuest(quest,{});
+    modkit::ModFact fact;
+    fact.factId = quest.id;
+    fact.mod = "empty_game";
+    fact.text = "Both travelers arrived.";
+    state.recordFact(std::move(fact));
+    {
+      Tempest::MemWriter writer(bytes);
+      Serialize out(writer);
+      Tempest::Pixmap thumb;
+      session.save(out,"Co-op",thumb);
+    }
+    inspect(session,*first,*second,{});
+    branch.onMemory(savedBranch,23); // Loading must fork at the saved sequence, not the live one.
+    if(mode=="--save-coop") {
+      if(fs::exists(path))
+        throw std::runtime_error("Co-op save output already exists");
+      std::ofstream file(path,std::ios::binary);
+      file.exceptions(std::ios::badbit | std::ios::failbit);
+      file.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size()));
+      file.close();
+      }
+    }
+  if(mode!="--save-coop") {
+    Tempest::MemReader reader(bytes);
+    Serialize in(reader);
+    GameSession session(in,gothic.createStandaloneRules(),server);
+    CHECK(!branch.takePending(send,{}));
+    rapidjson::Document json;
+    json.Parse(message.c_str());
+    const auto parent = JsonRead::str(json,"parent");
+    CHECK(JsonRead::str(json,"reason")=="load" && JsonRead::integer(json,"parent_seq",0)==17);
+    CHECK(!parent.empty() && parent!=branch.branch() && JsonRead::str(json,"branch")==branch.branch());
+    auto& world = *session.world();
+    CHECK(!world.player(left) && !world.player(right) && world.npcCount()==2);
+    const auto two = session.reconnectInput(left,22);
+    const auto one = session.reconnectInput(right,11);
+    CHECK(one && two && one!=two && !session.reconnectInput(PlayerId(4),11));
+    auto* first = world.player(right);
+    auto* second = world.player(left);
+    if(!first || !second)
+      throw std::runtime_error("Missing co-op body after reconnect");
+    if(mode.empty())
+      CHECK(parent==savedBranch && first->entityId()==saved11 && second->entityId()==saved22);
+    for(auto route : {two,one})
+      CHECK(session.dispatchModEvent(route,first->entityId(),{"empty_game:resumed",{}},notify));
+    const auto& state = session.modHost().stateStore();
+    CHECK(state.get("empty_game","resumed11")==modkit::ItemPropValue(true));
+    CHECK(state.get("empty_game","resumed22")==modkit::ItemPropValue(true));
+    CHECK(session.disconnectInput(two));
+    CHECK(!second->isPlayer() && !session.dispatchModEvent(two,first->entityId(),{"empty_game:resumed",{}},notify));
+    const auto back = session.reconnectInput(left,22);
+    CHECK(back && back!=two && world.player(left)==second);
+    inspect(session,*first,*second,parent);
+    }
+  gothic.saveExtFn = {};
+  gothic.sessionStartFn = {};
+  }
+
+void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpGameDir, bool solar,
+                                  std::string_view mode = {}, const fs::path& path = {}) {
   const std::string gameArg = tmpGameDir.string();
   const std::string coreArg = (repoRoot / "assets" / "engine-core").string();
   const char* argv[] = {
@@ -641,6 +843,9 @@ void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpG
   if(solar)
     return testSolarClock(gothic);
 
+  testCoopRestart(gothic,mode,path);
+  if(!mode.empty())
+    return;
   testServerSession(gothic);
   testServerInputs(gothic);
   testServerRegions(gothic);
@@ -652,6 +857,7 @@ void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpG
   CHECK(session->player() != nullptr);
   CHECK(session->modHost().hasMods());
   CHECK(session->modHost().activeGameId() == "empty_game");
+  checkHeroQuery(*session, session->player()->entityId());
 
   auto* player = session->player();
   const auto startPos = player->position();
@@ -726,6 +932,11 @@ int main(int argc, char** argv) {
       }
     }
 
+  const std::string_view mode = argc>1 ? argv[1] : "";
+  if(argc!=1 && !(argc==3 && (mode=="--save-coop" || mode=="--load-coop"))) {
+    std::fprintf(stderr, "Expected --save-coop FILE or --load-coop FILE\n");
+    return 1;
+    }
   const fs::path tmpDir = fs::temp_directory_path() / "gothic_phase_r1_empty_game";
   try {
     testTextBoundaries();
@@ -734,9 +945,66 @@ int main(int argc, char** argv) {
     testManifestAndLoadOrder(repoRoot);
     testStandaloneMenu();
     prepareStandalonePackage(repoRoot, tmpDir, "examples/empty_game");
-    testStandaloneSessionAndSave(repoRoot, tmpDir, false);
-    prepareStandalonePackage(repoRoot, tmpDir, "fixtures/solar_clock");
-    testStandaloneSessionAndSave(repoRoot, tmpDir, true);
+    std::ofstream(tmpDir / "scripts" / "main.luau", std::ios::app) << R"(
+events.on("empty_game:query_hero", function()
+  assert(query.participant() == nil)
+  assert(not pcall(state.get_scoped, "player", "flag"))
+  state.set("observed_hero", query.hero_id())
+end)
+events.on("empty_game:nested", function()
+  state.set("nested", query.participant() == nil)
+end)
+events.on("empty_game:visit", function(payload)
+  local c = assert(query.participant())
+  assert(c.party == 7 and c.object)
+  assert(not pcall(state.get_scoped, "player:22", "flag"))
+  if c.player == 11 then
+    assert(c.actor == c.object and payload.actor ~= c.actor)
+    assert(not pcall(world.transaction, function(tx)
+      tx:set_scoped("player", "rollback", true)
+      tx:notify(22, "empty_game:notice", "ready")
+      tx:notify(99, "empty_game:notice", "forbidden")
+    end))
+    assert(world.transaction(function(tx)
+      tx:set_scoped("world", "flag", true)
+      tx:set_scoped("party", "flag", true)
+      tx:set_scoped("object", "flag", true)
+      tx:set_scoped("player", "flag", true)
+      tx:notify(22, "empty_game:notice", "ready")
+      tx:emit_event("empty_game:nested", {})
+    end))
+  else
+    assert(state.get_scoped("world", "flag") and state.get_scoped("party", "flag"))
+    assert(state.get_scoped("object", "flag") and state.get_scoped("player", "flag") == nil)
+    assert(world.transaction(function(tx) tx:set_scoped("player", "flag", false) end))
+    state.set("shared_seen", true)
+  end
+end)
+events.on("empty_game:resumed", function()
+  local c = assert(query.participant())
+  assert(c.party == 7 and state.get_scoped("party", "flag"))
+  assert(state.get_scoped("player", "flag") == (c.player == 11))
+  assert(state.get_scoped("object", "flag") and state.get_scoped("world", "flag"))
+  state.set(if c.player == 11 then "resumed11" else "resumed22", true)
+end)
+events.on("empty_game:rejoin", function()
+  assert(query.participant().player == 11 and query.participant().party == 8)
+  assert(state.get_scoped("world", "flag") == true)
+  assert(state.get_scoped("player", "flag") == true)
+  assert(state.get_scoped("party", "flag") == nil)
+  state.set("rejoined", true)
+end)
+events.on("empty_game:invalid", function()
+  assert(not pcall(state.get_scoped, "object", "flag"))
+  assert(not pcall(world.transaction, function(tx) tx:notify(22, "empty_game:notice", "offline") end))
+  state.set("rejected", true)
+end)
+)";
+    testStandaloneSessionAndSave(repoRoot, tmpDir, false, mode, mode.empty() ? fs::path{} : fs::path(argv[2]));
+    if(mode.empty()) {
+      prepareStandalonePackage(repoRoot, tmpDir, "fixtures/solar_clock");
+      testStandaloneSessionAndSave(repoRoot, tmpDir, true);
+      }
     }
   catch(const std::exception& e) {
     std::fprintf(stderr, "UNCAUGHT EXCEPTION: %s\n", e.what());

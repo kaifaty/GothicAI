@@ -850,6 +850,20 @@ struct DynamicWorld::NpcBodyList final {
       }
     }
 
+  // Somebody in the square of a level surface who is deeper in it than a step and whose head is above it.
+  bool throughSurface(const Tempest::Vec3& at, float half, float step) {
+    bool ret = false;
+    visitRay(at,at-Tempest::Vec3(0,1,0),half,[&](const NpcBody& npc) {
+      const auto  pos = npc.queryPosition();
+      const float dx  = std::max(std::abs(pos.x-at.x)-half,0.f);
+      const float dz  = std::max(std::abs(pos.z-at.z)-half,0.f);
+      if(npc.enable && dx*dx+dz*dz<npc.maxRXZ*npc.maxRXZ && pos.y<at.y-step &&
+         pos.y+npc.bboxCen.y+npc.bboxSize.y>at.y)
+        ret = true;
+      });
+    return ret;
+    }
+
   // The frozen bodies in the XZ box and its cell neighborhood, in the order of frozen.
   template<class F>
   void visitFrozen(float loX, float hiX, float loZ, float hiZ, F&& visit) const {

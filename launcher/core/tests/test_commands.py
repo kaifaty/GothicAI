@@ -310,6 +310,23 @@ def test_latest_save(tmp_path):
     assert latest_save(tmp_path, russian) == "11"
     assert latest_save(tmp_path, polish) == "0"
 
+    regional = directory / "save_slot_16.sav"
+    blocks = directory / "save_slot_16.sav.regions"
+    blocks.mkdir()
+    digest = "a" * 64
+    with ZipFile(regional, "w") as archive:
+        archive.writestr("header", b"OpenGothic/Save\0" + (65).to_bytes(2, "little"))
+        archive.writestr("worlds/NEWWORLD.ZEN.zip.ref", digest)
+    os.utime(regional, (time.time() + 30, time.time() + 30))
+    assert latest_save(tmp_path) == "1"
+    (blocks / digest).write_bytes(b"presence check only")
+    assert latest_save(tmp_path) == "16"
+    with ZipFile(regional, "a") as archive:
+        archive.writestr("worlds/ADDONWORLD.ZEN.zip.ref", "x" * 64)
+    (blocks / ("x" * 64)).write_bytes(b"not a digest")
+    os.utime(regional, (time.time() + 30, time.time() + 30))
+    assert latest_save(tmp_path) == "1"
+
 
 def test_the_inherited_environment_cannot_override_the_settings(monkeypatch):
     monkeypatch.setenv("GOTHIC_TTS_PROVIDER", "codex")

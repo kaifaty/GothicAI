@@ -384,7 +384,7 @@ private:
       gothic.setGame(std::make_unique<GameSession>(opts.world));
     } else {
       Tempest::RFile file(opts.save);
-      Serialize save(file);
+      Serialize save(file,opts.save);
       gothic.setGame(std::make_unique<GameSession>(save));
     }
     player = std::make_unique<PlayerControl>();

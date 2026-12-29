@@ -30,6 +30,7 @@
 #include <limits>
 
 #include "graphics/material.h"
+#include "graphics/watermaterialparams.h"
 #include "sound/soundfx.h"
 #include "sound/speechloader.h"
 #include "texturebudget.h"
@@ -156,7 +157,7 @@ class Resources final {
       Grass::Params            grass;   // "grass": the ground grows grass (graphics/grass/grassparams.h)
       Material::Layers         layers;  // "ground", "verge", "track": the layers by world position, loaded (graphics/grass/)
       WindowGlow::Params       window;  // "window": the glow is a window's, lit of an evening (graphics/windowglow.h)
-      WaterMaterial::Params    water;   // "water": water/waterfall v2 params (graphics/watermaterial.h)
+      WaterMaterial::Params    water;   // "water": water/waterfall v2 params (graphics/watermaterialparams.h)
       const Tempest::Texture2d* waterFlow = nullptr; // "water.flow": DXT5 flow/foam/soft-edge map
       const Tempest::Texture2d* waterVat  = nullptr; // "water.vat": lossless RGBA16 ST-FLIP 3D fluid VAT atlas
       Parallax::Params         parallax; // "parallax": height-map POM (graphics/parallax.h, step D4)

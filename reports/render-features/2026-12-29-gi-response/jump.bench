@@ -1,0 +1,39 @@
+# @world NEWWORLD.ZEN
+seed 73013
+cheat god
+overlay off
+ui off
+view full
+cam lift off
+
+set time 12 0
+goto NW_CITY_HABOUR_POOR_AREA_HUT_01_IN
+clear 3000
+watch player
+cam look 110
+cam world 180 170 0
+wait 10000
+cam hold
+shot noon
+wait 500
+shot before
+wait 200
+set time 22 0
+shot now
+wait 100
+shot d01
+wait 200
+shot d03
+wait 300
+shot d06
+wait 500
+shot d11
+wait 1000
+shot d21
+wait 2000
+shot d41
+wait 4000
+shot d81
+wait 4000
+shot d121
+wait 300

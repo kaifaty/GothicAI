@@ -63,6 +63,21 @@ static PriceHistory* seller(Sim& sim,FoodStore store,uint32_t i) {
   return nullptr;
   }
 
+// Undated portions are fungible. Use FIFO for attribution only, including
+// stocks already present when the village runner enabled the experiment.
+static std::vector<uint32_t>* rationQueue(Sim& sim,FoodStore store,uint32_t i) {
+  if(!sim.shiftRations || !sim.traceMarket || (store!=FoodStore::Personal && store!=FoodStore::Home))
+    return nullptr;
+  const auto& s = sim.s.social;
+  const auto stock = store==FoodStore::Personal ? s.foodStock.at(i) : s.homes.at(i).food;
+  return &sim.rationOwners.try_emplace({store,i},stock,NoNpc).first->second;
+  }
+
+void addPayRation(Sim& sim,uint32_t worker,FoodUnit unit) {
+  unit.payee = worker;
+  addFood(sim,FoodStore::Personal,worker,unit);
+  }
+
 // The expiry index has one deadline per occupied store, even after repeated transfers.
 FoodUnit takeFood(Sim& sim,FoodStore store,uint32_t i) {
   if(auto* history=seller(sim,store,i)) {
@@ -72,8 +87,14 @@ FoodUnit takeFood(Sim& sim,FoodStore store,uint32_t i) {
     history->refused = false;
     }
   const auto life = sim.world->config.social.foodLifetime;
-  if(!life)
-    return {};
+  if(!life) {
+    FoodUnit unit;
+    if(auto* owners=rationQueue(sim,store,i)) {
+      unit.payee = owners->at(0);
+      owners->erase(owners->begin());
+      }
+    return unit;
+    }
   auto& ss = sim.s.social;
   auto& units = ss.foodDates.at({store,i});
   auto unit = units.front();
@@ -90,7 +111,12 @@ void addFood(Sim& sim,FoodStore store,uint32_t i,FoodUnit unit,int count) {
   if(auto* history=seller(sim,store,i))
     history->received.insert(history->received.end(),size_t(count),sim.s.now);
   const auto life = sim.world->config.social.foodLifetime;
-  if(!life || !count)
+  if(!life) {
+    if(auto* owners=rationQueue(sim,store,i))
+      owners->insert(owners->end(),size_t(count),unit.payee);
+    return;
+    }
+  if(!count)
     return;
   auto& ss = sim.s.social;
   auto& units = ss.foodDates[{store,i}];
@@ -103,10 +129,13 @@ void addFood(Sim& sim,FoodStore store,uint32_t i,FoodUnit unit,int count) {
   }
 
 void moveFood(Sim& sim,FoodStore from,uint32_t src,FoodStore to,uint32_t dst,int count,int yield) {
-  if(!sim.world->config.social.foodLifetime && sim.directPrices.empty() && sim.shelfPrices.empty())
+  if(!sim.world->config.social.foodLifetime && !sim.shiftRations && sim.directPrices.empty() && sim.shelfPrices.empty())
     return;
   for(int j=0;j<count;++j) {
     auto unit = takeFood(sim,from,src);
+    if(sim.traceMarket && from==FoodStore::Home && unit.payee!=NoNpc)
+      sim.jobObservations.push_back({sim.s.now-sim.world->startTime(),unit.payee,dst,"ration_home",0,0,
+                                     sim.s.social.gold[unit.payee]});
     if(yield==2 && sim.world->config.social.foodLifetime) {
       unit.attempts = 0;
       const auto owner = from==FoodStore::Consigned ? sim.s.social.consignments.at(src).owner : src;

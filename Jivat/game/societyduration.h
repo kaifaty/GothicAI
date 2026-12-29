@@ -31,6 +31,10 @@ struct DayDurations : ShiftSeconds {
   explicit DayDurations(const Sim& sim)
     : hungry(sim.world->npcs.size()), worked(hungry.size()), gathered(hungry.size()), posts(sim.s.social.dutyGroups.size()),
       duty(posts.size()), roster(sim.s.social.dutyGroups), explicitMembers(posts.size()) {
+    if(sim.traceMarket)
+      criticalSeconds.resize(needCount(*sim.world));
+    if(sim.hearthKind!=NoKind)
+      hungryCargo.resize(hungry.size());
     const auto& w = *sim.world;
     for(size_t g=0; g<posts.size(); ++g) {
       const auto& group = roster[g];
@@ -47,7 +51,8 @@ struct DayDurations : ShiftSeconds {
 
   Time workSec = 0, forageSec = 0;
   uint32_t workers = 0;
-  std::vector<Time> hungry;
+  std::vector<int64_t> criticalSeconds;
+  std::vector<Time> hungry, hungryCargo;
   std::vector<Time> worked, gathered;
   std::vector<ShiftSeconds> posts;
   std::vector<DutySeconds> duty;
@@ -58,8 +63,10 @@ struct DayDurations : ShiftSeconds {
   void reset() {
     required = covered = vacant = workSec = forageSec = 0;
     workers = 0;
+    std::fill(criticalSeconds.begin(),criticalSeconds.end(),0);
     std::fill(worked.begin(),worked.end(),0);
     std::fill(gathered.begin(),gathered.end(),0);
+    std::fill(hungryCargo.begin(),hungryCargo.end(),0);
     std::fill(hungry.begin(),hungry.end(),0);
     std::fill(posts.begin(),posts.end(),ShiftSeconds{});
     std::fill(duty.begin(),duty.end(),DutySeconds{});
@@ -78,8 +85,13 @@ struct DayDurations : ShiftSeconds {
     for(uint32_t npc=0; npc<w.npcs.size(); ++npc) {
       if(!w.npcs.person[npc] || !w.npcNeeds[npc] || (s.flags[npc] & (Dead|Absent)))
         continue;
+      for(size_t k=0; k<criticalSeconds.size(); ++k)
+        if(needLevel(sim,npc,k)<=w.config.needs.critical[k])
+          criticalSeconds[k] += Marks::Period;
       if(food<needCount(w) && needLevel(sim,npc,food)<=w.config.needs.critical[food]) {
         hungry[npc] += Marks::Period;
+        if(!hungryCargo.empty() && s.social.foodCargo[npc] && !s.social.hasRation(npc))
+          hungryCargo[npc] += Marks::Period;
         if(first==NoNpc)
           first = npc;
         }
