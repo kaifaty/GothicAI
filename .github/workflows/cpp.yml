@@ -45,7 +45,7 @@ jobs:
   build-and-test:
     name: Linux C++ build & contract tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       CCACHE_NOHASHDIR: "true"
       CCACHE_COMPRESS: "true"
@@ -658,3 +658,48 @@ jobs:
         with:
           path: ${{ runner.temp }}/jivat-shaders
           key: ${{ steps.shader-cache.outputs.cache-primary-key }}
+
+      - name: Compare exact shader reuse with generation in fresh build directories
+        if: github.event_name == 'pull_request' && github.head_ref == 'codex/je-shaders-01a2'
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/jivat-shaders"
+          (cd "$cache" && sha256sum -c SHA256SUMS)
+          for mode in plain cached; do
+            output="Jivat/build-probe-$mode"
+            flag=""
+            if [[ "$mode" == cached ]]; then flag="$cache"; fi
+            start=$(date +%s%N)
+            cmake -S Jivat -B "$output" -G Ninja -DCMAKE_BUILD_TYPE=Release -DJIVAT_ENABLE_LTO=OFF \
+              "-DGLSLANGVALIDATOR=$VULKAN_SDK/bin/glslangValidator" -DGOTHIC_SHADER_DEBUG=OFF \
+              "-DJIVAT_CI_SHADER_CACHE=$flag" "-DFETCHCONTENT_SOURCE_DIR_IXWEBSOCKET=$RUNNER_TEMP/fetchcontent/ixwebsocket-src"
+            cmake --build "$output" --target shader | tee "$RUNNER_TEMP/$mode.log"
+            elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
+            count=$(grep -c 'Generating sprv/.*\.sprv' "$RUNNER_TEMP/$mode.log" || true)
+            echo "SHADER $mode generated=$count elapsed_ms=$elapsed"
+            if [[ "$mode" == plain ]]; then (( count > 0 )); else (( count == 0 )); fi
+            for f in shader.cpp shader.h; do cmp "$cache/$f" "$output/shader/sprv/$f"; done
+          done
+          python3 - <<'PY'
+          import os, pathlib, textwrap
+          workflow = pathlib.Path('.github/workflows/cpp.yml').read_text()
+          code = textwrap.dedent(workflow.split("python3 - <<'PYTHON'\n", 1)[1].split('\n          PYTHON', 1)[0])
+          dest = pathlib.Path(os.environ['RUNNER_TEMP']) / 'probe-digest'
+          os.environ['GITHUB_OUTPUT'] = str(dest)
+          def digest():
+              dest.write_text('')
+              exec(code, {})
+              return dest.read_text().strip()
+          original = digest()
+          assert original == "digest=" + "${{ steps.shader-inputs.outputs.digest }}" and original != 'digest='
+          for name in ('antialiasing/temporal_resolve.glsl', 'link_shaders.cmake'):
+              path = pathlib.Path('Jivat/shader') / name
+              data = path.read_bytes()
+              try:
+                  path.write_bytes(data + b'\n')
+                  assert digest() != original
+              finally:
+                  path.write_bytes(data)
+          assert digest() == original
+          print("SHADER byte comparison and invalidation passed")
+          PY
