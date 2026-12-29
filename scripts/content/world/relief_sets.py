@@ -3,6 +3,8 @@
 A key selects one material across regions, room prefixes and static visuals.
 Only SETS can be replaced automatically. Unlisted textures stay untouched.
 """
+from pathlib import Path
+
 
 SETS = {
     # Khorinis beds, including the static STALAG_V02/V03 outcrops on 03.
@@ -81,3 +83,17 @@ HOLD = {
     "OBJ_CITY_BOULDERBIG_03.TGA": "Stone window surround",
     "OBJ_CITY_BOULDERPOOR_01.TGA": "Fireplace",
 }
+
+
+def map_paths(value):
+    """Include nested records and arrays such as ground.carpet.slices."""
+    if isinstance(value, dict):
+        value = value.values()
+    elif not isinstance(value, list):
+        if isinstance(value, str) and value.lower().endswith(".dds"):
+            if Path(value).is_absolute() or ".." in Path(value).parts:
+                raise ValueError(f"Invalid material path: {value}")
+            yield value
+        return
+    for item in value:
+        yield from map_paths(item)
