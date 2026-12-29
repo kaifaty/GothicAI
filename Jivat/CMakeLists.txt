@@ -600,7 +600,7 @@ if(UNIX)
   # Water and waterfall v2 material contract (graphics/watermaterial.h, Material::Waterfall); CPU only.
   add_executable(gothic-water-material-test EXCLUDE_FROM_ALL tests/water_material_test.cpp)
   target_link_libraries(gothic-water-material-test PRIVATE Jivat AiBridge)
-  target_include_directories(gothic-water-material-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
+  target_include_directories(gothic-water-material-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include ${PROJECT_SOURCE_DIR}/shader)
   target_compile_options(gothic-water-material-test PRIVATE -Wall -Wconversion -Werror)
   # The own head's face (graphics/mesh/facerig): a synthetic head and profile, the bridge's say cues; CPU only, no device or game data.
   add_executable(gothic-facerig-test EXCLUDE_FROM_ALL tests/facerig_test.cpp)

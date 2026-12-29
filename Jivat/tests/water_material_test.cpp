@@ -7,6 +7,7 @@
 #include "graphics/watermap.h"
 #include "graphics/watermaterial.h"
 #include "graphics/wateroptics.h"
+#include "graphics/waterrain.h"
 #include "graphics/waterfallstream.h"
 #include "asset/worldmesh.h"
 #include "physics/dynamicworld.h"
@@ -990,9 +991,156 @@ void testRiverState() {
   fs::remove_all(root);
   }
 
+// The shader's own formulas, compiled here.
+namespace RainShader {
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#endif
+using uint = uint32_t;
+using vec2 = Tempest::Vec2;
+using vec3 = Tempest::Vec3;
+using std::abs;
+using std::exp2;
+using std::floor;
+using std::log2;
+using std::pow;
+using std::sin;
+using std::sqrt;
+double min(double a, double b) { return a<b ? a : b; }
+double max(double a, double b) { return a>b ? a : b; }
+double smoothstep(double a, double b, double v) { v = min(max((v - a)/(b - a), 0.0), 1.0); return v*v*(3.0 - 2.0*v); }
+#include <water/water_rain.glsl>
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+}
+
+void testRainRings() {
+  using Tempest::Vec2;
+  using namespace RainShader;
+  const auto length = [](Tempest::Vec3 v) { return std::sqrt(v.x*v.x + v.y*v.y); }; // of the slope
+  float crown = 0.f, none = 0.f, steep = 0.f, leap = 0.f, wet = 0.f, drizzle = 0.f;
+  constexpr float dt = 1.f/240.f;
+  for(int i = 0; i < 4000; ++i) {
+    // whole cycles and their thirds are among the times: a generation ends there
+    const Vec2  at(float(i%80)*0.037f - 900.f, float(i/80)*0.041f + 350.f);
+    const float t = (float(i%31)/12.f + 60.f)*RainCycle;
+    const auto  now = rainRings(at, {}, t, 1.f);
+    none   = std::max(none, length(rainRings(at, {}, t, 0.f)));
+    steep  = std::max(steep, length(now));
+    crown  = std::max(crown, now.z);
+    leap   = std::max(leap, length(rainRings(at, {}, t + dt*0.5f, 1.f) - rainRings(at, {}, t - dt*0.5f, 1.f)));
+    wet   += length(now);
+    drizzle += length(rainRings(at, {}, t, 0.2f));
+    }
+  require(none == 0.f, "no rain, no rings");
+  require(steep > 0.3f && steep < 1.5f, "the steepest ring");
+  require(crown > 0.3f && crown <= 1.f, "a drop throws up a white crown");
+  require(leap < 0.25f*steep, "rings do not leap where a generation ends");
+  require(drizzle > 0.f && drizzle < 0.45f*wet, "less rain has fewer rings");
+
+  // Followed down the current the water changes only by the rings' age, less than at a fixed place.
+  const Vec2 v(2.f, 1.f);
+  float along = 0.f, fixed = 0.f;
+  for(int i = 0; i < 1600; ++i) {
+    const Vec2  at(float(i%40)*0.05f, float(i/40)*0.05f);
+    const float t = 60.7f*RainCycle, step = 0.02f;
+    const auto  a = rainRings(at, v, t, 1.f);
+    along += length(rainRings(at + v*step, v, t + step, 1.f) - a);
+    fixed += length(rainRings(at, v, t + step, 1.f) - a);
+    }
+  require(along > 0.f && along < 0.6f*fixed, "rings go with the current");
+
+  // With the distance the water boils on, a little weaker, and grows still only where a pixel covers half a metre and more.
+  // From one size of the rings to the next nothing leaps.
+  const auto mean = [&](float footprint) {
+    float sum = 0.f;
+    for(int i = 0; i < 6400; ++i)
+      sum += length(rainSeen({float(i%80)*0.31f, float(i/80)*0.29f}, {}, 60.7f*RainCycle, 1.f, footprint))/6400.f;
+    return sum;
+    };
+  const float close = mean(0.005f);
+  float before = close;
+  for(float footprint = 0.01f; footprint < 0.3f; footprint *= 1.05f) {
+    const float now = mean(footprint);
+    require(now > 0.25f*close && now < 1.3f*close, "rings are seen from afar");
+    require(std::abs(now - before) < 0.25f*close, "without a leap in between");
+    before = now;
+    }
+  float white = 0.f, spots = 0.f;
+  for(int i = 0; i < 6400; ++i) {
+    const Vec2 at(float(i%80)*0.031f, float(i/80)*0.029f);
+    spots = std::max(spots, rainSeen(at, {}, 60.7f*RainCycle, 1.f, 0.005f).z);
+    white = std::max(white, rainSeen(at, {}, 60.7f*RainCycle, 1.f, 0.025f).z);
+    }
+  require(spots == 0.f && white > 0.1f, "white crowns only where they are fine");
+  require(mean(1.f) == 0.f, "and not where a pixel is wider than a ring");
+  }
+
+void testRainShelter() {
+  std::vector<WaterMap::Cell> cells(1);
+  asset::WorldMesh mesh;
+  mesh.materials.resize(1);
+  mesh.materials[0].group = asset::MaterialGroup::WATER;
+  mesh.materials[0].name  = "NW_WATER_LAKE01__OCEAN_CLOSE_01";
+  mesh.vertices = {{-20000,0,-20000}, {20000,0,-20000}, {20000,0,20000}, {-20000,0,20000}};
+  mesh.polygons.vertex_indices = {0, 2, 1, 0, 3, 2};
+  mesh.polygons.material_indices.resize(2);
+  cells[0].add(mesh);
+  const auto map = WaterMap::build(cells);
+  WaterRain rain;
+  rain.setWater(map, nullptr);
+  size_t asked = 0;
+  bool   loaded = false;
+  const auto slab = [&](const Tempest::Vec3& from, const Tempest::Vec3& to) -> std::optional<bool> {
+    ++asked;
+    if(!loaded)
+      return std::nullopt;
+    require(from.x == to.x && from.z == to.z && to.y > from.y, "the ray goes up");
+    return from.x > 600.f && from.x < 1200.f;
+    };
+  const Tempest::Vec3 camera(900.f, 200.f, 900.f);
+  uint64_t tick = 1000;
+  const auto run = [&](const Tempest::Vec3& at, float strength, int frames) {
+    for(int i = 0; i < frames; ++i, tick += 16)
+      rain.update(at, tick, strength, slab);
+    };
+  run(camera, 0.f, 10);
+  require(asked == 0 && rain.strength() == 0.f && rain.splashes().empty(), "dry weather asks nothing");
+  run(camera, 1.f, 3);
+  require(asked > 0 && !rain.roofAt(900.f, 900.f) && rain.strength() > 0.f && rain.strength() < 0.1f, "rain comes on slowly, unloaded ground is open");
+  loaded = true;
+  run(camera, 1.f, 200);
+  require(rain.strength() == 1.f && rain.roofAt(900.f, 900.f) && !rain.roofAt(300.f, 900.f) && !rain.roofAt(1500.f, 900.f), "a slab keeps the rain off");
+  size_t splashes = 0;
+  asked = 0;
+  for(int i = 0; i < 120; ++i) {
+    run(camera, 1.f, 1);
+    require(rain.raysCast() <= WaterRain::AgainAFrame, "few rays once all is known");
+    for(const auto& at : rain.splashes()) {
+      ++splashes;
+      require(!rain.roofAt(at.x, at.z) && at.y == 0.f, "a splash stands on open water");
+      }
+    }
+  require(splashes > 50, "splashes near the camera");
+  run(camera + Tempest::Vec3(float(WaterRain::Side)*WaterRain::CellCm, 0.f, 0.f), 1.f, 1);
+  require(!rain.roofAt(900.f, 900.f), "the map has left");
+  run(camera, 1.f, 1);
+  require(rain.roofAt(900.f, 900.f), "back again the nearest cells come first");
+  run(camera, 0.f, 10);
+  require(rain.strength() > 0.9f, "rings thin out after the rain");
+  run(camera, 0.f, 200);
+  asked = 0;
+  run(camera, 0.f, 10);
+  require(rain.strength() == 0.f && asked == 0 && !rain.roofAt(900.f, 900.f), "nothing is left of it");
+  }
+
 int main() {
   try {
     testParsing();
+    testRainRings();
+    testRainShelter();
     testGpuPackAndSwitch();
     testWaterfallMaterialContract();
     testWaterVelocityField();

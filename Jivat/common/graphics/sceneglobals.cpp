@@ -436,6 +436,14 @@ void SceneGlobals::setWaterSurface(const Tempest::Vec4& params, const Tempest::S
   waterFlowTex              = flow;
   }
 
+void SceneGlobals::setWaterRain(const WaterRain& rain) {
+  static_assert(offsetof(UboGlobal, waterRain)==offsetof(UboGlobal, waterSurface)+16 &&
+                offsetof(UboGlobal, waterRoof)==offsetof(UboGlobal, waterRain)+16 && sizeof(UboGlobal::waterRoof)==32*16,
+                "std140: vec4 waterRain and uvec4 waterRoof[32] follow waterSurface");
+  uboGlobalCpu.waterRain = Tempest::Vec4(rain.strength(), 0.f, float(rain.cornerX()), float(rain.cornerZ()));
+  uboGlobalCpu.waterRoof = rain.roof();
+  }
+
 void SceneGlobals::setGrassBendGrid(const Tempest::Vec4& curGrid,  const Tempest::StorageImage* curTex,
                                     const Tempest::Vec4& prevGrid, const Tempest::StorageImage* prevTex) {
   static_assert(offsetof(UboGlobal, grassBendGrid)==offsetof(UboGlobal, riverSim)+16,

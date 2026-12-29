@@ -14,6 +14,8 @@ layout(location = 0) out vec4 outColor;
 layout(binding = 0, std140) uniform UboScene {
   SceneDesc scene;
   };
+#define WATER_RAIN_SCENE
+#include "water/water_rain.glsl"
 
 layout(binding = 1) uniform sampler2D  reflMip0;    // trace-resolution temporally accumulated smooth reflection
 layout(binding = 2) uniform sampler2D  gbufDiffuse; // shared with water_reflection.mesh
@@ -138,6 +140,9 @@ void main() {
     const float footprint = max(length(duvDx), length(duvDy));
     mip = clamp(log2(max(footprint, 1.0)), 0.0, 1.75);
     }
+
+  // Rain breaks the mirror up.
+  mip = min(mip + 1.25*rainOnWater(start.xz), 1.75);
 
   // Shoreline/boat bleed guard: if wave perturbation crosses onto non-water, binary-search smoothly
   // back along the segment uv -> target so shorelines have neither bleed nor contour steps.

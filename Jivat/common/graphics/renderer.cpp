@@ -631,6 +631,7 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
     else
       wview.sceneGlobals().setWaterSurface(Vec4(), nullptr, nullptr);
 
+    wview.updateWaterRain(camera.listenerPosition().pos, tickCount, wet.state.rainIntensity);
     waterSetup.finish();
     wview.elementalField().setGlobalRain(wet.state.wetness);
     if(wview.envField().active())
