@@ -1333,3 +1333,17 @@ Keep this regression visible for #3131. No threshold changed.
 uses rotation. All twelve default years matched the selected arm byte for byte. Seed 101 reproduced explicit current, inherited experimental, rotation and the prior default. Use `--profile experimental --counter daily` to restore v6.
 Weekly service still concentrates access. No automatic private premium
 follows from sharing public hours. See [the decision for #2963](society-employment.md#retention-decision-for-2963).
+
+## Local employers (#3167)
+
+**Before the run.** Against v7's first eligible shop, expect more visible
+funded choices but little additional pay because both shops usually post
+the same bid and private work ends early. Recurring transfers or wage
+growth after day two would contradict that prediction. Compare a final
+slot counteroffer separately against choice alone. Expect a gain only
+when a previous worker sees a rival before the order expires. Keep orders
+and cash fixed in the controlled comparison. For each layout require
+repeatable time, food, coin and escrow accounting. Stop on new severe
+hunger or an individual loss of 365 hours. Accept smaller explained local
+losses for better overall access. Inspect the prior buyer cohort and both
+shops even when total hunger improves.

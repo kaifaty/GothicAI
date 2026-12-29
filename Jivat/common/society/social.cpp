@@ -808,6 +808,8 @@ void settleShift(Sim& sim, uint32_t worker) {
   recordFlow(sim,shop,&SocialFlows::orderPaid,paid);
   recordFlow(sim,shop,&SocialFlows::orderRefund,job.wage-paid);
   traceJob(sim,worker,shop,complete ? "shift_paid" : "shift_partial",job.worked,paid);
+  if(sim.counterOffers && complete && order.remaining==2)
+    sim.renewals[shop] = {worker};
   if(--order.remaining==0) {
     order.wage = 0;
     order.deadline = 0;
@@ -1296,6 +1298,7 @@ void reviewSupply(Sim& sim, uint32_t shop, Time deadline) {
     }
   traceJob(sim,shop,shop,"posted",0,wage);
   ss.gold[shop] -= 2*wage;
+  sim.renewals.erase(shop);
   order.remaining = 2;
   order.wage = wage;
   order.deadline = deadline;
@@ -1764,7 +1767,7 @@ bool atCounter(const Sim& sim,uint32_t npc) {
   return point<sim.world->points.size() && (point==sim.counter.point || detail::near(*sim.world,point,sim.counter.point));
   }
 
-bool merchantAvailable(const Sim& sim, uint32_t npc, uint32_t target, bool retail=false) {
+bool merchantAvailable(const Sim& sim, uint32_t npc, uint32_t target, bool retail=false, bool localNotice=false) {
   const auto& ss = sim.s.social;
   if(retail && target!=NoNpc && target==sim.counter.shop) {
     const auto clerk = counterClerk(sim);
@@ -1778,6 +1781,18 @@ bool merchantAvailable(const Sim& sim, uint32_t npc, uint32_t target, bool retai
   if(!(retail && civicSeller(sim,target)) &&
      relationAffinity(sim,target,residentIdOf(sim,npc))<=sim.world->config.social.merchantRefuseAff)
     return false;
+  if(localNotice) {
+    // A notice reaches the merchant's graph point and its immediate neighbors.
+    const auto& w = *sim.world;
+    if(sim.s.place[npc]>=w.points.size() || sim.s.place[target]>=w.points.size())
+      return false;
+    const auto from = w.points.graph[sim.s.place[npc]], to = w.points.graph[sim.s.place[target]];
+    if(from==to)
+      return true;
+    for(auto e=w.edgeBegin[from];e<w.edgeBegin[from+1];++e)
+      if(w.edgeTo[e]==to)
+        return true;
+    }
   return sim.s.place[target]==sim.s.place[npc] || detail::near(*sim.world,sim.s.place[target],sim.s.place[npc]);
   }
 
@@ -1836,6 +1851,18 @@ int32_t peerPrice(const SocialConfig& cfg, uint8_t terms) {
   }
 
 // One outstanding order per shop. A quote reserves neither money nor goods.
+bool conflictsWithShift(const Sim& sim, uint32_t worker, Time arrival) {
+  // Duty boundaries are whole hours. Include a walk already in progress.
+  const Time end = arrival+JobTerm;
+  if(worker==sim.counter.relief && sim.counter.reserved && sim.s.now<sim.counter.opening+4*3600 &&
+     end>sim.counter.opening)
+    return true;
+  for(Time t=sim.s.now;t<end;t=(t/3600+1)*3600)
+    if(isOnDutyShift(sim,worker,t))
+      return true;
+  return false;
+  }
+
 int jobWage(Sim& sim, uint32_t worker, uint32_t shop, bool observe=false) {
   const auto& ss = sim.s.social;
   const auto& cfg = sim.world->config.social;
@@ -1845,7 +1872,7 @@ int jobWage(Sim& sim, uint32_t worker, uint32_t shop, bool observe=false) {
   if(!cfg.harvestContracts || worker>=ss.careers.size() || shop>=ss.careers.size() || !ss.merchantFood.count(shop) ||
      ss.merchantFood.count(worker) || ss.privateJobs.count(worker) || ss.activeTask[worker]!=NoTask ||
      (!sim.fieldShift && ss.goodsStock[worker]>=16) || isOnDutyShift(sim,worker,sim.s.now) ||
-     !merchantAvailable(sim,worker,shop) || !acceptsLot(sim,shop,false,true))
+     !merchantAvailable(sim,worker,shop,false,observe && sim.compareOffers) || !acceptsLot(sim,shop,false,true))
     return -1;
   if(sim.skilledShift && ss.merchantFood.at(shop)+(ss.consignments.count(shop) ? 2 : 0)+shiftSpace(sim,shop)>cfg.merchantTargetFood)
     return -1;
@@ -1883,9 +1910,21 @@ int jobWage(Sim& sim, uint32_t worker, uint32_t shop, bool observe=false) {
 bool privateTrade(Sim& sim, uint32_t worker, uint32_t shop, uint8_t terms) {
   auto& ss = sim.s.social;
   if(terms!=DeliverJob) {
-    const int wage = jobWage(sim,worker,shop);
-    if(wage<0 || terms!=HireBase+wage)
+    int wage = jobWage(sim,worker,shop);
+    if(wage<0 || (sim.compareOffers && conflictsWithShift(sim,worker,sim.s.now)))
       return false;
+    if(terms!=HireBase+wage) {
+      // Only the last slot can be raised. Recheck and lock the supplement
+      // atomically at arrival. A failed walk cannot consume the shop's cash.
+      const auto it = sim.renewals.find(shop);
+      if(!sim.counterOffers || it==sim.renewals.end() || it->second.worker!=worker || !it->second.quoted ||
+         terms!=HireBase+wage+1 || ss.gold[shop]<1 || ss.supply.at(shop).remaining!=1)
+        return false;
+      --ss.gold[shop];
+      ss.supply.at(shop).wage = ++wage;
+      recordFlow(sim,shop,&SocialFlows::orderLocked);
+      }
+    sim.renewals.erase(shop);
     const auto deadline = sim.s.now+JobTerm;
     ss.privateJobs.emplace(worker,PrivateJob{shop,wage,deadline,0});
     if(sim.skilledShift)
@@ -1934,6 +1973,8 @@ bool privateTrade(Sim& sim, uint32_t worker, uint32_t shop, uint8_t terms) {
         if(ss.merchantFood.at(shop)<2)
           f.paidRecoveryAt = f.deliveredAt;
         }
+      if(sim.counterOffers && order.remaining==2)
+        sim.renewals[shop] = {worker};
       if(--order.remaining==0) {
         order.wage = 0;
         order.deadline = 0;
@@ -4271,6 +4312,7 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     const bool delivery = job!=ss.privateJobs.end();
     const auto candidates = delivery ? std::span<const uint32_t>(&job->second.employer,1) :
                                        std::span<const uint32_t>(candNpcs);
+    const auto firstOffer = count;
     for(const auto shop:candidates) {
       if(!ss.merchantFood.count(shop) || onCooldown(sim,npc,shop))
         continue;
@@ -4291,6 +4333,11 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
           recordFlow(sim,shop,&SocialFlows::orderNoRoute);
         continue;
         }
+      if(sim.compareOffers && !delivery) {
+        const auto arrival = sim.s.now+ahead+o.travel;
+        if(arrival+JobTerm>ss.supply.at(shop).deadline || conflictsWithShift(sim,npc,arrival))
+          continue;
+        }
       o.payloadSlot = delivery ? uint8_t(DeliverJob) : uint8_t(HireBase+wage);
       o.goldDelta = int16_t(wage);
       o.foodDelta = wage==0;
@@ -4305,7 +4352,21 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
         if(!delivery)
           recordFlow(sim,npc,&SocialFlows::jobOffers);
         }
-      break;
+      if(!sim.compareOffers || delivery || econUsed==4 || count==K)
+        break;
+      }
+    if(sim.counterOffers && !delivery && count>firstOffer+1) {
+      for(size_t j=firstOffer;j<count;++j) {
+        auto& o = b.menu[rowAt+j];
+        const auto shop = o.targetNpc;
+        const auto it = sim.renewals.find(shop);
+        if(it==sim.renewals.end() || it->second.worker!=npc || ss.gold[shop]<1 || o.payloadSlot>=HireMax)
+          continue;
+        it->second.quoted = true;
+        ++o.payloadSlot;
+        ++o.goldDelta;
+        traceJob(sim,npc,shop,"counter_offer",o.travel,o.goldDelta);
+        }
       }
     }
   const auto offer = [&](uint32_t shop, uint32_t point, Time travel, int lot, int32_t estimate=0) {
