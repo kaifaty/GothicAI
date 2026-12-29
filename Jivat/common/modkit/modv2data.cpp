@@ -2479,16 +2479,24 @@ bool validateWaterBodyDef(const WaterBodyDef& b, std::string_view fieldPrefix,
                              "must be within [min_level, max_level]");
     return false;
     }
-  if(!std::isfinite(b.viscosity) || b.viscosity < 0.f) {
-    error = formatWaterError(filePath, std::string(fieldPrefix) + ".viscosity", "must be >= 0");
+  if(!std::isfinite(b.viscosity) || b.viscosity < 0.f || b.viscosity > kMaxWaterViscosity) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".viscosity",
+                             b.viscosity > kMaxWaterViscosity ? "must be <= 10000" : "must be >= 0");
     return false;
     }
-  if(!std::isfinite(b.recoveryRate) || b.recoveryRate < 0.f) {
-    error = formatWaterError(filePath, std::string(fieldPrefix) + ".recovery_rate", "must be >= 0");
+  if(!std::isfinite(b.recoveryRate) || b.recoveryRate < 0.f || b.recoveryRate > kMaxWaterRateCmS) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".recovery_rate",
+                             b.recoveryRate > kMaxWaterRateCmS ? "must be <= 100000" : "must be >= 0");
     return false;
     }
   if(!isFiniteVec3(b.flow)) {
     error = formatWaterError(filePath, std::string(fieldPrefix) + ".flow", "must be finite");
+    return false;
+    }
+  if(std::abs(b.flow.x) > kMaxWaterFlowCmS ||
+     std::abs(b.flow.y) > kMaxWaterFlowCmS ||
+     std::abs(b.flow.z) > kMaxWaterFlowCmS) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".flow", "components must have |v| <= 100000");
     return false;
     }
   return true;
@@ -2512,12 +2520,19 @@ bool validateWaterPortDef(const WaterPortDef& p, std::string_view fieldPrefix,
     error = formatWaterError(filePath, std::string(fieldPrefix) + ".radius", "must be > 0");
     return false;
     }
-  if(!std::isfinite(p.rate) || p.rate < 0.f) {
-    error = formatWaterError(filePath, std::string(fieldPrefix) + ".rate", "must be >= 0");
+  if(!std::isfinite(p.rate) || p.rate < 0.f || p.rate > kMaxWaterRateCmS) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".rate",
+                             p.rate > kMaxWaterRateCmS ? "must be <= 100000" : "must be >= 0");
     return false;
     }
   if(!isFiniteVec3(p.flow)) {
     error = formatWaterError(filePath, std::string(fieldPrefix) + ".flow", "must be finite");
+    return false;
+    }
+  if(std::abs(p.flow.x) > kMaxWaterFlowCmS ||
+     std::abs(p.flow.y) > kMaxWaterFlowCmS ||
+     std::abs(p.flow.z) > kMaxWaterFlowCmS) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".flow", "components must have |v| <= 100000");
     return false;
     }
   return true;

@@ -274,6 +274,45 @@
         }
       ]
     },
+    "flow_vec3": {
+      "oneOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -100000,
+            "maximum": 100000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        {
+          "type": "object",
+          "required": [
+            "x",
+            "y",
+            "z"
+          ],
+          "properties": {
+            "x": {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            "y": {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            "z": {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            }
+          }
+        }
+      ]
+    },
     "water": {
       "type": "object",
       "additionalProperties": false,
@@ -363,14 +402,16 @@
         },
         "viscosity": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000
         },
         "recovery_rate": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 100000
         },
         "flow": {
-          "$ref": "#/$defs/vec3"
+          "$ref": "#/$defs/flow_vec3"
         },
         "persistent": {
           "type": "boolean"
@@ -460,10 +501,11 @@
         },
         "rate": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 100000
         },
         "flow": {
-          "$ref": "#/$defs/vec3"
+          "$ref": "#/$defs/flow_vec3"
         },
         "enabled": {
           "type": "boolean"

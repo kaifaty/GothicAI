@@ -462,7 +462,7 @@ void World::emitPhysicsNoise(const PhysicsNoise& noise) {
   const auto claySurface = noise.surface==asset::MaterialGroup::WOOD ? "WO" :
                            noise.surface==asset::MaterialGroup::METAL ? "ME" : "ST";
   const bool splash = noise.surface==asset::MaterialGroup::WATER;
-  // Reuse the native splash sample already used by MoveAlgo::emitWaterSplash.
+  // Reuse the native splash sample already used by MoveAlgo::emitWaterSound.
   std::string name = splash ? "CS_INTRO_WATERSPLASH.WAV" :
                      noise.material==MAT_CLAY ? std::string("CS_IHL_")+claySurface+"_CL.wav" :
                                                std::string("CS_IHL_")+materialTag(noise.material)+'_'+surface;

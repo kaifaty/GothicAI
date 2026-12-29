@@ -258,7 +258,7 @@ class MoveAlgo final {
     float   slideAngle2() const;
     float   edgeMoveFraction(const Tempest::Vec3& from, const Tempest::Vec3& to) const;
 
-    void    emitWaterSplash(float y);
+    void    emitWaterSound();
 
     void    rayMain  (const Tempest::Vec3& pos) const;
     float   dropRay  (const Tempest::Vec3& pos, bool& hasCol) const;

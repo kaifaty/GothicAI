@@ -4,6 +4,7 @@
 #include "game/meleeimpact.h"
 #include "physics/physicsnoise.h"
 #include "physics/livewater.h"
+#include "physics/waterimpact.h"
 #include "physics/watervelocityfield.h"
 #include "physics/watervolumes.h"
 #include "physics/charactervirtualdiagnostics.h"
@@ -207,8 +208,11 @@ class DynamicWorld final {
     void           askWater(const Tempest::Vec3& pos) const;
     // Changes when the level there may, 0 where only the map knows it.
     uint32_t       waterRevision(const Tempest::Vec3& pos) const;
+    // Things that touched the water since the last call.
+    std::vector<WaterImpact> takeWaterImpacts();
     // Once a frame between two ticks.
-    void           advanceWater(const Tempest::Vec3& camera, uint64_t tickCount, std::vector<LiveWater::Body>&& characters);
+    void           advanceWater(const Tempest::Vec3& camera, uint64_t tickCount, std::vector<LiveWater::Body>&& characters,
+                                std::span<const WaterImpact> impacts);
     void           setWaterVelocityField(std::shared_ptr<const WaterVelocityField> field);
     WaterVelocityField::Sample waterVelocityAt(const Tempest::Vec3& posCm, float levelCm) const;
     WaterVolumes&       waterVolumes() { return waterVolumes_; }

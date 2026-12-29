@@ -743,6 +743,18 @@ bool applyWorldPath(WorldDef& w, const std::vector<PathSeg>& segs, std::string_v
         }
       return true;
       };
+    auto patchBoundedFlow = [&](Vec3f& vec, const std::vector<PathSeg>& s, size_t idx,
+                                const rapidjson::Value& v, std::string_view fp, std::string& err) {
+      if(!patchFiniteVec3(vec, s, idx, v, fp, err))
+        return false;
+      if(std::abs(vec.x) > kMaxWaterFlowCmS ||
+         std::abs(vec.y) > kMaxWaterFlowCmS ||
+         std::abs(vec.z) > kMaxWaterFlowCmS) {
+        err = std::string(fp) + ": components must have |v| <= 100000";
+        return false;
+        }
+      return true;
+      };
     auto patchPortList = [&](std::vector<WaterPortDef>& ports, size_t maxCount) -> bool {
       if(segs.size() == 2) {
         if(op == "array_add" && ports.size() >= maxCount) {
@@ -765,7 +777,7 @@ bool applyWorldPath(WorldDef& w, const std::vector<PathSeg>& segs, std::string_v
           if(s[idx].index.has_value()) { err = "Invalid water port field path '" + std::string(fp) + "'"; return false; }
           const std::string& fk = s[idx].key;
           if(fk == "pos")  return patchFiniteVec3(p.pos, s, idx + 1, v, fp, err);
-          if(fk == "flow") return patchFiniteVec3(p.flow, s, idx + 1, v, fp, err);
+          if(fk == "flow") return patchBoundedFlow(p.flow, s, idx + 1, v, fp, err);
           if(idx + 1 != s.size()) { err = "Invalid water port field path '" + std::string(fp) + "'"; return false; }
           if(fk == "id") {
             if(!expectString(v, p.id, fp, err)) return false;
@@ -784,7 +796,10 @@ bool applyWorldPath(WorldDef& w, const std::vector<PathSeg>& segs, std::string_v
             }
           if(fk == "rate") {
             if(!expectFloat(v, p.rate, fp, err)) return false;
-            if(!(p.rate >= 0.f)) { err = std::string(fp) + ": must be >= 0"; return false; }
+            if(!(p.rate >= 0.f) || p.rate > kMaxWaterRateCmS) {
+              err = std::string(fp) + (p.rate > kMaxWaterRateCmS ? ": must be <= 100000" : ": must be >= 0");
+              return false;
+              }
             return true;
             }
           if(fk == "enabled")    return expectBool(v, p.enabled, fp, err);
@@ -815,7 +830,7 @@ bool applyWorldPath(WorldDef& w, const std::vector<PathSeg>& segs, std::string_v
           if(s[idx].index.has_value()) { err = "Invalid water body field path '" + std::string(fp) + "'"; return false; }
           const std::string& fk = s[idx].key;
           if(fk == "center") return patchFiniteVec3(b.center, s, idx + 1, v, fp, err);
-          if(fk == "flow")   return patchFiniteVec3(b.flow, s, idx + 1, v, fp, err);
+          if(fk == "flow")   return patchBoundedFlow(b.flow, s, idx + 1, v, fp, err);
           if(fk == "half_extents") {
             if(!patchFiniteVec3(b.halfExtents, s, idx + 1, v, fp, err))
               return false;
@@ -875,12 +890,18 @@ bool applyWorldPath(WorldDef& w, const std::vector<PathSeg>& segs, std::string_v
             }
           if(fk == "viscosity") {
             if(!expectFloat(v, b.viscosity, fp, err)) return false;
-            if(!(b.viscosity >= 0.f)) { err = std::string(fp) + ": must be >= 0"; return false; }
+            if(!(b.viscosity >= 0.f) || b.viscosity > kMaxWaterViscosity) {
+              err = std::string(fp) + (b.viscosity > kMaxWaterViscosity ? ": must be <= 10000" : ": must be >= 0");
+              return false;
+              }
             return true;
             }
           if(fk == "recovery_rate") {
             if(!expectFloat(v, b.recoveryRate, fp, err)) return false;
-            if(!(b.recoveryRate >= 0.f)) { err = std::string(fp) + ": must be >= 0"; return false; }
+            if(!(b.recoveryRate >= 0.f) || b.recoveryRate > kMaxWaterRateCmS) {
+              err = std::string(fp) + (b.recoveryRate > kMaxWaterRateCmS ? ": must be <= 100000" : ": must be >= 0");
+              return false;
+              }
             return true;
             }
           if(fk == "persistent") return expectBool(v, b.persistent, fp, err);

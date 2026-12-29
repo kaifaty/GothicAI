@@ -52,6 +52,8 @@ void main() {
     sz *= mix(1.0, 0.45, age * age);
   else if(kind == GpuPfxKindEmbers)
     sz *= mix(1.0, 0.65, age);
+  else if(kind == GpuPfxKindWater && (flags & GpuPfxFlagSpin) != 0u)
+    sz *= mix(0.6, 1.8, sqrt(age)); // a lump of water flies apart
 
   // Camera right & up vectors (scene.pfxLeft points left, scene.pfxTop points down/up consistently with pfx.vert)
   vec3 camRight = -scene.pfxLeft;

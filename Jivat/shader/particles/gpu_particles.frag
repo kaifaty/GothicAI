@@ -117,7 +117,17 @@ void main() {
     alpha *= smoothstep(1.0, 0.25, d);
     reactiveW = 0.35; // gentle snow stays clean under TAA
     } else if(kind == GpuPfxKindWater) {
-    alpha *= 1.0 - r2;
+    if((flags & GpuPfxFlagSpin) != 0u) {
+      // White water thrown up in a lump: ragged from the start, it tears into shreds as it flies.
+      const vec2  q    = inUv * 3.1 + vec2(s1, s2);
+      const float torn = 0.5 + 0.25 * sin(q.x * 1.7 + 1.9 * sin(q.y * 1.3)) + 0.17 * sin(q.y * 3.9 + 2.3 * sin(q.x * 2.7 + s1))
+                             + 0.10 * sin((q.x + q.y) * 8.3 + s2);
+      const float hole = mix(0.18, 0.72, inAge) + 0.45 * r2;
+      alpha *= smoothstep(hole, hole + 0.42, torn) * (1.0 - r2);
+      color *= mix(vec3(0.55, 0.66, 0.74), vec3(1.0), smoothstep(hole, hole + 0.6, torn)); // thin water is darker
+      } else {
+      alpha *= 1.0 - r2;
+      }
     } else {
     // Micro-debris shard/splinter: irregular faceted polygon with subtle bevel shading
     const float facets = (kind == GpuPfxKindDebrisWood) ? 4.0 : 5.0;

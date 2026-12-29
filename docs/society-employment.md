@@ -10,7 +10,7 @@ Three separate decisions matter in [social.cpp](../Jivat/common/society/social.c
 
 1. `reviewSupply` skips shops with at least two portions or an open order. A qualifying shop must fund two slots. In [#3034](society-sim.md#who-sees-paid-harvest-orders-3034), independent deliveries kept later checks above the trigger. Extra advertising raised appearances without sustaining demand. A full shelf can coexist with hunger if residents cannot reach or afford it.
 2. `farming` combines starting skill with career experience up to level five. `harvestSeconds` requires 3,600 seconds at level one and 1,800 at level five. A completed delivery in `privateTrade` increments experience. This can shorten the next contract if the worker gets one.
-3. `creditShift` and `settleShift` in #3128 use a fixed hour for one lot regardless of skill. They grant no delivery experience. Independent production uses a separate bid-dependent threshold. Keeping a skilled worker on this hourly contract currently yields no extra output per hour by construction.
+3. `creditShift` and `settleShift` in #3128 use a fixed hour for one lot regardless of skill. They grant no delivery experience. Independent production uses a separate bid-dependent threshold. This fixed-rate control remains available alongside the [skill comparison](society-village.md#skill-and-paid-field-output-3161).
 
 ## What to test from the literature
 

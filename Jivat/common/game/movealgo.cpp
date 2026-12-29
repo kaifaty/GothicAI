@@ -277,7 +277,7 @@ void MoveAlgo::enterWaterSwim(float waterY) {
   virtualMovementActive = false;
   virtualGroundVelocity = {};
   setState(Swim);
-  emitWaterSplash(waterY);
+  emitWaterSound();
   }
 
 bool MoveAlgo::addSpellImpulse(const Tempest::Vec3& impulseNs, float massKg, bool reaction) {
@@ -409,21 +409,7 @@ Tempest::Vec3 MoveAlgo::go2WpMoveSpeed(Tempest::Vec3 dp, const Tempest::Vec3& to
   return dp;
   }
 
-void MoveAlgo::emitWaterSplash(float y) {
-  auto& world = npc.world();
-
-  auto pos = npc.position();
-  pos.y = y;
-
-  Tempest::Matrix4x4 at;
-  at.identity();
-  at.translate(pos);
-
-  Effect e(PfxEmitter(world,"PFX_WATERSPLASH"),"");
-  e.setObjMatrix(at);
-  e.setActive(true);
-  world.runEffect(std::move(e));
-
+void MoveAlgo::emitWaterSound() {
   npc.emitSoundEffect("CS_INTRO_WATERSPLASH.WAV",2500,false);
   }
 

@@ -9,6 +9,19 @@ namespace {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
     }
 
+  float sanitizeFiniteClamp(float v, float lo, float hi, float fallback) {
+    if(!std::isfinite(v))
+      return fallback;
+    return std::clamp(v, lo, hi);
+    }
+
+  Tempest::Vec3 sanitizeFlowVec3(const Tempest::Vec3& v) {
+    return Tempest::Vec3(
+      sanitizeFiniteClamp(v.x, -WaterVolumes::kMaxFlowComponentCmS, WaterVolumes::kMaxFlowComponentCmS, 0.f),
+      sanitizeFiniteClamp(v.y, -WaterVolumes::kMaxFlowComponentCmS, WaterVolumes::kMaxFlowComponentCmS, 0.f),
+      sanitizeFiniteClamp(v.z, -WaterVolumes::kMaxFlowComponentCmS, WaterVolumes::kMaxFlowComponentCmS, 0.f));
+    }
+
   bool horizContains(const WaterVolumes::Body& b, float xCm, float zCm, float& floorY, float& surfaceY) {
     switch(b.shape) {
       case WaterVolumes::Shape::Box: {
@@ -59,23 +72,25 @@ namespace {
     }
 
   void addPortContribution(const WaterVolumes::Port& port, bool isSink, const Tempest::Vec3& posCm, Tempest::Vec3& accum) {
-    if(!port.enabled || port.radius <= 0.f)
+    if(!port.enabled || !std::isfinite(port.radius) || port.radius <= 0.f || !isFiniteVec3(port.pos))
       return;
     const Tempest::Vec3 delta = posCm - port.pos;
     const float distSq = delta.quadLength();
     const float radSq  = port.radius * port.radius;
-    if(distSq >= radSq)
+    if(!std::isfinite(distSq) || !std::isfinite(radSq) || distSq >= radSq)
       return;
     const float dist   = std::sqrt(distSq);
     const float weight = 1.f - dist / port.radius;
-    if(port.flow.quadLength() > 0.f) {
-      accum += port.flow * weight;
+    const Tempest::Vec3 portFlow = sanitizeFlowVec3(port.flow);
+    if(portFlow.quadLength() > 0.f) {
+      accum += portFlow * weight;
       return;
       }
-    if(dist > 1e-4f && port.rate > 0.f) {
+    const float rate = sanitizeFiniteClamp(port.rate, 0.f, WaterVolumes::kMaxPortRateCmS, 0.f);
+    if(dist > 1e-4f && rate > 0.f) {
       const float sign = isSink ? -1.f : 1.f;
       const Tempest::Vec3 dir = delta * (sign / dist);
-      accum += dir * (port.rate * weight);
+      accum += dir * (rate * weight);
       }
     }
 
@@ -164,12 +179,9 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
       std::swap(b.minLevel, b.maxLevel);
     b.defaultLevel = std::clamp(b.defaultLevel, b.minLevel, b.maxLevel);
     b.level        = std::clamp(b.level, b.minLevel, b.maxLevel);
-    if(!std::isfinite(b.viscosity) || b.viscosity < 0.f)
-      b.viscosity = 1.f;
-    if(!std::isfinite(b.recoveryRate) || b.recoveryRate < 0.f)
-      b.recoveryRate = 0.f;
-    if(!isFiniteVec3(b.flow))
-      b.flow = {};
+    b.viscosity    = sanitizeFiniteClamp(b.viscosity, 0.f, kMaxViscosity, 1.f);
+    b.recoveryRate = sanitizeFiniteClamp(b.recoveryRate, 0.f, kMaxPortRateCmS, 0.f);
+    b.flow         = sanitizeFlowVec3(b.flow);
     b.revision = 1;
     bodyDefaults_[i] = BodyDefaults{b.viscosity, b.flow};
     if(!b.id.empty())
@@ -178,7 +190,12 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
 
   sourceBodyIndices_.assign(sources_.size(), size_t(-1));
   for(size_t i = 0; i < sources_.size(); ++i) {
-    if(const auto it = idToIndex.find(sources_[i].bodyId); it != idToIndex.end()) {
+    auto& p = sources_[i];
+    p.rate = sanitizeFiniteClamp(p.rate, 0.f, kMaxPortRateCmS, 0.f);
+    p.flow = sanitizeFlowVec3(p.flow);
+    if(!std::isfinite(p.radius) || p.radius <= 0.f)
+      p.radius = 0.f;
+    if(const auto it = idToIndex.find(p.bodyId); it != idToIndex.end()) {
       sourceBodyIndices_[i] = it->second;
       bodySourceIndices_[it->second].push_back(i);
       }
@@ -186,7 +203,12 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
 
   sinkBodyIndices_.assign(sinks_.size(), size_t(-1));
   for(size_t i = 0; i < sinks_.size(); ++i) {
-    if(const auto it = idToIndex.find(sinks_[i].bodyId); it != idToIndex.end()) {
+    auto& p = sinks_[i];
+    p.rate = sanitizeFiniteClamp(p.rate, 0.f, kMaxPortRateCmS, 0.f);
+    p.flow = sanitizeFlowVec3(p.flow);
+    if(!std::isfinite(p.radius) || p.radius <= 0.f)
+      p.radius = 0.f;
+    if(const auto it = idToIndex.find(p.bodyId); it != idToIndex.end()) {
       sinkBodyIndices_[i] = it->second;
       bodySinkIndices_[it->second].push_back(i);
       }
@@ -207,8 +229,9 @@ void WaterVolumes::step(float dtSec) {
     const size_t bodyIdx = sourceBodyIndices_[i];
     if(bodyIdx >= bodies_.size() || !sources_[i].enabled)
       continue;
-    stepNetRates_[bodyIdx] += sources_[i].rate;
-    if(sources_[i].persistent && sources_[i].rate > 0.f)
+    const float rate = sanitizeFiniteClamp(sources_[i].rate, 0.f, kMaxPortRateCmS, 0.f);
+    stepNetRates_[bodyIdx] = std::clamp(stepNetRates_[bodyIdx] + rate, -kMaxPortRateCmS, kMaxPortRateCmS);
+    if(sources_[i].persistent && rate > 0.f)
       stepPersistentDrivers_[bodyIdx] = 1u;
     }
 
@@ -216,30 +239,38 @@ void WaterVolumes::step(float dtSec) {
     const size_t bodyIdx = sinkBodyIndices_[i];
     if(bodyIdx >= bodies_.size() || !sinks_[i].enabled)
       continue;
-    stepNetRates_[bodyIdx] -= sinks_[i].rate;
-    if(sinks_[i].persistent && sinks_[i].rate > 0.f)
+    const float rate = sanitizeFiniteClamp(sinks_[i].rate, 0.f, kMaxPortRateCmS, 0.f);
+    stepNetRates_[bodyIdx] = std::clamp(stepNetRates_[bodyIdx] - rate, -kMaxPortRateCmS, kMaxPortRateCmS);
+    if(sinks_[i].persistent && rate > 0.f)
       stepPersistentDrivers_[bodyIdx] = 1u;
     }
 
   bool changed = false;
   for(size_t bodyIdx = 0; bodyIdx < bodies_.size(); ++bodyIdx) {
     auto& b = bodies_[bodyIdx];
-    const float netRate = stepNetRates_[bodyIdx];
+    const float netRate = sanitizeFiniteClamp(stepNetRates_[bodyIdx], -kMaxPortRateCmS, kMaxPortRateCmS, 0.f);
     const bool  anyPersistentPort = stepPersistentDrivers_[bodyIdx] != 0u;
 
     const float oldLevel      = b.level;
     const bool  oldPersistent = b.persistent;
 
     if(netRate != 0.f) {
-      b.level = std::clamp(b.level + netRate * dtSec, b.minLevel, b.maxLevel);
+      const float nextLevel = b.level + netRate * dtSec;
+      if(std::isfinite(nextLevel))
+        b.level = std::clamp(nextLevel, b.minLevel, b.maxLevel);
+      else
+        b.level = netRate > 0.f ? b.maxLevel : b.minLevel;
       if(anyPersistentPort)
         b.persistent = true;
-      } else if(!b.persistent && b.recoveryRate > 0.f && b.level != b.defaultLevel) {
-      const float delta = b.recoveryRate * dtSec;
-      if(b.level < b.defaultLevel)
-        b.level = std::min(b.defaultLevel, b.level + delta);
-      else
-        b.level = std::max(b.defaultLevel, b.level - delta);
+      } else if(!b.persistent && std::isfinite(b.recoveryRate) && b.recoveryRate > 0.f && b.level != b.defaultLevel) {
+      const float rate  = std::min(b.recoveryRate, kMaxPortRateCmS);
+      const float delta = rate * dtSec;
+      if(std::isfinite(delta)) {
+        if(b.level < b.defaultLevel)
+          b.level = std::min(b.defaultLevel, b.level + delta);
+        else
+          b.level = std::max(b.defaultLevel, b.level - delta);
+        }
       }
 
     if(b.level != oldLevel || b.persistent != oldPersistent) {
@@ -253,12 +284,12 @@ void WaterVolumes::step(float dtSec) {
   }
 
 Tempest::Vec3 WaterVolumes::computeFlowAt(size_t bodyIdx, const Tempest::Vec3& posCm) const {
-  Tempest::Vec3 accum = bodies_[bodyIdx].flow;
+  Tempest::Vec3 accum = sanitizeFlowVec3(bodies_[bodyIdx].flow);
   for(const size_t srcIdx : bodySourceIndices_[bodyIdx])
     addPortContribution(sources_[srcIdx], false, posCm, accum);
   for(const size_t snkIdx : bodySinkIndices_[bodyIdx])
     addPortContribution(sinks_[snkIdx], true, posCm, accum);
-  return accum;
+  return sanitizeFlowVec3(accum);
   }
 
 WaterVolumes::Sample WaterVolumes::sample(const Tempest::Vec3& posCm) const {
@@ -501,8 +532,9 @@ bool WaterVolumes::setBodyFlow(std::string_view id, const Tempest::Vec3& flow, s
   auto* b = findBody(id);
   if(b == nullptr || !isFiniteVec3(flow))
     return false;
-  bool changed = (b->flow.x != flow.x || b->flow.y != flow.y || b->flow.z != flow.z);
-  b->flow = flow;
+  const Tempest::Vec3 clamped = sanitizeFlowVec3(flow);
+  bool changed = (b->flow.x != clamped.x || b->flow.y != clamped.y || b->flow.z != clamped.z);
+  b->flow = clamped;
   if(persistent.has_value() && b->persistent != *persistent) {
     b->persistent = *persistent;
     changed = true;
@@ -518,8 +550,9 @@ bool WaterVolumes::setBodyViscosity(std::string_view id, float viscosity, std::o
   auto* b = findBody(id);
   if(b == nullptr || !std::isfinite(viscosity) || viscosity < 0.f)
     return false;
-  bool changed = (b->viscosity != viscosity);
-  b->viscosity = viscosity;
+  const float clamped = std::min(viscosity, kMaxViscosity);
+  bool changed = (b->viscosity != clamped);
+  b->viscosity = clamped;
   if(persistent.has_value() && b->persistent != *persistent) {
     b->persistent = *persistent;
     changed = true;
@@ -570,13 +603,19 @@ bool WaterVolumes::setPortState(bool isSink, std::string_view id,
     p->enabled = *enabled;
     changed = true;
     }
-  if(rate.has_value() && p->rate != *rate) {
-    p->rate = *rate;
-    changed = true;
+  if(rate.has_value()) {
+    const float clampedRate = std::min(*rate, kMaxPortRateCmS);
+    if(p->rate != clampedRate) {
+      p->rate = clampedRate;
+      changed = true;
+      }
     }
-  if(flow.has_value() && (p->flow.x != flow->x || p->flow.y != flow->y || p->flow.z != flow->z)) {
-    p->flow = *flow;
-    changed = true;
+  if(flow.has_value()) {
+    const Tempest::Vec3 clampedFlow = sanitizeFlowVec3(*flow);
+    if(p->flow.x != clampedFlow.x || p->flow.y != clampedFlow.y || p->flow.z != clampedFlow.z) {
+      p->flow = clampedFlow;
+      changed = true;
+      }
     }
   if(radius.has_value() && p->radius != *radius) {
     p->radius = *radius;

@@ -206,6 +206,9 @@ struct WaterPortDef final {
 inline constexpr size_t kMaxWaterBodiesPerWorld  = 256;
 inline constexpr size_t kMaxWaterSourcesPerWorld = 512;
 inline constexpr size_t kMaxWaterSinksPerWorld   = 512;
+inline constexpr float  kMaxWaterFlowCmS         = 1.0e5f;
+inline constexpr float  kMaxWaterRateCmS         = 1.0e5f;
+inline constexpr float  kMaxWaterViscosity       = 1.0e4f;
 
 struct WorldWaterDef final {
   std::vector<WaterBodyDef> bodies;

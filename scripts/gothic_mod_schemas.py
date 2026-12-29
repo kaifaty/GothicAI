@@ -23,6 +23,9 @@ DEFAULT_MAX_ERRORS = 50
 MAX_WATER_BODIES_PER_WORLD = 256
 MAX_WATER_SOURCES_PER_WORLD = 512
 MAX_WATER_SINKS_PER_WORLD = 512
+MAX_WATER_FLOW_CM_S = 100000.0
+MAX_WATER_RATE_CM_S = 100000.0
+MAX_WATER_VISCOSITY = 10000.0
 
 
 @lru_cache(maxsize=512)
@@ -406,6 +409,8 @@ def _extract_vec3(
     errors: list[str],
     *,
     positive: bool = False,
+    min_value: float | None = None,
+    max_value: float | None = None,
 ) -> tuple[float, float, float] | None:
     if isinstance(val, list):
         if len(val) != 3:
@@ -420,6 +425,12 @@ def _extract_vec3(
                     ok = False
                 elif positive and fval <= 0.0:
                     errors.append(f"{label}: {path}[{idx}]: value {comp} must be > 0")
+                    ok = False
+                elif min_value is not None and fval < min_value:
+                    errors.append(f"{label}: {path}[{idx}]: value {comp} must be >= {min_value:g}")
+                    ok = False
+                elif max_value is not None and fval > max_value:
+                    errors.append(f"{label}: {path}[{idx}]: value {comp} exceeds maximum {max_value:g}")
                     ok = False
                 else:
                     coords.append(fval)
@@ -442,6 +453,12 @@ def _extract_vec3(
                     ok = False
                 elif positive and fval <= 0.0:
                     errors.append(f"{label}: {path}.{axis}: value {comp} must be > 0")
+                    ok = False
+                elif min_value is not None and fval < min_value:
+                    errors.append(f"{label}: {path}.{axis}: value {comp} must be >= {min_value:g}")
+                    ok = False
+                elif max_value is not None and fval > max_value:
+                    errors.append(f"{label}: {path}.{axis}: value {comp} exceeds maximum {max_value:g}")
                     ok = False
                 else:
                     coords_map[axis] = fval
@@ -498,7 +515,14 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
                     else None
                 )
                 if "flow" in body:
-                    _extract_vec3(body["flow"], f"{b_path}.flow", label, errors)
+                    _extract_vec3(
+                        body["flow"],
+                        f"{b_path}.flow",
+                        label,
+                        errors,
+                        min_value=-MAX_WATER_FLOW_CM_S,
+                        max_value=MAX_WATER_FLOW_CM_S,
+                    )
 
                 for pos_key in ("radius", "half_height"):
                     if pos_key in body:
@@ -509,7 +533,10 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
                             elif num <= 0:
                                 errors.append(f"{label}: {b_path}.{pos_key}: value {num} must be > 0")
 
-                for nonneg_key in ("viscosity", "recovery_rate"):
+                for nonneg_key, max_bound in (
+                    ("viscosity", MAX_WATER_VISCOSITY),
+                    ("recovery_rate", MAX_WATER_RATE_CM_S),
+                ):
                     if nonneg_key in body:
                         num = body[nonneg_key]
                         if isinstance(num, (int, float)) and not isinstance(num, bool):
@@ -517,6 +544,10 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
                                 errors.append(f"{label}: {b_path}.{nonneg_key}: value {num} must be finite")
                             elif num < 0:
                                 errors.append(f"{label}: {b_path}.{nonneg_key}: value {num} must be >= 0")
+                            elif float(num) > max_bound:
+                                errors.append(
+                                    f"{label}: {b_path}.{nonneg_key}: value {num} exceeds maximum {max_bound:g}"
+                                )
 
                 for lvl_key in ("default_level", "level", "min_level", "max_level"):
                     if lvl_key in body:
@@ -618,7 +649,14 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
                 if "pos" in port:
                     _extract_vec3(port["pos"], f"{p_path}.pos", label, errors)
                 if "flow" in port:
-                    _extract_vec3(port["flow"], f"{p_path}.flow", label, errors)
+                    _extract_vec3(
+                        port["flow"],
+                        f"{p_path}.flow",
+                        label,
+                        errors,
+                        min_value=-MAX_WATER_FLOW_CM_S,
+                        max_value=MAX_WATER_FLOW_CM_S,
+                    )
                 if "radius" in port:
                     r_val = port["radius"]
                     if isinstance(r_val, (int, float)) and not isinstance(r_val, bool):
@@ -633,6 +671,10 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
                             errors.append(f"{label}: {p_path}.rate: value {rate_val} must be finite")
                         elif rate_val < 0:
                             errors.append(f"{label}: {p_path}.rate: value {rate_val} must be >= 0")
+                        elif float(rate_val) > MAX_WATER_RATE_CM_S:
+                            errors.append(
+                                f"{label}: {p_path}.rate: value {rate_val} exceeds maximum {MAX_WATER_RATE_CM_S:g}"
+                            )
 
     return errors
 

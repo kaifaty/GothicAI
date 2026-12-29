@@ -2812,13 +2812,15 @@ int main() {
           check(bid>0 && order.remaining==2 && store.gold[0]==50-2*bid &&
                 town.flows[1].orderUnfunded==1 && !store.supply.at(1).remaining,
                 "only a solvent shop can lock both payments");
-          const auto actAtShop = [&](Society::Sim& test, Society::SocialAction action, uint8_t terms) {
-            Society::detail::socialOnPlaceChange(test,5,test.s.place[5],1);
-            test.s.place[5] = 1;
+          const auto actAtShop = [&](Society::Sim& test, Society::SocialAction action, uint8_t terms, uint32_t who=5) {
+            Society::detail::socialOnPlaceChange(test,who,test.s.place[who],1);
+            test.s.place[who] = 1;
             test.s.batch = bmb;
+            test.s.batch.npc[0] = who;
             test.s.batch.menu[0].socialAction = action;
             test.s.batch.menu[0].payloadSlot = terms;
-            Society::act(test,{&bmc,1});
+            const Society::Choice choice{who,0,Society::Chooser::Teacher};
+            Society::act(test,{&choice,1});
             };
           const auto sell = Society::SocialAction::TradeSellGoods;
           const auto field = uint16_t(std::find(market.stateNames.begin(),market.stateNames.end(),"ZS_PICK_FP")-
@@ -2852,6 +2854,82 @@ int main() {
             check(shift.flows[0].orderPaid==bid && shift.flows[5].jobCoinIn==bid && !shift.flows[5].workPay &&
                   ledger.foodCargo[5]==1 && ledger.goodsStock[5]==1 && ledger.merchantFood.at(0)==2,
                   "a stale delivery cannot spend personal cargo or collect a second payment");
+            // One paid hour, one tool and one personal cargo lot. Only initial farming skill varies.
+            const auto hireAtBid = uint8_t(Society::HireBase+bid);
+            for(uint8_t skill:{uint8_t(1),uint8_t(5)}) {
+              auto farm = town;
+              farm.fieldShift = farm.skilledShift = true;
+              auto& ss = farm.s.social;
+              policy.farmingSkill[market.npcs.id[5]] = skill;
+              ss.goodsStock[5] = 2;
+              ss.foodCargo[5] = 1;
+              ss.merchantFood[0] = policy.merchantTargetFood-3;
+              actAtShop(farm,sell,hireAtBid);
+              check(ss.privateJobs.empty(),"a skilled hour must reserve space for two complete lots");
+              ss.merchantFood[0] = 0;
+              actAtShop(farm,sell,hireAtBid);
+              ss.fieldTargets[5] = 4;
+              farm.s.now += 1800;
+              Society::detail::socialOnNeedFilled(farm,5,field,1800);
+              Society::detail::socialOnNeedFilled(farm,5,field,1800);
+              check(ss.careers[5].practice==1800 && !ss.careers[5].experience && !farm.flows[5].jobCoinIn,
+                    "overlapping field intervals count once and remain distinct from cash settlement");
+              if(skill==1) {
+                auto split = farm;
+                split.s.social.fieldTargets[5] = 3;
+                split.s.now += 1800;
+                Society::detail::socialOnNeedFilled(split,5,field,1800);
+                check(split.fieldWork.at({0,3})==189000 && split.fieldWork.at({0,4})==189000 &&
+                      split.flows[5].jobCoinIn==bid && split.s.social.careers[5].experience==1 && !split.flows[5].fieldLots,
+                      "moving between fields preserves both half lots and pays for the full hour");
+                auto relay = farm;
+                Society::syncActor(relay,5,{1,true});
+                auto& crew = relay.s.social;
+                check(relay.fieldWork.at({0,4})==189000 && !crew.merchantFood.at(0) && relay.flows[5].jobCoinIn==bid/2,
+                      "the employer keeps a half lot at the field after the first worker leaves");
+                actAtShop(relay,sell,hireAtBid,6);
+                crew.fieldTargets[6] = 4;
+                relay.s.now += 1800;
+                Society::detail::socialOnNeedFilled(relay,6,field,1800);
+                Society::syncActor(relay,6,{1,true});
+                check(crew.merchantFood.at(0)==2 && relay.flows[6].fieldLots==1 && !relay.flows[6].jobDone &&
+                      crew.careers[6].practice==1800 && relay.flows[6].jobCoinIn==bid/2,
+                      "a replacement finishes the employer's lot without inheriting the first worker's practice");
+                }
+              farm.s.now += 1800;
+              Society::detail::socialOnNeedFilled(farm,5,field,1800);
+              Society::detail::socialOnNeedFilled(farm,5,field,3600);
+              actAtShop(farm,sell,Society::DeliverJob);
+              const int lots = skill==1 ? 1 : 2;
+              check(ss.careers[5].experience==1 && !ss.careers[5].practice && ss.goodsStock[5]==2 && ss.foodCargo[5]==1 &&
+                    farm.flows[5].jobCoinIn==bid && farm.flows[5].jobDone==1 && farm.flows[5].fieldLots==lots &&
+                    farm.flows[0].goodsReceived==lots && ss.merchantFood.at(0)==2*lots,
+                    "one hour grants one wage and one practice credit without taking cargo or converting tools");
+              if(skill==1) {
+                auto next = farm;
+                actAtShop(next,sell,hireAtBid);
+                next.s.social.fieldTargets[5] = 3;
+                next.s.now += 3600;
+                Society::detail::socialOnNeedFilled(next,5,field,3600);
+                check(next.s.social.careers[5].experience==2 && next.fieldWork.at({0,3})==54000 &&
+                      next.flows[5].fieldLots==2 && next.flows[5].jobCoinIn==2*bid,
+                      "the next hour at a different field uses the worker's level two rate");
+                }
+              // Synthetic demand: a separate customer requests two or four meals at the posted prices.
+              for(int demand:{2,4}) {
+                auto sales = farm;
+                sales.s.social.gold[6] = 40;
+                for(int meal=0; meal<demand; ++meal)
+                  actAtShop(sales,Society::SocialAction::TradeBuyMeal,0,6);
+                const auto& shop = sales.flows[0];
+                const int sold = std::min(demand,2*lots);
+                check(bid==7 && shop.shopMeals==sold && shop.shopRevenue==7*sold && shop.salesTax==sold &&
+                      shop.shopRevenue-shop.salesTax-shop.orderPaid==6*sold-bid &&
+                      sales.s.social.merchantFood.at(0)==2*lots-sold && !shop.shopSpoiled,
+                      "extra output increases realized margin only when a buyer takes it");
+                }
+              }
+            policy.farmingSkill.erase(market.npcs.id[5]);
             // Same prepaid hour, with zero, one or two ready portions in the quote.
             for(uint8_t portions=0; portions<=2; ++portions) {
               auto village = market;

@@ -11,6 +11,58 @@
 
 namespace modkit {
 
+namespace {
+
+constexpr float kMaxWaterFlowCmS   = 1.0e5f;
+constexpr float kMaxWaterRateCmS   = 1.0e5f;
+constexpr float kMaxWaterViscosity = 1.0e4f;
+
+bool validateWaterOpBounds(const TxWaterOp& op, std::string& error) {
+  if(op.hasLevel && !std::isfinite(op.level)) {
+    error = "set_water_level: level must be finite";
+    return false;
+    }
+  if(op.hasFlow) {
+    if(!std::isfinite(op.flow.x) || !std::isfinite(op.flow.y) || !std::isfinite(op.flow.z)) {
+      error = "water flow must be a finite vec3";
+      return false;
+      }
+    if(std::fabs(op.flow.x) > kMaxWaterFlowCmS ||
+       std::fabs(op.flow.y) > kMaxWaterFlowCmS ||
+       std::fabs(op.flow.z) > kMaxWaterFlowCmS) {
+      error = "water flow magnitude exceeds max limit (100000 cm/s)";
+      return false;
+      }
+    }
+  if(op.hasViscosity) {
+    if(!std::isfinite(op.viscosity) || op.viscosity < 0.f) {
+      error = "set_water_viscosity: viscosity must be finite and >= 0";
+      return false;
+      }
+    if(op.viscosity > kMaxWaterViscosity) {
+      error = "set_water_viscosity: viscosity exceeds max limit (10000)";
+      return false;
+      }
+    }
+  if(op.hasRate) {
+    if(!std::isfinite(op.rate) || op.rate < 0.f) {
+      error = "water port rate must be finite and >= 0";
+      return false;
+      }
+    if(op.rate > kMaxWaterRateCmS) {
+      error = "water port rate exceeds max limit (100000 cm/s)";
+      return false;
+      }
+    }
+  if(op.hasRadius && (!std::isfinite(op.radius) || op.radius <= 0.f)) {
+    error = "water port radius must be finite and > 0";
+    return false;
+    }
+  return true;
+  }
+
+} // namespace
+
 void TxPlan::addConsumeItem(EntityId entity, std::string itemId, uint32_t count,
                             std::optional<float> minQuality, std::optional<float> minTemperature) {
   Op op;
@@ -1036,7 +1088,8 @@ bool TxPlan::validate(const IWorldAdapter& world, const ContentRegistry& registr
           error = "water op index out of bounds";
           return false;
           }
-        if(!world.validateWaterOp(waterOps[op.count], registry, error))
+        if(!validateWaterOpBounds(waterOps[op.count], error) ||
+           !world.validateWaterOp(waterOps[op.count], registry, error))
           return false;
         break;
         }
@@ -1049,7 +1102,8 @@ bool TxPlan::validate(const IWorldAdapter& world, const ContentRegistry& registr
       seenWater[op.count] = true;
     }
   for(size_t i = 0; i < waterOps.size(); ++i) {
-    if(!seenWater[i] && !world.validateWaterOp(waterOps[i], registry, error))
+    if(!seenWater[i] && (!validateWaterOpBounds(waterOps[i], error) ||
+                         !world.validateWaterOp(waterOps[i], registry, error)))
       return false;
     }
   return true;

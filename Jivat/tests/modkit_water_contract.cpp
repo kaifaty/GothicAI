@@ -310,6 +310,44 @@ void testPhysicsWaterVolumes() {
     const auto radialVel = dyn.waterVelocityAt({300.f, 50.f, 0.f}, 150.f);
     // dist = 50 -> weight = 0.5, radial outward +x = 100 * 0.5 = 50 cm/s + body.flow.x (10) = 60 cm/s = 0.60 m/s
     CHECK(std::fabs(radialVel.velocityMs.x - 0.60f) < 1e-4f);
+
+    // Overlapping enabled sources with max flow (1e5 cm/s) stay finite and clamped <= 1e5 cm/s.
+    {
+      DynamicWorld boundedDyn(nullptr, makeFlatFloorMesh(-200.f, 500.f));
+      WaterVolumes::Body maxBody;
+      maxBody.id           = "phys:max_flow_pool";
+      maxBody.shape        = WaterVolumes::Shape::Box;
+      maxBody.center       = {0.f, 100.f, 0.f};
+      maxBody.halfExtents  = {400.f, 100.f, 400.f};
+      maxBody.defaultLevel = 150.f;
+      maxBody.level        = 150.f;
+      maxBody.minLevel     = 0.f;
+      maxBody.maxLevel     = 200.f;
+      maxBody.flow         = {WaterVolumes::kMaxFlowComponentCmS, 0.f, 0.f};
+
+      WaterVolumes::Port s1;
+      s1.id      = "phys:max_src1";
+      s1.bodyId  = "phys:max_flow_pool";
+      s1.pos     = {0.f, 50.f, 0.f};
+      s1.radius  = 200.f;
+      s1.flow    = {WaterVolumes::kMaxFlowComponentCmS, 0.f, 0.f};
+      s1.enabled = true;
+
+      WaterVolumes::Port s2 = s1;
+      s2.id                 = "phys:max_src2";
+
+      boundedDyn.waterVolumes().setBodiesAndPorts({maxBody}, {s1, s2}, {});
+      const auto maxSample = boundedDyn.waterVolumes().sample({0.f, 50.f, 0.f});
+      CHECK(maxSample.submerged);
+      CHECK(std::isfinite(maxSample.flowCmS.x) && std::isfinite(maxSample.flowCmS.y) && std::isfinite(maxSample.flowCmS.z));
+      CHECK(std::fabs(maxSample.flowCmS.x) <= WaterVolumes::kMaxFlowComponentCmS + 1e-3f);
+      CHECK(std::fabs(maxSample.flowCmS.x - WaterVolumes::kMaxFlowComponentCmS) < 1e-2f);
+
+      const auto maxVel = boundedDyn.waterVelocityAt({0.f, 50.f, 0.f}, 150.f);
+      CHECK(std::isfinite(maxVel.velocityMs.x) && std::isfinite(maxVel.velocityMs.y) && std::isfinite(maxVel.velocityMs.z));
+      CHECK(std::fabs(maxVel.velocityMs.x) <= WaterVolumes::kMaxFlowComponentCmS * 0.01f + 1e-3f);
+      CHECK(std::fabs(maxVel.velocityMs.x - 1000.f) < 1e-1f);
+    }
   }
 
   // 1b. Viscosity 1.0 baseline vs viscosity 6.0 drag on dynamic wood boxes.
@@ -1042,6 +1080,41 @@ void testValidationErrorsFileAndField() {
     }]
   })", "data/worlds.json", "worlds[0].water.bodies[1].id");
 
+  // Excessive flow, rate, and viscosity bounds
+  expectLoadFail("excessive_body_flow", R"({
+    "worlds": [{
+      "id": "wval:w",
+      "water": { "bodies": [{ "id": "wval:b", "shape": "box", "center": [0,0,0], "half_extents": [10,10,10], "level": 0, "flow": [3e38, 0, 0] }] }
+    }]
+  })", "data/worlds.json", "worlds[0].water.bodies[0].flow");
+
+  expectLoadFail("excessive_body_viscosity", R"({
+    "worlds": [{
+      "id": "wval:w",
+      "water": { "bodies": [{ "id": "wval:b", "shape": "box", "center": [0,0,0], "half_extents": [10,10,10], "level": 0, "viscosity": 1e5 }] }
+    }]
+  })", "data/worlds.json", "worlds[0].water.bodies[0].viscosity");
+
+  expectLoadFail("excessive_source_rate", R"({
+    "worlds": [{
+      "id": "wval:w",
+      "water": {
+        "bodies": [{ "id": "wval:b", "shape": "box", "center": [0,0,0], "half_extents": [10,10,10], "level": 0 }],
+        "sources": [{ "id": "wval:s", "body_id": "wval:b", "pos": [0,0,0], "radius": 10, "rate": 3e38 }]
+      }
+    }]
+  })", "data/worlds.json", "worlds[0].water.sources[0].rate");
+
+  expectLoadFail("excessive_source_flow", R"({
+    "worlds": [{
+      "id": "wval:w",
+      "water": {
+        "bodies": [{ "id": "wval:b", "shape": "box", "center": [0,0,0], "half_extents": [10,10,10], "level": 0 }],
+        "sources": [{ "id": "wval:s", "body_id": "wval:b", "pos": [0,0,0], "radius": 10, "flow": [3e38, 0, 0] }]
+      }
+    }]
+  })", "data/worlds.json", "worlds[0].water.sources[0].flow");
+
   // Per-world water count caps (bodies <= 256, sources <= 512, sinks <= 512)
   {
     std::string bodiesJson = R"({"worlds":[{"id":"wval:w","water":{"bodies":[)";
@@ -1224,6 +1297,14 @@ events.on("wapi:test_range_reject", function()
   state.set("range_err", err or "")
 end)
 
+events.on("wapi:test_flow_bound_reject", function()
+  local ok: boolean, err: string? = world.transaction(function(tx)
+    tx:set_water_flow("wapi:pool", { x = 3e38, y = 0, z = 0 })
+  end)
+  state.set("flow_bound_ok", ok)
+  state.set("flow_bound_err", err or "")
+end)
+
 events.on("wapi:test_atomic_rollback", function()
   local ok: boolean, err: string? = world.transaction(function(tx)
     tx:set_water_level("wapi:pool", 150.0, { persistent = true })
@@ -1287,6 +1368,13 @@ end)
   CHECK(!std::get<std::string>(*st.get("wapi", "range_err")).empty());
   CHECK(host.statuses()[0].faultCount == 0);
   CHECK(std::fabs(world.waterBody("wapi:pool")->level - 80.f) < 1e-3f);
+
+  // 5b2. Out-of-range tx:set_water_flow rejects with (false, err) and zero script faults.
+  host.emitEvent(world, modkit::ModEvent{"wapi:test_flow_bound_reject", {}});
+  CHECK(st.get("wapi", "flow_bound_ok") == modkit::ItemPropValue(false));
+  CHECK(!std::get<std::string>(*st.get("wapi", "flow_bound_err")).empty());
+  CHECK(host.statuses()[0].faultCount == 0);
+  CHECK(std::fabs(world.waterBody("wapi:pool")->flow.x) < 1e-3f);
 
   // 5c. Atomic rollback on multi-op failure leaves all water bodies/ports untouched.
   host.emitEvent(world, modkit::ModEvent{"wapi:test_atomic_rollback", {}});

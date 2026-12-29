@@ -19,6 +19,7 @@
 #include "physics/physicsdemand.h"
 #include "physics/physicsnoise.h"
 #include "physics/livewater.h"
+#include "physics/waterimpact.h"
 #include "physics/watervelocityfield.h"
 #include "physics/charactervirtualdiagnostics.h"
 #include <Jolt/Physics/Body/BodyID.h>
@@ -283,7 +284,7 @@ class CollisionWorld final {
     void setStreams(std::shared_ptr<WaterfallStream> value) { streams=std::move(value); }
     WaterfallStream* waterfall() const { return streams.get(); }
     const auto& flowBodies() const { return flowContacts; }
-    std::vector<Tempest::Vec3> takeSplashes() { return std::exchange(liveSplashes,{}); }
+    std::vector<WaterImpact> takeWaterImpacts() { return std::exchange(waterImpacts,{}); }
     bool buoyancyEnabled() const;
     void setItemWakeEnabled(bool enabled);
     void setItemDeepestContactEnabled(bool enabled);
@@ -566,7 +567,7 @@ class CollisionWorld final {
     std::function<void(CollisionBody&,float,const Tempest::Vec3&,std::string_view)> bodyImpact;
     std::function<bool(const Tempest::Vec3&,float,float&)> waterSurface;
     std::vector<FlowBody> flowContacts;
-    std::vector<Tempest::Vec3> liveSplashes; // since they were last taken
+    std::vector<WaterImpact> waterImpacts; // since they were last taken
     std::shared_ptr<WaterfallStream> streams;
     std::shared_ptr<const WaterVelocityField> waterField;
     std::shared_ptr<const WaterMap> rivers;

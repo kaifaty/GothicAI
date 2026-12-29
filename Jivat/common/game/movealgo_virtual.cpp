@@ -126,7 +126,7 @@ bool MoveAlgo::tickCharacterVirtual(uint64_t dt, const Tempest::Vec3& displaceme
       const bool splash = !moved.grounded || moved.velocity.y<-30.f;
       setState(Swim);
       if(splash)
-        emitWaterSplash(water);
+        emitWaterSound();
       return true;
       }
     if(ground+chest<water && !npc.hasSwimAnimations()) {

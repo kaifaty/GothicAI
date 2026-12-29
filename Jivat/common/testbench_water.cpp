@@ -489,8 +489,11 @@ void waterTorch(Water& state,World& world,Npc& player) {
     ",\"torch_burning\":true,\"surface_cm\":"+ragdollVector(surface)+",\"bodies\":"+waterRows(state,world));
   }
 
-// A crate falls three metres into the water beside the settled barrel.
-void waterDrop(Water& state,World& world) {
+// A crate, a barrel or a stone falls into the water beside the settled barrel.
+void waterDrop(Water& state,World& world,Npc& player,std::string_view what,float height) {
+  if((what!="crate" && what!="barrel" && what!="stone") || !(height>=50.f && height<=2000.f)) {
+    arenaAbort("water drop expects crate, barrel or stone and 50..2000 cm");return;
+    }
   const auto bodies=world.physic()->waterBodySnapshot();
   const auto barrel=std::ranges::find_if(bodies,[&](const auto& body) {
     return state.labels[body.id]=="barrel" || state.labels[body.parentId]=="barrel";
@@ -498,18 +501,34 @@ void waterDrop(Water& state,World& world) {
   if(state.caseName!="deep" || barrel==bodies.end()) {arenaAbort("water drop requires the deep-water fixture");return;}
   const auto at=movablePosition(barrel->transform);
   Vec3 surface;
-  for(unsigned angle=0;angle<32;++angle) {
-    const auto probe=at+Vec3(std::cos(float(angle)*float(M_PI)/16.f)*250.f,0,std::sin(float(angle)*float(M_PI)/16.f)*250.f);
+  for(unsigned i=0;i<96;++i) {
+    const float angle=float(i%32)*float(M_PI)/16.f,distance=250.f+float(i/32)*200.f;
+    const auto probe=at+Vec3(std::cos(angle),0,std::sin(angle))*distance;
     if(!waterProbe(world,probe,220.f,6000.f,surface) || std::ranges::any_of(bodies,[&](const auto& body) {
          auto delta=movablePosition(body.transform)-surface;delta.y=0;
          return waterOwns(state,body) && delta.quadLength()<200.f*200.f;
          }))continue;
-    const auto id=destructionAdd(world,"NW_HARBOUR_CRATE_01.3DS",surface+Vec3(0,300,0));
-    if(!id) {arenaAbort("water drop crate insertion failed");return;}
-    const auto wake=world.physic()->applyMovableVobImpulse(surface+Vec3(0,350,0),100.f,[](const Vec3&,float mass) {
-      return Vec3(0,-.1f*mass,0);
-      });
-    if(wake!=1) {arenaAbort("water drop crate did not fall alone");return;}
+    uintptr_t id=0;
+    if(what=="stone") {
+      auto symbol=world.rules().findItemInstance("ITMI_STONE");
+      if(!symbol)symbol=world.rules().findItemInstance("ITMI_NUGGET");
+      auto matrix=Matrix4x4::mkIdentity();matrix.translate(surface+Vec3(0,height,0));
+      auto* item=symbol ? world.addItemDyn(*symbol,matrix,world.npcId(&player)) : nullptr;
+      if(!item) {arenaAbort("water drop stone insertion failed");return;}
+      state.items.push_back(item);
+      for(const auto& body:world.physic()->waterBodySnapshot())
+        if(body.category==DynamicWorld::C_Item &&
+           std::ranges::none_of(bodies,[&](const auto& previous){return previous.id==body.id;}))
+          id=body.id;
+      if(!id) {arenaAbort("water drop stone has no native dynamic body");return;}
+      } else {
+      id=destructionAdd(world,what=="crate" ? "NW_HARBOUR_CRATE_01.3DS" : "NW_HARBOUR_BARREL_01.3DS",surface+Vec3(0,height,0));
+      if(!id) {arenaAbort("water drop insertion failed");return;}
+      const auto wake=world.physic()->applyMovableVobImpulse(surface+Vec3(0,height+50.f,0),100.f,[](const Vec3&,float mass) {
+        return Vec3(0,-.1f*mass,0);
+        });
+      if(wake!=1) {arenaAbort("water drop body did not fall alone");return;}
+      }
     state.ids.insert(id);state.labels[id]="dropped";
     lookFrom(at+Vec3(-420,260,-420),(at+surface)*.5f);
     event("water_drop","\"surface_cm\":"+ragdollVector(surface)+",\"bodies\":"+waterRows(state,world));
@@ -1337,7 +1356,8 @@ bool waterCommand(Water& waterState,const WaterContext& context,const std::vecto
   else if(c=="water-bodies" && a.size()==3 && a[1]=="loot-ready")waterBodiesLootReady(waterState,w,pl,a[2]);
   else if(c=="water-bodies" && a.size()==2 && a[1]=="loot")waterBodiesLoot(waterState,context,w,pl,ctrl);
   else if(c=="water" && a.size()==2 && a[1]=="torch")waterTorch(waterState,w,pl);
-  else if(c=="water" && a.size()==2 && a[1]=="drop")waterDrop(waterState,w);
+  else if(c=="water" && a.size()>=2 && a.size()<=4 && a[1]=="drop")
+    waterDrop(waterState,w,pl,a.size()>2 ? std::string_view(a[2]) : "crate",a.size()>3 ? std::stof(std::string(a[3])) : 300.f);
   else if(c=="water" && a.size()==3 && a[1]=="checkpoint")waterCheckpoint(waterState,context,w,a[2]);
   else if(c=="water" && a.size()==3 && a[1]=="initial")waterInitial(waterState,context,w,pl,ctrl,a[2]);
   else if(c=="water" && a.size()==2 && a[1]=="push-ready")prepareWaterSpell(waterState,context,w,pl,true);
