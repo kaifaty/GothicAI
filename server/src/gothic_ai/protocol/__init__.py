@@ -228,7 +228,6 @@ from .story import (
     TriggerFired,
 )
 
-
 GameMessage = Annotated[
     Hello
     | SvmLine
