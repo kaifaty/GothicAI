@@ -1528,10 +1528,20 @@ void World::loadWaterState(SaveArchive& fin) {
     fin.read(magic, schema, savedWorld);
     if(magic != 0x31545757u || (schema != 1u && schema != 2u))
       return;
+    constexpr size_t kMaxWorldStateBodies = modkit::kMaxWaterBodiesPerWorld * 2u;
+    constexpr size_t kMaxWorldStatePorts  = (modkit::kMaxWaterSourcesPerWorld + modkit::kMaxWaterSinksPerWorld) * 2u;
+    const uint64_t minBodyBytes = (schema >= 2u) ? 29ull : 25ull;
+    const uint64_t minPortBytes = (schema >= 2u) ? 31ull : 27ull;
+
     modkit::WaterOverrideState homeState;
     modkit::WaterOverrideState neighbourState;
     uint32_t bodyCount = 0;
     fin.read(bodyCount);
+    if(size_t(bodyCount) > kMaxWorldStateBodies ||
+       uint64_t(bodyCount) * minBodyBytes > fin.remainingBytes()) {
+      Tempest::Log::e("water state load: invalid body count");
+      return;
+      }
     for(uint32_t i = 0; i < bodyCount; ++i) {
       modkit::WaterBodyOverride b;
       uint32_t ownerTag = 0;
@@ -1551,6 +1561,11 @@ void World::loadWaterState(SaveArchive& fin) {
       }
     uint32_t portCount = 0;
     fin.read(portCount);
+    if(size_t(portCount) > kMaxWorldStatePorts ||
+       uint64_t(portCount) * minPortBytes > fin.remainingBytes()) {
+      Tempest::Log::e("water state load: invalid port count");
+      return;
+      }
     for(uint32_t i = 0; i < portCount; ++i) {
       modkit::WaterPortOverride p;
       uint32_t ownerTag = 0;

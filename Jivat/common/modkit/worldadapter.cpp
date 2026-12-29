@@ -1874,6 +1874,9 @@ bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
   else if(const WorldDef* wdefFile = registry.findWorldByFile(currentWorldId); wdefFile != nullptr)
     hydrateWaterFromDef(wdefFile->water);
 
+  constexpr size_t kMaxWaterOverrideWorlds = 512u;
+  constexpr size_t kMaxWaterPortsPerWorld  = kMaxWaterSourcesPerWorld + kMaxWaterSinksPerWorld;
+
   auto readWorldStateEntry = [&](std::string_view entryName, std::string& outWorld, WaterOverrideState& outState) -> bool {
     if(!fin.setEntry(entryName))
       return true;
@@ -1885,6 +1888,9 @@ bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
         return false;
       uint32_t bodyCount = 0;
       fin.read(bodyCount);
+      if(size_t(bodyCount) > kMaxWaterBodiesPerWorld ||
+         uint64_t(bodyCount) * 25ull > fin.remainingBytes())
+        return false;
       outState.bodies.reserve(bodyCount);
       for(uint32_t i = 0; i < bodyCount; ++i) {
         WaterBodyOverride b;
@@ -1898,6 +1904,9 @@ bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
         }
       uint32_t portCount = 0;
       fin.read(portCount);
+      if(size_t(portCount) > kMaxWaterPortsPerWorld ||
+         uint64_t(portCount) * 27ull > fin.remainingBytes())
+        return false;
       outState.ports.reserve(portCount);
       for(uint32_t i = 0; i < portCount; ++i) {
         WaterPortOverride p;
@@ -1954,10 +1963,18 @@ bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
       fin.read(magic, schema, worldCount);
       if(magic != 0x314F5747u || schema != 1u)
         return false;
+      if(size_t(worldCount) > kMaxWaterOverrideWorlds ||
+         uint64_t(worldCount) * 12ull > fin.remainingBytes())
+        return false;
       for(uint32_t wi = 0; wi < worldCount; ++wi) {
         std::string worldKey;
         uint32_t bodyCount = 0;
         fin.read(worldKey, bodyCount);
+        if(size_t(bodyCount) > kMaxWaterBodiesPerWorld ||
+           uint64_t(bodyCount) * 29ull > fin.remainingBytes()) {
+          waterOverrides_.clear();
+          return false;
+          }
         WaterOverrideState state;
         state.bodies.reserve(bodyCount);
         for(uint32_t bi = 0; bi < bodyCount; ++bi) {
@@ -1970,6 +1987,11 @@ bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
           }
         uint32_t portCount = 0;
         fin.read(portCount);
+        if(size_t(portCount) > kMaxWaterPortsPerWorld ||
+           uint64_t(portCount) * 31ull > fin.remainingBytes()) {
+          waterOverrides_.clear();
+          return false;
+          }
         state.ports.reserve(portCount);
         for(uint32_t pi = 0; pi < portCount; ++pi) {
           WaterPortOverride p;

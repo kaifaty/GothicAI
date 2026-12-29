@@ -1113,6 +1113,42 @@ end)
     CHECK(aPers.has_value() && std::fabs(aPers->level - 25.f) < 1e-3f && !aPers->persistent);
   }
 
+  // PRRT_kwDOVE4YF87KHbMH: reject crafted saves with oversized water override/state counts before reserve.
+  {
+    std::vector<uint8_t> badWorldState;
+    {
+      Tempest::MemWriter writer(badWorldState);
+      Serialize fout(writer);
+      fout.setEntry("worlds/WORLD_A.ZEN/water-state");
+      fout.write(uint32_t(0x31545757u), uint16_t(1u), std::string("WORLD_A.ZEN"), uint32_t(1000000u));
+    }
+    Tempest::MemReader r1(badWorldState);
+    Serialize fin1(r1);
+    CHECK(!world3.loadWaterSnapshot(fin1));
+
+    std::vector<uint8_t> badOverridesWorlds;
+    {
+      Tempest::MemWriter writer(badOverridesWorlds);
+      Serialize fout(writer);
+      fout.setEntry("game/water-overrides");
+      fout.write(uint32_t(0x314F5747u), uint16_t(1u), uint32_t(1000000u));
+    }
+    Tempest::MemReader r2(badOverridesWorlds);
+    Serialize fin2(r2);
+    CHECK(!world3.loadWaterSnapshot(fin2));
+
+    std::vector<uint8_t> badOverridesBodies;
+    {
+      Tempest::MemWriter writer(badOverridesBodies);
+      Serialize fout(writer);
+      fout.setEntry("game/water-overrides");
+      fout.write(uint32_t(0x314F5747u), uint16_t(1u), uint32_t(1u), std::string("WORLD_A.ZEN"), uint32_t(1000000u));
+    }
+    Tempest::MemReader r3(badOverridesBodies);
+    Serialize fin3(r3);
+    CHECK(!world3.loadWaterSnapshot(fin3));
+  }
+
   // PRRT_kwDOVE4YF87KE0rw: resetting an inactive parked world body followed by persistent set_water_level
   // must clear previously parked viscosity/flow back to data defaults (1.0 and {0, 0, 0}).
   {
