@@ -1070,6 +1070,13 @@ void testRainRings() {
     require(std::abs(now - before) < 0.25f*close, "without a leap in between");
     before = now;
     }
+  float white = 0.f, spots = 0.f;
+  for(int i = 0; i < 6400; ++i) {
+    const Vec2 at(float(i%80)*0.031f, float(i/80)*0.029f);
+    spots = std::max(spots, rainSeen(at, {}, 60.7f*RainCycle, 1.f, 0.005f).z);
+    white = std::max(white, rainSeen(at, {}, 60.7f*RainCycle, 1.f, 0.025f).z);
+    }
+  require(spots == 0.f && white > 0.1f, "white crowns only where they are fine");
   require(mean(1.f) == 0.f, "and not where a pixel is wider than a ring");
   }
 
