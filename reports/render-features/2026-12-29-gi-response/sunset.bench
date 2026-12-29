@@ -1,0 +1,55 @@
+# @world NEWWORLD.ZEN
+seed 73013
+cheat god
+overlay off
+ui off
+view full
+cam lift off
+
+set time 21 26
+goto NW_CITY_HABOUR_POOR_AREA_HUT_01_IN
+clear 3000
+watch player
+cam look 110
+cam world 180 170 0
+wait 10000
+cam hold
+wait 100
+shot sky0
+wait 2000
+shot sky1
+wait 2000
+shot sky2
+wait 2000
+shot sky3
+wait 2000
+shot sky4
+wait 2000
+shot sky5
+wait 2000
+shot sky6
+wait 2000
+shot sky7
+wait 2000
+shot sky8
+wait 2000
+shot sky9
+wait 2000
+shot sky10
+wait 2000
+shot sky11
+wait 2000
+shot sky12
+wait 2000
+shot sky13
+wait 2000
+shot sky14
+wait 2000
+shot sky15
+wait 2000
+shot sky16
+wait 2000
+shot sky17
+wait 2000
+shot sky18
+wait 300

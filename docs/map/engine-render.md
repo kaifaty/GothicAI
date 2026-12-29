@@ -1,5 +1,7 @@
 ## Engine rendering, materials and lighting
 
+[GI response to gameplay and changes in sunlight](../../reports/render-features/2026-12-29-gi-response/README.md)
+
 [Near and far probe light by hit distance](../../reports/render-features/2026-12-29-gather-distance/README.md)
 
 [Incident radiance on screen gather rays](../../reports/render-features/2026-12-28-gather-radiance/README.md)

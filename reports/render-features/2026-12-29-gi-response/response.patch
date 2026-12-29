@@ -1,0 +1,97 @@
+diff --git a/Jivat/common/graphics/renderer.cpp b/Jivat/common/graphics/renderer.cpp
+index da3306599..5b0aa7ecf 100644
+--- a/Jivat/common/graphics/renderer.cpp
++++ b/Jivat/common/graphics/renderer.cpp
+@@ -1,5 +1,7 @@
+ #include "renderer.h"
+ #include "resources.h"
++#include "lightgroup.h"
++LightGroup::Light* testLamp = nullptr;
+ #include "settings.h"
+ #include "gameservices.h"
+ #include "renderer_internal.h"
+@@ -1054,6 +1056,13 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
+     } else {
+     cmd.setFramebuffer({{sceneLinear, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+     }
++  if(taa.shot && std::getenv("JIVAT_LINEAR_SHOT")!=nullptr) {
++    cmd.setFramebuffer({{linearProbeShot, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++    drawAmbient(cmd, wview);
++    cmd.setFramebuffer({{directShot, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++    drawLights(cmd, wview);
++    cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++    }
+   drawAmbient(cmd, wview);
+   drawLights(cmd, wview);
+   drawSky(cmd, wview);
+@@ -1567,6 +1576,10 @@ Tempest::Attachment Renderer::screenshoot(uint8_t frameId, Tempest::Attachment&&
+   {
+   auto enc = cmd.startEncoding(device);
+   taa.shot = true;
++  if(std::getenv("JIVAT_LINEAR_SHOT")!=nullptr && linearProbeShot.size()!=sceneLinear.size())
++    linearProbeShot = device.attachment(TextureFormat::RGBA16F, sceneLinear.size());
++  if(std::getenv("JIVAT_LINEAR_SHOT")!=nullptr && directShot.size()!=sceneLinear.size())
++    directShot = device.attachment(TextureFormat::RGBA16F, sceneLinear.size());
+   captureLandscapeDepth = landscapeCoverage!=nullptr;
+   draw(img,enc,frameId,*wview,*camera);
+   captureLandscapeDepth = false;
+@@ -1575,6 +1588,25 @@ Tempest::Attachment Renderer::screenshoot(uint8_t frameId, Tempest::Attachment&&
+
+   auto sync = device.submit(cmd);
+   sync.wait();
++  if(std::getenv("JIVAT_LINEAR_SHOT")!=nullptr) {
++    static unsigned id = 0;
++    const auto& src = settings.pathTraceEnabled ? pt.frame : linearProbeShot;
++    const auto frame = device.readPixels(textureCast<const Texture2d&>(src));
++    const auto file = std::string("linear-")+std::to_string(++id)+".rgba16f";
++    std::ofstream out(file,std::ios::binary);
++    out.write(reinterpret_cast<const char*>(frame.data()),frame.dataSize());
++    Log::i("linear: ",file," ",frame.w(),"x",frame.h()," PT frames ",pt.numFrames);
++    if(!settings.pathTraceEnabled) {
++      auto direct = device.readPixels(directShot);
++      std::ofstream d("direct-"+std::to_string(id)+".rgba16f",std::ios::binary);
++      d.write(reinterpret_cast<const char*>(direct.data()),direct.dataSize());
++      Log::i("lamp: shot ",id," frame ",gi.frame," time ",gi.dayTime);
++      if(testLamp!=nullptr && std::getenv("LAMP_EVENTS")!=nullptr) {
++        if(id==1) testLamp->setPosition(115.f,150.f,135.f);
++        if(id==11) testLamp->setEnabled(false);
++        }
++      }
++    }
+   if(landscapeCoverage!=nullptr) {
+     const auto depth = device.readPixels(landscapeDepth);
+     *landscapeCoverage = Pixmap(depth.w(),depth.h(),TextureFormat::RGBA8);
+diff --git a/Jivat/common/graphics/renderer.h b/Jivat/common/graphics/renderer.h
+index e330b981b..392051827 100644
+--- a/Jivat/common/graphics/renderer.h
++++ b/Jivat/common/graphics/renderer.h
+@@ -448,6 +448,7 @@ class Renderer final {
+     RenderGraph::TransientPool transientPool;
+     RenderGraph::FrameGraph    frameGraph;
+
++    Tempest::Attachment       linearProbeShot, directShot;
+     Tempest::Attachment       sceneLinear;
+     // bloom chain (6 levels: half..1/64): acquired transiently from transientPool in drawBloom;
+     // level 0 stays in bloomOutput until tonemapping mixes it in, levels 1..5 alias immediately.
+diff --git a/Jivat/common/world/scenecomponents.cpp b/Jivat/common/world/scenecomponents.cpp
+index 4fcc72f79..9703d6e58 100644
+--- a/Jivat/common/world/scenecomponents.cpp
++++ b/Jivat/common/world/scenecomponents.cpp
+@@ -35,6 +35,8 @@
+
+ using namespace Tempest;
+
++extern LightGroup::Light* testLamp;
++
+ namespace {
+ using namespace WorldEntities;
+
+@@ -349,6 +351,8 @@ void SceneComponents::place(const WorldEntities::Component& component,const Matr
+     const auto* extra=dynamic_cast<const WorldEntities::LampExtra*>(source);
+     const auto p=extra && source->lamp ? *source->lamp : preset(*spec);
+     auto& light=e.handle.emplace<LightGroup::Light>(world.addLight(p));
++    if(spec->name=="probe_lamp")
++      testLamp=&light;
+     static const WorldEntities::LampExtra defaults;
+     const auto& lamp=extra ? *extra : defaults;
+     e.offset={lamp.offsetCm[0],lamp.offsetCm[1],lamp.offsetCm[2]};
