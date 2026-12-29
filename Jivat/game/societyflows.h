@@ -428,7 +428,7 @@ class FlowReport {
         << ',' << (gold ? weighted/(double(n)*double(gold)) : 0.0) << ',' << hungry << ',' << worst;
     out << ',';
     if(world) {
-      out << s.treasuryGold;
+      out << s.treasuryGold+sim.counter.reserved;
       shifts = &durations;
       }
     if(shifts)
@@ -448,7 +448,7 @@ class FlowReport {
       }
     out << ',';
     if(world)
-      out << s.treasuryGold-treasury-sum.treasuryDelta(sim.world->config.social.strictEconomy);
+      out << s.treasuryGold+sim.counter.reserved-treasury-sum.treasuryDelta(sim.world->config.social.strictEconomy);
     out << ',' << homes.members << ',' << homes.brokeWithAccess;
     // Households can span roles and districts. Never attribute the pool to an arbitrary member.
     if(world)
@@ -647,7 +647,7 @@ class FlowReport {
           if(day>0)
             poorDays[i] = now.gold<config.baseMealPrice ? poorDays[i]+1 : 0;
           }
-        if(expected!=sim.s.social.treasuryGold)
+        if(expected!=sim.s.social.treasuryGold+sim.counter.reserved)
           throw std::runtime_error("treasury flow mismatch at day "+std::to_string(day));
         if(freshness.is_open())
           writeFreshness(sim,day);

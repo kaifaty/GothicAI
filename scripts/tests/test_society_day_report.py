@@ -245,6 +245,7 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
         ("inherit", ["--profile", "experimental"], "relay"),
         ("shelf", ["--profile", "experimental", "--demand-plan", "shelf"], "relay"),
         ("history", ["--profile", "experimental", "--demand-plan", "history"], "relay"),
+        *((term, ["--profile", "experimental", "--counter", term], term) for term in ("daily", "weekly")),
         ("solo", ["--profile", "experimental", "--counter", "solo"], "solo"),
         ("shift", ["--profile", "experimental", "--field-shift"], "relay"),
         ("skilled", ["--profile", "experimental", "--field-shift", "--skilled-shift"], "relay"),
@@ -265,7 +266,7 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
             for cmd, row in zip(calls, csv.DictReader(stream), strict=True):
                 counter = expected if cmd[-1].name == "assigned" else "off"
                 assert row.get("counter", "off") == counter
-                inherited = name in ("default", "current", "inherit", "solo", "shelf", "history", "v3", *policies)
+                inherited = name in ("default", "current", "inherit", "solo", "daily", "weekly", "shelf", "history", "v3", *policies)
                 skilled = name == "skilled" or (inherited and cmd[-1].name == "assigned")
                 assert ("--skilled-shift" in cmd) == skilled
                 assert ("--field-shift" in cmd) == (skilled or name == "shift")

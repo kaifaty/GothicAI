@@ -1390,6 +1390,10 @@ struct Sim {
   struct {
     uint32_t shop=NoNpc, point=NoPoint, relief=NoNpc;
     Time seconds=0, remainder=0;
+    Time opening=0, lastAttendance=0;
+    int reserved=0;
+    // Round cumulative attendance up per worker so an exit loses no fraction.
+    std::array<Time,2> carry{599,599};
     } counter;
   std::vector<uint8_t> civicSellers;
   std::vector<Time> nextRelief;
