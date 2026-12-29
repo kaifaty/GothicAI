@@ -131,3 +131,86 @@ Fix overlapping cohorts in reference by layout, seed and slot. Net buyers bought
 **New severe case.** Assigned 101/23 crossed from 303 to 379.83 hours while 23 others left the severe group. Family blocks rose from 112 to 159, but receipts fell from 3,000 to 2,027 and poor days rose from 76 to 195. No resident lost as much as 365 additional hours. Free sleep and water deficits increased by about 20 and 16 hours respectively across six years. The gains do not establish financial stability.
 
 **Next test.** In #3128 compare pay for completed time with delivery risk against this baseline. Trace 103/18, 101/23, net buyers and non-growers. If wages close the cash gap, affordable offers should increase. If stores lack stock or attendance, cash can rise without restoring offers. Track employer liquidity, unsold lots and service hours before deciding whether to adopt the change.
+
+## Paid field hours (#3128)
+
+**Question.** Does an otherwise eligible worker miss wages because of unsold cargo or the need to deliver? If so, letting shops buy field time should reach residents with severe hunger and improve their access to meals. If shops rarely need extra stock, easier settlement may only pay a few opening shifts. [Lazear's study](https://www.nber.org/papers/w5672) motivates separating who takes a job from what each hire produces. It studied a switch in the opposite direction. Here the Teacher chooses from a local menu, effort is scripted and the experiment changes custody and eligibility alongside compensation.
+
+**Protocol.** At `c2d4b9d3b251d82a3e1a9cfca887939c04ea86f2` repeat the current command above, then run the following command on the same twelve inputs. Match by layout, seed and NPC. Keep cooking, personal production, exchange, memory, taxes and prices unchanged. Require consistent ledgers and replay, increased pay reaching the severely hungry, improved access and no serious displacement before adoption. Keep the #3131 transfer gate separate.
+
+```sh
+python3 scripts/society_village.py --runner "$DAY" --out shift --profile experimental --field-shift
+```
+
+**Contract.** A shop below two portions must still lock two bids before posting. Each slot offers one field hour within the existing eight-hour window. A worker can accept with private cargo. Both parties can have only one active contract. Travel and time off the field earn nothing. Accumulate disjoint field intervals up to one hour, settling on activity exit or termination. An interrupted shift pays the floor of bid × credited seconds / 3,600 once, refunding the difference. Very short work can therefore pay zero. No work leaves the slot available until cancellation or expiry. A complete hour transfers two portions to reserved shelf space without touching personal cargo. This models immediate employer collection, with no transport cost. Work beyond the contracted hour in the same activity earns no second lot. The shop bears the risk of spoilage and no resale.
+
+**Reading the trace.** In `society-jobs.csv`, demand, posted and unfunded use the shop as both IDs. A blocked_cargo observation precedes the route and menu checks. It is not a guaranteed offer. offer_cargo and hired_cargo are subsets of offer and hired. shift_paid and shift_partial record credited seconds and coins paid. In `society-flows.csv`, field_lots counts completed shifts already in harvested and job_done. They bypass cargo_sold. Count them once as ready output. order_filled measures exhausted slots, including partial settlements. Use shift events for payment timing rather than delivery timestamps.
+
+### Hiring and purchasing power
+
+Six village years per row. Offers count menu appearances, choices count starts of hiring interactions, attendance requires positive recorded work, and paid hours count credited shift time. Piece contracts pay for delivered lots. Here the hours column for delivery shows field time on successful jobs, excluding travel and negotiation.
+
+| Layout and contract | Demand / funded orders | Offers / choices | Signed / attended | Completed / partial payments | Hours | Locked / paid / refunded coins | Distinct paid residents |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Assigned delivery | 12 / 12 | 23 / 10 | 10 / 10 | 10 / 0 | 8.00 | 168 / 70 / 98 | 8 |
+| Assigned shift | 12 / 12 | 54 / 13 | 13 / 13 | 12 / 1 | 12.46 | 168 / 87 / 81 | 11 |
+| Free delivery | 7 / 7 | 33 / 14 | 11 / 11 | 9 / 0 | 10.25 | 98 / 63 / 35 | 7 |
+| Free shift | 6 / 6 | 36 / 13 | 11 / 11 | 11 / 0 | 11.00 | 84 / 77 / 7 | 11 |
+
+- Delivery excluded loaded candidates 35 times assigned and nine free before route checks. In the trial, 33 of 54 assigned offers and seven of 36 free offers reached loaded workers. They signed nine and two shifts, earning 59 and 14 coins respectively. Empty workers signed four and nine. The one interruption paid three coins for 1,658 seconds. Two free delivery hires in control worked but never collected.
+- All full shifts paid seven coins. At 70 of 90 shift offers a stocked seller quoted a meal, always seven coins. In the first later menu after payment, only four of 24 had meal offers. The other 20 had no recorded quote. These observations describe what the worker could see, not every shop in town. Mean paid meal prices over the year were 6.22 assigned and 6.21 free.
+- Across all workers, days with work but no sale receipts changed from 19,273/65,397 to 19,220/65,364 assigned and 47,549/63,378 to 47,545/63,525 free. Among these trial days only one assigned and zero free recorded private pay. Excluding public wages too leaves 13,962 and 47,545 days. This includes household production and does not imply wage arrears.
+- Fix the severely hungry cohort in current at 365 annual critical hours or more. None of three assigned residents received private pay in either run. One saw a shift offer. Of 147 free residents, delivery paid six and shifts paid ten. In the trial they faced 158,827 critical menus without rations. Of these, 151,006 had no quote, 7,796 lacked funds at the quoted price and 25 offered a meal. Access and frequency dominate the nominal hourly rate.
+- No demand check failed for lack of cash. No shop posted on a later day after paying. One free control shop posted twice. Across paying shop-years in the trial, sales less goods purchases, private wages and sales tax were positive for all 12 assigned and six free shops, totaling 53,421 and 6,736 coins respectively. Their shelves lost 4,157 and 585 portions. These are shop totals. Mixed stocks prevent attributing particular losses to a hired worker's harvest.
+
+### Outcomes by world
+
+Read current → shift using [the same units as version 1](#by-world). First common world counters diverged on day one assigned and day two free. Daily money, stock, job and escrow checks passed. All twelve current runs reproduced the prior village flows, market, work, residents, summary, prices and duty files. Both shift layouts repeated byte for byte on seed 101. No sealed seed was opened.
+
+| Layout seed | Hunger h 7/30/365 | Poor % | Gini | Gross | Loss | Work h | Price | Lots |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| assigned 1 | 2.0/40.1/512.1 → 1.5/5.2/411.7 | 2.85 → 2.93 | 0.665 → 0.655 | 45096.2 → 45451.5 | 12078 → 12679 | 58157 → 57866 | 6.15 → 6.20 | 15282 → 15193 |
+| assigned 41 | 1.8/70.2/937.6 → 0.8/281.9/2090.5 | 9.91 → 13.25 | 0.741 → 0.748 | 43223.1 → 42610.8 | 11345 → 10842 | 58111 → 58412 | 6.29 → 6.25 | 13837 → 13197 |
+| assigned 73 | 2.2/74.8/992.1 → 0.9/94.0/980.9 | 7.33 → 8.60 | 0.712 → 0.716 | 44518.5 → 44525.7 | 11964 → 12728 | 58420 → 58375 | 6.23 → 6.26 | 13742 → 13226 |
+| assigned 101 | 1.2/177.7/3428.6 → 0.6/118.7/2916.2 | 13.43 → 10.67 | 0.713 → 0.712 | 44172.4 → 44482.8 | 11846 → 11739 | 58956 → 59099 | 6.03 → 6.05 | 12678 → 12889 |
+| assigned 102 | 0.1/44.2/699.1 → 0.0/16.5/865.8 | 3.58 → 3.34 | 0.667 → 0.680 | 44090.9 → 44215.4 | 11595 → 11754 | 58123 → 58242 | 6.37 → 6.35 | 14437 → 14209 |
+| assigned 103 | 0.9/77.2/2064.8 → 0.4/27.0/1263.4 | 11.75 → 9.62 | 0.697 → 0.721 | 43436.7 → 43058.9 | 12327 → 11194 | 58672 → 58635 | 6.03 → 6.16 | 12458 → 13464 |
+
+| Layout seed | faith | leisure | safety | sleep | social | water | work |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| assigned 1 | 0.0 → 0.0 | 1.4 → 0.6 | 0.0 → 0.0 | 191.1 → 234.2 | 13.2 → 1.9 | 24.3 → 27.2 | 8252.2 → 6668.3 |
+| assigned 41 | 0.0 → 0.0 | 2.9 → 5.1 | 0.0 → 0.0 | 180.9 → 171.8 | 1.0 → 0.2 | 26.7 → 24.2 | 7984.5 → 10940.2 |
+| assigned 73 | 0.0 → 0.0 | 3.2 → 1.8 | 0.0 → 0.0 | 214.3 → 217.8 | 5.3 → 3.0 | 27.0 → 29.7 | 7991.9 → 7980.3 |
+| assigned 101 | 0.0 → 0.0 | 1.3 → 2.8 | 0.0 → 0.0 | 163.8 → 161.2 | 4.2 → 5.5 | 51.8 → 47.3 | 10790.2 → 11692.9 |
+| assigned 102 | 0.0 → 0.0 | 2.3 → 1.3 | 0.0 → 0.0 | 128.5 → 120.7 | 57.7 → 33.0 | 31.9 → 33.6 | 7477.7 → 7489.2 |
+| assigned 103 | 0.0 → 0.0 | 2.8 → 1.2 | 0.0 → 0.0 | 152.3 → 164.1 | 7.7 → 3.5 | 63.1 → 70.6 | 10493.1 → 8881.4 |
+
+| Layout seed | Hunger h 7/30/365 | Poor % | Gini | Gross | Loss | Work h | Price | Lots |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| free 1 | 0.2/6.2/17939.2 → 0.2/1.2/17413.3 | 65.66 → 62.47 | 0.807 → 0.800 | 36241.8 → 36545.8 | 9822 → 9738 | 49268 → 49297 | 6.24 → 6.38 | 3648 → 4124 |
+| free 41 | 0.0/62.1/17443.8 → 0.6/40.5/15384.9 | 60.03 → 59.73 | 0.868 → 0.795 | 35183.6 → 35645.3 | 9592 → 9419 | 49398 → 49344 | 6.14 → 6.14 | 3996 → 3888 |
+| free 73 | 0.8/30.0/17774.0 → 0.4/9.8/16524.8 | 60.08 → 56.19 | 0.752 → 0.787 | 35378.7 → 35747.8 | 9082 → 9211 | 49480 → 49492 | 6.25 → 6.30 | 4444 → 4482 |
+| free 101 | 0.6/1.5/20358.3 → 0.8/8.8/20558.4 | 64.32 → 65.79 | 0.798 → 0.811 | 35577.7 → 35557.8 | 8785 → 8759 | 49476 → 49545 | 6.30 → 6.18 | 3962 → 3969 |
+| free 102 | 0.2/6.0/19300.2 → 0.3/5.6/19752.8 | 63.42 → 68.86 | 0.770 → 0.768 | 35791.9 → 35495.3 | 9159 → 9048 | 49505 → 49502 | 6.10 → 6.15 | 3527 → 3041 |
+| free 103 | 0.7/1.6/20122.3 → 0.7/6.2/18680.0 | 70.71 → 67.90 | 0.806 → 0.810 | 34698.2 → 35115.0 | 9437 → 9516 | 49525 → 49400 | 6.11 → 6.12 | 2994 → 3229 |
+
+| Layout seed | faith | leisure | safety | sleep | social | water | work |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| free 1 | 0.0 → 0.0 | 1.7 → 2.0 | 0.0 → 0.0 | 5.7 → 7.0 | 5.6 → 1.0 | 20.0 → 18.3 | 15618.1 → 14520.2 |
+| free 41 | 0.0 → 0.0 | 1.5 → 0.1 | 0.0 → 0.0 | 10.9 → 6.1 | 1.2 → 0.0 | 11.8 → 16.8 | 19699.0 → 16489.9 |
+| free 73 | 0.0 → 0.0 | 4.4 → 0.4 | 0.0 → 0.0 | 7.1 → 3.1 | 3.7 → 4.6 | 19.8 → 14.2 | 17032.6 → 15968.0 |
+| free 101 | 0.0 → 0.0 | 1.0 → 1.2 | 0.0 → 0.0 | 3.5 → 7.5 | 6.7 → 12.5 | 14.8 → 15.6 | 16217.3 → 16871.5 |
+| free 102 | 0.0 → 0.0 | 0.2 → 3.4 | 0.0 → 0.0 | 5.7 → 7.0 | 17.0 → 45.0 | 17.9 → 16.1 | 16984.5 → 14958.3 |
+| free 103 | 0.0 → 0.0 | 1.6 → 1.2 | 0.0 → 0.0 | 5.1 → 9.9 | 11.1 → 16.9 | 15.9 → 24.2 | 19333.9 → 19080.0 |
+
+### Decision and follow-up
+
+**Keep version 1 as current.** Assigned hunger fell from 8,634.2 to 8,528.5 hours and free from 112,937.9 to 108,314.2 (30,521 and 702,698 hours below #3038 respectively). Severe cases changed from 3 to 3 and 147 to 137. But 92 assigned and 74 free residents lost ground, including eight free losses of at least 365 additional hours. The only previous annual pass, assigned 1, failed the trend test (5.25 hours in the first month versus 23.5 in the last). No shift village passed.
+
+**Timing explains the weak reach.** All assigned trial orders appeared at elapsed second 3,600 and all free orders at 86,400. The final payment was at second 146,798. The remaining 363 days offered no shift income. The rule tests thin shelves at review time. It does not create demand whenever a worker needs cash. The absence of unfunded orders says nothing about shops' ability to expand later. The experiment removed a cargo barrier but did not establish recurring work.
+
+**Individual checks.** Assigned 41/27 signed at second 4,072 with 44 coins, worked twice for 1,800 seconds and received seven at second 7,918. Annual private job pay was also seven in control, yet sale receipts fell from 2,716 to 1,771 and hunger rose from 73.67 to 388.75 hours. Conversely 103/18 and 101/23 improved by 138.42 and 288.83 hours with no private pay in either run. Their sale receipts rose from 2,207 to 2,695 and 2,027 to 2,784. These changes cannot be credited to wages.
+
+**Largest loss.** Free 1/26 was the employer. Shop wages doubled from seven to fourteen coins. Retail margin rose from 1,233 to 1,320, but household food draws fell from 276 to 176 and critical hunger rose from 1,861.67 to 2,561.42 hours. On day 228 this resident worked 31,800 seconds without a sale and spent the entire day critical. Both closes showed two coins and zero personal or shared portions. None of the year's 6,219 critical menus without rations showed a meal quote. A profitable annual margin cannot establish access at the moment of need. Household changes and trading feedback prevent assigning the loss to the seven extra coins.
+
+**Next.** Keep hourly work available for #3129 and #3130. Compare coin and ration pay with the same finite budget and record which workers would otherwise have no meal offer. If the binding constraint is recurring vacancies, changing payment form alone cannot provide late income. Test recurring service demand separately from field restocking.
