@@ -22,8 +22,10 @@ from collections.abc import Callable, Coroutine, Iterable
 from typing import Any
 
 from .game import GameError, GameLink
+from .gamedata import script_symbol
 from .memory import MemoryStore
 from .protocol import DialogChosen, GameMessage, Loading, MemoryCmd, NpcSpec, Session, WorldLoaded
+from .validator import Patches
 from .worldpack import default_world_meta
 
 log = logging.getLogger(__name__)
@@ -52,13 +54,85 @@ def freed(
     return [{"op": "disable", "node": node} for node in source if known(node)]
 
 
+def _op_node_symbol(op: Op) -> str:
+    raw_node = op.get("node", "")
+    return script_symbol(str(raw_node)) if not isinstance(raw_node, dict) else ""
+
+
+def _clone_json(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _clone_json(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_clone_json(v) for v in value]
+    return value
+
+
+def _is_hashable(value: Any) -> bool:
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
+
+
+def uses_default_ops(patches: Any) -> bool:
+    return (
+        isinstance(patches, StoryPatches)
+        and "ops" not in patches.__dict__
+        and type(patches).ops is StoryPatches.ops
+    )
+
+
+def uses_default_cast(patches: Any) -> bool:
+    return (
+        isinstance(patches, StoryPatches)
+        and "cast" not in patches.__dict__
+        and type(patches).cast is StoryPatches.cast
+        and "records" not in patches.__dict__
+        and type(patches).records is StoryPatches.records
+    )
+
+
+def uses_default_characters(patches: Any) -> bool:
+    return (
+        uses_default_cast(patches)
+        and "characters" not in patches.__dict__
+        and type(patches).characters is StoryPatches.characters
+    )
+
+
+def applied_patches(patches: Any) -> Patches:
+    """Return an isolated replayed Patches snapshot for `patches.ops()`."""
+    if uses_default_ops(patches):
+        return patches.applied()
+    return Patches.of(patches.ops())
+
+
 class StoryPatches:
     def __init__(self, link: GameLink, memory: MemoryStore, *, static: list[Op] | None = None) -> None:
         self.link = link
         self.memory = memory
         self.static = static or []  # changes on every branch, never recorded
         self.branch: str | None = None
-        self.version = 0  # grows with every change of the log or of the branch: for readers that cache it
+        self._version = 0  # grows with every change of the log or of the branch: for readers that cache it
+        self._cast_version = 0
+        self._cache_token = 0
+        self._cache_ready = False
+        self._cached_branch: str | None = None
+        self._cached_memory: Any = memory
+        self._seen_rev: int | None = memory.patch_revision() if self._can_cache_memory() else None
+        self._log_cache: list[Op] = []
+        self._ops_cache: list[Op] = []
+        self._records_by_kind: dict[str, list[Op]] = {}
+        self._characters_cache: list[NpcSpec] | None = None
+        self._ops_disabled: set[str] = set()
+        self._ops_enabled: set[str] = set()
+        self._active_nodes: set[str] = set()
+        self._active_nodes_frozen: frozenset[str] | None = None
+        self._programs: dict[tuple[str, str], Any] = {}
+        self._applied: Patches | None = None
+        self._static_disabled_cache: tuple[tuple[tuple[str, str], ...], frozenset[str]] | None = None
+        self._disabled_dialogs_cache: tuple[int, tuple[tuple[str, str], ...], frozenset[str]] | None = None
         self._world = 0
         self._loading = False
         self._background: set[asyncio.Task[Any]] = set()
@@ -66,21 +140,282 @@ class StoryPatches:
         if link.session is not None:
             self._on_session(link.session)
 
+    @property
+    def version(self) -> int:
+        self._sync_version()
+        return self._version
+
+    @version.setter
+    def version(self, value: int) -> None:
+        self._version = value
+
+    @property
+    def cast_version(self) -> int:
+        self._sync_version()
+        return self._cast_version
+
+    def _can_cache_memory(self) -> bool:
+        memory = self.memory
+        return (
+            isinstance(memory, MemoryStore)
+            and "patches" not in memory.__dict__
+            and type(memory).patches is MemoryStore.patches
+        )
+
+    def _reset_cache_data(self) -> None:
+        self._cache_ready = False
+        self._log_cache.clear()
+        self._ops_cache.clear()
+        self._records_by_kind.clear()
+        self._characters_cache = None
+        self._ops_disabled.clear()
+        self._ops_enabled.clear()
+        self._active_nodes.clear()
+        self._active_nodes_frozen = None
+        self._programs.clear()
+        self._applied = None
+        self._disabled_dialogs_cache = None
+
+    def _sync_version(self) -> int | None:
+        branch = self.branch
+        memory = self.memory
+        branch_changed = branch != self._cached_branch
+        memory_changed = memory is not self._cached_memory
+        if branch is None:
+            if branch_changed or memory_changed:
+                self._reset_cache_data()
+                self._cached_branch = None
+                self._cached_memory = memory
+                self._seen_rev = memory.patch_revision() if self._can_cache_memory() else None
+                if branch_changed:
+                    self._version += 1
+                    self._cast_version += 1
+            return None
+        if not self._can_cache_memory():
+            if branch_changed or memory_changed or self._cache_ready or self._seen_rev is not None:
+                self._reset_cache_data()
+                self._cached_branch = branch
+                self._cached_memory = memory
+                self._seen_rev = None
+                self._version += 1
+                self._cast_version += 1
+            return None
+        rev = memory.patch_revision()
+        if branch_changed or memory_changed:
+            self._reset_cache_data()
+            self._cached_branch = branch
+            self._cached_memory = memory
+            self._seen_rev = rev
+            self._version += 1
+            self._cast_version += 1
+            return rev
+        if rev is None:
+            self._reset_cache_data()
+            self._seen_rev = None
+            self._version += 1
+            self._cast_version += 1
+            return None
+        if rev != self._seen_rev:
+            self._reset_cache_data()
+            self._seen_rev = rev
+            self._version += 1
+            self._cast_version += 1
+        return rev
+
+    def _index_graph_op(self, op: Op) -> None:
+        kind = op.get("op")
+        if kind == "disable":
+            node = _op_node_symbol(op)
+            self._ops_disabled.add(node)
+            self._ops_enabled.discard(node)
+        elif kind == "enable":
+            node = _op_node_symbol(op)
+            self._ops_enabled.add(node)
+            self._ops_disabled.discard(node)
+        elif kind == "add_node":
+            node = op.get("node")
+            node_id = node.get("id") if isinstance(node, dict) else None
+            if node_id:
+                self._active_nodes.add(script_symbol(str(node_id)))
+                self._active_nodes_frozen = None
+        elif kind == "remove_node":
+            node_id = op.get("node")
+            if node_id:
+                self._active_nodes.discard(script_symbol(str(node_id)))
+                self._active_nodes_frozen = None
+        elif kind == "program":
+            node = script_symbol(str(op.get("node", "")))
+            part = op.get("part") or "information"
+            if _is_hashable(part):
+                self._programs[(node, part)] = op.get("steps")
+
+    def _append_cached_op(self, op: Op) -> None:
+        self._log_cache.append(op)
+        kind = op.get("op")
+        if isinstance(kind, str):
+            self._records_by_kind.setdefault(kind, []).append(op)
+        if kind in RECORDS:
+            if kind == NPC:
+                self._characters_cache = None
+        else:
+            self._ops_cache.append(op)
+            self._index_graph_op(op)
+            self._applied = None
+
+    def _ensure_cache(self) -> bool:
+        if self.branch is None:
+            self._sync_version()
+            return False
+        rev_before = self._sync_version()
+        if rev_before is None:
+            return False
+        if self._cache_ready:
+            return True
+        raw_ops = self.memory.patches(self.branch)
+        rev_after = self.memory.patch_revision()
+        if rev_after is None or rev_after != rev_before:
+            self._reset_cache_data()
+            self._seen_rev = rev_after
+            self._version += 1
+            self._cast_version += 1
+            return False
+        entries = [json.loads(op) for op in raw_ops]
+        self._reset_cache_data()
+        for entry in entries:
+            self._append_cached_op(entry)
+        self._cache_ready = True
+        self._seen_rev = rev_after
+        self._cache_token += 1
+        return True
+
+    def _static_disabled(self) -> tuple[tuple[tuple[str, str], ...], frozenset[str]]:
+        sig = tuple(
+            (kind, _op_node_symbol(op))
+            for op in self.static
+            if (kind := op.get("op")) in ("disable", "enable")
+        )
+        cached = self._static_disabled_cache
+        if cached is not None and cached[0] == sig:
+            return cached
+        disabled: set[str] = set()
+        for kind, node in sig:
+            if kind == "disable":
+                disabled.add(node)
+            else:
+                disabled.discard(node)
+        result = (sig, frozenset(disabled))
+        self._static_disabled_cache = result
+        return result
+
     def ops(self) -> list[Op]:
         """The changes of the graph on the current branch, oldest first."""
+        if self._ensure_cache():
+            return [_clone_json(op) for op in self._ops_cache]
         return [op for op in self._log() if op.get("op") not in RECORDS]
 
     def records(self, kind: str) -> list[Op]:
         """The records of one kind on the current branch (NPC, QUEST), oldest first."""
+        if self._ensure_cache():
+            if isinstance(kind, str):
+                return [_clone_json(op) for op in self._records_by_kind.get(kind, ())]
+            return [_clone_json(op) for op in self._log_cache if op.get("op") == kind]
         return [op for op in self._log() if op.get("op") == kind]
 
     def characters(self) -> list[NpcSpec]:
         """The director's characters on the current branch, in the order they came."""
+        if uses_default_cast(self) and self._ensure_cache():
+            if self._characters_cache is None:
+                self._characters_cache = [
+                    NpcSpec.model_validate(op["spec"]) for op in self._records_by_kind.get(NPC, ())
+                ]
+            return [spec.model_copy(deep=True) for spec in self._characters_cache]
         return [NpcSpec.model_validate(op["spec"]) for op in self.cast()]
 
     def cast(self) -> list[Op]:
         """The records of the director's characters on the current branch: {"op", "spec", "person"?}."""
         return self.records(NPC)
+
+    def applied(self) -> Patches:
+        """Isolated replayed Patches snapshot for the current branch's ops()."""
+        if not uses_default_ops(self):
+            return Patches.of(self.ops())
+        if self.branch is None:
+            self._sync_version()
+            return Patches()
+        if not self._ensure_cache():
+            return Patches.of(self.ops())
+        if self._applied is None:
+            self._applied = Patches.of(self._ops_cache)
+        return self._applied.clone()
+
+    def disabled_dialogs(self) -> frozenset[str]:
+        """Dialogs currently disabled by `[*self.static, *self.ops()]` (matching `Patches.disabled`)."""
+        sig, static_disabled = self._static_disabled()
+        if uses_default_ops(self):
+            if self.branch is None:
+                self._sync_version()
+                return static_disabled
+            if self._ensure_cache():
+                cached = self._disabled_dialogs_cache
+                if cached is not None and cached[0] == self._cache_token and cached[1] == sig:
+                    return cached[2]
+                result = (static_disabled - self._ops_enabled) | self._ops_disabled
+                self._disabled_dialogs_cache = (self._cache_token, sig, result)
+                return result
+        ops_disabled: set[str] = set()
+        ops_enabled: set[str] = set()
+        for op in self.ops():
+            kind = op.get("op")
+            if kind == "disable":
+                node = _op_node_symbol(op)
+                ops_disabled.add(node)
+                ops_enabled.discard(node)
+            elif kind == "enable":
+                node = _op_node_symbol(op)
+                ops_enabled.add(node)
+                ops_disabled.discard(node)
+        return (static_disabled - ops_enabled) | ops_disabled
+
+    def active_nodes(self) -> frozenset[str]:
+        """Script symbols of director-added dialogs currently active on the branch."""
+        if uses_default_ops(self):
+            if self.branch is None:
+                self._sync_version()
+                return frozenset()
+            if self._ensure_cache():
+                if self._active_nodes_frozen is None:
+                    self._active_nodes_frozen = frozenset(self._active_nodes)
+                return self._active_nodes_frozen
+        nodes: set[str] = set()
+        for op in self.ops():
+            kind = op.get("op")
+            if kind == "add_node":
+                node = op.get("node")
+                node_id = node.get("id") if isinstance(node, dict) else None
+                if node_id:
+                    nodes.add(script_symbol(str(node_id)))
+            elif kind == "remove_node":
+                node_id = op.get("node")
+                if node_id:
+                    nodes.discard(script_symbol(str(node_id)))
+        return frozenset(nodes)
+
+    def program_overrides(self) -> dict[tuple[str, str], Any]:
+        """Latest program steps per `(node, part)` on the current branch."""
+        if uses_default_ops(self):
+            if self.branch is None:
+                self._sync_version()
+                return {}
+            if self._ensure_cache():
+                return {k: _clone_json(v) for k, v in self._programs.items()}
+        out: dict[tuple[str, str], Any] = {}
+        for op in self.ops():
+            if op.get("op") == "program":
+                node = script_symbol(str(op.get("node", "")))
+                part = op.get("part") or "information"
+                if _is_hashable(part):
+                    out[(node, part)] = op.get("steps")
+        return out
 
     async def introduce(self, spec: NpcSpec, person: dict[str, Any] | None = None) -> dict[str, Any]:
         """A character of the director's: the game makes it (or GameError says why not), then the branch
@@ -160,8 +495,13 @@ class StoryPatches:
 
     def _on_session(self, session: Session) -> None:
         self.branch = session.branch
-        self.version += 1
         self.memory.ensure_branch(session.branch, session.parent, session.parent_seq)
+        self._reset_cache_data()
+        self._cached_branch = self.branch
+        self._cached_memory = self.memory
+        self._seen_rev = self.memory.patch_revision() if self._can_cache_memory() else None
+        self._version += 1
+        self._cast_version += 1
         ops, cast = self.ops(), self.characters()
         if ops or cast:
             log.info(
@@ -187,8 +527,32 @@ class StoryPatches:
     def _record(self, op: Op) -> None:
         if self.branch is None:
             return
-        seq = self.memory.add_patch(self.branch, json.dumps(op, ensure_ascii=False))
-        self.version += 1
+        raw = json.dumps(op, ensure_ascii=False)
+        can_cache = self._can_cache_memory()
+        rev_before = self._sync_version() if can_cache else None
+        was_ready = self._cache_ready and rev_before is not None
+        seq = self.memory.add_patch(self.branch, raw)
+        self._version += 1
+        kind = op.get("op")
+        if kind == NPC:
+            self._cast_version += 1
+        if can_cache:
+            rev_after = self.memory.patch_revision()
+            if was_ready and rev_after is not None and rev_after == rev_before + 1:
+                stored = json.loads(raw)
+                self._append_cached_op(stored)
+                self._seen_rev = rev_after
+                self._cache_token += 1
+            else:
+                self._reset_cache_data()
+                self._seen_rev = rev_after
+                if kind != NPC:
+                    self._cast_version += 1
+        else:
+            self._reset_cache_data()
+            self._seen_rev = None
+            if kind != NPC:
+                self._cast_version += 1
         # the head goes into the next save: a load must bring this change back
         self._spawn(self.link.send(MemoryCmd(branch=self.branch, seq=seq)))
 

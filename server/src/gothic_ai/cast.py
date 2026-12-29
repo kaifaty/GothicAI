@@ -28,7 +28,7 @@ from .characters import SCALES, Card
 from .chronicle import Chronicle
 from .game import GameError, GameLink
 from .protocol import NpcSpec
-from .story import StoryPatches
+from .story import StoryPatches, uses_default_cast, uses_default_characters
 from .worldpack import active_currency_item, active_story_policy, default_story_policy
 
 log = logging.getLogger(__name__)
@@ -281,23 +281,26 @@ class Cast:
         self.chronicle = chronicle
         # after a character came: whoever keeps the world's people (the rumors' ties) takes them again
         self.on_change: list[Callable[[], None]] = []
-        self._people: tuple[int, dict[str, tuple[NpcSpec, Person]]] = (-1, {})  # by the log's version
+        self._people: tuple[Any, bool, int, dict[str, tuple[NpcSpec, Person]]] = (None, False, -1, {})
         self._cards: tuple[object, dict[str, Card]] = (None, {})  # made of that `people`
+        self._by_npc: tuple[Any, int, dict[str, NpcSpec]] = (None, -1, {})
 
     def characters(self) -> list[NpcSpec]:
         return self.patches.characters()
 
     def people(self) -> dict[str, tuple[NpcSpec, Person]]:
         """The characters that are persons (layer 3), by id: their description and who they are. Read often
-        (every card asked for), so kept until the branch's log changes."""
-        if self._people[0] != self.patches.version:
+        (every card asked for), so kept until the branch's cast changes."""
+        use_cast_ver = uses_default_cast(self.patches)
+        ver = self.patches.cast_version if use_cast_ver else self.patches.version
+        if self._people[0] is not self.patches or self._people[1] != use_cast_ver or self._people[2] != ver:
             out = {}
             for record in self.patches.cast():
                 if record.get("person") is not None:
                     spec = NpcSpec.model_validate(record["spec"])
                     out[spec.npc] = (spec, Person.model_validate(record["person"]))
-            self._people = (self.patches.version, out)
-        return self._people[1]
+            self._people = (self.patches, use_cast_ver, ver, out)
+        return self._people[3]
 
     def person(self, npc: str) -> Person | None:
         found = self.people().get(npc.upper())
@@ -317,12 +320,32 @@ class Cast:
         """Whom the persons know, {npc: {other: how}}: the ties of social.py."""
         return {npc: {t.npc: t.how for t in p.ties} for npc, (_, p) in self.people().items() if p.ties}
 
+    def _characters_by_id(self) -> dict[str, NpcSpec] | None:
+        if (
+            "characters" in self.__dict__
+            or type(self).characters is not Cast.characters
+            or not uses_default_characters(self.patches)
+        ):
+            return None
+        ver = self.patches.cast_version
+        if self._by_npc[0] is not self.patches or self._by_npc[1] != ver:
+            by_npc: dict[str, NpcSpec] = {}
+            for spec in self.patches.characters():
+                by_npc.setdefault(spec.npc, spec)
+            self._by_npc = (self.patches, ver, by_npc)
+        return self._by_npc[2]
+
     def get(self, npc: str) -> NpcSpec | None:
+        by_npc = self._characters_by_id()
+        if by_npc is not None:
+            found = by_npc.get(npc)
+            return found.model_copy(deep=True) if found is not None else None
         return next((c for c in self.characters() if c.npc == npc), None)
 
     def next_id(self) -> str:
         """DIR_NPC_<n>, the next one free on the branch."""
-        taken = {c.npc for c in self.characters()}
+        by_npc = self._characters_by_id()
+        taken = by_npc if by_npc is not None else {c.npc for c in self.characters()}
         n = 1
         while f"DIR_NPC_{n}" in taken:
             n += 1

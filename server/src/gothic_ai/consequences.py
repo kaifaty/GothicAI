@@ -35,8 +35,8 @@ from .gamedata.storygraph import Expr, Node, StoryGraph
 from .journal import Journal
 from .programs import Step
 from .protocol import DialogChosen, GameMessage, Hello, Loading, Session, WorldLoaded
-from .story import StoryPatches
-from .validator import Patches, Rules, Story, names_in, validate
+from .story import StoryPatches, applied_patches, uses_default_ops
+from .validator import Rules, Story, names_in, validate
 
 if TYPE_CHECKING:
     from .dialogue import DialogueManager
@@ -377,7 +377,7 @@ class LieConsequences:
                         return []
                     if self.lies(npc) != lies:
                         continue
-                    story = Story(self.graph, story.state, Patches.of(self.patches.ops()))
+                    story = Story(self.graph, story.state, applied_patches(self.patches))
                     break
                 else:
                     return []
@@ -551,6 +551,8 @@ class LieConsequences:
 
     def _current(self) -> dict[Key, list[Step] | None]:
         """The programs in place now, from the branch's changes."""
+        if uses_default_ops(self.patches):
+            return self.patches.program_overrides()
         out: dict[Key, list[Step] | None] = {}
         for op in self.patches.ops():
             if op.get("op") == "program":

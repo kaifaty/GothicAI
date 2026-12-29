@@ -168,6 +168,7 @@ class MemoryStore:
         self._embedding_error_at = float("-inf")
         self._lock = threading.RLock()
         self._own_tx_depth = 0
+        self._patch_rev = 0
         self._lineages: dict[str, tuple[tuple[str, int, int], ...]] = {}
         self._branch_heads: dict[str, int] = {}
         self._no_facts_after: dict[str, int] = {}
@@ -202,6 +203,7 @@ class MemoryStore:
         return int(row[0]) if row else 0
 
     def _clear_event_caches(self) -> None:
+        self._patch_rev += 1
         self._lineages.clear()
         self._branch_heads.clear()
         self._no_facts_after.clear()
@@ -210,6 +212,7 @@ class MemoryStore:
         self._matrix_cache.clear()
 
     def _invalidate_branch(self, branch: str) -> None:
+        self._patch_rev += 1
         self._lineages.pop(branch, None)
         self._branch_heads.pop(branch, None)
         self._no_facts_after.pop(branch, None)
@@ -998,6 +1001,14 @@ class MemoryStore:
         """The story graph changes of the branch, oldest first (inherited ones included)."""
         return self._slice_contents(branch, "patch", (PATCHES,))
 
+    def patch_revision(self) -> int | None:
+        """Monotonic revision for branch patch logs, or None during an external SQL transaction."""
+        with self._lock:
+            self._sync_db_state()
+            if self._external_tx():
+                return None
+            return self._patch_rev
+
     def branches(self) -> list[BranchInfo]:
         # Separate NPC ranges let the events_by_npc index skip '*' facts and patches.
         with self._lock:
@@ -1055,6 +1066,8 @@ class MemoryStore:
                 self._put_hot(self._intents, (branch, npc), content)
             elif kind in ("message", "summary"):
                 self._has_history.pop((branch, self._person(npc)), None)
+            elif kind == "patch":
+                self._patch_rev += 1
         return seq
 
     def _known(self, branch: str) -> bool:
