@@ -54,8 +54,8 @@ mesh and eight fixed visibility samples. Props are counted separately.
 | Rock and cave pixels | 905,756 | 1,193,230 | 1,193,311 |
 | Contour pixels | 4,660 | 8,039 | 8,054 |
 
-The combined area reaches 96.58% including 32.51 m² of fixtures labelled
-as boulders in the inventory. All missed sample pixels are at the arch.
+Coverage is 96.58% of the combined inventory area. The 32.51 m² of
+fixtures classified as boulders count only in the denominator. All missed sample pixels are at the arch.
 These samples include the original obstructed valley camera. The game
 route uses a different view there. Pixel totals describe material coverage,
 not the fraction of visible pixels actually tessellated by the renderer.
@@ -94,6 +94,16 @@ every displaced pixel or replace collision checks.
 
 ## Functional check and limitations
 
+The first bake omitted 12 DDS files in the `ground.carpet.slices` array.
+Logs show fallback without that layer in both modes and in the earlier
+[#2945 comparison](projection.md). The separate grass fringe remained
+available. After fixing [map traversal](../../../scripts/content/world/relief_sets.py),
+the 12 files match the pilot byte for byte. All 59 maps have full mip
+chains (464.67 MiB excluding headers). The material index, arch GLB,
+cooked world index and collision file match the in-game pair. The restored
+ground carpet still needs an in-game check in #2947. No timing data came
+from this functional check.
+
 Run [khorinis-relief](../../../scripts/bench/khorinis-relief.bench) in
 NEWWORLD with the same isolated overlay, TAA, landscape blending, POM,
 grass level 2 and `JIVAT_DISPLACEMENT=0` then `1`. Both 640×480 offscreen
@@ -116,16 +126,6 @@ This pair checks the fallback and geometry. Both sides use the new maps.
   stalls or foot contact. At the outer ridge the base contour moves
   slightly without a visible opening. These samples cannot exclude fine
   seams or flicker between shots.
-
-The first bake omitted 12 DDS files in the `ground.carpet.slices` array.
-Logs show fallback without that layer in both modes and in the earlier
-[#2945 comparison](projection.md). The separate grass fringe remained
-available. After fixing [map traversal](../../../scripts/content/world/relief_sets.py),
-the 12 files match the pilot byte for byte. All 59 maps have full mip
-chains (464.67 MiB excluding headers). The material index, arch GLB,
-cooked world index and collision file match the in-game pair. The restored
-ground carpet still needs an in-game check in #2947. No timing data came
-from this functional check.
 
 ## Plan and log
 
