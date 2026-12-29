@@ -539,6 +539,8 @@ void finish() {
     bench.placedItems.watchingTheft=false;
   }
   bench.movables.movableFixtures.clear();
+  bench.itemTable=ItemTable();
+  bench.itemWake.itemWakeTable.reset();bench.itemWake.itemWakeTableVisual.reset();
   if(ragdollPerf) {
     std::FILE* perf=std::fopen((outDir+"/ragdoll-performance.csv").c_str(),"w");
     if(perf!=nullptr) {

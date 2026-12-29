@@ -106,7 +106,9 @@ async def test_host_turns_keep_player_context_and_voice_on_the_same_reply(monkey
                 one = dict(npc, turn=1, participant=11, speaker="1", witnesses=[22], text="Ready?")
                 two = dict(npc, turn=2, participant=22, speaker="2", witnesses=[],
                            pcm=base64.b64encode(speech()).decode())
-                for msg in (one, one, two):
+                catalog = dict(type="mod_catalog", facts=[dict(fact_id="market", text="Market open")])
+                # Replace the snapshot while recognition is pending. Each turn keeps its own copy.
+                for msg in (one, one, catalog, two, dict(type="mod_catalog", facts=[])):
                     await ws.send(json.dumps(msg))
                 replies = [json.loads(await ws.recv()) for _ in range(2)]
                 assert server.link is None
@@ -118,9 +120,21 @@ async def test_host_turns_keep_player_context_and_voice_on_the_same_reply(monkey
                 assert "Participant 11 (actor 1)" in llm.calls[0][1][0].content
                 assert "Witness participants: [22]" in llm.calls[0][1][0].content
                 assert "Participant 22 (actor 2)" in llm.calls[1][1][0].content
+                assert "Market open" not in llm.calls[0][1][0].content
+                assert "Shared fact: Market open" in llm.calls[1][1][0].content
+                # Two NPCs can use the same persona. Only entity 3 observed this action.
+                deed = dict(fact_id="delivery", scope="npc", subject="PARTICIPANT:11", text="Brought herbs",
+                            tags=["target:3", "actor:Ivo", "attitude:positive", "witness:3"])
+                await ws.send(json.dumps(dict(type="mod_catalog", facts=[deed])))
+                observer = FakeBackend("Thanks.", delay=0)
+                monkeypatch.setattr(llm, "stream", observer.stream)
+                for turn, actor in ((3, "3"), (4, "4")):
+                    await ws.send(json.dumps(dict(one, turn=turn, addressee=actor)))
+                    assert json.loads(await ws.recv())["turn"] == turn
+                    assert ("Brought herbs" in observer.calls[-1][1][0].content) == (actor == "3")
                 monkeypatch.setattr(llm, "stream", OffBackend().stream)
-                await ws.send(json.dumps(dict(one, turn=3)))
-                error = dict(type="npc_reply", turn=3, text="", error="unavailable")
+                await ws.send(json.dumps(dict(one, turn=5)))
+                error = dict(type="npc_reply", turn=5, text="", error="unavailable")
                 assert json.loads(await ws.recv()) == error
         finally:
             task.cancel()
@@ -631,6 +645,79 @@ async def _host_contract(binary, folder):
             await asyncio.gather(task, return_exceptions=True)
 
 
+async def _memory_contract(binary, folder):
+    """Check the host's saved facts, the model's actual input and the reply sent for each speaker."""
+    from gothic_ai.protocol import ModCatalog, NpcTurn
+
+    stages = ("help", "theft", "rumor", "reconnect", "transition", "rollback")
+    lines = {
+        "positive": "Иво, спасибо за траву!",
+        "neutral": "Что желаешь купить?",
+        "negative": "Страж рассказал мне про кубок. Я тебе не доверяю.",
+    }
+    contexts, turns, replies, catalogs = [], [], [], []
+
+    async def stream(*, messages, **kwargs):
+        context = messages[0].content
+        contexts.append(context)
+        # This model has no access to the stage, identities or the raw journal.
+        attitude = context.split("Disposition: ")[1].splitlines()[0]
+        async for part in FakeBackend(lines[attitude], delay=0).stream(messages=messages, **kwargs):
+            yield part
+
+    async def host(link):
+        def receive(msg):
+            if isinstance(msg, ModCatalog):
+                catalogs.append([(f.text, f.subject) for f in msg.facts])
+            if isinstance(msg, NpcTurn):
+                turns.append(msg)
+
+        send = link.send
+
+        async def capture(reply):
+            await send(reply)
+            replies.append(reply)
+
+        link.listeners.append(receive)
+        link.send = capture
+        await run_session(env, link)
+
+    env = SimpleNamespace(
+        args=None, state=None, world_pack=None, graph=None, place_book=None,
+        personas=PersonaProvider(None),
+        llm=SimpleNamespace(stream=stream), asr=None, tts=None, budget=None,
+    )
+    server = GameServer(port=0, on_link=host)
+    task = asyncio.create_task(server.serve_forever())
+    try:
+        await server.started.wait()
+        (folder / "port").write_text(str(server.port), encoding="ascii")
+        proc = await asyncio.create_subprocess_exec(binary, "--memory", folder, cwd=binary.parents[1])
+        assert await proc.wait() == 0
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    early = [("market open", ""), ("helped", "PARTICIPANT:11")]
+    hidden = [*early, ("hidden ring", "PARTICIPANT:22")]
+    assert catalogs == [early, hidden, [*hidden, ("stole cup", "PARTICIPANT:22")], early], catalogs
+    assert len(turns) == len(replies) == len(contexts) == 12
+    assert len({t.addressee for t in turns}) == 1
+    assert turns[0].speaker != turns[1].speaker
+    for i, (turn, context, reply) in enumerate(zip(turns, contexts, replies, strict=True)):
+        stage, participant = stages[i // 2], (11, 22)[i % 2]
+        assert turn.text == stage and turn.participant == participant and turn.npc == "MERCHANT"
+        assert turn.speaker == turns[i % 2].speaker and turn.turn == reply.turn
+        assert "Shared fact: market open" in context and "hidden ring" not in context
+        informed = stage in ("rumor", "reconnect", "transition") and participant == 22
+        assert ("helped" in context) == ("ты видел это сам" in context) == (participant == 11)
+        assert ("stole cup" in context) == ("со слов: GUARD" in context) == informed
+        attitude = "positive" if participant == 11 else "negative" if informed else "neutral"
+        assert f"Disposition: {attitude}" in context and reply.text == lines[attitude]
+        print("M10b", json.dumps(dict(stage=stage, participant=participant, speaker=turn.speaker,
+                                      disposition=attitude, reply=reply.text), ensure_ascii=False))
+
+
 if __name__ == "__main__":
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -639,6 +726,9 @@ if __name__ == "__main__":
 
     with TemporaryDirectory() as tmp:
         fixture = Path(tmp)
+        if sys.argv[2:] == ["--memory"]:
+            asyncio.run(_memory_contract(Path(sys.argv[1]).resolve(), fixture))
+            sys.exit(0)
         samples = {
             "question.txt": b"Where is the smith?", "public.txt": b"East gate.", "private.txt": b"Wormwood.",
             "public.wav": _wav(speech(0.5), 16000), "private.wav": _wav(speech(0.7), 16000),

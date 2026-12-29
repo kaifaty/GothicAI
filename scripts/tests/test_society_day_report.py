@@ -221,6 +221,8 @@ def test_generated_pair_changes_only_assignments(tmp_path, monkeypatch):
 
 
 def test_village_reference_inputs(tmp_path, monkeypatch):
+    import pytest
+
     # Keep the six-world #3038 comparison independent of future preset tuning.
     for free, expected in (
         (False, "69f1b2f3c50dc9739e9e0eb44b82d6cbc2cbec400e9e3ec3d29a8225e4a3e820"),
@@ -236,16 +238,24 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(village.subprocess, "run", lambda cmd, check: calls.append(cmd))
     monkeypatch.setattr(village, "summarize", lambda path, seed, layout, mode, days: [{"layout": layout}])
+    policies = ("closed", "spot", "spot-open", "advance", "advance-open")
     for name, options, expected in (
-        ("default", [], "relay"),
-        ("current", ["--profile", "current"], "relay"),
-        ("inherit", ["--profile", "experimental"], "relay"),
+        ("default", [], "daily"),
+        ("current", ["--profile", "current"], "daily"),
+        ("inherit", ["--profile", "experimental"], "daily"),
+        ("shelf", ["--profile", "experimental", "--demand-plan", "shelf"], "daily"),
+        ("history", ["--profile", "experimental", "--demand-plan", "history"], "daily"),
+        *((term, ["--profile", "experimental", "--counter", term], term) for term in ("relay", "daily", "weekly")),
         ("solo", ["--profile", "experimental", "--counter", "solo"], "solo"),
-        ("shift", ["--profile", "experimental", "--field-shift"], "relay"),
-        ("skilled", ["--profile", "experimental", "--field-shift", "--skilled-shift"], "relay"),
-        ("v2", ["--profile", "experimental", "--delivery"], "relay"),
-        ("v1", ["--profile", "experimental", "--delivery", "--counter", "off"], "off"),
-        ("export", ["--profile", "experimental", "--export-market"], "relay"),
+        ("shift", ["--profile", "experimental", "--field-shift"], "daily"),
+        ("skilled", ["--profile", "experimental", "--field-shift", "--skilled-shift"], "daily"),
+        ("mentor", ["--profile", "experimental", "--mentoring"], "daily"),
+        ("both", ["--profile", "experimental", "--field-shift", "--skilled-shift", "--mentoring"], "daily"),
+        ("v3", ["--counter", "relay", "--profile", "experimental", "--demand-plan", "shelf", "--export-policy", "closed"], "relay"),
+        ("v2", ["--counter", "relay", "--profile", "experimental", "--delivery", "--demand-plan", "shelf", "--export-policy", "closed"], "relay"),
+        ("v1", ["--profile", "experimental", "--delivery", "--counter", "off", "--demand-plan", "shelf", "--export-policy", "closed"], "off"),
+        ("export", ["--profile", "experimental", "--counter", "relay", "--export-market"], "relay"),
+        *((p, ["--profile", "experimental", "--export-policy", p], "daily") for p in policies),
         ("reference", ["--profile", "reference"], "off"),
         ("paired", ["--profile", "paired"], "off"),
     ):
@@ -258,18 +268,51 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
             for cmd, row in zip(calls, csv.DictReader(stream), strict=True):
                 counter = expected if cmd[-1].name == "assigned" else "off"
                 assert row.get("counter", "off") == counter
-                skilled = name == "skilled" or (name in ("default", "current", "inherit", "solo") and
-                                                cmd[-1].name == "assigned")
+                inherited = name in ("default", "current", "inherit", "solo", "relay", "daily", "weekly", "shelf", "history", "v3", "mentor", *policies)
+                skilled = name in ("skilled", "both") or (inherited and cmd[-1].name == "assigned")
+                assert ("--mentoring" in cmd) == (name in ("mentor", "both") and skilled)
+                assert row.get("mentoring") == (str(skilled) if name in ("mentor", "both") else None)
                 assert ("--skilled-shift" in cmd) == skilled
                 assert ("--field-shift" in cmd) == (skilled or name == "shift")
                 if name != "paired":
                     assert row["skilled_shift"] == str(skilled)
+                    policy = "spot-open" if cmd[-1].name == "assigned" else "closed"
+                    if name in policies:
+                        policy = name
+                    elif name in ("v1", "v2", "v3", "reference"):
+                        policy = "closed"
+                    elif name == "export":
+                        policy = "spot"
+                    assert row["export_policy"] == policy
+                    assert row["export_market"] == str(policy != "closed")
+                assert ("--export-market" in cmd) == (name == "export")
+                targeted = name not in ("reference", "paired", "export")
+                assert ("--export-policy" in cmd) == targeted
+                if targeted:
+                    assert cmd[cmd.index("--export-policy") + 1] == policy
+                plan = "history" if cmd[-1].name == "free" else "shelf"
+                if name in ("shelf", "v1", "v2", "v3", "history"):
+                    plan = "history" if name == "history" else "shelf"
+                if name in ("reference", "paired"):
+                    plan = "off"
+                assert row.get("demand_plan", "off") == plan
+                assert ("--demand-plan" in cmd) == (plan != "off")
+                if plan != "off":
+                    assert cmd[cmd.index("--demand-plan") + 1] == plan
                 assert "--meal-aid" not in cmd
                 if counter == "off":
                     assert "--counter" not in cmd and "--civic-seller" not in cmd
                 else:
                     assert cmd[cmd.index("--counter") + 1] == counter
                     assert cmd[cmd.index("--civic-seller") + 1] == "R_00006#0"
+
+    for options in (["--profile", "experimental", "--export-market", "--export-policy", "closed"],
+                    ["--mentoring"], ["--profile", "experimental", "--delivery", "--mentoring"],
+                    ["--profile", "experimental", "--field-shift", "--skilled-shift", "--shift-pay", "food", "--mentoring"],
+                    ["--profile", "experimental", "--field-shift", "--mentoring"]):
+        monkeypatch.setattr(sys, "argv", ["village", "--runner", "day", "--out", str(tmp_path / "conflict"), *options])
+        with pytest.raises(SystemExit):
+            village.main()
 
 
 def test_viability_recovery():

@@ -42,6 +42,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Coroutine, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from .bodies import Bodies, BodyOutcome
 from .brain.apply import Decision
@@ -97,6 +98,101 @@ CHAT_STATES = ("ZS_STAND_WP", "ZS_STAND_ARMSCROSSED")  # the second for one alre
 PEOPLE_GUILDS = 16  # human guild separator: guilds below this value are humanoids
 # what the hero cost the npc, by the fact of it (the tavern's text)
 LOSSES = {"found_out": "the reward the hero cheated you of", "broken": "the money the hero did not pay back"}
+
+
+@dataclass
+class _DayIndex:
+    branch: str | None = None
+    seq: int = 0
+    done_by_npc: dict[str, set[str]] = field(default_factory=dict)
+    deaths_by_npc: dict[str, list[Fact]] = field(default_factory=dict)
+    losses_by_kind_npc: dict[tuple[str, str], list[Fact]] = field(default_factory=dict)
+    rumors_by_pair: dict[tuple[str, str], list[tuple[int, Fact]]] = field(default_factory=dict)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.done_by_npc.clear()
+        self.deaths_by_npc.clear()
+        self.losses_by_kind_npc.clear()
+        self.rumors_by_pair.clear()
+
+    def apply(self, seq: int, f: Fact) -> None:
+        kind = f.get("fact")
+        if kind == "day":
+            npc = f.get("npc")
+            if isinstance(npc, str):
+                self.done_by_npc.setdefault(npc, set()).add(str(f.get("concern")))
+        elif kind == "death_seen":
+            npc = f.get("npc")
+            if isinstance(npc, str):
+                self.deaths_by_npc.setdefault(npc, []).append(f)
+        elif kind in LOSSES:
+            npc = f.get("npc")
+            if isinstance(npc, str):
+                self.losses_by_kind_npc.setdefault((kind, npc), []).append(f)
+        elif kind == "rumor":
+            src, dst = f.get("from"), f.get("to")
+            if isinstance(src, str) and isinstance(dst, str):
+                self.rumors_by_pair.setdefault((src, dst), []).append((seq, f))
+
+
+_DAY_INDEX: WeakKeyDictionary[Chronicle, _DayIndex] = WeakKeyDictionary()
+_DEFAULT_CHRONICLE_FACTS = Chronicle.facts
+_DEFAULT_CHRONICLE_ENTRIES_SINCE = Chronicle.entries_since
+_DEFAULT_SOCIAL_SPOTS = Social.spots
+
+
+def _is_default_method(obj: Any, name: str, default_fn: Any) -> bool:
+    if getattr(type(obj), name) is not default_fn:
+        return False
+    inst_dict = getattr(obj, "__dict__", ())
+    if name not in inst_dict:
+        return True
+    bound = inst_dict[name]
+    return getattr(bound, "__self__", None) is obj and getattr(bound, "__func__", None) is default_fn
+
+
+def _uses_default_chronicle(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and _is_default_method(chronicle, "facts", _DEFAULT_CHRONICLE_FACTS)
+        and _is_default_method(chronicle, "entries_since", _DEFAULT_CHRONICLE_ENTRIES_SINCE)
+    )
+
+
+def _sync_day_index(chronicle: Chronicle) -> _DayIndex:
+    idx = _DAY_INDEX.get(chronicle)
+    if idx is None:
+        idx = _DayIndex()
+        _DAY_INDEX[chronicle] = idx
+    if idx.branch != chronicle.branch:
+        idx.reset(chronicle.branch)
+    branch, head, entries = chronicle.entries_since(idx.seq)
+    if branch != idx.branch or head < idx.seq:
+        idx.reset(branch)
+        branch, head, entries = chronicle.entries_since(0)
+        idx.branch = branch
+    try:
+        for seq, fact in entries:
+            idx.apply(seq, fact)
+        idx.seq = head
+    except Exception:
+        idx.reset(None)
+        raise
+    return idx
+
+
+def _day_index(world: DayWorld) -> _DayIndex | None:
+    facts_fn = world.facts
+    owner = getattr(facts_fn, "__self__", None)
+    if (
+        isinstance(owner, Chronicle)
+        and getattr(facts_fn, "__func__", None) is _DEFAULT_CHRONICLE_FACTS
+        and _uses_default_chronicle(owner)
+    ):
+        return _sync_day_index(owner)
+    return None
 
 
 def routine_entries(person: dict[str, Any]) -> list[RoutineEntry]:
@@ -216,22 +312,41 @@ def _chat_trip(npc: str, state: str, here: Spot, world: DayWorld) -> tuple[float
     the waynet (a freepoint is walked to in a straight line), within reach, whom its routine does not bring
     it to within the hour anyway."""
     social, t = world.social, world.clock
+    ties = social.ties.get(npc)
+    if not ties:
+        return None
     day, minute = t // DAY, t % DAY
-    best: tuple[float, Rumor, str, Spot] | None = None
-    for r in world.rumors:
-        if npc not in r.known or not r.tells(npc, day):
+    tellable = [r for r in world.rumors if npc in r.known and r.tells(npc, day)]
+    if not tellable:
+        return None
+    assert here.pos is not None
+    candidates: list[tuple[float, str, Spot, Any]] = []
+    for b, tie in ties.items():  # the ties as they are: Social.tie() would make one
+        if b in world.dead:
             continue
-        for b, tie in social.ties.get(npc, {}).items():  # the ties as they are: Social.tie() would make one
-            there = social.spot(b, minute)
-            if b in world.dead or there is None or there.pos is None or asleep(there.state):
+        there = social.spot(b, minute)
+        if there is None or there.pos is None or asleep(there.state):
+            continue
+        wp = there.waypoint.upper()
+        if wp.startswith("FP_") or wp in world.reserved:
+            continue
+        cm = math.dist(here.pos, there.pos)
+        if cm > world.trip_cm:
+            continue
+        candidates.append((cm, b, there, tie))
+    if not candidates:
+        return None
+    meets_soon: dict[str, bool] = {}
+    best: tuple[float, Rumor, str, Spot] | None = None
+    for r in tellable:
+        for cm, b, there, tie in candidates:
+            if best is not None and cm >= best[0]:
                 continue
-            wp = there.waypoint.upper()
-            if wp.startswith("FP_") or wp in world.reserved:
-                continue
-            cm = math.dist(here.pos, there.pos)
-            if cm > world.trip_cm or (best is not None and cm >= best[0]):
-                continue
-            if next(tie.occasions(npc, b, t, t + 60), None) is not None or not world.can_tell(r, npc, b):
+            soon = meets_soon.get(b)
+            if soon is None:
+                soon = next(tie.occasions(npc, b, t, t + 60), None) is not None
+                meets_soon[b] = soon
+            if soon or not world.can_tell(r, npc, b):
                 continue
             best = (cm, r, b, there)
     if best is None:
@@ -251,14 +366,24 @@ def _pray_trip(npc: str, state: str, here: Spot, world: DayWorld) -> tuple[float
     while it prays or stands at one already."""
     if state in PRAY_STATES:
         return None
-    day, done = world.clock // DAY, _done(world, npc)
-    seen = [
-        f
-        for f in world.facts("death_seen")
-        if f.get("npc") == npc and _fresh(f, day) and f"death:{f.get('dead')}" not in done
-    ]
-    spots = _spots(world, PRAY_STATES) if seen else {}
-    if not seen or here.waypoint.upper() in spots or (spot := _nearest(npc, here, spots, world)) is None:
+    day = world.clock // DAY
+    idx = _day_index(world)
+    if idx is not None:
+        death_facts = idx.deaths_by_npc.get(npc, ())
+        if not death_facts:
+            return None
+        done: Collection[str] = idx.done_by_npc.get(npc, ())
+        seen = [f for f in death_facts if _fresh(f, day) and f"death:{f.get('dead')}" not in done]
+    else:
+        fresh_deaths = [f for f in world.facts("death_seen") if f.get("npc") == npc and _fresh(f, day)]
+        if not fresh_deaths:
+            return None
+        done = _done(world, npc)
+        seen = [f for f in fresh_deaths if f"death:{f.get('dead')}" not in done]
+    if not seen:
+        return None
+    spots = _spots(world, PRAY_STATES)
+    if here.waypoint.upper() in spots or (spot := _nearest(npc, here, spots, world)) is None:
         return None
     cm, there = spot
     dead = str(seen[-1].get("dead"))
@@ -274,13 +399,28 @@ def _tavern_trip(npc: str, state: str, here: Spot, world: DayWorld) -> tuple[flo
     barkeeper's, a cook's or a herald's spot there is none). Not while it drinks or is in a tavern already."""
     if world.book is None or state == DRINK_STATE or _place(world, here.waypoint) in TAVERNS:
         return None
-    day, done = world.clock // DAY, _done(world, npc)
-    losses = [
-        (int(f["day"]), kind, f"{kind}:{f.get('quest') or f.get('debt') or ''}")
-        for kind in LOSSES
-        for f in world.facts(kind)
-        if f.get("npc") == npc and _fresh(f, day)
-    ]
+    day = world.clock // DAY
+    idx = _day_index(world)
+    if idx is not None:
+        losses = [
+            (int(f["day"]), kind, f"{kind}:{f.get('quest') or f.get('debt') or ''}")
+            for kind in LOSSES
+            for f in idx.losses_by_kind_npc.get((kind, npc), ())
+            if _fresh(f, day)
+        ]
+        if not losses:
+            return None
+        done: Collection[str] = idx.done_by_npc.get(npc, ())
+    else:
+        losses = [
+            (int(f["day"]), kind, f"{kind}:{f.get('quest') or f.get('debt') or ''}")
+            for kind in LOSSES
+            for f in world.facts(kind)
+            if f.get("npc") == npc and _fresh(f, day)
+        ]
+        if not losses:
+            return None
+        done = _done(world, npc)
     losses = [loss for loss in losses if f"loss:{loss[2]}" not in done]
     if not losses:
         return None
@@ -297,6 +437,8 @@ def _tavern_trip(npc: str, state: str, here: Spot, world: DayWorld) -> tuple[flo
 
 def _spots(world: DayWorld, states: tuple[str, ...]) -> dict[str, Spot]:
     """The waypoints (upper case) of the routine entries in these states, each with one such entry."""
+    if isinstance(world.social, Social) and _is_default_method(world.social, "spots", _DEFAULT_SOCIAL_SPOTS):
+        return dict(world.social.spots_for(states))
     out: dict[str, Spot] = {}
     for _, spot in world.social.spots():
         if spot.state in states and spot.pos is not None:
@@ -307,17 +449,24 @@ def _spots(world: DayWorld, states: tuple[str, ...]) -> dict[str, Spot]:
 def _nearest(npc: str, here: Spot, spots: dict[str, Spot], world: DayWorld) -> tuple[float, Spot] | None:
     """The nearest of the spots with room for the npc, if it is within reach."""
     assert here.pos is not None
-    room = [
-        (math.dist(here.pos, s.pos), s)
-        for wp, s in spots.items()
-        if s.pos is not None and world.free(wp, npc)
-    ]
-    best = min(room, key=lambda x: x[0], default=None)
-    return best if best is not None and best[0] <= world.trip_cm else None
+    best: tuple[float, Spot] | None = None
+    limit = world.trip_cm
+    for wp, s in spots.items():
+        if s.pos is None:
+            continue
+        cm = math.dist(here.pos, s.pos)
+        if cm > limit or (best is not None and cm >= best[0]):
+            continue
+        if world.free(wp, npc):
+            best = (cm, s)
+    return best
 
 
 def _done(world: DayWorld, npc: str) -> set[str]:
     """The concerns the npc's trips have seen to (its `day` facts)."""
+    idx = _day_index(world)
+    if idx is not None:
+        return set(idx.done_by_npc.get(npc, ()))
     return {str(f.get("concern")) for f in world.facts("day") if f.get("npc") == npc}
 
 
@@ -523,7 +672,12 @@ class DayDesk:
     async def _trip(self, npc: str, name: str, opt: DayOption, world: int) -> None:
         """The walk there; on arrival what comes of it, and its fact. It is `walking` until this is over."""
         args = opt.args or {}
-        since = len(self.chronicle.facts("rumor"))  # a pass to the partner from here on is this trip's
+        if _uses_default_chronicle(self.chronicle):
+            since_seq: int | None = _sync_day_index(self.chronicle).seq
+            since = 0
+        else:
+            since_seq = None
+            since = len(self.chronicle.facts("rumor"))  # a pass to the partner from here on is this trip's
         try:
             outcome = await self.bodies.act(
                 npc,
@@ -538,14 +692,16 @@ class DayDesk:
             if outcome.status != "arrived":
                 self._failed(npc, name, opt, outcome)
                 return
-            result = await self._chat(npc, opt, since) if opt.kind == "chat" else "done"
+            result = await self._chat(npc, opt, since, since_seq=since_seq) if opt.kind == "chat" else "done"
             if result is not None and world == self._world:
                 self._record(npc, name, opt, result)
         finally:
             if world == self._world and self.walking.get(npc) is opt:
                 del self.walking[npc]
 
-    async def _chat(self, npc: str, opt: DayOption, since: int) -> str | None:
+    async def _chat(
+        self, npc: str, opt: DayOption, since: int, *, since_seq: int | None = None
+    ) -> str | None:
         """There: told if the news passed to the partner (by this offer, or by the view trigger on the way:
         gossip.py), knew if the partner knows it now, held if the lot or the busy bodies kept it, not there
         if the partner is not close; None after a load."""
@@ -553,7 +709,7 @@ class DayDesk:
         r = self.rumors.rumors.get(str(opt.concern).removeprefix("news:"))
         if r is None:
             return "held"
-        if self._told(r, npc, b, since):
+        if self._told(r, npc, b, since, since_seq=since_seq):
             return "told"
         try:
             near = await self.link.story_nearby(npc, WALK_CM)
@@ -570,17 +726,24 @@ class DayDesk:
                 await asyncio.sleep(OFFER_GAP_S)
                 if world != self._world:
                     return None
-            if self._told(r, npc, b, since):
+            if self._told(r, npc, b, since, since_seq=since_seq):
                 return "told"
             status = self.rumors.offer_status(r, npc, b, how="visited")
             if status != "wait":
                 break
-        if status == "told" or self._told(r, npc, b, since):
+        if status == "told" or self._told(r, npc, b, since, since_seq=since_seq):
             return "told"
         return "knew" if b in r.known else "held"
 
-    def _told(self, r: Rumor, a: str, b: str, since: int) -> bool:
+    def _told(self, r: Rumor, a: str, b: str, since: int, *, since_seq: int | None = None) -> bool:
         """A rumor fact of `r` from a to b among the facts after the first `since`."""
+        if since_seq is not None and _uses_default_chronicle(self.chronicle):
+            idx = _sync_day_index(self.chronicle)
+            facts: Iterable[Fact] = (
+                f for seq, f in idx.rumors_by_pair.get((a, b), ()) if seq > since_seq
+            )
+        else:
+            facts = self.chronicle.facts("rumor")[since:]
         return any(
             f.get("from") == a
             and rumor_subject(f) == r.subject
@@ -588,7 +751,7 @@ class DayDesk:
             and f.get("quest") == r.quest
             and f.get("about") == r.about
             and f.get("kind", r.kind) == r.kind
-            for f in self.chronicle.facts("rumor")[since:]
+            for f in facts
         )
 
     def _record(self, npc: str, name: str, opt: DayOption, outcome: str) -> None:
@@ -642,15 +805,17 @@ class DayDesk:
     def _on_view(self, view: NpcView) -> None:
         """A body the npc sees: an acquaintance's (a person's, not a creature's) is a death it saw, once."""
         social = self.rumors.social
-        if social is None:
+        if social is None or not view.sees:
             return
         viewer = view.npc.upper()
-        known = social.ties.get(viewer, {})
+        known = social.ties.get(viewer)
+        if not known:
+            return
         for o in view.sees:
-            dead = o.id.upper()
-            if o.kind != "body" or o.guild >= PEOPLE_GUILDS or dead not in known:
+            if o.kind != "body" or o.guild >= PEOPLE_GUILDS:
                 continue
-            if (viewer, dead) in self._mourned:
+            dead = o.id.upper()
+            if dead not in known or (viewer, dead) in self._mourned:
                 continue
             self._mourned.add((viewer, dead))
             at = view.time if view.time is not None else self.rumors.clock

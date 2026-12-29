@@ -68,7 +68,7 @@ Status: step 1 (streaming one `NEWWORLD` over pieces 64 m) started 2026-10-30. [
 
 - **Vulkan startup memory.** [VAllocator](../Jivat/lib/Tempest/Engine/gapi/vulkan/vallocator.cpp) starts shared pages at 1 MiB for readbacks, transfer-only uploads such as texture staging, and the preferred upload path to host-visible device-local memory. Larger requests still fit in one allocation. Dedicated buffers and the images themselves keep their existing sizing rules. This is automatic on Vulkan. Compare `JIVAT_LOADPROBE=1` at the first frame and after warm-up with OS memory samples. The Vulkan counter includes memory visible to the CPU and cannot be added to process memory.
 
-- **Ground checks during teleportation.** [FootIk](../Jivat/common/graphics/mesh/footik.cpp) checks coverage before casting vertical rays for a pose. An uncovered ankle defers ground correction until the next pose. An uncovered toe or stance point skips only the corresponding adjustment. This also applies when NPC animation catches up after the physics window moves. Synchronous collision queries still require coverage.
+- **Ground checks during teleportation.** [FootIk](../Jivat/common/graphics/mesh/footik.cpp) checks coverage before casting vertical rays for a pose. An uncovered ankle defers ground correction until the next pose. An uncovered toe or stance point skips only the corresponding adjustment. This also applies when NPC animation catches up after the physics window moves. During the camera transition, `World::updateLandscape` skips wake effects for actors outside the prepared physics window. Synchronous collision queries still require coverage.
 
 - **Landscape source lifetime.** After [WorldView](../Jivat/common/graphics/worldview.cpp) publishes a detail mesh, it releases the source cache's reference to the full WCB file. The cell stays resident. Readers can finish with their own references. The page pool owns its metadata and reads additional pages from the file. This applies with landscape streaming and cluster hierarchies enabled. Use `JIVAT_CLUSTER_LOD=0` for the base mesh path. Check both WCB contracts and the [market return route](../reports/engine/2026-12-18-physics-streaming/stage-9.md#телепортация-память-wcb-и-vulkan).
 
@@ -259,6 +259,12 @@ Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
 ## Plan and log
+
+2026-12-29 — [Stage 20.8](https://github.com/kaifaty/GothicAI/issues/3212) added a portal before the regional save and restore check. The original departure view could query an unloaded cell.
+
+2026-12-29 — [Stage 20.7](https://github.com/kaifaty/GothicAI/issues/2871)
+added [incremental component conversion](asset-migration-converter.md#incremental-component-conversion)
+for installation imports and standalone worlds.
 
 2026-12-29 — [Stage 20.6](https://github.com/kaifaty/GothicAI/issues/2870)
 retained raw records after comparing cold and warm publication latency.

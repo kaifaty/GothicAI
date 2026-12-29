@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from .chronicle import Chronicle, Fact
 from .crime_law import game_minutes
@@ -21,6 +23,175 @@ if TYPE_CHECKING:
     from .npc_will import NpcWill
 
 log = logging.getLogger(__name__)
+
+
+def _is_hashable(value: Any) -> bool:
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return True
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
+
+
+def _safe_game_minutes(fact: Fact) -> int | None:
+    try:
+        return game_minutes(fact)
+    except (TypeError, ValueError):
+        return None
+
+
+@dataclass
+class _NpcLawIndex:
+    branch: str | None = None
+    seq: int = 0
+    crimes_latest: dict[Any, Fact] = field(default_factory=dict)
+    crimes_by_comm_id: dict[tuple[Any, Any], list[tuple[int, Fact]]] = field(default_factory=dict)
+    known_ids_by_comm: dict[Any, set[Any]] = field(default_factory=dict)
+    known_comms_by_crime: dict[Any, set[Any]] = field(default_factory=dict)
+    known_pairs: set[tuple[Any, Any]] = field(default_factory=set)
+    settled_crimes: set[Any] = field(default_factory=set)
+    unsettled_known_by_comm: dict[Any, set[Any]] = field(default_factory=dict)
+    seen_witnesses: set[str] = field(default_factory=set)
+    seen_entries_by_crime: dict[Any, list[tuple[int, Fact]]] = field(default_factory=dict)
+    pending_seen_crimes: dict[Any, None] = field(default_factory=dict)
+    earliest_death_by_npc: dict[str, int] = field(default_factory=dict)
+    guard_fight_by_crime: dict[Any, Fact] = field(default_factory=dict)
+    guard_fight_by_crime_act: dict[tuple[Any, Any], Fact] = field(default_factory=dict)
+    defense_by_key: dict[tuple[Any, Any, Any], Fact] = field(default_factory=dict)
+    restituted_crimes: set[Any] = field(default_factory=set)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.crimes_latest.clear()
+        self.crimes_by_comm_id.clear()
+        self.known_ids_by_comm.clear()
+        self.known_comms_by_crime.clear()
+        self.known_pairs.clear()
+        self.settled_crimes.clear()
+        self.unsettled_known_by_comm.clear()
+        self.seen_witnesses.clear()
+        self.seen_entries_by_crime.clear()
+        self.pending_seen_crimes.clear()
+        self.earliest_death_by_npc.clear()
+        self.guard_fight_by_crime.clear()
+        self.guard_fight_by_crime_act.clear()
+        self.defense_by_key.clear()
+        self.restituted_crimes.clear()
+
+    def ingest(self, seq: int, fact: Fact) -> None:
+        kind = fact.get("fact")
+        if kind == "npc_crime":
+            cid = fact.get("id")
+            comm = fact.get("community")
+            if cid is None or not (_is_hashable(cid) and _is_hashable(comm)):
+                return
+            self.crimes_latest[cid] = fact
+            self.crimes_by_comm_id.setdefault((comm, cid), []).append((seq, fact))
+            if cid in self.seen_entries_by_crime:
+                if (comm, cid) in self.known_pairs:
+                    self.pending_seen_crimes.pop(cid, None)
+                else:
+                    self.pending_seen_crimes[cid] = None
+        elif kind == "npc_crime_known":
+            comm, cid = fact.get("community"), fact.get("crime")
+            if not (_is_hashable(comm) and _is_hashable(cid)):
+                return
+            pair = (comm, cid)
+            if pair not in self.known_pairs:
+                self.known_pairs.add(pair)
+                self.known_ids_by_comm.setdefault(comm, set()).add(cid)
+                self.known_comms_by_crime.setdefault(cid, set()).add(comm)
+                if cid not in self.settled_crimes:
+                    self.unsettled_known_by_comm.setdefault(comm, set()).add(cid)
+            latest = self.crimes_latest.get(cid)
+            if latest is not None and latest.get("community") == comm and pair in self.crimes_by_comm_id:
+                self.pending_seen_crimes.pop(cid, None)
+        elif kind == "npc_crime_settled":
+            cid = fact.get("crime")
+            if not _is_hashable(cid):
+                return
+            self.settled_crimes.add(cid)
+            for comm in self.known_comms_by_crime.get(cid, ()):
+                if (unsettled := self.unsettled_known_by_comm.get(comm)) is not None:
+                    unsettled.discard(cid)
+        elif kind == "npc_crime_seen":
+            raw_npc = fact.get("npc")
+            if isinstance(raw_npc, str):
+                npc_upper = raw_npc.upper()
+            elif raw_npc:
+                npc_upper = str(raw_npc).upper()
+            else:
+                npc_upper = ""
+            if npc_upper:
+                self.seen_witnesses.add(npc_upper)
+            cid = fact.get("crime")
+            if not _is_hashable(cid):
+                return
+            self.seen_entries_by_crime.setdefault(cid, []).append((seq, fact))
+            latest = self.crimes_latest.get(cid)
+            if latest is None:
+                self.pending_seen_crimes[cid] = None
+            else:
+                pair = (latest.get("community"), cid)
+                if pair not in self.known_pairs or pair not in self.crimes_by_comm_id:
+                    self.pending_seen_crimes[cid] = None
+        elif kind == "died":
+            raw_npc = fact.get("npc")
+            if not isinstance(raw_npc, str):
+                return
+            dead_at = _safe_game_minutes(fact)
+            if dead_at is None:
+                return
+            npc_upper = raw_npc.upper()
+            prev = self.earliest_death_by_npc.get(npc_upper)
+            if prev is None or dead_at < prev:
+                self.earliest_death_by_npc[npc_upper] = dead_at
+        elif kind == "npc_crime_reaction":
+            if fact.get("reaction") == "fight" and fact.get("role") in ("guard", "law"):
+                cid = fact.get("crime")
+                if _is_hashable(cid):
+                    self.guard_fight_by_crime[cid] = fact
+                    act = fact.get("act")
+                    if _is_hashable(act):
+                        self.guard_fight_by_crime_act[(cid, act)] = fact
+        elif kind == "npc_crime_defense":
+            cid, act, fighter = fact.get("crime"), fact.get("act"), fact.get("fighter")
+            if _is_hashable(cid) and _is_hashable(act) and _is_hashable(fighter):
+                self.defense_by_key[(cid, act, fighter)] = fact
+        elif kind == "npc_crime_restitution":
+            cid = fact.get("crime")
+            if _is_hashable(cid):
+                self.restituted_crimes.add(cid)
+
+
+_NPC_LAW_INDEX: WeakKeyDictionary[Chronicle, _NpcLawIndex] = WeakKeyDictionary()
+
+
+def _npc_law_index(chronicle: Any) -> _NpcLawIndex | None:
+    if not isinstance(chronicle, Chronicle) or "facts" in chronicle.__dict__:
+        return None
+    idx = _NPC_LAW_INDEX.get(chronicle)
+    if idx is None:
+        idx = _NpcLawIndex()
+        _NPC_LAW_INDEX[chronicle] = idx
+    if idx.branch != chronicle.branch:
+        idx.reset(chronicle.branch)
+    branch, head, entries = chronicle.entries_since(idx.seq)
+    if branch != idx.branch or head < idx.seq:
+        idx.reset(branch)
+        branch, head, entries = chronicle.entries_since(0)
+        idx.branch = branch
+    try:
+        for seq, fact in entries:
+            idx.ingest(seq, fact)
+        idx.seq = head
+    except Exception:
+        idx.reset(None)
+        raise
+    return idx
 
 
 class NpcCrimeLaw:
@@ -58,6 +229,18 @@ class NpcCrimeLaw:
             await asyncio.gather(*tuple(self._tasks), return_exceptions=True)
 
     def known(self, community: str) -> list[Fact]:
+        if (
+            (idx := _npc_law_index(self.chronicle)) is not None
+            and "facts" not in self.npc_crimes.__dict__
+        ):
+            ids = idx.known_ids_by_comm.get(community)
+            if not ids:
+                return []
+            matched = [
+                entry for cid in ids for entry in idx.crimes_by_comm_id.get((community, cid), ())
+            ]
+            matched.sort(key=lambda item: item[0])
+            return [fact for _, fact in matched]
         ids = {
             fact.get("crime") for fact in self.chronicle.facts("npc_crime_known")
             if fact.get("community") == community
@@ -69,7 +252,15 @@ class NpcCrimeLaw:
         community = crime.get("community")
         if not self.enabled or community not in self._rules.law_communities:
             return None
-        if any(f.get("id") == crime["id"] for f in self.known(community)):
+        if (
+            (idx := _npc_law_index(self.chronicle)) is not None
+            and "facts" not in self.npc_crimes.__dict__
+            and "known" not in self.__dict__
+        ):
+            pair = (community, crime["id"])
+            if pair in idx.known_pairs and pair in idx.crimes_by_comm_id:
+                return None
+        elif any(f.get("id") == crime["id"] for f in self.known(community)):
             return None
         fact: Fact = {
             "fact": "npc_crime_known", "crime": crime["id"], "community": community,
@@ -90,8 +281,47 @@ class NpcCrimeLaw:
         rules = self._rules
         law_communities = rules.law_communities
         delays = rules.report_delays
+        if (
+            (idx := _npc_law_index(self.chronicle)) is not None
+            and "facts" not in self.npc_crimes.__dict__
+            and "known" not in self.__dict__
+        ):
+            if not idx.pending_seen_crimes:
+                return []
+            crimes = idx.crimes_latest
+            earliest_death = idx.earliest_death_by_npc
+            routes: list[tuple[int, str, int, Fact]] = []
+            for cid in tuple(idx.pending_seen_crimes):
+                crime = crimes.get(cid)
+                if crime is None or (community := crime.get("community")) not in law_communities:
+                    continue
+                at = _safe_game_minutes(crime)
+                kind = crime.get("kind")
+                if at is None or not isinstance(kind, str) or kind not in delays:
+                    continue
+                delay = delays[kind]
+                for seq, seen in idx.seen_entries_by_crime.get(cid, ()):
+                    npc = str(seen.get("npc") or "").upper()
+                    if not npc:
+                        continue
+                    guard = law.is_guard(npc, community)
+                    if not guard and law.community_of(npc) != community:
+                        continue
+                    due = at if guard else at + delay
+                    if due > now:
+                        continue
+                    if not guard:
+                        dead = earliest_death.get(npc)
+                        if dead is not None and dead < due:
+                            continue
+                    routes.append((due, npc, seq, crime))
+            out: list[Fact] = []
+            for due, npc, _, crime in sorted(routes, key=lambda route: (route[0], route[1], route[2])):
+                if fact := self.inform(crime, via=npc, at=due):
+                    out.append(fact)
+            return out
         crimes = {crime["id"]: crime for crime in self.npc_crimes.facts()}
-        routes = []
+        fallback_routes = []
         for seen in self.chronicle.facts("npc_crime_seen"):
             crime = crimes.get(seen.get("crime"))
             if crime is None or crime.get("community") not in law_communities:
@@ -111,9 +341,9 @@ class NpcCrimeLaw:
                 and dead < due for f in self.chronicle.facts("died")
             ):
                 continue
-            routes.append((due, npc, crime))
+            fallback_routes.append((due, npc, crime))
         out = []
-        for due, npc, crime in sorted(routes, key=lambda route: (route[0], route[1])):
+        for due, npc, crime in sorted(fallback_routes, key=lambda route: (route[0], route[1])):
             if fact := self.inform(crime, via=npc, at=due):
                 out.append(fact)
         return out
@@ -183,8 +413,13 @@ class NpcCrimeLaw:
             crimes.people[npc] = {**person, "guild": values[0], "npctype": values[1]}
 
     def _guard_action(self, crime: Fact, action: str = "") -> Fact | None:
+        cid = crime["id"]
+        if (idx := _npc_law_index(self.chronicle)) is not None:
+            if action:
+                return idx.guard_fight_by_crime_act.get((cid, action))
+            return idx.guard_fight_by_crime.get(cid)
         return next((reaction for reaction in reversed(self.chronicle.facts("npc_crime_reaction"))
-                     if reaction.get("crime") == crime["id"] and reaction.get("reaction") == "fight"
+                     if reaction.get("crime") == cid and reaction.get("reaction") == "fight"
                      and reaction.get("role") in {"guard", "law"}
                      and (not action or reaction.get("act") == action)), None)
 
@@ -225,18 +460,54 @@ class NpcCrimeLaw:
             await self.will.far_world.refresh(self.will._generation)
             if generation != self._generation:
                 return
-            witnesses = {str(f.get("npc") or "").upper()
-                         for f in self.chronicle.facts("npc_crime_seen")}
-            for npc in sorted(witnesses - {""}):
-                try:
-                    await self._metadata(npc, generation)
-                except (GameError, TimeoutError, ConnectionError):
-                    continue
-                if generation != self._generation:
-                    return
+            idx = _npc_law_index(self.chronicle)
+            if idx is not None and "_metadata" not in self.__dict__:
+                crimes_svc = self.npc_crimes.crimes
+                if crimes_svc is not None:
+                    missing = [
+                        npc for npc in idx.seen_witnesses
+                        if not ("guild" in (p := crimes_svc.people.get(npc, {})) and "npctype" in p)
+                    ]
+                    for npc in sorted(missing):
+                        try:
+                            await self._metadata(npc, generation)
+                        except (GameError, TimeoutError, ConnectionError):
+                            continue
+                        if generation != self._generation:
+                            return
+            else:
+                witnesses = {str(f.get("npc") or "").upper()
+                             for f in self.chronicle.facts("npc_crime_seen")}
+                for npc in sorted(witnesses - {""}):
+                    try:
+                        await self._metadata(npc, generation)
+                    except (GameError, TimeoutError, ConnectionError):
+                        continue
+                    if generation != self._generation:
+                        return
             self.deliver(now)
+            can_use_unsettled = (
+                "facts" not in self.npc_crimes.__dict__
+                and "settled" not in self.npc_crimes.__dict__
+                and "known" not in self.__dict__
+            )
             for community in self._rules.law_communities:
-                for crime in self.known(community):
+                idx = _npc_law_index(self.chronicle)
+                if idx is not None and can_use_unsettled:
+                    unsettled_ids = idx.unsettled_known_by_comm.get(community)
+                    if not unsettled_ids:
+                        continue
+                    matched = [
+                        entry
+                        for cid in unsettled_ids
+                        for entry in idx.crimes_by_comm_id.get((community, cid), ())
+                    ]
+                    matched.sort(key=lambda item: item[0])
+                    community_crimes = [fact for _, fact in matched]
+                else:
+                    community_crimes = self.known(community)
+                candidates_sorted: list[str] | None = None
+                for crime in community_crimes:
                     if generation != self._generation:
                         return
                     if self.npc_crimes.settled(crime["id"]):
@@ -245,10 +516,19 @@ class NpcCrimeLaw:
                     if existing is not None:
                         # Layer four keeps priority on its original scene. Project any saved final
                         # result too: an old branch may have the defense but no law settlement yet.
-                        defense = next((fact for fact in reversed(
-                            self.chronicle.facts("npc_crime_defense")
-                        ) if fact.get("crime") == crime["id"] and fact.get("act") == existing.get("act")
-                            and fact.get("fighter") == existing.get("npc")), None)
+                        cur_idx = _npc_law_index(self.chronicle)
+                        if cur_idx is not None:
+                            act, fighter = existing.get("act"), existing.get("npc")
+                            defense = (
+                                cur_idx.defense_by_key.get((crime["id"], act, fighter))
+                                if _is_hashable(act) and _is_hashable(fighter)
+                                else None
+                            )
+                        else:
+                            defense = next((fact for fact in reversed(
+                                self.chronicle.facts("npc_crime_defense")
+                            ) if fact.get("crime") == crime["id"] and fact.get("act") == existing.get("act")
+                                and fact.get("fighter") == existing.get("npc")), None)
                         if defense is not None:
                             self._settle(
                                 crime, existing["npc"], str(defense.get("outcome") or "fight"),
@@ -271,8 +551,9 @@ class NpcCrimeLaw:
                         continue
                     if not crime.get("far") and now <= (game_minutes(crime) or 0):
                         continue  # the original on-scene reaction has first use of these bodies
-                    candidates = self._guards(community)
-                    for guard in sorted(candidates):
+                    if candidates_sorted is None:
+                        candidates_sorted = sorted(self._guards(community))
+                    for guard in candidates_sorted:
                         law = self.npc_crimes.law
                         if guard == crime["culprit"] or law is None:
                             continue
@@ -306,7 +587,13 @@ class NpcCrimeLaw:
 
     def _restitution_claimed(self, crime: Fact, guard: str, *, far: bool) -> bool:
         cid = crime["id"]
-        if any(f.get("crime") == cid for f in self.chronicle.facts("npc_crime_restitution")):
+        idx = _npc_law_index(self.chronicle)
+        has_restitution = (
+            cid in idx.restituted_crimes
+            if idx is not None
+            else any(f.get("crime") == cid for f in self.chronicle.facts("npc_crime_restitution"))
+        )
+        if has_restitution:
             self._settle(crime, guard, "already_returned", far=far)
             return True
         return (self.npc_crimes._generation, cid) in self.npc_crimes._restitution_started

@@ -42,6 +42,7 @@ import logging
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from . import triggers
 from .chronicle import Chronicle, Fact
@@ -54,7 +55,14 @@ from .llm import Tool, ToolCall
 from .places import PlaceBook
 from .protocol import DialogChosen, GameMessage, Loading, Session, Snapshot, TriggerFired
 from .quest_tools import AMEND_TOOL, DROP_TOOL
-from .story import QUEST, StoryPatches
+from .story import (
+    QUEST,
+    StoryPatches,
+    applied_patches,
+    patch_var_names,
+    told_dialogs,
+    uses_default_records,
+)
 from .turn import ToolOutcome
 from .validator import (
     DIRECTOR_PREFIX,
@@ -63,7 +71,6 @@ from .validator import (
     LOG_RUNNING,
     LOG_SUCCESS,
     Caps,
-    Patches,
     Rules,
     Story,
     WorldState,
@@ -715,6 +722,9 @@ class QuestBook:
         self.journal = journal or Journal()
         self.rules = Rules.of(graph, plot_npcs=plot_npcs)
         self.quests: dict[str, Quest] = {}  # by id, in the order they were made
+        self._quests_by_npc: dict[str, list[Quest]] = {}
+        self._quests_patches: Any = None
+        self._quests_use_quest_ver = False
         self._version = -1
         self._generation = 0
         self._completed_goals: set[str] = set()
@@ -740,17 +750,43 @@ class QuestBook:
 
     def all(self) -> dict[str, Quest]:
         """The quests of the current branch, from the records of its log."""
-        if self._version != self.patches.version:
-            self._version = self.patches.version
+        use_quest_ver = uses_default_records(self.patches)
+        ver = self.patches.quest_version if use_quest_ver else self.patches.version
+        if (
+            self._quests_patches is not self.patches
+            or self._quests_use_quest_ver != use_quest_ver
+            or self._version != ver
+        ):
+            self._quests_patches = self.patches
+            self._quests_use_quest_ver = use_quest_ver
+            self._version = ver
             self.quests = {}
             for record in self.patches.records(QUEST):
                 q = Quest.of(record["quest"])
                 self.quests[q.id] = q
+            by_npc: dict[str, list[Quest]] = {}
+            for q in self.quests.values():
+                seen_owners: set[str] = set()
+                for owner in (q.giver, *(r["npc"] for r in q.repairs)):
+                    if owner not in seen_owners:
+                        seen_owners.add(owner)
+                        by_npc.setdefault(owner, []).append(q)
+            self._quests_by_npc = by_npc
         return self.quests
+
+    def _quests_for_npc(self, npc: str) -> Iterable[Quest]:
+        if _is_default_method(self, "all", _DEFAULT_QUESTBOOK_ALL):
+            self.all()
+            return self._quests_by_npc.get(npc, ())
+        return (
+            q
+            for q in self.all().values()
+            if q.giver == npc or any(r["npc"] == npc for r in q.repairs)
+        )
 
     def next_id(self, taken: set[str] = frozenset()) -> str:
         """DIR_Q<n> nobody has: no quest, no variable of the branch."""
-        vars = Patches.of(self.patches.ops()).vars
+        vars = patch_var_names(self.patches)
         prefix = f"{DIRECTOR_PREFIX}Q"
         used = [
             int(k[len(prefix) :])
@@ -761,6 +797,10 @@ class QuestBook:
 
     def progress(self, id: str) -> Progress:
         id = id.upper()
+        idx = _quest_index(self.chronicle)
+        if idx is not None:
+            state, stage = idx.progress_by_quest.get(id, ("open", 0))
+            return Progress(state, stage)
         p = Progress()
         for f in self.chronicle.facts():
             if f.get("id") != id:
@@ -793,7 +833,7 @@ class QuestBook:
 
     def dead_ends(self, state: WorldState) -> list[DeadEnd]:
         """Find blocked dialogs in stage order, one per quest. World goals do not die with their NPCs."""
-        told = Patches.of(self.patches.ops()).told
+        told = told_dialogs(self.patches)
         out = []
         for q in self.all().values():
             progress = self.progress(q.id)
@@ -858,7 +898,7 @@ class QuestBook:
             if generation != self._generation:
                 return None, ["ветка или мир изменились"]
             current_state = checked.state.merge(book_state)
-            checked = Story(self.graph, current_state, Patches.of(self.patches.ops()))
+            checked = Story(self.graph, current_state, applied_patches(self.patches))
             if not current_state.dead(brief.dead) or not any(
                 b.quest == q.id
                 and b.npc == brief.dead
@@ -949,7 +989,7 @@ class QuestBook:
         if generation != self._generation:
             return None, ["ветка или мир изменились"]
         current_state = checked.state.merge(book_state)
-        checked = Story(self.graph, current_state, Patches.of(self.patches.ops()))
+        checked = Story(self.graph, current_state, applied_patches(self.patches))
         if not current_state.dead(brief.dead) or not any(
             b.quest == q.id and b.node == ending.node and b.npc == brief.dead
             for b in self.dead_ends(current_state)
@@ -1008,6 +1048,13 @@ class QuestBook:
         xp = int((state.get("vars") or {}).get("XP_AMBIENT") or XP_FALLBACK)
         places = self.places
         vanilla = q.requires or any(g.kind == VANILLA for s in q.stages for g in s.goals)
+        story = await self.director.story() if vanilla else None
+        idx = _quest_index(self.chronicle)
+        npc_crimes = (
+            set(idx.npc_crimes)
+            if idx is not None
+            else {str(f["id"]) for f in self.chronicle.facts("npc_crime") if "id" in f}
+        )
         return Ground(
             symbols=state.get("symbols") or {},
             states={n: str(s.get("state")) for n, s in (state.get("npcs") or {}).items()},
@@ -1016,9 +1063,9 @@ class QuestBook:
             gold=xp,
             xp=xp,
             quests=self.all(),
-            story=await self.director.story() if vanilla else None,
+            story=story,
             waypoint=lambda p: places is not None and places.is_waypoint(p),
-            npc_crimes={str(f["id"]) for f in self.chronicle.facts("npc_crime")},
+            npc_crimes=npc_crimes,
         )
 
     async def make(self, q: Quest, *, gold: int | None = None, xp: int | None = None) -> list[str]:
@@ -1119,11 +1166,45 @@ class QuestBook:
                 goals = [(j, g) for j, g in enumerate(q.stages[p.stage - 1].goals, 1) if g.kind == BLAME]
                 if not goals:
                     continue
-                facts = self.chronicle.facts()
-                began = max((i for i, f in enumerate(facts) if f.get("id") == q.id and (
-                    f.get("fact") == "story_quest_given" and p.stage == 1
-                    or f.get("fact") == "story_quest_stage" and f.get("stage") == p.stage
-                )), default=len(facts))
+                idx = _quest_index(self.chronicle)
+                if idx is not None:
+                    began_seq = idx.stage_began_seq.get((q.id, p.stage))
+                    belief_by_crime: dict[str, Fact | None] = (
+                        {
+                            goal.crime: next(
+                                (
+                                    f
+                                    for seq, f in idx.blamed_by_crime_npc.get((goal.crime, q.giver), ())
+                                    if seq > began_seq
+                                ),
+                                None,
+                            )
+                            for _, goal in goals
+                        }
+                        if began_seq is not None
+                        else {}
+                    )
+                    recorded_goals: frozenset[str] = frozenset(idx.story_quest_goals.get(q.id, ()))
+                    facts: list[Fact] | None = None
+                    began = 0
+                else:
+                    facts = self.chronicle.facts()
+                    began = max(
+                        (
+                            i
+                            for i, f in enumerate(facts)
+                            if f.get("id") == q.id
+                            and (
+                                f.get("fact") == "story_quest_given"
+                                and p.stage == 1
+                                or f.get("fact") == "story_quest_stage"
+                                and f.get("stage") == p.stage
+                            )
+                        ),
+                        default=len(facts),
+                    )
+                    belief_by_crime = {}
+                    recorded_goals = frozenset()
                 names = [q.id, stage_var(q), *(goal_id(q, p.stage, j) for j, _ in goals)]
                 try:
                     state = (await self.link.story_state(vars=names)).get("vars") or {}
@@ -1135,12 +1216,30 @@ class QuestBook:
                         gid = goal_id(q, p.stage, j)
                         if state.get(gid):
                             continue
-                        belief = next((f for f in facts[began + 1:] if f.get("fact") == "blamed"
-                                       and f.get("crime") == goal.crime and f.get("npc") == q.giver), None)
-                        if belief is None:
-                            continue
-                        recorded = any(f.get("fact") == "story_quest_goal" and f.get("id") == q.id
-                                       and f.get("goal") == gid for f in facts)
+                        if facts is None:
+                            belief = belief_by_crime.get(goal.crime)
+                            if belief is None:
+                                continue
+                            recorded = gid in recorded_goals
+                        else:
+                            belief = next(
+                                (
+                                    f
+                                    for f in facts[began + 1 :]
+                                    if f.get("fact") == "blamed"
+                                    and f.get("crime") == goal.crime
+                                    and f.get("npc") == q.giver
+                                ),
+                                None,
+                            )
+                            if belief is None:
+                                continue
+                            recorded = any(
+                                f.get("fact") == "story_quest_goal"
+                                and f.get("id") == q.id
+                                and f.get("goal") == gid
+                                for f in facts
+                            )
                         effects: list[dict[str, Any]] = [{"do": "set", "var": gid, "value": 1}]
                         if goal.journal and not recorded:
                             effects.append({"do": "journal", "topic": q.title, "text": goal.journal,
@@ -1179,11 +1278,7 @@ class QuestBook:
     async def settle(self, npc: str | None = None) -> None:
         """The truth from the save: the quests' variables in the game, and what the chronicle missed of them
         (a message lost while the server was away)."""
-        mine = [
-            q
-            for q in self.all().values()
-            if npc is None or q.giver == npc.upper() or any(r["npc"] == npc.upper() for r in q.repairs)
-        ]
+        mine = list(self.all().values()) if npc is None else list(self._quests_for_npc(npc.upper()))
         if not mine:
             return
         await self._settle_blame(mine)
@@ -1218,6 +1313,9 @@ class QuestBook:
         await self.settle(npc)
 
     def _terms(self, q: Quest) -> list[Fact]:
+        idx = _quest_index(self.chronicle)
+        if idx is not None:
+            return list(idx.quest_terms.get(q.id, ()))
         return [f for f in self.chronicle.facts("quest_terms") if f.get("quest") == q.id]
 
     def _goals(self, q: Quest) -> dict[str, Goal]:
@@ -1228,26 +1326,41 @@ class QuestBook:
         }
 
     def _done_goals(self, q: Quest) -> set[str]:
-        done = self._completed_goals | {
-            f["id"] for f in self.chronicle.facts("triggered") if f.get("count", 0) >= 1
-        }
-        done.update(f["goal"] for f in self.chronicle.facts("story_quest_goal") if f.get("id") == q.id)
-        told = Patches.of(self.patches.ops()).told
+        idx = _quest_index(self.chronicle)
+        if idx is not None:
+            done = self._completed_goals | idx.triggered_ids
+            done.update(idx.story_quest_goals.get(q.id, ()))
+        else:
+            done = self._completed_goals | {
+                f["id"]
+                for f in self.chronicle.facts("triggered")
+                if isinstance(f.get("id"), str)
+                and isinstance(f.get("count", 0), (int, float))
+                and f.get("count", 0) >= 1
+            }
+            done.update(
+                f["goal"]
+                for f in self.chronicle.facts("story_quest_goal")
+                if f.get("id") == q.id and isinstance(f.get("goal"), str)
+            )
+        told = told_dialogs(self.patches)
         done.update(gid for gid in self._goals(q) if goal_node(gid) in told)
         return done
 
     def _removable(self, q: Quest) -> dict[str, Goal]:
         dropped = {id for f in self._terms(q) for id in f["drop"]}
         done = self._done_goals(q)
+        current_stage = self.progress(q.id).stage
+        turn_in = q.turn_in()
         return {
-            goal_id(q, k, j): goal
+            gid: goal
             for k, stage in enumerate(q.stages, 1)
+            if k >= current_stage
             for j, goal in enumerate(stage.goals, 1)
-            if k >= self.progress(q.id).stage
-            and goal.kind != VANILLA
-            and goal is not q.turn_in()
-            and goal_id(q, k, j) not in dropped
-            and goal_id(q, k, j) not in done
+            if goal.kind != VANILLA
+            and goal is not turn_in
+            and (gid := goal_id(q, k, j)) not in dropped
+            and gid not in done
         }
 
     def _goal_name(self, q: Quest, goal: Goal) -> str:
@@ -1290,7 +1403,7 @@ class QuestBook:
     def situation(self, npc: str) -> str | None:
         npc = npc.upper()
         out = []
-        for q in self.all().values():
+        for q in self._quests_for_npc(npc):
             inherited = [r for r in q.repairs if r["npc"] == npc]
             if q.giver != npc and not inherited:
                 continue
@@ -1331,7 +1444,12 @@ class QuestBook:
                     line += f" and you paid: {q.reward()}"
                 out.append(line + ".")
             elif p.state == "failed":
-                repaired = any(f.get("quest") == q.id for f in self.chronicle.facts("repair"))
+                idx = _quest_index(self.chronicle)
+                repaired = (
+                    q.id in idx.repaired_quests
+                    if idx is not None
+                    else any(f.get("quest") == q.id for f in self.chronicle.facts("repair"))
+                )
                 out.append(f"The hero did not complete “{q.title}”{('' if repaired else ' in time')}.")
             elif p.state == "obsolete":
                 out.append(f"“{q.title}” is no longer relevant and has been closed.")
@@ -1342,10 +1460,9 @@ class QuestBook:
     def tools(self, npc: str) -> list[Tool]:
         npc = npc.upper()
         quests = [
-            q for q in self.all().values()
-            if self.progress(q.id).state == "given"
-            and q.id not in self.dropping
-            and (q.giver == npc or any(r["npc"] == npc for r in q.repairs))
+            q
+            for q in self._quests_for_npc(npc)
+            if q.id not in self.dropping and self.progress(q.id).state == "given"
         ]
         tools = [AMEND_TOOL] if any(self._removable(q) for q in quests) else []
         if quests:
@@ -1421,3 +1538,135 @@ class QuestBook:
             "quest_dropped", npc=conv.npc, name=conv.persona.name, quest=q.id, title=q.title, why=why
         )
         return f"You cancelled “{q.title}”. It closed without a reward.", True
+
+
+@dataclass
+class _QuestIndex:
+    branch: str | None = None
+    seq: int = 0
+    progress_by_quest: dict[str, tuple[str, int]] = field(default_factory=dict)
+    stage_began_seq: dict[tuple[str, int], int] = field(default_factory=dict)
+    blamed_by_crime_npc: dict[tuple[str, str], list[tuple[int, Fact]]] = field(default_factory=dict)
+    story_quest_goals: dict[str, set[str]] = field(default_factory=dict)
+    triggered_ids: set[str] = field(default_factory=set)
+    quest_terms: dict[str, list[Fact]] = field(default_factory=dict)
+    repaired_quests: set[str] = field(default_factory=set)
+    npc_crimes: set[str] = field(default_factory=set)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.progress_by_quest.clear()
+        self.stage_began_seq.clear()
+        self.blamed_by_crime_npc.clear()
+        self.story_quest_goals.clear()
+        self.triggered_ids.clear()
+        self.quest_terms.clear()
+        self.repaired_quests.clear()
+        self.npc_crimes.clear()
+
+    def apply(self, seq: int, f: Fact) -> None:
+        kind = f.get("fact")
+        if kind == "story_quest_given":
+            qid = f.get("id")
+            if isinstance(qid, str):
+                self.progress_by_quest[qid] = ("given", 1)
+                self.stage_began_seq[(qid, 1)] = seq
+        elif kind == "story_quest_stage":
+            qid = f.get("id")
+            if isinstance(qid, str):
+                state, cur_stage = self.progress_by_quest.get(qid, ("open", 0))
+                raw_stage = f.get("stage", cur_stage)
+                try:
+                    stage = int(raw_stage)
+                except (TypeError, ValueError):
+                    return
+                self.progress_by_quest[qid] = (state, stage)
+                if "stage" in f and f["stage"] == stage:
+                    self.stage_began_seq[(qid, stage)] = seq
+        elif kind == "story_quest_done":
+            qid = f.get("id")
+            if isinstance(qid, str):
+                _, cur_stage = self.progress_by_quest.get(qid, ("open", 0))
+                self.progress_by_quest[qid] = ("done", cur_stage)
+        elif kind == "story_quest_failed":
+            qid = f.get("id")
+            if isinstance(qid, str):
+                _, cur_stage = self.progress_by_quest.get(qid, ("open", 0))
+                self.progress_by_quest[qid] = ("failed", cur_stage)
+        elif kind == "story_quest_obsolete":
+            qid = f.get("id")
+            if isinstance(qid, str):
+                _, cur_stage = self.progress_by_quest.get(qid, ("open", 0))
+                self.progress_by_quest[qid] = ("obsolete", cur_stage)
+        elif kind == "blamed":
+            crime, npc = f.get("crime"), f.get("npc")
+            if isinstance(crime, str) and isinstance(npc, str):
+                self.blamed_by_crime_npc.setdefault((crime, npc), []).append((seq, f))
+        elif kind == "story_quest_goal":
+            qid, goal = f.get("id"), f.get("goal")
+            if isinstance(qid, str) and isinstance(goal, str):
+                self.story_quest_goals.setdefault(qid, set()).add(goal)
+        elif kind == "triggered":
+            tid = f.get("id")
+            count = f.get("count", 0)
+            if isinstance(tid, str) and isinstance(count, (int, float)) and count >= 1:
+                self.triggered_ids.add(tid)
+        elif kind == "quest_terms":
+            qid = f.get("quest")
+            if isinstance(qid, str):
+                self.quest_terms.setdefault(qid, []).append(f)
+        elif kind == "repair":
+            qid = f.get("quest")
+            if isinstance(qid, str):
+                self.repaired_quests.add(qid)
+        elif kind == "npc_crime" and "id" in f:
+            self.npc_crimes.add(str(f["id"]))
+
+
+_QUEST_INDEX: WeakKeyDictionary[Chronicle, _QuestIndex] = WeakKeyDictionary()
+_DEFAULT_CHRONICLE_FACTS = Chronicle.facts
+_DEFAULT_CHRONICLE_ENTRIES_SINCE = Chronicle.entries_since
+_DEFAULT_QUESTBOOK_ALL = QuestBook.all
+
+
+def _is_default_method(obj: Any, name: str, default_fn: Any) -> bool:
+    if getattr(type(obj), name) is not default_fn:
+        return False
+    inst_dict = getattr(obj, "__dict__", ())
+    if name not in inst_dict:
+        return True
+    bound = inst_dict[name]
+    return getattr(bound, "__self__", None) is obj and getattr(bound, "__func__", None) is default_fn
+
+
+def _uses_default_chronicle(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and _is_default_method(chronicle, "facts", _DEFAULT_CHRONICLE_FACTS)
+        and _is_default_method(chronicle, "entries_since", _DEFAULT_CHRONICLE_ENTRIES_SINCE)
+    )
+
+
+def _quest_index(chronicle: Any) -> _QuestIndex | None:
+    if not _uses_default_chronicle(chronicle):
+        return None
+    idx = _QUEST_INDEX.get(chronicle)
+    if idx is None:
+        idx = _QuestIndex()
+        _QUEST_INDEX[chronicle] = idx
+    if idx.branch != chronicle.branch:
+        idx.reset(chronicle.branch)
+    branch, head, entries = chronicle.entries_since(idx.seq)
+    if branch != idx.branch or head < idx.seq:
+        idx.reset(branch)
+        branch, head, entries = chronicle.entries_since(0)
+        idx.branch = branch
+    try:
+        for seq, fact in entries:
+            idx.apply(seq, fact)
+        idx.seq = head
+    except Exception:
+        idx.reset(None)
+        raise
+    return idx

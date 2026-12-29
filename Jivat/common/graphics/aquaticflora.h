@@ -30,6 +30,7 @@ enum class Class : uint8_t {
   LilyPad    = 2, // floating water lily pads (NW_MISC_SEEROSE_01)
   LilyFlower = 3, // floating water lily blossoms (NW_MISC_SEEROSE_BLUETE_WEISS/ROT_01/02)
   WaterReed  = 4, // shoreline reeds & water-grass (NW_MISC_GRASS_SPITZEN_01, OW_LOB_BUSH_REED_V1_*, OW_LOB_BUSH_WATER_V1_*)
+  WaterGrass = 5, // grass of the bed baked into the world mesh (NW_NATURE_GRASS_DECAL_01): only bends with the stream
   };
 
 constexpr uint32_t ExtraFlagShift = 1u;
@@ -41,7 +42,7 @@ inline constexpr uint32_t packExtraFlags(Class cls) {
 
 inline constexpr Class unpackClass(uint32_t extraFlags) {
   const uint32_t v = (extraFlags >> ExtraFlagShift) & 0x7u;
-  return v <= uint32_t(Class::WaterReed) ? static_cast<Class>(v) : Class::None;
+  return v <= uint32_t(Class::WaterGrass) ? static_cast<Class>(v) : Class::None;
   }
 
 namespace detail {
@@ -108,6 +109,13 @@ inline Class classify(std::string_view matName, std::string_view texName) {
   if(const Class c = detail::classifyOne(texName); c != Class::None)
     return c;
   return detail::classifyOne(matName);
+  }
+
+// The world mesh has this grass by the water; the same texture on objects is dry grass and stays an ordinary material.
+inline Class classifyWorldMesh(std::string_view matName, std::string_view texName) {
+  if(const Class c = classify(matName, texName); c != Class::None)
+    return c;
+  return detail::toUpperStem(texName) == "NW_NATURE_GRASS_DECAL_01" ? Class::WaterGrass : Class::None;
   }
 
 struct SwitchState final {

@@ -6,6 +6,7 @@
 #include "materials/foliage_wind.glsl"
 #include "particles/gpu_particles_common.glsl"
 #include "common/env_field.glsl"
+#include "water/water_surface.glsl"
 
 layout(local_size_x = 64) in;
 
@@ -36,6 +37,8 @@ layout(binding = 7, std430) buffer Counters {
 layout(binding = 8) uniform sampler2D  sceneDepth;
 layout(binding = 9) uniform usampler2D gbufNormal;
 layout(binding = 10) uniform sampler2D envFieldMap;
+layout(binding = 11) uniform sampler2D surfaceMap; // the solver's water (water_surface.glsl)
+layout(binding = 12) uniform sampler2D surfaceFlowMap;
 
 layout(push_constant, std430) uniform Push {
   float dt;
@@ -50,6 +53,65 @@ bool inFrustum(vec3 p, float radius) {
       return false;
     }
   return true;
+  }
+
+#include "water/gerstner_wave.glsl"
+
+// Whether a leaf can be there: on water, not on the bank or a rock.
+bool floatsAt(vec2 xz) {
+  const vec2 p = xz - scene.waterSurface.xy;
+  if(scene.waterSurface.w<=0.0 || min(p.x,p.y)<0.0 || max(p.x,p.y)>scene.waterSurface.z)
+    return false;
+  return texelFetch(surfaceMap, surfaceCell(xz), 0).w > 0.015;
+  }
+
+vec2 streamAt(vec2 xz) { return textureLod(surfaceFlowMap, xz/(SurfaceCellCm*float(SurfaceGrid)), 0.0).zw*100.0; }
+
+// A leaf or a twig goes with the water, turns with it and slides along what stands in its way. Left dry or beyond the
+// window it fades.
+void drift(inout vec3 pos, inout vec3 vel, inout float angle, inout float life, float angVel, float dt) {
+  if(!floatsAt(pos.xz)) {
+    vel  = vec3(0.0);
+    life = min(life, FloatFadeSec);
+    return;
+    }
+  const float e    = SurfaceCellCm;
+  const vec2  flow = streamAt(pos.xz);
+  const float turn = 0.25*((streamAt(pos.xz+vec2(e,0.0)).y - streamAt(pos.xz-vec2(e,0.0)).y) -
+                           (streamAt(pos.xz+vec2(0.0,e)).x - streamAt(pos.xz-vec2(0.0,e)).x))/e;
+  const vec3  curl = gpuPfxCurl(vec3(pos.x, 0.0, pos.z), push.timeSec, 1.0, 0.03, 20.0);
+  vel.xz = mix(vel.xz, flow + curl.xz*min(0.15*length(flow), 12.0), 1.0-exp(-4.0*dt));
+  angle += (turn + 0.02*angVel)*dt;
+  const vec2 to = pos.xz + vel.xz*dt;
+  if(floatsAt(to))
+    pos.xz = to;
+  else if(floatsAt(vec2(to.x, pos.z))) {
+    pos.x = to.x;
+    vel.z = 0.0;
+    } else if(floatsAt(vec2(pos.x, to.y))) {
+    pos.z = to.y;
+    vel.x = 0.0;
+    } else {
+    vel = vec3(0.0);
+    }
+  // The level between the cells' middles, over those that have water.
+  const vec2  at    = pos.xz/SurfaceCellCm - 0.5;
+  const ivec2 first = ivec2(floor(at));
+  const vec2  f     = fract(at);
+  vec3 sum = vec3(0.0);
+  for(int i=0; i<4; ++i) {
+    const ivec2 c = ivec2(i&1, i>>1);
+    const vec4  s = texelFetch(surfaceMap, (first+c) & (SurfaceGrid-1), 0);
+    if(s.w>0.0)
+      sum += vec3(s.x, s.z, 1.0)*(mix(1.0-f.x, f.x, float(c.x))*mix(1.0-f.y, f.y, float(c.y)));
+    }
+  if(sum.z>1e-3) {
+    const float amplitude = sum.y/sum.z;
+    float level = sum.x/sum.z;
+    if(amplitude>0.5)
+      level += wave(vec3(pos.x, level, pos.z), 0.0, waveIterationsLow, waveAmplitude(amplitude)).offset.y;
+    pos.y = level<pos.y ? max(level, pos.y-500.0*dt) : level; // it does not leap down a fall
+    }
   }
 
 void main() {
@@ -83,6 +145,9 @@ void main() {
   float       angle   = p.meta.y;
   float       angVel  = p.meta.z;
 
+  if(kind == GpuPfxKindLeaf || kind == GpuPfxKindTwig)
+    drift(pos, vel, angle, life, angVel, dt);
+  else {
   // WorldWind + travelling gust front (foliageFrontAt), matching GrassField and living foliage.
   const vec3  frontLoc  = foliageFrontAt(pos.z, scene.foliageFront.xy, scene.foliageFrontK,
                                          scene.foliageWind, scene.foliageSwing);
@@ -144,6 +209,7 @@ void main() {
           }
         }
       }
+    }
     }
 
   p.posLife    = vec4(pos, life);

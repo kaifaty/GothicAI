@@ -654,6 +654,9 @@ void World::updateLandscape(const Camera& camera) {
       const float dz = p.z - camOrigin.z;
       if(dx*dx + dz*dz > maxDistSq)
         return;
+      // During teleport the camera can still see actors outside the new physics window.
+      if(!wdynamic->terrainReady(p,p))
+        return;
       auto& dst = riverActors[riverActorCount++];
       dst.id       = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&npc));
       dst.pos      = p;

@@ -85,6 +85,8 @@ void testPackingAndPresets() {
     GpuPfx::Kind::DebrisStone,
     GpuPfx::Kind::DebrisIce,
     GpuPfx::Kind::Water,
+    GpuPfx::Kind::Leaf,
+    GpuPfx::Kind::Twig,
     };
   uint32_t offset = 0u;
   for(auto k : kinds) {

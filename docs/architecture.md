@@ -103,6 +103,53 @@ pair. The server sends a delayed reply after participant 11 reconnects, then
 disconnects during turn four. Neither reply reaches a player and simulation
 ticks continue. No audio devices or external model services are required.
 
+### What an NPC knows about a participant
+
+**How it works now.** The package records an action in the same transaction
+as the inventory change. Use a unique fact ID per event. Read the player
+number from `query.participant()` on the host. A slot, body name or network
+connection can change. Keep the action on the participant's NPC record and
+name witnesses and reports explicitly. For example, inside a transaction:
+
+```luau
+local c = assert(query.participant())
+local merchant = assert(c.object)
+-- guard is the entity ID of the guard who saw the theft.
+tx:emit_fact("market:cup_1", "took a cup", {
+  scope = "npc", subject = "PARTICIPANT:" .. tostring(c.player),
+  tags = {"actor:Jan", "target:" .. merchant, "attitude:negative",
+          "witness:" .. guard .. ":Guard", "report:" .. guard .. ":" .. merchant}
+})
+```
+
+The actor tag supplies a display name. The target does not automatically
+witness the event. Omit the witness and report tags for a hidden action.
+A report requires a named direct witness of that action. The package decides
+when a report happens. Use the same ID to update a fact. Use `global` only
+for public information.
+
+[SessionSpeech](../Jivat/ai_bridge/sessionspeech.cpp) sends the saved facts
+as a facts-only `mod_catalog` on first use and after changes. On load create
+a fresh bridge for the restored game. Each turn captures its snapshot before
+speech recognition. [PeopleKnowledge](../server/src/gothic_ai/people_knowledge.py)
+selects observations and reports by participant number and NPC entity ID.
+Two actors with the same persona do not share observations. The last known action in log order supplies the speaker's disposition
+(`positive`, `negative` or `neutral`, default neutral). Dialogue includes up
+to three recent personal and three public facts. The single-player memory
+store stays separate. Omit participant facts to disable personal reactions.
+
+**Limits.** The package log retains 256 facts. A snapshot over 1 MiB rejects
+the turn. Reports are one hop. Packages own perception and attitude rules.
+The host checks a region crossing within a world. Scene changes and live
+model quality are outside this check.
+
+**Plan and log.** #2803 extends `test_social_subject.py` and the standalone
+contract. From `server/`, run
+`uv run python -m tests.test_voice ../Jivat/build/jivat/gothic-standalone-game-contract --memory`.
+A merchant remembers help, learns about one theft from a guard and never
+hears about another. The fixture checks both speakers after swapping slots,
+crossing a region boundary and loading the save made before either theft.
+
 ### Rejoining a server world
 
 **How it works now.** The first successful server binding reserves an NPC's

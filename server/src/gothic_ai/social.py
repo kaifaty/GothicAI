@@ -32,9 +32,12 @@ import hashlib
 import heapq
 import logging
 import math
+from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from functools import lru_cache
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
 
 from .chronicle import Chronicle, Fact
@@ -96,10 +99,9 @@ class Tie:
             for s, e in self.meets:
                 if base + e > after and base + s <= until:
                     yield max(base + s, after)
-            if self.deals or self.bonds:
-                at = (
-                    base + DEAL_FROM + int(_chance("deal", *sorted((a, b)), str(day)) * (DEAL_TO - DEAL_FROM))
-                )
+            if (self.deals or self.bonds) and base + DEAL_TO > after and base + DEAL_FROM <= until:
+                lo, hi = (a, b) if a <= b else (b, a)
+                at = base + DEAL_FROM + int(_chance("deal", lo, hi, str(day)) * (DEAL_TO - DEAL_FROM))
                 if after <= at <= until:
                     yield at
 
@@ -118,6 +120,9 @@ class Spot:
 class Social:
     """The acquaintances of the world's people: whom each meets, and when; whom each has dealings with.
     And each one's day by its routine: where it is at a minute, how many a place holds (daylife.py)."""
+
+    _schedule: dict[str, tuple[list[int], list[Spot | None]]] | None = None
+    _spots_by_states: dict[tuple[str, ...], Mapping[str, Spot]] | None = None
 
     def __init__(
         self,
@@ -149,6 +154,8 @@ class Social:
             self.days[npc].append(spot)
             self._at[spot.waypoint.upper()].append((npc, spot))
         self._room: dict[str, int] = {}  # capacity, by waypoint
+        self._schedule = {npc: _compile_day(day) for npc, day in self.days.items()}
+        self._spots_by_states = {}
         self._meetings()
         if graph is not None:
             self._dealings(graph)
@@ -239,16 +246,52 @@ class Social:
 
     def spot(self, npc: str, minute: int) -> Spot | None:
         """Its routine entry at that game minute (any day), None if no entry holds it."""
-        return _entry(self.days.get(npc.upper(), []), minute)
+        key = npc.upper()
+        sched = self._schedule.get(key) if self._schedule is not None else None
+        if sched is not None:
+            starts, values = sched
+            return values[bisect_right(starts, minute % DAY) - 1]
+        return _entry(self.days.get(key, []), minute)
 
     def spots(self) -> Iterator[tuple[str, Spot]]:
         """Every routine entry of the world's people, with whose it is."""
         return iter(self._spots)
 
+    def spots_for(self, states: tuple[str, ...]) -> Mapping[str, Spot]:
+        """First-seen positioned waypoints whose routine entry is in `states`, cached per state tuple."""
+        cache = self._spots_by_states
+        if cache is not None and (cached := cache.get(states)) is not None:
+            return cached
+        state_set = frozenset(states)
+        out: dict[str, Spot] = {}
+        for _, spot in self._spots:
+            if spot.state in state_set and spot.pos is not None:
+                out.setdefault(spot.waypoint.upper(), spot)
+        view: Mapping[str, Spot] = MappingProxyType(out)
+        if cache is not None:
+            cache[states] = view
+        return view
+
     def users(self, waypoint: str, minute: int) -> set[str]:
         """Who is at the waypoint at that game minute by their routines (their entry then is there)."""
         at = self._at.get(waypoint.upper(), [])
-        return {npc for npc, spot in at if _entry(self.days[npc], minute) is spot}
+        if not at:
+            return set()
+        m = minute % DAY
+        schedule = self._schedule
+        if schedule is not None:
+            out: set[str] = set()
+            for npc, spot in at:
+                sched = schedule.get(npc)
+                if sched is not None:
+                    starts, values = sched
+                    cur = values[bisect_right(starts, m) - 1]
+                else:
+                    cur = _entry(self.days[npc], m)
+                if cur is spot:
+                    out.add(npc)
+            return out
+        return {npc for npc, spot in at if _entry(self.days[npc], m) is spot}
 
     def capacity(self, waypoint: str) -> int:
         """How many the routines put at the waypoint at once, at most over the day; at least 1."""
@@ -486,6 +529,125 @@ class Rumors:
         if social is None or not self.rumors:
             return 0
         live = until - after <= LIVE_MIN
+        # Conservative path when `gate` or live `stage` callbacks are active: preserves exact heap
+        # multiplicity, `gate`/`stage` call counts/order, and arbitrary callback side effects.
+        if self.gate is not None or (live and self.stage is not None):
+            return self._spread_conservative(after, until, live, world, people_gen, social)
+
+        start_day, end_day = after // DAY, until // DAY
+        dead = self.dead
+
+        order: dict[int, int] = {}
+        rumor_ids: set[int] = set()
+        known_by: dict[str, list[Rumor]] = {}
+        known_sets: dict[str, set[int]] = {}
+        expected_known = 0
+
+        def sync_rumors(day_now: int) -> None:
+            nonlocal expected_known
+            order.clear()
+            rumor_ids.clear()
+            known_by.clear()
+            known_sets.clear()
+            expected_known = 0
+            same_day = day_now == end_day
+            for idx, r in enumerate(self.rumors.values()):
+                rid = id(r)
+                order[rid] = idx
+                rumor_ids.add(rid)
+                expected_known += len(r.known)
+                r_key = r.key if same_day else ""
+                for n in r.known:
+                    if n in dead or not r.tells(n, day_now):
+                        continue
+                    if same_day and self.tells.get((r_key, n, day_now), 0) >= TELLS_PER_DAY:
+                        continue
+                    known_by.setdefault(n, []).append(r)
+                    known_sets.setdefault(n, set()).add(rid)
+
+        sync_rumors(start_day)
+        if not known_by:
+            return 0
+
+        heap: list[tuple[int, str, str]] = []
+        in_heap: set[tuple[int, str, str]] = set()
+
+        def meetings(npc: str, since: int) -> None:
+            if npc in dead:
+                return
+            ties = social.ties.get(npc)
+            if not ties:
+                return
+            # Do not prune edges by `_new_to`: a callback mid-spread may grant a murder excuse later.
+            for other, tie in ties.items():
+                if other in dead:
+                    continue
+                for t in tie.occasions(npc, other, since, until):
+                    item = (t, npc, other)
+                    if item not in in_heap:
+                        in_heap.add(item)
+                        heapq.heappush(heap, item)
+
+        for n in sorted(known_by):
+            meetings(n, after + 1)
+        told = 0
+        while heap:
+            item = heapq.heappop(heap)
+            in_heap.discard(item)
+            t, a, b = item
+            a_rumors = known_by.get(a)
+            if not a_rumors:
+                continue
+            day, tod = divmod(t, DAY)
+            base = day * DAY
+            tie = social.ties[a][b]
+            # the meeting going on now (absolute minutes); None for a dealings occasion
+            meeting = next(((base + s, base + e) for s, e in tie.meets if s <= tod < e), None)
+            b_learned_tellable = False
+            for r in list(a_rumors):
+                if self._world != world or self._people_gen != people_gen or self.social is not social:
+                    return told
+                if not self._passes(r, a, b, t, meeting is not None):
+                    continue
+                if self._world != world or self._people_gen != people_gen or self.social is not social:
+                    return told
+                was_known = b in r.known
+                self._pass(r, a, b, t, "met" if meeting is not None else "dealings", None)
+                told += 1
+                if not was_known and b in r.known:
+                    expected_known += 1
+                if self._world != world or self._people_gen != people_gen or self.social is not social:
+                    return told
+                if (
+                    len(self.rumors) != len(rumor_ids)
+                    or sum(len(x.known) for x in self.rumors.values()) != expected_known
+                    or any(id(x) not in rumor_ids for x in self.rumors.values())
+                ):
+                    sync_rumors(day)
+                if r.tells(b, day):
+                    rid = id(r)
+                    if b not in dead and rid in order:
+                        b_set = known_sets.setdefault(b, set())
+                        if rid not in b_set:
+                            b_set.add(rid)
+                            b_list = known_by.setdefault(b, [])
+                            b_list.append(r)
+                            if len(b_list) > 1 and order[id(b_list[-2])] > order[rid]:
+                                b_list.sort(key=lambda x: order[id(x)])
+                    b_learned_tellable = True
+            if b_learned_tellable:
+                meetings(b, t)
+        return told
+
+    def _spread_conservative(
+        self,
+        after: int,
+        until: int,
+        live: bool,
+        world: int,
+        people_gen: int,
+        social: Social,
+    ) -> int:
         heap: list[tuple[int, str, str]] = []
 
         def meetings(npc: str, since: int) -> None:
@@ -499,10 +661,10 @@ class Rumors:
         told = 0
         while heap:
             t, a, b = heapq.heappop(heap)
-            day, base = t // DAY, t - t % DAY
+            day, tod = divmod(t, DAY)
+            base = day * DAY
             tie = social.ties[a][b]
-            # the meeting going on now (absolute minutes); None for a dealings occasion
-            meeting = next(((base + s, base + e) for s, e in tie.meets if s <= t % DAY < e), None)
+            meeting = next(((base + s, base + e) for s, e in tie.meets if s <= tod < e), None)
             for r in list(self.rumors.values()):
                 if self._world != world or self._people_gen != people_gen or self.social is not social:
                     return told
@@ -572,13 +734,16 @@ class Rumors:
     def _new_to(self, r: Rumor, teller: str, listener: str) -> bool:
         """A first telling, or the justified version of a killing heard without its reason."""
         return listener not in r.known or bool(
-            self.crimes is not None and r.is_player and r.crime
-            and (crime := self.crimes.crime(r.crime)) is not None and crime.get("kind") == "murder"
+            self.crimes is not None
+            and r.is_player
+            and r.crime
+            and (crime := self.crimes.crime(r.crime)) is not None
+            and crime.get("kind") == "murder"
             and self.crimes.react is not None
-            and self.crimes.react.base_role(listener, crime) == "stranger"
-            and any(k.crime["id"] == r.crime and k.degree == "heard" for k in self.crimes.known(listener))
-            and not self.crimes.excuse(listener, r.crime)
             and self.crimes.excuse(teller, r.crime)
+            and self.crimes.react.base_role(listener, crime) == "stranger"
+            and not self.crimes.excuse(listener, r.crime)
+            and any(k.crime["id"] == r.crime and k.degree == "heard" for k in self.crimes.known(listener))
         )
 
     def _passes(self, r: Rumor, a: str, b: str, t: int, meet: bool) -> bool:
@@ -586,7 +751,7 @@ class Rumors:
         day = t // DAY
         if a in self.dead or b in self.dead:
             return False
-        if a not in r.known or not self._new_to(r, a, b) or not r.tells(a, day):
+        if a not in r.known or not r.tells(a, day) or not self._new_to(r, a, b):
             return False
         forced = self.gate(r, a, b) if self.gate is not None else None
         if forced is not None:
@@ -965,7 +1130,33 @@ def _span(start: int, end: int) -> list[tuple[int, int]]:
 def _entry(day: list[Spot], minute: int) -> Spot | None:
     """The entry of a day that holds the game minute: the first one, as the engine takes it."""
     m = minute % DAY
-    return next((spot for spot in day if any(s <= m < e for s, e in _span(spot.start, spot.end))), None)
+    for spot in day:
+        s, e = spot.start, spot.end
+        if (s <= m < e) if s < e else (m >= s or m < e):
+            return spot
+    return None
+
+
+def _compile_day(day: list[Spot]) -> tuple[list[int], list[Spot | None]]:
+    """Compile a person's daily routine into piecewise-constant `(starts, values)` for bisect lookup."""
+    if not day:
+        return ([0], [None])
+    cuts = {0, DAY}
+    for spot in day:
+        for a, b in _span(spot.start, spot.end):
+            lo, hi = max(0, a), min(DAY, b)
+            if lo < hi:
+                cuts.add(lo)
+                cuts.add(hi)
+    pts = sorted(cuts)
+    starts: list[int] = []
+    values: list[Spot | None] = []
+    for s in pts[:-1]:
+        spot = _entry(day, s)
+        if not values or values[-1] is not spot:
+            starts.append(s)
+            values.append(spot)
+    return (starts, values)
 
 
 def _merged(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -991,6 +1182,7 @@ def _hm(minute: int) -> str:
     return f"{minute // 60:02d}:{minute % 60:02d}"
 
 
+@lru_cache(maxsize=8192)
 def _chance(*parts: str) -> float:
     """A number in [0, 1) that is the same for the same parts."""
     digest = hashlib.sha1("|".join(parts).encode("utf-8")).digest()

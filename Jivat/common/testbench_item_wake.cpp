@@ -203,6 +203,7 @@ void itemWakeFields(World& world) {
     if(world.tickCount()<state.itemWakeCalibrationEnd)return;
     state.itemWakeCalibrationEnd=0;
     if(state.itemWakeBladeSpeed<1.f) {arenaAbort("item wake preparation: NPC sword had no horizontal stroke inside the sampled active interval");return;}
+    state.itemWakeBladeStroke=state.itemWakeBladePath;
     state.itemWakeBladePath.resize(state.itemWakeBladePathEnd);
     npc.setAnim(Npc::Anim::Idle);
     npc.setPosition(state.itemWakeSwordRoot);npc.setDirection({0,0,1});npc.updateTransform();
@@ -355,7 +356,7 @@ void itemWakeSetup(World& world,Npc& player,std::string_view name) {
   state.itemWakeTable.reset();state.itemWakeTableVisual.reset();
   state.itemWakeCalibrationEnd=0;state.itemWakeCalibrationSample=false;state.itemWakeBladeSpeed=0;
   state.itemWakeSwordSequence=nullptr;
-  state.itemWakeBladePath.clear();state.itemWakeBladePathEnd=0;
+  state.itemWakeBladePath.clear();state.itemWakeBladeStroke.clear();state.itemWakeBladePathEnd=0;
   std::fill(std::begin(state.itemWakeBladeCrossed),std::end(state.itemWakeBladeCrossed),false);
   context.destruction.destructionFixtures.clear();context.destruction.destructionIds.clear();
   if(!state.itemWakeSite) {

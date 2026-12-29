@@ -828,6 +828,22 @@ fs::path BaseStore::cacheRoot() {
   return fs::weakly_canonical(fs::absolute(cache));
   }
 
+fs::path BaseStore::previousBase(const fs::path& gothic) {
+  const auto cache=cacheRoot();
+  Current current(cache,gothic);
+  // Changed source snapshots are precisely when a previous generation helps.
+  // A native projection keeps the same entity directories as the combined base.
+  for(const char* part:{"base","native_base"}) {
+    fs::path path;
+    BaseImport::Identity identity;
+    std::error_code ec;
+    if(current.part(part,path,identity,nullptr) && path==cache/identity.fingerprint &&
+       fs::is_directory(fs::symlink_status(path,ec)))
+      return path;
+    }
+  return {};
+  }
+
 BaseStore::Selection BaseStore::resolve(const fs::path& gothic, const BaseImport::Files& mounted, const BaseImport::Progress& log,
                                        const Import& import, Profile profile, const BaseImport::Identity* projected,
                                        const fs::path& explicitSelection) {

@@ -1,0 +1,112 @@
+# Paired regional-52 and local canyon beds. Keep the hero clear of the two close cameras.
+# @timeout 1200
+# @world ADDONWORLD.ZEN
+seed 73013
+cheat god
+overlay off
+ui off
+view full
+walkmode run
+watch player
+world-check ADDONWORLD.ZEN
+cam game
+set time 16 30
+goto pos -33971 -1385 14816
+clear 3000
+cam lift off
+cam at -33971 -1225 14816 -34191 -987 13995
+streaming wait
+wait 4000
+shot canyon-wide
+wait 500
+cluster-lod base
+wait 2000
+shot wide-l0
+wait 500
+cluster-lod normal
+wait 1800
+rec strata
+cam fly -34491 -926 14676 -34191 -987 13995 4600
+wait 4900
+stop
+wait 500
+shot wide-side
+wait 500
+set time 12 0
+cam at -33971 -1225 14816 -34191 -987 13995
+wait 3700
+shot wide-noon
+wait 500
+cam at -33371 -800 16016 -34191 -987 13995
+wait 2900
+shot distant
+wait 500
+cam game
+set time 16 30
+goto pos -5553 -2695 25270
+clear 3000
+cam lift off
+cam at -5153 -2535 25670 -5053 -2685 25870
+streaming wait
+wait 4100
+shot canyon-6895-left
+wait 500
+rec layers
+cam fly -4953 -2535 25670 -5053 -2685 25870 3800
+wait 4200
+stop
+wait 500
+shot canyon-6895-right
+wait 500
+cam at -4953 -2475 25670 -5053 -2430 26220
+wait 2400
+shot canyon-wall
+wait 500
+cam game
+goto pos -9088 -3838 26099
+clear 3000
+cam lift off
+cam at -9088 -3678 26099 -9088 -3520 26899
+streaming wait
+wait 4000
+shot canyon-6894
+wait 500
+cam at -9088 -3678 26099 -9490 -3810 25420
+wait 2500
+shot canyon-reverse
+wait 500
+cam game
+goto pos 31225 -4465 -6957
+clear 3000
+cam lift off
+cam at 31625 -4305 -6557 31625 -4455 -6357
+streaming wait
+wait 4000
+shot east-slope-7707
+wait 500
+rec masonry
+cam fly 31825 -4205 -6857 31625 -4455 -6357 4000
+wait 4400
+stop
+wait 500
+shot east
+wait 500
+cam at 31825 -4150 -6857 31625 -4175 -6357
+wait 2800
+shot steps
+wait 500
+cam game
+goto pos -33971 -1385 14816
+streaming wait
+wait 3000
+shot scale
+wait 500
+rec passage
+press forward
+wait 2300
+release forward
+wait 700
+stop
+wait 500
+shot exit
+wait 500

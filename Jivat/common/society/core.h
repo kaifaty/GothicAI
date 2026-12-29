@@ -8,6 +8,7 @@
 namespace Society {
 namespace detail {
 
+void planCounter(Sim&,int term,int daysLeft);
 void creditCounter(Sim&,Time until);
 void sampleCounter(Sim&);
 void expireFood(Sim&);

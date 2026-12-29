@@ -14,7 +14,8 @@ namespace BaseImport {
 // consume errors; normal archive loading keeps its existing behavior.
 void onZenkitLog(zenkit::LogLevel level, const char* component, const char* message);
 
-int convertWorld(const std::filesystem::path& gothic, const std::string& name, const std::filesystem::path& out);
+int convertWorld(const std::filesystem::path& gothic, const std::string& name, const std::filesystem::path& out,
+                 const std::filesystem::path& previousEntities = {});
 int verifyWorld(const std::filesystem::path& gothic, const std::string& name, const std::filesystem::path& out,
                 const std::filesystem::path& overrides = {});
 int convertZen(const std::filesystem::path& gothic, const std::filesystem::path& out, bool verifyOnly);
@@ -79,5 +80,6 @@ int convertSources(const std::filesystem::path& gothic, const std::filesystem::p
 // `work` to the game's _work path (mounted with NONE only when it is a directory).
 std::vector<RuntimeArchive> mountRuntime(zenkit::Vfs& vfs, const std::filesystem::path& gothic,
                                          std::filesystem::path& work);
-void build(const std::filesystem::path& gothic, const std::filesystem::path& out, const Progress& progress = {});
+void build(const std::filesystem::path& gothic, const std::filesystem::path& out, const Progress& progress = {},
+           const std::filesystem::path& previousBase = {});
 }

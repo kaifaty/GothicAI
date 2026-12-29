@@ -88,6 +88,14 @@ void main() {
       halfH *= 2.1; // elongated wood splinter silhouette
     }
 
+  float opacity = 1.0;
+  if(kind == GpuPfxKindLeaf || kind == GpuPfxKindTwig) {
+    // Flat on the water
+    axisX   = vec3(cos(p.meta.y), 0.0, sin(p.meta.y));
+    axisY   = vec3(-axisX.z, 0.0, axisX.x);
+    opacity = clamp(min(life, maxLife-life)/FloatFadeSec, 0.0, 1.0);
+    }
+
   // Enforce minimum screen-space footprint (~1.45 px) with energy conservation so sparks never flicker under TAAU
   float energy = 1.0;
   const vec4 centerClip = scene.viewProject * vec4(pos, 1.0);
@@ -108,9 +116,16 @@ void main() {
   const vec3 wPos   = pos + axisX * (corner.x * halfW * 2.0) + axisY * (corner.y * halfH * 2.0);
 
   gl_Position = scene.viewProject * vec4(wPos, 1.0);
+  if(kind == GpuPfxKindLeaf || kind == GpuPfxKindTwig) {
+    // The water's grid is coarser than a leaf, so its depth is taken a little nearer to the camera.
+    const vec3 toCam = scene.camPos - wPos;
+    const vec4 lifted = scene.viewProject * vec4(wPos + toCam*min(4.0/max(length(toCam), 1.0), 0.5), 1.0);
+    if(lifted.w > 0.0)
+      gl_Position.z = lifted.z/lifted.w*gl_Position.w;
+    }
   outUv       = corner * 2.0; // -1..1
-  outColor    = p.color;
+  outColor    = vec4(p.color.rgb, p.color.a*opacity);
   outMeta     = packed;
-  outAge      = age;
+  outAge      = (kind == GpuPfxKindLeaf || kind == GpuPfxKindTwig) ? 0.3 : age; // these fade by the second, not by their age
   outEnergy   = clamp(energy, 0.12, 1.0);
   }

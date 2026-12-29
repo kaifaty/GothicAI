@@ -89,6 +89,10 @@ def uses_default_ops(patches: Any) -> bool:
     return isinstance(patches, StoryPatches) and is_default_method(patches, StoryPatches, "ops")
 
 
+def uses_default_records(patches: Any) -> bool:
+    return isinstance(patches, StoryPatches) and is_default_method(patches, StoryPatches, "records")
+
+
 def uses_default_cast(patches: Any) -> bool:
     return (
         isinstance(patches, StoryPatches)
@@ -108,6 +112,27 @@ def applied_patches(patches: Any) -> Patches:
     return Patches.of(patches.ops())
 
 
+def told_dialogs(patches: Any) -> frozenset[str]:
+    """Return the set of told director dialog symbols for `patches.ops()`."""
+    if uses_default_ops(patches):
+        return patches.told_dialogs()
+    return frozenset(Patches.of(patches.ops()).told)
+
+
+def patch_var_names(patches: Any) -> frozenset[str]:
+    """Return the set of story variable names declared in `patches.ops()`."""
+    if uses_default_ops(patches):
+        return patches.patch_var_names()
+    return frozenset(Patches.of(patches.ops()).vars)
+
+
+def patch_vars(patches: Any) -> dict[str, Any]:
+    """Return an isolated dict of story variables declared in `patches.ops()`."""
+    if uses_default_ops(patches):
+        return patches.patch_vars()
+    return _clone_json(Patches.of(patches.ops()).vars)
+
+
 class StoryPatches:
     def __init__(self, link: GameLink, memory: MemoryStore, *, static: list[Op] | None = None) -> None:
         self.link = link
@@ -116,6 +141,7 @@ class StoryPatches:
         self.branch: str | None = None
         self._version = 0  # grows with every change of the log or of the branch: for readers that cache it
         self._cast_version = 0
+        self._quest_version = 0
         self._cache_token = 0
         self._cache_ready = False
         self._cached_branch: str | None = None
@@ -127,6 +153,10 @@ class StoryPatches:
         self._characters_cache: list[NpcSpec] | None = None
         self._ops_disabled: set[str] = set()
         self._ops_enabled: set[str] = set()
+        self._ops_told: set[str] = set()
+        self._ops_told_frozen: frozenset[str] | None = None
+        self._ops_vars: dict[str, Any] = {}
+        self._ops_var_names_frozen: frozenset[str] | None = None
         self._active_nodes: set[str] = set()
         self._active_nodes_frozen: frozenset[str] | None = None
         self._programs: dict[tuple[str, str], Any] = {}
@@ -148,11 +178,17 @@ class StoryPatches:
     @version.setter
     def version(self, value: int) -> None:
         self._version = value
+        self._quest_version += 1
 
     @property
     def cast_version(self) -> int:
         self._sync_version()
         return self._cast_version
+
+    @property
+    def quest_version(self) -> int:
+        self._sync_version()
+        return self._quest_version
 
     def _can_cache_memory(self) -> bool:
         memory = self.memory
@@ -166,6 +202,10 @@ class StoryPatches:
         self._characters_cache = None
         self._ops_disabled.clear()
         self._ops_enabled.clear()
+        self._ops_told.clear()
+        self._ops_told_frozen = None
+        self._ops_vars.clear()
+        self._ops_var_names_frozen = None
         self._active_nodes.clear()
         self._active_nodes_frozen = None
         self._programs.clear()
@@ -186,6 +226,7 @@ class StoryPatches:
                 if branch_changed:
                     self._version += 1
                     self._cast_version += 1
+                    self._quest_version += 1
             return None
         if not self._can_cache_memory():
             if branch_changed or memory_changed or self._cache_ready or self._seen_rev is not None:
@@ -195,6 +236,7 @@ class StoryPatches:
                 self._seen_rev = None
                 self._version += 1
                 self._cast_version += 1
+                self._quest_version += 1
             return None
         rev = memory.patch_revision()
         if branch_changed or memory_changed:
@@ -204,18 +246,21 @@ class StoryPatches:
             self._seen_rev = rev
             self._version += 1
             self._cast_version += 1
+            self._quest_version += 1
             return rev
         if rev is None:
             self._reset_cache_data()
             self._seen_rev = None
             self._version += 1
             self._cast_version += 1
+            self._quest_version += 1
             return None
         if rev != self._seen_rev:
             self._reset_cache_data()
             self._seen_rev = rev
             self._version += 1
             self._cast_version += 1
+            self._quest_version += 1
         return rev
 
     def _index_graph_op(self, op: Op) -> None:
@@ -239,6 +284,23 @@ class StoryPatches:
             if node_id:
                 self._active_nodes.discard(script_symbol(str(node_id)))
                 self._active_nodes_frozen = None
+            told_sym = _op_node_symbol(op)
+            if told_sym in self._ops_told:
+                self._ops_told.discard(told_sym)
+                self._ops_told_frozen = None
+        elif kind == "told":
+            told_sym = _op_node_symbol(op)
+            if told_sym not in self._ops_told:
+                self._ops_told.add(told_sym)
+                self._ops_told_frozen = None
+        elif kind == "vars":
+            raw_vars = op.get("vars")
+            if isinstance(raw_vars, dict):
+                for name, value in raw_vars.items():
+                    key = str(name).upper()
+                    if key not in self._ops_vars:
+                        self._ops_vars[key] = _clone_json(value)
+                        self._ops_var_names_frozen = None
         elif kind == "program":
             node = script_symbol(str(op.get("node", "")))
             part = op.get("part") or "information"
@@ -274,6 +336,7 @@ class StoryPatches:
             self._seen_rev = rev_after
             self._version += 1
             self._cast_version += 1
+            self._quest_version += 1
             return False
         entries = [json.loads(op) for op in raw_ops]
         self._reset_cache_data()
@@ -396,6 +459,40 @@ class StoryPatches:
                     nodes.discard(script_symbol(str(node_id)))
         return frozenset(nodes)
 
+    def told_dialogs(self) -> frozenset[str]:
+        """Script symbols of director dialogs marked `told` (and not removed) on the branch."""
+        if uses_default_ops(self):
+            if self.branch is None:
+                self._sync_version()
+                return frozenset()
+            if self._ensure_cache():
+                if self._ops_told_frozen is None:
+                    self._ops_told_frozen = frozenset(self._ops_told)
+                return self._ops_told_frozen
+        return frozenset(Patches.of(self.ops()).told)
+
+    def patch_var_names(self) -> frozenset[str]:
+        """Story variable names declared on the branch."""
+        if uses_default_ops(self):
+            if self.branch is None:
+                self._sync_version()
+                return frozenset()
+            if self._ensure_cache():
+                if self._ops_var_names_frozen is None:
+                    self._ops_var_names_frozen = frozenset(self._ops_vars)
+                return self._ops_var_names_frozen
+        return frozenset(Patches.of(self.ops()).vars)
+
+    def patch_vars(self) -> dict[str, Any]:
+        """Isolated dict of story variables declared on the branch (first value wins)."""
+        if uses_default_ops(self):
+            if self.branch is None:
+                self._sync_version()
+                return {}
+            if self._ensure_cache():
+                return {k: _clone_json(v) for k, v in self._ops_vars.items()}
+        return _clone_json(Patches.of(self.ops()).vars)
+
     def program_overrides(self) -> dict[tuple[str, str], Any]:
         """Latest program steps per `(node, part)` on the current branch."""
         if uses_default_ops(self):
@@ -498,6 +595,7 @@ class StoryPatches:
         self._seen_rev = self.memory.patch_revision() if self._can_cache_memory() else None
         self._version += 1
         self._cast_version += 1
+        self._quest_version += 1
         ops, cast = self.ops(), self.characters()
         if ops or cast:
             log.info(
@@ -532,6 +630,8 @@ class StoryPatches:
         kind = op.get("op")
         if kind == NPC:
             self._cast_version += 1
+        elif kind == QUEST:
+            self._quest_version += 1
         if can_cache:
             rev_after = self.memory.patch_revision()
             if was_ready and rev_after is not None and rev_after == rev_before + 1:
@@ -544,11 +644,15 @@ class StoryPatches:
                 self._seen_rev = rev_after
                 if kind != NPC:
                     self._cast_version += 1
+                if kind != QUEST:
+                    self._quest_version += 1
         else:
             self._reset_cache_data()
             self._seen_rev = None
             if kind != NPC:
                 self._cast_version += 1
+            if kind != QUEST:
+                self._quest_version += 1
         # the head goes into the next save: a load must bring this change back
         self._spawn(self.link.send(MemoryCmd(branch=self.branch, seq=seq)))
 

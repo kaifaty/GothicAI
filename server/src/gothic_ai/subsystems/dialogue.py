@@ -29,7 +29,8 @@ from ..llm import Done, Message
 from ..mercy import Mercy
 from ..orders import Orders
 from ..parley import Parley
-from ..protocol import PROTOCOL_VERSION, GameMessage, NpcReplyCmd, NpcTurn
+from ..people_knowledge import PeopleKnowledge
+from ..protocol import PROTOCOL_VERSION, GameMessage, ModCatalog, ModFactEntry, NpcReplyCmd, NpcTurn
 from ..talk import TalkDesk, fights
 from ..wrath import Wrath
 
@@ -67,9 +68,11 @@ async def run_npc_turns(
 ) -> None:
     """Serve a dedicated game host. Only its connection knows the audience and the turn counter."""
     last_turn = 0
+    catalog_generation = link.world_generation
+    facts: tuple[ModFactEntry, ...] = ()
     pending: set[asyncio.Task[None]] = set()
 
-    async def answer(turn: NpcTurn) -> NpcReplyCmd:
+    async def answer(turn: NpcTurn, snapshot: tuple[ModFactEntry, ...]) -> NpcReplyCmd:
         text = turn.text
         if turn.pcm is not None:
             if asr is None:
@@ -86,7 +89,9 @@ async def run_npc_turns(
         context = (
             f"Participant {turn.participant} (actor {turn.speaker}) addresses you (actor {turn.addressee}). "
             f"Witness participants: {turn.witnesses}. Reply to this speaker in character. "
-            "Return only spoken dialogue. Do not mention internal IDs."
+            "Return only spoken dialogue. Do not mention internal IDs. "
+            "React to this speaker using only the facts below. Distinguish reports from direct experience.\n"
+            f"{PeopleKnowledge.participant_context(turn.addressee, turn.participant, snapshot)}"
         )
         events = llm.stream(
             instructions=persona.instructions,
@@ -106,10 +111,10 @@ async def run_npc_turns(
             wav = base64.b64encode(speech.wav).decode("ascii")
         return NpcReplyCmd(turn=turn.turn, text=reply, wav=wav)
 
-    async def respond(turn: NpcTurn, generation: int) -> None:
+    async def respond(turn: NpcTurn, generation: int, snapshot: tuple[ModFactEntry, ...]) -> None:
         try:
             async with asyncio.timeout(29):  # Leave a second before the host's deadline.
-                reply = await answer(turn)
+                reply = await answer(turn, snapshot)
         except Exception as exc:
             logging.getLogger(__name__).warning("NPC turn %d failed (%s)", turn.turn, type(exc).__name__)
             reply = NpcReplyCmd(turn=turn.turn, text="", error="unavailable")
@@ -120,7 +125,11 @@ async def run_npc_turns(
                 pass  # The host may have left while a service was answering.
 
     def receive(msg: GameMessage) -> None:
-        nonlocal last_turn
+        nonlocal last_turn, catalog_generation, facts
+        if isinstance(msg, ModCatalog):
+            catalog_generation = link.world_generation
+            facts = tuple(msg.facts)
+            return
         if not isinstance(msg, NpcTurn) or msg.turn <= last_turn:
             return
         if not link.hello or link.hello.protocol != PROTOCOL_VERSION or link.hello.client != "coop":
@@ -128,7 +137,9 @@ async def run_npc_turns(
         last_turn = msg.turn
         if len(pending) >= 64:
             return
-        task = asyncio.create_task(respond(msg, link.world_generation))
+        # Capture before scheduling. Another snapshot may arrive while voice recognition is pending.
+        snapshot = facts if catalog_generation == link.world_generation else ()
+        task = asyncio.create_task(respond(msg, link.world_generation, snapshot))
         pending.add(task)
         task.add_done_callback(pending.discard)
 
