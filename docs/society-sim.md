@@ -144,7 +144,7 @@ The entrance of the core and what the test bench relies on:
 Without `--pair`, choose `--preset village|port|fortress|monastery|border|region|scarcity` for 30, 120, 96, 48, 24, 1,024 or 30 residents respectively. The files are then directly under `--out`. Street geometry, housing, field slots and occupations are numerical inputs. The monastery also has public shrines. The scarcity case has one gathering site with one portion per year, no initial food and no fields.
 
 - Vary `--population` (1–10,000, region at least 1,000), `--producers`, `--merchants`, `--guards`, `--fields`, `--beds`, `--spacing-cm`, `--food`, `--gold` and `--traits mixed|uniform`. Population scales preset role and field counts down to whole numbers unless overridden. `--shift-hours` requests a minimum dividing 24. The core lengthens shifts for groups without enough relief. Three guards requesting six hours can work eight hours each. A lone guard leaves vacancies.
-- `--pair` matches two groups of 30. [Village profiles](society-village.md) include cooking and personal production. Use `--access` for daily critical person-seconds per need.
+- `--pair` matches two groups of 30. [Village profiles](society-village.md) include cooking and personal production. See [counter shifts](society-village.md#evening-municipal-counter-3130) for `--counter` and `--access`.
 - For #2649 or #2650, `--shocks events.json` (e.g. `[{"day":7,"kind":"crop_loss","fraction":0.5}]`) writes only the plan to `shocks.json`. It does not apply shocks.
 - [Contract and report tests](map/tests.md) check inventory equality before the first action, graph connectivity, access to targets and byte-identical paired inputs with and without a shock plan. Connected roads do not guarantee that a remote destination fits the teacher's travel budget.
 
@@ -1907,3 +1907,7 @@ The [village log](society-village.md#paid-field-hours-3128) compares a funded ho
 ### Wages and external sales (#3129)
 
 [Matched shifts and weekly exports](society-village.md#cash-food-and-mixed-shifts-3129) remained experimental after the annual comparison. See [recurring employment](society-employment.md) for skill, training and demand tests.
+
+### Evening service (#3130)
+
+[Counter experiment](society-village.md#evening-municipal-counter-3130) compares the same municipal shelf with and without a paid evening clerk and checkout aid.

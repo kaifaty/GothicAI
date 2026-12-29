@@ -365,3 +365,29 @@ Every seventh day before ordinary losses, rotate the first producer by one posit
 **Do not promote.** Assigned exported 302 lots for 1,693 coins but lost 27,646 raw lots versus 27,404. Free exported eight for 48 and lost 26,029 versus 26,089. Nobody exhausted the purse. Completed contracts stayed at ten and nine respectively. Hunger fell to 8,414.83 and 110,744.17 hours (about 30,635 and 700,268 below reference). Severe counts became four and 142. No annual passes. In free three residents lost at least 365 additional hours, worst 103/27 at +797.42.
 
 Without a local bid, independent harvest normally stops after one speculative lot. A buyer requiring two sees little of that production. Next measure paid service gaps (#3130) and compare advance external orders against pickup at equal volume. Let skilled staff accumulate more progress per hour and compare renewal against replacement and shorter hours at equal saleable demand. Test lost local meals, margin after logistics and recovery when the buyer leaves before changing current.
+
+## Evening municipal counter (#3130)
+
+**Prediction.** If the missing clerk alone prevents a sale, an evening shift should reduce the time hungry buyers spend nearby with sufficient funds and unsold stock. If the binding constraint is distance or cash, opening longer alone should do little. Look for actual extra sales, the public cost and changes in hunger among customers and workers. Reject adoption if ledgers or replay fail, wages go unpaid, severe cases increase, someone loses 365 additional hours or a previous annual pass disappears.
+
+**Design.** At `a7b8cbe9d15a013a535d4b446f208adb8e822c87`, generate current as above. Use the same six assigned inputs for four annual pairs of rules. Free has no designated merchant. Retain the #3149 cooking and solo harvest choices. For each seed use the following command, setting `src` to its current `full/assigned` directory and choosing a fresh `out`.
+
+```sh
+"$DAY" --world "$src/world.json" --config "$src/config.json" --seed "$seed" --policy teacher \
+  --days 365 --summary-only --flows --access --hearth cook --pantry solo \
+  --civic-seller 'R_00006#0' --counter solo --out "$out"
+```
+
+| Arm | Counter | Add --meal-aid | Compare with |
+|---|---|---|---|
+| current | omit both seller and counter flags | no | #3149 |
+| civic | solo | no | current |
+| relief | relay | no | civic |
+| aid | solo | yes | civic |
+| both | relay | yes | aid |
+
+**Scope.** In #3087 buyers could encounter a seller away from the stall. Both counter arms post the same square and timetable. This is assumed public information. Residents can inspect retail offers only nearby, subject to normal menu capacity. There is no long-distance trip planner. Seller 6 serves 08–18. Only relay assigns resident 29 a second routine entry at the same square from 18–22. The ordinary planner can interrupt either routine. The handover is automatic at 18, with a service gap until the replacement arrives. No sales during travel, sleep or other activities. Check the clerk again at settlement. One shelf, price, till and levy account stay with 6. Private suppliers, consignment, shop 7 and replacement businesses retain their own rules. No second stall or deliveries.
+
+**Accounting.** At 22 the treasury owes one coin per complete ten minutes of attended evening service, rounding down once per shift. The clerk can earn six coins per hour. This tests a municipal appointment, including the risk of unpaid time if funding fails. It does not test voluntary hiring or automatic renewal. In society-jobs.csv, counter_due records actual seconds and the full amount owed. Match it against the worker's shift_pay and shift_miss. Routine standing is separate from sampled work hours.
+
+**Access.** In society-market.csv, counter gives the clerk (target, NoNpc if closed), stock (amount) and quote each five minutes. counter_access samples awake stationary residents in critical food need without rations, excluding the owner and serving clerk. A gap requires no clerk, proximity, positive stock and enough accessible money at full price. This measures physical opportunity, not a guaranteed sale. counter_menu separately records overlapping barriers at actual critical decisions including route, capacity and the meal offer. Hostility at the civic counter is diagnostic only. The ordinary menu can also describe suppliers and private shops. With aid, its reason explains the lowest stocked quote at a critical decision without a ration. A visible private quote cannot claim municipal aid.

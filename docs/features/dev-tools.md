@@ -21,7 +21,7 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 | Society Lab personal pantry | Omit `--pantry` | `game/societyday.cpp` | Social contract and paired years | [Pantry](../society-sim.md#personal-pantry-3127) |
 | Society Lab voluntary cooking | Omit `--hearth` | `game/societyday.cpp` | Social contract and paired years | [Hearth](../society-sim.md#voluntary-home-cooking-3126) |
 | Society Lab municipal meal aid | Omit `--meal-aid` | `game/societyday.cpp` | Social contract and paired years | [Aid](../society-sim.md#municipal-meal-aid-3109) |
-| Society Lab civic food sales | Omit `--civic-seller` | `game/societyday.cpp` | Social contract and assigned villages | [Access](../society-sim.md#civic-food-service-3087) |
+| Society Lab civic food sales and [evening service](../society-village.md#evening-municipal-counter-3130) | Omit `--counter solo` or `--counter relay` for mobile service, omit `--civic-seller` for private retail | `game/societyday.cpp` | Social contract and assigned villages | [Access](../society-sim.md#civic-food-service-3087) |
 | Society Lab levy-funded relief | Omit `--relief-trial` | `game/societyday.cpp` | Social contract and weekly cash | [Budget](../society-sim.md#civic-food-service-3087) |
 | Society Lab weekly cash report | Run only on demand | `scripts/society_weekly_cash.py` | Matched village trials | [Evidence](../society-sim.md#weekly-village-cash-3032) |
 | Duty coverage and relief in Society Lab | Omit `--duty-trial` for the control and `--flows` for no duty report | `game/societyday.cpp`, `game/societyduration.h` | `gothic-society-social-contract` and matched villages | [Duty trials](../society-sim.md#duty-demand-and-relief-2930) |
