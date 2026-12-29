@@ -2801,6 +2801,61 @@ int32_t bestSupplyBid(const Sim& sim, uint32_t npc, bool tools) {
   return bid;
   }
 
+// Stand-only private hearth. Protect the head of the FIFO across travel and work.
+static int64_t removedCargo(const SocialFlows& f) {
+  return f.cargoSold+f.cargoSpoiled+f.peerSold+f.deposited;
+  }
+
+static bool freeIngredient(const Sim& sim, uint32_t npc) {
+  const auto& s = sim.s.social;
+  return s.foodCargo[npc] && s.goodsStock[npc] && !s.hasRation(npc) && isHumanActive(sim,npc) &&
+         !s.privateJobs.count(npc) && !s.hiredWorker.count(npc) && !s.merchantFood.count(npc) &&
+         s.activeTask[npc]==NoTask && s.dutyGroupOf[npc]==NoDutyGroup &&
+         !s.pendingTarget.count(npc) && s.pairOf[npc]==NoPair && !s.proposals.count(npc) &&
+         std::none_of(s.consignments.begin(),s.consignments.end(),
+                      [npc](const auto& entry){ return entry.second.owner==npc; });
+  }
+
+bool canCook(const Sim& sim, uint32_t npc, uint32_t point, Time travel) {
+  const auto& w = *sim.world;
+  if(point>=w.points.size() || point!=w.npcs.startPoint[npc] || sim.s.pointUse[point] ||
+     travel<0 || travel>w.config.decisions.travelLimit || !freeIngredient(sim,npc))
+    return false;
+  return !w.config.social.foodLifetime || sim.s.now+travel+3600 <
+         sim.s.social.foodDates.at({Store::Cargo,npc}).front().born+w.config.social.foodLifetime;
+  }
+
+void beginCooking(Sim& sim, uint32_t npc, Time travel) {
+  auto& cook = sim.cooking[npc];
+  cook.removed = removedCargo(sim.flows[npc]);
+  if(sim.world->config.social.foodLifetime)
+    cook.born = sim.s.social.foodDates.at({Store::Cargo,npc}).front().born;
+  if(sim.traceMarket)
+    marketEvent(sim,npc,"cook_start",NoNpc,travel);
+  }
+
+void finishCooking(Sim& sim, uint32_t npc, bool completed) {
+  auto& s = sim.s.social;
+  auto& f = sim.flows[npc];
+  const auto& cook = sim.cooking[npc];
+  const auto life = sim.world->config.social.foodLifetime;
+  const auto home = sim.world->npcs.startPoint[npc];
+  if(!completed || (sim.s.place[npc]!=home && !near(*sim.world,sim.s.place[npc],home)) || !freeIngredient(sim,npc) ||
+     removedCargo(f)!=cook.removed || (life && (sim.s.now>=cook.born+life ||
+     s.foodDates.at({Store::Cargo,npc}).front().born!=cook.born))) {
+    if(sim.traceMarket)
+      marketEvent(sim,npc,"cook_failed",NoNpc,0,completed ? "unavailable" : "interrupted");
+    return;
+    }
+  moveFood(sim,Store::Cargo,npc,Store::Personal,npc,1,2);
+  --s.foodCargo[npc];
+  --s.goodsStock[npc];
+  s.foodStock[npc] += 2;
+  ++f.cooked;
+  if(sim.traceMarket)
+    marketEvent(sim,npc,"cook_done",NoNpc,2,s.pool(npc) ? "home" : "solo");
+  }
+
 void expireFood(Sim& sim) {
   auto& ss = sim.s.social;
   while(!ss.foodExpiry.empty()) {
@@ -3925,9 +3980,28 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       }
     }
 
-  // --- Bucket 3: Tasks & Duty Shifts (quota 4) ---
   if(market)
     market->quota = econUsed>=4 || count>=K;
+  if(!sim.cooking.empty() && !anchored && ss.foodCargo[npc] && foodNeed<needCount(w) &&
+     curFood<=w.config.needs.low[foodNeed] && count<K) {
+    const auto point = w.npcs.startPoint[npc];
+    const Time tr = walkTime(point);
+    if(tr>=0 && canCook(sim,npc,point,ahead+tr)) {
+      Option o;
+      o.type = OptionType::Point;
+      o.access = Access::Own;
+      o.point = point;
+      o.kind = sim.hearthKind;
+      o.state = w.kindState[o.kind];
+      o.travel = ahead+tr;
+      b.menu[rowAt+count] = o;
+      b.mask[rowAt+count++] = 1;
+      if(sim.traceMarket)
+        marketEvent(sim,npc,"cook_offer",NoNpc,o.travel);
+      }
+    }
+
+  // --- Bucket 3: Tasks & Duty Shifts (quota 4) ---
   size_t taskUsed = 0;
   if(ss.activeTask[npc]!=NoTask && ss.activeTask[npc]<ss.tasks.size()) {
     const auto& t = ss.tasks[ss.activeTask[npc]];

@@ -3721,6 +3721,48 @@ int main() {
           town.s.now = second;
           Society::detail::socialOnNeedFilled(town,2,field,1800);
           check(food.foodCargo[2]==2,"the daily tick must preserve the previous harvest");
+          {
+            auto cook = town;
+            cook.cooking.resize(dated.npcs.size());
+            cook.flows.resize(dated.npcs.size());
+            auto& pantry = cook.s.social;
+            const auto hearth = dated.npcs.startPoint[2];
+            cook.s.place[2] = hearth;
+            check(Society::detail::canCook(cook,2,hearth,60) &&
+                  !Society::detail::canCook(cook,2,dated.npcs.startPoint[0],60),
+                  "only the grower's own hearth accepts the harvest");
+            cook.s.pointUse[hearth] = 1;
+            check(!Society::detail::canCook(cook,2,hearth,60),"an occupied hearth cannot be booked twice");
+            cook.s.pointUse[hearth] = 0;
+            pantry.privateJobs[2] = {0,2,cook.s.now+7200,1};
+            check(!Society::detail::canCook(cook,2,hearth,60),"a contracted harvest belongs to the order");
+            pantry.privateJobs.clear();
+            Society::detail::beginCooking(cook,2,60);
+            cook.s.now += 60;
+            Society::detail::finishCooking(cook,2,false);
+            check(pantry.foodCargo[2]==2 && !pantry.foodStock[2] && !cook.flows[2].cooked,
+                  "interrupted cooking leaves the lot intact");
+            auto delayed = cook;
+            delayed.s.now = first+policy.foodLifetime-3630;
+            check(Society::detail::canCook(delayed,2,hearth,0) && !Society::detail::canCook(delayed,2,hearth,60),
+                  "the oldest lot must last through travel and cooking");
+            Society::detail::beginCooking(delayed,2,0);
+            delayed.s.now = first+policy.foodLifetime;
+            Society::detail::expireFood(delayed);
+            Society::detail::finishCooking(delayed,2,true);
+            check(delayed.s.social.foodCargo[2]==1 && !delayed.s.social.foodStock[2] && !delayed.flows[2].cooked,
+                  "a lot lost in transit cannot be replaced with a younger one");
+            Society::detail::beginCooking(cook,2,0);
+            cook.s.now += 3600;
+            const auto goods = pantry.goodsStock[2];
+            Society::detail::finishCooking(cook,2,true);
+            const auto& portions = pantry.foodDates.at({Store::Personal,2});
+            check(cook.flows[2].cooked==1 && pantry.goodsStock[2]+1==goods && pantry.foodCargo[2]==1 &&
+                  pantry.foodStock[2]==2 && portions.size()==2 && portions.front().born==first &&
+                  portions.back().born==first && pantry.foodDates.at({Store::Cargo,2}).front().born==second,
+                  "one harvest becomes two portions without resetting their age");
+            Society::validateFoodDates(pantry,cook.s.now,policy.foodLifetime);
+          }
           trade(town,2,0,Action::TradeSellGoods,0);
           check(food.merchantFood[0]==2 && food.foodDates.at({Store::Shelf,0}).at(1).born==first &&
                 food.foodDates.at({Store::Cargo,2}).at(0).born==second,
