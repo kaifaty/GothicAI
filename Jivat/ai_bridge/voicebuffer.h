@@ -9,7 +9,7 @@
 #include <mutex>
 #include <vector>
 
-#include "graphics/mesh/lipsync.h"
+#include "graphics/mesh/lipsynctrack.h"
 
 // Audio of a line that is still being generated (streaming TTS): chunks are appended on the main
 // thread while the audio thread plays what has arrived. Underruns play silence.

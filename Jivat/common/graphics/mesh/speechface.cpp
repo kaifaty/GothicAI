@@ -1,4 +1,5 @@
 #include "speechface.h"
+#include "lipsynctrack.h"
 
 #include <Tempest/Log>
 

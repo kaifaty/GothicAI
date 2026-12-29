@@ -2,6 +2,7 @@
 #include "npc_melee.h"
 #include "npc_melee_shadow.h"
 #include "npc_ranged_internal.h"
+#include "graphics/mesh/lipsynctrack.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/anim_coverage.h"
 #include "graphics/effect.h"

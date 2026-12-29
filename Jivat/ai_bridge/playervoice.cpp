@@ -1,6 +1,7 @@
 #include "playervoice.h"
 
 #include "base64.h"
+#include "graphics/mesh/lipsynctrack.h"
 #include "jsonread.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
