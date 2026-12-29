@@ -209,11 +209,17 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
         return dict(kind=kind, source="fixture", key=key, links=links, path=path, data=data)
 
     entries = [
-        row("item", "coat", "shape", "weight"), row("mesh", "shape", "fabric"),
+        row("item", "coat", "parent", "weight", prototype="parent"),
+        row("script", "parent", "shape", events=[dict(visualField="VISUAL", resource="shape")]),
+        row("item", "hat", "parent", "cap", prototype="parent",
+            events=[dict(visualField="VISUAL", resource="cap")]),
+        row("mesh", "cap"), row("mesh", "shape", "fabric"),
         row("material", "fabric", "wool"), row("texture", "wool", path="absent"),
-        row("constant", "weight"), row("animation", "walk", "rig"), row("model", "rig"),
+        row("constant", "weight"), row("animation", "walk", "rig", "step"), row("model", "rig"),
+        row("animationEvent", "step", "walk"),
         row("quest", "delivery", "offer"), row("dialogue", "offer", "giver", "effect"),
-        row("npc", "giver", "unrelated"), row("rule", "effect", "line", "coat"),
+        row("npc", "giver", "unrelated"), row("rule", "effect", "line", "coat", "prior"),
+        row("quest", "prior", "unrelated"),
         row("ou", "line", "voice"), row("speech", "voice"), row("quest", "unrelated"),
         row("animation", "orphan", "unknown"), row("model", "bad", binary="missing.bin"),
         dict(kind="category", source="video", reason="no input"),
@@ -228,9 +234,10 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     def keys(key):
         return {r["key"] for r in select(rows, key)}
 
-    assert keys("coat") == {"coat", "shape", "fabric", "wool"}
-    assert keys("walk") == {"walk", "rig"}
-    assert keys("delivery") == {"delivery", "offer", "giver", "effect", "line", "voice", "coat"}
+    assert keys("coat") == {"coat", "parent", "shape", "fabric", "wool"}
+    assert keys("hat") == {"hat", "parent", "cap"}
+    assert keys("walk") == {"walk", "rig", "step"}
+    assert keys("delivery") == {"delivery", "offer", "giver", "effect", "line", "voice", "coat", "prior"}
     with pytest.raises(KeyError):
         keys("orphan")
     with catalog.open("a") as stream:

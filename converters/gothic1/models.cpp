@@ -7,21 +7,36 @@
 
 #include <algorithm>
 #include <set>
+#include <zenkit/Stream.hh>
 
 namespace Gothic1 {
 namespace {
+using Files = std::map<std::string,const zenkit::VfsNode*>;
 using Names = std::set<std::string>;
 using Links = std::vector<std::string>;
 using gothicglb::jsonString;
 using std::to_string;
 
 // Match the SDK's folded basename selection. A compiled texture shadows the raw TGA.
-void collect(const zenkit::VfsNode& dir, Names& files) {
+void collect(const zenkit::VfsNode& dir, Files& files) {
   for(const auto& child:dir.children())
     if(child.type()==zenkit::VfsNodeType::DIRECTORY)
       collect(child,files);
     else
-      files.insert(upper(child.name()));
+      files[upper(child.name())]=&child;
+  }
+
+bool sameContent(const zenkit::VfsNode* runtime, const zenkit::VfsNode* sdk) {
+  if(!runtime || !sdk) return false;
+  auto left=runtime->open_read();
+  auto right=sdk->open_read();
+  if(!left || !right) return false;
+  std::byte a[16384], b[16384];
+  for(;;) {
+    const auto n=left->read(a,sizeof(a));
+    if(n!=right->read(b,sizeof(b)) || !std::equal(a,a+n,b)) return false;
+    if(n==0) return true;
+    }
   }
 
 std::string stem(std::string name) {
@@ -51,6 +66,39 @@ struct Assets {
   std::map<std::string,std::string> textures;
   std::map<std::string,Rig> rigs;
   std::map<std::string,std::string> scriptRigs;
+  std::map<std::string,Links> scriptEvents;
+
+  void verifySources(Names& meshes, Names& models) {
+    // The path-only SDK converters mount VDFs alphabetically. Equal timestamps
+    // preserve the first copy, so their own round trip cannot prove runtime parity.
+    std::map<std::string,fs::path> archives;
+    for(const auto& entry:fs::directory_iterator(catalog.game/"Data"))
+      if(entry.is_regular_file() && upper(entry.path().extension().string())==".VDF")
+        archives[upper(entry.path().filename().string())]=entry.path();
+    zenkit::Vfs sdk;
+    for(const auto& archive:archives)
+      sdk.mount_disk(archive.second,zenkit::VfsOverwriteBehavior::OLDER);
+    const auto mismatch=[&](const std::string& type, const std::string& name, const zenkit::VfsNode* node) {
+      if(sameContent(catalog.files.find(name),node)) return false;
+      catalog.loss(type,name,"SDK source missing or different from runtime");
+      return true;
+      };
+
+    // Textures and meshes use the last basename in archive tree traversal.
+    Files files;
+    collect(sdk.root(),files);
+    std::erase_if(textures,[&](const auto& t) { return mismatch("texture",t.second,files[t.second]); });
+    std::erase_if(meshes,[&](const auto& n) { return mismatch("mesh",n,files[n]); });
+
+    // Models also include loose files and resolve each basename with Vfs::find.
+    for(const auto& entry:fs::directory_iterator(catalog.game))
+      if(entry.is_directory() && upper(entry.path().filename().string())=="_WORK") {
+        sdk.mkdir("/_work");
+        sdk.mount_host(fs::absolute(entry.path()),"/_work",zenkit::VfsOverwriteBehavior::NONE);
+        break;
+        }
+    std::erase_if(models,[&](const auto& n) { return mismatch(kind(n),n,sdk.find(n)); });
+    }
 
   void materials(const std::string& name, const fs::path& path, const asset::StaticMesh& mesh, Links& refs) {
     for(const auto& part:mesh.sub_meshes) {
@@ -144,6 +192,8 @@ struct Assets {
           const auto key="event:"+source+"/"+field+"/"+to_string(j);
           catalog.add("animationEvent",key,name,path,clip,"{\"frame\":"+to_string(rows[j].frame)+"}");
           refs.push_back(key);
+          if(!clip.empty())
+            scriptEvents[target].push_back(key);
           }
         };
       events(a.events,"TAG"); events(a.pfx,"PFX"); events(a.pfx_stop,"STOP");
@@ -167,17 +217,18 @@ struct Assets {
 }
 
 void models(Catalog& catalog) {
-  Names files;
+  Files files;
   collect(catalog.files.root(),files);
-  Assets index{catalog,{}, {}, {}};
+  Assets index{catalog,{}, {}, {}, {}};
   Names meshes, models;
-  for(const auto& name:files) {
+  for(const auto& [name,node]:files) {
     if(name.ends_with("-C.TEX")) index.textures[name.substr(0,name.size()-6)]=name;
     if(name.ends_with(".TGA")) index.textures.emplace(stem(name),name);
     if(name.ends_with(".MRM")) meshes.insert(name);
     if(!kind(name).empty()) models.insert(name);
     }
 
+  index.verifySources(meshes,models);
   const auto convert=[&](auto converter,const char* dir) {
     const auto path=catalog.root/dir;
     try {
@@ -260,6 +311,8 @@ void models(Catalog& catalog) {
             catalog.loss("animationBinding",name,"no unique checksum and track-compatible hierarchy");
           else
             refs.push_back("model:"+rig);
+          if(auto it=index.scriptEvents.find(name);it!=index.scriptEvents.end())
+            refs.insert(refs.end(),it->second.begin(),it->second.end());
           for(size_t i=0;i<clip.events.size();++i) {
             const auto key="event:"+name+"/"+to_string(i);
             catalog.add("animationEvent",key,name,file,{},"{\"frame\":"+to_string(clip.events[i].frame)+"}");

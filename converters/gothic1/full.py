@@ -82,7 +82,21 @@ def select(rows, key):
                 yield child
 
     if root["kind"] == "item":
-        models = list(follow(root, {"mesh", "model", "skin", "morph", "staticMesh"}))
+        # Follow each visual slot to the nearest assignment. Explicit clears and
+        # unresolved overrides must not resurrect a prototype's old visual.
+        current, slots = root, {}
+        while True:
+            for event in reversed(current["data"].get("events", [])):
+                if "visualField" in event:
+                    slots.setdefault(event["visualField"], event["resource"])
+            parent = current["data"].get("prototype")
+            if not parent or len(slots) == 2:
+                break
+            if parent in result:
+                raise ValueError("cyclic prototype chain")
+            current = result[parent] = rows[parent]
+        models = [rows[k] for k in slots.values() if k]
+        result.update((r["key"], r) for r in models)
         if not models:
             raise ValueError("item has no resolved model")
         for model in models:
@@ -103,7 +117,7 @@ def select(rows, key):
                 handlers.extend(follow(row, {"rule", "npc"}))
             elif row["kind"] == "rule":
                 choices = {e["choice"] for e in row["data"].get("events", []) if "choice" in e}
-                for child in follow(row, {"dialogue", "rule", "npc", "item", "ou", "variable", "constant"}):
+                for child in follow(row, {"dialogue", "rule", "npc", "item", "ou", "variable", "constant", "quest"}):
                     if child["kind"] == "ou":
                         list(follow(child, {"speech", "sound"}))
                     elif child["kind"] == "rule" and child["key"] in choices:

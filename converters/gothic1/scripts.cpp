@@ -103,12 +103,12 @@ class ScriptIndex {
     std::vector<Row> rows;
     std::map<uint32_t,std::set<uint32_t>> owners,changes;
 
-    void resource(Row& row, std::string name) {
+    std::string resource(Row& row, std::string name) {
       name=upper(name.substr(name.find_last_of("/\\")+1));
       const auto dot=name.rfind('.');
-      if(dot==std::string::npos) return;
+      if(dot==std::string::npos) return {};
       const auto stem=name.substr(0,dot);
-      if(name.ends_with(".3DS")) name=stem+".MRM";
+      if(name.ends_with(".3DS")) name=stem+(catalog.files.find(stem+".MSH") && !catalog.files.find(stem+".MRM") ? ".MSH" : ".MRM");
       if(name.ends_with(".MDS") && catalog.files.find(stem+".MSB")) name=stem+".MSB";
       if(name.ends_with(".MMS")) name=stem+".MMB";
       if(name.ends_with(".ASC"))
@@ -120,15 +120,18 @@ class ScriptIndex {
       if(name.ends_with(".TGA") && catalog.files.find(stem+"-C.TEX")) name=stem+"-C.TEX";
       if(!catalog.files.find(name)) {
         catalog.loss("script_binding",row.key,"missing resource: "+name);
-        return;
+        return {};
         }
-      if(name.ends_with(".WAV") || name.ends_with(".OGG")) row.links.insert("sound:"+name);
-      else if(name.ends_with(".SGT")) row.links.insert("music:"+name);
-      else if(name.ends_with(".MRM")) row.links.insert("mesh:"+name);
-      else if(name.ends_with(".TGA") || name.ends_with(".TEX")) row.links.insert("texture:"+name);
-      else if(name.ends_with(".FNT")) row.links.insert("font:"+name);
-      else if(name.ends_with(".ZEN")) row.links.insert("zen:"+name);
-      else row.links.insert("model:"+name);
+      std::string key;
+      if(name.ends_with(".WAV") || name.ends_with(".OGG")) key="sound:"+name;
+      else if(name.ends_with(".SGT")) key="music:"+name;
+      else if(name.ends_with(".MRM") || name.ends_with(".MSH")) key="mesh:"+name;
+      else if(name.ends_with(".TGA") || name.ends_with(".TEX")) key="texture:"+name;
+      else if(name.ends_with(".FNT")) key="font:"+name;
+      else if(name.ends_with(".ZEN")) key="zen:"+name;
+      else key="model:"+name;
+      row.links.insert(key);
+      return key;
       }
 
     void call(Row& row, uint32_t index, const Event& event, Writer& out) {
@@ -165,7 +168,7 @@ class ScriptIndex {
         }
       }
 
-    void store(Row& row, uint32_t index, const std::string& cls, const Event& event) {
+    void store(Row& row, uint32_t index, const std::string& cls, const Event& event, Writer& out) {
       const auto& to=*event.target;
       const auto& value=*event.value;
       if(to.kind==Expr::Var && value.kind==Expr::Int &&
@@ -175,9 +178,17 @@ class ScriptIndex {
           changes[state->index()].insert(index);
         }
       if(to.kind!=Expr::Field) return;
+      if(cls=="C_ITEM" && (to.name=="VISUAL" || to.name=="VISUAL_CHANGE")) {
+        out.Key("visualField"); text(out,to.name);
+        out.Key("resource");
+        if(value.kind==Expr::Str) text(out,resource(row,value.text));
+        else {
+          catalog.loss("script_binding",row.key,"dynamic item visual: "+to.name);
+          out.Null();
+          }
+        }
       if(value.kind==Expr::Str && !value.text.empty() &&
-         ((cls=="C_ITEM" && (to.name=="VISUAL" || to.name=="VISUAL_CHANGE")) ||
-          ((cls=="C_MUSICTHEME" || cls=="C_SFX") && to.name=="FILE") ||
+         (((cls=="C_MUSICTHEME" || cls=="C_SFX") && to.name=="FILE") ||
           ((cls=="C_PARTICLEFX" || cls=="CFX_BASE" || cls=="C_PARTICLEFXEMITKEY") && to.name=="VISNAME_S") ||
           ((cls=="C_MENU" || cls=="C_MENU_ITEM") && (to.name=="BACKPIC" || to.name=="FONTNAME"))))
         resource(row,value.text);
@@ -213,8 +224,10 @@ class ScriptIndex {
       if(!cls.empty()) {
         out.Key("class"); text(out,ident(cls));
         const auto* parent=script.find_symbol_by_index(symbol.parent());
-        if(parent && parent->type()==Type::PROTOTYPE)
+        if(parent && parent->type()==Type::PROTOTYPE) {
           row.links.insert(rows[parent->index()].key);
+          out.Key("prototype"); text(out,rows[parent->index()].key);
+          }
         }
       if(!symbol.is_member() && (symbol.type()==Type::INT || symbol.type()==Type::STRING || symbol.type()==Type::FLOAT)) {
         out.Key("values"); out.StartArray();
@@ -253,7 +266,7 @@ class ScriptIndex {
             else
               expression(event.target);
             out.Key("value"); expression(event.value);
-            store(row,i,cls,event);
+            store(row,i,cls,event,out);
             }
           else {
             out.Key("call"); text(out,ident(event.callee->name()));
