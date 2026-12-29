@@ -111,6 +111,7 @@ def main():
                         default="current", help="paired replays the original three-seed #2773 protocol")
     parser.add_argument("--hearth", choices=("control", "cook"), help="experimental override")
     parser.add_argument("--pantry", choices=("control", "solo"), help="experimental override")
+    parser.add_argument("--counter", choices=("off", "solo", "relay"), help="assigned village counter override")
     parser.add_argument("--export-market", action="store_true", help="weekly foreign buyer with finite funds")
     parser.add_argument("--field-shift", action="store_true", help="pay for field time instead of delivery")
     parser.add_argument("--shift-pay", choices=("cash", "food", "mixed"), help="compare two-meal wages")
@@ -119,7 +120,8 @@ def main():
         parser.error("--export-market requires delivery contracts")
     if args.shift_pay and not args.field_shift:
         parser.error("--shift-pay requires --field-shift")
-    if args.profile != "experimental" and (args.hearth or args.pantry or args.field_shift or args.export_market):
+    if args.profile != "experimental" and (
+            args.hearth or args.pantry or args.counter or args.field_shift or args.export_market):
         parser.error("only --profile experimental accepts overrides")
     paired = args.profile == "paired"
     if paired and args.seed is not None and args.seed not in SEEDS:
@@ -153,14 +155,18 @@ def main():
                     folder.mkdir(parents=True)
                     for name, value in files.items():
                         (folder / name).write_text(encode(value), encoding="utf-8")
+                    counter = (args.counter or "relay") if rules and layout == "assigned" else "off"
+                    seller = "R_00006#0" if counter != "off" else None
+                    shop = ["--civic-seller", seller, "--counter", counter] if seller else []
                     subprocess.run([args.runner.resolve(), "--world", folder / "world.json", "--config",
                                     folder / "config.json", "--policy", "teacher", "--seed", str(seed),
-                                    "--days", str(args.days), "--summary-only", "--flows", *options, "--out", folder],
+                                    "--days", str(args.days), "--summary-only", "--flows", *options, *shop, "--out", folder],
                                    check=True)
                     for result in summarize(folder / "society-flows.csv", seed, layout, mode, args.days):
                         if not paired:
                             result.update(profile=args.profile, hearth=rules.get("hearth", "off"),
-                                          pantry=rules.get("pantry", "off"), field_shift=args.field_shift,
+                                          pantry=rules.get("pantry", "off"), counter=counter, civic_seller=seller,
+                                          meal_aid=False, export_market=args.export_market, field_shift=args.field_shift,
                                           shift_pay=args.shift_pay or ("bid" if args.field_shift else "delivery"))
                             result.update({k: files["config.json"]["social"][k] for k in (
                                 "market_exchange", "economic_memory", "households", "private_hiring",
