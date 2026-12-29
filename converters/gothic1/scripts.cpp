@@ -1,0 +1,312 @@
+#include "catalog.h"
+#include "daedalus/script.h"
+#include "programdata.h"
+#include "storygraph/bytecode.h"
+#include "storygraph/lifter.h"
+
+#include <bit>
+#include <set>
+
+namespace Gothic1 {
+namespace {
+using namespace storygraph;
+using Symbol = daedalus::DaedalusSymbol;
+using Type = daedalus::DaedalusDataType;
+using Script = daedalus::DaedalusScript;
+
+void text(Writer& out, const std::string& value) {
+  out.String(value.data(),rapidjson::SizeType(value.size()));
+  }
+
+std::string baseClass(const Script& script, const Symbol& symbol) {
+  if(symbol.type()!=Type::INSTANCE && symbol.type()!=Type::PROTOTYPE)
+    return {};
+  const auto* base=script.find_symbol_by_index(symbol.parent());
+  while(base && base->type()==Type::PROTOTYPE) {
+    require(base->parent()<base->index(),"invalid Gothic I prototype ancestry");
+    base=script.find_symbol_by_index(base->parent());
+    }
+  return base && base->type()==Type::CLASS ? base->name() : "";
+  }
+
+std::string category(const Symbol& symbol, const std::string& cls) {
+  if(symbol.is_member() || symbol.is_external() || symbol.is_generated() ||
+     symbol.name().find('.')!=std::string::npos)
+    return "script";
+  if(symbol.type()==Type::INSTANCE && symbol.is_const()) {
+    if(cls=="C_NPC") return "npc";
+    if(cls=="C_ITEM") return "item";
+    if(cls=="C_INFO") return "dialogue";
+    if(cls=="C_MISSION") return "mission";
+    if(cls=="C_SPELL") return "spell";
+    if(cls=="C_MENU" || cls=="C_MENU_ITEM") return "interface";
+    if(cls=="C_PARTICLEFX" || cls=="CFX_BASE" || cls=="C_PARTICLEFXEMITKEY") return "effect";
+    if(cls=="C_FIGHTAI" || cls=="C_GILVALUES") return "rule";
+    }
+  const auto& name=symbol.name();
+  if(name=="KAPITEL" || name.starts_with("B_KAPITELWECHSEL")) return "chapter";
+  if(symbol.type()==Type::FUNCTION && symbol.is_const())
+    return name.starts_with("RTN_") ? "routine" : "rule";
+  if(symbol.type()==Type::INT || symbol.type()==Type::STRING || symbol.type()==Type::FLOAT) {
+    if(name.starts_with("GIL_")) return "guild";
+    return symbol.is_const() ? "constant" : "variable";
+    }
+  return "script";
+  }
+
+struct Row {
+  std::string key, kind, data;
+  std::set<std::string> links;
+  };
+
+// Use the SDK's symbolic execution rather than interpreting integer literals as symbol IDs.
+// Values with a specific meaning only in Gothic I are bound at their consuming field or call.
+class ScriptIndex {
+  public:
+    ScriptIndex(Catalog& catalog, const Script& script, std::string program)
+      : catalog(catalog), script(script), code(script), lifter(script,code), rows(script.symbols().size()) {
+      const auto prefix=program=="GOTHIC.DAT" ? "script:" : "script:"+program+"/";
+      std::set<std::string> keys;
+      for(const auto& symbol:script.symbols()) {
+        auto& row=rows[symbol.index()];
+        row.key=prefix+upper(ident(symbol.name()));
+        if(symbol.name().empty() || !keys.insert(row.key).second)
+          row.key+="#"+std::to_string(symbol.index());
+        row.kind=category(symbol,baseClass(script,symbol));
+        }
+      }
+
+    void publish(const std::string& source, const fs::path& path) {
+      for(const auto& symbol:script.symbols())
+        inspect(symbol);
+      // A task is searchable by its status variable, including each handler that changes it.
+      for(const auto& [state,handlers]:changes)
+        for(auto index:handlers) {
+          auto& task=rows[state];
+          task.kind="quest";
+          task.links.insert(rows[index].key);
+          for(auto owner:owners[index]) {
+            task.links.insert(rows[owner].key);
+            for(auto info:owners[owner])
+              task.links.insert(rows[info].key);
+            }
+          }
+      for(auto& row:rows)
+        catalog.add(row.kind,row.key,source,path,{row.links.begin(),row.links.end()},std::move(row.data));
+      }
+
+  private:
+    Catalog& catalog;
+    const Script& script;
+    Bytecode code;
+    Lifter lifter;
+    std::vector<Row> rows;
+    std::map<uint32_t,std::set<uint32_t>> owners,changes;
+
+    std::string resource(Row& row, std::string name) {
+      name=upper(name.substr(name.find_last_of("/\\")+1));
+      const auto dot=name.rfind('.');
+      if(dot==std::string::npos) return {};
+      const auto stem=name.substr(0,dot);
+      if(name.ends_with(".3DS")) name=stem+(catalog.files.find(stem+".MSH") && !catalog.files.find(stem+".MRM") ? ".MSH" : ".MRM");
+      if(name.ends_with(".MDS") && catalog.files.find(stem+".MSB")) name=stem+".MSB";
+      if(name.ends_with(".MMS")) name=stem+".MMB";
+      if(name.ends_with(".ASC"))
+        for(auto suffix:{".MMB",".MDL",".MDM"})
+          if(catalog.files.find(stem+suffix)) {
+            name=stem+suffix;
+            break;
+            }
+      if(name.ends_with(".TGA") && catalog.files.find(stem+"-C.TEX")) name=stem+"-C.TEX";
+      if(!catalog.files.find(name)) {
+        catalog.loss("script_binding",row.key,"missing resource: "+name);
+        return {};
+        }
+      std::string key;
+      if(name.ends_with(".WAV") || name.ends_with(".OGG")) key="sound:"+name;
+      else if(name.ends_with(".SGT")) key="music:"+name;
+      else if(name.ends_with(".MRM") || name.ends_with(".MSH")) key="mesh:"+name;
+      else if(name.ends_with(".TGA") || name.ends_with(".TEX")) key="texture:"+name;
+      else if(name.ends_with(".FNT")) key="font:"+name;
+      else if(name.ends_with(".ZEN")) key="zen:"+name;
+      else key="model:"+name;
+      row.links.insert(key);
+      return key;
+      }
+
+    void call(Row& row, uint32_t index, const Event& event, Writer& out) {
+      const auto& fn=event.callee->name();
+      const auto& args=event.args;
+      if(!event.callee->is_external())
+        row.links.insert(rows[event.callee->index()].key);
+      if(fn=="EQUIPITEM" || fn=="AI_EQUIPARMOR" || fn=="B_GIVEINVITEMS") {
+        const auto slot=fn=="B_GIVEINVITEMS" ? 2u : 1u;
+        if(args.size()>slot && args[slot]->kind==Expr::Int && args[slot]->value>0) {
+          auto* item=script.find_symbol_by_index(uint32_t(args[slot]->value));
+          if(item && baseClass(script,*item)=="C_ITEM")
+            row.links.insert(rows[item->index()].key);
+          }
+        }
+      if(fn=="AI_OUTPUT" && args.size()==3 && args[2]->kind==Expr::Str)
+        row.links.insert("ou:"+upper(args[2]->text));
+      if(fn=="INFO_ADDCHOICE" && args.size()==3 && args[2]->kind==Expr::Sym)
+        if(auto* choice=script.find_symbol_by_name(args[2]->name)) {
+          owners[choice->index()].insert(index);
+          out.Key("choice"); text(out,rows[choice->index()].key);
+          }
+      if((fn=="MDL_SETVISUAL" || fn=="MDL_APPLYOVERLAYMDS") && args.size()>1 && args[1]->kind==Expr::Str)
+        resource(row,args[1]->text);
+      if((fn=="WLD_INSERTNPC" || fn=="WLD_INSERTITEM" || fn.starts_with("TA_")) &&
+         !args.empty() && args.back()->kind==Expr::Str) {
+        const auto point=upper(args.back()->text);
+        auto it=catalog.waypointKeys.find(point);
+        if(it!=catalog.waypointKeys.end() && it->second.size()==1)
+          row.links.insert(it->second.front());
+        else if(!point.empty())
+          catalog.loss("script_binding",row.key,(it==catalog.waypointKeys.end() ?
+                       "unresolved waypoint: " : "ambiguous waypoint: ")+point);
+        }
+      }
+
+    void store(Row& row, uint32_t index, const std::string& cls, const Event& event, Writer& out) {
+      const auto& to=*event.target;
+      const auto& value=*event.value;
+      if(to.kind==Expr::Var && value.kind==Expr::Int &&
+         (value.name=="LOG_RUNNING" || value.name=="LOG_SUCCESS" || value.name=="LOG_FAILED" ||
+          value.name=="LOG_OBSOLETE")) {
+        if(auto* state=script.find_symbol_by_name(to.name))
+          changes[state->index()].insert(index);
+        }
+      if(to.kind!=Expr::Field) return;
+      if(cls=="C_ITEM" && (to.name=="VISUAL" || to.name=="VISUAL_CHANGE")) {
+        out.Key("visualField"); text(out,to.name);
+        out.Key("resource");
+        if(value.kind==Expr::Str) text(out,resource(row,value.text));
+        else {
+          catalog.loss("script_binding",row.key,"dynamic item visual: "+to.name);
+          out.Null();
+          }
+        }
+      if(value.kind==Expr::Str && !value.text.empty() &&
+         (((cls=="C_MUSICTHEME" || cls=="C_SFX") && to.name=="FILE") ||
+          ((cls=="C_PARTICLEFX" || cls=="CFX_BASE" || cls=="C_PARTICLEFXEMITKEY") && to.name=="VISNAME_S") ||
+          ((cls=="C_MENU" || cls=="C_MENU_ITEM") && (to.name=="BACKPIC" || to.name=="FONTNAME"))))
+        resource(row,value.text);
+      if(cls=="C_MENU" && to.name=="ITEMS" && value.kind==Expr::Str && !value.text.empty()) {
+        if(auto* item=script.find_symbol_by_name(value.text))
+          row.links.insert(rows[item->index()].key);
+        else
+          catalog.loss("script_binding",row.key,"missing menu item: "+value.text);
+        }
+      if(value.kind!=Expr::Int || !value.name.empty() || value.value<=0) return;
+      auto* field=script.find_symbol_by_name(cls+"."+to.name);
+      auto* target=script.find_symbol_by_index(uint32_t(value.value));
+      if(field && (field->type()==Type::FUNCTION || (cls=="C_INFO" && to.name=="NPC"))) {
+        if(!target) {
+          catalog.loss("script_binding",row.key,"missing symbol for "+to.name);
+          return;
+          }
+        row.links.insert(rows[target->index()].key);
+        if(cls=="C_INFO" && to.name=="INFORMATION")
+          owners[target->index()].insert(index);
+        }
+      }
+
+    void inspect(const Symbol& symbol) {
+      const auto i=symbol.index();
+      auto& row=rows[i];
+      const auto cls=baseClass(script,symbol);
+      rapidjson::StringBuffer buffer;
+      Writer out(buffer);
+      out.StartObject();
+      out.Key("index"); out.Uint(i);
+      out.Key("type"); out.Uint(uint32_t(symbol.type()));
+      if(!cls.empty()) {
+        out.Key("class"); text(out,ident(cls));
+        const auto* parent=script.find_symbol_by_index(symbol.parent());
+        if(parent && parent->type()==Type::PROTOTYPE) {
+          row.links.insert(rows[parent->index()].key);
+          out.Key("prototype"); text(out,rows[parent->index()].key);
+          }
+        }
+      if(!symbol.is_member() && (symbol.type()==Type::INT || symbol.type()==Type::STRING || symbol.type()==Type::FLOAT)) {
+        out.Key("values"); out.StartArray();
+        for(uint32_t j=0;j<symbol.count();++j) {
+          if(symbol.type()==Type::INT) out.Int(symbol.get_int(uint16_t(j)));
+          if(symbol.type()==Type::STRING) text(out,symbol.get_string(uint16_t(j)));
+          if(symbol.type()==Type::FLOAT) out.Uint(std::bit_cast<uint32_t>(symbol.get_float(uint16_t(j))));
+          }
+        out.EndArray();
+        }
+      if(Bytecode::hasCode(symbol)) {
+        out.Key("address"); out.Uint(symbol.address());
+        out.Key("end"); out.Uint(code.codeEnd(symbol.address()));
+        const auto lifted=lifter.lift(i);
+        if(!lifted.error.empty())
+          catalog.loss("script_binding",row.key,lifted.error);
+        auto expression=[&](const ExprP& value) {
+          ex::walk(value,[&](const Expr& e) {
+            if(e.kind==Expr::Sym || e.kind==Expr::Inst || e.kind==Expr::Var || e.kind==Expr::Int || e.kind==Expr::Str)
+              if(!e.name.empty())
+                if(auto* s=script.find_symbol_by_name(e.name); s && !s->is_generated() && s->name().find('.')==std::string::npos)
+                  row.links.insert(rows[s->index()].key);
+            });
+          text(out,value->str());
+          };
+        out.Key("events"); out.StartArray();
+        for(const auto& event:lifted.events) {
+          out.StartObject();
+          out.Key("pc"); out.Uint(event.pc);
+          out.Key("when"); expression(event.guard.expr());
+          if(event.kind==Event::Store) {
+            out.Key("target");
+            if(!cls.empty() && event.target->kind==Expr::Field && event.target->args[0]->kind==Expr::Unknown)
+              text(out,ident(cls+"."+event.target->name)+(event.target->index<0 ? "" :
+                       "["+std::to_string(event.target->index)+"]"));
+            else
+              expression(event.target);
+            out.Key("value"); expression(event.value);
+            store(row,i,cls,event,out);
+            }
+          else {
+            out.Key("call"); text(out,ident(event.callee->name()));
+            out.Key("args"); out.StartArray();
+            for(const auto& arg:event.args) expression(arg);
+            out.EndArray();
+            call(row,i,event,out);
+            }
+          out.EndObject();
+          }
+        out.EndArray();
+        out.Key("returns"); out.StartArray();
+        for(const auto& [guard,value]:lifted.returns)
+          if(value) {
+            out.StartObject();
+            out.Key("when"); expression(guard.expr());
+            out.Key("value"); expression(value);
+            out.EndObject();
+            }
+        out.EndArray();
+        }
+      out.EndObject();
+      row.data.assign(buffer.GetString(),buffer.GetSize());
+      row.links.erase(row.key);
+      }
+  };
+}
+
+void scripts(Catalog& catalog) {
+  const auto index=ProgramData::readIndex(catalog.root/"programs");
+  for(const auto& source:index.sources) {
+    if(source.program.empty()) continue;
+    const auto path=index.path(source);
+    std::string hash;
+    auto record=ProgramData::readProgram(path,&hash);
+    require(hash==source.recordSha256,"program payload differs from index");
+    decodeScriptText(record,GothicText::Codepage::Windows1251);
+    const auto script=Script::from_program(std::move(record));
+    const auto name=upper(fs::path(source.path).filename().string());
+    ScriptIndex(catalog,script,name).publish(source.path,path.lexically_relative(catalog.root));
+    }
+  }
+}

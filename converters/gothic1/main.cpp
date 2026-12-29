@@ -1,4 +1,4 @@
-#include "import.h"
+#include "catalog.h"
 #include "profile.h"
 #include "sha256.h"
 
@@ -155,8 +155,12 @@ int wmain(int argc, wchar_t** argv) {
 int main(int argc, char** argv) {
 #endif
   try {
+    if(argc==4 && fs::path(argv[1])=="scan") {
+      Gothic1::scan(argv[2],argv[3]);
+      return 0;
+      }
     if(argc!=4 || fs::path(argv[1])!="package")
-      throw std::runtime_error("usage: gothic1-import package INSTALL EMPTY_DIRECTORY");
+      throw std::runtime_error("usage: gothic1-import package|scan INSTALL EMPTY_DIRECTORY");
     Gothic1::package(argv[2],argv[3]);
     std::cout << Gothic1::report << '\n';
     return 0;
