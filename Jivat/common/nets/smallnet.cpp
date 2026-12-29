@@ -76,21 +76,6 @@ inline float applyReluScalar(float value, bool relu) noexcept {
   return relu ? std::max(value,0.f) : value;
   }
 
-float dotScalar(const float* left, const float* right, size_t size) noexcept {
-  float a = 0, b = 0, c = 0, d = 0;
-  size_t i = 0;
-  for(; i+3<size; i+=4) {
-    a += left[i]*right[i];
-    b += left[i+1]*right[i+1];
-    c += left[i+2]*right[i+2];
-    d += left[i+3]*right[i+3];
-    }
-  float result = (a+b)+(c+d);
-  for(; i<size; ++i)
-    result += left[i]*right[i];
-  return result;
-  }
-
 #if GOTHIC_SMALLNET_X86_GCC_CLANG
 bool hasAvx2Fma() noexcept {
   static const bool supported =
@@ -646,6 +631,21 @@ void linearBatch4Neon(const float* const* inputs, float* const* outputs,
     }
   }
 #else
+float dotScalar(const float* left, const float* right, size_t size) noexcept {
+  float a = 0, b = 0, c = 0, d = 0;
+  size_t i = 0;
+  for(; i+3<size; i+=4) {
+    a += left[i]*right[i];
+    b += left[i+1]*right[i+1];
+    c += left[i+2]*right[i+2];
+    d += left[i+3]*right[i+3];
+    }
+  float result = (a+b)+(c+d);
+  for(; i<size; ++i)
+    result += left[i]*right[i];
+  return result;
+  }
+
 void linearScalar(const float* input, float* output, const float* weight, const float* bias,
                   size_t inDim, size_t outDim, bool relu) noexcept {
   for(size_t o=0; o<outDim; ++o) {

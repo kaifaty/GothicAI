@@ -1016,7 +1016,7 @@ void returnLots(Sim& sim, uint32_t leaving=NoNpc) {
       recordFlow(sim,owner,isHumanActive(sim,owner) ? &SocialFlows::overflowUnits : &SocialFlows::closedUnits,2);
       recordFlow(sim,owner,&SocialFlows::lotSpoiled);
       }
-    it = ss.consignments.erase(it);
+    it = ss.eraseConsignment(it);
     }
   }
 
@@ -1092,7 +1092,7 @@ void openReplacementShop(Sim& sim) {
     if((role!=SocialRole::Citizen && role!=SocialRole::Producer) || !canRespondSocial(sim,i) ||
        customers<=int(customer(i)) || ss.gold[i]<2*cfg.baseMealPrice+cfg.baseFoodPrice ||
        ss.dutyGroupOf[i]!=NoDutyGroup || ss.activeTask[i]!=NoTask || ss.privateJobs.count(i) || ss.foodCargo[i] ||
-       std::any_of(ss.consignments.begin(),ss.consignments.end(),[i](const auto& lot) { return lot.second.owner==i; }))
+       ss.hasConsignmentOwner(i))
       continue;
     const auto skill = cfg.tradeSkill.find(w.npcs.id[i]);
     const std::array<int,3> score{skill==cfg.tradeSkill.end() ? 3 : skill->second,ss.careers[i].experience,ss.gold[i]};
@@ -2164,8 +2164,7 @@ bool canConsign(const Sim& sim, uint32_t owner, uint32_t shop) {
   return cfg.strictEconomy && cfg.consignment && cfg.baseFoodPrice>=3 && ss.nextDailyAt>sim.s.now &&
          !ss.merchantFood.count(owner) && !ss.privateJobs.count(owner) && ss.foodCargo[owner] && !ss.consignments.count(shop) &&
          acceptsLot(sim,shop,false) && localPartners(sim,owner,shop) &&
-         std::none_of(ss.consignments.begin(),ss.consignments.end(),
-                      [owner](const auto& entry) { return entry.second.owner==owner; });
+         !ss.hasConsignmentOwner(owner);
   }
 
 bool settleLocalPurchase(Sim& sim, uint32_t buyer, uint32_t seller, uint8_t terms) {
@@ -2184,7 +2183,7 @@ bool settleLocalPurchase(Sim& sim, uint32_t buyer, uint32_t seller, uint8_t term
     const auto owner = lot->second.owner;
     const auto fee = (price+2)/4;
     moveFood(sim,Store::Consigned,seller,Store::Personal,buyer,1,2);
-    ss.consignments.erase(lot);
+    ss.eraseConsignment(lot);
     ss.gold[seller] += fee;
     ss.gold[owner] += price-fee;
     recordShopSale(sim,seller,price);
@@ -2437,7 +2436,7 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
           return rejectTrade(&SocialFlows::failUnavailable);
           }
         moveFood(sim,Store::Cargo,npc,Store::Consigned,target);
-        ss.consignments.emplace(target,Consignment{npc,w.config.social.baseFoodPrice,ss.nextDailyAt});
+        ss.setConsignment(target,Consignment{npc,w.config.social.baseFoodPrice,ss.nextDailyAt});
         --ss.foodCargo[npc];
         --ss.goodsStock[npc];
         recordFlow(sim,npc,&SocialFlows::deposited);
@@ -3508,8 +3507,7 @@ static bool freeIngredient(const Sim& sim, uint32_t npc) {
          !s.privateJobs.count(npc) && !s.hiredWorker.count(npc) && !s.merchantFood.count(npc) &&
          s.activeTask[npc]==NoTask && s.dutyGroupOf[npc]==NoDutyGroup &&
          !s.pendingTarget.count(npc) && s.pairOf[npc]==NoPair && !s.proposals.count(npc) &&
-         std::none_of(s.consignments.begin(),s.consignments.end(),
-                      [npc](const auto& entry){ return entry.second.owner==npc; });
+         !s.hasConsignmentOwner(npc);
   }
 
 bool canCook(const Sim& sim, uint32_t npc, uint32_t point, Time travel) {
@@ -3589,7 +3587,7 @@ void expireFood(Sim& sim) {
         recordFlow(sim,i,&SocialFlows::homeSpoiled);
         break;
       case Store::Consigned:
-        ss.consignments.erase(i);
+        ss.eraseConsignmentAtShop(i);
         recordFlow(sim,owner,&SocialFlows::lotSpoiled);
         break;
       }

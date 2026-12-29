@@ -821,12 +821,15 @@ void transferSocial(Codec& io, SS& ss, size_t total, size_t pointCount) {
 void validateConsignments(const State& s, const World& w) {
   const auto& ss = s.social;
   const auto& cfg = w.config.social;
+  require(ss.consignmentByOwner.size()==ss.consignments.size(),"consignment index size mismatch");
   std::unordered_set<uint32_t> owners;
   for(const auto& [shop,lot]:ss.consignments) {
     require(!ss.empty() && cfg.strictEconomy && cfg.consignment && shop<w.npcs.size() && lot.owner<w.npcs.size() &&
             shop!=lot.owner && w.npcNeeds[shop] && w.npcNeeds[lot.owner] &&
             shop<ss.socialRole.size() && lot.owner<ss.socialRole.size(),
             "invalid consignment participants");
+    const auto idxIt = ss.consignmentByOwner.find(lot.owner);
+    require(idxIt!=ss.consignmentByOwner.end() && idxIt->second==shop,"consignment index mismatch");
     const auto owner = SocialRole(ss.socialRole[lot.owner]);
     require(owner<=SocialRole::Outlaw && owner!=SocialRole::Merchant && owner!=SocialRole::Innkeeper &&
             owners.insert(lot.owner).second,
@@ -1446,6 +1449,8 @@ void deserialize(Sim& sim, std::string_view bytes) {
             reader.scalar(it->second.owner);
             reader.scalar(it->second.price);
             reader.scalar(it->second.expires);
+            require(state.social.consignmentByOwner.emplace(it->second.owner,shop).second,
+                    "invalid or duplicate consignment owner");
             }
           validateConsignments(state,w);
           }

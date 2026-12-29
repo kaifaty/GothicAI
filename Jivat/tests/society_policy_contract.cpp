@@ -1297,7 +1297,9 @@ void runC4Contracts(const Society::World& w, const Society::FeatureLayout& lay) 
   pj.deadline  = sim.s.now + 7200;
   pj.harvested = 0;
   sim.s.social.privateJobs[FarmerNpc] = pj;
-  sim.s.social.consignments[MerchantNpc] = Society::Consignment{DiegoNpc, 18, sim.s.now + 7200};
+  sim.s.social.setConsignment(MerchantNpc, Society::Consignment{DiegoNpc, 18, sim.s.now + 7200});
+  require(sim.s.social.hasConsignmentOwner(DiegoNpc) && !sim.s.social.hasConsignmentOwner(LesterNpc),
+          "setConsignment must populate consignmentByOwner");
 
   // Setup active Task for Diego
   Society::Task task{};
@@ -1511,6 +1513,99 @@ void runC4Contracts(const Society::World& w, const Society::FeatureLayout& lay) 
   Society::detail::push(sim.s, sim.s.now + 1234, DiegoNpc, Society::Pending::Social);
   Society::detail::push(sim.s, sim.s.now + 5678, LesterNpc, Society::Pending::RoutineChange);
   assertEncodeUnchanged("future scheduled events in s.queue");
+
+  // 4. Consignment lifecycle (setConsignment overwrite, eraseConsignmentAtShop, snapshot save/restore & serialize/deserialize)
+  {
+    auto simCons = Society::makeSim(w, cfg);
+    Society::DecisionBatch sb;
+    std::vector<Society::Choice> ch;
+    while(Society::advanceToMenu(simCons, sb, w.startTime()) > 0) {
+      Society::teacher(simCons, sb, ch);
+      Society::act(simCons, ch);
+      }
+    while(simCons.s.social.merchantFood[MerchantNpc] > w.config.social.merchantTargetFood - 2) {
+      Society::detail::takeFood(simCons, Society::FoodStore::Shelf, MerchantNpc);
+      simCons.s.social.merchantFood[MerchantNpc] -= 1;
+      }
+    simCons.s.social.setConsignment(MerchantNpc, Society::Consignment{DiegoNpc, w.config.social.baseFoodPrice, simCons.s.social.nextDailyAt});
+    Society::detail::addFood(simCons, Society::FoodStore::Consigned, MerchantNpc, {simCons.s.now}, 1);
+    require(simCons.s.social.hasConsignmentOwner(DiegoNpc) && !simCons.s.social.hasConsignmentOwner(LesterNpc),
+            "consignment owner index mismatch after setConsignment");
+
+    Society::DecisionBatch cb;
+    cb.stride = w.config.decisions.menu;
+    cb.npc    = {DiegoNpc, MerchantNpc, FarmerNpc};
+    cb.cause  = {Society::CauseFreeEntry, Society::CauseFreeEntry, Society::CauseFreeEntry};
+    cb.count  = {1, 1, 1};
+    cb.menu.resize(cb.npc.size() * cb.stride);
+    cb.mask.resize(cb.npc.size() * cb.stride, 0);
+    cb.mask[0 * cb.stride] = cb.mask[1 * cb.stride] = cb.mask[2 * cb.stride] = 1;
+    Society::encode(simCons, cb);
+    const size_t consCol = ownCol("social.contract.consignment_own");
+    require(cb.own[0 * F + consCol] == 1.0f &&
+            cb.own[1 * F + consCol] == 1.0f &&
+            cb.own[2 * F + consCol] == 0.0f,
+            "encode() must report consignment_own=1 for DiegoNpc and MerchantNpc");
+
+    const auto snap = Society::save(simCons);
+    auto simSnap = Society::makeSim(w, cfg);
+    Society::restore(simSnap, snap);
+    require(simSnap.s.social.hasConsignmentOwner(DiegoNpc) && !simSnap.s.social.hasConsignmentOwner(FarmerNpc),
+            "save/restore must preserve consignmentByOwner");
+
+    Society::drainEvents(simCons);
+    const std::string ckpt = Society::serialize(simCons);
+    auto simDeser = Society::makeSim(w, cfg);
+    Society::deserialize(simDeser, ckpt);
+    require(simDeser.s.social.hasConsignmentOwner(DiegoNpc) &&
+            !simDeser.s.social.hasConsignmentOwner(LesterNpc) &&
+            simDeser.s.social.consignments.contains(MerchantNpc),
+            "serialize/deserialize must preserve consignmentByOwner and consignments");
+
+    // Replace owner at same shop -> previous owner removed from consignmentByOwner
+    simDeser.s.social.setConsignment(MerchantNpc, Society::Consignment{FarmerNpc, w.config.social.baseFoodPrice, simDeser.s.social.nextDailyAt});
+    require(!simDeser.s.social.hasConsignmentOwner(DiegoNpc) && simDeser.s.social.hasConsignmentOwner(FarmerNpc),
+            "setConsignment overwrite must clear old owner from consignmentByOwner");
+
+    // Erase consignment -> both owner and shop report 0.0f
+    simDeser.s.social.eraseConsignmentAtShop(MerchantNpc);
+    require(!simDeser.s.social.hasConsignmentOwner(FarmerNpc) &&
+            !simDeser.s.social.consignments.contains(MerchantNpc),
+            "eraseConsignmentAtShop must clear consignments and consignmentByOwner");
+    Society::encode(simDeser, cb);
+    require(cb.own[0 * F + consCol] == 0.0f &&
+            cb.own[1 * F + consCol] == 0.0f &&
+            cb.own[2 * F + consCol] == 0.0f,
+            "encode() must report consignment_own=0 after eraseConsignmentAtShop");
+  }
+
+  // 5. Explicit ctx.night polarity assertions across day/night boundaries
+  {
+    auto simNight = Society::makeSim(w, cfg);
+    Society::DecisionBatch nb;
+    nb.stride = w.config.decisions.menu;
+    nb.npc    = {DiegoNpc};
+    nb.cause  = {Society::CauseFreeEntry};
+    nb.count  = {1};
+    nb.menu.resize(nb.stride);
+    nb.mask.resize(nb.stride, 0);
+    nb.mask[0] = 1;
+    const size_t nightCol = ownCol("ctx.night");
+
+    struct NightCase { Society::Time todSec; float expected; const char* label; };
+    const std::array<NightCase, 4> cases = {{
+      {0 * 3600,  1.0f, "midnight 00:00"},
+      {8 * 3600,  0.0f, "morning 08:00"},
+      {12 * 3600, 0.0f, "noon 12:00"},
+      {22 * 3600, 1.0f, "night 22:00"},
+      }};
+    for(const auto& c : cases) {
+      simNight.s.now = c.todSec;
+      Society::encode(simNight, nb);
+      require(nb.own[nightCol] == c.expected,
+              std::string("ctx.night mismatch at ") + c.label);
+      }
+  }
   }
 
 std::string buildCrowdedWorldJson(size_t count) {

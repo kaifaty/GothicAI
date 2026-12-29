@@ -223,16 +223,7 @@ void encodeOwn(const Sim& sim, uint32_t npc, Time routineLeft, bool routineLimit
       out[16] = 1.0f;
     if(const auto pjIt = ss.privateJobs.find(npc); pjIt!=ss.privateJobs.end())
       out[17] = pjIt->second.harvested ? 1.0f : 0.5f;
-    bool hasConsign = isShop && ss.consignments.contains(npc);
-    if(!hasConsign) {
-      for(const auto& [shopId,lot]:ss.consignments) {
-        (void)shopId;
-        if(lot.owner==npc) {
-          hasConsign = true;
-          break;
-          }
-        }
-      }
+    const bool hasConsign = (isShop && ss.consignments.contains(npc)) || ss.hasConsignmentOwner(npc);
     out[19] = hasConsign ? 1.0f : 0.0f;
     if(npc<ss.activeTask.size() && ss.activeTask[npc]!=NoTask && ss.activeTask[npc]<ss.tasks.size())
       out[20] = 1.0f;
@@ -251,7 +242,8 @@ void encodeOwn(const Sim& sim, uint32_t npc, Time routineLeft, bool routineLimit
     }
 
   // x_ctx
-  out[0] = timeCos<0.0f ? 1.0f : 0.0f;
+  const Time tod = (s.now%DaySeconds+DaySeconds)%DaySeconds;
+  out[0] = (tod<6*3600 || tod>=18*3600) ? 1.0f : 0.0f;
   if(c.social.enabled) {
     const auto& ss = s.social;
     const uint32_t ctxPt = npc<s.place.size() ? s.place[npc] : NoPoint;
