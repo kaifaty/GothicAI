@@ -261,9 +261,24 @@ struct Crowd {
     check(owners.size()==worn.size() && slots.live==int(worn.size()),"no cape without its wearer");
     for(auto& p:people)
       check(owners.contains(&p)==(worn.count(&p)!=0),"the owners are those who wear");
+    check(owners.given()==size_t(slots.made),"every cape handed out is counted");
     }
   bool has(size_t i) const { return worn.count(&people[i])!=0; }
   };
+
+void testCapeCanHang() {
+  using ClothGpuCfg::capeCanHang;
+  check(capeCanHang({0,146,0},{0,92,0}) && capeCanHang({15,145,0},{0,92,0}),"standing, running with a lean");
+  check(!capeCanHang({0,10,50},{0,5,0}) && !capeCanHang({0,40,40},{0,0,0}),"swimming, half risen");
+  check(!capeCanHang({0,0,0},{0,50,0}),"head down");
+
+  // leaning forward, along +z: the cape goes down behind the hips, not through them
+  const Tempest::Vec3 neck(0,140,30), pelvis(0,90,0);
+  Tempest::Vec3 up(0,1,0), back(0,0,-1);
+  ClothGpuCfg::capeAlongSpine(neck,pelvis,up,back);
+  const auto hem = neck+back*18.f-up*(neck-pelvis).length();
+  check(hem.z<pelvis.z-10.f && std::fabs(Tempest::Vec3::dotProduct(up,back))<1e-4f,"behind the hips");
+  }
 
 void testCapeOwners() {
   for(size_t others:{126u,127u,128u,300u}) {
@@ -371,6 +386,7 @@ void testCapeOwners() {
 } // namespace
 
 int main() {
+  testCapeCanHang();
   testCapeOwners();
   testStructLayouts();
   testRestMeshAndPins();

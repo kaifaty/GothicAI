@@ -522,6 +522,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
       uint32_t wearers = 0;     // people near the hero, the hero too, in an armor with a cape
       uint32_t live    = 0;     // of them with a simulated one
       bool     hero    = false; // the hero has one
+      uint64_t given   = 0;     // capes handed out so far
       };
     ClothGpuCapes        clothGpuCapes() const;
     void                 saveElementalField(SaveArchive& fout) const;

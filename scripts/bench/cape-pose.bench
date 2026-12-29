@@ -1,0 +1,138 @@
+# Where a new simulated cape starts (#2406): the hero is knocked out and gets up, then swims out of the pool under Xardas's
+# tower. Look at the frames `up-*` and `sea-*`: while he lies or swims he has no cape, then it is on his back at once and
+# stays there; it must not hang across a level body or come out through the chest. `clothgpu stats` beside every frame
+# says whether he has one. Who gets a cape in a crowd: cape-crowd.bench, cape-water.bench. A new game in NEWWORLD.ZEN.
+# @timeout 300
+seed 73013
+cheat god
+set time 12 0
+overlay off
+ui off
+view full
+goto NW_XARDAS_TOWER_WATERFALL_01
+clear 5000
+streaming wait
+wait 1500
+equip ITAR_PAL_H
+wait 1500
+goto pos 30936 3990 -21893
+face pos 30990 -21600
+cam follow 300 130 160
+wait 2500
+shot before
+wait 300
+down player ko
+wait 3000
+shot down
+wait 300
+standup player
+wait 500
+label up-500
+clothgpu stats
+shot up-500
+wait 50
+wait 500
+label up-1000
+clothgpu stats
+shot up-1000
+wait 50
+wait 500
+label up-1500
+clothgpu stats
+shot up-1500
+wait 50
+wait 500
+label up-2000
+clothgpu stats
+shot up-2000
+wait 50
+wait 500
+label up-2500
+clothgpu stats
+shot up-2500
+wait 50
+wait 500
+label up-3000
+clothgpu stats
+shot up-3000
+wait 50
+wait 500
+label up-3500
+clothgpu stats
+shot up-3500
+wait 50
+wait 500
+label up-4000
+clothgpu stats
+shot up-4000
+wait 50
+goto pos 30680 3878 -23200
+wait 2000
+face pos 30730 -22880
+hold forward 6000
+wait 3000
+wait 300
+label sea-1
+clothgpu stats
+shot sea-1
+wait 50
+wait 300
+label sea-2
+clothgpu stats
+shot sea-2
+wait 50
+wait 300
+label sea-3
+clothgpu stats
+shot sea-3
+wait 50
+wait 300
+label sea-4
+clothgpu stats
+shot sea-4
+wait 50
+wait 300
+label sea-5
+clothgpu stats
+shot sea-5
+wait 50
+wait 300
+label sea-6
+clothgpu stats
+shot sea-6
+wait 50
+wait 300
+label sea-7
+clothgpu stats
+shot sea-7
+wait 50
+wait 300
+label sea-8
+clothgpu stats
+shot sea-8
+wait 50
+wait 300
+label sea-9
+clothgpu stats
+shot sea-9
+wait 50
+wait 300
+label sea-10
+clothgpu stats
+shot sea-10
+wait 50
+wait 300
+label sea-11
+clothgpu stats
+shot sea-11
+wait 50
+wait 300
+label sea-12
+clothgpu stats
+shot sea-12
+wait 50
+wait 1500
+label sea-end
+clothgpu stats
+shot sea-end
+wait 300
