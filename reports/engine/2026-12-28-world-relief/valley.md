@@ -15,7 +15,7 @@ component within 18 m of face 17953 contains 36 faces in OLDWORLD
 `WEDGE_` prefix. The other four snow keys, caves, ground, VOBs and remote
 uses stay original. The maps use the grey marble set at 8.6 m and 18 cm
 with a new colour map targeting 75% of the linear mean of the original
-_05 texture. The stored mean was (0.118, 0.121, 0.101). The normal and
+_05 texture. The BC1 endpoint estimate was (0.118, 0.121, 0.101). The normal and
 packed height remain registered.
 
 Follow the [regional cook](regions.md) on separate copies, including collision,
@@ -36,6 +36,8 @@ samples, 61 border vertices and no new open edges. The final script
 adds staging and selection guards after the bake. An auxiliary camera
 search failed to fetch a dependency after verification. The game used
 fixed views by the dragon and plateau waypoints.
+Both runs skipped incompatible entries in `campfire.json` and `fire-rest.json`
+on the older build. These checks cover the terrain only.
 
 - At 16:30 the original front smears diagonally. The replacement sharpens
   the front but reads as beige stone. Right-hand veins run almost the
