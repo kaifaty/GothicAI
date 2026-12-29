@@ -593,6 +593,12 @@ int main(int argc, char** argv) {
       const auto end = Society::Time(days)*Society::DaySeconds;
       for(Society::Time elapsed=0; elapsed<=end; elapsed+=Society::Marks::Period) {
         playTo(w.startTime()+elapsed);
+        // The clerk's standing state supplies no work satisfaction on its own.
+        // Settle actual service at close using the village's two-hour work fill.
+        if(contracts && elapsed%Society::DaySeconds==14*3600 &&
+           sim.counter.relief!=Society::NoNpc && sim.counter.lastAttendance>0)
+          Society::detail::adjustNeedLevel(sim,sim.counter.relief,w.socialIdx.needWork,
+                                           double(sim.counter.lastAttendance)/7200.0);
         if(contracts && elapsed%Society::DaySeconds==0 && elapsed<end) {
           Society::detail::planCounter(sim,*counter=="weekly" ? 7 : 1,int((end-elapsed)/Society::DaySeconds));
           for(auto npc=AlternateNpc; npc<=ReliefNpc; ++npc) {
