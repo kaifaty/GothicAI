@@ -430,7 +430,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     void                 updateAnimation(uint64_t dt);
     void                 catchUpAnimation();
-    void                 resetPositionToTA();
+    void                 resetPositionToTA(bool restoringWorld = false);
 
     auto                 takeHero() -> std::unique_ptr<Npc>;
     Npc*                 player() const { return npcPlayer; }

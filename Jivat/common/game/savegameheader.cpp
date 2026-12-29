@@ -86,7 +86,7 @@ void SaveGameHeader::requireWritable(std::string_view slot,const NativeBaseCatal
     return;
     }
   Tempest::RFile file(slot);
-  Serialize archive(file);
+  Serialize archive(file,slot);
   load(archive,active).requireCompatible();
   }
 
@@ -94,9 +94,10 @@ SaveGameHeader SaveGameHeader::load(Serialize& fin,const NativeBaseCatalog::Prof
   const bool matches=active ? matchesStockProgram(fin,*active) : !fin.entrySize(StockProgramEntry).has_value();
   RegionalSave region;
   std::string error;
-  if(active && matches) {
+  if(matches) {
     try {
-      region=RegionalSave::checkSlot(fin);
+      if(!fin.sourceSlot.empty()) RegionalSave::checkBlocks(fin,false);
+      if(active) region=RegionalSave::checkSlot(fin);
       }
     catch(const std::runtime_error& e) {
       error=e.what();

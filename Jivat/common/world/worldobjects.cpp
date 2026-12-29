@@ -1593,7 +1593,7 @@ void WorldObjects::updateItemIndex(Item& item) {
     items.update(&item);
   }
 
-void WorldObjects::resetPositionToTA() {
+void WorldObjects::resetPositionToTA(bool restoringWorld) {
   invalidateNpcOrder();
   for(auto& r:routines)
     r.curState = 0;
@@ -1682,19 +1682,26 @@ void WorldObjects::resetPositionToTA() {
     auto s = i.stateByTime(owner.time());
     i.curState = s;
     }
+  // On re-entry only a matching time routine may override the saved mechanism state.
   if(routines.empty()) {
+    if(restoringWorld)
+      return;
     for(auto& i:interactiveObj)
       i->resetPositionToTA(-1);
     } else if(resetRoutineLookupBypass) {
     for(auto& i:interactiveObj) {
       int32_t state = -1;
+      bool matched = false;
       for(auto& r:routines) {
         if(mobStateProbe != nullptr)
           ++mobStateProbe->resetRoutineComparisons;
-        if(i->fromNeighbour()==r.neighbour && i->schemeName()==r.scheme)
+        if(i->fromNeighbour()==r.neighbour && i->schemeName()==r.scheme) {
           state = r.curState;
+          matched = true;
+          }
         }
-      i->resetPositionToTA(state);
+      if(!restoringWorld || matched)
+        i->resetPositionToTA(state);
       }
     } else {
     struct RoutineSlot final {
@@ -1728,16 +1735,19 @@ void WorldObjects::resetPositionToTA() {
       const size_t h = std::hash<std::string_view>{}(sc);
       size_t idx = h & mask;
       int32_t state = -1;
+      bool matched = false;
       while(slots[idx].routine != nullptr) {
         if(mobStateProbe != nullptr)
           ++mobStateProbe->resetRoutineComparisons;
         if(slots[idx].hash == h && slots[idx].routine->neighbour == i->fromNeighbour() && slots[idx].routine->scheme == sc) {
           state = slots[idx].routine->curState;
+          matched = true;
           break;
           }
         idx = (idx + 1) & mask;
         }
-      i->resetPositionToTA(state);
+      if(!restoringWorld || matched)
+        i->resetPositionToTA(state);
       }
     }
   }

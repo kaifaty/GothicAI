@@ -1,0 +1,20 @@
+# Load slot 2 from regional-save with its sibling directory and expectations.
+cheat god
+world-check ADDONWORLD.ZEN
+world-data regional-door check
+character regional-check
+placed-items regional-check
+world NEWWORLD.ZEN
+wait 1500
+world-check NEWWORLD.ZEN
+world-data story NEWWORLD.ZEN check
+world-data regional-door check
+character regional-check
+placed-items regional-check
+world ADDONWORLD.ZEN
+wait 1500
+world-check ADDONWORLD.ZEN
+world-data regional-door check
+character regional-check
+placed-items regional-check
+stop

@@ -33,6 +33,8 @@
 #include "world/triggers/abstracttrigger.h"
 #include "world/objects/npc.h"
 #include "game/serialize.h"
+#include "game/slotpublication.h"
+#include "game/worldstatestorage.h"
 #include "game/gamesession.h"
 #include "game/savegameheader.h"
 #include "game/definitions/basescripts.h"
@@ -1302,11 +1304,13 @@ void MainWindow::loadGame(std::string_view slot) {
   if(Gothic::inst().checkLoading()!=Gothic::LoadState::Idle)
     return;
 
+  const auto started=std::chrono::steady_clock::now();
   try {
     Tempest::RFile file(slot);
-    Serialize      archive(file);
+    Serialize      archive(file,slot);
     const auto header=SaveGameHeader::load(archive,Gothic::inst().isStandaloneGame() ? nullptr : &baseStockProfile());
     header.requireCompatible();
+    RegionalSave::checkBlocks(archive,true);
     GameSession::checkPackages(archive);
     }
   catch(const std::exception& e) {
@@ -1317,12 +1321,16 @@ void MainWindow::loadGame(std::string_view slot) {
     return;
     }
 
+  if(Bench::isActive()) {
+    slotStart=started;
+    slotOperation="restore";
+    }
   setGameImpl(nullptr);
   Gothic::inst().setBenchmarkMode(Benchmark::None);
   Gothic::inst().startLoad("LOADING.TGA",[slot=std::string(slot)](std::unique_ptr<GameSession>&& game){
     game = nullptr; // clear world-memory now
     Tempest::RFile file(slot);
-    Serialize      s(file);
+    Serialize      s(file,slot);
     return Gothic::inst().createRpgSession(s);
     });
 
@@ -1355,6 +1363,7 @@ void MainWindow::saveGame(std::string_view slot, std::string_view name) {
     return;
 
   const auto* profile=Gothic::inst().isStandaloneGame() ? nullptr : &baseStockProfile();
+  const auto started=std::chrono::steady_clock::now();
   try {
     if(auto* session = Gothic::inst().gameSession())
       session->requireSaveAllowed();
@@ -1394,27 +1403,22 @@ void MainWindow::saveGame(std::string_view slot, std::string_view name) {
   auto& thumb = lres.isEmpty() ? tex : lres;
   auto  pm    = device.readPixels(textureCast<const Texture2d&>(thumb));
 
+  if(Bench::isActive()) {
+    slotStart=started;
+    slotOperation="save";
+    }
   Gothic::inst().startSave(std::move(textureCast<Texture2d&>(tex)),[slot=std::string(slot),name=std::string(name),pm,profile](std::unique_ptr<GameSession>&& game){
     if(!game)
       return std::move(game);
 
-    // Keep the previous slot intact until the complete archive has been finalized.
-    const auto temp=slot+".tmp-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
-    const std::filesystem::path temporary(std::u8string(temp.begin(),temp.end()));
-    try {
-      {
-      Tempest::WFile f(temp);
-      Serialize s(f);
-      game->save(s,name,pm);
-      }
-      SaveGameHeader::requireWritable(slot,profile);
-      std::filesystem::rename(temporary,std::u8string(slot.begin(),slot.end()));
-      }
-    catch(...) {
-      std::error_code ignored;
-      std::filesystem::remove(temporary,ignored);
-      throw;
-      }
+    SlotPublication publication(std::u8string(slot.begin(),slot.end()));
+    {
+    Tempest::WFile f(publication.temporary().u16string());
+    Serialize s(f,&publication);
+    game->save(s,name,pm);
+    }
+    SaveGameHeader::requireWritable(slot,profile);
+    publication.commit();
 
     // no print yet, because threading
     // gothic.print("Game saved");
@@ -1442,6 +1446,11 @@ void MainWindow::onStartLoading() {
   }
 
 void MainWindow::onWorldLoaded() {
+  if(slotOperation) {
+    const auto elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-slotStart);
+    Log::i("[bench] slot ",slotOperation," ms=",elapsed.count());
+    slotOperation=nullptr;
+    }
   crafting.onWorldChanged();
   modPanel.onWorldChanged();
   modHud  .onWorldChanged();

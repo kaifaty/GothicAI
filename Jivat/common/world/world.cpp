@@ -988,8 +988,8 @@ void World::catchUpAnimation() {
     societyProjection->writeProfile();
   }
 
-void World::resetPositionToTA() {
-  wobj().resetPositionToTA();
+void World::resetPositionToTA(bool restoringWorld) {
+  wobj().resetPositionToTA(restoringWorld);
   }
 
 std::unique_ptr<Npc> World::takeHero() {
