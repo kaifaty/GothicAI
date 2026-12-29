@@ -543,6 +543,109 @@ void testPhysicsWaterVolumes() {
     CHECK(crate.position().y > 320.f);
   }
 
+  // 1f. Distant unchanged basin sleeper stays asleep when a separate distant basin changes level.
+  {
+    DynamicWorld dyn(nullptr, makeFlatFloorMesh(0.f, 3000.f));
+    dyn.setBuoyancyEnabled(true);
+
+    WaterVolumes::Body farSettled;
+    farSettled.id           = "phys:far_settled_basin";
+    farSettled.shape        = WaterVolumes::Shape::Box;
+    farSettled.center       = {0.f, 80.f, 0.f};
+    farSettled.halfExtents  = {200.f, 120.f, 200.f};
+    farSettled.defaultLevel = 140.f;
+    farSettled.level        = 140.f;
+    farSettled.minLevel     = -40.f;
+    farSettled.maxLevel     = 200.f;
+    farSettled.flow         = {0.f, 0.f, 0.f};
+    farSettled.persistent   = true;
+
+    WaterVolumes::Body distantBasin;
+    distantBasin.id           = "phys:distant_basin";
+    distantBasin.shape        = WaterVolumes::Shape::Box;
+    distantBasin.center       = {2000.f, 80.f, 0.f};
+    distantBasin.halfExtents  = {200.f, 120.f, 200.f};
+    distantBasin.defaultLevel = 40.f;
+    distantBasin.level        = 40.f;
+    distantBasin.minLevel     = -40.f;
+    distantBasin.maxLevel     = 200.f;
+    distantBasin.flow         = {0.f, 0.f, 0.f};
+    distantBasin.persistent   = true;
+
+    dyn.waterVolumes().setBodiesAndPorts({farSettled, distantBasin}, {}, {});
+
+    const Bounds box = makeWoodBoxBounds(20.f);
+    auto crateFar = dyn.addDynamicObj(translateCm(0.f, 130.f, 0.f), box, asset::MaterialGroup::WOOD);
+    for(int i = 0; i < 600 && !crateFar.isSleeping(); ++i)
+      dyn.tick(17);
+    CHECK(crateFar.isSleeping());
+
+    CHECK(dyn.waterVolumes().setBodyLevel("phys:distant_basin", 180.f, true));
+    for(int i = 0; i < 10; ++i)
+      dyn.tick(17);
+    CHECK(crateFar.isSleeping());
+  }
+
+  // 1g. Distinct ownerTag allows duplicate body/port IDs to step, mutate, and query independently.
+  {
+    WaterVolumes vols;
+    WaterVolumes::Body b0;
+    b0.id           = "shared:basin";
+    b0.ownerTag     = 0u;
+    b0.shape        = WaterVolumes::Shape::Box;
+    b0.center       = {0.f, 100.f, 0.f};
+    b0.halfExtents  = {100.f, 100.f, 100.f};
+    b0.defaultLevel = 20.f;
+    b0.level        = 20.f;
+    b0.minLevel     = 0.f;
+    b0.maxLevel     = 200.f;
+    b0.persistent   = true;
+
+    WaterVolumes::Body b1 = b0;
+    b1.ownerTag           = 1u;
+    b1.center             = {500.f, 100.f, 0.f};
+    b1.defaultLevel       = 30.f;
+    b1.level              = 30.f;
+
+    WaterVolumes::Port s0;
+    s0.id       = "shared:src";
+    s0.bodyId   = "shared:basin";
+    s0.ownerTag = 0u;
+    s0.pos      = {0.f, 40.f, 0.f};
+    s0.radius   = 80.f;
+    s0.rate     = 40.f;
+    s0.flow     = {0.f, 0.f, 100.f};
+    s0.enabled  = true;
+
+    WaterVolumes::Port s1;
+    s1.id       = "shared:src";
+    s1.bodyId   = "shared:basin";
+    s1.ownerTag = 1u;
+    s1.pos      = {500.f, 40.f, 0.f};
+    s1.radius   = 80.f;
+    s1.rate     = 10.f;
+    s1.flow     = {0.f, 0.f, 200.f};
+    s1.enabled  = false;
+
+    vols.setBodiesAndPorts({b0, b1}, {s0, s1}, {});
+    CHECK(vols.findBody("shared:basin", 0u) != nullptr && vols.findBody("shared:basin", 0u)->ownerTag == 0u);
+    CHECK(vols.findBody("shared:basin", 1u) != nullptr && vols.findBody("shared:basin", 1u)->ownerTag == 1u);
+    CHECK(vols.findSource("shared:src", 0u) != nullptr && vols.findSource("shared:src", 0u)->ownerTag == 0u);
+    CHECK(vols.findSource("shared:src", 1u) != nullptr && vols.findSource("shared:src", 1u)->ownerTag == 1u);
+
+    vols.step(1.0f);
+    CHECK(std::fabs(vols.findBody("shared:basin", 0u)->level - 60.f) < 1e-3f);
+    CHECK(std::fabs(vols.findBody("shared:basin", 1u)->level - 30.f) < 1e-3f);
+
+    CHECK(vols.setBodyLevel("shared:basin", 120.f, true, 1u));
+    CHECK(vols.setSourceState("shared:src", true, std::nullopt, std::nullopt, std::nullopt, std::nullopt, 1u));
+
+    const auto q0 = vols.sample({0.f, 40.f, 0.f});
+    const auto q1 = vols.sample({500.f, 40.f, 0.f});
+    CHECK(q0.submerged && std::fabs(q0.surfaceY - 60.f) < 1e-3f && std::fabs(q0.flowCmS.z - 100.f) < 1e-3f);
+    CHECK(q1.submerged && std::fabs(q1.surfaceY - 120.f) < 1e-3f && std::fabs(q1.flowCmS.z - 200.f) < 1e-3f);
+  }
+
   std::cout << "PASS: physics WaterVolumes (waterRay, ceiling occlusion, flow, viscosity, sleep wake & sweep)\n";
   }
 

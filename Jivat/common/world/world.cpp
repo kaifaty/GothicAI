@@ -1242,21 +1242,23 @@ void World::probeMemory(std::string_view stage) const {
                  rules().scriptStatePayloadSize());
   }
 
-bool World::isNeighbourWaterBody(std::string_view id) const {
-  return neighbourWaterBodyIds_.find(std::string(id)) != neighbourWaterBodyIds_.end();
+bool World::hasBodyForOwner(std::string_view id, uint32_t ownerTag) const {
+  if(wdynamic == nullptr)
+    return false;
+  return wdynamic->waterVolumes().findBody(id, ownerTag) != nullptr;
   }
 
-bool World::isNeighbourWaterPort(std::string_view id, bool isSink) const {
-  const auto& set = isSink ? neighbourWaterSinkIds_ : neighbourWaterSourceIds_;
-  return set.find(std::string(id)) != set.end();
+bool World::hasPortForOwner(std::string_view id, bool isSink, uint32_t ownerTag) const {
+  if(wdynamic == nullptr)
+    return false;
+  const auto& vols = wdynamic->waterVolumes();
+  return isSink ? (vols.findSink(id, ownerTag) != nullptr)
+                : (vols.findSource(id, ownerTag) != nullptr);
   }
 
 void World::hydrateWaterVolumes(const modkit::WorldWaterDef& homeDef,
                                 const modkit::WorldWaterDef* neighbourDef,
                                 const Tempest::Vec3& neighbourShift) {
-  neighbourWaterBodyIds_.clear();
-  neighbourWaterSourceIds_.clear();
-  neighbourWaterSinkIds_.clear();
   if(wdynamic == nullptr)
     return;
 
@@ -1264,15 +1266,9 @@ void World::hydrateWaterVolumes(const modkit::WorldWaterDef& homeDef,
   std::vector<WaterVolumes::Port> sources;
   std::vector<WaterVolumes::Port> sinks;
 
-  std::unordered_set<std::string> seenBodies;
-  std::unordered_set<std::string> seenSources;
-  std::unordered_set<std::string> seenSinks;
-
-  auto appendWater = [&](const modkit::WorldWaterDef& def, const Tempest::Vec3& shift, bool isNeighbour) {
+  auto appendWater = [&](const modkit::WorldWaterDef& def, const Tempest::Vec3& shift, uint32_t ownerTag) {
     bodies.reserve(bodies.size() + def.bodies.size());
     for(const auto& src : def.bodies) {
-      if(!seenBodies.insert(src.id).second)
-        continue;
       WaterVolumes::Body dst;
       dst.id = src.id;
       switch(src.shape) {
@@ -1292,19 +1288,14 @@ void World::hydrateWaterVolumes(const modkit::WorldWaterDef& homeDef,
       dst.recoveryRate = src.recoveryRate;
       dst.flow         = Tempest::Vec3(src.flow.x, src.flow.y, src.flow.z);
       dst.persistent   = src.persistent;
+      dst.ownerTag     = ownerTag;
       bodies.push_back(std::move(dst));
-      if(isNeighbour)
-        neighbourWaterBodyIds_.insert(src.id);
       }
 
     auto appendPorts = [&](const std::vector<modkit::WaterPortDef>& in,
-                           std::vector<WaterVolumes::Port>& out,
-                           std::unordered_set<std::string>& seen,
-                           std::unordered_set<std::string>& neighbourSet) {
+                           std::vector<WaterVolumes::Port>& out) {
       out.reserve(out.size() + in.size());
       for(const auto& src : in) {
-        if(!seen.insert(src.id).second)
-          continue;
         WaterVolumes::Port dst;
         dst.id         = src.id;
         dst.bodyId     = src.bodyId;
@@ -1314,19 +1305,18 @@ void World::hydrateWaterVolumes(const modkit::WorldWaterDef& homeDef,
         dst.flow       = Tempest::Vec3(src.flow.x, src.flow.y, src.flow.z);
         dst.enabled    = src.enabled;
         dst.persistent = src.persistent;
+        dst.ownerTag   = ownerTag;
         out.push_back(std::move(dst));
-        if(isNeighbour)
-          neighbourSet.insert(src.id);
         }
       };
 
-    appendPorts(def.sources, sources, seenSources, neighbourWaterSourceIds_);
-    appendPorts(def.sinks,   sinks,   seenSinks,   neighbourWaterSinkIds_);
+    appendPorts(def.sources, sources);
+    appendPorts(def.sinks,   sinks);
     };
 
-  appendWater(homeDef, Tempest::Vec3{}, false);
+  appendWater(homeDef, Tempest::Vec3{}, 0u);
   if(neighbourDef != nullptr)
-    appendWater(*neighbourDef, neighbourShift, true);
+    appendWater(*neighbourDef, neighbourShift, 1u);
 
   wdynamic->waterVolumes().setBodiesAndPorts(
       std::move(bodies), std::move(sources), std::move(sinks));
@@ -1355,7 +1345,7 @@ void World::exportPersistentWaterStateSplit(modkit::WaterOverrideState& homeOut,
     ov.flow         = modkit::Vec3f{b.flow.x, b.flow.y, b.flow.z};
     ov.persistent   = true;
     ov.reset        = false;
-    if(isNeighbourWaterBody(b.id)) {
+    if(b.ownerTag == 1u) {
       ov.level -= pairedNeighbourShift_.y;
       neighbourOut.bodies.push_back(std::move(ov));
       } else {
@@ -1379,7 +1369,7 @@ void World::exportPersistentWaterStateSplit(modkit::WaterOverrideState& homeOut,
       ov.hasRadius  = true;
       ov.radius     = p.radius;
       ov.persistent = true;
-      if(isNeighbourWaterPort(p.id, isSink))
+      if(p.ownerTag == 1u)
         neighbourOut.ports.push_back(std::move(ov));
       else
         homeOut.ports.push_back(std::move(ov));
@@ -1433,35 +1423,36 @@ modkit::WaterOverrideState World::exportPersistentWaterState() const {
   return out;
   }
 
-void World::applyWaterOverrides(const modkit::WaterOverrideState& state) {
+void World::applyWaterOverrides(const modkit::WaterOverrideState& state,
+                                std::optional<uint32_t> ownerTag) {
   if(wdynamic == nullptr)
     return;
   auto& vols = wdynamic->waterVolumes();
   for(const auto& ov : state.bodies) {
     if(ov.reset) {
-      vols.resetBody(ov.id, /*immediate=*/true);
+      vols.resetBody(ov.id, /*immediate=*/true, ownerTag);
       if(!ov.hasLevel && !ov.hasViscosity && !ov.hasFlow)
         continue;
       }
-    auto* b = vols.findBody(ov.id);
+    auto* b = vols.findBody(ov.id, ownerTag);
     if(b == nullptr)
       continue;
     bool appliedAny = false;
     if(ov.hasLevel && std::isfinite(ov.level)) {
       const float clamped = std::clamp(ov.level, b->minLevel, b->maxLevel);
-      vols.setBodyLevel(ov.id, clamped, ov.persistent);
+      vols.setBodyLevel(ov.id, clamped, ov.persistent, ownerTag);
       appliedAny = true;
       }
     if(ov.hasViscosity && std::isfinite(ov.viscosity) && ov.viscosity >= 0.f) {
-      vols.setBodyViscosity(ov.id, ov.viscosity, ov.persistent);
+      vols.setBodyViscosity(ov.id, ov.viscosity, ov.persistent, ownerTag);
       appliedAny = true;
       }
     if(ov.hasFlow && std::isfinite(ov.flow.x) && std::isfinite(ov.flow.y) && std::isfinite(ov.flow.z)) {
-      vols.setBodyFlow(ov.id, Tempest::Vec3(ov.flow.x, ov.flow.y, ov.flow.z), ov.persistent);
+      vols.setBodyFlow(ov.id, Tempest::Vec3(ov.flow.x, ov.flow.y, ov.flow.z), ov.persistent, ownerTag);
       appliedAny = true;
       }
     if(!appliedAny)
-      vols.setBodyLevel(ov.id, b->level, ov.persistent);
+      vols.setBodyLevel(ov.id, b->level, ov.persistent, ownerTag);
     }
   for(const auto& ov : state.ports) {
     std::optional<bool> en = ov.hasEnabled ? std::optional<bool>(ov.enabled) : std::nullopt;
@@ -1473,25 +1464,46 @@ void World::applyWaterOverrides(const modkit::WaterOverrideState& state) {
         : std::nullopt;
     std::optional<float> rad = (ov.hasRadius && std::isfinite(ov.radius) && ov.radius > 0.f)
         ? std::optional<float>(ov.radius) : std::nullopt;
-    vols.setPortState(ov.isSink, ov.id, en, rt, fl, rad, ov.persistent);
+    vols.setPortState(ov.isSink, ov.id, en, rt, fl, rad, ov.persistent, ownerTag);
     }
   }
 
 void World::saveWaterState(SaveArchive& fout) const {
-  const auto state = exportPersistentWaterState();
-  if(state.empty())
+  if(wdynamic == nullptr)
     return;
-  fout.setEntry("worlds/", wname, "/water-state");
-  fout.write(uint32_t(0x31545757u), uint16_t(1u), wname); // "WWT1", schema 1
-  fout.write(uint32_t(state.bodies.size()));
-  for(const auto& b : state.bodies) {
-    fout.write(b.id, b.level, b.viscosity,
-               Tempest::Vec3(b.flow.x, b.flow.y, b.flow.z), b.persistent);
+  const auto& vols = wdynamic->waterVolumes();
+  std::vector<const WaterVolumes::Body*> bodies;
+  for(const auto& b : vols.bodies()) {
+    if(b.persistent)
+      bodies.push_back(&b);
     }
-  fout.write(uint32_t(state.ports.size()));
-  for(const auto& p : state.ports) {
-    fout.write(p.id, uint8_t(p.isSink ? 1 : 0), p.enabled, p.rate,
-               Tempest::Vec3(p.flow.x, p.flow.y, p.flow.z), p.radius, p.persistent);
+  struct PortRef {
+    const WaterVolumes::Port* port = nullptr;
+    bool isSink = false;
+    };
+  std::vector<PortRef> ports;
+  for(const auto& p : vols.sources()) {
+    if(p.persistent)
+      ports.push_back({&p, false});
+    }
+  for(const auto& p : vols.sinks()) {
+    if(p.persistent)
+      ports.push_back({&p, true});
+    }
+  if(bodies.empty() && ports.empty())
+    return;
+
+  fout.setEntry("worlds/", wname, "/water-state");
+  fout.write(uint32_t(0x31545757u), uint16_t(2u), wname); // "WWT1", schema 2
+  fout.write(uint32_t(bodies.size()));
+  for(const auto* b : bodies) {
+    fout.write(b->id, b->ownerTag, b->level, b->viscosity, b->flow, b->persistent);
+    }
+  fout.write(uint32_t(ports.size()));
+  for(const auto& pr : ports) {
+    const auto* p = pr.port;
+    fout.write(p->id, p->ownerTag, uint8_t(pr.isSink ? 1 : 0), p->enabled, p->rate,
+               p->flow, p->radius, p->persistent);
     }
   }
 
@@ -1514,39 +1526,56 @@ void World::loadWaterState(SaveArchive& fin) {
     uint16_t schema = 0;
     std::string savedWorld;
     fin.read(magic, schema, savedWorld);
-    if(magic != 0x31545757u || schema != 1u)
+    if(magic != 0x31545757u || (schema != 1u && schema != 2u))
       return;
-    modkit::WaterOverrideState state;
+    modkit::WaterOverrideState homeState;
+    modkit::WaterOverrideState neighbourState;
     uint32_t bodyCount = 0;
     fin.read(bodyCount);
-    state.bodies.reserve(bodyCount);
     for(uint32_t i = 0; i < bodyCount; ++i) {
       modkit::WaterBodyOverride b;
+      uint32_t ownerTag = 0;
       Tempest::Vec3 fl{};
-      fin.read(b.id, b.level, b.viscosity, fl, b.persistent);
+      if(schema >= 2u)
+        fin.read(b.id, ownerTag, b.level, b.viscosity, fl, b.persistent);
+      else
+        fin.read(b.id, b.level, b.viscosity, fl, b.persistent);
       b.hasLevel     = true;
       b.hasViscosity = true;
       b.hasFlow      = true;
       b.flow         = modkit::Vec3f{fl.x, fl.y, fl.z};
-      state.bodies.push_back(std::move(b));
+      if(ownerTag == 1u)
+        neighbourState.bodies.push_back(std::move(b));
+      else
+        homeState.bodies.push_back(std::move(b));
       }
     uint32_t portCount = 0;
     fin.read(portCount);
-    state.ports.reserve(portCount);
     for(uint32_t i = 0; i < portCount; ++i) {
       modkit::WaterPortOverride p;
+      uint32_t ownerTag = 0;
       uint8_t sinkFlag = 0;
       Tempest::Vec3 fl{};
-      fin.read(p.id, sinkFlag, p.enabled, p.rate, fl, p.radius, p.persistent);
+      if(schema >= 2u)
+        fin.read(p.id, ownerTag, sinkFlag, p.enabled, p.rate, fl, p.radius, p.persistent);
+      else
+        fin.read(p.id, sinkFlag, p.enabled, p.rate, fl, p.radius, p.persistent);
       p.isSink     = (sinkFlag != 0);
       p.hasEnabled = true;
       p.hasRate    = true;
       p.hasFlow    = true;
       p.hasRadius  = true;
       p.flow       = modkit::Vec3f{fl.x, fl.y, fl.z};
-      state.ports.push_back(std::move(p));
+      if(ownerTag == 1u)
+        neighbourState.ports.push_back(std::move(p));
+      else
+        homeState.ports.push_back(std::move(p));
       }
-    applyWaterOverrides(state);
+    if(!homeState.empty()) {
+      applyWaterOverrides(homeState, schema >= 2u ? std::optional<uint32_t>(0u) : std::nullopt);
+      }
+    if(!neighbourState.empty())
+      applyWaterOverrides(neighbourState, 1u);
     }
   catch(const std::exception& e) {
     Tempest::Log::e("water state load: ", e.what());

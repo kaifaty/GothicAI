@@ -77,6 +77,7 @@ WaterBodyState toBodyState(const WaterVolumes::Body& b) {
   st.recoveryRate = b.recoveryRate;
   st.flow         = Vec3f{b.flow.x, b.flow.y, b.flow.z};
   st.persistent   = b.persistent;
+  st.ownerTag     = b.ownerTag;
   return st;
   }
 
@@ -90,6 +91,7 @@ WaterPortState toPortState(const WaterVolumes::Port& p) {
   st.flow       = Vec3f{p.flow.x, p.flow.y, p.flow.z};
   st.enabled    = p.enabled;
   st.persistent = p.persistent;
+  st.ownerTag   = p.ownerTag;
   return st;
   }
 
@@ -189,17 +191,17 @@ void snapshotVolumesToRollback(const WaterVolumes& vols, WaterRollbackSnapshot& 
 
 void restoreVolumesFromRollback(WaterVolumes& vols, const WaterRollbackSnapshot& snap) {
   for(const auto& b : snap.bodies) {
-    vols.setBodyLevel(b.id, b.level, b.persistent);
-    vols.setBodyFlow(b.id, Tempest::Vec3(b.flow.x, b.flow.y, b.flow.z), b.persistent);
-    vols.setBodyViscosity(b.id, b.viscosity, b.persistent);
+    vols.setBodyLevel(b.id, b.level, b.persistent, b.ownerTag);
+    vols.setBodyFlow(b.id, Tempest::Vec3(b.flow.x, b.flow.y, b.flow.z), b.persistent, b.ownerTag);
+    vols.setBodyViscosity(b.id, b.viscosity, b.persistent, b.ownerTag);
     }
   for(const auto& p : snap.sources) {
     vols.setPortState(false, p.id, p.enabled, p.rate,
-                      Tempest::Vec3(p.flow.x, p.flow.y, p.flow.z), p.radius, p.persistent);
+                      Tempest::Vec3(p.flow.x, p.flow.y, p.flow.z), p.radius, p.persistent, p.ownerTag);
     }
   for(const auto& p : snap.sinks) {
     vols.setPortState(true, p.id, p.enabled, p.rate,
-                      Tempest::Vec3(p.flow.x, p.flow.y, p.flow.z), p.radius, p.persistent);
+                      Tempest::Vec3(p.flow.x, p.flow.y, p.flow.z), p.radius, p.persistent, p.ownerTag);
     }
   }
 
@@ -233,6 +235,7 @@ bool validateWaterOpCommon(const WaterVolumes* activeVols,
                            std::string_view activeWorldA,
                            std::string_view activeWorldB,
                            std::string_view activeWorldC,
+                           std::optional<uint32_t> activeOwnerTag,
                            const TxWaterOp& op,
                            std::string& error) {
   if(op.id.empty()) {
@@ -295,7 +298,7 @@ bool validateWaterOpCommon(const WaterVolumes* activeVols,
       case TxWaterOp::Kind::SetFlow:
       case TxWaterOp::Kind::SetViscosity:
       case TxWaterOp::Kind::ResetBody: {
-        const auto* b = activeVols->findBody(op.id);
+        const auto* b = activeVols->findBody(op.id, activeOwnerTag);
         if(b == nullptr) {
           error = "unknown water body '" + op.id + "'";
           return false;
@@ -308,13 +311,13 @@ bool validateWaterOpCommon(const WaterVolumes* activeVols,
         return true;
         }
       case TxWaterOp::Kind::SetSource:
-        if(activeVols->findSource(op.id) == nullptr) {
+        if(activeVols->findSource(op.id, activeOwnerTag) == nullptr) {
           error = "unknown water source '" + op.id + "'";
           return false;
           }
         return true;
       case TxWaterOp::Kind::SetSink:
-        if(activeVols->findSink(op.id) == nullptr) {
+        if(activeVols->findSink(op.id, activeOwnerTag) == nullptr) {
           error = "unknown water sink '" + op.id + "'";
           return false;
           }
@@ -378,6 +381,7 @@ bool applyWaterOpCommon(WaterVolumes* activeVols,
                         std::string_view activeWorldA,
                         std::string_view activeWorldB,
                         std::string_view activeWorldC,
+                        std::optional<uint32_t> activeOwnerTag,
                         std::string_view activeStorageRef,
                         const TxWaterOp& op,
                         SetBodyFn&& setBodyOverride,
@@ -385,7 +389,7 @@ bool applyWaterOpCommon(WaterVolumes* activeVols,
                         ResetBodyFn&& resetBodyOverride,
                         ClearBodyFn&& clearBodyOverride,
                         std::string& error) {
-  if(!validateWaterOpCommon(activeVols, registry, activeWorldA, activeWorldB, activeWorldC, op, error))
+  if(!validateWaterOpCommon(activeVols, registry, activeWorldA, activeWorldB, activeWorldC, activeOwnerTag, op, error))
     return false;
 
   const bool activeTarget = isTargetingActiveWorld(registry, activeWorldA, activeWorldB, activeWorldC, op.world);
@@ -400,11 +404,11 @@ bool applyWaterOpCommon(WaterVolumes* activeVols,
         op.hasPersistent ? std::optional<bool>(op.persistent) : std::nullopt;
     switch(op.kind) {
       case TxWaterOp::Kind::SetLevel: {
-        if(!activeVols->setBodyLevel(op.id, op.level, optPersist)) {
+        if(!activeVols->setBodyLevel(op.id, op.level, optPersist, activeOwnerTag)) {
           error = "failed to set water level for '" + op.id + "'";
           return false;
           }
-        if(const auto* b = activeVols->findBody(op.id)) {
+        if(const auto* b = activeVols->findBody(op.id, activeOwnerTag)) {
           if(b->persistent) {
             WaterBodyOverride ov;
             ov.id         = op.id;
@@ -419,11 +423,11 @@ bool applyWaterOpCommon(WaterVolumes* activeVols,
         return true;
         }
       case TxWaterOp::Kind::SetFlow: {
-        if(!activeVols->setBodyFlow(op.id, Tempest::Vec3(op.flow.x, op.flow.y, op.flow.z), optPersist)) {
+        if(!activeVols->setBodyFlow(op.id, Tempest::Vec3(op.flow.x, op.flow.y, op.flow.z), optPersist, activeOwnerTag)) {
           error = "failed to set water flow for '" + op.id + "'";
           return false;
           }
-        if(const auto* b = activeVols->findBody(op.id)) {
+        if(const auto* b = activeVols->findBody(op.id, activeOwnerTag)) {
           if(b->persistent) {
             WaterBodyOverride ov;
             ov.id         = op.id;
@@ -438,11 +442,11 @@ bool applyWaterOpCommon(WaterVolumes* activeVols,
         return true;
         }
       case TxWaterOp::Kind::SetViscosity: {
-        if(!activeVols->setBodyViscosity(op.id, op.viscosity, optPersist)) {
+        if(!activeVols->setBodyViscosity(op.id, op.viscosity, optPersist, activeOwnerTag)) {
           error = "failed to set water viscosity for '" + op.id + "'";
           return false;
           }
-        if(const auto* b = activeVols->findBody(op.id)) {
+        if(const auto* b = activeVols->findBody(op.id, activeOwnerTag)) {
           if(b->persistent) {
             WaterBodyOverride ov;
             ov.id           = op.id;
@@ -467,11 +471,12 @@ bool applyWaterOpCommon(WaterVolumes* activeVols,
             op.hasFlow ? std::optional<Tempest::Vec3>(Tempest::Vec3(op.flow.x, op.flow.y, op.flow.z)) : std::nullopt;
         const std::optional<float> optRad =
             op.hasRadius ? std::optional<float>(op.radius) : std::nullopt;
-        if(!activeVols->setPortState(isSink, op.id, optEn, optRate, optFlow, optRad, optPersist)) {
+        if(!activeVols->setPortState(isSink, op.id, optEn, optRate, optFlow, optRad, optPersist, activeOwnerTag)) {
           error = "failed to update water port '" + op.id + "'";
           return false;
           }
-        const auto* p = isSink ? activeVols->findSink(op.id) : activeVols->findSource(op.id);
+        const auto* p = isSink ? activeVols->findSink(op.id, activeOwnerTag)
+                               : activeVols->findSource(op.id, activeOwnerTag);
         if(p != nullptr && (p->persistent || (op.hasPersistent && !op.persistent))) {
           WaterPortOverride ov;
           ov.id         = op.id;
@@ -490,7 +495,7 @@ bool applyWaterOpCommon(WaterVolumes* activeVols,
         return true;
         }
       case TxWaterOp::Kind::ResetBody: {
-        if(!activeVols->resetBody(op.id, /*immediate=*/false)) {
+        if(!activeVols->resetBody(op.id, /*immediate=*/false, activeOwnerTag)) {
           error = "failed to reset water body '" + op.id + "'";
           return false;
           }
@@ -1376,8 +1381,14 @@ std::optional<WaterBodyState> RealWorldAdapter::waterBody(std::string_view bodyI
   const DynamicWorld* phys = wrld.physic();
   if(phys == nullptr)
     return std::nullopt;
-  if(const auto* b = phys->waterVolumes().findBody(bodyId))
+  const auto& vols = phys->waterVolumes();
+  const uint32_t pref = wrld.hasJoinedPass() ? wrld.activeRegionOwnerTag() : 0u;
+  if(const auto* b = vols.findBody(bodyId, pref))
     return toBodyState(*b);
+  if(wrld.hasJoinedPass()) {
+    if(const auto* b = vols.findBody(bodyId, pref == 1u ? 0u : 1u))
+      return toBodyState(*b);
+    }
   return std::nullopt;
   }
 
@@ -1385,8 +1396,14 @@ std::optional<WaterPortState> RealWorldAdapter::waterSource(std::string_view sou
   const DynamicWorld* phys = wrld.physic();
   if(phys == nullptr)
     return std::nullopt;
-  if(const auto* p = phys->waterVolumes().findSource(sourceId))
+  const auto& vols = phys->waterVolumes();
+  const uint32_t pref = wrld.hasJoinedPass() ? wrld.activeRegionOwnerTag() : 0u;
+  if(const auto* p = vols.findSource(sourceId, pref))
     return toPortState(*p);
+  if(wrld.hasJoinedPass()) {
+    if(const auto* p = vols.findSource(sourceId, pref == 1u ? 0u : 1u))
+      return toPortState(*p);
+    }
   return std::nullopt;
   }
 
@@ -1394,10 +1411,72 @@ std::optional<WaterPortState> RealWorldAdapter::waterSink(std::string_view sinkI
   const DynamicWorld* phys = wrld.physic();
   if(phys == nullptr)
     return std::nullopt;
-  if(const auto* p = phys->waterVolumes().findSink(sinkId))
+  const auto& vols = phys->waterVolumes();
+  const uint32_t pref = wrld.hasJoinedPass() ? wrld.activeRegionOwnerTag() : 0u;
+  if(const auto* p = vols.findSink(sinkId, pref))
     return toPortState(*p);
+  if(wrld.hasJoinedPass()) {
+    if(const auto* p = vols.findSink(sinkId, pref == 1u ? 0u : 1u))
+      return toPortState(*p);
+    }
   return std::nullopt;
   }
+
+namespace {
+
+void resolveRealWorldTarget(const World& wrld,
+                            const ContentRegistry& registry,
+                            const TxWaterOp& op,
+                            std::optional<uint32_t>& outOwnerTag,
+                            std::string_view& outStorageRef,
+                            bool& outIsNeighbour,
+                            bool& outActiveTarget) {
+  const std::string_view nbWorld =
+      (wrld.hasJoinedPass() && !wrld.pairedNeighbourWorld().empty()) ? wrld.pairedNeighbourWorld() : std::string_view{};
+  outActiveTarget = isTargetingActiveWorld(registry, wrld.name(), wrld.storyWorld(), nbWorld, op.world);
+  if(!outActiveTarget) {
+    outOwnerTag    = std::nullopt;
+    outStorageRef  = op.world.has_value() ? std::string_view(*op.world) : wrld.name();
+    outIsNeighbour = false;
+    return;
+    }
+
+  const bool isSink = (op.kind == TxWaterOp::Kind::SetSink);
+  const bool isPort = (op.kind == TxWaterOp::Kind::SetSource || isSink);
+
+  if(op.world.has_value() && !nbWorld.empty()) {
+    const std::string targetKey = canonicalWorldKey(registry, *op.world);
+    const std::string homeKey   = canonicalWorldKey(registry, wrld.name());
+    const std::string nbKey     = canonicalWorldKey(registry, nbWorld);
+    if(!targetKey.empty() && targetKey == nbKey && targetKey != homeKey) {
+      outOwnerTag    = 1u;
+      outStorageRef  = nbWorld;
+      outIsNeighbour = true;
+      return;
+      }
+    if(!targetKey.empty() && targetKey == homeKey && targetKey != nbKey) {
+      outOwnerTag    = 0u;
+      outStorageRef  = wrld.name();
+      outIsNeighbour = false;
+      return;
+      }
+    }
+
+  uint32_t resolvedTag = wrld.hasJoinedPass() ? wrld.activeRegionOwnerTag() : 0u;
+  auto hasInTag = [&](uint32_t tag) {
+    return isPort ? wrld.hasPortForOwner(op.id, isSink, tag) : wrld.hasBodyForOwner(op.id, tag);
+    };
+  if(wrld.hasJoinedPass() && !nbWorld.empty() && !hasInTag(resolvedTag)) {
+    const uint32_t otherTag = (resolvedTag == 1u) ? 0u : 1u;
+    if(hasInTag(otherTag))
+      resolvedTag = otherTag;
+    }
+  outOwnerTag    = resolvedTag;
+  outIsNeighbour = (resolvedTag == 1u && !nbWorld.empty());
+  outStorageRef  = outIsNeighbour ? nbWorld : wrld.name();
+  }
+
+} // namespace
 
 bool RealWorldAdapter::validateWaterOp(const TxWaterOp& op, const ContentRegistry& registry,
                                        std::string& error) const {
@@ -1405,45 +1484,29 @@ bool RealWorldAdapter::validateWaterOp(const TxWaterOp& op, const ContentRegistr
   const WaterVolumes* vols = phys != nullptr ? &phys->waterVolumes() : nullptr;
   const std::string_view nbWorld =
       (wrld.hasJoinedPass() && !wrld.pairedNeighbourWorld().empty()) ? wrld.pairedNeighbourWorld() : std::string_view{};
-  if(!validateWaterOpCommon(vols, registry, wrld.name(), wrld.storyWorld(), nbWorld, op, error))
-    return false;
-  if(op.world.has_value() && !nbWorld.empty()) {
-    const std::string targetKey = canonicalWorldKey(registry, *op.world);
-    const std::string homeKey   = canonicalWorldKey(registry, wrld.name());
-    const std::string nbKey     = canonicalWorldKey(registry, nbWorld);
-    const bool isSink = (op.kind == TxWaterOp::Kind::SetSink);
-    const bool isPort = (op.kind == TxWaterOp::Kind::SetSource || isSink);
-    const bool isNb   = isPort ? wrld.isNeighbourWaterPort(op.id, isSink) : wrld.isNeighbourWaterBody(op.id);
-    if(!targetKey.empty() && targetKey == nbKey && targetKey != homeKey && !isNb) {
-      error = "unknown water target '" + op.id + "' in world '" + *op.world + "'";
-      return false;
-      }
-    if(!targetKey.empty() && targetKey == homeKey && targetKey != nbKey && isNb) {
-      error = "unknown water target '" + op.id + "' in world '" + *op.world + "'";
-      return false;
-      }
-    }
-  return true;
+  std::optional<uint32_t> ownerTag;
+  std::string_view        storageRef;
+  bool                    isNb = false;
+  bool                    activeTarget = false;
+  resolveRealWorldTarget(wrld, registry, op, ownerTag, storageRef, isNb, activeTarget);
+  return validateWaterOpCommon(vols, registry, wrld.name(), wrld.storyWorld(), nbWorld, ownerTag, op, error);
   }
 
 bool RealWorldAdapter::applyWaterOp(const TxWaterOp& op, const ContentRegistry& registry,
                                     std::string& error) {
-  if(!validateWaterOp(op, registry, error))
-    return false;
   DynamicWorld* phys = wrld.physic();
   WaterVolumes* vols = phys != nullptr ? &phys->waterVolumes() : nullptr;
   auto& session = wrld.gameSession();
   const std::string_view nbWorld =
       (wrld.hasJoinedPass() && !wrld.pairedNeighbourWorld().empty()) ? wrld.pairedNeighbourWorld() : std::string_view{};
-  const bool isSink = (op.kind == TxWaterOp::Kind::SetSink);
-  const bool isPort = (op.kind == TxWaterOp::Kind::SetSource || isSink);
-  const bool isNb   = !nbWorld.empty() &&
-                      (isPort ? wrld.isNeighbourWaterPort(op.id, isSink) : wrld.isNeighbourWaterBody(op.id));
-  const std::string_view activeRef = isNb ? nbWorld : wrld.name();
+  std::optional<uint32_t> ownerTag;
+  std::string_view        activeRef;
+  bool                    isNb = false;
+  bool                    activeTarget = false;
+  resolveRealWorldTarget(wrld, registry, op, ownerTag, activeRef, isNb, activeTarget);
   const float nbShiftY = isNb ? wrld.pairedNeighbourShift().y : 0.f;
-  const bool activeTarget = isTargetingActiveWorld(registry, wrld.name(), wrld.storyWorld(), nbWorld, op.world);
   return applyWaterOpCommon(
-      vols, registry, wrld.name(), wrld.storyWorld(), nbWorld, activeRef, op,
+      vols, registry, wrld.name(), wrld.storyWorld(), nbWorld, ownerTag, activeRef, op,
       [&](std::string_view w, const WaterBodyOverride& ov) {
         if(activeTarget && isNb && ov.hasLevel && !ov.reset) {
           WaterBodyOverride unshifted = ov;
@@ -1968,14 +2031,14 @@ std::optional<WaterPortState> HeadlessWorldAdapter::waterSink(std::string_view s
 bool HeadlessWorldAdapter::validateWaterOp(const TxWaterOp& op, const ContentRegistry& reg,
                                            std::string& error) const {
   syncWaterToCurrentTime();
-  return validateWaterOpCommon(&waterVolumes_, reg, currentWorldId, activeWorldKey_, {}, op, error);
+  return validateWaterOpCommon(&waterVolumes_, reg, currentWorldId, activeWorldKey_, {}, std::nullopt, op, error);
   }
 
 bool HeadlessWorldAdapter::applyWaterOp(const TxWaterOp& op, const ContentRegistry& reg,
                                         std::string& error) {
   syncWaterToCurrentTime();
   const bool ok = applyWaterOpCommon(
-      &waterVolumes_, reg, currentWorldId, activeWorldKey_, {}, currentWorldId, op,
+      &waterVolumes_, reg, currentWorldId, activeWorldKey_, {}, std::nullopt, currentWorldId, op,
       [&](std::string_view w, const WaterBodyOverride& ov) { setWaterBodyOverrideLocal(w, ov); },
       [&](std::string_view w, const WaterPortOverride& ov) { setWaterPortOverrideLocal(w, ov); },
       [&](std::string_view w, std::string_view id) { resetWaterBodyOverrideLocal(w, id); },

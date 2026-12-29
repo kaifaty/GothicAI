@@ -15,7 +15,6 @@
 #include <cstdint>
 #include <optional>
 #include <unordered_map>
-#include <unordered_set>
 
 #include "worlddata.h"
 #include "worldbase.h"
@@ -541,11 +540,13 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     modkit::WaterOverrideState exportPersistentWaterState() const;
     void                       exportPersistentWaterStateSplit(modkit::WaterOverrideState& homeOut,
                                                                modkit::WaterOverrideState& neighbourOut) const;
-    void                       applyWaterOverrides(const modkit::WaterOverrideState& state);
+    void                       applyWaterOverrides(const modkit::WaterOverrideState& state,
+                                                   std::optional<uint32_t> ownerTag = std::nullopt);
     std::string_view           pairedNeighbourWorld() const noexcept { return pairedNeighbourWorld_; }
     Tempest::Vec3              pairedNeighbourShift() const noexcept { return pairedNeighbourShift_; }
-    bool                       isNeighbourWaterBody(std::string_view id) const;
-    bool                       isNeighbourWaterPort(std::string_view id, bool isSink) const;
+    uint32_t                   activeRegionOwnerTag() const noexcept { return storyInNeighbour ? 1u : 0u; }
+    bool                       hasBodyForOwner(std::string_view id, uint32_t ownerTag) const;
+    bool                       hasPortForOwner(std::string_view id, bool isSink, uint32_t ownerTag) const;
     void                 startSpellField(int32_t spellId, const Tempest::Vec3& point, Npc* caster, Npc* target);
     size_t               spellFieldCount() const { return spellFields.size(); }
 
@@ -748,9 +749,6 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     float                                weatherRain      = 0.f;
     std::string                          pairedNeighbourWorld_;
     Tempest::Vec3                        pairedNeighbourShift_{};
-    std::unordered_set<std::string>      neighbourWaterBodyIds_;
-    std::unordered_set<std::string>      neighbourWaterSourceIds_;
-    std::unordered_set<std::string>      neighbourWaterSinkIds_;
     void                                 saveWaterState(SaveArchive& fout) const;
     void                                 loadWaterState(SaveArchive& fin);
     void                                 sweepBodies();

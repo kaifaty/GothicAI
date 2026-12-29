@@ -77,6 +77,7 @@ struct WaterBodyState final {
   float          recoveryRate = 25.f;
   Vec3f          flow{};
   bool           persistent   = false;
+  uint32_t       ownerTag     = 0;
   };
 
 struct WaterPortState final {
@@ -88,6 +89,7 @@ struct WaterPortState final {
   Vec3f       flow{};
   bool        enabled    = true;
   bool        persistent = false;
+  uint32_t    ownerTag   = 0;
   };
 
 struct TxWaterOp final {

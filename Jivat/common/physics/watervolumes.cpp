@@ -5,6 +5,43 @@
 #include <unordered_map>
 
 namespace {
+  struct OwnerKey final {
+    std::string_view id;
+    uint32_t         ownerTag = 0;
+    bool operator==(const OwnerKey& o) const noexcept {
+      return ownerTag == o.ownerTag && id == o.id;
+      }
+    };
+
+  struct OwnerKeyHash final {
+    size_t operator()(const OwnerKey& k) const noexcept {
+      const size_t h1 = std::hash<std::string_view>{}(k.id);
+      const size_t h2 = std::hash<uint32_t>{}(k.ownerTag);
+      return h1 ^ (h2 + 0x9e3779b97f4a7c15ull + (h1 << 6) + (h1 >> 2));
+      }
+    };
+
+  template <class Vec>
+  size_t findIndexByOwner(const Vec& items, std::string_view id, std::optional<uint32_t> ownerTag) {
+    if(ownerTag.has_value()) {
+      for(size_t i = 0; i < items.size(); ++i) {
+        if(items[i].id == id && items[i].ownerTag == *ownerTag)
+          return i;
+        }
+      return size_t(-1);
+      }
+    size_t firstMatch = size_t(-1);
+    for(size_t i = 0; i < items.size(); ++i) {
+      if(items[i].id != id)
+        continue;
+      if(items[i].ownerTag == 0)
+        return i;
+      if(firstMatch == size_t(-1))
+        firstMatch = i;
+      }
+    return firstMatch;
+    }
+
   bool isFiniteVec3(const Tempest::Vec3& v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
     }
@@ -174,7 +211,7 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
   ++structureRevision_;
   const uint64_t initRevision = ++revision_;
 
-  std::unordered_map<std::string_view, size_t> idToIndex;
+  std::unordered_map<OwnerKey, size_t, OwnerKeyHash> idToIndex;
   idToIndex.reserve(bodies_.size());
   for(size_t i = 0; i < bodies_.size(); ++i) {
     auto& b = bodies_[i];
@@ -188,7 +225,7 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
     b.revision     = initRevision;
     bodyDefaults_[i] = BodyDefaults{b.viscosity, b.flow};
     if(!b.id.empty())
-      idToIndex.emplace(b.id, i);
+      idToIndex.emplace(OwnerKey{b.id, b.ownerTag}, i);
     }
 
   sourceBodyIndices_.assign(sources_.size(), size_t(-1));
@@ -198,7 +235,7 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
     p.flow = sanitizeFlowVec3(p.flow);
     if(!std::isfinite(p.radius) || p.radius <= 0.f)
       p.radius = 0.f;
-    if(const auto it = idToIndex.find(p.bodyId); it != idToIndex.end()) {
+    if(const auto it = idToIndex.find(OwnerKey{p.bodyId, p.ownerTag}); it != idToIndex.end()) {
       sourceBodyIndices_[i] = it->second;
       bodySourceIndices_[it->second].push_back(i);
       }
@@ -211,7 +248,7 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
     p.flow = sanitizeFlowVec3(p.flow);
     if(!std::isfinite(p.radius) || p.radius <= 0.f)
       p.radius = 0.f;
-    if(const auto it = idToIndex.find(p.bodyId); it != idToIndex.end()) {
+    if(const auto it = idToIndex.find(OwnerKey{p.bodyId, p.ownerTag}); it != idToIndex.end()) {
       sinkBodyIndices_[i] = it->second;
       bodySinkIndices_[it->second].push_back(i);
       }
@@ -507,50 +544,40 @@ void WaterVolumes::collectChangedBoundsSince(uint64_t sinceGlobalRevision, std::
     }
   }
 
-const WaterVolumes::Body* WaterVolumes::findBody(std::string_view id) const {
-  for(const auto& b : bodies_)
-    if(b.id == id)
-      return &b;
-  return nullptr;
+const WaterVolumes::Body* WaterVolumes::findBody(std::string_view id, std::optional<uint32_t> ownerTag) const {
+  const size_t idx = findIndexByOwner(bodies_, id, ownerTag);
+  return idx < bodies_.size() ? &bodies_[idx] : nullptr;
   }
 
-WaterVolumes::Body* WaterVolumes::findBody(std::string_view id) {
-  for(auto& b : bodies_)
-    if(b.id == id)
-      return &b;
-  return nullptr;
+WaterVolumes::Body* WaterVolumes::findBody(std::string_view id, std::optional<uint32_t> ownerTag) {
+  const size_t idx = findIndexByOwner(bodies_, id, ownerTag);
+  return idx < bodies_.size() ? &bodies_[idx] : nullptr;
   }
 
-const WaterVolumes::Port* WaterVolumes::findSource(std::string_view id) const {
-  for(const auto& p : sources_)
-    if(p.id == id)
-      return &p;
-  return nullptr;
+const WaterVolumes::Port* WaterVolumes::findSource(std::string_view id, std::optional<uint32_t> ownerTag) const {
+  const size_t idx = findIndexByOwner(sources_, id, ownerTag);
+  return idx < sources_.size() ? &sources_[idx] : nullptr;
   }
 
-WaterVolumes::Port* WaterVolumes::findSource(std::string_view id) {
-  for(auto& p : sources_)
-    if(p.id == id)
-      return &p;
-  return nullptr;
+WaterVolumes::Port* WaterVolumes::findSource(std::string_view id, std::optional<uint32_t> ownerTag) {
+  const size_t idx = findIndexByOwner(sources_, id, ownerTag);
+  return idx < sources_.size() ? &sources_[idx] : nullptr;
   }
 
-const WaterVolumes::Port* WaterVolumes::findSink(std::string_view id) const {
-  for(const auto& p : sinks_)
-    if(p.id == id)
-      return &p;
-  return nullptr;
+const WaterVolumes::Port* WaterVolumes::findSink(std::string_view id, std::optional<uint32_t> ownerTag) const {
+  const size_t idx = findIndexByOwner(sinks_, id, ownerTag);
+  return idx < sinks_.size() ? &sinks_[idx] : nullptr;
   }
 
-WaterVolumes::Port* WaterVolumes::findSink(std::string_view id) {
-  for(auto& p : sinks_)
-    if(p.id == id)
-      return &p;
-  return nullptr;
+WaterVolumes::Port* WaterVolumes::findSink(std::string_view id, std::optional<uint32_t> ownerTag) {
+  const size_t idx = findIndexByOwner(sinks_, id, ownerTag);
+  return idx < sinks_.size() ? &sinks_[idx] : nullptr;
   }
 
-bool WaterVolumes::setBodyLevel(std::string_view id, float level, std::optional<bool> persistent) {
-  auto* b = findBody(id);
+bool WaterVolumes::setBodyLevel(std::string_view id, float level,
+                                std::optional<bool> persistent,
+                                std::optional<uint32_t> ownerTag) {
+  auto* b = findBody(id, ownerTag);
   if(b == nullptr || !std::isfinite(level) || level < b->minLevel || level > b->maxLevel)
     return false;
   bool changed = (b->level != level);
@@ -564,8 +591,10 @@ bool WaterVolumes::setBodyLevel(std::string_view id, float level, std::optional<
   return true;
   }
 
-bool WaterVolumes::setBodyFlow(std::string_view id, const Tempest::Vec3& flow, std::optional<bool> persistent) {
-  auto* b = findBody(id);
+bool WaterVolumes::setBodyFlow(std::string_view id, const Tempest::Vec3& flow,
+                               std::optional<bool> persistent,
+                               std::optional<uint32_t> ownerTag) {
+  auto* b = findBody(id, ownerTag);
   if(b == nullptr || !isFiniteVec3(flow))
     return false;
   const Tempest::Vec3 clamped = sanitizeFlowVec3(flow);
@@ -580,8 +609,10 @@ bool WaterVolumes::setBodyFlow(std::string_view id, const Tempest::Vec3& flow, s
   return true;
   }
 
-bool WaterVolumes::setBodyViscosity(std::string_view id, float viscosity, std::optional<bool> persistent) {
-  auto* b = findBody(id);
+bool WaterVolumes::setBodyViscosity(std::string_view id, float viscosity,
+                                    std::optional<bool> persistent,
+                                    std::optional<uint32_t> ownerTag) {
+  auto* b = findBody(id, ownerTag);
   if(b == nullptr || !std::isfinite(viscosity) || viscosity < 0.f)
     return false;
   const float clamped = std::min(viscosity, kMaxViscosity);
@@ -601,24 +632,21 @@ bool WaterVolumes::setPortState(bool isSink, std::string_view id,
                                 std::optional<float> rate,
                                 std::optional<Tempest::Vec3> flow,
                                 std::optional<float> radius,
-                                std::optional<bool> persistent) {
+                                std::optional<bool> persistent,
+                                std::optional<uint32_t> ownerTag) {
   Port*  p       = nullptr;
   size_t bodyIdx = size_t(-1);
   if(isSink) {
-    for(size_t i = 0; i < sinks_.size(); ++i) {
-      if(sinks_[i].id == id) {
-        p       = &sinks_[i];
-        bodyIdx = sinkBodyIndices_[i];
-        break;
-        }
+    const size_t idx = findIndexByOwner(sinks_, id, ownerTag);
+    if(idx < sinks_.size()) {
+      p       = &sinks_[idx];
+      bodyIdx = sinkBodyIndices_[idx];
       }
     } else {
-    for(size_t i = 0; i < sources_.size(); ++i) {
-      if(sources_[i].id == id) {
-        p       = &sources_[i];
-        bodyIdx = sourceBodyIndices_[i];
-        break;
-        }
+    const size_t idx = findIndexByOwner(sources_, id, ownerTag);
+    if(idx < sources_.size()) {
+      p       = &sources_[idx];
+      bodyIdx = sourceBodyIndices_[idx];
       }
     }
   if(p == nullptr)
@@ -670,8 +698,9 @@ bool WaterVolumes::setSourceState(std::string_view id,
                                   std::optional<float> rate,
                                   std::optional<Tempest::Vec3> flow,
                                   std::optional<float> radius,
-                                  std::optional<bool> persistent) {
-  return setPortState(false, id, enabled, rate, flow, radius, persistent);
+                                  std::optional<bool> persistent,
+                                  std::optional<uint32_t> ownerTag) {
+  return setPortState(false, id, enabled, rate, flow, radius, persistent, ownerTag);
   }
 
 bool WaterVolumes::setSinkState(std::string_view id,
@@ -679,31 +708,30 @@ bool WaterVolumes::setSinkState(std::string_view id,
                                 std::optional<float> rate,
                                 std::optional<Tempest::Vec3> flow,
                                 std::optional<float> radius,
-                                std::optional<bool> persistent) {
-  return setPortState(true, id, enabled, rate, flow, radius, persistent);
+                                std::optional<bool> persistent,
+                                std::optional<uint32_t> ownerTag) {
+  return setPortState(true, id, enabled, rate, flow, radius, persistent, ownerTag);
   }
 
-bool WaterVolumes::resetBody(std::string_view id, bool immediate) {
-  for(size_t i = 0; i < bodies_.size(); ++i) {
-    if(bodies_[i].id != id)
-      continue;
-    auto& b = bodies_[i];
-    const auto& def = bodyDefaults_[i];
-    bool changed = b.persistent ||
-                   b.viscosity != def.viscosity ||
-                   b.flow.x != def.flow.x || b.flow.y != def.flow.y || b.flow.z != def.flow.z;
-    b.persistent = false;
-    b.viscosity  = def.viscosity;
-    b.flow       = def.flow;
-    if(immediate && b.level != b.defaultLevel) {
-      b.level = b.defaultLevel;
-      changed = true;
-      }
-    if(changed)
-      b.revision = ++revision_;
-    return true;
+bool WaterVolumes::resetBody(std::string_view id, bool immediate, std::optional<uint32_t> ownerTag) {
+  const size_t i = findIndexByOwner(bodies_, id, ownerTag);
+  if(i >= bodies_.size())
+    return false;
+  auto& b = bodies_[i];
+  const auto& def = bodyDefaults_[i];
+  bool changed = b.persistent ||
+                 b.viscosity != def.viscosity ||
+                 b.flow.x != def.flow.x || b.flow.y != def.flow.y || b.flow.z != def.flow.z;
+  b.persistent = false;
+  b.viscosity  = def.viscosity;
+  b.flow       = def.flow;
+  if(immediate && b.level != b.defaultLevel) {
+    b.level = b.defaultLevel;
+    changed = true;
     }
-  return false;
+  if(changed)
+    b.revision = ++revision_;
+  return true;
   }
 
 std::string_view WaterVolumes::bodyIdAt(size_t idx) const noexcept {

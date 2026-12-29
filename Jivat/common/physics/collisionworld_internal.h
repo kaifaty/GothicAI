@@ -742,6 +742,7 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
   std::vector<DynamicBody*> activeItemScratch;
   std::vector<DynamicBody*> activeBuoyancyScratch;
   uint64_t lastWaterVolumesRevision = 0;
+  uint64_t lastWaterVolumesStructureRevision = 0;
   std::mutex activationMutex;
   std::vector<ItemActivation> activatedItems;
   std::vector<JPH::BodyID> deactivatedItems;

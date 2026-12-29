@@ -1922,7 +1922,7 @@ void GameSession::syncActiveWorldWaterOverrides() {
 
 void GameSession::applyWaterOverridesForWorld(World& world) const {
   if(const auto* homeOv = findWaterOverrides(world.name()))
-    world.applyWaterOverrides(*homeOv);
+    world.applyWaterOverrides(*homeOv, 0u);
   if(!world.pairedNeighbourWorld().empty()) {
     if(const auto* nbOv = findWaterOverrides(world.pairedNeighbourWorld())) {
       modkit::WaterOverrideState shifted = *nbOv;
@@ -1931,7 +1931,7 @@ void GameSession::applyWaterOverridesForWorld(World& world) const {
         if(b.hasLevel && !b.reset)
           b.level += dy;
         }
-      world.applyWaterOverrides(shifted);
+      world.applyWaterOverrides(shifted, 1u);
       }
     }
   }

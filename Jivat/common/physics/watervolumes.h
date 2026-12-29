@@ -39,6 +39,7 @@ class WaterVolumes final {
       Tempest::Vec3 flow         = {};
       bool          persistent   = false;
       uint64_t      revision     = 1;
+      uint32_t      ownerTag     = 0;
       };
 
     struct Port final {
@@ -50,6 +51,7 @@ class WaterVolumes final {
       Tempest::Vec3 flow       = {};
       bool          enabled    = true;
       bool          persistent = false;
+      uint32_t      ownerTag   = 0;
       };
 
     struct Sample final {
@@ -79,35 +81,45 @@ class WaterVolumes final {
     bool   overlapsAabb(const Tempest::Vec3& minCm, const Tempest::Vec3& maxCm) const;
     void   collectChangedBoundsSince(uint64_t sinceGlobalRevision, std::vector<ChangedAabb>& out) const;
 
-    const Body* findBody(std::string_view id) const;
-    Body*       findBody(std::string_view id);
-    const Port* findSource(std::string_view id) const;
-    Port*       findSource(std::string_view id);
-    const Port* findSink(std::string_view id) const;
-    Port*       findSink(std::string_view id);
+    const Body* findBody(std::string_view id, std::optional<uint32_t> ownerTag = std::nullopt) const;
+    Body*       findBody(std::string_view id, std::optional<uint32_t> ownerTag = std::nullopt);
+    const Port* findSource(std::string_view id, std::optional<uint32_t> ownerTag = std::nullopt) const;
+    Port*       findSource(std::string_view id, std::optional<uint32_t> ownerTag = std::nullopt);
+    const Port* findSink(std::string_view id, std::optional<uint32_t> ownerTag = std::nullopt) const;
+    Port*       findSink(std::string_view id, std::optional<uint32_t> ownerTag = std::nullopt);
 
-    bool setBodyLevel(std::string_view id, float level, std::optional<bool> persistent = std::nullopt);
-    bool setBodyFlow(std::string_view id, const Tempest::Vec3& flow, std::optional<bool> persistent = std::nullopt);
-    bool setBodyViscosity(std::string_view id, float viscosity, std::optional<bool> persistent = std::nullopt);
+    bool setBodyLevel(std::string_view id, float level,
+                      std::optional<bool> persistent = std::nullopt,
+                      std::optional<uint32_t> ownerTag = std::nullopt);
+    bool setBodyFlow(std::string_view id, const Tempest::Vec3& flow,
+                     std::optional<bool> persistent = std::nullopt,
+                     std::optional<uint32_t> ownerTag = std::nullopt);
+    bool setBodyViscosity(std::string_view id, float viscosity,
+                          std::optional<bool> persistent = std::nullopt,
+                          std::optional<uint32_t> ownerTag = std::nullopt);
     bool setPortState(bool isSink, std::string_view id,
                       std::optional<bool> enabled,
                       std::optional<float> rate,
                       std::optional<Tempest::Vec3> flow,
                       std::optional<float> radius,
-                      std::optional<bool> persistent);
+                      std::optional<bool> persistent,
+                      std::optional<uint32_t> ownerTag = std::nullopt);
     bool setSourceState(std::string_view id,
                         std::optional<bool> enabled,
                         std::optional<float> rate,
                         std::optional<Tempest::Vec3> flow,
                         std::optional<float> radius,
-                        std::optional<bool> persistent);
+                        std::optional<bool> persistent,
+                        std::optional<uint32_t> ownerTag = std::nullopt);
     bool setSinkState(std::string_view id,
                       std::optional<bool> enabled,
                       std::optional<float> rate,
                       std::optional<Tempest::Vec3> flow,
                       std::optional<float> radius,
-                      std::optional<bool> persistent);
-    bool resetBody(std::string_view id, bool immediate = false);
+                      std::optional<bool> persistent,
+                      std::optional<uint32_t> ownerTag = std::nullopt);
+    bool resetBody(std::string_view id, bool immediate = false,
+                   std::optional<uint32_t> ownerTag = std::nullopt);
 
     const std::vector<Body>& bodies() const { return bodies_; }
     const std::vector<Port>& sources() const { return sources_; }
@@ -117,6 +129,7 @@ class WaterVolumes final {
 
     bool     empty() const { return bodies_.empty(); }
     uint64_t revision() const { return revision_; }
+    uint64_t structureRevision() const noexcept { return structureRevision_; }
     uint64_t revisionAt(const Tempest::Vec3& posCm) const;
 
   private:

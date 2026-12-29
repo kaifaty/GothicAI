@@ -280,10 +280,11 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
   impl->airDragBodies.clear();
   const bool hasVolumes = waterVolumes!=nullptr && !waterVolumes->empty();
   const bool volumesDirty = waterVolumes!=nullptr && waterVolumes->revision()!=impl->lastWaterVolumesRevision;
+  const bool structureDirty = waterVolumes!=nullptr && waterVolumes->structureRevision()!=impl->lastWaterVolumesStructureRevision;
   if(!buoyancy || (!waterSurface && waterField==nullptr && !hasVolumes && !volumesDirty)) return;
   FrameProfile::Scope timing(FrameProfile::Zone::Water);
+  std::vector<WaterVolumes::ChangedAabb> changedBoxes;
   if(volumesDirty && hasVolumes) {
-    std::vector<WaterVolumes::ChangedAabb> changedBoxes;
     waterVolumes->collectChangedBoundsSince(impl->lastWaterVolumesRevision, changedBoxes);
     if(!changedBoxes.empty()) {
       struct DynamicLayerFilter final : JPH::BroadPhaseLayerFilter {
@@ -408,8 +409,21 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
       const auto pos=toCentimeters(bodyNoLock.GetCenterOfMassPosition(target.id));
       if(target.inWater && (streams || liveWater))
         waveWake=(streams && streams->velocity(pos).quadLength()>.0025f) || (liveWater && liveWater->stirred(pos));
-      if(!waveWake && volumesDirty)
-        waveWake=true;
+      if(!waveWake && volumesDirty) {
+        if(structureDirty || !hasVolumes) {
+          waveWake=true;
+          } else {
+          constexpr float wakePadCm=500.f;
+          for(const auto& box : changedBoxes) {
+            if(pos.x>=box.minCm.x-wakePadCm && pos.x<=box.maxCm.x+wakePadCm &&
+               pos.y>=box.minCm.y-wakePadCm && pos.y<=box.maxCm.y+wakePadCm &&
+               pos.z>=box.minCm.z-wakePadCm && pos.z<=box.maxCm.z+wakePadCm) {
+              waveWake=true;
+              break;
+              }
+            }
+          }
+        }
       if(!waveWake && target.inWater && hasVolumes) {
         const Tempest::Vec3 volPos(pos.x,std::min(pos.y,target.waterY),pos.z);
         const auto vol=waterVolumes->sample(volPos);
@@ -663,8 +677,10 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
         waterBodies.push_back(target);
       }
     }
-  if(waterVolumes!=nullptr)
+  if(waterVolumes!=nullptr) {
     impl->lastWaterVolumesRevision = waterVolumes->revision();
+    impl->lastWaterVolumesStructureRevision = waterVolumes->structureRevision();
+    }
   }
 
 void CollisionWorld::applyBuoyancyStep(float seconds) {
