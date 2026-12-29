@@ -826,8 +826,7 @@ void testPhysicsWaterVolumes() {
 
     DynamicWorld emptyDyn(nullptr, makeFlatFloorMesh(-200.f, 5000.f));
     emptyDyn.waterVolumes().setBodiesAndPorts({boxBody, cylBody}, {}, {});
-    float queriedSurf = 0.f;
-    CHECK(!emptyDyn.waterRay({0.f, 50.f, 0.f}, {0.f, -50.f, 0.f}, queriedSurf));
+    CHECK(!emptyDyn.waterRay({0.f, 50.f, 0.f}, 100.1f).hasCol);
   }
 
   // 1l. PRRT_kwDOVE4YF87KJCdZ: Coincident port collapsing & overlap bounds.
