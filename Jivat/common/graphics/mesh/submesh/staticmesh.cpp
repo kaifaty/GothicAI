@@ -225,8 +225,6 @@ StaticMesh::StaticMesh(const PackedMesh& mesh, LandscapePages& pages)
   drawn = bbox;
   }
 
-StaticMesh::StaticMesh(StaticMesh&&)=default;
-
 StaticMesh::~StaticMesh() {
   retireRange();
   }

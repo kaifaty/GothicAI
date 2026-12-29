@@ -55,7 +55,7 @@ class StaticMesh {
     StaticMesh(const PackedMesh& data);
     StaticMesh(const PackedMesh& data, LandscapePages& pages);
     StaticMesh(const Material& mat, std::vector<ResourceTypes::Vertex> vbo, std::vector<uint32_t> ibo);
-    StaticMesh(StaticMesh&&);
+    StaticMesh(StaticMesh&&)=default;
     StaticMesh& operator=(StaticMesh&&);
     ~StaticMesh();
 
