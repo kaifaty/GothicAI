@@ -311,6 +311,28 @@ asset::WorldMesh expandChunkMesh(const WorldChunkMesh& compact, const asset::Wor
   return expanded;
   }
 
+// The writer appends each new file once and publishes by renaming it.
+// Logical output bytes therefore also bound the staging high-water mark.
+template<class Cook>
+void compareCook(const char* label,const fs::path& prior,const fs::path& root,Cook cook) {
+  const auto clean=root/"clean",edit=root/"edit";
+  auto run=[&](const fs::path& dir,const fs::path& previous) {
+    const auto start=std::chrono::steady_clock::now();
+    const auto stats=cook(dir,previous);
+    const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    uintmax_t bytes=0;
+    for(const auto& file:fs::directory_iterator(dir)) bytes+=file.file_size();
+    std::printf("%s %s %.3f ms staged_bytes=%ju %s\n",label,previous.empty()?"clean":"edit",ms,bytes,stats.summary().c_str());
+    return stats;
+    };
+  const auto all=run(clean,{});
+  const auto one=run(edit,prior);
+  require(one.rebuilt==1 && one.reused+1==all.rebuilt && one.pagesReused==all.pagesRebuilt &&
+          !one.pagesRebuilt && !one.corrupt,"unexpected incremental edit");
+  for(const auto& entry:fs::directory_iterator(clean))
+    require(readText(entry.path())==readText(edit/entry.path().filename()),"incremental output differs from clean");
+  }
+
 void entityImportContract(WorldData::Source& original, const fs::path& root) {
   using namespace WorldEntities;
   const auto world=Resources::worldBaseDir(original.source.world);
@@ -345,7 +367,21 @@ void entityImportContract(WorldData::Source& original, const fs::path& root) {
   std::reverse(original.vobs.begin(),original.vobs.end());
   auto placements=BaseImport::importEntities(original,BaseImport::EntityScope::Supported);
   std::reverse(original.vobs.begin(),original.vobs.end());
-  Catalogue::write(root/"rebuilt",manifest,std::move(placements));
+  Catalogue::write(root/"rebuilt",manifest,placements);
+  bool changed=false;
+  for(auto& placement:placements) {
+    for(auto& part:placement.components)
+      if(auto* sound=std::get_if<Sound>(&part)) {
+        sound->enabled=!sound->enabled;
+        changed=true;
+        break;
+        }
+    if(changed) break;
+    }
+  require(changed,"missing NEWWORLD sound");
+  compareCook("NEWWORLD",root/"rebuilt",root/"stock-edit",[&](const auto& dir,const auto& previous) {
+    return Catalogue::write(dir,manifest,placements,{previous,{}});
+    });
   if(fs::exists(world/"entities/pages.bin")) {
     for(const char* file:{"index.bin","pages.bin"})
       require(readText(root/"rebuilt"/file)==readText(world/"entities"/file),
@@ -445,6 +481,11 @@ void entityImportContract(WorldData::Source& original, const fs::path& root) {
             std::any_of(home.begin(),home.end(),[&](const auto& d){return d.owner==child->parent;}),
             "standalone attachment lost across page release");
     }
+  json.replace(json.find(R"("fire")"),6,R"("wind")");
+  writeText(dir/"world.json",json);
+  compareCook("SCENE",dir/"entities",root/"authored-edit",[&](const auto& out,const auto& previous) {
+    return writeStandalone(dir,"island",out,{previous,{}});
+    });
   json.insert(json.find('{')+1,R"("mobs":[{"key":"door"}],)");
   writeText(dir/"world.json",json);
   error.clear();

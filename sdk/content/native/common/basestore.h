@@ -29,6 +29,8 @@ struct Selection {
 void setPublication(bool enabled);
 bool metadataAuditEnabled() noexcept;
 std::filesystem::path cacheRoot();
+// Read-only hint for an installation import while resolve holds the cache lock.
+std::filesystem::path previousBase(const std::filesystem::path& gothic);
 // A nonempty JIVAT_BASE selects and validates an explicit base.
 // Otherwise JIVAT_BASE_FINGERPRINT selects a ready cache/store base without an installation.
 // Empty has the same meaning as unset: automatic resolution.

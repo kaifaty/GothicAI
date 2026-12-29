@@ -196,6 +196,55 @@ and decoded lengths, at most 256 MiB per record and 512 MiB per directory.
 Runtime reads only the requested ranges, checks each CRC and decodes before
 publication. An entire layer must validate before any replacement becomes visible.
 
+## Incremental component conversion
+
+An installation cache hit still skips import. On a miss, the combined importer
+can read the last local generation selected for that installation. A changed
+installation snapshot does not discard that hint. An explicit previous input
+is optional for direct conversions. Use a fresh output directory outside it.
+
+```sh
+content-convert world INSTALL NEWWORLD.ZEN NEW_WORLD OLD_WORLD/entities
+content-convert base INSTALL NEW_BASE OLD_BASE
+content-convert world-entities WORLD PROVIDER NEW_ENTITIES OLD_ENTITIES
+```
+
+Omit the last argument to do a clean direct conversion. The SDK equivalent is
+`Catalogue::write` or `writeStandalone` with a `BuildInput` containing the
+previous entities directory and the converter revision. Bump that revision
+when a converter setting or a shared dictionary changes how values are encoded.
+The stock importer includes its build stamp, game edition and import scope.
+Standalone input defaults to the authored format revision and provider.
+
+`cook.bin` contains a 64-character SHA-256 stamp binding the world name, grid,
+WENT version, raw WCA1 encoding, converter revision and complete index bytes.
+It is a conversion hint and does not participate in standalone save compatibility.
+An absent, incompatible or damaged hint or directory triggers a clean rebuild.
+For each candidate the converter checks the indexed CRC32 and compares the
+source fields directly with the old bytes using the writer's field order.
+This includes length prefixes, bit-exact floats and any resolved values.
+Matching ranges are copied into new packs without re-encoding. An unreadable
+range is rebuilt from source. No published generation is patched in place.
+
+- Typed blocks depend on kind, cell, ordered owner keys and the component fields.
+  Resource references store names. Renaming a shared reference invalidates
+  every referring block. Replacing mesh or sound bytes under the same name
+  belongs to that resource's importer.
+- Placement pages depend on ordered keys, parent keys, sockets, relative poses
+  and bounds. A parent transform can invalidate a child page in a different cell.
+  Moving an owner changes membership in both cells. Empty groups disappear.
+- The global index is rebuilt for the current source, numeric owner positions,
+  links and defaults. Unrelated row renumbering does not invalidate a range.
+  Outputs include full new files and the standalone archive is packed again.
+  This saves encoding work, not the space required for a second generation.
+
+The conversion summary reports rebuilt, reused, new, changed, damaged and
+removed blocks separately from placement page counts. Retry a failed conversion
+with the same requested destination. A fresh staging directory isolates any
+interrupted write. `gothic-world-catalogue-contract` checks invalidation and
+byte equivalence. `gothic-worldbase-contract` compares a local edit with a clean
+conversion in NEWWORLD and an authored fixture.
+
 ## ZenGin import profiles
 
 [The ZenGin importer](../converters/zengin/Import.cmake) owns the source archives, models, animations, fonts, world and program adapters. [Profile detection](../converters/zengin/profile.cpp) checks regular files in the installation, ignoring ASCII case. `System/Gothic.exe` selects Gothic I and `System/Gothic2.exe` selects Gothic II. Both markers together are an error. For data-only installations the importer checks the directory of `Data/Worlds.vdf` for `WORLD.ZEN` (I) or `NEWWORLD.ZEN` (II). Both entries together are ambiguous. A partial export without any marker retains the Gothic II default.
