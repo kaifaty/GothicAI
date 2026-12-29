@@ -859,6 +859,7 @@ void GameSession::setWorld(std::unique_ptr<World> &&w) {
       visitedWorlds.emplace_back(*wrld);
     }
   inputs.clear();
+  participantBodies.clear();
   wrld = std::move(w);
   if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
     if(auto* sp = mr->storyPrograms())
@@ -874,6 +875,7 @@ std::unique_ptr<World> GameSession::clearWorld() {
       }
     }
   inputs.clear();
+  participantBodies.clear();
   return std::move(wrld);
   }
 
@@ -1025,13 +1027,33 @@ uint32_t GameSession::bindInput(PlayerId id, uint32_t participant, uint32_t part
   for(auto& entry:inputs)
     if(entry.second->slot==id || (participant && entry.second->participant==participant))
       return 0;
+  // Neither a new connection nor an anonymous controller may claim another body.
+  const auto body = npc->entityId();
+  for(const auto& [owner,assigned]:participantBodies)
+    if((owner==participant)!=(assigned==body))
+      return 0;
+  if(participant)
+    participantBodies.emplace(participant,body);
   auto input = std::make_unique<Input>();
   input->slot = id;
   input->participant = participant;
   input->party = party;
-  input->body = npc->entityId();
+  input->body = body;
   const auto source = nextSource++;
   inputs.emplace(source,std::move(input));
+  return source;
+  }
+
+uint32_t GameSession::reconnectInput(PlayerId slot, uint32_t participant, uint32_t party) {
+  const auto prior = participantBodies.find(participant);
+  if(!wrld || prior==participantBodies.end() || wrld->player(slot))
+    return 0;
+  auto* npc = wrld->findNpcByEntityId(prior->second);
+  if(!npc || npc->isPlayer() || npc->inTransit() || !wrld->assignPlayer(slot,*npc))
+    return 0;
+  const auto source = bindInput(slot,participant,party);
+  if(!source)
+    wrld->releasePlayer(slot);
   return source;
   }
 

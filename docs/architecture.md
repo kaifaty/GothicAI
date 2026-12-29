@@ -60,6 +60,22 @@ access, migration limits and an example.
 addressed events. `check-standalone-game` exercises two players in the external
 meadow package and reconnects a participant in a different slot.
 
+### Rejoining a server world
+
+**How it works now.** The first successful binding with a nonzero participant
+reserves that NPC's entity ID for the participant. Disconnect releases the
+slot and lets a conscious NPC resume its AI routine. Call
+`reconnectInput(freeSlot, participant, party)` with the authenticated participant
+and current party. The server finds the existing NPC and returns a fresh input
+source. Unknown participants, unavailable bodies, occupied slots and duplicate
+joins return zero. Single-player and unowned movement bindings need no roster.
+
+**Limits.** The roster belongs to the current world in memory. Detaching the
+world clears it. Save and restart recovery are still pending in #2801.
+
+**Plan and log.** M12 starts with `check-standalone-game` rejoining two players
+in reverse order, checking their original bodies, NPC count and stale sources.
+
 ### Fixed-step RPG server sessions
 
 **How it works now.** Create a [GameSession](../Jivat/common/game/gamesession.h) with headless resources and `Mode::Server`. The host calls `advanceServer` with elapsed milliseconds from its own clock. Each 16 ms step waits for the physics readiness check, invokes the host's ordered command batch once, then advances the clock, rules, world, mods and animation. A missed terrain deadline consumes no commands. At most four steps run per call. Longer stalls drop excess whole steps and retain the fraction below 16 ms.

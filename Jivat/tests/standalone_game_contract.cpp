@@ -651,10 +651,23 @@ void testServerInputs(Gothic& gothic) {
     }
   CHECK(distance(*first, stopped) > 20.f);
   const auto released = first->position();
+  const auto count = world->npcCount();
+  CHECK(!session.reconnectInput(p2,11,7));
+  CHECK(!world->player(p2) && world->player(p1)==first);
   CHECK(session.disconnectInput(one));
-  CHECK(world->assignPlayer(p2, *second));
-  // Player 11 reconnects in player 22's former slot and controls a different body.
-  const auto replacement = session.bindInput(p2, 11, 8);
+  CHECK(!first->isPlayer() && !second->isPlayer());
+  CHECK(!session.reconnectInput(p1,99,7));
+  CHECK(world->assignPlayer(p2,*second));
+  CHECK(!session.bindInput(p2,11,8) && !session.bindInput(p2));
+  CHECK(world->releasePlayer(p2));
+  // Reverse the join order and swap slots. Each participant keeps their original body.
+  const auto returning = session.reconnectInput(p1,22,7);
+  CHECK(returning && returning!=two && world->player(p1)==second);
+  CHECK(!session.reconnectInput(p1,11,8));
+  const auto replacement = session.reconnectInput(p2,11,8);
+  CHECK(world->player(p2)==first && world->player(p1)==second && world->npcCount()==count);
+  CHECK(!session.reconnectInput(PlayerId(4),11,8));
+  CHECK(session.disconnectInput(returning));
   CHECK(session.dispatchModEvent(replacement, {}, {"empty_game:rejoin",{}}, notify));
   CHECK(state.get("empty_game","rejoined")==modkit::ItemPropValue(true));
   CHECK(replacement && replacement != one && replacement != two);
@@ -668,6 +681,7 @@ void testServerInputs(Gothic& gothic) {
   checkHeroQuery(session, {});
   auto detached = session.clearWorld();
   CHECK(detached && !session.disconnectInput(replacement));
+  CHECK(!session.reconnectInput(p1,11,8));
   }
 
 void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpGameDir, bool solar) {
