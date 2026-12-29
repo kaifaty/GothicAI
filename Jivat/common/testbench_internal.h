@@ -725,6 +725,30 @@ struct ItemTable {
   std::vector<float> steps; // ms
   };
 
+// One blow in frames of a given length (testbench_long_frame.cpp).
+struct LongFrame {
+  struct Blow {
+    std::string   frames;
+    uint32_t      hits=0,damages=0;
+    int32_t       hp=0;
+    uint64_t      ms=0; // the end of the frame that shows it, from the shot or the start of the swing
+    size_t        bone=size_t(-1);
+    Tempest::Vec3 point,impulse;
+    };
+  Npc*          target=nullptr;
+  const void*   arrow=nullptr; // a key only: the arrow may be gone
+  Tempest::Vec3 way,last,from,arrowAt;
+  bool     sword=false,across=false,running=false,fired=false,failed=false;
+  size_t   after=0;
+  uint64_t tick=0,start=0,step=0,steps=0,longest=0;
+  uint32_t hits=0;
+  int32_t  hp=0;
+  float    speed=0; // cm/ms
+  Blow     now;
+  std::map<std::string,Blow> first; // by weapon, in even short frames
+  std::chrono::steady_clock::time_point wall;
+  };
+
 struct Living {
   std::deque<LivingWalker> livingWalkers;
   bool livingFixture=false,livingDebug=false,livingMotion=false,livingMeasuring=false,livingMode=false;
@@ -1925,6 +1949,10 @@ void itemTableWoken(ItemTable& table,World& world,size_t budget,bool weapon,std:
 void itemTableFields(ItemTable& table,World& world);
 bool itemTableCommand(ItemTable& table,const std::vector<std::string>& a,World& w,Npc& pl); // testbench_item_table.cpp: a full table on the way of a weapon
 
+void longFrameArrow(LongFrame& state,const void* arrow,const Tempest::Vec3& at);
+void longFrameFields(LongFrame& state,ItemWake& wake,size_t left,World& world,Npc& player);
+bool longFrameCommand(LongFrame& state,std::deque<uint64_t>& frames,const std::vector<std::string>& a,World& w); // testbench_long_frame.cpp
+
 const char* leanLineName(Aim::LeanLine line);
 bool aimPoint(Npc& n, HitZones::Zone z, bool leg, Tempest::Vec3& out);
 void arrowShot(World& w, Npc& pl, Tempest::Vec3& org, Tempest::Vec3& tgt);
@@ -2091,6 +2119,8 @@ struct Bench : OverlayBench, CameraBench {
 
   ItemWake itemWake;
   ItemTable itemTable;
+  LongFrame longFrame;
+  std::deque<uint64_t> gameFrames; // ms: the lengths of the next frames of the game, instead of the even ones
 
   WaterFilm waterFilm;
   Ice ice;

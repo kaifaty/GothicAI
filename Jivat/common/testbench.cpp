@@ -1114,6 +1114,11 @@ uint64_t TestBench::frameDt(uint64_t dt, bool fixedStep) {
       bench.lagMs = std::max<int64_t>(bench.lagMs,duration_cast<milliseconds>(now-due).count());
     }
   bench.frameMs = fixedStep ? dt : (bench.step*1000)/Fps - ((bench.step-1)*1000)/Fps;
+  if(!bench.gameFrames.empty()) {
+    const auto next=bench.gameFrames.front();
+    bench.gameFrames.pop_front();
+    return next;
+    }
   const auto healingStep=[&](uint64_t step) {
     const auto* world=Gothic::inst().world();
     if(world && bench.healing.test.strikeAt>world->tickCount())
@@ -1396,6 +1401,7 @@ void TestBench::monsterCharacterCollision(const Npc& actor, const Npc* target) {
   }
 
 void TestBench::arrowAt(const void* arrow, float x, float y, float z) {
+  longFrameArrow(bench.longFrame,arrow,{x,y,z});
   if(scenarioPath!=nullptr && bench.started && !bench.done && bench.cloth.clothTrace && arrow==bench.cloth.clothArrow && bench.time<=bench.cloth.clothShotAt+2000) {
     const Vec3 point(x,y,z);
     const auto downstream=Vec3::dotProduct(point-bench.cloth.clothShotTarget,-bench.cloth.clothShotNormal);

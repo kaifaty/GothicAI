@@ -206,6 +206,7 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
     }
   else if(itemWakeCommand(a,w,pl)) return;
   else if(itemTableCommand(bench.itemTable,a,w,pl)) return;
+  else if(longFrameCommand(bench.longFrame,bench.gameFrames,a,w)) return;
   else if(placedItemsCommand(bench.placedItems,a,w,pl,ctrl)) return;
   else if(itemHullsCommand(bench.itemHulls,a,w,pl)) return;
   else if((c=="item" || c=="itemfx") && itemEffectsCommand(a,w,pl)) return;
