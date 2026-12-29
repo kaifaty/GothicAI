@@ -13,6 +13,7 @@ copied by whitelist into the repository's own layout, so the launcher finds ever
   Jivat\build\jivat\           Gothic2Notr.exe and its app-local DLLs
   Jivat\ai_bridge\storygraph\build\ storygraph.exe (native OU reader)
   tools\uv\                              the pinned official uv.exe and its licenses
+  sdk\content\validate.py                portable package reader
   licenses\                              the licenses of everything compiled in or shipped
 The tools archive keeps the original paths of content-convert.exe and the offline storygraph.exe.
 The Microsoft C++ runtime DLLs go beside the executables (app-local, from the Visual Studio redist
@@ -46,7 +47,6 @@ Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $PythonProjects = @('launcher\core', 'server', 'asr-service', 'tts-service', 'libs\chatgpt-auth', 'libs\gothic-common')
 $Game = 'Jivat\build\jivat'
 $Storygraph = 'Jivat\ai_bridge\storygraph\build'
-$LicenseName = '^(licen[cs]e|copying|notice|unlicense)([.\-_].*)?$|\.license$'
 # build-only files, game data, saves, settings, keys, sign-ins, venvs, tests and the internal port briefs
 $Forbidden = '(?i)(\.(pdb|ilk|obj|lib|exp|pyc|pyo|sav|vdf|zen|log)$)' +
     '|(^|\\)(\.env[^\\]*|secrets\.toml|settings\.toml|chatgpt\.json|launcher\.json|ou\.bin|gothic\.dat' +
@@ -98,6 +98,7 @@ foreach ($project in $PythonProjects) {
 $gameDir = Join-Path $Root $Game
 Copy-FromRepo "$Game\Gothic2Notr.exe"
 Copy-FromRepo "$Game\native-catalog-version.txt"
+Copy-FromRepo 'sdk\content\validate.py'
 # NVIDIA's DLSS runtime of a -Dlss build is not ours to give out
 Get-ChildItem -LiteralPath $gameDir -Filter '*.dll' -File | Where-Object { $_.Name -notlike 'nvngx_*' } |
     ForEach-Object { Copy-FromRepo "$Game\$($_.Name)" }
@@ -210,7 +211,7 @@ function Test-X64([string]$Path) {
 function Write-Archive([string]$ArchiveName, [string[]]$RequiredBinaries, [string[]]$RequiredFiles, [string]$PackagedUv) {
     $stage = Join-Path $OutDir $ArchiveName
     # refuse anything private or build-only
-    $files = @(Get-ChildItem -LiteralPath $stage -Recurse -File)
+    $files = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Force)
     $bad = @($files | Where-Object { (Get-Relative $_.FullName $stage) -match $Forbidden })
     if ($bad.Count -gt 0) { throw "not for the archive: $(($bad | ForEach-Object { Get-Relative $_.FullName $stage }) -join ', ')" }
 
@@ -266,6 +267,16 @@ function Write-Archive([string]$ArchiveName, [string[]]$RequiredBinaries, [strin
         uv = $PackagedUv
         files = $entries.Count
         binaries = $binaries
+        # Preserve the file count and binary dependency records. Cover scripts and notices too.
+        resources = @(
+            foreach ($file in @($files | Where-Object { $_.Extension -notin '.exe', '.dll' })) {
+                [ordered]@{
+                    path = (Get-Relative $file.FullName $stage).Replace('\', '/')
+                    bytes = $file.Length
+                    sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                }
+            }
+        )
         licenses = @($licenses | ForEach-Object { $_.Replace('\', '/') })
         verified = 'built and unit-tested on windows-2022; gameplay, graphics and microphone not yet tested on a real PC'
     }
@@ -292,6 +303,8 @@ try {
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     $checksums = Join-Path $packageWork 'SHA256SUMS'
     [System.IO.File]::WriteAllLines($checksums, [string[]]$sums, $utf8)
+    & python -I (Join-Path $PSScriptRoot '..\check_release_archives.py') $packageWork $Name
+    if ($LASTEXITCODE) { throw 'release archive validation failed' }
     Move-Item -LiteralPath ($outputs + $checksums) -Destination $OutDir -Force
 } finally {
     Remove-Item -LiteralPath $packageWork -Recurse -Force

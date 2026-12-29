@@ -86,7 +86,10 @@ def tree(tmp_path):
     write(root, "Jivat/build/jivat/native-catalog-version.txt", "7\n")
     elf(root / "Jivat/build/jivat/content-convert")
     elf(root / "Jivat/build/jivat/gothic2-import")
-    write(root, "Jivat/build/jivat/content-validate.py")
+    reader = root / "sdk/content/validate.py"
+    reader.parent.mkdir(parents=True)
+    shutil.copyfile(SCRIPT.parents[2] / "sdk/content/validate.py", reader)
+    shutil.copyfile(reader, root / "Jivat/build/jivat/content-validate.py")
     elf(root / "Jivat/build/jivat/engine-platform-link")
     elf(root / "Jivat/build/jivat/engine-island")
     elf(root / "Jivat/build/jivat/gothic-body-runner")
@@ -127,6 +130,8 @@ def test_packs_the_game_with_its_manifest_and_checksums(tree):
         assert json.loads(archive.extractfile(graph_reader).read()[4:])["native_ou"] is True
         engine = "GothicAI-test/Jivat/build/jivat/"
         assert archive.extractfile(engine + "native-catalog-version.txt").read() == b"7\n"
+        reader = "sdk/content/validate.py"
+        assert archive.extractfile(f"GothicAI-test/{reader}").read() == (tree / reader).read_bytes()
     assert {name.removeprefix(engine) for name in members if name.startswith(engine)} == {
         "Gothic2Notr", "native-catalog-version.txt",
     }
@@ -182,7 +187,8 @@ def test_packs_the_game_with_its_manifest_and_checksums(tree):
      "Gothic2Notr needs libstdc++ (GLIBCXX_3.4.30)"),
     (lambda root: elf(root / "Jivat/build/jivat/Gothic2Notr", machine="AArch64"),
      "not an x86-64 binary: Jivat/build/jivat/Gothic2Notr"),
-], ids=["forbidden-file", "foreign-library", "glibc-2.36", "glibcxx", "aarch64"])
+    (lambda root: write(root, "Jivat/build/jivat/content-validate.py"), "stale reader"),
+], ids=["forbidden-file", "foreign-library", "glibc-2.36", "glibcxx", "aarch64", "stale-reader"])
 def test_refuses(tree, spoil, refusal):
     spoil(tree)
     result = package(tree)
