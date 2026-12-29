@@ -20,6 +20,34 @@ Use the game's namespace for new registrations. Check each destination schema. F
 
 The [native libraries](native/cmake/offline/CMakeLists.txt) provide these shared codecs. Structural validation does not load Jivat, execute programs or establish that a codec can represent every source variant.
 
+## The Gothic I sample
+
+[Old Camp](../../docs/asset-migration-converter.md#gothic-i-old-camp-sample) uses SDK schema 1 with
+stable `gothic1:` IDs. The manifest binds a world-space scene and a separately positioned resident.
+The resident transform comes from the startup insertion waypoint. The routine supplies the two
+centres for selecting nearby objects and triangle centroids within five metres.
+
+The v1 JSON resources expose the selected records together for offline inspection. The local
+mesh indices address compact arrays with per-corner normals and UVs. They must never be used
+as full world vertex IDs. Unlike a complete native base, the sample cannot regenerate world
+chunks, programs or a whole dialogue library.
+
+| Resource | Bindings |
+|---|---|
+| `scene` | Spawn and routine waypoints, edge, object positions, world and item triangles. The item visual selects its compiled mesh. Each triangle indexes its own mesh's material table. |
+| `animation` | The resident visual selects the shared rig. Parent indices and column-major local matrices describe the hierarchy. Root translation is separate. Samples are frame-major in track order with translation followed by quaternion xyzw. Positions use SDK centimetres and reflected X. |
+| `story_ru` | The program digest identifies the NPC, item, schedule and dialogue symbols. Each activity carries start hour, start minute, end hour and end minute. Pair each zero-based output block with the library digest. The reader decodes Windows-1251 once during import. |
+| `report`, `scope` | Provider completion and the profile's interpretation limits. Both belong to the optional `gothic1:sample` extension. |
+
+The importer reads the NPC, item and information initializers by class and symbol. The offer
+requires knowledge of an earlier conversation. The first response starts the task, transfers
+100 ore to the hero and records the day. The other responses leave task status unchanged.
+For the two outcome predicates the importer evaluates a bounded instruction sequence using
+the recorded day as zero. A running task permits delivery with the item on days zero and one.
+From day two it exposes the timeout instead. The success handler transfers one item back,
+marks success and grants 200 XP. Its third output depends on guild membership. These are
+observed script effects for this edition, not general SDK rules.
+
 ## The Gothic II package
 
 The [producer](../../converters/gothic2/package.py) places the combined base in `base/` and the separate video base in `videos/`. Each keeps its own index and identity. The optional `gothic2:combined` v1 extension lists the selected profile and resource IDs. A generic reader can validate the graph. A Gothic II consumer also needs to interpret the base, program, dialogue and media records.
