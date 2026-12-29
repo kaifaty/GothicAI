@@ -19,21 +19,12 @@ def _stakes(dialogue: DialogueManager, npc: str) -> float:
     # Imported here because the extensions themselves use DialogueManager.
     from .bounty import Bounty
     from .deals import Deals
-    from .witnesses import KEPT_MIN, Witnesses
+    from .witnesses import Witnesses
 
     stakes = 0.0
     for extension in dialogue.extensions:
         if isinstance(extension, Witnesses) and extension.cover_enabled:
-            now = extension._now()
-            for fact in extension.chronicle.facts("testimony"):
-                if (
-                    fact.get("witness") == npc and fact.get("cover")
-                    and (not now or now - int(fact.get("minute", 0)) <= KEPT_MIN)
-                ):
-                    stakes = max(stakes, 1.5 if fact.get("crime_saw") else 1.0)
-            for cover in extension._covers():
-                if cover.get("npc") == npc:
-                    stakes = max(stakes, 1.5 if cover.get("crime") else 1.0)
+            stakes = max(stakes, extension.cover_stakes(npc))
         elif isinstance(extension, Bounty):
             tier = extension.tier(npc)
             if tier and any(not extension.revealed(npc, secret) for secret in tier["secrets"]):
