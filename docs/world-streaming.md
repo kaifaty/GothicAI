@@ -189,6 +189,15 @@ Its capacity is at most half the stream byte limit because the reservation also
 charges decoded storage. Idle buffers yield to new reservations and world changes.
 Device fences can keep decoded data alive without pinning a buffer or file.
 
+**Encoding.** WCA1 archives and WCL1 layers store independent raw records.
+The footer magic selects the format. There is no per-block codec byte or switch.
+The reader rejects unknown formats, unequal stored and decoded lengths, and
+records larger than 256 MiB before allocating a payload. It checks the directory
+CRC32 and each requested block's CRC32. A stream job reserves twice the block
+length plus one `Entry` per owner for the input and decoded data.
+The [codec comparison](https://github.com/kaifaty/GothicAI/issues/2870)
+found insufficient latency savings to justify compressed blocks.
+
 **Checks and limits.** The world catalogue contract covers sharing, cancellation,
 split frame budgets, CRC failure, short reads and delayed completion across worlds.
 The process accepts up to 128 simultaneous component file handles, including
@@ -250,6 +259,11 @@ Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
 ## Plan and log
+
+2026-12-29 — [Stage 20.6](https://github.com/kaifaty/GothicAI/issues/2870)
+retained raw records after comparing cold and warm publication latency.
+The [measurement log](../reports/engine/2026-12-20-world-components/implementation.md#206-стоимость-сжатия-блоков-компонентов)
+covers linear and random access.
 
 2026-12-29 — [Stage 20.5](https://github.com/kaifaty/GothicAI/issues/2869)
 introduced offline regional deltas, cross-world pickup identity and ZIP integrity
