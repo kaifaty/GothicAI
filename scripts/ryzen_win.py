@@ -945,7 +945,7 @@ def cmd_island(args: argparse.Namespace) -> int:
             try:
                 run_ps(host, stop, check=True, capture=False, timeout=90)
             except (OSError, subprocess.SubprocessError):
-                print(f"island ({host}): an ETW session may still write to {run_dir}", file=sys.stderr)
+                print(f"island ({host}): the ETW session of {run_dir} may still be running", file=sys.stderr)
         if slot_lock is not None:
             slot_lock.release()
         try:
