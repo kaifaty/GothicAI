@@ -45,7 +45,7 @@ jobs:
   build-and-test:
     name: Linux C++ build & contract tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 210
+    timeout-minutes: 60
     env:
       CCACHE_NOHASHDIR: "true"
       CCACHE_COMPRESS: "true"
@@ -596,41 +596,3 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
-
-      - name: Repeat the unmodified World contract across four builds
-        if: github.event_name == 'pull_request' && github.head_ref == 'codex/je-poolstats-01a2'
-        run: |
-          set -euo pipefail
-          build=Jivat/build
-          bin="$build/jivat/gothic-world-npcid-contract"
-          base=$(git cat-file -p HEAD | awk '/^parent / {if (++n == 1) print $2} END {if(n!=2) exit 1}')
-          echo "BASE $base"
-          git fetch --no-tags --depth=1 origin "$base"
-          for sha in 681c0c01b8ecb9e2eee4a51de87625636b37e6ae b92537a568f7313143e32e4c204e25824be0aac7 abd2461728f3ff281e5a788171bc0e5feb524d25 358bea917a35e3fb5cc763cada8ddf50037135dd 1dd438b63bad9e608d4b385c31237c4f1f34425e; do
-            git fetch --no-tags --depth=2 origin "$sha"
-          done
-          compile() {
-            local label=$1
-            shift
-            git restore --source="$base" --staged --worktree -- Jivat
-            for sha in "$@"; do
-              git diff --full-index "$sha^" "$sha" -- Jivat | git apply --3way
-            done
-            git diff --exit-code "$base" -- Jivat/tests/world_npcid_contract.cpp
-            cmake -S Jivat -B "$build"
-            cmake --build "$build" --target gothic-world-npcid-contract
-            cp "$bin" "$bin-$label"
-          }
-          compile before
-          compile tree b92537a568f7313143e32e4c204e25824be0aac7
-          compile grass 358bea917a35e3fb5cc763cada8ddf50037135dd
-          compile combined 681c0c01b8ecb9e2eee4a51de87625636b37e6ae b92537a568f7313143e32e4c204e25824be0aac7 abd2461728f3ff281e5a788171bc0e5feb524d25 358bea917a35e3fb5cc763cada8ddf50037135dd 1dd438b63bad9e608d4b385c31237c4f1f34425e
-          cpu=$(python3 -c "import os; print(min(os.sched_getaffinity(0)))")
-          for i in {1..6}; do
-            for label in before tree grass combined combined grass tree before; do
-              taskset -c "$cpu" "$bin-$label" > "$RUNNER_TEMP/npc.log" 2>&1 || { tail -40 "$RUNNER_TEMP/npc.log"; exit 1; }
-              grep -E '^BENCH tick_.* N=10000 ' "$RUNNER_TEMP/npc.log" > "$RUNNER_TEMP/ticks"
-              test "$(wc -l < "$RUNNER_TEMP/ticks")" = 2
-              sed "s/^/SAMPLE $label /" "$RUNNER_TEMP/ticks"
-            done
-          done
