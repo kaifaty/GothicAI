@@ -203,11 +203,12 @@ struct WaterPortDef final {
   bool        persistent = false;
   };
 
-inline constexpr size_t kMaxWaterBodiesPerWorld  = 256;
-inline constexpr size_t kMaxWaterSourcesPerWorld = 512;
-inline constexpr size_t kMaxWaterSinksPerWorld   = 512;
-inline constexpr size_t kMaxWaterPortsPerBody    = 32;
-inline constexpr size_t kMaxWaterIdLength        = 256;
+inline constexpr size_t kMaxWaterBodiesPerWorld   = 256;
+inline constexpr size_t kMaxWaterSourcesPerWorld  = 512;
+inline constexpr size_t kMaxWaterSinksPerWorld    = 512;
+inline constexpr size_t kMaxWaterPortsPerBody     = 32;
+inline constexpr size_t kMaxWaterBodyOverlapDepth = 16;
+inline constexpr size_t kMaxWaterIdLength         = 256;
 inline constexpr float  kMaxWaterFlowCmS         = 1.0e5f;
 inline constexpr float  kMaxWaterRateCmS         = 1.0e5f;
 inline constexpr float  kMaxWaterViscosity       = 1.0e4f;

@@ -24,6 +24,7 @@ MAX_WATER_BODIES_PER_WORLD = 256
 MAX_WATER_SOURCES_PER_WORLD = 512
 MAX_WATER_SINKS_PER_WORLD = 512
 MAX_WATER_PORTS_PER_BODY = 32
+MAX_WATER_BODY_OVERLAP_DEPTH = 16
 MAX_WATER_ID_LEN = 256
 MAX_WATER_COORD_CM = 1000000.0
 MAX_WATER_FLOW_CM_S = 100000.0
@@ -493,6 +494,7 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
         water_path = f"$.worlds[{w_idx}].water"
 
         body_ids: set[str] = set()
+        overlap_boxes: list[tuple[int, float, float, float, float, float, float]] = []
         bodies = water.get("bodies", [])
         if isinstance(bodies, list):
             if len(bodies) > MAX_WATER_BODIES_PER_WORLD:
@@ -656,6 +658,52 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
                             errors.append(
                                 f"{label}: {b_path}.level: value {level_lvl} must be in [{min_lvl}, {max_lvl}]"
                             )
+
+                if center_vec is not None and vertical_half_span is not None and max_lvl is not None:
+                    cx, cy, cz = center_vec
+                    floor_y = cy - vertical_half_span
+                    top_y = cy + vertical_half_span
+                    min_x = max_x = min_z = max_z = None
+                    max_y = top_y if shape == "sphere" else max(top_y, max_lvl)
+                    if shape == "box" and half_extents_vec is not None:
+                        hx, _, hz = half_extents_vec
+                        min_x, max_x = cx - hx, cx + hx
+                        min_z, max_z = cz - hz, cz + hz
+                    elif shape in ("cylinder", "sphere") and _is_finite_number(body.get("radius")) and body["radius"] > 0:
+                        rad = float(body["radius"])
+                        min_x, max_x = cx - rad, cx + rad
+                        min_z, max_z = cz - rad, cz + rad
+                    if min_x is not None and max_x is not None and min_z is not None and max_z is not None:
+                        if max_lvl >= floor_y and max_x > min_x and max_y > floor_y and max_z > min_z:
+                            overlap_boxes.append((b_idx, min_x, max_x, floor_y, max_y, min_z, max_z))
+
+            if len(overlap_boxes) > MAX_WATER_BODY_OVERLAP_DEPTH:
+                reported_overlap = False
+                for box_i in overlap_boxes:
+                    if reported_overlap:
+                        break
+                    x = box_i[1]
+                    active_x = [b for b in overlap_boxes if b[1] <= x < b[2]]
+                    if len(active_x) <= MAX_WATER_BODY_OVERLAP_DEPTH:
+                        continue
+                    for box_a in active_x:
+                        if reported_overlap:
+                            break
+                        z = box_a[5]
+                        active_xz = [b for b in active_x if b[5] <= z < b[6]]
+                        if len(active_xz) <= MAX_WATER_BODY_OVERLAP_DEPTH:
+                            continue
+                        for box_b in active_xz:
+                            y = box_b[3]
+                            overlapping = [b[0] for b in active_xz if b[3] <= y < b[4]]
+                            if len(overlapping) > MAX_WATER_BODY_OVERLAP_DEPTH:
+                                max_body_idx = max(overlapping)
+                                errors.append(
+                                    f"{label}: {water_path}.bodies[{max_body_idx}]: "
+                                    f"exceeds maximum overlapping water-body depth ({MAX_WATER_BODY_OVERLAP_DEPTH})"
+                                )
+                                reported_overlap = True
+                                break
 
         port_counts_by_body: dict[str, int] = {}
         for kind_key, singular, max_count in (

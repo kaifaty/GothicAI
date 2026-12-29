@@ -824,6 +824,13 @@ def _exceed_ports_per_body(doc: dict[str, Any]) -> None:
     doc["worlds"][0]["water"]["sinks"] = []
 
 
+def _exceed_overlapping_bodies(doc: dict[str, Any]) -> None:
+    base = doc["worlds"][0]["water"]["bodies"][0]
+    doc["worlds"][0]["water"]["bodies"] = [{**base, "id": f"water_test:ov{i}"} for i in range(17)]
+    doc["worlds"][0]["water"]["sources"] = []
+    doc["worlds"][0]["water"]["sinks"] = []
+
+
 WATER_ERROR_CASES: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
     ("negative_viscosity", _mutate_body("viscosity", -0.5), "$.worlds[0].water.bodies[0].viscosity"),
     ("negative_recovery_rate", _mutate_body("recovery_rate", -1.0), "$.worlds[0].water.bodies[0].recovery_rate"),
@@ -949,6 +956,7 @@ WATER_ERROR_CASES: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
     ("too_many_sources", _exceed_ports("sources"), "$.worlds[0].water.sources"),
     ("too_many_sinks", _exceed_ports("sinks"), "$.worlds[0].water.sinks"),
     ("too_many_ports_per_body", _exceed_ports_per_body, "$.worlds[0].water.sources[32].body_id"),
+    ("too_many_overlapping_bodies", _exceed_overlapping_bodies, "$.worlds[0].water.bodies[16]"),
     ("overlong_body_id", _mutate_body("id", "water_test:" + "a" * 260), "$.worlds[0].water.bodies[0].id"),
     ("overlong_port_id", _mutate_port("sources", "id", "water_test:" + "p" * 260), "$.worlds[0].water.sources[0].id"),
 ]
@@ -968,6 +976,33 @@ def test_world_water_validation_errors_report_file_and_field_path(
     assert any("data/worlds.json" in err and expected_field_path in err for err in errs), (
         f"{case_id}: expected error with file 'data/worlds.json' and field {expected_field_path!r}, got {errs!r}"
     )
+
+
+def test_world_water_overlap_depth_boundaries(tmp_path: Path) -> None:
+    # 16 overlapping bodies pass, and 32 vertically separated bodies pass
+    doc_16 = _make_base_water_world()
+    base = doc_16["worlds"][0]["water"]["bodies"][0]
+    doc_16["worlds"][0]["water"]["bodies"] = [{**base, "id": f"water_test:ov{i}"} for i in range(16)]
+    doc_16["worlds"][0]["water"]["sources"] = []
+    doc_16["worlds"][0]["water"]["sinks"] = []
+    assert _validate_water_mod(tmp_path / "ov16", doc_16) == []
+
+    doc_32_y = _make_base_water_world()
+    doc_32_y["worlds"][0]["water"]["bodies"] = [
+        {
+            "id": f"water_test:y{i}",
+            "shape": "box",
+            "center": [0, 50 + i * 300, 0],
+            "half_extents": [500, 50, 500],
+            "min_level": 0 + i * 300,
+            "max_level": 100 + i * 300,
+            "level": 50 + i * 300,
+        }
+        for i in range(32)
+    ]
+    doc_32_y["worlds"][0]["water"]["sources"] = []
+    doc_32_y["worlds"][0]["water"]["sinks"] = []
+    assert _validate_water_mod(tmp_path / "y32", doc_32_y) == []
 
 
 def test_sluice_gate_demo_validates_with_validate_mod_schemas() -> None:

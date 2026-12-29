@@ -973,6 +973,46 @@ void testPhysicsWaterVolumes() {
     CHECK(!bvhVols.overlapsChangedAabb(revBefore, {-10.f, 0.f, 123000.f - 10.f}, {10.f, 150.f, 123000.f + 10.f}));
   }
 
+  // 1o. PRRT_kwDOVE4YF87KLdxV: 256 overlapping bodies with inflated maxLevel and varying/dry
+  //     current levels maintain tight current-surface BVH bounds and maxSurfaceY pruning.
+  {
+    WaterVolumes overlapBvhVols;
+    std::vector<WaterVolumes::Body> stacked(256);
+    for(size_t i = 0; i < 256; ++i) {
+      stacked[i].id           = "phys:ov_" + std::to_string(i);
+      stacked[i].shape        = WaterVolumes::Shape::Box;
+      stacked[i].center       = {0.f, 100.f, 0.f};
+      stacked[i].halfExtents  = {2000.f, 100.f, 2000.f}; // floorY = 0
+      stacked[i].minLevel     = -500.f;
+      stacked[i].maxLevel     = 50000.f;
+      stacked[i].defaultLevel = 50.f + float(i); // highest is index 255 at y=305
+      stacked[i].level        = stacked[i].defaultLevel;
+      }
+    overlapBvhVols.setBodiesAndPorts(std::move(stacked), {}, {});
+
+    const auto surfHit = overlapBvhVols.surfaceAt(0.f, 290.f, 0.f, 60.f);
+    CHECK(surfHit.insideHoriz && surfHit.bodyIndex == 255 && std::fabs(surfHit.surfaceY - 305.f) < 1e-3f);
+    const auto sampHit = overlapBvhVols.sample({0.f, 200.f, 0.f});
+    CHECK(sampHit.submerged && sampHit.bodyIndex == 255 && std::fabs(sampHit.surfaceY - 305.f) < 1e-3f);
+    // Above current max surface (305), despite inflated maxLevel=50000
+    CHECK(!overlapBvhVols.surfaceAt(0.f, 400.f, 0.f, 60.f).insideHoriz);
+    CHECK(!overlapBvhVols.mayMeet(0.f, 0.f, 350.f));
+    CHECK(!overlapBvhVols.overlapsAabb({-10.f, 350.f, -10.f}, {10.f, 400.f, 10.f}));
+
+    // Lower highest body completely dry (< floorY = 0): next highest (254 at 304) becomes winner,
+    // and raising 255 back to 310 updates BVH active bounds immediately.
+    const uint64_t revPreDry = overlapBvhVols.revision();
+    CHECK(overlapBvhVols.setBodyLevel("phys:ov_255", -100.f));
+    const auto nextHit = overlapBvhVols.surfaceAt(0.f, 290.f, 0.f, 60.f);
+    CHECK(nextHit.insideHoriz && nextHit.bodyIndex == 254 && std::fabs(nextHit.surfaceY - 304.f) < 1e-3f);
+    CHECK(!overlapBvhVols.overlapsChangedAabb(revPreDry, {-10.f, 10.f, -10.f}, {10.f, 100.f, 10.f}));
+    const uint64_t revPreRaise = overlapBvhVols.revision();
+    CHECK(overlapBvhVols.setBodyLevel("phys:ov_255", 310.f));
+    const auto raisedHit = overlapBvhVols.surfaceAt(0.f, 290.f, 0.f, 60.f);
+    CHECK(raisedHit.insideHoriz && raisedHit.bodyIndex == 255 && std::fabs(raisedHit.surfaceY - 310.f) < 1e-3f);
+    CHECK(overlapBvhVols.overlapsChangedAabb(revPreRaise, {-10.f, 10.f, -10.f}, {10.f, 100.f, 10.f}));
+  }
+
   std::cout << "PASS: physics WaterVolumes (waterRay, ceiling occlusion, flow, viscosity, sleep wake & sweep)\n";
   }
 
@@ -1868,6 +1908,38 @@ void testValidationErrorsFileAndField() {
       }
     perBodyJson += R"(]}}]})";
     expectLoadFail("too_many_ports_per_body", perBodyJson, "data/worlds.json", "worlds[0].water.sources[32].body_id");
+  }
+
+  // PRRT_kwDOVE4YF87KLdxV: overlapping water-body depth <= 16 at any 3D point;
+  // 17 overlapping bodies fail with file + field, 16 overlapping & 32 vertically disjoint pass.
+  {
+    auto buildStackedJson = [](int count, float yStride) {
+      std::string json = R"({"worlds":[{"id":"wval:w","water":{"bodies":[)";
+      for(int i = 0; i < count; ++i) {
+        if(i > 0)
+          json += ",";
+        const float cy = 50.f + float(i) * yStride;
+        json += R"({"id":"wval:ov)" + std::to_string(i) +
+                R"(","shape":"box","center":[0,)" + std::to_string(cy) +
+                R"(,0],"half_extents":[500,50,500],"level":)" + std::to_string(cy) + R"(})";
+        }
+      json += R"(]}}]})";
+      return json;
+      };
+
+    expectLoadFail("too_many_overlapping_bodies",
+                   buildStackedJson(17, 0.f),
+                   "data/worlds.json",
+                   "worlds[0].water.bodies[16]");
+
+    modkit::ContentRegistry okOverlapReg;
+    std::string err;
+    CHECK(okOverlapReg.loadDataJson("wval", buildStackedJson(16, 0.f), err, "data/worlds.json"));
+    CHECK(okOverlapReg.freeze(err));
+
+    modkit::ContentRegistry okDisjointYReg;
+    CHECK(okDisjointYReg.loadDataJson("wval", buildStackedJson(32, 200.f), err, "data/worlds.json"));
+    CHECK(okDisjointYReg.freeze(err));
   }
 
   std::cout << "PASS: validation errors report both file path and exact field path\n";

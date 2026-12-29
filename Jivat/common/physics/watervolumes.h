@@ -3,6 +3,7 @@
 #include <Tempest/Point>
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -172,17 +173,26 @@ class WaterVolumes final {
       };
 
     struct BodyBvhNode final {
-      Tempest::Vec3 minCm = {};
-      Tempest::Vec3 maxCm = {};
-      uint32_t      left  = 0;
-      uint32_t      right = 0;
-      uint32_t      count = 0;
+      Tempest::Vec3 minCm       = {};
+      Tempest::Vec3 maxCm       = {};
+      float         minFloorY   = std::numeric_limits<float>::infinity();
+      float         maxSurfaceY = -std::numeric_limits<float>::infinity();
+      uint64_t      maxRevision = 0;
+      uint32_t      parent      = UINT32_MAX;
+      uint32_t      left        = 0;
+      uint32_t      right       = 0;
+      uint32_t      count       = 0;
+      bool          hasActive   = false;
       };
 
     static constexpr size_t kRevGridDimXZ = 16;
     static constexpr size_t kRevGridDimY  = 8;
 
     void          rebuildRevisionGrid();
+    void          assignLeafBvhBounds(uint32_t nodeIdx);
+    void          mergeInternalBvhNode(uint32_t nodeIdx);
+    void          refitBvhNodeAndAncestors(size_t bodyIdx);
+    void          refitAllBvhNodes();
     void          mixBodyRevision(size_t bodyIdx, uint64_t bodyRev);
     void          updateBodyRevision(size_t bodyIdx, uint64_t prevRev, uint64_t nextRev);
     void          updateBodyFlowFlag(size_t bodyIdx);
@@ -202,6 +212,7 @@ class WaterVolumes final {
     std::vector<uint64_t>            cellRevisions_;
     std::vector<BodyBvhNode>         bodyBvhNodes_;
     std::vector<uint32_t>            bodyBvhOrder_;
+    std::vector<uint32_t>            bodyToBvhNode_;
     Tempest::Vec3                    paddedMinCm_   = {};
     Tempest::Vec3                    paddedMaxCm_   = {};
     Tempest::Vec3                    bodyMinCm_     = {};

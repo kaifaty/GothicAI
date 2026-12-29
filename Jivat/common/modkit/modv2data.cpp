@@ -2579,6 +2579,17 @@ bool validateWorldWaterDef(const WorldWaterDef& w, size_t worldIdx,
     }
   std::unordered_set<std::string_view> bodyIds;
   bodyIds.reserve(w.bodies.size());
+  struct WaterOverlapBox final {
+    size_t bodyIdx = 0;
+    float  minX    = 0.f;
+    float  maxX    = 0.f;
+    float  minY    = 0.f;
+    float  maxY    = 0.f;
+    float  minZ    = 0.f;
+    float  maxZ    = 0.f;
+    };
+  std::vector<WaterOverlapBox> overlapBoxes;
+  overlapBoxes.reserve(w.bodies.size());
   for(size_t i = 0; i < w.bodies.size(); ++i) {
     const auto& b = w.bodies[i];
     const std::string prefix = wPrefix + ".bodies[" + std::to_string(i) + "]";
@@ -2587,6 +2598,88 @@ bool validateWorldWaterDef(const WorldWaterDef& w, size_t worldIdx,
     if(!bodyIds.insert(b.id).second) {
       error = formatWaterError(filePath, prefix + ".id", "duplicate water body id '" + b.id + "'");
       return false;
+      }
+    WaterOverlapBox box;
+    box.bodyIdx = i;
+    float floorY = 0.f;
+    float topY   = 0.f;
+    switch(b.shape) {
+      case WaterBodyShape::Box:
+        box.minX = b.center.x - b.halfExtents.x;
+        box.maxX = b.center.x + b.halfExtents.x;
+        box.minZ = b.center.z - b.halfExtents.z;
+        box.maxZ = b.center.z + b.halfExtents.z;
+        floorY   = b.center.y - b.halfExtents.y;
+        topY     = b.center.y + b.halfExtents.y;
+        box.minY = floorY;
+        box.maxY = std::max(topY, b.maxLevel);
+        break;
+      case WaterBodyShape::Cylinder:
+        box.minX = b.center.x - b.radius;
+        box.maxX = b.center.x + b.radius;
+        box.minZ = b.center.z - b.radius;
+        box.maxZ = b.center.z + b.radius;
+        floorY   = b.center.y - b.halfHeight;
+        topY     = b.center.y + b.halfHeight;
+        box.minY = floorY;
+        box.maxY = std::max(topY, b.maxLevel);
+        break;
+      case WaterBodyShape::Sphere:
+        box.minX = b.center.x - b.radius;
+        box.maxX = b.center.x + b.radius;
+        box.minZ = b.center.z - b.radius;
+        box.maxZ = b.center.z + b.radius;
+        floorY   = b.center.y - b.radius;
+        topY     = b.center.y + b.radius;
+        box.minY = floorY;
+        box.maxY = topY;
+        break;
+      }
+    if(b.maxLevel >= floorY && box.maxX > box.minX && box.maxY > box.minY && box.maxZ > box.minZ)
+      overlapBoxes.push_back(box);
+    }
+
+  if(overlapBoxes.size() > kMaxWaterBodyOverlapDepth) {
+    std::vector<size_t> activeX;
+    std::vector<size_t> activeXZ;
+    activeX.reserve(overlapBoxes.size());
+    activeXZ.reserve(overlapBoxes.size());
+    for(size_t i = 0; i < overlapBoxes.size(); ++i) {
+      const float x = overlapBoxes[i].minX;
+      activeX.clear();
+      for(size_t j = 0; j < overlapBoxes.size(); ++j) {
+        if(overlapBoxes[j].minX <= x && x < overlapBoxes[j].maxX)
+          activeX.push_back(j);
+        }
+      if(activeX.size() <= kMaxWaterBodyOverlapDepth)
+        continue;
+      for(const size_t a : activeX) {
+        const float z = overlapBoxes[a].minZ;
+        activeXZ.clear();
+        for(const size_t j : activeX) {
+          if(overlapBoxes[j].minZ <= z && z < overlapBoxes[j].maxZ)
+            activeXZ.push_back(j);
+          }
+        if(activeXZ.size() <= kMaxWaterBodyOverlapDepth)
+          continue;
+        for(const size_t bIdx : activeXZ) {
+          const float y = overlapBoxes[bIdx].minY;
+          size_t overlapCount = 0;
+          size_t maxBodyIdx   = 0;
+          for(const size_t k : activeXZ) {
+            if(overlapBoxes[k].minY <= y && y < overlapBoxes[k].maxY) {
+              ++overlapCount;
+              maxBodyIdx = std::max(maxBodyIdx, overlapBoxes[k].bodyIdx);
+              }
+            }
+          if(overlapCount > kMaxWaterBodyOverlapDepth) {
+            error = formatWaterError(
+                filePath, wPrefix + ".bodies[" + std::to_string(maxBodyIdx) + "]",
+                "exceeds maximum overlapping water-body depth (" + std::to_string(kMaxWaterBodyOverlapDepth) + ")");
+            return false;
+            }
+          }
+        }
       }
     }
 
