@@ -7,6 +7,7 @@
 #include <Tempest/Vec>
 
 #include "graphics/riverstate.h"
+#include "graphics/watersplash.h"
 #include "physics/livewater.h"
 #include "resourcetypes.h"
 
@@ -122,6 +123,9 @@ class WaterSolver final {
     // Where drops fly since the last call, a few frames late.
     std::vector<Spray> takeSpray() { return std::exchange(sprayed, {}); }
 
+    // Foam that a splash leaves, from the next step on.
+    void addFoam(const WaterSplash::Foam& foam);
+
     // Share of the solver in the visible level this far from the camera along x or z, whichever is more. The rest is
     // the steady river, else the map, so that neither the rim nor a strip that has just come in shows
     // (water_solver_view.glsl has the same).
@@ -177,6 +181,7 @@ class WaterSolver final {
     void allocate();
     void release();
 
+    static constexpr size_t MaxSplashed = 16;
     static constexpr size_t MaxPushed = 2u*LiveWater::MaxBodies*4u*4u; // blocks the bodies of two frames reach, each 4 m wide at most
 
     std::shared_ptr<const WaterMap> map;
@@ -218,10 +223,11 @@ class WaterSolver final {
       Tempest::StorageBuffer        bodies, reach; // displaced water and the blocks it reaches
       Tempest::StorageBuffer        asked, cells;
       std::vector<LiveWater::Block> blocks;        // on their way back in cells
-      Tempest::StorageBuffer        spray;
+      Tempest::StorageBuffer        spray, splashes;
       bool                          hasSpray = false;
       };
     LiveFrame                       liveFrames[ResourceTypes::MaxFramesInFlight];
     std::vector<LiveWater::Cells>   answer;
     std::vector<Spray>              sprayed;
+    std::vector<WaterSplash::Foam>  splashed;    // since the last step
   };

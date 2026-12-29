@@ -29,6 +29,7 @@ layout(push_constant, std430) uniform Push {
   ivec2 origin;  // world cell of the window's corner
   float seconds; // of water since the last time
   uint  stepId;
+  uint  splashes;
   } push;
 
 layout(binding = 0) uniform sampler2D foamMap; // bilinear, repeats like the grid
@@ -39,6 +40,13 @@ layout(binding = 4, std430) readonly buffer Groups { uint sizeX, sizeY, sizeZ, p
 layout(binding = 5, std430) buffer Sprays { uint sprayCount, pad0, pad1, pad2; Spray sprays[]; };
 layout(binding = 6, std140) uniform UboScene { SceneDesc scene; };
 layout(binding = 7) uniform sampler2D steadyMap; // w: the foam of the river that nobody disturbs, -1 where none is known
+
+struct Splash { // WaterSplash::Foam
+  vec2  at;     // m
+  float radius;
+  float strength;
+  };
+layout(binding = 8, std430) readonly buffer Splashes { Splash splashes[]; };
 
 #include "gerstner_wave.glsl"
 
@@ -169,6 +177,15 @@ void main() {
   float foam = carried(mid - v*(push.seconds/Cell));
   foam *= exp(-push.seconds/mix(FadeSec.x, FadeSec.y, smoothstep(0.2, 1.5, speed)));
   foam  = 1.0-(1.0-foam)*exp(-born*push.seconds);
+  for(uint i=0u; i<push.splashes; ++i) { // things that fell in since the last time
+    const Splash s    = splashes[i];
+    const vec2   off  = (vec2(p)+0.5)*Cell - s.at;
+    const float  d    = length(off)/s.radius;
+    const float  way  = atan(off.y, off.x), turn = float(push.stepId & 63u);
+    const float  rim  = 0.78 + 0.14*sin(way*3.0 + turn) + 0.08*sin(way*7.0 - 2.0*turn); // torn, and thinner in the middle
+    const float  torn = 0.45 + 0.55*hash(uvec3(p,push.stepId));
+    foam = max(foam, s.strength*torn*mix(0.6, 1.0, smoothstep(0.0, 0.5, d))*(1.0-smoothstep(rim-0.3, rim, d)));
+    }
   foam  = mix(calm, foam, smoothstep(float(EdgeCells), float(EdgeCells)+32.0, float(in1))); // as the river beyond has it
   imageStore(outFoam, a, vec4(foam<0.004 ? 0.0 : foam, 0.0, 0.0, 0.0));
 

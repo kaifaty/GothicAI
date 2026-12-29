@@ -297,10 +297,15 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
         }
       if(entering && body.IsActive() && impl->simulationStep>=target.nextSplashStep) {
         const float speed=body.GetLinearVelocity().Length();
-        const float momentum=speed*(target.rig!=nullptr ? target.rig->mass() : 1.f/body.GetMotionProperties()->GetInverseMass());
-        if(liveWater && momentum>20.f && liveSplashes.size()<64)
-          liveSplashes.push_back({center.x,surface,center.z});
+        const float mass=target.rig!=nullptr ? target.rig->mass() : 1.f/body.GetMotionProperties()->GetInverseMass();
+        const float momentum=speed*mass;
         if(speed>.2f && momentum>.02f) {
+          if(waterImpacts.size()<64) {
+            const auto v=body.GetLinearVelocity();
+            const auto extent=body.GetWorldSpaceBounds().GetExtent();
+            const float radius=target.rig!=nullptr ? WaterImpact::ActorRadius : 100.f*std::sqrt(extent.GetX()*extent.GetZ());
+            waterImpacts.push_back({{center.x,surface,center.z},{v.GetX(),v.GetY(),v.GetZ()},radius,mass});
+            }
           PhysicsNoise noise;
           noise.position={center.x,surface,center.z};
           noise.surface=asset::MaterialGroup::WATER;

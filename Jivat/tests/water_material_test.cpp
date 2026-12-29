@@ -8,6 +8,7 @@
 #include "graphics/watermaterial.h"
 #include "graphics/wateroptics.h"
 #include "graphics/waterrain.h"
+#include "graphics/watersplash.h"
 #include "graphics/waterfallstream.h"
 #include "asset/worldmesh.h"
 #include "physics/dynamicworld.h"
@@ -25,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -1136,9 +1138,50 @@ void testRainShelter() {
   require(rain.strength() == 0.f && asked == 0 && !rain.roofAt(900.f, 900.f), "nothing is left of it");
   }
 
+// A step, a stone, a barrel and a jump throw up different water (graphics/watersplash.h).
+void testSplashes() {
+  using WaterSplash::of;
+  const auto of_ = [](float down, float along, float radius, float mass, float depth) {
+    return of({{100.f, 50.f, -300.f}, {along, -down, 0.f}, radius, mass}, depth);
+    };
+  const auto top = [](const WaterSplash::Splash& s) {
+    float v = 0.f;
+    for(const auto& d : s.all())
+      v = std::max(v, d.speedMax);
+    return v;
+    };
+  const auto calm   = of_(0.1f,  0.3f, 38.f, 80.f,  20.f);
+  const auto step   = of_(0.3f,  2.5f, 38.f, 80.f,  20.f);
+  const auto stone  = of_(6.f,   0.f,  10.f,  4.f,  300.f);
+  const auto barrel = of_(4.f,   0.f,  45.f, 60.f,  300.f);
+  const auto jump   = of_(12.f,  2.f,  38.f, 80.f,  300.f);
+  const auto shoal  = of_(12.f,  2.f,  38.f, 80.f,  20.f);
+  require(calm.count()==0u && calm.foam.strength==0.f, "who sinks in slowly throws nothing up");
+  require(step.count()>0u && step.kinds<=2u, "a step throws up a few drops together");
+  require(step.count()<barrel.count() && stone.count()<barrel.count() && barrel.count()<jump.count(), "more energy throws up more drops");
+  require(top(step)<top(barrel) && top(barrel)<top(jump), "a faster fall throws them higher");
+  require(stone.drops[0].radius<barrel.drops[0].radius, "the ring is as wide as the body");
+  require(barrel.kinds>=2u*WaterSplash::Petals, "the drops of a fall fly apart from its rim");
+  require(top(jump)>1.2f*top(shoal), "only deep water closes into a jet");
+  require(step.foam.strength<barrel.foam.strength && barrel.foam.strength<=jump.foam.strength && jump.foam.strength<=1.f, "and more foam stays");
+  for(const auto& s : {step, stone, barrel, jump, shoal}) {
+    require(s.count()<=WaterSplash::MostDrops, "a splash has a ceiling");
+    require(s.kinds<=s.drops.size(), "and room for its parts");
+    }
+  const auto foot = [](float down, float pace) {
+    return of(WaterImpact::ofStep({10.f, 0.f, 20.f}, 5.f, down, {pace, 0.f, 0.f}), 10.f);
+    };
+  require(foot(1.5f, 1.5f).count()>0u && foot(4.6f, 3.7f).count()<barrel.count(), "each step splashes a little");
+  require(foot(4.6f, 3.7f).count()>2u*foot(1.5f, 1.5f).count() && top(foot(4.6f, 3.7f))>top(foot(1.5f, 1.5f)), "a run splashes more than a walk");
+  require(of({{}, {0.f, -12.f, 0.f}, 38.f, 80.f}, 300.f, 10u).count()<=10u, "it takes no more than the frame has left");
+  require(of({{}, {0.f, -12.f, 0.f}, 38.f, 80.f}, 300.f, 0u).count()==0u, "nor anything from nothing");
+  require(of({{}, {0.f, std::numeric_limits<float>::quiet_NaN(), 0.f}, 38.f, 80.f}, 300.f).count()==0u, "a broken speed throws nothing");
+  }
+
 int main() {
   try {
     testParsing();
+    testSplashes();
     testRainRings();
     testRainShelter();
     testGpuPackAndSwitch();

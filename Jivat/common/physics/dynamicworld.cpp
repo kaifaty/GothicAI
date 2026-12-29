@@ -726,11 +726,18 @@ uint32_t DynamicWorld::waterRevision(const Tempest::Vec3& pos) const {
   return liveWater ? liveWater->revision(pos.x,pos.z) : 0u;
   }
 
-void DynamicWorld::advanceWater(const Tempest::Vec3& camera, uint64_t tickCount, std::vector<LiveWater::Body>&& characters) {
+std::vector<WaterImpact> DynamicWorld::takeWaterImpacts() {
+  return world->takeWaterImpacts();
+  }
+
+void DynamicWorld::advanceWater(const Tempest::Vec3& camera, uint64_t tickCount, std::vector<LiveWater::Body>&& characters,
+                                std::span<const WaterImpact> impacts) {
   if(!liveWater)
     return;
-  for(const auto& at : world->takeSplashes())
-    liveWater->splash(at);
+  constexpr float Heavy = 20.f; // kg m/s, less wakes nobody
+  for(const auto& i : impacts)
+    if(i.mass*i.speed.length()>Heavy)
+      liveWater->splash(i.pos);
   world->displacedWater(camera,characters);
   liveWater->advance(camera,tickCount,std::move(characters));
   }

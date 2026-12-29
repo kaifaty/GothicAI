@@ -258,8 +258,9 @@ void main() {
     const float normD  = dist / rad;
     const float gauss  = exp(-normD * normD * 1.85);
 
-    // 1. Entry splash impulse when stepping or jumping into water.
-    if(a.posRadSplash.w > 0.05) {
+    // 1. Entry splash impulse when stepping or jumping into water. The solver has a ring and foam of its own, but its
+    //    cells are too coarse for the wake below.
+    if(!solved && a.posRadSplash.w > 0.05) {
       const float ring = exp(-pow(normD - 0.85, 2.0) * 4.2);
       vNext    -= ring * 260.0;
       foamNext  = max(foamNext, gauss * 0.92);

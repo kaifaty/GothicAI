@@ -333,7 +333,7 @@ MoveAlgo::TickStep MoveAlgo::resolveLegacyWater(LegacyTickCtx& ctx) {
         const bool splash = ctx.grav || fallSpeed.quadLength() >= 1.f;
         setState(Swim);
         if(splash)
-          emitWaterSplash(ctx.water);
+          emitWaterSound();
         // if(!npc.hasSwimAnimations())
         //   npc.takeDrownDamage();
         return TickStep::ReturnTrue;

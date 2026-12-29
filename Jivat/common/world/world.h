@@ -673,8 +673,14 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     struct WaterActor {
       uint64_t      id = 0;
       Tempest::Vec3 pos;
+      Tempest::Vec3 speed;       // m/s
+      bool          wet = false; // the feet are under water
+      std::array<float,2> sole = {}; // left and right, over the water, cm
       };
-    std::vector<WaterActor>               waterActors; // those in the water a frame ago
+    static constexpr float                ActorMass   = 80.f;  // kg
+    static constexpr float                AnkleHeight = 9.f;   // cm, of the foot's bone over the sole
+    static constexpr float                WadeDepth   = 60.f;  // cm, a running foot does not rise higher
+    std::vector<WaterActor>               waterActors; // those near the camera a frame ago
     uint64_t                              waterActorsTime = 0;
     Tempest::Vec3                         headlessViewer;
     bool                                  hasHeadlessViewer = false;
