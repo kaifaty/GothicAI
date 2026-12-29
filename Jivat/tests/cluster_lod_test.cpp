@@ -2484,6 +2484,510 @@ void checkTreeRigClusterPages() {
             << ", maxWindTravel=" << maxRigTravel << " cm, extreme-pose bounds 100% enclosed)\n";
   }
 
+PositionBits quantizeZeroBits(const Point& p) {
+  const auto f = [](float v) { return v == 0.f ? 0u : std::bit_cast<uint32_t>(v); };
+  return {f(p[0]), f(p[1]), f(p[2])};
+  }
+
+struct FastCutSummary {
+  struct OpenEdge {
+    PositionBits a, b;
+    int          count;
+    int          balance;
+    bool operator==(const OpenEdge&) const = default;
+    };
+  std::vector<PositionBits> sortedPositions;
+  std::vector<OpenEdge>     openEdges;
+  };
+
+FastCutSummary summarizeCutFast(const Graph& graph, const std::vector<uint32_t>& cut) {
+  struct DirectedEdge {
+    PositionBits a, b;
+    int8_t       dir;
+    };
+  size_t totalTris = 0;
+  for(const uint32_t cid : cut)
+    totalTris += graph.clusters[cid].triangleCount;
+
+  std::vector<PositionBits> positions;
+  positions.reserve(totalTris * 3);
+  std::vector<DirectedEdge> edges;
+  edges.reserve(totalTris * 3);
+
+  for(const uint32_t cid : cut) {
+    const auto& cl = graph.clusters[cid];
+    for(uint32_t t = 0; t < cl.triangleCount; ++t) {
+      const auto ids = cutTriangle(graph, cl, t);
+      const std::array<PositionBits, 3> p = {
+        quantizeZeroBits(graph.vertices[ids[0]].position),
+        quantizeZeroBits(graph.vertices[ids[1]].position),
+        quantizeZeroBits(graph.vertices[ids[2]].position),
+        };
+      for(size_t k = 0; k < 3; ++k) {
+        positions.push_back(p[k]);
+        const auto& u = p[k];
+        const auto& v = p[(k + 1) % 3];
+        if(u == v)
+          continue;
+        if(u < v)
+          edges.push_back({u, v, int8_t(1)});
+        else
+          edges.push_back({v, u, int8_t(-1)});
+        }
+      }
+    }
+
+  std::sort(positions.begin(), positions.end());
+  positions.erase(std::unique(positions.begin(), positions.end()), positions.end());
+
+  std::sort(edges.begin(), edges.end(), [](const DirectedEdge& lhs, const DirectedEdge& rhs) {
+    if(lhs.a != rhs.a) return lhs.a < rhs.a;
+    return lhs.b < rhs.b;
+    });
+
+  FastCutSummary summary;
+  summary.sortedPositions = std::move(positions);
+  for(size_t i = 0; i < edges.size(); ) {
+    const auto& a = edges[i].a;
+    const auto& b = edges[i].b;
+    int count = 0;
+    int balance = 0;
+    while(i < edges.size() && edges[i].a == a && edges[i].b == b) {
+      ++count;
+      balance += int(edges[i].dir);
+      ++i;
+      }
+    if(!(count == 2 && balance == 0))
+      summary.openEdges.push_back({a, b, count, balance});
+    }
+  return summary;
+  }
+
+struct GraphStructureSummary {
+  std::vector<uint32_t> leaves;
+  std::vector<uint32_t> tops;
+  size_t                leafTriangles = 0;
+  size_t                topTriangles = 0;
+  uint32_t              maxLevel = 0;
+  size_t                singleMaterialGroups = 0;
+  size_t                mixedMaterialGroups = 0;
+  };
+
+GraphStructureSummary verifyGraphInvariants(const Graph& graph, uint32_t maxVerts, uint32_t maxTris,
+                                            bool checkGroupReduction) {
+  GraphStructureSummary out;
+  struct GroupTriangles { size_t input = 0, output = 0; };
+  std::vector<GroupTriangles> groupTris(graph.groups.size());
+  std::vector<uint32_t> groupFirstMat(graph.groups.size(), NoGroup);
+  std::vector<uint8_t> groupMixed(graph.groups.size(), 0u);
+
+  for(uint32_t id = 0; id < graph.clusters.size(); ++id) {
+    const auto& cluster = graph.clusters[id];
+    require(cluster.vertexCount > 0 && cluster.vertexCount <= maxVerts &&
+            cluster.triangleCount > 0 && cluster.triangleCount <= maxTris,
+            "meshlet exceeds cluster vertex/triangle limits");
+    out.maxLevel = std::max(out.maxLevel, cluster.level);
+    const auto& parent = graph.groups.at(cluster.parentGroup);
+    const Group own = cluster.refinedGroup == NoGroup ? Group{cluster.bounds, 0.f}
+                                                      : graph.groups.at(cluster.refinedGroup);
+    groupTris[cluster.parentGroup].input += cluster.triangleCount;
+    if(cluster.refinedGroup != NoGroup)
+      groupTris[cluster.refinedGroup].output += cluster.triangleCount;
+    if(groupFirstMat[cluster.parentGroup] == NoGroup)
+      groupFirstMat[cluster.parentGroup] = cluster.material;
+    else if(groupFirstMat[cluster.parentGroup] != cluster.material)
+      groupMixed[cluster.parentGroup] = 1u;
+
+    require((cluster.level == 0) == (cluster.refinedGroup == NoGroup),
+            "unexpected transition for meshlet level");
+    require(std::isfinite(own.errorCm) && own.errorCm >= 0.f && own.errorCm <= parent.errorCm,
+            "parent error failed to include the maximum child error");
+    require(distance(own.bounds.center, parent.bounds.center) + own.bounds.radius <= parent.bounds.radius + 0.01f,
+            "parent sphere does not contain its child's LOD sphere");
+    for(uint32_t i = 0; i < cluster.vertexCount; ++i) {
+      const auto& p = graph.vertices.at(graph.vertexIndices.at(cluster.vertexOffset + i)).position;
+      require(distance(p, cluster.bounds.center) <= cluster.bounds.radius + 0.01f,
+              "meshlet sphere misses a vertex");
+      }
+    if(cluster.level == 0) {
+      out.leaves.push_back(id);
+      out.leafTriangles += cluster.triangleCount;
+      }
+    if(parent.errorCm == Infinity) {
+      out.tops.push_back(id);
+      out.topTriangles += cluster.triangleCount;
+      }
+    }
+
+  for(size_t id = 0; id < graph.groups.size(); ++id) {
+    const auto [input, output] = groupTris[id];
+    if(graph.groups[id].errorCm == Infinity) {
+      require(output == 0, "terminal group produced a replacement");
+      }
+    else {
+      if(checkGroupReduction)
+        require(output > 0 && output * 100 <= input * 85,
+                "non-terminal group exceeded 85% reduction threshold");
+      if(groupMixed[id])
+        ++out.mixedMaterialGroups;
+      else
+        ++out.singleMaterialGroups;
+      }
+    }
+  return out;
+  }
+
+void checkMultiGroupWorldSeamParity() {
+  constexpr uint32_t N = 64;
+  constexpr std::array<uint32_t, 4> MatCuts = {0, 21, 43, N};
+  constexpr std::array<uint32_t, 5> SeamCharts = {0, 16, 32, 48, N};
+
+  const auto makeVertex = [](float px, float pz, size_t chart) -> Vertex {
+    const float y = 80.f * std::sin(px * 0.0012f) * std::cos(pz * 0.0012f) +
+                    12.f * std::sin(px * 0.008f) * std::sin(pz * 0.008f);
+    const Point normal = chart >= 3 ? Point{0.f, 0.8f, 0.6f} : Point{0.f, 1.f, 0.f};
+    const float u = px / (float(N) * CellCm) + (chart == 1 ? 3.f : 0.f);
+    const float v = pz / (float(N) * CellCm) + (chart >= 2 ? 7.f : 0.f);
+    const uint32_t color = chart >= 1 ? 0xffe0c080u : 0xffffffffu;
+    return {{px, y, pz}, normal, {u, v}, color};
+    };
+
+  Fixture mesh{Model::Seams, {}, {}, {}};
+  std::vector<PositionBits> pinnedPositions;
+  for(size_t m = 0; m + 1 < MatCuts.size(); ++m) {
+    for(size_t chart = 0; chart + 1 < SeamCharts.size(); ++chart) {
+      const uint32_t x0 = MatCuts[m], x1 = MatCuts[m + 1];
+      const uint32_t z0 = SeamCharts[chart], z1 = SeamCharts[chart + 1];
+      const uint32_t start = uint32_t(mesh.vertices.size());
+      const uint32_t stride = x1 - x0 + 1;
+      for(uint32_t z = z0; z <= z1; ++z) {
+        for(uint32_t x = x0; x <= x1; ++x) {
+          const auto vert = makeVertex(float(x) * CellCm, float(z) * CellCm, chart);
+          const bool isPin = (x > 0 && x < N && z > 0 && z < N) &&
+                             (((x % 12 == 6) && (z % 12 == 6)) || (x == 21 && z == 24) || (x == 43 && z == 40));
+          mesh.vertices.push_back(vert);
+          mesh.boundary.push_back(uint8_t(isPin));
+          if(isPin)
+            pinnedPositions.push_back(quantizeZeroBits(vert.position));
+          }
+        }
+      for(uint32_t z = z0; z < z1; ++z) {
+        for(uint32_t x = x0; x < x1; ++x) {
+          const uint32_t a = start + (z - z0) * stride + (x - x0);
+          addQuad(mesh, a, a + stride, a + stride + 1, a + 1, uint32_t(m));
+          }
+        }
+      }
+    }
+  std::sort(pinnedPositions.begin(), pinnedPositions.end());
+  pinnedPositions.erase(std::unique(pinnedPositions.begin(), pinnedPositions.end()), pinnedPositions.end());
+
+  const auto graph = build(mesh.vertices, mesh.triangles, mesh.boundary);
+  const auto repeat = build(mesh.vertices, mesh.triangles, mesh.boundary);
+  require(identicalBytes(graph.vertices, repeat.vertices) &&
+          identicalBytes(graph.vertexIndices, repeat.vertexIndices) &&
+          identicalBytes(graph.indices, repeat.indices) &&
+          identicalBytes(graph.clusters, repeat.clusters) &&
+          identicalBytes(graph.groups, repeat.groups),
+          "multi-group world seam graph is not byte-deterministic");
+
+  const auto info = verifyGraphInvariants(graph, MaxVertices, MaxTriangles, true);
+  require(info.maxLevel >= 2, "multi-group world seam fixture must reach at least 3 DAG levels");
+  require(graph.groups.size() >= 10, "multi-group world seam fixture must produce >= 10 DAG groups");
+  require(info.singleMaterialGroups > 0 && info.mixedMaterialGroups > 0,
+          "multi-group world seam fixture must exercise both single-material and mixed-material groups");
+  require(info.leafTriangles == mesh.triangles.size() && info.topTriangles * 4 <= info.leafTriangles,
+          "multi-group world seam fixture must simplify to <= 25% triangles at top");
+
+  const View view{{-1200.f, 1600.f, -1200.f}, 1080.f, 1.6f};
+  require(selectCut(graph, view, 0.f) == info.leaves, "zero threshold must select L0");
+  require(selectCut(graph, view, Infinity) == info.tops, "infinite threshold must select branch tops");
+
+  std::vector<float> finiteThresholds;
+  for(const auto& group : graph.groups) {
+    const float projected = projectError(group, view);
+    if(std::isfinite(projected) && projected > 0.f)
+      finiteThresholds.push_back(projected);
+    }
+  std::sort(finiteThresholds.begin(), finiteThresholds.end());
+  require(finiteThresholds.size() >= 4, "multi-group world seam fixture must produce finite transition thresholds");
+
+  std::vector<std::vector<uint32_t>> cuts;
+  cuts.push_back(info.leaves);
+  cuts.push_back(selectCut(graph, view, finiteThresholds[finiteThresholds.size() / 4]));
+  cuts.push_back(selectCut(graph, view, finiteThresholds[finiteThresholds.size() / 2]));
+  cuts.push_back(selectCut(graph, view, finiteThresholds[(finiteThresholds.size() * 3) / 4]));
+  cuts.push_back(info.tops);
+
+  const auto l0Summary = summarizeCutFast(graph, info.leaves);
+  require(l0Summary.openEdges.size() == size_t(N) * 4,
+          "multi-group world seam L0 must have exact outer perimeter open edges");
+
+  for(const auto& cut : cuts) {
+    const auto summary = summarizeCutFast(graph, cut);
+    require(summary.openEdges == l0Summary.openEdges,
+            "multi-group world seam cut introduced an interior crack or altered open boundary");
+    for(const auto& pin : pinnedPositions)
+      require(std::binary_search(summary.sortedPositions.begin(), summary.sortedPositions.end(), pin),
+              "multi-group world seam cut dropped a pinned interior boundary vertex");
+    for(const uint32_t cid : cut) {
+      const auto& cl = graph.clusters[cid];
+      for(uint32_t t = 0; t < cl.triangleCount; ++t) {
+        const auto ids = cutTriangle(graph, cl, t);
+        const auto& a = graph.vertices[ids[0]];
+        const auto& b = graph.vertices[ids[1]];
+        const auto& c = graph.vertices[ids[2]];
+        const float minZ = std::min({a.position[2], b.position[2], c.position[2]});
+        const float maxZ = std::max({a.position[2], b.position[2], c.position[2]});
+        size_t chart = 0;
+        if(minZ < maxZ) {
+          const float midZ = 0.5f * (minZ + maxZ);
+          chart = size_t(midZ >= float(SeamCharts[1]) * CellCm) +
+                  size_t(midZ >= float(SeamCharts[2]) * CellCm) +
+                  size_t(midZ >= float(SeamCharts[3]) * CellCm);
+          }
+        else {
+          chart = size_t(a.color != 0xffffffffu) +
+                  size_t(a.uv[1] >= 3.5f) +
+                  size_t(a.normal[1] < 0.9f);
+          }
+        for(const auto* v : {&a, &b, &c}) {
+          const auto& p = v->position;
+          require(p[2] >= float(SeamCharts[chart]) * CellCm && p[2] <= float(SeamCharts[chart + 1]) * CellCm,
+                  "multi-group world seam triangle crossed an attribute chart seam");
+          const auto expected = makeVertex(p[0], p[2], chart);
+          require(v->uv == expected.uv && v->normal == expected.normal && v->color == expected.color,
+                  "multi-group world seam triangle lost UV, normal or color across a chart seam");
+          }
+        }
+      }
+    }
+
+  std::cout << "multi-group-world-seam: OK (" << info.leafTriangles << " -> " << info.topTriangles
+            << " tris, groups=" << graph.groups.size() << ", levels=" << info.maxLevel + 1
+            << ", singleGroups=" << info.singleMaterialGroups << ", mixedGroups=" << info.mixedMaterialGroups << ")\n";
+  }
+
+void checkMultiGroupFoliage64Parity() {
+  constexpr uint32_t Boughs = 4;
+  constexpr uint32_t GridU = 22, GridV = 22;
+  constexpr uint32_t Stride = GridV + 1;
+
+  std::vector<Vertex> vertices;
+  std::vector<Triangle> triangles;
+  std::vector<uint8_t> boundary;
+  std::vector<Skin> skin;
+  std::vector<PositionBits> lockedPositions;
+  std::vector<std::array<uint32_t, 3>> barkTris;
+
+  for(uint32_t b = 0; b < Boughs; ++b) {
+    const uint32_t baseV = uint32_t(vertices.size());
+    const float baseAngle = float(b) * (std::numbers::pi_v<float> * 0.5f);
+    for(uint32_t iu = 0; iu <= GridU; ++iu) {
+      const float fu = float(iu) / float(GridU);
+      const float rad = 60.f + fu * 360.f;
+      for(uint32_t iv = 0; iv <= GridV; ++iv) {
+        const float fv = float(iv) / float(GridV) - 0.5f;
+        const float theta = baseAngle + fv * 1.0f;
+        const float px = rad * std::cos(theta);
+        const float pz = rad * std::sin(theta);
+        const float py = 180.f + 40.f * fu - 35.f * fu * fu - 25.f * fv * fv;
+        vertices.push_back({{px, py, pz}, {0.f, 1.f, 0.f}, {fu + float(b) * 2.f, fv + 0.5f}, 0xFF80C040u});
+        skin.push_back({uint16_t(b), uint16_t(b + 1u), uint8_t((iu * 11u + iv) % 256u)});
+        const bool isCenterPin = (iu == GridU / 2 && iv == GridV / 2);
+        boundary.push_back(uint8_t(isCenterPin));
+        if(isCenterPin)
+          lockedPositions.push_back(quantizeZeroBits({px, py, pz}));
+        }
+      }
+    for(uint32_t iu = 0; iu < GridU; ++iu) {
+      for(uint32_t iv = 0; iv < GridV; ++iv) {
+        const uint32_t a = baseV + iu * Stride + iv;
+        triangles.push_back({{a, a + 1, a + Stride + 1}, 0u, false});
+        triangles.push_back({{a, a + Stride + 1, a + Stride}, 0u, false});
+        }
+      }
+    // Locked bark triangle sharing two anchor vertices with the bough root.
+    const uint32_t anchor0 = baseV + GridV / 2;
+    const uint32_t anchor1 = anchor0 + 1;
+    const uint32_t trunkV = uint32_t(vertices.size());
+    const Point trunkPos = {0.f, 60.f + float(b) * 20.f, 0.f};
+    vertices.push_back({trunkPos, {0.f, 1.f, 0.f}, {9.f + float(b), 0.f}, 0xFF604020u});
+    skin.push_back({0u, 1u, 255u});
+    boundary.push_back(0u);
+    triangles.push_back({{anchor0, anchor1, trunkV}, 1u, true});
+    barkTris.push_back({anchor0, anchor1, trunkV});
+    lockedPositions.push_back(quantizeZeroBits(vertices[anchor0].position));
+    lockedPositions.push_back(quantizeZeroBits(vertices[anchor1].position));
+    lockedPositions.push_back(quantizeZeroBits(trunkPos));
+    }
+  std::sort(lockedPositions.begin(), lockedPositions.end());
+  lockedPositions.erase(std::unique(lockedPositions.begin(), lockedPositions.end()), lockedPositions.end());
+
+  BuildStats stats, repeatStats;
+  const auto graph = buildFoliage(vertices, triangles, boundary, stats, false, skin);
+  const auto repeat = buildFoliage(vertices, triangles, boundary, repeatStats, false, skin);
+  require(identicalBytes(graph.vertices, repeat.vertices) &&
+          identicalBytes(graph.vertexIndices, repeat.vertexIndices) &&
+          identicalBytes(graph.indices, repeat.indices) &&
+          identicalBytes(graph.clusters, repeat.clusters) &&
+          identicalBytes(graph.groups, repeat.groups) &&
+          identicalBytes(graph.skin, repeat.skin) &&
+          identicalBytes(stats.dilationCm, repeatStats.dilationCm),
+          "multi-group Foliage64 graph is not byte-deterministic");
+
+  const auto info = verifyGraphInvariants(graph, MaxVertices, MaxTriangles, true);
+  require(info.maxLevel >= 2, "multi-group Foliage64 must reach >= 3 DAG levels");
+  require(graph.groups.size() >= 4, "multi-group Foliage64 must produce >= 4 DAG groups");
+  require(info.leafTriangles == triangles.size() && info.topTriangles < info.leafTriangles,
+          "multi-group Foliage64 did not simplify");
+
+  require(stats.dilationCm.size() == graph.groups.size() &&
+          std::ranges::any_of(stats.dilationCm, [](float amount) { return amount > 0.f; }),
+          "multi-group Foliage64 free borders did not dilate");
+  for(size_t g = 0; g < graph.groups.size(); ++g)
+    require(graph.groups[g].errorCm >= stats.dilationCm[g],
+            "multi-group Foliage64 transition error omits dilation");
+
+  require(graph.vertices.size() > vertices.size(), "multi-group Foliage64 did not append dilated vertices");
+  require(graph.skin.size() == graph.vertices.size(), "multi-group Foliage64 dilated vertices lost skin");
+  for(size_t i = 0; i < vertices.size(); ++i)
+    require(graph.vertices[i].position == vertices[i].position &&
+            graph.vertices[i].color == vertices[i].color &&
+            graph.skin[i] == skin[i],
+            "multi-group Foliage64 modified input vertex or skin");
+  for(size_t i = vertices.size(); i < graph.vertices.size(); ++i) {
+    const auto source = std::ranges::find(vertices, graph.vertices[i].uv, &Vertex::uv);
+    require(source != vertices.end() && graph.skin[i] == skin[size_t(source - vertices.begin())],
+            "multi-group Foliage64 dilated vertex changed joint weights");
+    }
+
+  const View view{{-1000.f, 900.f, -1000.f}, 1080.f, 1.6f};
+  require(selectCut(graph, view, 0.f) == info.leaves, "Foliage64 zero threshold must select L0");
+  require(selectCut(graph, view, Infinity) == info.tops, "Foliage64 infinite threshold must select branch tops");
+
+  std::vector<float> finiteThresholds;
+  for(const auto& group : graph.groups) {
+    const float projected = projectError(group, view);
+    if(std::isfinite(projected) && projected > 0.f)
+      finiteThresholds.push_back(projected);
+    }
+  std::sort(finiteThresholds.begin(), finiteThresholds.end());
+  require(!finiteThresholds.empty(), "Foliage64 must produce finite transition thresholds");
+
+  std::vector<std::vector<uint32_t>> cuts = {
+    info.leaves,
+    selectCut(graph, view, finiteThresholds[finiteThresholds.size() / 2]),
+    info.tops,
+    };
+  for(const auto& cut : cuts) {
+    size_t barkSeen = 0;
+    std::vector<PositionBits> cutPositions;
+    for(const uint32_t cid : cut) {
+      const auto& cl = graph.clusters[cid];
+      if(cl.material == 1u) {
+        require(cl.level == 0u, "Foliage64 simplified a locked bark cluster above L0");
+        barkSeen += cl.triangleCount;
+        }
+      for(uint32_t t = 0; t < cl.triangleCount; ++t) {
+        const auto ids = cutTriangle(graph, cl, t);
+        for(const uint32_t vid : ids)
+          cutPositions.push_back(quantizeZeroBits(graph.vertices[vid].position));
+        }
+      }
+    require(barkSeen == barkTris.size(), "Foliage64 cut lost a locked bark triangle");
+    std::sort(cutPositions.begin(), cutPositions.end());
+    cutPositions.erase(std::unique(cutPositions.begin(), cutPositions.end()), cutPositions.end());
+    for(const auto& pos : lockedPositions)
+      require(std::binary_search(cutPositions.begin(), cutPositions.end(), pos),
+              "Foliage64 cut lost a locked bark/interior anchor position");
+    }
+
+  std::cout << "multi-group-foliage64: OK (" << info.leafTriangles << " -> " << info.topTriangles
+            << " tris, groups=" << graph.groups.size() << ", levels=" << info.maxLevel + 1
+            << ", dilatedVerts=" << (graph.vertices.size() - vertices.size()) << ")\n";
+  }
+
+void checkMultiGroupScaling() {
+  constexpr uint32_t N = 240;
+  constexpr float Cell = 100.f;
+
+  std::vector<Vertex> vertices;
+  vertices.reserve(size_t(N + 1) * (N + 1));
+  std::vector<uint8_t> boundary;
+  boundary.reserve(size_t(N + 1) * (N + 1));
+  std::vector<PositionBits> pinnedPositions;
+
+  for(uint32_t z = 0; z <= N; ++z) {
+    for(uint32_t x = 0; x <= N; ++x) {
+      const float fx = float(x) * Cell;
+      const float fz = float(z) * Cell;
+      const float fy = 140.f * std::sin(fx * 0.0005f) * std::cos(fz * 0.0005f) +
+                       18.f * std::sin(fx * 0.004f) * std::sin(fz * 0.004f);
+      vertices.push_back({{fx, fy, fz}, {0.f, 1.f, 0.f}, {fx / (float(N) * Cell), fz / (float(N) * Cell)}, 0xFFFFFFFFu});
+      const bool isPin = (x > 0 && x < N && z > 0 && z < N) &&
+                         (((x % 24 == 12) && (z % 24 == 12)) || (x == 120 && z == 120));
+      boundary.push_back(uint8_t(isPin));
+      if(isPin)
+        pinnedPositions.push_back(quantizeZeroBits({fx, fy, fz}));
+      }
+    }
+  std::sort(pinnedPositions.begin(), pinnedPositions.end());
+  pinnedPositions.erase(std::unique(pinnedPositions.begin(), pinnedPositions.end()), pinnedPositions.end());
+
+  std::vector<Triangle> triangles;
+  triangles.reserve(size_t(N) * N * 2);
+  for(uint32_t z = 0; z < N; ++z) {
+    for(uint32_t x = 0; x < N; ++x) {
+      const uint32_t a = z * (N + 1) + x;
+      const uint32_t b = a + (N + 1);
+      const uint32_t c = b + 1;
+      const uint32_t d = a + 1;
+      const uint32_t mat = x < (N / 2) ? 0u : 1u;
+      triangles.push_back({{a, b, c}, mat, false});
+      triangles.push_back({{a, c, d}, mat, false});
+      }
+    }
+
+  const auto graph = build(vertices, triangles, boundary);
+  const auto info = verifyGraphInvariants(graph, MaxVertices, MaxTriangles, true);
+  require(graph.groups.size() >= 200, "multi-group scaling mesh must produce >= 200 DAG groups");
+  require(info.maxLevel >= 3, "multi-group scaling mesh must reach >= 4 DAG levels");
+  require(info.leafTriangles == triangles.size() && info.topTriangles * 4 <= info.leafTriangles,
+          "multi-group scaling mesh must simplify to <= 25% triangles at top");
+
+  const View view{{-2500.f, 3200.f, -2500.f}, 1080.f, 1.6f};
+  std::vector<float> finiteThresholds;
+  for(const auto& group : graph.groups) {
+    const float projected = projectError(group, view);
+    if(std::isfinite(projected) && projected > 0.f)
+      finiteThresholds.push_back(projected);
+    }
+  std::sort(finiteThresholds.begin(), finiteThresholds.end());
+  require(!finiteThresholds.empty(), "multi-group scaling mesh must produce finite transition thresholds");
+
+  const std::vector<std::vector<uint32_t>> cuts = {
+    info.leaves,
+    selectCut(graph, view, finiteThresholds[finiteThresholds.size() / 2]),
+    info.tops,
+    };
+  const auto l0Summary = summarizeCutFast(graph, info.leaves);
+  require(l0Summary.openEdges.size() == size_t(N) * 4,
+          "multi-group scaling L0 must have exact outer perimeter open edges");
+
+  for(const auto& cut : cuts) {
+    const auto summary = summarizeCutFast(graph, cut);
+    require(summary.openEdges == l0Summary.openEdges,
+            "multi-group scaling cut introduced an interior crack or altered open boundary");
+    for(const auto& pin : pinnedPositions)
+      require(std::binary_search(summary.sortedPositions.begin(), summary.sortedPositions.end(), pin),
+              "multi-group scaling cut dropped a pinned interior boundary vertex");
+    }
+
+  std::cout << "multi-group-scaling: OK (" << info.leafTriangles << " -> " << info.topTriangles
+            << " tris, groups=" << graph.groups.size() << ", levels=" << info.maxLevel + 1 << ")\n";
+  }
+
 }
 
 int main() {
@@ -2517,6 +3021,9 @@ int main() {
     checkClusterPageLru();
     checkDisplacementSmoothNormalsAndBounds();
     checkTreeRigClusterPages();
+    checkMultiGroupWorldSeamParity();
+    checkMultiGroupFoliage64Parity();
+    checkMultiGroupScaling();
     const float nearError = attributeErrorWithDetachedFace(1024.f);
     const float farError = attributeErrorWithDetachedFace(8192.f);
     require(std::abs(nearError-farError)<=nearError*0.01f,"attribute error changed with the group's extent");
