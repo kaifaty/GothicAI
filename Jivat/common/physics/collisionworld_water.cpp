@@ -303,8 +303,8 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
           if(waterImpacts.size()<64) {
             const auto v=body.GetLinearVelocity();
             const auto extent=body.GetWorldSpaceBounds().GetExtent();
-            waterImpacts.push_back({{center.x,surface,center.z},{v.GetX(),v.GetY(),v.GetZ()},
-                                    100.f*std::sqrt(extent.GetX()*extent.GetZ()),mass});
+            const float radius=target.rig!=nullptr ? WaterImpact::ActorRadius : 100.f*std::sqrt(extent.GetX()*extent.GetZ());
+            waterImpacts.push_back({{center.x,surface,center.z},{v.GetX(),v.GetY(),v.GetZ()},radius,mass});
             }
           PhysicsNoise noise;
           noise.position={center.x,surface,center.z};

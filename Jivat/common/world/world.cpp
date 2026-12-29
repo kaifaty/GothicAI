@@ -651,8 +651,9 @@ void World::updateLandscape(const Camera& camera) {
       if(speed.length()>25.f)
         speed = {}; // a teleport
       nowNear.push_back({dst.id,p,speed,wet});
-      if(wet && was!=waterActors.end() && !was->wet) // the water may have caught him within this frame
-        impacts.push_back({{p.x,level,p.z},was->speed.y<speed.y ? was->speed : speed,dst.radiusCm,ActorMass});
+      // The water may have caught him within this frame. Physics reports a falling ragdoll.
+      if(wet && was!=waterActors.end() && !was->wet && !npc.hasRagdoll())
+        impacts.push_back({{p.x,level,p.z},was->speed.y<speed.y ? was->speed : speed,WaterImpact::ActorRadius,ActorMass});
       // A swimmer moves the water around, a diver far below it does not.
       const float share = npc.isDive() ? 0.f : npc.waterImmersion();
       if(share<=0.f)

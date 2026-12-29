@@ -207,9 +207,9 @@ class DynamicWorld final {
     void           askWater(const Tempest::Vec3& pos) const;
     // Changes when the level there may, 0 where only the map knows it.
     uint32_t       waterRevision(const Tempest::Vec3& pos) const;
-    // Once a frame between two ticks.
     // Things that touched the water since the last call.
     std::vector<WaterImpact> takeWaterImpacts();
+    // Once a frame between two ticks.
     void           advanceWater(const Tempest::Vec3& camera, uint64_t tickCount, std::vector<LiveWater::Body>&& characters,
                                 std::span<const WaterImpact> impacts);
     void           setWaterVelocityField(std::shared_ptr<const WaterVelocityField> field);
