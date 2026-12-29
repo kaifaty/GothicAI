@@ -370,7 +370,7 @@ Without a local bid, independent harvest normally stops after one speculative lo
 
 **Prediction.** If the missing clerk alone prevents a sale, an evening shift should reduce the time hungry buyers spend nearby with sufficient funds and unsold stock. If the binding constraint is distance or cash, opening longer alone should do little. Look for actual extra sales, the public cost and changes in hunger among customers and workers. Reject adoption if ledgers or replay fail, wages go unpaid, severe cases increase, someone loses 365 additional hours or a previous annual pass disappears.
 
-**Design.** At `a7b8cbe9d15a013a535d4b446f208adb8e822c87`, generate current as above. Use the same six assigned inputs for four annual pairs of rules. Free has no designated merchant. Retain the #3149 cooking and solo harvest choices. For each seed use the following command, setting `src` to its current `full/assigned` directory and choosing a fresh `out`.
+**Design.** At `a7b8cbe9d15a013a535d4b446f208adb8e822c87`, use the archived current inputs above. Repeat both relay arms and the combined seed 101 replay at `2c7be460d01c4b14013b6507cafee1fa2c02a4a3` after the rounding fix. The other arms never use the relief payroll. Use the same six assigned inputs for four annual combinations of rules. Free has no designated merchant. Retain the #3149 cooking and solo harvest choices. For each seed use the following command, setting `src` to its current `full/assigned` directory and choosing a fresh `out`.
 
 ```sh
 "$DAY" --world "$src/world.json" --config "$src/config.json" --seed "$seed" --policy teacher \
@@ -388,6 +388,84 @@ Without a local bid, independent harvest normally stops after one speculative lo
 
 **Scope.** In #3087 buyers could encounter a seller away from the stall. Both counter arms post the same square and timetable. This is assumed public information. Residents can inspect retail offers only nearby, subject to normal menu capacity. There is no long-distance trip planner. Seller 6 serves 08–18. Only relay assigns resident 29 a second routine entry at the same square from 18–22. The ordinary planner can interrupt either routine. The handover is automatic at 18, with a service gap until the replacement arrives. No sales during travel, sleep or other activities. Check the clerk again at settlement. One shelf, price, till and levy account stay with 6. Private suppliers, consignment, shop 7 and replacement businesses retain their own rules. No second stall or deliveries.
 
-**Accounting.** At 22 the treasury owes one coin per complete ten minutes of attended evening service, rounding down once per shift. The clerk can earn six coins per hour. This tests a municipal appointment, including the risk of unpaid time if funding fails. It does not test voluntary hiring or automatic renewal. In society-jobs.csv, counter_due records actual seconds and the full amount owed. Match it against the worker's shift_pay and shift_miss. Routine standing is separate from sampled work hours.
+**Accounting.** At 22 the treasury owes one coin per complete ten minutes of attended evening service, carrying remaining seconds forward to the next evening. The clerk can earn six coins per hour. This tests a municipal appointment, including the risk of unpaid time if funding fails. It does not test voluntary hiring or automatic renewal. In society-jobs.csv, counter_due records actual seconds and the full amount owed. Match it against the worker's shift_pay and shift_miss. Routine standing is separate from sampled work hours.
 
 **Access.** In society-market.csv, counter gives the clerk (target, NoNpc if closed), stock (amount) and quote each five minutes. counter_access samples awake stationary residents in critical food need without rations, excluding the owner and serving clerk. A gap requires no clerk, proximity, positive stock and enough accessible money at full price. This measures physical opportunity, not a guaranteed sale. counter_menu separately records overlapping barriers at actual critical decisions including route, capacity and the meal offer. Hostility at the civic counter is diagnostic only. The ordinary menu can also describe suppliers and private shops. With aid, its reason explains the lowest stocked quote at a critical decision without a ration. A visible private quote cannot claim municipal aid.
+
+### What changed after the first run
+
+The first relay at `a7b8cbe9d` discarded fractional earnings at each close. Across six years 28 positive shifts without aid and 31 with aid lasted under ten minutes. In the latter group, worker 29 in 101 attended for only 52 seconds on day three. Paying only whole coins per day silently erased that work. The final rule carries the balance. A contract test splits an hour across two evenings (59 minutes plus one) and checks the full six coins, travel exclusion, closing and a treasury shortfall. In the rerun, cumulative wages owed always equalled the floor of cumulative seconds divided by 600.
+
+**Historical replay.** For #3109 use seed 101 with civic seller 6 and aid, omitting counter, hearth and pantry. On day 341 resident 21 had 24 critical hours. All 50 critical decisions without a ration had raw cargo, zero accessible cash and no meal or sale option. There was no stocked quote at 47. At elapsed seconds 29,376,186 and 29,379,500 the seven-coin municipal meal was still inside the 24-hour limit after a grant at 29,293,595. At 29,439,590 the treasury floor blocked aid. The option quota was open all three times. Under current the resident ate two portions and had five critical minutes. This historical failure cannot be attributed solely to missing staff.
+
+[Allcott et al.](https://www.nber.org/papers/w24094) separate differences in retail supply from household demand in US nutrition. Here the outcomes are simulated hunger and feasible purchases. Separate staffed hours, money, offers and actual consumption before attributing an effect to opening hours.
+
+### Access, costs and distribution
+
+Totals across six village years. The access columns are overlapping person-hours. The last two columns count critical menus, not hours. A hostile owner cannot veto civic retail. Quota is measured immediately before checking the posted counter. Clerk-only menus require stock, funds, proximity, feasible route and spare menu capacity. The evening subset covers 18–22.
+
+| Arm | Sampled need | Closed | Remote | No stock | Insufficient funds | Hostile owner | Clerk gap / evening | Quota | Clerk only / evening |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| civic | 5531.75 | 5036.50 | 4674.00 | 1270.92 | 4634.92 | 1316.83 | 58.67 / 14.83 | 11 | 154 / 38 |
+| relief | 3792.17 | 3309.33 | 3210.67 | 1396.75 | 3188.58 | 1071.42 | 40.92 / 7.33 | 11 | 107 / 16 |
+| aid | 5683.00 | 5275.17 | 4781.08 | 2199.00 | 4696.00 | 1395.58 | 45.83 / 10.33 | 8 | 128 / 30 |
+| both | 4151.33 | 3645.75 | 3436.25 | 1638.42 | 3404.75 | 1271.75 | 52.42 / 12.50 | 6 | 152 / 33 |
+
+**Service.** The prediction held without aid but reversed with aid. A larger payroll changes the worker's own food access and subsequent trading. Even eliminating all initial evening gaps could not directly explain thousands of hours of improvement. The matched paths diverged on day one. In seed 1 the evening roster changed cash, inventory and shift coverage. The separate switch from current to civic already changed the stock mask at day zero.
+
+**Repeat work.** Without aid the clerk actually served 1,939.74 of 8,760 scheduled hours, received 11,635 coins over 1,076 days and earned 11,479 after day two. With aid the corresponding numbers were 2,005.96 hours, 12,032 coins, 1,107 days and 11,876 coins after day two. No missed payroll. The clerk's gross production dropped by 951.51 and 761.46 portions versus the respective solo arms. Aggregate production rose by 293.16 and 1,378.18. Other needs also changed. Critical work need rose from 52,990 hours in current to 55,145 in relief and 54,932 in both. Sleep rose from 1,031 to 1,049 and 1,101 hours.
+
+**Who pays.** Relative to solo the additional 531 and 666 municipal meals came with 4,926 and 5,977 more coins in municipal retail receipts. Even these gross receipts were below payroll. They accrue to the existing seller, while the treasury pays wages. Private meal sales rose by 1,320 and 1,274, so there was no aggregate displacement between those arms. Evening receipts alone were 5,847 and 6,113. With aid, 12 evening grants cost 46 coins. Across all hours only four meals were fully covered versus six without the replacement. Without aid no cashless critical menu lacking a ration offered a meal.
+
+Shop 6 is private in current. Take-home counts portions. Gross uses the [same units](#by-world) as above. The last column gives critical hours for the owner, the designated replacement and everyone else.
+
+| Arm | Shop 6 meals / take-home / sales | Others meals / take-home / sales | Grants / coins / fully covered | 29 pay / days after day 2 | 29 gross | Hunger 6 / 29 / others |
+|---|---:|---:|---:|---:|---:|---:|
+| current | 13553 / 12718 / 136123 | 13385 / 10234 / 125329 | 0 / 0 / 0 | 0 / 0 | 9678.0 | 5.8 / 1368.4 / 7260.0 |
+| civic | 1292 / 812 / 12355 | 16585 / 16462 / 169280 | 0 / 0 / 0 | 0 / 0 | 9483.0 | 15.8 / 1035.8 / 7297.4 |
+| aid | 1193 / 756 / 11467 | 16437 / 16932 / 170128 | 23 / 127 / 6 | 0 / 0 | 9445.6 | 19.3 / 1087.8 / 7500.8 |
+| relief | 1823 / 1172 / 17281 | 17905 / 18388 / 186365 | 0 / 0 / 0 | 11635 / 1064 | 8531.5 | 21.1 / 72.4 / 5767.5 |
+| both | 1859 / 1098 / 17444 | 17711 / 18512 / 186049 | 25 / 102 / 4 | 12032 / 1095 | 8684.2 | 18.4 / 175.4 / 6147.8 |
+
+**Distribution.** Without aid, 109 residents improved and 68 worsened versus solo. Of 49 initial net buyers, 28 improved and 20 worsened. The owner lost 5.33 hours, the replacement gained 963.42 and the other 28 residents per village gained 1,529.92 in aggregate. With aid 112 improved and 67 worsened. Among 47 initial net buyers 25 improved and 22 worsened. Compared with current, 90 lost ground without aid and 96 with it. In 41/4 under both, gross production fell from 2,073 to 1,555 portions and goods plus peer receipts from 4,626 to 863 coins despite 652 more hours worked. Meals bought fell from 201 to 22. Hunger rose from 14 to 488.5 hours. Restricting mobile sales, job income and household changes all affect this comparison.
+
+**Decision for #3168.** Keep current. Across six worlds relief reduced hunger to 5,861 hours and both to 6,341.58, respectively 2,773.17 and 2,292.58 below current and 33,188.58 and 32,708 below reference. Yet none of the counter variants passed. In the previously passing seed 1, hunger grew from 6.50 hours in the opening month to 74.08 without aid and 21.83 with it. Lower annual totals alone would conceal the reversal. The experiment covers an assigned village only. There is no game or transfer approval here.
+
+**For #3162.** Use paid orders, staffed minutes, visible refusals, unsold stock and the till as local signals. A closed clerk cannot observe absent buyers. Reserve the hidden need samples for evaluation. Next hold the same funded attendance and wage schedule constant and vary whether the worker can serve customers. This separates income redistribution from extra service. Compare the same shift at actual peak demand before extending hours.
+
+### Matched village years
+
+All control reports matched the archived current runs. The combined seed 101 replay matched byte for byte. Daily balances, household and weekly cash, grants and actual pay reconciled. First day denotes the first difference in common world columns against the comparator above. A dash means no difference or no comparator. Severe counts residents with at least 365 critical hours.
+
+| Seed | Arm | Critical h 7/30/365 | Severe | Poor % | Gini | Gross | Loss | Work h | Meal price | Shop 6 / other meals | Aid coins | First day |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | current | 2.0/40.1/512.1 | 0 | 2.85 | 0.665 | 45096.2 | 12078 | 58157 | 6.15 | 2682 / 2786 | 0 | – |
+| 1 | civic | 3.8/11.4/731.2 | 0 | 5.21 | 0.697 | 42329.2 | 9532 | 58042 | 6.29 | 132 / 3300 | 0 | 0 |
+| 1 | aid | 3.8/11.4/731.2 | 0 | 5.21 | 0.697 | 42329.2 | 9532 | 58042 | 6.29 | 132 / 3300 | 0 | – |
+| 1 | relief | 2.2/6.5/483.9 | 0 | 5.00 | 0.701 | 41843.1 | 9014 | 58013 | 6.30 | 120 / 3614 | 0 | 1 |
+| 1 | both | 2.2/6.5/510.7 | 0 | 4.81 | 0.694 | 42052.6 | 9269 | 57928 | 6.32 | 210 / 3478 | 0 | 1 |
+| 41 | current | 1.8/70.2/937.6 | 0 | 9.91 | 0.741 | 43223.1 | 11345 | 58111 | 6.29 | 2081 / 2017 | 0 | – |
+| 41 | civic | 0.8/131.7/1814.7 | 1 | 11.50 | 0.742 | 40674.9 | 9109 | 58413 | 6.15 | 69 / 2690 | 0 | 0 |
+| 41 | aid | 0.8/131.7/2267.0 | 1 | 11.84 | 0.754 | 40450.5 | 9158 | 58435 | 6.14 | 61 / 2479 | 6 | 38 |
+| 41 | relief | 0.6/149.6/1770.5 | 0 | 10.79 | 0.748 | 41088.6 | 9540 | 58386 | 6.14 | 72 / 2613 | 0 | 1 |
+| 41 | both | 0.6/149.6/1996.5 | 1 | 10.55 | 0.750 | 41128.4 | 9671 | 58373 | 6.15 | 68 / 2728 | 0 | 1 |
+| 73 | current | 2.2/74.8/992.1 | 0 | 7.33 | 0.712 | 44518.5 | 11964 | 58420 | 6.23 | 2434 / 2746 | 0 | – |
+| 73 | civic | 0.2/192.1/1485.8 | 1 | 11.13 | 0.723 | 41573.2 | 9457 | 58489 | 6.12 | 79 / 2925 | 0 | 0 |
+| 73 | aid | 0.2/114.8/1501.2 | 0 | 12.15 | 0.743 | 41435.3 | 9023 | 58348 | 6.12 | 35 / 2985 | 12 | 21 |
+| 73 | relief | 0.1/76.8/1247.2 | 0 | 9.36 | 0.711 | 41512.0 | 9494 | 58285 | 6.15 | 66 / 3164 | 0 | 1 |
+| 73 | both | 0.1/113.1/1070.9 | 0 | 8.62 | 0.709 | 41702.3 | 9482 | 58045 | 6.21 | 28 / 3270 | 2 | 1 |
+| 101 | current | 1.2/177.7/3428.6 | 3 | 13.43 | 0.713 | 44172.4 | 11846 | 58956 | 6.03 | 1932 / 1700 | 0 | – |
+| 101 | civic | 4.0/46.3/2157.2 | 1 | 8.79 | 0.718 | 43224.3 | 10176 | 58901 | 6.12 | 470 / 2568 | 0 | 0 |
+| 101 | aid | 4.0/35.2/2080.4 | 1 | 10.68 | 0.711 | 42905.9 | 10197 | 58998 | 6.12 | 425 / 2432 | 78 | 20 |
+| 101 | relief | 5.9/32.4/1164.9 | 0 | 8.98 | 0.699 | 43299.2 | 10368 | 58998 | 6.17 | 563 / 2853 | 0 | 1 |
+| 101 | both | 5.9/32.4/1238.7 | 0 | 8.90 | 0.688 | 43308.1 | 10473 | 58978 | 6.20 | 573 / 2685 | 62 | 1 |
+| 102 | current | 0.1/44.2/699.1 | 0 | 3.58 | 0.667 | 44090.9 | 11595 | 58123 | 6.37 | 2564 / 2580 | 0 | – |
+| 102 | civic | 0.8/56.2/1227.7 | 1 | 5.72 | 0.686 | 41945.6 | 9804 | 58425 | 6.28 | 250 / 2702 | 0 | 0 |
+| 102 | aid | 0.8/56.2/1230.3 | 0 | 5.85 | 0.676 | 42049.3 | 9986 | 58400 | 6.25 | 271 / 2796 | 20 | 37 |
+| 102 | relief | 0.0/13.6/764.3 | 1 | 4.62 | 0.664 | 42024.2 | 9867 | 58226 | 6.39 | 513 / 3074 | 0 | 1 |
+| 102 | both | 0.0/13.6/1027.8 | 1 | 4.98 | 0.660 | 42119.6 | 10065 | 58244 | 6.38 | 548 / 3069 | 25 | 1 |
+| 103 | current | 0.9/77.2/2064.8 | 0 | 11.75 | 0.697 | 43436.7 | 12327 | 58672 | 6.03 | 1860 / 1556 | 0 | – |
+| 103 | civic | 0.0/62.9/932.5 | 0 | 7.12 | 0.679 | 42205.4 | 10407 | 58506 | 6.17 | 292 / 2400 | 0 | 0 |
+| 103 | aid | 0.0/62.9/797.8 | 0 | 6.56 | 0.679 | 42208.6 | 10359 | 58549 | 6.18 | 269 / 2445 | 11 | 113 |
+| 103 | relief | 0.8/17.8/430.2 | 0 | 6.26 | 0.646 | 42478.7 | 10858 | 58372 | 6.19 | 489 / 2587 | 0 | 1 |
+| 103 | both | 0.8/17.8/497.1 | 0 | 7.21 | 0.653 | 42446.1 | 10891 | 58313 | 6.20 | 432 / 2481 | 13 | 1 |
