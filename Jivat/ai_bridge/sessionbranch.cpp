@@ -29,13 +29,16 @@ void SessionBranch::onSessionStart(Serialize* fin) {
       throw std::runtime_error("Empty AI session entry");
     std::string rec;
     fin->read(rec);
+    if(fin->remainingBytes()!=0)
+      throw std::runtime_error("Invalid AI session record length");
     if(!rec.empty()) {
       rapidjson::Document doc;
       doc.Parse(rec.c_str(),rec.size());
       parent = JsonRead::str(doc,"branch");
-      parentSeq = JsonRead::integer(doc,"seq",-1);
-      if(doc.HasParseError() || parent.empty() || parentSeq<0 || fin->remainingBytes()!=0)
+      if(doc.HasParseError() || parent.empty() || !doc.HasMember("seq") ||
+         !doc["seq"].IsInt64() || doc["seq"].GetInt64()<0)
         throw std::runtime_error("Invalid AI session record");
+      parentSeq = doc["seq"].GetInt64();
       }
     }
   std::lock_guard<std::mutex> guard(saveSync);
