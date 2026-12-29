@@ -7,7 +7,7 @@
 # Across the way only a second hit is a failure: a person makes the way of the whole frame before the arrow flies it.
 # Then the arrow and the sword strike one Item of eight on a table (item-table) in the same frames: `item_table_check`
 # gives the blows and the speed the Item takes. A new game in NEWWORLD.ZEN.
-# @timeout 600
+# @timeout 1500
 seed 73013
 cheat god
 set time 12 0

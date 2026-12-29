@@ -329,8 +329,13 @@ void itemTableFields(ItemTable& table,World& world) {
   // Between two blows the target only slows down along the ground.
   const auto  v    =table.items[0].item->isDynamic() ? table.items[0].item->physicsVelocity() : Vec3();
   const float speed=Vec2(v.x,v.z).length();
-  if(speed>table.speed+40.f && ++table.blows==1)
-    table.velocity=v;
+  if(speed>table.speed+40.f) {
+    if(++table.blows==1)
+      table.velocity=v;
+    event("item_table_blow","\"ms\":"+std::to_string(world.tickCount()-table.start)+",\"step\":"+
+      std::to_string(world.physic()->simulationStep()-table.step)+",\"speed_before_cm_s\":"+ragdollNumber(table.speed)+
+      ",\"velocity_cm_s\":"+ragdollVector(v)+",\"at_cm\":"+ragdollVector(table.items[0].item->position()));
+    }
   table.speed=speed;
   }
 
