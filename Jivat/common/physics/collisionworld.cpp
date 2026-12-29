@@ -1659,7 +1659,7 @@ int CollisionWorld::navigationBodyCategory(JPH::BodyID native) const {
 CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, const Tempest::Vec3& to, uint32_t mask,
                                                     bool backfaces, std::vector<QueryResult>* all,
                                                     const std::vector<const CollisionBody*>* excluded,
-                                                    const Ragdoll* excludedRig, PhysicsDemand::Site site) const {
+                                                    const Ragdoll* excludedRig, PhysicsDemand::Site site, bool solid) const {
   PhysicsDemand::Query query(demand,"ray",from,to,0,site);
   const TerrainQueries::Surface* surface=nullptr;
   constexpr uint32_t landMask=1u<<DynamicWorld::C_Landscape,waterMask=1u<<DynamicWorld::C_Water;
@@ -1671,9 +1671,9 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
     if((mask&landMask) && (mask&waterMask)) {
       // Detached land and water have no native IDs. Keep their hits in
       // separate collectors until the material and category are resolved.
-      auto solid=rayCast(from,to,mask&~waterMask,backfaces,all,excluded,excludedRig,site);
+      auto land=rayCast(from,to,mask&~waterMask,backfaces,all,excluded,excludedRig,site,solid);
       std::vector<QueryResult> water;
-      auto wet=rayCast(from,to,waterMask,backfaces,all ? &water : nullptr,excluded,excludedRig,site);
+      auto wet=rayCast(from,to,waterMask,backfaces,all ? &water : nullptr,excluded,excludedRig,site,solid);
       if(all && !water.empty()) {
         const auto count=all->size();
         all->insert(all->end(),water.begin(),water.end());
@@ -1681,7 +1681,7 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
                            [](const auto& a,const auto& b) { return a.fraction<b.fraction; });
         return all->front();
         }
-      return wet.hasHit && (!solid.hasHit || wet.fraction<solid.fraction) ? wet : solid;
+      return wet.hasHit && (!land.hasHit || wet.fraction<land.fraction) ? wet : land;
       }
     terrain->requireReady(from,to,0,site);
     surface=mask&landMask ? &terrain->land() : &terrain->water();
@@ -1707,6 +1707,7 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
   JPH::RayCastSettings settings;
   settings.mTriangleEdgeTolerance = PhysicVbo::rayEdgeTolerance;
   settings.SetBackFaceMode(backfaces ? JPH::EBackFaceMode::CollideWithBackFaces : JPH::EBackFaceMode::IgnoreBackFaces);
+  settings.mTreatConvexAsSolid = solid;
   QueryLayerFilter filter(mask);
   QueryBroadPhaseFilter broadFilter(mask);
   struct RayBodyFilter final : JPH::IgnoreMultipleBodiesFilter {

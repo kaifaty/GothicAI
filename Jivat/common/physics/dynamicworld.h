@@ -529,7 +529,7 @@ class DynamicWorld final {
     bool mayMeetWater(float x, float z, float minY) const;
     friend class ClothBulletBenchDriver;
     void           moveBullet(BulletBody& b, const Tempest::Vec3& dir, uint64_t dt);
-    CollisionQueryResult bulletObstacle(bool isSpell, const Tempest::Vec3& from, const Tempest::Vec3& to) const;
+    CollisionQueryResult bulletObstacle(const BulletBody& b, const Tempest::Vec3& from, const Tempest::Vec3& to) const;
     RayWaterResult implWaterRay(const Tempest::Vec3& from, float stepHeight, uint32_t solidMask = 0) const;
     bool           hasCollision(const NpcItem &it, CollisionTest& out, bool worldEmpty=false);
     void           prepareMovableVobShape(BodyData& body);

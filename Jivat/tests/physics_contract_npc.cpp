@@ -508,6 +508,30 @@ namespace PhysicsContract {
       world.deleteObj(shot.body);
       }
 
+    // An arrow glances off a loose Item of stone. In short frames the Item has not moved yet as the arrow flies on.
+    float glance=0;
+    for(const int frame:{1,8,10,17,33,50,100}) {
+      DynamicWorld world(nullptr,movableFloor());
+      world.setItemWakeEnabled(true);
+      const Vec3 block[2]={{-4,-4,-4},{4,4,4}};
+      Bounds bounds;
+      bounds.assign(block);
+      auto item=world.addDynamicObj(at(150,1000,0),bounds,asset::MaterialGroup::STONE);
+      Shot shot;
+      shot.body=world.bulletObj(&shot);
+      shot.body->setPosition({0,1000,0});
+      shot.body->setDirection({3,0,0});
+      for(int ms=0;ms<200;ms+=frame)
+        world.tick(uint64_t(frame));
+      const auto name="an Item of stone in frames of "+std::to_string(frame)+" ms";
+      require(shot.walls==1 && shot.stops==0 && shot.body->position().x<140.f,(name+" is met once, the arrow flies back").c_str());
+      const float got=item.velocity().x*item.mass()*.01f;
+      if(frame==1)
+        glance=got;
+      require(glance>1.f && std::abs(got/glance-1.f)<.03f,(name+" takes one push").c_str());
+      world.deleteObj(shot.body);
+      }
+
     // An aimed arrow asks the bones, and while a person moves they are still where the person came from.
     struct Aimed final : DynamicWorld::BulletCallback {
       std::vector<std::pair<Vec3,Vec3>> asked;
