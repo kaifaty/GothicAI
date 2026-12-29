@@ -1125,11 +1125,11 @@ void testSplashes() {
   const auto jump   = of_(12.f,  2.f,  38.f, 80.f,  300.f);
   const auto shoal  = of_(12.f,  2.f,  38.f, 80.f,  20.f);
   require(calm.count()==0u && calm.foam.strength==0.f, "who sinks in slowly throws nothing up");
-  require(step.count()>0u && step.kinds==1u, "a step throws up a few drops together");
+  require(step.count()>0u && step.kinds<=2u, "a step throws up a few drops together");
   require(step.count()<barrel.count() && stone.count()<barrel.count() && barrel.count()<jump.count(), "more energy throws up more drops");
   require(top(step)<top(barrel) && top(barrel)<top(jump), "a faster fall throws them higher");
   require(stone.drops[0].radius<barrel.drops[0].radius, "the ring is as wide as the body");
-  require(barrel.kinds>=WaterSplash::Petals, "the drops of a fall fly apart from its rim");
+  require(barrel.kinds>=2u*WaterSplash::Petals, "the drops of a fall fly apart from its rim");
   require(top(jump)>1.2f*top(shoal), "only deep water closes into a jet");
   require(step.foam.strength<barrel.foam.strength && barrel.foam.strength<=jump.foam.strength && jump.foam.strength<=1.f, "and more foam stays");
   for(const auto& s : {step, stone, barrel, jump, shoal}) {

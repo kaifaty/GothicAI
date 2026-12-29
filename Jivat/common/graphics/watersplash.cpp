@@ -31,55 +31,71 @@ WaterSplash::Splash WaterSplash::of(const WaterImpact& impact, float depthCm, ui
     return out;
   most = std::min(most, MostDrops);
 
-  const float energy = 0.5f * impact.mass * speed * speed;               // J: a step 50, a stone 100, a jump 3000
-  const float drops  = 5.f * std::pow(energy, 0.4f);
+  const float energy = 0.5f * impact.mass * speed * speed;                 // J: a step 50, a stone 100, a jump 3000
   const float up     = std::min(90.f + 62.f * down + 30.f * along, 620.f); // cm/s
   const float heavy  = ramp(300.f, 3000.f, energy) * ramp(4.f, 8.f, down + 1.5f) * ramp(40.f, 120.f, depthCm);
   const float ground = std::min(impact.radius, 90.f);
-
-  auto ring = GpuPfx::preset(GpuPfx::Kind::Water, impact.pos + Vec3(0.f, 2.f, 0.f), uint32_t(std::min(drops, float(most))));
-  ring.radius   = ground;
-  ring.dir      = Vec3(impact.speed.x * 0.12f, 1.f, impact.speed.z * 0.12f);
-  ring.spread   = 0.35f;
-  ring.speedMin = up * 0.35f;
-  ring.speedMax = up;
-  ring.lifeMin  = 0.20f;
-  ring.lifeMax  = std::clamp(2.f * up / 981.f, 0.30f, 1.20f);            // until they are down again
-  ring.sizeMin  = 0.5f;
-  ring.sizeMax  = std::clamp(1.0f + 0.022f * ground + 0.12f * down, 1.0f, 3.4f);
-  if(ring.count == 0u)
+  const float all    = std::min(5.f * std::pow(energy, 0.4f), float(most));
+  if(all < 1.f)
     return out;
 
-  // The drops of a small splash rise together, those of a fall fly apart from the rim.
+  auto drops = GpuPfx::preset(GpuPfx::Kind::Water, impact.pos + Vec3(0.f, 2.f, 0.f), 0u);
+  drops.radius   = ground;
+  drops.dir      = Vec3(impact.speed.x * 0.12f, 1.f, impact.speed.z * 0.12f);
+  drops.spread   = 0.35f;
+  drops.speedMin = up * 0.35f;
+  drops.speedMax = up;
+  drops.lifeMin  = 0.20f;
+  drops.lifeMax  = std::clamp(2.f * up / 981.f, 0.30f, 1.20f);             // until they are down again
+  drops.sizeMin  = 0.7f;
+  drops.sizeMax  = std::clamp(1.4f + 0.03f * ground + 0.15f * down, 1.4f, 4.5f);
+
+  // White water in lumps, which gives the splash its body. The lumps are slower and tear into shreds.
+  auto lumps = drops;
+  lumps.flags    = GpuPfx::FlagLit | GpuPfx::FlagSpin | GpuPfx::FlagSoft;
+  lumps.speedMin = up * 0.25f;
+  lumps.speedMax = up * 0.75f;
+  lumps.lifeMin  = 0.25f;
+  lumps.lifeMax  = std::max(0.35f, drops.lifeMax * 0.75f);
+  lumps.sizeMin  = std::max(3.f, ground * 0.35f);
+  lumps.sizeMax  = std::max(6.f, ground * (0.6f + 0.05f * down));
+  lumps.color.w  = 0.75f;
+
+  const auto add = [&out](GpuPfx::SpawnParams p, float count) {
+    p.count = uint32_t(count);
+    if(p.count > 0u)
+      out.drops[out.kinds++] = p;
+    };
+
+  // The water of a small splash rises together, that of a fall flies apart from the rim.
+  const float ring  = all * (1.f - 0.3f * heavy);
   const float apart = ramp(1.5f, 5.f, down);
-  if(ring.count < 3u * Petals || apart <= 0.f) {
-    out.drops[out.kinds++] = ring;
+  if(ring < 6.f * float(Petals) || apart <= 0.f) {
+    add(drops, std::max(1.f, ring * 0.65f));
+    add(lumps, ring * 0.35f);
     } else {
-    const uint32_t each = ring.count / Petals;
     for(uint32_t i = 0; i < Petals; ++i) {
       const float a = 6.2831853f * float(i) / float(Petals);
       const Vec3  outwards(std::cos(a), 0.f, std::sin(a));
-      auto& part  = out.drops[out.kinds++];
-      part        = ring;
-      part.count  = each;
-      part.pos   += outwards * (ground * 0.6f);
-      part.radius = ground * 0.45f;
-      part.dir   += outwards * (0.75f * apart);
-      part.spread = 0.22f;
+      for(const auto* from : {&drops, &lumps}) {
+        auto part    = *from;
+        part.pos    += outwards * (ground * 0.6f);
+        part.radius  = ground * 0.45f;
+        part.dir    += outwards * (0.6f * apart);
+        part.spread  = 0.22f;
+        add(part, ring * (from == &drops ? 0.65f : 0.35f) / float(Petals));
+        }
       }
     }
 
-  const uint32_t left = most - std::min(most, out.count());
-  if(const uint32_t n = std::min(uint32_t(60.f * heavy), left); n > 0u) {
-    auto& jet = out.drops[out.kinds++];
-    jet = ring;
-    jet.count    = n;
-    jet.radius   = ground * 0.3f;
-    jet.dir      = Vec3(0.f, 1.f, 0.f);
-    jet.spread   = 0.10f;
-    jet.speedMin = up * 0.6f;
-    jet.speedMax = up * 1.3f;
-    jet.lifeMax  = std::min(2.6f * up / 981.f, 1.5f);
+  for(auto jet : {drops, lumps}) {
+    jet.radius    = ground * 0.3f;
+    jet.dir       = Vec3(0.f, 1.f, 0.f);
+    jet.spread    = 0.10f;
+    jet.speedMin *= 1.7f;
+    jet.speedMax *= 1.3f;
+    jet.lifeMax   = std::min(jet.lifeMax * 1.3f, 1.5f);
+    add(jet, all * 0.15f * heavy);
     }
 
   out.foam.x        = impact.pos.x * 0.01f;

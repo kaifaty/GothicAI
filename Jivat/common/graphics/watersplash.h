@@ -26,7 +26,7 @@ struct Foam final {
 static_assert(sizeof(Foam) == 16);
 
 struct Splash final {
-  std::array<GpuPfx::SpawnParams, Petals + 1u> drops; // the ring, then the jet
+  std::array<GpuPfx::SpawnParams, 2u * Petals + 2u> drops; // drops and lumps of the ring, then of the jet
   uint32_t                           kinds = 0;
   Foam                               foam;
   std::span<const GpuPfx::SpawnParams> all() const { return {drops.data(), kinds}; }

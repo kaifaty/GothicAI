@@ -501,8 +501,9 @@ void waterDrop(Water& state,World& world,Npc& player,std::string_view what,float
   if(state.caseName!="deep" || barrel==bodies.end()) {arenaAbort("water drop requires the deep-water fixture");return;}
   const auto at=movablePosition(barrel->transform);
   Vec3 surface;
-  for(unsigned angle=0;angle<32;++angle) {
-    const auto probe=at+Vec3(std::cos(float(angle)*float(M_PI)/16.f)*250.f,0,std::sin(float(angle)*float(M_PI)/16.f)*250.f);
+  for(unsigned i=0;i<96;++i) {
+    const float angle=float(i%32)*float(M_PI)/16.f,distance=250.f+float(i/32)*200.f;
+    const auto probe=at+Vec3(std::cos(angle),0,std::sin(angle))*distance;
     if(!waterProbe(world,probe,220.f,6000.f,surface) || std::ranges::any_of(bodies,[&](const auto& body) {
          auto delta=movablePosition(body.transform)-surface;delta.y=0;
          return waterOwns(state,body) && delta.quadLength()<200.f*200.f;
