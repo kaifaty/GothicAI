@@ -20,7 +20,8 @@ from gothic_ai.perception import PerceptionDesk
 from gothic_ai.protocol import Session
 from gothic_ai.sightings import Sighting, Sightings
 from gothic_ai.storyguard import StoryGuard
-from gothic_ai.witnesses import CONCERN_MIN, DAY, HERO, KEPT_MIN, Testimony, Witnesses
+from gothic_ai.witnesses import CONCERN_MIN, DAY, HERO, KEPT_MIN, Witnesses
+from gothic_ai.witnesses import Testimony as WitnessTestimony
 from tests.test_crimes import HILDA, LOBART
 from tests.test_npc_crimes import NAMES, THIEF, VICTIM, NpcLink
 from tests.test_sightings import BOOK
@@ -498,16 +499,16 @@ async def test_witnesses_parity_at_scale_and_fast_path(monkeypatch: pytest.Monke
             return orig_entries(self, kind)
 
         testimony_of_calls = 0
-        orig_testimony_of = Testimony.of.__func__
+        orig_testimony_of = WitnessTestimony.of.__func__
 
         @classmethod  # type: ignore[misc]
-        def spy_testimony_of(cls: type[Testimony], f: Fact) -> Testimony:
+        def spy_testimony_of(cls: type[WitnessTestimony], f: Fact) -> WitnessTestimony:
             nonlocal testimony_of_calls
             testimony_of_calls += 1
             return orig_testimony_of(cls, f)
 
         monkeypatch.setattr(Chronicle, "entries", spy_entries)
-        monkeypatch.setattr(Testimony, "of", spy_testimony_of)
+        monkeypatch.setattr(WitnessTestimony, "of", spy_testimony_of)
 
         # 2. testimonies() parity across cover_enabled, npc_crimes_enabled, and npc_cheat_enabled.
         for cover_on in (True, False):
@@ -537,7 +538,7 @@ async def test_witnesses_parity_at_scale_and_fast_path(monkeypatch: pytest.Monke
         testimonies_calls = 0
         orig_testimonies = wit_opt.testimonies
 
-        def spy_wit_testimonies(*args: Any, **kwargs: Any) -> list[Testimony]:
+        def spy_wit_testimonies(*args: Any, **kwargs: Any) -> list[WitnessTestimony]:
             nonlocal testimonies_calls
             testimonies_calls += 1
             return orig_testimonies(*args, **kwargs)
@@ -553,10 +554,10 @@ async def test_witnesses_parity_at_scale_and_fast_path(monkeypatch: pytest.Monke
         # 4. concerns(), _npc_seen(), _case(), _covers(), cover_stakes(), face_cues._stakes().
         assert wit_opt.concerns(LOBART) == wit_ref.concerns(LOBART)
         assert wit_opt._npc_seen(HILDA) == wit_ref._npc_seen(HILDA)
-        probe_case = Testimony(
+        probe_case = WitnessTestimony(
             "P1", LOBART, "Лобарт", HILDA, "Хильда", "пропал Кубок", "near", AT_DAY2, AT_DAY2
         )
-        probe_empty = Testimony(
+        probe_empty = WitnessTestimony(
             "P2", BYSTANDER, "Прохожий", HILDA, "Хильда", "пропал Кубок", "near", AT_DAY2, AT_DAY2
         )
         assert wit_opt._case(probe_case) == wit_ref._case(probe_case)
@@ -1081,6 +1082,23 @@ async def test_blame_branch_rollback_direct_store_monkeypatch_and_malformed(
         monkeypatch.setattr(Chronicle, "entries", spy_entries)
         assert [c["id"] for c in blame._eligible(LOBART)] == ["NC_BASE"]
         assert entries_calls == 0
+        monkeypatch.undo()
+
+        # Instance-level spies on chronicle.facts / entries_since (as in test_npc_will_perf) keep fast path.
+        facts_spy_calls = 0
+        orig_facts = chron.facts
+        orig_since = chron.entries_since
+
+        def spy_inst_facts(kind: str | None = None) -> list[Fact]:
+            nonlocal facts_spy_calls
+            facts_spy_calls += 1
+            return orig_facts(kind)
+
+        monkeypatch.setattr(chron, "facts", spy_inst_facts)
+        monkeypatch.setattr(chron, "entries_since", lambda seq=0, kind=None: orig_since(seq, kind))
+        assert blame.beliefs() == []
+        assert [c["id"] for c in blame._eligible(LOBART)] == ["NC_BASE"]
+        assert facts_spy_calls == 0
         monkeypatch.undo()
 
         # Malformed unhashable kind/crime marks only eligible dirty; unrelated queries stay healthy.

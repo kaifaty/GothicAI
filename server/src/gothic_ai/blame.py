@@ -46,8 +46,6 @@ BLAME_TOOL = Tool(
 )
 
 
-_DEFAULT_CHRONICLE_FACTS = Chronicle.facts
-_DEFAULT_CHRONICLE_ENTRIES_SINCE = Chronicle.entries_since
 _DEFAULT_CRIMES_FACTS = Crimes.facts
 _DEFAULT_NPC_CRIMES_FACTS = NpcCrimes.facts
 _ELIGIBLE_KINDS = frozenset({"theft", "attack", "murder", "sheep"})
@@ -300,12 +298,7 @@ class Blame:
         task.add_done_callback(self._tasks.discard)
 
     def _sync_index(self) -> _BlameIndex | None:
-        if not (
-            _is_default_method(self.chronicle, Chronicle, "facts", _DEFAULT_CHRONICLE_FACTS)
-            and _is_default_method(
-                self.chronicle, Chronicle, "entries_since", _DEFAULT_CHRONICLE_ENTRIES_SINCE
-            )
-        ):
+        if not isinstance(self.chronicle, Chronicle):
             return None
         idx = _BLAME_INDEX.get(self.chronicle)
         if idx is None:
