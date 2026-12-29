@@ -131,6 +131,7 @@ int main(int argc, char** argv) {
   std::optional<std::string> shock, dutyTrial, priceTrial, mealTrip;
   bool summaryOnly = false, flows = false, access = false, workTrial = false;
   bool reliefTrial = false;
+  bool mealAid = false;
   std::optional<std::string> civicSeller;
   unsigned long days = 1;
   unsigned long long seed = 0;
@@ -156,6 +157,8 @@ int main(int argc, char** argv) {
       civicSeller = argv[++i];
     else if(std::strcmp(argv[i],"--relief-trial")==0 && !reliefTrial)
       reliefTrial = true;
+    else if(std::strcmp(argv[i],"--meal-aid")==0 && !mealAid)
+      mealAid = true;
     else if(std::strcmp(argv[i],"--price-trial")==0 && hasValue && !priceTrial)
       priceTrial = argv[++i];
     else if(std::strcmp(argv[i],"--meal-trip")==0 && hasValue && !mealTrip)
@@ -277,6 +280,10 @@ int main(int argc, char** argv) {
     if((reliefTrial || civicSeller) && (!access || !w.config.social.marketExchange || !w.config.social.economicMemory ||
                                        shock || dutyTrial || priceTrial || workTrial || mealTrip))
       throw std::runtime_error("civic trials require --access, exchange, economic memory and no other trials");
+    if(mealAid && (!civicSeller || reliefTrial))
+      throw std::runtime_error("--meal-aid requires --civic-seller and excludes --relief-trial");
+    if(mealAid)
+      sim.nextMealAid.resize(w.npcs.size());
     if(reliefTrial)
       sim.nextRelief.resize(w.npcs.size());
     if(civicSeller) {
