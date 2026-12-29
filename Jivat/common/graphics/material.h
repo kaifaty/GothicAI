@@ -14,7 +14,7 @@
 #include "graphics/grass/grasstrack.h"
 #include "graphics/parallax.h"
 #include "graphics/skinwrinkle.h"
-#include "graphics/waterfalls.h"
+#include "graphics/waterfallkind.h"
 #include "graphics/windowglow.h"
 #include "graphics/watermaterial.h"
 

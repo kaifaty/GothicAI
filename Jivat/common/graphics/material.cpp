@@ -1,4 +1,5 @@
 #include "material.h"
+#include "graphics/waterfalls.h"
 #include "graphics/aquaticflora.h"
 #include "graphics/eyeshader.h"
 #include "graphics/foliageauto.h"
