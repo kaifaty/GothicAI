@@ -240,6 +240,7 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
     monkeypatch.setattr(village.subprocess, "run", lambda cmd, check: calls.append(cmd))
     monkeypatch.setattr(village, "summarize", lambda path, seed, layout, mode, days: [{"layout": layout}])
     policies = ("closed", "spot", "spot-open", "advance", "advance-open")
+    offers = ("first", "single", "nearby", "compare", "counter")
     for name, options, expected in (
         ("default", [], "rotate"),
         ("current", ["--profile", "current"], "rotate"),
@@ -251,6 +252,7 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
         ("shift", ["--profile", "experimental", "--field-shift"], "rotate"),
         ("skilled", ["--profile", "experimental", "--field-shift", "--skilled-shift"], "rotate"),
         ("mentor", ["--profile", "experimental", "--mentoring"], "rotate"),
+        *((offer, ["--profile", "experimental", "--local-offers", offer], "rotate") for offer in offers),
         ("both", ["--profile", "experimental", "--field-shift", "--skilled-shift", "--mentoring"], "rotate"),
         ("v3", ["--counter", "relay", "--profile", "experimental", "--demand-plan", "shelf", "--export-policy", "closed"], "relay"),
         ("v2", ["--counter", "relay", "--profile", "experimental", "--delivery", "--demand-plan", "shelf", "--export-policy", "closed"], "relay"),
@@ -269,7 +271,13 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
             for cmd, row in zip(calls, csv.DictReader(stream), strict=True):
                 counter = expected if cmd[-1].name == "assigned" else "off"
                 assert row.get("counter", "off") == counter
-                inherited = name in ("default", "current", "inherit", "solo", "relay", "daily", "weekly", "rotate", "shelf", "history", "v3", "mentor", *policies)
+                offer = None if name in ("reference", "paired") else name if name in offers else "nearby"
+                assert ("--local-offers" in cmd) == bool(offer)
+                assert row.get("local_offers") == offer
+                if offer:
+                    assert cmd[cmd.index("--local-offers") + 1] == offer
+                inherited = name in ("default", "current", "inherit", "solo", "relay", "daily", "weekly", "rotate",
+                                     "shelf", "history", "v3", "mentor", *policies, *offers)
                 skilled = name in ("skilled", "both") or (inherited and cmd[-1].name == "assigned")
                 assert ("--mentoring" in cmd) == (name in ("mentor", "both") and skilled)
                 assert row.get("mentoring") == (str(skilled) if name in ("mentor", "both") else None)
@@ -308,6 +316,8 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
                     assert cmd[cmd.index("--civic-seller") + 1] == "R_00006#0"
 
     for options in (["--profile", "experimental", "--export-market", "--export-policy", "closed"],
+                    ["--local-offers", "compare"],
+                    ["--profile", "experimental", "--local-offers", "counter", "--field-shift", "--shift-pay", "mixed"],
                     ["--mentoring"], ["--profile", "experimental", "--delivery", "--mentoring"],
                     ["--profile", "experimental", "--field-shift", "--skilled-shift", "--shift-pay", "food", "--mentoring"],
                     ["--profile", "experimental", "--field-shift", "--mentoring"]):

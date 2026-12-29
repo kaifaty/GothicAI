@@ -123,6 +123,8 @@ def main():
     parser.add_argument("--skilled-shift", action="store_true", help="scale field output with farming practice")
     parser.add_argument("--mentoring", action="store_true", help="allow mentoring on skilled field shifts")
     parser.add_argument("--shift-pay", choices=("cash", "food", "mixed"), help="compare two-meal wages")
+    parser.add_argument("--local-offers", choices=("first", "single", "nearby", "compare", "counter"),
+                        help="compare nearby offers by default, first replays v7, single/compare/counter extend reach")
     args = parser.parse_args()
     if args.export_market and args.field_shift:
         parser.error("--export-market requires delivery contracts")
@@ -132,25 +134,31 @@ def main():
         parser.error("--skilled-shift requires --field-shift")
     if args.profile != "experimental" and (
             args.hearth or args.pantry or args.counter or args.delivery or args.field_shift or args.export_market or
-            args.demand_plan or args.export_policy or args.mentoring):
+            args.demand_plan or args.export_policy or args.mentoring or args.local_offers):
         parser.error("only --profile experimental accepts overrides")
     inherit_shift = not (args.delivery or args.field_shift or args.export_market)
     if args.mentoring and not (inherit_shift or args.skilled_shift):
         parser.error("--mentoring requires inherited or explicit skilled field shifts")
     if args.mentoring and args.shift_pay in ("mixed", "food"):
         parser.error("--mentoring requires cash wages")
+    if args.local_offers and args.shift_pay in ("mixed", "food"):
+        parser.error("--local-offers requires cash wages")
     paired = args.profile == "paired"
     if paired and args.seed is not None and args.seed not in SEEDS:
         parser.error("paired requires seed 1, 41 or 73")
     seeds = SEEDS if paired else VILLAGE_SEEDS
     options = [] if paired else ["--access"]
     rules = {}
+    offers = None
     if args.profile in ("current", "experimental"):
         rules = {"hearth": args.hearth or "cook", "pantry": args.pantry or "solo"}
         for name, value in rules.items():
             options.extend(["--" + name, value])
         if args.export_market:
             options.append("--export-market")
+        if args.shift_pay not in ("mixed", "food"):
+            offers = args.local_offers or "nearby"
+            options.extend(["--local-offers", offers])
     if not 1 <= args.days <= 365:
         parser.error("days must be in 1..365")
     args.out.mkdir(parents=True, exist_ok=False)
@@ -206,6 +214,8 @@ def main():
                                           shift_pay=args.shift_pay or ("bid" if shift else "delivery"))
                             if args.mentoring:
                                 result["mentoring"] = skilled
+                            if offers:
+                                result["local_offers"] = offers
                             result.update({k: files["config.json"]["social"][k] for k in (
                                 "market_exchange", "economic_memory", "households", "private_hiring",
                                 "harvest_contracts", "supply_orders", "food_reserve")})

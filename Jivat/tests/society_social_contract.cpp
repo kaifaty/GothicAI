@@ -2897,8 +2897,87 @@ int main() {
             check(shift.flows[0].orderPaid==bid && shift.flows[5].jobCoinIn==bid && !shift.flows[5].workPay &&
                   ledger.foodCargo[5]==1 && ledger.goodsStock[5]==1 && ledger.merchantFood.at(0)==2,
                   "a stale delivery cannot spend personal cargo or collect a second payment");
-            // One paid hour, one tool and one personal cargo lot. Only initial farming skill varies.
             const auto hireAtBid = uint8_t(Society::HireBase+bid);
+            {
+            // Identical two-shop order book. Only the visible menu and the retention bid vary.
+            auto jobs = town;
+            jobs.fieldShift = jobs.skilledShift = true;
+            jobs.localOffers = Society::LocalOffers::Counter;
+            policy.farmingSkill[market.npcs.id[5]] = 5;
+            policy.farmingSkill[market.npcs.id[6]] = 1;
+            jobs.s.social.gold[1] = 50;
+            Society::detail::onSocialEvent(jobs,0);
+            // A four-portion shelf would cancel the second slot after one master hour.
+            jobs.planDemand = true;
+            jobs.demand[0].target = jobs.demand[1].target = 8;
+            Society::detail::socialOnPlaceChange(jobs,1,jobs.s.place[1],1);
+            jobs.s.place[1] = 1;
+            actAtShop(jobs,sell,hireAtBid);
+            jobs.s.social.fieldTargets[5] = 4;
+            jobs.s.now += 3600;
+            Society::detail::socialOnNeedFilled(jobs,5,field,3600);
+            const auto quotes = [&](Society::Sim& scene) {
+              auto options = bmb;
+              size_t count = 1;
+              Society::detail::appendSocialOptions(scene,5,options,0,count,1,0,false);
+              std::map<uint32_t,int> wages;
+              for(size_t j=1;j<count;++j) {
+                const auto& o = options.menu[j];
+                if(options.mask[j] && o.socialAction==sell && o.payloadSlot>=Society::HireBase &&
+                   o.payloadSlot<=Society::HireMax)
+                  wages[o.targetNpc] = o.goldDelta;
+                }
+              return wages;
+              };
+            auto first = jobs;
+            first.localOffers = Society::LocalOffers::Single;
+            auto nearby = jobs;
+            nearby.localOffers = Society::LocalOffers::Nearby;
+            auto compare = jobs;
+            compare.localOffers = Society::LocalOffers::Compare;
+            auto busy = jobs;
+            busy.counter.relief = 5;
+            busy.counter.reserved = 24;
+            busy.counter.opening = busy.s.now+3600;
+            check(quotes(busy).empty(),"a funded counter duty rules out overlapping work");
+            const auto single = quotes(first), both = quotes(compare), raised = quotes(jobs);
+            check(single.size()==1 && single.count(0) && quotes(nearby)==both &&
+                  both.size()==2 && both.at(0)==bid && both.at(1)==bid &&
+                  raised.size()==2 && raised.at(0)==bid+1 && raised.at(1)==bid &&
+                  jobs.s.social.gold[0]==50-2*bid && jobs.flows[0].orderLocked==2*bid,
+                  "two reachable shops compete for the same worker without spending on a quote");
+            auto empty = jobs;
+            empty.s.social.gold[0] = 0;
+            actAtShop(empty,sell,uint8_t(hireAtBid+1));
+            check(empty.s.social.privateJobs.empty() && empty.flows[5].jobCoinIn==bid &&
+                  empty.flows[0].orderLocked==2*bid,"a stale premium cannot borrow from wage escrow");
+            auto keep = jobs;
+            actAtShop(keep,sell,uint8_t(hireAtBid+1));
+            keep.s.social.fieldTargets[5] = 4;
+            keep.s.now += 3600;
+            Society::detail::socialOnNeedFilled(keep,5,field,3600);
+            check(keep.flows[5].jobCoinIn==2*bid+1 && keep.flows[0].orderLocked==2*bid+1 &&
+                  keep.flows[0].orderPaid==2*bid+1 && keep.s.social.gold[0]==50-2*bid-1,
+                  "one final-slot supplement is funded and paid once");
+            actAtShop(jobs,sell,hireAtBid,5,1);
+            actAtShop(jobs,sell,hireAtBid,5,0);
+            check(jobs.s.social.privateJobs.size()==1 && jobs.s.social.hiredWorker.count(1) &&
+                  jobs.flows[0].orderLocked==2*bid,"switching preserves the first wage without booking both jobs");
+            jobs.s.now += 600;
+            actAtShop(jobs,sell,hireAtBid,6,0);
+            jobs.s.social.fieldTargets[5] = jobs.s.social.fieldTargets[6] = 4;
+            jobs.s.now += 3000;
+            Society::detail::socialOnNeedFilled(jobs,5,field,3600);
+            jobs.s.now += 600;
+            Society::detail::socialOnNeedFilled(jobs,6,field,3600);
+            check(jobs.flows[5].jobCoinIn==2*bid && jobs.flows[6].jobCoinIn==bid &&
+                  jobs.s.social.careers[5].experience==2 && jobs.s.social.careers[6].experience==1 &&
+                  jobs.s.social.merchantFood[0]==6 && jobs.s.social.merchantFood[1]==4 &&
+                  keep.s.social.merchantFood[0]==8 && jobs.flows[0].orderFilled==1 && jobs.flows[1].orderPaid==bid,
+                  "the old shop hires a replacement and experience follows the departing worker");
+            policy.farmingSkill.erase(market.npcs.id[6]);
+            }
+            // One paid hour, one tool and one personal cargo lot. Only initial farming skill varies.
             for(uint8_t skill:{uint8_t(1),uint8_t(5)}) {
               auto farm = town;
               farm.fieldShift = farm.skilledShift = true;
