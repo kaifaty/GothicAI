@@ -1105,9 +1105,9 @@ void testDeterministicTieBreakAndMorton() {
       {{0.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {}, 0xFFD0E8C8u},
       {{3.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {}, 0xFFD0E8C8u},
       {{0.f, 0.4f, 0.1f}, {0.f, 1.f, 0.f}, {}, 0xFFD0E8C8u},
-      {{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {}, 0xFFB8D8B0u},
-      {{0.f, 3.f, 0.2f}, {1.f, 0.f, 0.f}, {}, 0xFFB8D8B0u},
-      {{0.4f, 0.f, 0.1f}, {1.f, 0.f, 0.f}, {}, 0xFFB8D8B0u},
+      {{0.f, 0.1f, 0.f}, {0.f, 1.f, 0.f}, {}, 0xFFB8D8B0u},
+      {{3.f, 0.3f, 0.5f}, {0.f, 1.f, 0.f}, {}, 0xFFB8D8B0u},
+      {{0.f, 0.6f, 0.f}, {0.f, 1.f, 0.f}, {}, 0xFFB8D8B0u},
       }};
     const std::array<ClusterLod::Triangle, 2> shootTris = {{
       {{0u, 1u, 2u}, 1u, false},
