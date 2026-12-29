@@ -98,7 +98,7 @@ struct Roster {
 
 uint8_t bit(unsigned id) { return uint8_t(1u<<(id-1)); }
 
-void report(const char* state,const char* reason="",unsigned self=0,Roster roster={},const std::string& code={},unsigned request=0) {
+void report(const char* state,const char* reason="",unsigned self=0,Roster roster={},const std::string& code={},unsigned request=0,const CoopWorld* world=nullptr) {
   std::ostringstream json;
   json << "COOP {\"state\":\"" << state << "\",\"reason\":\"" << reason << "\",\"self\":" << self << ",\"seconds\":" << roster.seconds << ",\"players\":[";
   bool first = true;
@@ -106,7 +106,10 @@ void report(const char* state,const char* reason="",unsigned self=0,Roster roste
     if(!(roster.known & bit(i))) continue;
     if(!first) json << ',';
     first = false;
-    json << "{\"id\":" << i << ",\"online\":" << ((roster.online&bit(i)) ? "true" : "false") << "}";
+    json << "{\"id\":" << i << ",\"online\":" << ((roster.online&bit(i)) ? "true" : "false");
+    if(world)
+      json << ",\"body\":\"" << world->bodyId(i) << "\"";
+    json << "}";
     }
   json << "]";
   if(request)
@@ -119,17 +122,21 @@ void report(const char* state,const char* reason="",unsigned self=0,Roster roste
   }
 
 void serve(Commands& commands,const std::string& package,const std::string& save,
-           const std::string& address,unsigned self,const std::string& publicAddress,Compatibility build) {
+           const std::string& address,unsigned self,const std::string& publicAddress,Compatibility build,
+           const std::string& resume={}) {
   if(self>4)
     throw std::invalid_argument("Invalid character");
   // Participant zero denotes the absence of a local player.
   const int capacity = self ? 3 : 4;
   const uint8_t local = self ? bit(self) : uint8_t(0);
   Host server(address,capacity,build);
-  CoopWorld world(package);
+  CoopWorld world(package,resume);
   if(self && !world.join(self))
     throw std::runtime_error("Cannot assign host");
-  Roster roster{local,local};
+  Roster roster{world.known(),local,world.elapsed()};
+  if(!self)
+    std::fprintf(stderr,"jivat-server: %s world at %u s, roster=%u\n",
+                 resume.empty() ? "started" : "restored",roster.seconds,unsigned(roster.known));
   auto start = Clock::now(), previous = start, publish = start;
   bool ready = false;
   while(true) {
@@ -139,8 +146,10 @@ void serve(Commands& commands,const std::string& package,const std::string& save
     for(int slot=0;slot<capacity;++slot) {
       auto id = server.participant(slot);
       if(!id || id>4 || id==self) continue;
+      // A returning body can still be crossing a region boundary. Retry
+      // without creating a replacement or publishing an unbound player.
       if(!(roster.online&bit(id)) && !world.join(id))
-        throw std::runtime_error("Cannot assign guest");
+        continue;
       next.known |= bit(id);
       next.online |= bit(id);
       }
@@ -151,16 +160,18 @@ void serve(Commands& commands,const std::string& package,const std::string& save
     previous += dt;
     world.tick(uint64_t(dt.count()));
     next.seconds = world.elapsed();
-    if(next!=roster || (!ready && server.ready())) {
-      ready = server.ready();
+    if((!ready && server.ready()) || (ready && next!=roster)) {
+      if(!self && (!ready || next.online!=roster.online))
+        std::fprintf(stderr,"jivat-server: ready at %u s, online=%u\n",next.seconds,unsigned(next.online));
+      ready = true;
       roster = next;
-      report("hosting","",self,roster);
+      report("hosting","",self,roster,{},0,&world);
       publish = now;
       }
     if(now>=publish) {
       for(int slot=0;slot<capacity;++slot) {
         auto id = server.participant(slot);
-        if(id) {
+        if(id && id<=4 && (roster.online&bit(id))) {
           Packet packet{{uint8_t(id),roster.known,roster.online},7};
           for(unsigned n=0;n<4;++n)
             packet.bytes[3+n] = uint8_t(roster.seconds>>(8*n));
@@ -173,11 +184,15 @@ void serve(Commands& commands,const std::string& package,const std::string& save
     if(line=="LEAVE") {
       try {
         world.save(save);
+        if(!self)
+          std::fprintf(stderr,"jivat-server: saved at %u s\n",world.elapsed());
         report("closed","saved");
         return;
         }
-      catch(const std::exception&) {
-        report("hosting","save_failed",self,roster);
+      catch(const std::exception& e) {
+        if(!self)
+          std::fprintf(stderr,"jivat-server: save failed: %s\n",e.what());
+        report("hosting","save_failed",self,roster,{},0,&world);
         if(commands.eof) throw;
         }
       }
@@ -186,9 +201,9 @@ void serve(Commands& commands,const std::string& package,const std::string& save
       unsigned id = 0, request = 0;
       if(!(invite >> id >> request) || !request) continue;
       if(!ready || id<1 || id>4 || (roster.online&bit(id)))
-        report("hosting",roster.online==15 ? "full" : "invalid",self,roster,{},request);
+        report("hosting",roster.online==15 ? "full" : "invalid",self,roster,{},request,&world);
       else
-        report("hosting","",self,roster,encode(server.invite(id,publicAddress),publicAddress),request);
+        report("hosting","",self,roster,encode(server.invite(id,publicAddress),publicAddress),request,&world);
       }
     std::this_thread::sleep_for(10ms);
     }
@@ -278,7 +293,8 @@ catch(const std::exception&) {
   return 1;
   }
 
-void Jivat::Network::runDedicated(const std::string& package,const std::string& save,const std::string& address) {
+void Jivat::Network::runDedicated(const std::string& package,const std::string& save,const std::string& address,
+                  const std::string& resume) {
   namespace fs = std::filesystem;
   const auto colon = address.find(':');
   if(colon==std::string::npos || address.starts_with("0.0.0.0:"))
@@ -291,8 +307,13 @@ void Jivat::Network::runDedicated(const std::string& package,const std::string& 
   const auto root = FileUtil::pathFromUtf8(package);
   if(!fs::is_regular_file(root/"mod.json"))
     throw std::invalid_argument("Missing game package manifest");
-  if(fs::exists(FileUtil::pathFromUtf8(save)))
-    throw std::invalid_argument("New world requires an unused save path");
+  const auto output = FileUtil::pathFromUtf8(save);
+  if(save.empty() || !output.has_filename() || fs::exists(output))
+    throw std::invalid_argument("Expected an unused output save path");
+  if(output.has_parent_path() && !fs::is_directory(output.parent_path()))
+    throw std::invalid_argument("Missing output save directory");
+  if(!resume.empty() && !fs::is_regular_file(FileUtil::pathFromUtf8(resume)))
+    throw std::invalid_argument("Missing source save file");
 
   // Match the launcher's _package_hash, including the raw per-file digest.
   std::vector<std::string> files;
@@ -315,5 +336,5 @@ void Jivat::Network::runDedicated(const std::string& package,const std::string& 
   Compatibility build{1,{}};
   decode(BaseImport::sha256(manifest),build.packages);
   Commands commands;
-  serve(commands,package,save,address,0,address,build);
+  serve(commands,package,save,address,0,address,build,resume);
   }

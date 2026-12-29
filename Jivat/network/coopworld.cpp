@@ -12,6 +12,7 @@
 #include "world/waypoint.h"
 #include "world/world.h"
 
+#include <Tempest/File>
 #include <Tempest/MemReader>
 #include <Tempest/MemWriter>
 
@@ -36,18 +37,49 @@ struct CoopWorld::Impl {
   std::unique_ptr<GameSession> session;
   std::array<Member,4> members{};
 
-  explicit Impl(const std::string& dir)
+  Impl(const std::string& dir,const std::string& resume)
     :package(dir),args{"jivat-coop","--game",package.c_str(),"-nomenu","-nointro"},command(5,args) {
     gothic.setupGlobalScripts();
     if(!gothic.isStandaloneGame() || !Resources::hasWorld(gothic.defaultWorld()))
       throw std::runtime_error("Expected a prepared standalone game with world chunks");
-    session = std::make_unique<GameSession>(std::string(gothic.defaultWorld()),gothic.createStandaloneRules(),
-                                            GameSession::Mode::Server);
+    if(resume.empty()) {
+      session = std::make_unique<GameSession>(std::string(gothic.defaultWorld()),gothic.createStandaloneRules(),
+                                              GameSession::Mode::Server);
+      return;
+      }
+
+    // Relative regional blocks belong to the source slot, even when saving to a new one.
+    Tempest::RFile file(resume);
+    Serialize in(file,resume);
+    session = std::make_unique<GameSession>(in,gothic.createStandaloneRules(),GameSession::Mode::Server);
+    for(const auto& [id,body]:session->participantActors()) {
+      if(!id || id>members.size())
+        throw std::runtime_error("Saved participant does not fit the co-op roster");
+      members[id-1] = {0,true,body};
+      }
     }
   };
 
-CoopWorld::CoopWorld(const std::string& dir) : impl(std::make_unique<Impl>(dir)) {}
+CoopWorld::CoopWorld(const std::string& dir,const std::string& resume)
+  :impl(std::make_unique<Impl>(dir,resume)) {
+  }
+
 CoopWorld::~CoopWorld() = default;
+
+uint8_t CoopWorld::known() const {
+  uint8_t mask = 0;
+  for(size_t i=0;i<impl->members.size();++i)
+    if(impl->members[i].bound)
+      mask |= uint8_t(1u<<i);
+  return mask;
+  }
+
+uint64_t CoopWorld::bodyId(uint32_t id) const {
+  if(!id || id>impl->members.size())
+    return 0;
+  const auto& member = impl->members[id-1];
+  return member.bound ? member.body.raw : 0;
+  }
 
 bool CoopWorld::join(uint32_t id) {
   if(id==0 || id>impl->members.size())
@@ -117,10 +149,7 @@ void CoopWorld::save(const std::string& path) {
   Serialize in(reader,path);
   SaveGameHeader::load(in,nullptr).requireCompatible();
   GameSession::checkPackages(in);
-  bool hasPlayers = false;
-  for(const auto& member:impl->members)
-    hasPlayers |= member.bound;
-  if(!in.setEntry("game/session") || (hasPlayers && !in.setEntry("game/participants")))
+  if(!in.setEntry("game/session") || (known() && !in.setEntry("game/participants")))
     throw std::runtime_error("Missing co-op session or participants in save");
   publication.commit(bytes);
   }
