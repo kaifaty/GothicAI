@@ -3718,6 +3718,41 @@ int main() {
             sale |= o.socialAction==Action::TradeSellGoods;
             }
           check(meal && pack && !sale,"city duty covers retail food only");
+          {
+            auto booth = town;
+            auto& s = booth.s;
+            auto& ss = s.social;
+            booth.counter.shop = 0;
+            booth.counter.point = s.place[0];
+            s.now = 18*3600;
+            trade(booth,5,0,Action::TradeBuyMeal,0);
+            check(ss.merchantFood[0]==20,"no evening sale without a replacement");
+            booth.counter.relief = 1;
+            s.mode[1] = uint8_t(Society::Mode::Routine);
+            s.state[1] = s.state[0];
+            s.place[1] = s.place[0];
+            s.flags[1] |= Society::Moving;
+            Society::detail::creditCounter(booth,21*3600);
+            check(!booth.counter.seconds,"travel to the counter earns no pay");
+            s.now = 21*3600+60;
+            s.flags[1] &= uint8_t(~Society::Moving);
+            s.flags[0] |= Society::Moving;
+            const auto opening = ss.gold[1];
+            trade(booth,5,0,Action::TradeBuyMeal,0);
+            check(ss.merchantFood[0]==19 && ss.gold[1]==opening && booth.flows[0].shopMeals==1,
+                  "the relief clerk serves a hostile buyer from the original shelf and till");
+            auto broke = booth;
+            broke.s.social.treasuryGold = 0;
+            Society::detail::creditCounter(broke,22*3600);
+            check(broke.flows[1].shiftMiss==5 && broke.s.social.gold[1]==opening,"record a missed wage without minting coins");
+            const auto treasury = ss.treasuryGold;
+            Society::detail::creditCounter(booth,22*3600);
+            s.now = 22*3600;
+            Society::detail::creditCounter(booth,s.now+600);
+            trade(booth,5,0,Action::TradeBuyMeal,0);
+            check(ss.merchantFood[0]==19 && ss.gold[1]==opening+5 && ss.treasuryGold==treasury-5 &&
+                  booth.flows[1].shiftPay==5,"close on time and round down 59 minutes of attendance once");
+          }
           const auto opening = ledger.treasuryGold;
           const auto price = Society::mealPrice(town,0);
           trade(town,5,0,Action::TradeBuyMeal,0);
