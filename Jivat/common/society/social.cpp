@@ -1348,7 +1348,8 @@ void runDailyMaintenance(Sim& sim) {
   if(cfg.strictEconomy && sim.exportBudget>0)
     collectExports(sim);
   // Decide once for the district so collection never depends on resident order.
-  const bool replenish = ss.treasuryGold<SocialState::OpeningTreasury;
+  // Moving city funds into a payroll reserve is not expenditure.
+  const bool replenish = ss.treasuryGold+sim.counter.reserved<SocialState::OpeningTreasury;
   for(uint32_t i=0; i<sim.world->npcs.size(); ++i) {
     if(!isHumanActive(sim,i))
       continue;
@@ -1795,7 +1796,7 @@ int32_t peerPrice(const SocialConfig& cfg, uint8_t terms) {
 int jobWage(Sim& sim, uint32_t worker, uint32_t shop, bool observe=false) {
   const auto& ss = sim.s.social;
   const auto& cfg = sim.world->config.social;
-  if(worker==sim.counter.relief && sim.counter.reserved && sim.counter.opening%DaySeconds==18*3600 &&
+  if(worker==sim.counter.relief && sim.counter.reserved &&
      sim.s.now<sim.counter.opening+4*3600 && sim.s.now+JobTerm>sim.counter.opening)
     return -1;
   if(!cfg.harvestContracts || worker>=ss.careers.size() || shop>=ss.careers.size() || !ss.merchantFood.count(shop) ||
@@ -2900,8 +2901,12 @@ void creditCounter(Sim& sim,Time until) {
   const auto close = start+4*3600;
   if(sim.s.now<start || sim.s.now>=close || (c.opening && (start!=c.opening || !c.reserved)))
     return;
+  const auto through = std::min(until,close);
+  if(through<=c.creditedUntil)
+    return;
   if(counterClerk(sim)==c.relief)
-    c.seconds += std::min(until,close)-sim.s.now;
+    c.seconds += through-std::max(sim.s.now,c.creditedUntil);
+  c.creditedUntil = through;
   if(until<close)
     return;
   auto& ss = sim.s.social;
@@ -2914,8 +2919,6 @@ void creditCounter(Sim& sim,Time until) {
     c.lastAttendance = c.seconds;
     c.reserved -= 24;
     ss.treasuryGold += 24;
-    // Only the next morning can activate another funded shift.
-    c.opening = close;
     }
   if(wage && ss.treasuryGold>=wage) {
     ss.treasuryGold -= wage;

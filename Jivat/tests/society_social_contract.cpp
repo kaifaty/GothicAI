@@ -3956,8 +3956,11 @@ int main() {
             check(c.relief==first && c.reserved==168 && !ss.treasuryGold,"reserve all seven evenings exactly once");
             const auto wallet = ss.gold[first];
             s.now = c.opening+4*3600-61;
+            Society::detail::creditCounter(booth,s.now+50);
+            Society::detail::creditCounter(booth,s.now+50);
             Society::detail::creditCounter(booth,s.now+61);
             Society::detail::creditCounter(booth,s.now+61);
+            check(c.lastAttendance==61,"overlapping attendance callbacks cannot duplicate service");
             check(c.reserved==144 && ss.gold[first]==wallet+1 && ss.treasuryGold==23,
                   "a partial shift settles once with no fractional debt on exit");
             s.now = Society::DaySeconds*2+8*3600;
