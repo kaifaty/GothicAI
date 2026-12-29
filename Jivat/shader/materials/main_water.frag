@@ -346,7 +346,7 @@ void mainWater(vec4 t) {
     raining = rainOnWater(shInp.pos.xz);
   if(raining>0.0) {
     // The rings go where they are finer than the pixels. There the reflection alone gets weaker.
-    const float seen = 1.0 - smoothstep(1.5, 4.5, sqrt(length(lx)*length(ly)));
+    const float seen = 1.0 - smoothstep(2.0, 6.0, sqrt(length(lx)*length(ly)));
     if(seen>0.0) {
       const float sgn  = surfNormal.y<0.0 ? -1.0 : 1.0;
       const float time = float(scene.tickCount32 % 3600000u)*0.001;

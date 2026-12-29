@@ -1018,9 +1018,9 @@ void testRainRings() {
   float none = 0.f, steep = 0.f, leap = 0.f, wet = 0.f, drizzle = 0.f;
   constexpr float dt = 1.f/240.f;
   for(int i = 0; i < 4000; ++i) {
-    // whole and half cycles are among the times: a generation ends there
+    // whole cycles and their thirds are among the times: a generation ends there
     const Vec2  at(float(i%80)*0.037f - 900.f, float(i/80)*0.041f + 350.f);
-    const float t = float(i%25)*0.1f*RainCycle + 60.f;
+    const float t = (float(i%31)/12.f + 60.f)*RainCycle;
     const Vec2  now = rainRings(at, {}, t, 1.f);
     none   = std::max(none, length(rainRings(at, {}, t, 0.f)));
     steep  = std::max(steep, length(now));
@@ -1029,7 +1029,7 @@ void testRainRings() {
     drizzle += length(rainRings(at, {}, t, 0.2f));
     }
   require(none == 0.f, "no rain, no rings");
-  require(steep > 0.15f && steep < 1.f, "the steepest ring");
+  require(steep > 0.3f && steep < 1.5f, "the steepest ring");
   require(leap < 0.25f*steep, "rings do not leap where a generation ends");
   require(drizzle > 0.f && drizzle < 0.45f*wet, "less rain has fewer rings");
 

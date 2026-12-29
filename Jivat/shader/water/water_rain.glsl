@@ -1,17 +1,17 @@
 #ifndef WATER_RAIN_GLSL
 #define WATER_RAIN_GLSL
 
-// Rings of raindrops on water (graphics/waterrain.h). Drops come in two generations half a cycle apart. A generation
+// Rings of raindrops on water (graphics/waterrain.h). Drops come in three generations a third of a cycle apart. A generation
 // lies in a frame that goes with the current. Its drops are born and die within its cycle and the next one is another,
 // so nothing repeats and nothing jumps.
 
-const float RainCycle = 1.2;   // s
+const float RainCycle = 0.96;  // s; an hour, after which the time starts anew, has a whole number of them
 const float RainLife  = 0.7;   // s, of a drop's rings
 const float RainPace  = 0.26;  // m/s, how fast they widen
-const float RainWave  = 0.055; // m, from crest to crest
+const float RainWave  = 0.07;  // m, from crest to crest
 const float RainReach = 1.5;   // crests to either side of the front
 const float RainCell  = 0.4;   // m; one drop a generation. The rings stay under 3/4 of it from their middle
-const float RainSlope = 0.42;  // of the steepest ring
+const float RainSlope = 0.75;  // of the steepest ring
 
 uint rainHash(int x, int z, uint generation) {
   uint n = (uint(x)*1597334677u) ^ (uint(z)*3812015801u) ^ (generation*2798796415u);
@@ -37,8 +37,8 @@ float rainRing(float r, float age) {
 // The slope of the water along x and z. at: m; current: m/s; share: of the cells that get a drop.
 vec2 rainRings(vec2 at, vec2 current, float timeSec, float share) {
   vec2 slope = vec2(0.0, 0.0);
-  for(int g=0; g<2; ++g) {
-    const float t     = timeSec/RainCycle + 0.5*float(g);
+  for(int g=0; g<3; ++g) {
+    const float t     = timeSec/RainCycle + float(g)/3.0;
     const float cycle = floor(t);
     const float since = (t - cycle)*RainCycle;
     const vec2  p     = at - current*(since - 0.5*RainCycle);
@@ -48,7 +48,7 @@ vec2 rainRings(vec2 at, vec2 current, float timeSec, float share) {
     const int   nx    = qx-floor(qx)<0.5 ? -1 : 1, nz = qz-floor(qz)<0.5 ? -1 : 1;
     for(int i=0; i<4; ++i) {
       const int  x = cx + ((i&1)!=0 ? nx : 0), z = cz + ((i&2)!=0 ? nz : 0);
-      const uint h = rainHash(x, z, uint(cycle)*2u + uint(g));
+      const uint h = rainHash(x, z, uint(cycle)*3u + uint(g));
       if(rainPart(h, 0u)>=share)
         continue;
       const float dx  = (qx - float(x) - 0.25 - 0.5*rainPart(h, 8u))*RainCell;

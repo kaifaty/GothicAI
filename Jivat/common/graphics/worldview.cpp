@@ -128,14 +128,14 @@ void WorldView::updateWaterRain(const Vec3& camera, uint64_t tickCount, float st
     });
   sGlobal.setWaterRain(rain);
   for(const auto& at : rain.splashes()) {
-    auto drops = GpuPfx::preset(GpuPfx::Kind::Water, at + Vec3(0.f, 1.f, 0.f), 3u);
+    auto drops = GpuPfx::preset(GpuPfx::Kind::Water, at + Vec3(0.f, 1.f, 0.f), 4u);
     drops.radius   = 1.f;
     drops.speedMin = 45.f;
     drops.speedMax = 120.f;
     drops.lifeMin  = 0.10f;
-    drops.lifeMax  = 0.20f;
-    drops.sizeMin  = 0.2f;
-    drops.sizeMax  = 0.5f;
+    drops.lifeMax  = 0.22f;
+    drops.sizeMin  = 0.3f;
+    drops.sizeMax  = 0.8f;
     gpuPfx->emit(drops);
     }
   }
