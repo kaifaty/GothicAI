@@ -1370,6 +1370,10 @@ struct Sim {
   bool trackDemand=false, planDemand=false;
   std::map<uint32_t,ShopDemand> demand;
   std::vector<DemandDay> demandLog;
+  bool advanceExport=false, keepExportLot=true;
+  Time exportDue=0;
+  std::map<uint32_t,int> exportOrders; // One lot per producer. Bids encumber the purse until pickup.
+  std::set<uint32_t> exportWorked;
   static constexpr int64_t ExportPurse = 600;
   int64_t exportBudget=-1; // Village trial: the visiting buyer never replenishes this purse.
   bool fieldShift=false; // Village trial: the shop owns the output of a paid field hour.

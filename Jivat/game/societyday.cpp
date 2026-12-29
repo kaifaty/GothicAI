@@ -185,7 +185,9 @@ struct DutyTrial {
 int usage() {
   std::fprintf(stderr,"usage: gothic-society-day --world <export.json> --out <dir> [--days N] [--seed S] [--config <config.json>] "
                       "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only "
-                      "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] [--export-market] [--field-shift [--skilled-shift] [--shift-pay cash|food|mixed]] "
+                      "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] "
+                      "[--export-market | --export-policy closed|spot|spot-open|advance|advance-open] "
+                      "[--field-shift [--skilled-shift] [--shift-pay cash|food|mixed]] "
                       "[--demand-plan shelf|history] [--civic-seller <npc_key> [--counter solo|relay] [--meal-aid]] "
                       "[--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
@@ -206,9 +208,9 @@ int main(int argc, char** argv) {
   std::optional<std::string> shock, dutyTrial, priceTrial, mealTrip;
   bool summaryOnly = false, flows = false, access = false, workTrial = false;
   bool reliefTrial = false;
-  bool fieldShift = false, skilledShift = false, exportMarket = false;
+  bool fieldShift = false, skilledShift = false, legacyExport = false;
   bool mealAid = false;
-  std::optional<std::string> civicSeller, counter, hearth, pantry, shiftPay, demandPlan;
+  std::optional<std::string> civicSeller, counter, hearth, pantry, shiftPay, demandPlan, exportPolicy;
   unsigned long days = 1;
   unsigned long long seed = 0;
   for(int i=1; i<argc; ++i) {
@@ -251,8 +253,12 @@ int main(int argc, char** argv) {
       shiftPay = argv[++i];
     else if(std::strcmp(argv[i],"--demand-plan")==0 && hasValue && !demandPlan)
       demandPlan = argv[++i];
-    else if(std::strcmp(argv[i],"--export-market")==0 && !exportMarket)
-      exportMarket = true;
+    else if(std::strcmp(argv[i],"--export-market")==0 && !exportPolicy) {
+      legacyExport = true;
+      exportPolicy = "spot";
+      }
+    else if(std::strcmp(argv[i],"--export-policy")==0 && hasValue && !exportPolicy)
+      exportPolicy = argv[++i];
     else if(std::strcmp(argv[i],"--field-shift")==0 && !fieldShift)
       fieldShift = true;
     else if(std::strcmp(argv[i],"--skilled-shift")==0 && !skilledShift)
@@ -328,8 +334,14 @@ int main(int argc, char** argv) {
     if(shiftPay && (!fieldShift || (*shiftPay!="cash" && *shiftPay!="food" && *shiftPay!="mixed") ||
                     w.config.social.baseMealPrice<1 || w.config.social.baseMealPrice>(Society::HireMax-Society::HireBase)/2))
       throw std::runtime_error("--shift-pay requires cash, food or mixed, --field-shift and a representable two-meal wage");
-    if(exportMarket && (fieldShift || w.config.social.foodLifetime))
-      throw std::runtime_error("--export-market requires undated goods and delivery contracts");
+    if(legacyExport && fieldShift)
+      throw std::runtime_error("--export-market requires delivery contracts");
+    const bool exportMarket = exportPolicy && exportPolicy!="closed";
+    const bool advance = exportPolicy=="advance" || exportPolicy=="advance-open";
+    if(exportMarket && !advance && exportPolicy!="spot" && exportPolicy!="spot-open")
+      throw std::runtime_error("unknown --export-policy: "+*exportPolicy);
+    if(exportMarket && w.config.social.foodLifetime)
+      throw std::runtime_error("exports require undated goods");
     if(demandPlan && ((*demandPlan!="shelf" && *demandPlan!="history") || w.config.social.foodLifetime || !w.config.social.strictEconomy))
       throw std::runtime_error("--demand-plan requires shelf or history, strict economy and undated goods");
     if((fieldShift || exportMarket || demandPlan) && (!access || w.npcs.size()!=30 || w.people!=30 || !w.config.social.marketExchange ||
@@ -386,6 +398,8 @@ int main(int argc, char** argv) {
     auto sim = Society::makeSim(w,config);
     if(exportMarket)
       sim.exportBudget = Society::Sim::ExportPurse;
+    sim.advanceExport = advance;
+    sim.keepExportLot = exportPolicy!="spot-open" && exportPolicy!="advance-open";
     sim.fieldShift = fieldShift;
     sim.skilledShift = skilledShift;
     sim.trackDemand = demandPlan.has_value();
