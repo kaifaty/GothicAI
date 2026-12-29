@@ -330,8 +330,8 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--shift-pay requires cash, food or mixed, --field-shift and a representable two-meal wage");
     if(exportMarket && (fieldShift || w.config.social.foodLifetime))
       throw std::runtime_error("--export-market requires undated goods and delivery contracts");
-    if(demandPlan && ((*demandPlan!="shelf" && *demandPlan!="history") || w.config.social.foodLifetime || exportMarket || shiftPay))
-      throw std::runtime_error("--demand-plan requires shelf or history, undated goods, no exports and no wage override");
+    if(demandPlan && ((*demandPlan!="shelf" && *demandPlan!="history") || w.config.social.foodLifetime || !w.config.social.strictEconomy))
+      throw std::runtime_error("--demand-plan requires shelf or history, strict economy and undated goods");
     if((fieldShift || exportMarket || demandPlan) && (!access || w.npcs.size()!=30 || w.people!=30 || !w.config.social.marketExchange ||
                       !w.config.social.economicMemory || !w.config.social.privateHiring || !w.config.social.harvestContracts ||
                       !w.config.social.supplyOrders || shock || dutyTrial || priceTrial || workTrial || mealTrip ||

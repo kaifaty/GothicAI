@@ -1623,9 +1623,14 @@ bool acceptsLot(const Sim& sim, uint32_t shop, bool tools, bool contract=false) 
   const auto it = ss.merchantFood.find(shop);
   if(sim.planDemand && !contract && it!=ss.merchantFood.end()) {
     const auto plan = sim.demand.find(shop);
-    if(plan!=sim.demand.end() && plan->second.days &&
-       it->second+(plan->second.own ? 2 : 0)>=plan->second.target)
-      return false;
+    if(plan!=sim.demand.end() && plan->second.days) {
+      // Count funded slots once, including any current worker. A delivery
+      // itself bypasses this purchasing limit but still needs physical space.
+      const auto order = ss.supply.find(shop);
+      const int committed = order==ss.supply.end() ? 0 : 2*order->second.remaining;
+      if(it->second+committed+(plan->second.own ? 2 : 0)>=plan->second.target)
+        return false;
+      }
     }
   int reserved = ss.consignments.count(shop) ? 2 : 0;
   if(sim.fieldShift && ss.hiredWorker.count(shop))

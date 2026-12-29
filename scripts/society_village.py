@@ -120,8 +120,6 @@ def main():
     parser.add_argument("--skilled-shift", action="store_true", help="scale field output with farming practice")
     parser.add_argument("--shift-pay", choices=("cash", "food", "mixed"), help="compare two-meal wages")
     args = parser.parse_args()
-    if args.demand_plan and (args.export_market or args.shift_pay):
-        parser.error("--demand-plan excludes --export-market and --shift-pay")
     if args.export_market and args.field_shift:
         parser.error("--export-market requires delivery contracts")
     if args.shift_pay and not args.field_shift:
