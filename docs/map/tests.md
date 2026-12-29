@@ -4,6 +4,7 @@
 
 | What | How |
 |---|---|
+| [Shared inventory](../network-session.md#shared-inventory) | [check-modkit-phase4](../../Jivat/tests/modkit_phase4_contract.cpp) checks pickup and persisted receipts. Enable `JIVAT_ENABLE_NETWORK` for concurrent opens, trade disconnects and private inventory replies. |
 | [Two attackers and one target](../physics-melee.md#two-attackers-and-one-target) | [check-melee-network](../../Jivat/tests/melee_network_contract.cpp) compares delayed contacts and adds two UDP peers with `JIVAT_ENABLE_NETWORK=ON`. [melee-coop](../../scripts/bench/melee-coop.bench) records native attacks in the RPG world. |
 | [Island multiplayer](../network-session.md#check) | Enable `JIVAT_ENABLE_NETWORK` and build `check-island-network` on Unix for two UDP guests and one authoritative world, [owner snapshots](../../Jivat/tests/island_owner_snapshot.h), buffered remote poses and a [prediction comparison](../network-session.md#prediction-comparison). Set [`ISLAND_SHOTS_DIR`](../network-session.md#visual-demonstration) for synchronized views. |
 | [4K reconstruction](../../reports/render-features/2026-12-27-upscale-4k/README.md) | [Route](../../scripts/bench/upscale-4k.bench), [Windows launcher](../../scripts/windows/upscale-4k.ps1), [frame times](../../scripts/bench/upscale_timing.py), [motion crops and quality](../../scripts/bench/upscale_quality.py) |

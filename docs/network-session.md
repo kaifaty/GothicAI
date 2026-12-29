@@ -101,6 +101,40 @@ delay, transport scheduling and a missed update without waiting for the twelve-t
 outlier. On baseline recovery they start a new timeline. The 16 slots span more
 than twice this delay at 60 Hz. The local owner responds immediately.
 
+### Shared inventory
+
+The [Phase 4 contract](../Jivat/tests/modkit_phase4_contract.cpp) maps an
+admitted participant to a server actor. The [test package](../Jivat/tests/inventory/pickup/scripts/main.luau)
+uses `world.transaction` for pickup and a fixed-price trade. Commands select
+an action and a sequence. Only the server supplies actor handles, distance,
+access, item identity, price and target state. Both actors must be active,
+within 200 cm of the target and in the same access group. Opening the shared
+chest grants access for that connection. Each player receives only their own
+counts and gold through an addressed reply. The observer receives a denial.
+
+The save-wide `tx:once` key includes the participant and sequence. A committed
+receipt stores the action and its result, including refusals. Reusing the key
+for another action fails. A replay returns the original result without reopening
+the chest or recreating an offer. The offer binds both actors, the seller's
+sequence and the sword's custom serial. Leaving cancels it. Only acceptance
+moves the sword and both gold balances together. The stack UID can change.
+
+Enable `JIVAT_ENABLE_NETWORK` and build `check-modkit-phase4` to include
+[three UDP guests](../Jivat/tests/inventory_network.h). With networking off,
+only the direct pickup and restored receipt checks run for this scenario.
+The loopback fixture drains a simultaneous batch in participant order. Player
+one takes the only sword. Disconnecting before acceptance preserves balances
+of 10 and 50. A new sale for 20 leaves 30 each. Suppress the receipt after
+commit, reconnect the buyer and repeat the command. The expected owner is
+player two, with no second payment. The nine `M8` log rows show chest count,
+player counts, player gold and reservation holder from the server.
+
+This is a headless test package with one stock-holding actor as the chest,
+one sword, two players and an observer. The single-digit sequences and fixed
+targets are fixture-specific. It reloads the package ledgers against the same
+world. It does not exercise a live save reload, interactive RPG menus or
+crash recovery inside the adapter commit.
+
 ### Limitations
 
 This milestone does not define invitation delivery UI, host discovery, NAT traversal,
@@ -218,3 +252,5 @@ Every trace showed one jump event and converged after teleport.
 M5a (#2795) introduces private-session admission. M5b (#2796) adds
 acknowledged pose replication and synchronized capture from two Island client processes.
 M6 (#2797) adds owner reconciliation, buffered remote poses, a motion matrix and two-client capture.
+
+M8 (#2799) checks shared pickup, private replies and trade retries over UDP.
