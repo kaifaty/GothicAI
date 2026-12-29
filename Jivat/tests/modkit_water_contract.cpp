@@ -1198,25 +1198,6 @@ void testValidationErrorsFileAndField() {
     CHECK(err.find(expectedField) != std::string::npos);
     };
 
-  auto expectFreezeFail = [](std::string_view label,
-                             std::string_view worldsJson,
-                             std::string_view expectedFile,
-                             std::string_view expectedField) {
-    modkit::ContentRegistry reg;
-    std::string err;
-    CHECK(reg.loadDataJson("wval", worldsJson, err, expectedFile));
-    const bool ok = reg.freeze(err);
-    CHECK(!ok);
-    if(ok || err.find(expectedFile) == std::string::npos || err.find(expectedField) == std::string::npos) {
-      std::fprintf(stderr, "Freeze case %.*s: got err='%s', expected file='%.*s' and field='%.*s'\n",
-                   int(label.size()), label.data(), err.c_str(),
-                   int(expectedFile.size()), expectedFile.data(),
-                   int(expectedField.size()), expectedField.data());
-      }
-    CHECK(err.find(expectedFile) != std::string::npos);
-    CHECK(err.find(expectedField) != std::string::npos);
-    };
-
   // Negative viscosity
   expectLoadFail("neg_viscosity", R"({
     "worlds": [{
@@ -1308,8 +1289,8 @@ void testValidationErrorsFileAndField() {
     }]
   })", "data/worlds.json", "worlds[0].water.sources[0].rate");
 
-  // Dangling body_id in freeze()
-  expectFreezeFail("dangling_source_body", R"({
+  // Dangling body_id
+  expectLoadFail("dangling_source_body", R"({
     "worlds": [{
       "id": "wval:w",
       "water": {
@@ -1319,8 +1300,8 @@ void testValidationErrorsFileAndField() {
     }]
   })", "data/worlds.json", "worlds[0].water.sources[0].body_id");
 
-  // Duplicate body id in freeze()
-  expectFreezeFail("duplicate_body_id", R"({
+  // Duplicate body id
+  expectLoadFail("duplicate_body_id", R"({
     "worlds": [{
       "id": "wval:w",
       "water": {
@@ -1362,7 +1343,7 @@ void testValidationErrorsFileAndField() {
       "id": "wval:w",
       "water": {
         "bodies": [{ "id": "wval:b", "shape": "box", "center": [0,0,0], "half_extents": [10,10,10], "level": 0 }],
-        "sources": [{ "id": "wval:s", "body_id": "wval:b", "pos": [0,0,0], "radius": 10, "flow": [3e38, 0, 0] }]
+        "sources": [{ "id": "wval:s", "body_id": "wval:b", "pos": [0,0,0], "radius": 10, "rate": 10, "flow": [3e38, 0, 0] }]
       }
     }]
   })", "data/worlds.json", "worlds[0].water.sources[0].flow");
@@ -1378,7 +1359,7 @@ void testValidationErrorsFileAndField() {
   expectLoadFail("excessive_body_level", R"({
     "worlds": [{
       "id": "wval:w",
-      "water": { "bodies": [{ "id": "wval:b", "shape": "box", "center": [0,0,0], "half_extents": [10,10,10], "min_level": 0, "max_level": 200, "level": 1e9 }] }
+      "water": { "bodies": [{ "id": "wval:b", "shape": "box", "center": [0,0,0], "half_extents": [10,10,10], "min_level": 0, "max_level": 200, "default_level": 0, "level": 1e9 }] }
     }]
   })", "data/worlds.json", "worlds[0].water.bodies[0].level");
 
@@ -1648,7 +1629,7 @@ end)
   CHECK(st.get("wapi", "flow_bound_ok") == modkit::ItemPropValue(false));
   CHECK(!std::get<std::string>(*st.get("wapi", "flow_bound_err")).empty());
   CHECK(host.statuses()[0].faultCount == 0);
-  CHECK(std::fabs(world.waterBody("wapi:pool")->flow.x) < 1e-3f);
+  CHECK(std::fabs(world.waterBody("wapi:pool")->flow.x - 5.f) < 1e-3f);
 
   // 5c. Atomic rollback on multi-op failure leaves all water bodies/ports untouched.
   host.emitEvent(world, modkit::ModEvent{"wapi:test_atomic_rollback", {}});
