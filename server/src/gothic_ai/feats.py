@@ -8,11 +8,13 @@ import logging
 import re
 import unicodedata
 import uuid
+from bisect import bisect_left, bisect_right
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -149,6 +151,235 @@ TRIGGERS = {
     "humiliated", "challenge_met",
 }
 
+_DEFAULT_CHRONICLE_FACTS = Chronicle.facts
+_DEFAULT_CHRONICLE_ENTRIES = Chronicle.entries
+_DEFAULT_CHRONICLE_ENTRIES_SINCE = Chronicle.entries_since
+_DISCLOSURE_KINDS = frozenset({"found_out", "caught"})
+_CHALLENGE_SUPPORT_KINDS = frozenset({"story_quest_obsolete", "story_quest_closed"})
+
+
+def _can_index(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and getattr(type(chronicle), "facts", None) is _DEFAULT_CHRONICLE_FACTS
+        and getattr(type(chronicle), "entries", None) is _DEFAULT_CHRONICLE_ENTRIES
+        and getattr(type(chronicle), "entries_since", None) is _DEFAULT_CHRONICLE_ENTRIES_SINCE
+    )
+
+
+def _hashable(value: Any) -> bool:
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return True
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
+
+
+def _is_hero_visible(fact: Fact) -> bool:
+    kind = fact.get("fact")
+    if not isinstance(kind, str) or kind not in HERO_FIELDS:
+        return False
+    if kind == "died":
+        return fact.get("killer") == "PLAYER"
+    if kind == "surrender":
+        status = fact.get("status")
+        return isinstance(status, str) and status in {"spared", "attacked"}
+    return True
+
+
+@dataclass
+class _FeatsIndex:
+    branch: str | None = None
+    seq: int = 0
+    notable_dirty: bool = False
+    epilogue_dirty: bool = False
+    budget_dirty: bool = False
+    feats: list[Fact] = field(default_factory=list)
+    feats_by_chapter: dict[Any, int] = field(default_factory=dict)
+    feat_evidence_seqs: set[Any] = field(default_factory=set)
+    challenge_met_seqs: set[int] = field(default_factory=set)
+    feat_epilogues: dict[Any, Fact] = field(default_factory=dict)
+    feat_epilogue_shown: set[Any] = field(default_factory=set)
+    lie_or_claim_quest_by_seq: dict[int, Any] = field(default_factory=dict)
+    disclosures_by_quest: dict[Any, list[tuple[int, Fact]]] = field(default_factory=dict)
+    disclosures_by_npc: dict[Any, list[int]] = field(default_factory=dict)
+    disclosure_rumor_quests_by_to: dict[Any, set[Any]] = field(default_factory=dict)
+    pattern_first_seq: dict[tuple[str, Any], int] = field(default_factory=dict)
+    pattern_person_seqs: dict[tuple[tuple[str, Any], Any], list[int]] = field(default_factory=dict)
+    crime_first_seq_by_id: dict[Any, int] = field(default_factory=dict)
+    lie_or_false_claim_first_seq_by_quest: dict[Any, int] = field(default_factory=dict)
+    hero_yield_first_seq_by_id: dict[Any, int] = field(default_factory=dict)
+    truce_first_seq_by_id: dict[Any, int] = field(default_factory=dict)
+    hero_visible_seqs: list[int] = field(default_factory=list)
+    hero_visible_entries: list[tuple[int, Fact]] = field(default_factory=list)
+    evidence_entries_by_seq: dict[int, Fact] = field(default_factory=dict)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.notable_dirty = False
+        self.epilogue_dirty = False
+        self.budget_dirty = False
+        self.feats.clear()
+        self.feats_by_chapter.clear()
+        self.feat_evidence_seqs.clear()
+        self.challenge_met_seqs.clear()
+        self.feat_epilogues.clear()
+        self.feat_epilogue_shown.clear()
+        self.lie_or_claim_quest_by_seq.clear()
+        self.disclosures_by_quest.clear()
+        self.disclosures_by_npc.clear()
+        self.disclosure_rumor_quests_by_to.clear()
+        self.pattern_first_seq.clear()
+        self.pattern_person_seqs.clear()
+        self.crime_first_seq_by_id.clear()
+        self.lie_or_false_claim_first_seq_by_quest.clear()
+        self.hero_yield_first_seq_by_id.clear()
+        self.truce_first_seq_by_id.clear()
+        self.hero_visible_seqs.clear()
+        self.hero_visible_entries.clear()
+        self.evidence_entries_by_seq.clear()
+
+    def ingest(self, seq: int, fact: Fact) -> None:
+        kind = fact.get("fact")
+        if not isinstance(kind, str):
+            return
+        if _is_hero_visible(fact):
+            self.hero_visible_seqs.append(seq)
+            self.hero_visible_entries.append((seq, fact))
+            self.evidence_entries_by_seq[seq] = fact
+            try:
+                pat = _pattern(fact)
+            except StopIteration:
+                self.notable_dirty = True
+            else:
+                if _hashable(pat):
+                    self.pattern_first_seq.setdefault(pat, seq)
+                    person = _person(fact)
+                    if person:
+                        if not isinstance(person, bool) and _hashable(person):
+                            bucket = self.pattern_person_seqs.setdefault((pat, person), [])
+                            if len(bucket) < 3:
+                                bucket.append(seq)
+                        else:
+                            self.notable_dirty = True
+                else:
+                    self.notable_dirty = True
+            if kind == "crime":
+                cid = fact.get("id")
+                if _hashable(cid):
+                    self.crime_first_seq_by_id.setdefault(cid, seq)
+                else:
+                    self.notable_dirty = True
+            elif kind == "lie" or (kind == "claim" and fact.get("truth") is False):
+                qid = fact.get("quest")
+                if _hashable(qid):
+                    self.lie_or_false_claim_first_seq_by_quest.setdefault(qid, seq)
+                else:
+                    self.notable_dirty = True
+            elif kind == "hero_yield":
+                yid = fact.get("id")
+                if _hashable(yid):
+                    self.hero_yield_first_seq_by_id.setdefault(yid, seq)
+                else:
+                    self.notable_dirty = True
+            elif kind == "truce":
+                tid = fact.get("id")
+                if _hashable(tid):
+                    self.truce_first_seq_by_id.setdefault(tid, seq)
+                else:
+                    self.notable_dirty = True
+            if kind == "challenge_met":
+                self.challenge_met_seqs.add(seq)
+            if kind in {"lie", "claim"}:
+                q = fact.get("quest")
+                if q:
+                    if _hashable(q):
+                        self.lie_or_claim_quest_by_seq[seq] = q
+                    else:
+                        self.epilogue_dirty = True
+            return
+        if kind in _CHALLENGE_SUPPORT_KINDS:
+            self.evidence_entries_by_seq[seq] = fact
+        elif kind == "feat":
+            self.feats.append(fact)
+            ch = fact.get("chapter")
+            if _hashable(ch):
+                self.feats_by_chapter[ch] = self.feats_by_chapter.get(ch, 0) + 1
+            else:
+                self.budget_dirty = True
+            ev = fact.get("evidence", ())
+            if isinstance(ev, (list, tuple, set)):
+                for s in ev:
+                    if _hashable(s):
+                        self.feat_evidence_seqs.add(s)
+                    else:
+                        self.budget_dirty = True
+            elif ev:
+                self.budget_dirty = True
+        elif kind == "feat_epilogue":
+            if "feat" in fact and _hashable(fact["feat"]):
+                self.feat_epilogues[fact["feat"]] = fact
+            else:
+                self.epilogue_dirty = True
+        elif kind == "feat_epilogue_shown":
+            if "feat" in fact and _hashable(fact["feat"]):
+                self.feat_epilogue_shown.add(fact["feat"])
+            else:
+                self.epilogue_dirty = True
+        elif kind in _DISCLOSURE_KINDS:
+            q = fact.get("quest")
+            if _hashable(q):
+                self.disclosures_by_quest.setdefault(q, []).append((seq, fact))
+            else:
+                self.epilogue_dirty = True
+            npc_raw = fact.get("npc")
+            if _hashable(npc_raw):
+                self.disclosures_by_npc.setdefault(npc_raw, []).append(seq)
+            else:
+                self.epilogue_dirty = True
+        elif kind == "rumor":
+            rkind = fact.get("kind")
+            if isinstance(rkind, str) and rkind in _DISCLOSURE_KINDS:
+                to = fact.get("to")
+                q = fact.get("quest")
+                if _hashable(to) and _hashable(q):
+                    self.disclosure_rumor_quests_by_to.setdefault(to, set()).add(q)
+                else:
+                    self.epilogue_dirty = True
+            elif not _hashable(rkind):
+                self.epilogue_dirty = True
+
+
+_FEATS_INDEX: WeakKeyDictionary[Chronicle, _FeatsIndex] = WeakKeyDictionary()
+
+
+def _feats_index(chronicle: Any) -> _FeatsIndex | None:
+    if not _can_index(chronicle):
+        return None
+    idx = _FEATS_INDEX.get(chronicle)
+    if idx is None:
+        idx = _FeatsIndex()
+        _FEATS_INDEX[chronicle] = idx
+    if idx.branch != chronicle.branch:
+        idx.reset(chronicle.branch)
+    branch, head, entries = chronicle.entries_since(idx.seq)
+    if branch != idx.branch or head < idx.seq:
+        idx.reset(branch)
+        branch, head, entries = chronicle.entries_since(0)
+        idx.branch = branch
+    if entries:
+        try:
+            for seq, fact in entries:
+                idx.ingest(seq, fact)
+        except BaseException:
+            idx.reset(None)
+            raise
+    idx.seq = head
+    return idx
+
 INSTRUCTIONS = """\
 Ты — летописец Gothic II. Отметь запомнившийся поступок героя коротким названием и одной строкой
 в духе мира: просто, грубовато, без пафоса, мемов, современных слов и поздравлений.
@@ -234,18 +465,14 @@ class Epilogue(BaseModel):
 
 def hero_view(seq: int, fact: Fact) -> Fact | None:
     """Return only the hero's knowledge; seq remains the separate address of this view."""
-    kind = fact.get("fact")
-    if kind not in HERO_FIELDS:
+    if not _is_hero_visible(fact):
         return None
+    kind = fact["fact"]
     if kind == "died":
-        if fact.get("killer") != "PLAYER":
-            return None
         return {
             k: v for k, v in fact.items()
             if k in {"fact", "npc", "name", "monster", "guild", "waypoint"}
         }
-    if kind == "surrender" and fact.get("status") not in {"spared", "attacked"}:
-        return None
     return {k: v for k, v in fact.items() if k not in HERO_FIELDS[kind]}
 
 
@@ -537,7 +764,77 @@ class Feats:
 
     @property
     def feats(self) -> list[Fact]:
+        idx = _feats_index(self.chronicle)
+        if idx is not None:
+            return list(idx.feats)
         return self.chronicle.facts("feat")
+
+    def _is_notable(self, seq: int, fact: Fact) -> bool:
+        kind = fact.get("fact")
+        if not isinstance(kind, str) or kind not in TRIGGERS or not _is_hero_visible(fact):
+            return False
+        if kind == "died" and fact.get("monster") is True:
+            return False
+        if kind == "challenge_met":
+            return True
+        if kind == "quest_outcome":
+            how = fact.get("how")
+            return (isinstance(how, str) and how in {"amended", "dropped"}) or fact.get("pay") == "none"
+        idx = _feats_index(self.chronicle)
+        if idx is None or idx.notable_dirty:
+            return notable(seq, fact, self.chronicle.entries())
+        try:
+            pat = _pattern(fact)
+        except StopIteration:
+            return notable(seq, fact, self.chronicle.entries())
+        if not _hashable(pat):
+            return notable(seq, fact, self.chronicle.entries())
+        first = idx.pattern_first_seq.get(pat)
+        if first is None or first >= seq:
+            return True
+        person = _person(fact)
+        if person:
+            if isinstance(person, bool) or not _hashable(person):
+                return notable(seq, fact, self.chronicle.entries())
+            seqs = idx.pattern_person_seqs.get((pat, person))
+            if seqs is not None and bisect_left(seqs, seq) == 2:
+                return True
+        if kind in {"lie_made_good", "amends"}:
+            crime_id = fact.get("crime")
+            if crime_id:
+                if not _hashable(crime_id):
+                    return notable(seq, fact, self.chronicle.entries())
+                c_seq = idx.crime_first_seq_by_id.get(crime_id)
+                if c_seq is not None and c_seq < seq:
+                    return True
+            quest_id = fact.get("quest")
+            if quest_id:
+                if not _hashable(quest_id):
+                    return notable(seq, fact, self.chronicle.entries())
+                l_seq = idx.lie_or_false_claim_first_seq_by_quest.get(quest_id)
+                if l_seq is not None and l_seq < seq:
+                    return True
+            return False
+        if kind == "forgiven":
+            crime_id = fact.get("crime")
+            if not crime_id:
+                return False
+            if not _hashable(crime_id):
+                return notable(seq, fact, self.chronicle.entries())
+            c_seq = idx.crime_first_seq_by_id.get(crime_id)
+            return c_seq is not None and c_seq < seq
+        if kind in {"yield_broken", "truce_broken"}:
+            ref_val = fact.get("yield" if kind == "yield_broken" else "truce")
+            if not _hashable(ref_val):
+                return notable(seq, fact, self.chronicle.entries())
+            first_map = (
+                idx.hero_yield_first_seq_by_id
+                if kind == "yield_broken"
+                else idx.truce_first_seq_by_id
+            )
+            prev_seq = first_map.get(ref_val)
+            return prev_seq is not None and prev_seq < seq
+        return False
 
     def _on_entry(self, seq: int, fact: Fact) -> None:
         if self._loading:
@@ -548,7 +845,7 @@ class Feats:
         if fact["fact"] in {"found_out", "caught", "feat", "feat_epilogue", "feat_epilogue_shown"}:
             self._refresh_epilogues()
             self._reconcile_epilogues()
-        if fact["fact"] not in TRIGGERS or not notable(seq, fact, self.chronicle.entries()):
+        if not self._is_notable(seq, fact):
             log.debug("feats: unremarkable occasion #%s %s", seq, fact.get("fact"))
             return
         occasion = _Occasion(seq, fact, asyncio.get_running_loop().time() + self.gather_s)
@@ -584,6 +881,32 @@ class Feats:
         self._epilogue_revealed = []
         self._epilogue_waiting = []
         if self._loading:
+            return
+        idx = _feats_index(self.chronicle)
+        if idx is not None and not idx.epilogue_dirty:
+            if not idx.feats:
+                return
+            epilogues = idx.feat_epilogues
+            shown = idx.feat_epilogue_shown
+            self._epilogue_waiting = [
+                (feat, epilogues[feat["id"]]) for feat in idx.feats
+                if feat["id"] in epilogues and feat["id"] not in shown
+            ]
+            unwritten = [feat for feat in idx.feats if feat["id"] not in epilogues]
+            if not unwritten:
+                return
+            lies = idx.lie_or_claim_quest_by_seq
+            for feat in unwritten:
+                quests = {lies[seq] for seq in feat["evidence"] if seq in lies}
+                if not quests:
+                    continue
+                self._epilogue_possible = True
+                candidates = [
+                    bucket[0] for q in quests if (bucket := idx.disclosures_by_quest.get(q))
+                ]
+                if candidates:
+                    first = min(candidates, key=lambda entry: entry[0])
+                    self._epilogue_revealed.append((feat, *first))
             return
         feats = self.feats
         if not feats:
@@ -621,29 +944,52 @@ class Feats:
     def hero_talk(self, npc: str) -> None:
         """The hero addresses someone who knows the disclosure, including a rumor recipient."""
         if not self._loading:
+            npc_upper = npc.upper()
             if not self._epilogue_possible and not self._epilogue_waiting:
                 # The hero may learn the truth before the chronicler writes the related feat.
-                quests = {
-                    r.get("quest") for r in self.chronicle.facts("rumor")
-                    if r.get("to") == npc.upper() and r.get("kind") in {"found_out", "caught"}
-                }
-                for kind in ("found_out", "caught"):
-                    for seq, disclosure in self.chronicle.entries(kind):
-                        if disclosure.get("npc") == npc.upper() or disclosure.get("quest") in quests:
-                            self._known_disclosures.add(seq)
-            self._reconcile_epilogues(npc.upper())
+                idx = _feats_index(self.chronicle)
+                if idx is not None and not idx.epilogue_dirty:
+                    self._known_disclosures.update(idx.disclosures_by_npc.get(npc_upper, ()))
+                    for q in idx.disclosure_rumor_quests_by_to.get(npc_upper, ()):
+                        self._known_disclosures.update(
+                            seq for seq, _ in idx.disclosures_by_quest.get(q, ())
+                        )
+                else:
+                    quests = {
+                        r.get("quest") for r in self.chronicle.facts("rumor")
+                        if r.get("to") == npc_upper and r.get("kind") in {"found_out", "caught"}
+                    }
+                    for kind in ("found_out", "caught"):
+                        for seq, disclosure in self.chronicle.entries(kind):
+                            if disclosure.get("npc") == npc_upper or disclosure.get("quest") in quests:
+                                self._known_disclosures.add(seq)
+            self._reconcile_epilogues(npc_upper)
 
     def _reconcile_epilogues(self, talking: str | None = None) -> None:
         if not self._epilogue_possible and not self._epilogue_waiting:
             return
-        rumors = self.chronicle.facts("rumor") if talking else []
+        heard_quests: set[Any] | tuple[Any, ...] | None = None
+        rumors: list[Fact] = []
+        if talking:
+            idx = _feats_index(self.chronicle)
+            if idx is not None and not idx.epilogue_dirty:
+                heard_quests = idx.disclosure_rumor_quests_by_to.get(talking, ())
+            else:
+                rumors = self.chronicle.facts("rumor")
         disclosures = {f["trigger"]: f for _, f in self._epilogue_waiting}
         disclosures.update((seq, f) for _, seq, f in self._epilogue_revealed)
         for seq, disclosure in disclosures.items():
-            knows = talking == disclosure["npc"] or any(
-                r.get("quest") == disclosure["quest"] and r.get("to") == talking
-                and r.get("kind") in {"found_out", "caught"} for r in rumors
-            )
+            if heard_quests is not None:
+                knows = talking == disclosure["npc"] or (
+                    bool(heard_quests)
+                    and _hashable(quest := disclosure["quest"])
+                    and quest in heard_quests
+                )
+            else:
+                knows = talking == disclosure["npc"] or any(
+                    r.get("quest") == disclosure["quest"] and r.get("to") == talking
+                    and r.get("kind") in {"found_out", "caught"} for r in rumors
+                )
             if knows or self._near(disclosure["npc"]):
                 self._known_disclosures.add(seq)
         if self._epilogue_revealed:
@@ -788,6 +1134,20 @@ class Feats:
 
     def _budget(self, seq: int, state: Fact) -> str | None:
         chapter = int(state.get("vars", {}).get("KAPITEL") or 1)
+        idx = _feats_index(self.chronicle)
+        if idx is not None and not idx.budget_dirty:
+            if idx.feats_by_chapter.get(chapter, 0) >= 3:
+                return "chapter limit: 3 feats"
+            challenge = seq in idx.challenge_met_seqs
+            if idx.feats and not challenge:
+                def minutes(f: Fact) -> int:
+                    return int(f["day"]) * 1440 + int(f["hour"]) * 60 + int(f["minute"])
+
+                if minutes(state) - minutes(idx.feats[-1]) < 1440:
+                    return "less than 1440 game minutes since the last feat"
+            if seq in idx.feat_evidence_seqs:
+                return "occasion already used as evidence"
+            return None
         if sum(f.get("chapter") == chapter for f in self.feats) >= 3:
             return "chapter limit: 3 feats"
         challenge = any(n == seq for n, _ in self.chronicle.entries("challenge_met"))
@@ -802,21 +1162,37 @@ class Feats:
         return None
 
     async def _consider(self, occasion: _Occasion, generation: int) -> None:
-        visible = [
-            (seq, view) for seq, f in self.chronicle.entries()
-            if (view := hero_view(seq, f)) is not None
-        ]
-        window = [(seq, f) for seq, f in visible if seq <= occasion.seq][-40:]
-        window += [(seq, f) for seq, f in visible if seq > occasion.seq]
-        if occasion.fact["fact"] == "challenge_met":
-            shown = {seq for seq, _ in window}
-            window += [
-                (seq, hero_view(seq, f) or f) for seq, f in self.chronicle.entries()
-                if seq in occasion.fact["evidence"] and seq not in shown
-                and (hero_view(seq, f) is not None
-                     or f["fact"] in {"story_quest_obsolete", "story_quest_closed"})
+        idx = _feats_index(self.chronicle)
+        if idx is not None:
+            pos = bisect_right(idx.hero_visible_seqs, occasion.seq)
+            raw_window = idx.hero_visible_entries[max(0, pos - 40):pos] + idx.hero_visible_entries[pos:]
+            window = [(seq, view) for seq, f in raw_window if (view := hero_view(seq, f)) is not None]
+            if occasion.fact["fact"] == "challenge_met":
+                shown = {seq for seq, _ in window}
+                for ev_seq in occasion.fact["evidence"]:
+                    if not _hashable(ev_seq) or ev_seq in shown:
+                        continue
+                    f = idx.evidence_entries_by_seq.get(ev_seq)
+                    if f is not None:
+                        shown.add(ev_seq)
+                        window.append((ev_seq, hero_view(ev_seq, f) or f))
+                window.sort(key=lambda entry: entry[0])
+        else:
+            visible = [
+                (seq, view) for seq, f in self.chronicle.entries()
+                if (view := hero_view(seq, f)) is not None
             ]
-            window.sort(key=lambda entry: entry[0])
+            window = [(seq, f) for seq, f in visible if seq <= occasion.seq][-40:]
+            window += [(seq, f) for seq, f in visible if seq > occasion.seq]
+            if occasion.fact["fact"] == "challenge_met":
+                shown = {seq for seq, _ in window}
+                window += [
+                    (seq, hero_view(seq, f) or f) for seq, f in self.chronicle.entries()
+                    if seq in occasion.fact["evidence"] and seq not in shown
+                    and (hero_view(seq, f) is not None
+                         or f["fact"] in {"story_quest_obsolete", "story_quest_closed"})
+                ]
+                window.sort(key=lambda entry: entry[0])
         try:
             state = await self.link.story_state(vars=["KAPITEL"])
         except (GameError, TimeoutError) as error:
