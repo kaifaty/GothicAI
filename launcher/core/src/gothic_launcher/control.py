@@ -146,7 +146,7 @@ class Control:
         self.admitted = admitted  # internal worker, already inside its gq unit
         self.session_log_dir = session_log_dir
         self.no_voice = no_voice
-        self.coop = Coop(self._coop_config)
+        self.coop = Coop(self._coop_config, self.write)
         self.supervisor: Supervisor | LinuxSession | None = None
         self.task: asyncio.Task[None] | None = None
         self.session: dict[str, Any] | None = None  # the running (or last) session, as the window sees it
@@ -646,7 +646,10 @@ class Control:
         return sup
 
     async def session_stop(self) -> dict[str, Any] | None:
-        await self.shutdown()
+        if self.coop.active:
+            await self.coop.leave()
+        else:
+            await self.shutdown()
         return self.session
 
     def _on_linux_message(self, msg: dict[str, Any]) -> None:

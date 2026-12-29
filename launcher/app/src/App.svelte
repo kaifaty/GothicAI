@@ -2,7 +2,7 @@
   // Which screen the window shows: the wizard until the setup is complete, the game while it runs,
   // the failure of the last start until dismissed, otherwise the main screen or the settings.
   import { onMount } from "svelte";
-  import { onQuitRequested, quitApp } from "./lib/core";
+  import { call, onQuitRequested, quitApp } from "./lib/core";
   import { launcher } from "./lib/launcher.svelte";
   import Failed from "./screens/Failed.svelte";
   import Main from "./screens/Main.svelte";
@@ -28,9 +28,18 @@
     return () => void unlisten.then((stop) => stop());
   });
 
-  function quit() {
+  async function quit() {
     quitting = true;
-    void quitApp();
+    try {
+      if (launcher.state?.session?.state !== "running") {
+        const result = await call<{ state: string }>("coop.leave");
+        if (result.state !== "closed" && result.state !== "idle") return;
+      }
+      await quitApp();
+    } finally {
+      quitting = false;
+      confirmQuit = false;
+    }
   }
 
   const screen = $derived.by(() => {
@@ -68,7 +77,11 @@
     <div class="dialog panel" role="alertdialog" aria-modal="true" aria-labelledby="quit-title" aria-describedby="quit-text">
       <h2 id="quit-title" class="display">Игра ещё идёт</h2>
       <p id="quit-text" class="muted">
-        Если выйти, лаунчер остановит игру и сервисы. Несохранённое в игре пропадёт.
+        {#if launcher.state?.session?.state === "running"}
+          Если выйти, лаунчер остановит игру и сервисы. Несохранённое в игре пропадёт.
+        {:else}
+          Вы покинете совместную игру. Если вы хозяин, лаунчер сначала сохранит мир и завершит игру для всех.
+        {/if}
       </p>
       <div class="actions">
         <button class="btn btn-stop" onclick={quit} disabled={quitting}>

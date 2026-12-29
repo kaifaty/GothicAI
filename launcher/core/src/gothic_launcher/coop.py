@@ -46,7 +46,8 @@ def _package_hash(package: Path) -> str:
 
 
 class Coop:
-    def __init__(self, config: Callable[[], Config]) -> None:
+    def __init__(self, config: Callable[[], Config], write: Callable[[Status], None]) -> None:
+        self.write = write
         self.config = config
         self.current: Status = {"state": "idle"}
         self.task: asyncio.Task[None] | None = None
@@ -83,11 +84,13 @@ class Coop:
         self.leaving = False
         self.task = asyncio.create_task(self._run(config, command))
         self.task.add_done_callback(self._finished)
+        self.write({"event": "coop", "data": {"state": "running"}})
         return self.current
 
     def _finished(self, task: asyncio.Task[None]) -> None:
         if task is not self.task:
             return
+        self.write({"event": "coop", "data": {"state": "stopped"}})
         if not task.cancelled() and task.exception():
             self.current = {"state": "error", "reason": "failed"}
         if self.reply and not self.reply.done():
@@ -134,9 +137,13 @@ class Coop:
                         request = data.pop("request", 0)
                         if request and (self.leaving or request != self.request_id):
                             continue
+                        reason = data.get("reason")
+                        if (data["state"] == "hosting" and not data.get("reason") and not request
+                                and self.current.get("reason") == "save_failed"):
+                            data["reason"] = "save_failed"
                         self.current = data
                         if self.reply and not self.reply.done():
-                            if data["state"] in ("closed", "error") or data.get("reason"):
+                            if data["state"] in ("closed", "error") or (reason and (request or self.leaving)):
                                 self.reply.set_result(data)
                             elif code and request == self.request_id and not self.leaving:
                                 self.reply.set_result({**data, "invitation": code})

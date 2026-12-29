@@ -47,6 +47,7 @@ Build `jivat-coop` with `JIVAT_ENABLE_NETWORK=ON` on both machines.
 The target prepares the standalone Meadow package in `coop-game` next
 to the executable. Keep those together beside the configured game
 binary. Use the launcher from a checkout with `assets/engine-core`.
+Complete the launcher setup wizard before opening the main menu.
 A network-disabled build omits the helper. Normal single-player launch
 does not open a port.
 
