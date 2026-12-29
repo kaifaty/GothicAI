@@ -1486,9 +1486,16 @@ Reference rows reuse the published #3038 comparison.
 | assigned | wider | 10.33/283.42/4385.33 | 0 | 4055 | 6.17 | 0.687 | 258996.4 | 68112 | 348817 | 6.31 | 85333 | 1217.8/117.3/233.3/50026.3/37.8/0.0/0.8 |
 | free | local | 2.08/205.25/66499.25 | 81 | 34493 | 52.50 | 0.777 | 222851.6 | 56216 | 295323 | 6.55 | 34120 | 32.5/55.8/86.7/82594.8/7.6/0.0/0.0 |
 | free | wider | 2.08/186.17/68775.08 | 84 | 35054 | 53.35 | 0.770 | 222397.3 | 56212 | 295318 | 6.54 | 33766 | 30.6/60.0/82.3/83026.1/6.8/0.0/0.0 |
-| assigned | local | 779 / 3593 | 151 | 13 / 13 / 0 | 0 / 0 | 13.000 / 0.000 | 1 | 91 | 50167 | 24435 | 208033.8 | 43984 |
-| assigned | wider | 777 / 3589 | 145 | 15 / 15 / 0 | 0 / 0 | 15.000 / 0.000 | 1 | 105 | 47324 | 25280 | 206850.4 | 42009 |
-| free | local | 0 / 0 | 0 | 5 / 4 / 5 | 1 / 1 | 3.786 / 3.786 | 10 | 26 | 9644 | 26234 | 170383.6 | 5904 |
-| free | wider | 0 / 0 | 0 | 7 / 5 / 7 | 3 / 3 | 3.668 / 3.668 | 12 | 33 | 9604 | 26234 | 169929.3 | 5855 |
 | assigned | reference | 4.1/1282.8/39049.58 | 25 | – | 8.94 | 0.70 | 258184.5 | 68033 | 350580 | 6.20 | 89378 | 1045.3/122.7/215.7/55267.4/15.4/0/0 |
 | free | reference | 2.3/717.2/811012.08 | 180 | – | 65.09 | 0.84 | 157808.8 | 75366 | 301504 | 6.12 | 24263 | 17.9/2376.8/84.7/252572.1/0.6/0/0 |
+
+**Verification.** The default v8 and explicit first-offer replays
+matched the corresponding twelve world directories byte for byte.
+Explicit current and inherited experimental matched v8 in both layouts
+on 101. Compare and counter also repeated on 101. The v7 control matched
+the previous archive. Daily food, cash, labor, public commitments and
+private escrow checks use the flow, resident, market and job files.
+No outstanding wages or private escrow remained at year end.
+For a future retention test, vary only funded repeat demand and hold
+reach fixed. A premium requires overlapping bids while a second slot
+remains valuable. Keep independent validation and transfer in #3131.
