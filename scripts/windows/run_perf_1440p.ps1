@@ -354,9 +354,18 @@ function Complete-PerfRun {
     $postBenchExitAllowed = [bool]$Inspection.post_bench_exit_allowed
     $smiPeakUsed = $Inspection.smi_peak_used_mib
 
-    $drawableHistoryArr = if ($null -ne $Inspection.drawable_history) { [string[]]$Inspection.drawable_history } else { [string[]]@() }
-    $oomReasonsArr = if ($null -ne $Inspection.oom_reasons) { [string[]]$Inspection.oom_reasons } else { [string[]]@() }
-    $ragdollErrorReasonsArr = if ($null -ne $Inspection.ragdoll_error_reasons) { [string[]]$Inspection.ragdoll_error_reasons } else { [string[]]@() }
+    $drawableHistoryArr = [string[]]@()
+    if ($null -ne $Inspection.drawable_history) {
+        $drawableHistoryArr = [string[]]@($Inspection.drawable_history)
+    }
+    $oomReasonsArr = [string[]]@()
+    if ($null -ne $Inspection.oom_reasons) {
+        $oomReasonsArr = [string[]]@($Inspection.oom_reasons)
+    }
+    $ragdollErrorReasonsArr = [string[]]@()
+    if ($null -ne $Inspection.ragdoll_error_reasons) {
+        $ragdollErrorReasonsArr = [string[]]@($Inspection.ragdoll_error_reasons)
+    }
 
     $meta = [ordered]@{
         schema_version = 1

@@ -133,6 +133,10 @@ def _run_pwsh_completion(
     meta_path = out_dir / "run_meta.json"
     assert meta_path.is_file(), f"run_meta.json missing; stdout={proc.stdout!r} stderr={proc.stderr!r}"
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    for list_field in ("drawable_history", "oom_reasons", "ragdoll_error_reasons"):
+        assert isinstance(meta[list_field], list), (
+            f"{list_field} must serialize as a JSON array, got {type(meta[list_field]).__name__}: {meta[list_field]!r}"
+        )
     return proc, meta
 
 
@@ -180,6 +184,8 @@ def test_clean_scenario_succeeds(tmp_path):
     assert (out_dir / "log.txt").is_file()
     assert meta["bench_done"] is True
     assert meta["drawable_verified"] is True
+    assert meta["drawable_history"] == ["2560x1440"]
+    assert meta["oom_reasons"] == []
     assert meta["ragdoll_error_detected"] is False
     assert meta["ragdoll_error_reasons"] == []
     assert meta["post_bench_exit_allowed"] is False
@@ -250,7 +256,9 @@ def test_bench_log_only_ragdoll_arena_failed_with_done_fails(tmp_path):
     assert reason in proc.stderr
     assert meta["bench_done"] is True
     assert meta["ragdoll_error_detected"] is True
-    assert any(reason in entry for entry in meta["ragdoll_error_reasons"])
+    assert isinstance(meta["ragdoll_error_reasons"], list)
+    assert len(meta["ragdoll_error_reasons"]) == 1
+    assert reason in meta["ragdoll_error_reasons"][0]
 
 
 @pytest.mark.skipif(not shutil.which("pwsh"), reason="requires PowerShell")
@@ -278,7 +286,9 @@ def test_events_jsonl_only_ragdoll_error_reason_and_command(tmp_path, event_payl
     assert expected_text in proc.stderr
     assert meta["bench_done"] is True
     assert meta["ragdoll_error_detected"] is True
-    assert any(expected_text in entry for entry in meta["ragdoll_error_reasons"])
+    assert isinstance(meta["ragdoll_error_reasons"], list)
+    assert len(meta["ragdoll_error_reasons"]) == 1
+    assert expected_text in meta["ragdoll_error_reasons"][0]
 
 
 @pytest.mark.skipif(not shutil.which("pwsh"), reason="requires PowerShell")
