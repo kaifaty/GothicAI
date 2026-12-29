@@ -1550,6 +1550,10 @@ add_custom_target(check-modkit-phase3
 # Phase 4 modkit contract tests (synchronous <=0.25 ms combat/spell/tooltip hooks, loot.roll, declarative UI panels).
 add_executable(gothic-modkit-phase4-contract EXCLUDE_FROM_ALL tests/modkit_phase4_contract.cpp)
 target_link_libraries(gothic-modkit-phase4-contract PRIVATE Jivat)
+if(JIVAT_ENABLE_NETWORK)
+  target_link_libraries(gothic-modkit-phase4-contract PRIVATE jivat-network)
+  target_compile_definitions(gothic-modkit-phase4-contract PRIVATE INVENTORY_NETWORK)
+endif()
 target_compile_definitions(gothic-modkit-phase4-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 if(NOT MSVC)
   target_compile_options(gothic-modkit-phase4-contract PRIVATE -Wall -Wconversion -Werror)
