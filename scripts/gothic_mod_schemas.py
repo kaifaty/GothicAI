@@ -23,6 +23,7 @@ DEFAULT_MAX_ERRORS = 50
 MAX_WATER_BODIES_PER_WORLD = 256
 MAX_WATER_SOURCES_PER_WORLD = 512
 MAX_WATER_SINKS_PER_WORLD = 512
+MAX_WATER_ID_LEN = 256
 MAX_WATER_COORD_CM = 1000000.0
 MAX_WATER_FLOW_CM_S = 100000.0
 MAX_WATER_RATE_CM_S = 100000.0
@@ -503,6 +504,10 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
                 b_path = f"{water_path}.bodies[{b_idx}]"
                 bid = body.get("id")
                 if isinstance(bid, str) and bid:
+                    if len(bid) > MAX_WATER_ID_LEN:
+                        errors.append(
+                            f"{label}: {b_path}.id: exceeds maximum length ({len(bid)} > {MAX_WATER_ID_LEN})"
+                        )
                     if bid in body_ids:
                         errors.append(f"{label}: {b_path}.id: duplicate water body id '{bid}'")
                     else:
@@ -669,6 +674,10 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
                 p_path = f"{water_path}.{kind_key}[{p_idx}]"
                 pid = port.get("id")
                 if isinstance(pid, str) and pid:
+                    if len(pid) > MAX_WATER_ID_LEN:
+                        errors.append(
+                            f"{label}: {p_path}.id: exceeds maximum length ({len(pid)} > {MAX_WATER_ID_LEN})"
+                        )
                     if pid in port_ids:
                         errors.append(f"{label}: {p_path}.id: duplicate water {singular} id '{pid}'")
                     else:
@@ -677,6 +686,10 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
                 if isinstance(body_ref, str):
                     if not body_ref:
                         errors.append(f"{label}: {p_path}.body_id: must not be empty")
+                    elif len(body_ref) > MAX_WATER_ID_LEN:
+                        errors.append(
+                            f"{label}: {p_path}.body_id: exceeds maximum length ({len(body_ref)} > {MAX_WATER_ID_LEN})"
+                        )
                     elif body_ref not in body_ids:
                         errors.append(f"{label}: {p_path}.body_id: unknown water body '{body_ref}'")
                 if "pos" in port:

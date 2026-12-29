@@ -799,6 +799,7 @@ bool applyWorldPath(WorldDef& w, const std::vector<PathSeg>& segs, std::string_v
           if(fk == "body_id") {
             if(!expectString(v, p.bodyId, fp, err)) return false;
             if(p.bodyId.empty()) { err = std::string(fp) + ": must be a non-empty string"; return false; }
+            if(p.bodyId.size() > kMaxWaterIdLength) { err = std::string(fp) + ": exceeds maximum length (" + std::to_string(kMaxWaterIdLength) + ")"; return false; }
             return true;
             }
           if(fk == "radius") {

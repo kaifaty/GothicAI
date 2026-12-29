@@ -942,6 +942,8 @@ WATER_ERROR_CASES: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
     ("too_many_bodies", _exceed_bodies, "$.worlds[0].water.bodies"),
     ("too_many_sources", _exceed_ports("sources"), "$.worlds[0].water.sources"),
     ("too_many_sinks", _exceed_ports("sinks"), "$.worlds[0].water.sinks"),
+    ("overlong_body_id", _mutate_body("id", "water_test:" + "a" * 260), "$.worlds[0].water.bodies[0].id"),
+    ("overlong_port_id", _mutate_port("sources", "id", "water_test:" + "p" * 260), "$.worlds[0].water.sources[0].id"),
 ]
 
 

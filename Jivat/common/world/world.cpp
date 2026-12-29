@@ -1522,7 +1522,7 @@ void World::loadWaterState(SaveArchive& fin) {
   try {
     constexpr size_t   kMaxWorldStateBodies = modkit::kMaxWaterBodiesPerWorld * 2u;
     constexpr size_t   kMaxWorldStatePorts  = (modkit::kMaxWaterSourcesPerWorld + modkit::kMaxWaterSinksPerWorld) * 2u;
-    constexpr size_t   kMaxWaterIdLen       = 256u;
+    constexpr size_t   kMaxWaterIdLen       = modkit::kMaxWaterIdLength;
     constexpr uint64_t kMaxWaterEntryBytes  = 4ull * 1024ull * 1024ull;
     if(fin.remainingBytes() > kMaxWaterEntryBytes) {
       Tempest::Log::e("water state load: entry exceeds budget");
@@ -1551,13 +1551,6 @@ void World::loadWaterState(SaveArchive& fin) {
       return;
       }
 
-    const size_t maxAllowedBodies = std::min(
-        kMaxWorldStateBodies,
-        (homeDef ? homeDef->water.bodies.size() : 0u) + (neighbourDef ? neighbourDef->water.bodies.size() : 0u));
-    const size_t maxAllowedPorts = std::min(
-        kMaxWorldStatePorts,
-        (homeDef ? homeDef->water.sources.size() + homeDef->water.sinks.size() : 0u) +
-        (neighbourDef ? neighbourDef->water.sources.size() + neighbourDef->water.sinks.size() : 0u));
     const uint64_t minBodyBytes = (schema >= 2u) ? 29ull : 25ull;
     const uint64_t minPortBytes = (schema >= 2u) ? 31ull : 27ull;
 
@@ -1565,7 +1558,7 @@ void World::loadWaterState(SaveArchive& fin) {
     modkit::WaterOverrideState neighbourState;
     uint32_t bodyCount = 0;
     fin.read(bodyCount);
-    if(size_t(bodyCount) > maxAllowedBodies ||
+    if(size_t(bodyCount) > kMaxWorldStateBodies ||
        uint64_t(bodyCount) * minBodyBytes > fin.remainingBytes()) {
       Tempest::Log::e("water state load: invalid body count");
       return;
@@ -1593,7 +1586,7 @@ void World::loadWaterState(SaveArchive& fin) {
       }
     uint32_t portCount = 0;
     fin.read(portCount);
-    if(size_t(portCount) > maxAllowedPorts ||
+    if(size_t(portCount) > kMaxWorldStatePorts ||
        uint64_t(portCount) * minPortBytes > fin.remainingBytes()) {
       Tempest::Log::e("water state load: invalid port count");
       return;

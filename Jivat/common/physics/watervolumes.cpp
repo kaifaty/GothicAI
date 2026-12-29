@@ -81,7 +81,7 @@ namespace {
           return false;
         floorY   = b.center.y - b.halfExtents.y;
         surfaceY = b.level;
-        return true;
+        return surfaceY >= floorY;
         }
       case WaterVolumes::Shape::Cylinder: {
         if(b.radius <= 0.f || b.halfHeight <= 0.f)
@@ -92,7 +92,7 @@ namespace {
           return false;
         floorY   = b.center.y - b.halfHeight;
         surfaceY = b.level;
-        return true;
+        return surfaceY >= floorY;
         }
       case WaterVolumes::Shape::Sphere: {
         if(b.radius <= 0.f)

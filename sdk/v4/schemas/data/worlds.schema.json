@@ -407,6 +407,7 @@
         "id": {
           "type": "string",
           "minLength": 1,
+          "maxLength": 256,
           "pattern": "^[a-zA-Z0-9_.:-]+$"
         },
         "shape": {
@@ -539,11 +540,13 @@
         "id": {
           "type": "string",
           "minLength": 1,
+          "maxLength": 256,
           "pattern": "^[a-zA-Z0-9_.:-]+$"
         },
         "body_id": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 256
         },
         "pos": {
           "$ref": "#/$defs/coord_vec3"

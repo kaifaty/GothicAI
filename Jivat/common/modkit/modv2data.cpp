@@ -2160,7 +2160,7 @@ std::string canonicalWorldKey(const ContentRegistry& reg, std::string_view world
 namespace detail {
 
 bool isValidWaterId(std::string_view id) noexcept {
-  if(id.empty())
+  if(id.empty() || id.size() > kMaxWaterIdLength)
     return false;
   for(const char c : id) {
     const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||

@@ -789,6 +789,47 @@ void testPhysicsWaterVolumes() {
     CHECK(sgWide.submerged && sgWide.flowCmS.x > 1.f);
   }
 
+  // 1k. PRRT_kwDOVE4YF87KI_y_: Drained Box/Cylinder below geometric floor returns no surface.
+  {
+    WaterVolumes emptyVols;
+    WaterVolumes::Body boxBody;
+    boxBody.id           = "phys:drained_box";
+    boxBody.shape        = WaterVolumes::Shape::Box;
+    boxBody.center       = {0.f, 50.f, 0.f};
+    boxBody.halfExtents  = {500.f, 50.f, 500.f}; // floorY = 0
+    boxBody.minLevel     = -50.f;
+    boxBody.maxLevel     = 100.f;
+    boxBody.defaultLevel = -25.f;
+    boxBody.level        = -25.f;
+
+    WaterVolumes::Body cylBody;
+    cylBody.id           = "phys:drained_cyl";
+    cylBody.shape        = WaterVolumes::Shape::Cylinder;
+    cylBody.center       = {2000.f, 50.f, 0.f};
+    cylBody.radius       = 400.f;
+    cylBody.halfHeight   = 50.f; // floorY = 0
+    cylBody.minLevel     = -50.f;
+    cylBody.maxLevel     = 100.f;
+    cylBody.defaultLevel = -25.f;
+    cylBody.level        = -25.f;
+
+    emptyVols.setBodiesAndPorts({boxBody, cylBody}, {}, {});
+    const auto surfBox = emptyVols.surfaceAt(0.f, 50.f, 0.f, 100.1f);
+    const auto surfCyl = emptyVols.surfaceAt(2000.f, 50.f, 0.f, 100.1f);
+    const auto sampBox = emptyVols.sample({0.f, 50.f, 0.f});
+    CHECK(!surfBox.insideHoriz && !surfBox.submerged);
+    CHECK(!surfCyl.insideHoriz && !surfCyl.submerged);
+    CHECK(!sampBox.insideHoriz && !sampBox.submerged);
+    CHECK(!emptyVols.mayMeet(0.f, 0.f, -50.f));
+    CHECK(!emptyVols.mayMeet(2000.f, 0.f, -50.f));
+    CHECK(!emptyVols.overlapsAabb({-100.f, -50.f, -100.f}, {100.f, 150.f, 100.f}));
+
+    DynamicWorld emptyDyn(nullptr, makeFlatFloorMesh(-200.f, 5000.f));
+    emptyDyn.waterVolumes().setBodiesAndPorts({boxBody, cylBody}, {}, {});
+    float queriedSurf = 0.f;
+    CHECK(!emptyDyn.waterRay({0.f, 50.f, 0.f}, {0.f, -50.f, 0.f}, queriedSurf));
+  }
+
   std::cout << "PASS: physics WaterVolumes (waterRay, ceiling occlusion, flow, viscosity, sleep wake & sweep)\n";
   }
 
@@ -1197,7 +1238,7 @@ end)
       Tempest::MemWriter writer(badOverridesBodies);
       Serialize fout(writer);
       fout.setEntry("game/water-overrides");
-      fout.write(uint32_t(0x314F5747u), uint16_t(1u), uint32_t(1u), std::string("WORLD_A"), uint32_t(100u));
+      fout.write(uint32_t(0x314F5747u), uint16_t(1u), uint32_t(1u), std::string("WORLD_A"), uint32_t(1000u));
     }
     Tempest::MemReader r3(badOverridesBodies);
     Serialize fin3(r3);
@@ -1213,6 +1254,65 @@ end)
     Tempest::MemReader r4(badOverridesUnknown);
     Serialize fin4(r4);
     CHECK(!world3.loadWaterSnapshot(fin4));
+  }
+
+  // PRRT_kwDOVE4YF87KI_yt: Removing a body from a later mod update must preserve remaining saved water state.
+  {
+    const fs::path reducedRoot = tmpRoot / "persist_reduced_mod";
+    fs::remove_all(reducedRoot);
+    writeTextFile(reducedRoot / "mod.json", R"({
+      "id": "water_persist",
+      "version": "1.1.0",
+      "sdk_api": "^4.0",
+      "data": ["data/worlds.json"],
+      "scripts": []
+    })");
+    writeTextFile(reducedRoot / "data" / "worlds.json", R"({
+      "worlds": [
+        {
+          "id": "water_persist:world_a",
+          "world_file": "WORLD_A.ZEN",
+          "water": {
+            "bodies": [
+              { "id": "water_persist:a_persistent", "shape": "box", "center": [2000,100,0], "half_extents": [500,100,500], "default_level": 25, "min_level": 0, "max_level": 200 }
+            ],
+            "sources": [
+              { "id": "water_persist:src_a", "body_id": "water_persist:a_persistent", "pos": [2000,50,0], "radius": 400, "rate": 0, "enabled": false }
+            ]
+          }
+        },
+        {
+          "id": "water_persist:world_b",
+          "world_file": "WORLD_B.ZEN",
+          "water": {
+            "bodies": [
+              { "id": "water_persist:b_cross", "shape": "box", "center": [0,100,0], "half_extents": [500,100,500], "default_level": 20, "min_level": 0, "max_level": 200 }
+            ],
+            "sinks": [
+              { "id": "water_persist:sink_b", "body_id": "water_persist:b_cross", "pos": [0,50,0], "radius": 400, "rate": 0, "enabled": false }
+            ]
+          }
+        }
+      ]
+    })");
+    modkit::ContentRegistry regRed;
+    modkit::ModHost hostRed;
+    std::vector<std::string> redWarnings;
+    std::string redErr;
+    CHECK(hostRed.loadFromDirectory(reducedRoot, regRed, redWarnings, redErr));
+    modkit::HeadlessWorldAdapter worldRed(regRed);
+    CHECK(worldRed.setActiveWorld("WORLD_B.ZEN"));
+    {
+      Tempest::MemReader reader(saveBytes);
+      Serialize fin(reader);
+      std::unordered_map<uint32_t, uint32_t> itemRemap, npcRemap;
+      std::vector<std::string> missing;
+      CHECK(hostRed.load(fin, itemRemap, npcRemap, missing, redErr));
+      CHECK(worldRed.loadWaterSnapshot(fin));
+    }
+    CHECK(worldRed.setActiveWorld("WORLD_A.ZEN"));
+    const auto aKeep = worldRed.waterBody("water_persist:a_persistent");
+    CHECK(aKeep.has_value() && aKeep->persistent && std::fabs(aKeep->level - 140.f) < 1e-3f);
   }
 
   // PRRT_kwDOVE4YF87KE0rw: resetting an inactive parked world body followed by persistent set_water_level
@@ -1467,6 +1567,15 @@ void testValidationErrorsFileAndField() {
       }
     }]
   })", "data/worlds.json", "worlds[0].water.bodies[1].id");
+
+  // Overlong water body id (> 256 chars)
+  {
+    const std::string longId = "wval:" + std::string(260, 'a');
+    const std::string doc =
+        R"({"worlds":[{"id":"wval:w","water":{"bodies":[{"id":")" + longId +
+        R"(","shape":"box","center":[0,0,0],"half_extents":[10,10,10],"level":0}]}}]})";
+    expectLoadFail("overlong_body_id", doc, "data/worlds.json", "worlds[0].water.bodies[0].id");
+  }
 
   // Excessive flow, rate, and viscosity bounds
   expectLoadFail("excessive_body_flow", R"({

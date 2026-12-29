@@ -1877,7 +1877,7 @@ bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
   constexpr size_t   kMaxWaterPortsPerWorld = kMaxWaterSourcesPerWorld + kMaxWaterSinksPerWorld;
   constexpr size_t   kMaxAggWaterBodies     = 4096u;
   constexpr size_t   kMaxAggWaterPorts      = 8192u;
-  constexpr size_t   kMaxWaterIdLen         = 256u;
+  constexpr size_t   kMaxWaterIdLen         = kMaxWaterIdLength;
   constexpr uint64_t kMaxWaterEntryBytes    = 4ull * 1024ull * 1024ull;
 
   auto readBoundedStr = [&](std::string& out, size_t maxLen) -> bool {
@@ -1891,13 +1891,11 @@ bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
     return true;
     };
 
-  std::map<std::string, const WorldDef*, std::less<>> knownWorlds;
+  std::map<std::string, bool, std::less<>> knownWorlds;
   for(const auto& [wid, wdef] : registry.worlds()) {
     (void)wid;
-    if(wdef.water.bodies.empty() && wdef.water.sources.empty() && wdef.water.sinks.empty())
-      continue;
     if(const std::string k = canonicalWorldKey(registry, wdef.id); !k.empty())
-      knownWorlds.emplace(k, &wdef);
+      knownWorlds.emplace(k, true);
     }
 
   size_t totalStateBodies = 0;
@@ -1920,16 +1918,13 @@ bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
         return false;
       const std::string_view worldRef = outWorld.empty() ? entryWorld : std::string_view(outWorld);
       outKey = canonicalWorldKey(registry, worldRef);
-      const auto knownIt = knownWorlds.find(outKey);
-      if(outKey.empty() || knownIt == knownWorlds.end() || !seenStateWorlds.emplace(outKey, true).second)
+      if(outKey.empty() || knownWorlds.find(outKey) == knownWorlds.end() ||
+         !seenStateWorlds.emplace(outKey, true).second)
         return false;
-      const WorldWaterDef& wwater = knownIt->second->water;
-      const size_t maxWorldBodies = std::min(kMaxWaterBodiesPerWorld, wwater.bodies.size());
-      const size_t maxWorldPorts  = std::min(kMaxWaterPortsPerWorld, wwater.sources.size() + wwater.sinks.size());
 
       uint32_t bodyCount = 0;
       fin.read(bodyCount);
-      if(size_t(bodyCount) > maxWorldBodies ||
+      if(size_t(bodyCount) > kMaxWaterBodiesPerWorld ||
          size_t(bodyCount) > kMaxAggWaterBodies - totalStateBodies ||
          uint64_t(bodyCount) * 25ull > fin.remainingBytes())
         return false;
@@ -1950,7 +1945,7 @@ bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
 
       uint32_t portCount = 0;
       fin.read(portCount);
-      if(size_t(portCount) > maxWorldPorts ||
+      if(size_t(portCount) > kMaxWaterPortsPerWorld ||
          size_t(portCount) > kMaxAggWaterPorts - totalStatePorts ||
          uint64_t(portCount) * 27ull > fin.remainingBytes())
         return false;
@@ -2028,18 +2023,15 @@ bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
           waterOverrides_.clear();
           return false;
           }
-        const auto knownIt = knownWorlds.find(worldKey);
-        if(knownIt == knownWorlds.end() || waterOverrides_.find(worldKey) != waterOverrides_.end()) {
+        if(knownWorlds.find(worldKey) == knownWorlds.end() ||
+           waterOverrides_.find(worldKey) != waterOverrides_.end()) {
           waterOverrides_.clear();
           return false;
           }
-        const WorldWaterDef& wwater = knownIt->second->water;
-        const size_t maxWorldBodies = std::min(kMaxWaterBodiesPerWorld, wwater.bodies.size());
-        const size_t maxWorldPorts  = std::min(kMaxWaterPortsPerWorld, wwater.sources.size() + wwater.sinks.size());
 
         uint32_t bodyCount = 0;
         fin.read(bodyCount);
-        if(size_t(bodyCount) > maxWorldBodies ||
+        if(size_t(bodyCount) > kMaxWaterBodiesPerWorld ||
            size_t(bodyCount) > kMaxAggWaterBodies - totalOverrideBodies ||
            uint64_t(bodyCount) * 29ull > fin.remainingBytes()) {
           waterOverrides_.clear();
@@ -2063,7 +2055,7 @@ bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
 
         uint32_t portCount = 0;
         fin.read(portCount);
-        if(size_t(portCount) > maxWorldPorts ||
+        if(size_t(portCount) > kMaxWaterPortsPerWorld ||
            size_t(portCount) > kMaxAggWaterPorts - totalOverridePorts ||
            uint64_t(portCount) * 31ull > fin.remainingBytes()) {
           waterOverrides_.clear();
