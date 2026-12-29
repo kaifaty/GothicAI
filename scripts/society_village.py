@@ -1,4 +1,4 @@
-"""Run the paired village protocol in docs/society-sim.md with gothic-society-day."""
+"""Run the village profiles in docs/society-village.md with gothic-society-day."""
 
 import argparse
 import csv
@@ -9,6 +9,7 @@ from pathlib import Path
 from society_worldgen import encode, generate
 
 SEEDS = (1, 41, 73)
+VILLAGE_SEEDS = (*SEEDS, 101, 102, 103)
 MODES = ("full", "no_exchange", "no_hiring", "no_memory")
 
 
@@ -103,16 +104,32 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runner", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--seed", type=int, choices=SEEDS)
+    parser.add_argument("--seed", type=int, choices=VILLAGE_SEEDS)
     parser.add_argument("--days", type=int, default=365)
+    parser.add_argument("--profile", choices=("current", "reference", "experimental", "paired"),
+                        default="current", help="paired replays the original three-seed #2773 protocol")
+    parser.add_argument("--hearth", choices=("control", "cook"), help="experimental override")
+    parser.add_argument("--pantry", choices=("control", "solo"), help="experimental override")
     args = parser.parse_args()
+    if args.profile != "experimental" and (args.hearth or args.pantry):
+        parser.error("only --profile experimental accepts overrides")
+    paired = args.profile == "paired"
+    if paired and args.seed is not None and args.seed not in SEEDS:
+        parser.error("paired requires seed 1, 41 or 73")
+    seeds = SEEDS if paired else VILLAGE_SEEDS
+    options = [] if paired else ["--access"]
+    rules = {}
+    if args.profile in ("current", "experimental"):
+        rules = {"hearth": args.hearth or "cook", "pantry": args.pantry or "solo"}
+        for name, value in rules.items():
+            options.extend(["--" + name, value])
     if not 1 <= args.days <= 365:
         parser.error("days must be in 1..365")
     args.out.mkdir(parents=True, exist_ok=False)
     with (args.out / "comparison.csv").open("w", newline="") as stream:
         writer = None
-        for seed in SEEDS if args.seed is None else [args.seed]:
-            for mode in MODES:
+        for seed in seeds if args.seed is None else [args.seed]:
+            for mode in MODES if paired else ("full",):
                 assigned = village(seed, False, mode)
                 free = village(seed, True, mode)
                 if comparable(assigned) != comparable(free):
@@ -124,9 +141,15 @@ def main():
                         (folder / name).write_text(encode(value), encoding="utf-8")
                     subprocess.run([args.runner.resolve(), "--world", folder / "world.json", "--config",
                                     folder / "config.json", "--policy", "teacher", "--seed", str(seed),
-                                    "--days", str(args.days), "--summary-only", "--flows", "--out", folder],
+                                    "--days", str(args.days), "--summary-only", "--flows", *options, "--out", folder],
                                    check=True)
                     for result in summarize(folder / "society-flows.csv", seed, layout, mode, args.days):
+                        if not paired:
+                            result.update(profile=args.profile, hearth=rules.get("hearth", "off"),
+                                          pantry=rules.get("pantry", "off"))
+                            result.update({k: files["config.json"]["social"][k] for k in (
+                                "market_exchange", "economic_memory", "households", "private_hiring",
+                                "harvest_contracts", "supply_orders", "food_reserve")})
                         if writer is None:
                             writer = csv.DictWriter(stream, fieldnames=result, lineterminator="\n")
                             writer.writeheader()
