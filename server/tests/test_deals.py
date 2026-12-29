@@ -2,6 +2,7 @@ import asyncio
 import gc
 import warnings
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -15,7 +16,7 @@ from gothic_ai.crimes import Crimes
 from gothic_ai.deals import Deal, Deals, LieRef
 from gothic_ai.dialogue import DialogueManager
 from gothic_ai.face_cues import choose_leak
-from gothic_ai.game import GameDisconnected, GameError
+from gothic_ai.game import GameDisconnected
 from gothic_ai.gates import GateResultUnknown
 from gothic_ai.guide import Way
 from gothic_ai.llm import ToolCall
