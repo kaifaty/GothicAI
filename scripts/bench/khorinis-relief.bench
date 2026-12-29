@@ -1,0 +1,165 @@
+# Khorinis overlay, same pack and camera sequence with displacement off and on.
+# @timeout 1200
+seed 73013
+cheat god
+overlay off
+ui off
+view full
+walkmode run
+watch player
+set time 12 0
+
+cam game
+goto NW_FARM2_TO_TAVERN_02
+clear 3000
+face wp NW_FARM2_TO_TAVERN_04
+turn 180
+streaming wait
+wait 5000
+shot road
+wait 350
+cam lift off
+cam at 32138 4365 3116 32732 4365 4687
+wait 2400
+shot shoulder
+wait 400
+cam fly 31894 4404 3197 31894 4404 3697 2600
+wait 1350
+shot shoulder-pan
+wait 2000
+shot shoulder-end
+wait 400
+
+cam game
+goto pos 35110 3829 429
+clear 2000
+cam lift off
+cam at 34800 3990 900 34800 4040 1390
+streaming wait
+wait 2600
+shot ledge
+wait 350
+cam fly 34800 3990 -500 34800 4040 -10 4000
+wait 2000
+shot ledge-fade
+wait 2500
+shot ledge-far
+wait 400
+
+cam game
+goto NW_FARM2_TO_TAVERN_05
+clear 3000
+cam lift off
+cam at 30947 4333 89 30992 4308 -691
+streaming wait
+wait 3000
+shot arch
+wait 400
+cam at 32400 3680 350 32682 3544 161
+wait 2400
+shot stones
+wait 400
+
+cam game
+goto NW_FARM1_BANDITS_CAVE_06
+clear 1500
+cam lift off
+cam at -2185 764 -8987 -1863 764 -9222
+streaming wait
+wait 3500
+shot farm-wall
+wait 400
+cam fly -2185 764 -8987 -2044 1200 -8697 2800
+wait 1500
+shot farm-seam
+wait 1900
+shot farm-vault
+wait 400
+
+cam game
+goto NW_RITUALFOREST_CAVE_06
+clear 1600
+cam lift off
+cam at 36692 5773 32485 36147 5713 32792
+streaming wait
+wait 3500
+shot forest-wall
+wait 400
+cam at 36692 5773 32485 36147 6300 32792
+wait 2000
+shot forest-vault
+wait 400
+
+cam game
+goto pos 51950 4560 14830
+clear 1500
+cam lift off
+cam at 51950 4730 14830 52355 4660 14830
+streaming wait
+wait 3000
+shot stalag
+wait 400
+cam game
+goto pos 59000 6850 22200
+clear 1500
+cam lift off
+cam at 59000 7090 22200 59240 6900 22490
+streaming wait
+wait 3000
+shot pile
+wait 400
+cam at 59600 7130 22250 59240 6900 22490
+wait 2000
+shot pile-side
+wait 400
+
+cam game
+goto NW_XARDAS_VALLEY_02
+clear 2000
+cam lift off
+cam at 26374 640 -16651 26059 600 -17869
+streaming wait
+wait 3500
+shot valley
+wait 400
+cam game
+goto NW_XARDAS_TOWER_WATERFALL_01
+clear 2000
+cam lift off
+cam at 31450 4500 -21600 30850 5100 -23650
+streaming wait
+wait 3500
+shot waterfall
+wait 400
+
+cam game
+goto NW_CITY_MERCHANT_TRADE_04
+cam lift off
+cam at 7406 548 -4383 7406 388 -5083
+streaming wait
+wait 3500
+shot market
+wait 400
+cam fly 7406 548 -4650 7406 388 -5350 3000
+wait 1700
+shot market-walk
+wait 2300
+shot market-end
+wait 400
+
+cam game
+set time 17 30
+goto pos 50329 7739 37200
+clear 2500
+cam lift off
+cam at 50329 7899 37200 49593 8137 36775
+streaming wait
+wait 3500
+shot ridge
+wait 400
+cam fly 50329 8050 37200 50000 8210 36400 3500
+wait 1600
+shot ridge-pan
+wait 2500
+shot ridge-end
+wait 500

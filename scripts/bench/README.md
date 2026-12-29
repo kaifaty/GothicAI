@@ -2,6 +2,28 @@
 
 ## How it works now
 
+[Regional save](regional-save.bench) and [restore](regional-restore.bench) exercise
+a door, an NPC, a relocated pickup and a deleted object in Khorinis and Jharkendar.
+Use the same stock base for both runs. In the first working directory the bench
+records the selected entity IDs and expected values outside the slot. Copy those
+files into the second working directory before starting the game.
+
+```sh
+export BENCH_HOST=local
+scripts/bench.sh scripts/bench/regional-save.bench "$A"
+mkdir -p "$B/run"
+cp "$A"/run/regional-*.txt "$B/run/"
+SAVE="$A/run/world-components/save_slot_2.sav" scripts/bench.sh scripts/bench/regional-restore.bench "$B"
+```
+
+Run both commands on the same host with fresh absolute output paths. The bench
+stages the sibling block directory. Check matching door keys and entity IDs in
+`world_data_door`, one surviving pickup UID in `placed_items_regional`, and the
+original NPC with strength increased by seven in `regional_npc`. The two
+`regional_story` events must show one journal entry and one note. The game log
+reports `[bench] slot` milliseconds from save or load request through the
+completion callback, including preview capture on save.
+
 [jharkendar-portal](jharkendar-portal.bench) enters the stock change-level volume behind the temple gate. Run in a window with the paired pass and stock story. Copy the resulting `session-jharkendar.sav` to an isolated slot and start [jharkendar-portal-return](jharkendar-portal-return.bench) with that slot in a new process. Verify both journal entries and a repeat visit. These scenarios bypass the puzzle.
 
 [teleport-streaming](teleport-streaming.bench) exercises a NEWWORLD portal, player AI transfer and seaport rune. `teleport gate physics` and `teleport gate view` hold independent readiness checks. Use `failure` for a failed read or `open` to release. Put the gate first when restoring an in-flight save. `teleport check away` and `teleport check here [waypoint]` assert body, spatial visibility and health. See [stage 8](../../reports/engine/2026-12-18-physics-streaming/stage-8.md) for the save cycle.
@@ -1290,6 +1312,7 @@ game when it is done (`KEEP=1` keeps it open). Anything not listed is passed to 
 | `facet-shards.bench` | the shadow test on a dense mesh's facets ([report](../../reports/render-features/2026-11-11-facet-shards/README.md)): the hero's own head (`JIVAT_CONTENT` with it) close to the camera under the noon sun of the market and the candle of the harbour house, then the market and the harbour at a low sun and the lamps at night; every view as stills of one camera — `-old` (`vsm study 1` or `2`), `-new`, `-old2`, `-class`, for the sun `-diff`. Run with `JIVAT_LIGHT_FREEZE=1`; `reports/render-features/2026-11-11-facet-shards/tools/pairs.py <out>` counts the changed pixels against the noise of the two old shots |
 | `ssao-behind-camera.bench` | SSAO samples behind the camera ([report](../../reports/engine/2026-11-13-ssao-behind-camera/README.md)): the hero's face in its own shade under the noon sun of the market, close (38 cm), three quarters and at a talk's distance, then the views the fix must not change — the game's camera, the market from afar and near the ground, the harbour house inside; every view as stills of one camera — `-old` (`ssao study 1`), `-new`, `-old2`, and the occlusion alone `-ao-old`, `-ao-new`, `-ao-old2`. With or without `JIVAT_CONTENT` (our head or the original one); `reports/engine/2026-11-13-ssao-behind-camera/tools/pairs.py <out> [<sheets>]` counts the changed pixels against the noise of the two old shots |
 | `give <item> [count]`, `equip <item>`, `unequip <item>` | into the hero's inventory; `unequip` takes it off and keeps it, `equip` puts it on whatever the strength (`ItRw_Bow_L_01`, `ItRw_Arrow`, `ItRw_Crossbow_L_01`, `ItRw_Bolt`, `ItRu_FireBolt`) |
+| `ice setup <min depth> <max depth>`, `ice freeze`, `ice place <barrel\|crate> <offset>`, `ice melt <cell> <row>`, `ice supports <label>`, `ice look <distance> <height>` | a bridge of 7 x 4 slabs over open water of that depth, cm; `freeze` closes it, `place` puts a wooden load, a person and a control load on cells 1, 3 and 5 of row 1, moved by the offset towards row 2; `melt` is a fire on one cell. `ice_supports` gives the slab and the lowest solid thing of every cell, `ice_trace` the loads and the person for 6 s after a fire ([`ice-load.bench`](ice-load.bench), [`ice-load-shallow.bench`](ice-load-shallow.bench)) |
 | `put <npc\|nearest> <dist> <angle>` | the npc stands there on the ground from the hero (angle from the hero's facing), frozen |
 | `item put <instance> <dist> <angle> [height]` | the item lies in the world by the hero as a thrown one (physics on): `dist` cm away, `angle` from the hero's facing (0 in front, as `put`), dropped from `height` cm (30) over the ground; the log names its effect ([item effects](../../reports/engine/2026-11-19-item-effects/README.md#how-it-works-now)) |
 | `itemfx` | `itemfx alive <n> near <m>` in `bench.log`: the live effects of items (`graphics/itemview`) and how many of them are nearer the camera than the particles' range (`PfxObjects::viewRage`, 40 m); `(itemEffects 0)` when switched off |

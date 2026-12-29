@@ -59,6 +59,12 @@ EntityId RealWorldAdapter::heroId() const {
   return EntityId{};
   }
 
+EntityId RealWorldAdapter::solePlayerId() const {
+  if(const auto* player = wrld.solePlayer())
+    return player->entityId();
+  return {};
+  }
+
 bool RealWorldAdapter::entityExists(EntityId id) const {
   return wrld.findNpcByEntityId(id) != nullptr ||
          wrld.findInteractiveByEntityId(id) != nullptr ||

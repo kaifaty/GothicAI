@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "graphics/landscapeblend.h"
-#include "graphics/displacement.h"
+#include "graphics/displacementparams.h"
 #include "worldchunkmanifest.h"
 
 class Material;

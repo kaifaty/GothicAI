@@ -5,9 +5,9 @@ on:
     branches: [main]
     paths:
       - "Jivat/**"
-      - "converters/zengin/**"
+      - "converters/**"
+      - "scripts/convert/**"
       - "sdk/content/native/**"
-      - "converters/gothic2/**"
       - "society-sim/**"
       - "scripts/engine_link_census.py"
       - "scripts/engine_layers.py"
@@ -18,9 +18,9 @@ on:
   pull_request:
     paths:
       - "Jivat/**"
-      - "converters/zengin/**"
+      - "converters/**"
+      - "scripts/convert/**"
       - "sdk/content/native/**"
-      - "converters/gothic2/**"
       - "society-sim/**"
       - "scripts/engine_link_census.py"
       - "scripts/engine_layers.py"
@@ -42,6 +42,50 @@ env:
   VULKAN_SDK_LINUX_SHA256: "0f09bf6a0625e346bf004be70b92907e934a4c76606b323441b2baf3a5a0e66d"
 
 jobs:
+  gothic2-import:
+    name: Gothic II importer without engine sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # No engine checkout, compiler cache restore, SDK install or shared build directory.
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /converters/gothic2/
+            /converters/zengin/
+            /sdk/content/native/
+
+      - name: Build the standalone provider and check failure on Unicode paths
+        run: |
+          test ! -e Jivat
+          test ! -e build
+          unset CMAKE_PREFIX_PATH CMAKE_MODULE_PATH CPATH CPLUS_INCLUDE_PATH C_INCLUDE_PATH LIBRARY_PATH
+          cmake -S converters/gothic2 -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF
+          cmake --build build --target gothic2-import
+          test ! -e Jivat
+          mkdir -p "Install β/System"
+          touch "Install β/System/Gothic.exe" "Install β/System/Gothic2.exe"
+          status=0
+          build/gothic2-import base "Install β" "Output ①" >stdout.log 2>stderr.log || status=$?
+          test "$status" = 1
+          test ! -s stdout.log
+          grep -F 'gothic2-import: ambiguous ZenGin installation' stderr.log
+          test -d "Output ①"
+
+      - name: Reject an injected engine dependency
+        run: |
+          # Exercise the actual target with its transitive include paths. Require the exact
+          # missing header diagnostic so an unrelated compiler failure cannot pass the test.
+          sed -i '1i#include <Tempest/Log>' converters/gothic2/main.cpp
+          if LC_ALL=C cmake --build build --target gothic2-import >negative.log 2>&1; then
+            echo "Importer unexpectedly found Tempest" >&2
+            exit 1
+          fi
+          grep -F 'fatal error: Tempest/Log: No such file or directory' negative.log || { cat negative.log; exit 1; }
+
   build-and-test:
     name: Linux C++ build & contract tests
     runs-on: ubuntu-24.04
@@ -164,11 +208,25 @@ jobs:
             jivat_flags+=("-DFETCHCONTENT_BASE_DIR=$RUNNER_TEMP/fetchcontent")
           fi
 
-          cmake -S Jivat -B Jivat/build "${jivat_flags[@]}"
+          # Hide every provider while compiling the actual game and headless binaries.
+          # Namespace ccache so tools-enabled objects cannot satisfy a reader-only build.
+          git sparse-checkout set --no-cone '/*' '!/converters/'
+          test ! -e converters
+          test ! -e Jivat/build
+          unset CMAKE_PREFIX_PATH CMAKE_MODULE_PATH CPATH CPLUS_INCLUDE_PATH C_INCLUDE_PATH
+          export CCACHE_NAMESPACE=reader-only
+          cmake -S Jivat -B Jivat/build "${jivat_flags[@]}" -DJIVAT_BUILD_TOOLS=OFF \
+            -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF
           # Verify the standalone closure before building fixture tools or RPG targets.
           cmake --build Jivat/build --target engine-game
           test -s Jivat/build/engine-game-Release.map
           python3 scripts/engine_link_census.py Jivat/build --check-standalone
+          cmake --build Jivat/build --target Gothic2Notr gothic-body-runner
+          test ! -e converters
+
+          # Only now restore the offline tools and run the complete integration suite.
+          unset CCACHE_NAMESPACE
+          git sparse-checkout disable
           cmake -S Jivat -B Jivat/build -DJIVAT_BUILD_TOOLS=ON
           cmake --build Jivat/build --target gothic-scene-contract
           (
@@ -218,6 +276,7 @@ jobs:
             gothic-movealgo-lazy-contract \
             gothic-traversal-interrupt-contract \
             gothic-pose-combat-layers-contract \
+            gothic-pose-mesh-sbo-contract \
             gothic-animation-lookup-contract \
             gothic-skeleton-lookup-contract \
             gothic-society-social-contract \
@@ -371,6 +430,7 @@ jobs:
             gothic-movealgo-lazy-contract
             gothic-traversal-interrupt-contract
             gothic-pose-combat-layers-contract
+            gothic-pose-mesh-sbo-contract
             gothic-animation-lookup-contract
             gothic-skeleton-lookup-contract
             gothic-society-social-contract

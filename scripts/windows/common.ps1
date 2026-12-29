@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 $script:Root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
 $script:Messages = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $PSScriptRoot 'messages.ru.json') |
     ConvertFrom-Json
+$script:LicenseName = '^(licen[cs]e|copying|notice|unlicense)([.\-_].*)?$|\.license$'
 $script:LogRoot = Join-Path $env:LOCALAPPDATA 'GothicAI\Logs'
 # Python children read and write UTF-8 instead of the ANSI code page: Russian paths and lines stay intact
 $env:PYTHONUTF8 = '1'

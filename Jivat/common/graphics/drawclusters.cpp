@@ -1,5 +1,6 @@
 #include "drawclusters.h"
 #include "resources.h"
+#include "graphics/displacement.h"
 #include "graphics/foliagetree.h"
 #include "frameprofile.h"
 #include "shaders.h"

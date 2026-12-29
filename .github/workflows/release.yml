@@ -203,6 +203,9 @@ jobs:
           Add-Content $env:GITHUB_ENV "PACKAGE_NAME=$name"
           Add-Content $env:GITHUB_ENV "PACKAGE_DIR=$dist"
 
+      - name: Cook with unpacked tools and open the prepared example from the game archive
+        run: python -I scripts/check_release_archives.py "$env:PACKAGE_DIR" "$env:PACKAGE_NAME" --smoke
+
       - name: Verify the Windows base format and record the world pin
         if: inputs.release != 'none'
         shell: pwsh
@@ -407,6 +410,9 @@ jobs:
             echo "PACKAGE_NAME=$name"
             echo "PACKAGE_DIR=$dist"
           } >> "$GITHUB_ENV"
+
+      - name: Cook with unpacked tools and open the prepared example from the game archive
+        run: python3 -I scripts/check_release_archives.py "$PACKAGE_DIR" "$PACKAGE_NAME" --smoke
 
       - name: Verify the Linux base format and record the world pin
         if: inputs.release != 'none'

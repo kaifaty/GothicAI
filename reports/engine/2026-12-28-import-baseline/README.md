@@ -91,7 +91,7 @@ One Linux run with the engine-built converter, four allocated CPU threads, Russi
 | resolve | 175.32 | 0.50 | 37,085 | 4,368,807,317 |
 | resolve-videos | <0.01 | <0.01 | 22 | 1,990,923,133 |
 
-The first resolve reused the combined base, projected the native catalogue and prepared the caches and video base. Both standalone video calls were cache hits. The video importer reported 21 videos and one fallback to the previous frame with retained audio. Selected directory sizes exclude sibling caches. Timings exclude the independent digest pass.
+The first resolve reused the combined base, projected the native catalogue and prepared the caches and video base. Both standalone video calls were cache hits. The video importer reported 21 videos and two fallbacks to the previous frame with retained audio. Selected directory sizes exclude sibling caches. Timings exclude the independent digest pass.
 
 | SHA-256 | Value |
 |---|---|

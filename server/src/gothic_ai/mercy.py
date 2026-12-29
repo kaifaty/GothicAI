@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 import uuid
 from collections import deque
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from . import triggers
 from .chronicle import Chronicle, Fact
@@ -92,14 +94,190 @@ ACCEPT_SURRENDER = Tool(
 )
 
 
+def _is_hashable(value: Any) -> bool:
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return True
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
+
+
+def _hashable_seq(raw: Any) -> list[Any]:
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return list(dict.fromkeys(item for item in raw if _is_hashable(item)))
+
+
+def _finite_num(value: Any) -> int | float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value):
+        return value
+    return None
+
+
+@dataclass
+class _MercyIndex:
+    branch: str | None = None
+    seq: int = 0
+    surrender_order: dict[Any, int] = field(default_factory=dict)
+    surrenders_by_npc: dict[Any, list[Fact]] = field(default_factory=dict)
+    surrender_latest: dict[Any, Fact] = field(default_factory=dict)
+    pending_surrenders: dict[Any, Fact] = field(default_factory=dict)
+    pending_surrenders_dirty: bool = False
+    hero_yields_by_npc: dict[Any, list[Fact]] = field(default_factory=dict)
+    hero_yield_max_until_by_npc: dict[Any, Any] = field(default_factory=dict)
+    broken_yields: set[Any] = field(default_factory=set)
+    defeated_by_npc_day: dict[tuple[Any, Any], Fact] = field(default_factory=dict)
+    defeated_by_person: dict[Any, dict[tuple[Any, Any], Fact]] = field(default_factory=dict)
+    mercy_offer_max_t_by_npc: dict[Any, Any] = field(default_factory=dict)
+    humiliated_by_person: dict[Any, list[Fact]] = field(default_factory=dict)
+    truces_by_member: dict[Any, list[Fact]] = field(default_factory=dict)
+    broken_truces: set[Any] = field(default_factory=set)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.surrender_order.clear()
+        self.surrenders_by_npc.clear()
+        self.surrender_latest.clear()
+        self.pending_surrenders.clear()
+        self.pending_surrenders_dirty = False
+        self.hero_yields_by_npc.clear()
+        self.hero_yield_max_until_by_npc.clear()
+        self.broken_yields.clear()
+        self.defeated_by_npc_day.clear()
+        self.defeated_by_person.clear()
+        self.mercy_offer_max_t_by_npc.clear()
+        self.humiliated_by_person.clear()
+        self.truces_by_member.clear()
+        self.broken_truces.clear()
+
+    def ordered_pending_surrenders(self) -> list[tuple[Any, Fact]]:
+        if self.pending_surrenders_dirty:
+            ordered = sorted(
+                self.pending_surrenders.items(), key=lambda item: self.surrender_order[item[0]]
+            )
+            self.pending_surrenders = dict(ordered)
+            self.pending_surrenders_dirty = False
+        return list(self.pending_surrenders.items())
+
+    def ingest(self, fact: Fact) -> None:
+        kind = fact.get("fact")
+        if kind == "surrender":
+            npc = fact.get("npc")
+            if npc is not None and _is_hashable(npc):
+                was_seen = npc in self.surrender_order
+                if not was_seen:
+                    self.surrender_order[npc] = len(self.surrender_order)
+                self.surrenders_by_npc.setdefault(npc, []).append(fact)
+                self.surrender_latest[npc] = fact
+                if fact.get("status") == "pending":
+                    if was_seen and npc not in self.pending_surrenders and self.pending_surrenders:
+                        self.pending_surrenders_dirty = True
+                    self.pending_surrenders[npc] = fact
+                else:
+                    self.pending_surrenders.pop(npc, None)
+        elif kind == "hero_yield":
+            npc = fact.get("npc")
+            if npc is not None and _is_hashable(npc):
+                self.hero_yields_by_npc.setdefault(npc, []).append(fact)
+                until = _finite_num(fact.get("until"))
+                if until is not None:
+                    prev_until = self.hero_yield_max_until_by_npc.get(npc)
+                    if prev_until is None or until > prev_until:
+                        self.hero_yield_max_until_by_npc[npc] = until
+        elif kind == "yield_broken":
+            yield_id = fact.get("yield")
+            if _is_hashable(yield_id):
+                self.broken_yields.add(yield_id)
+        elif kind == "defeated":
+            d_npc, d_day = fact.get("npc"), fact.get("day")
+            if not (_is_hashable(d_npc) and _is_hashable(d_day)):
+                return
+            dkey = (d_npc, d_day)
+            prev = self.defeated_by_npc_day.get(dkey)
+            if prev is not None:
+                prev_people = [prev.get("npc"), *_hashable_seq(prev.get("witnesses"))]
+                for person in dict.fromkeys(p for p in prev_people if p is not None and _is_hashable(p)):
+                    if (bucket := self.defeated_by_person.get(person)) is not None:
+                        bucket.pop(dkey, None)
+            self.defeated_by_npc_day[dkey] = fact
+            cur_people = [d_npc, *_hashable_seq(fact.get("witnesses"))]
+            for person in dict.fromkeys(p for p in cur_people if p is not None):
+                self.defeated_by_person.setdefault(person, {})[dkey] = fact
+        elif kind == "mercy_offer":
+            npc = fact.get("npc")
+            when = _finite_num(fact.get("t"))
+            if npc is not None and _is_hashable(npc) and when is not None:
+                prev_t = self.mercy_offer_max_t_by_npc.get(npc)
+                if prev_t is None or when > prev_t:
+                    self.mercy_offer_max_t_by_npc[npc] = when
+        elif kind == "humiliated":
+            h_npc = fact.get("npc")
+            people = [*([] if not _is_hashable(h_npc) else [h_npc]), *_hashable_seq(fact.get("witnesses"))]
+            for person in dict.fromkeys(p for p in people if p is not None):
+                self.humiliated_by_person.setdefault(person, []).append(fact)
+        elif kind == "truce":
+            for member in _hashable_seq(fact.get("members")):
+                self.truces_by_member.setdefault(member, []).append(fact)
+        elif kind == "truce_broken":
+            truce_id = fact.get("truce")
+            if _is_hashable(truce_id):
+                self.broken_truces.add(truce_id)
+
+
+_MERCY_INDEX: WeakKeyDictionary[Chronicle, _MercyIndex] = WeakKeyDictionary()
+
+
+def _mercy_index(chronicle: Any) -> _MercyIndex | None:
+    if not isinstance(chronicle, Chronicle) or "facts" in chronicle.__dict__:
+        return None
+    idx = _MERCY_INDEX.get(chronicle)
+    if idx is None:
+        idx = _MercyIndex()
+        _MERCY_INDEX[chronicle] = idx
+    if idx.branch != chronicle.branch:
+        idx.reset(chronicle.branch)
+    branch, head, entries = chronicle.entries_since(idx.seq)
+    if branch != idx.branch or head < idx.seq:
+        idx.reset(branch)
+        branch, head, entries = chronicle.entries_since(0)
+        idx.branch = branch
+    try:
+        for _, fact in entries:
+            idx.ingest(fact)
+        idx.seq = head
+    except Exception:
+        idx.reset(None)
+        raise
+    return idx
+
+
 def fresh_surrender(chronicle: Chronicle, npc: str, now: int) -> Fact | None:
+    key = npc.upper()
+    if (idx := _mercy_index(chronicle)) is not None:
+        return next(
+            (f for f in reversed(idx.surrenders_by_npc.get(key, ())) if now < f["until"]),
+            None,
+        )
     return next((f for f in reversed(chronicle.facts("surrender"))
-                 if f["npc"] == npc.upper() and now < f["until"]), None)
+                 if f["npc"] == key and now < f["until"]), None)
 
 
 def fresh_yield(chronicle: Chronicle, npc: str, ticks: int) -> Fact | None:
+    key = npc.upper()
+    if (idx := _mercy_index(chronicle)) is not None:
+        return next(
+            (f for f in reversed(idx.hero_yields_by_npc.get(key, ())) if f["t"] <= ticks < f["deadline"]),
+            None,
+        )
     return next((f for f in reversed(chronicle.facts("hero_yield"))
-                 if f["npc"] == npc.upper() and f["t"] <= ticks < f["deadline"]), None)
+                 if f["npc"] == key and f["t"] <= ticks < f["deadline"]), None)
 
 
 def defeat_times(count: int) -> str:
@@ -318,8 +496,11 @@ class Mercy:
         return npc in {"PLAYER", "PC_HERO"} or self.orders.companion(npc)
 
     def _latest(self, npc: str) -> Fact | None:
+        key = npc.upper()
+        if (idx := _mercy_index(self.chronicle)) is not None:
+            return idx.surrender_latest.get(key)
         return next((f for f in reversed(self.chronicle.facts("surrender"))
-                     if f["npc"] == npc.upper()), None)
+                     if f["npc"] == key), None)
 
     def _now(self) -> int | None:
         if self._minute is not None:
@@ -372,8 +553,11 @@ class Mercy:
         if now is None:
             now = snap.world.day * 1440 + snap.world.hour * 60 + snap.world.minute
         day = now // 1440
-        previous = next((f for f in reversed(self.chronicle.facts("defeated"))
-                         if f["npc"] == npc and f["day"] == day), None)
+        if (idx := _mercy_index(self.chronicle)) is not None:
+            previous = idx.defeated_by_npc_day.get((npc, day))
+        else:
+            previous = next((f for f in reversed(self.chronicle.facts("defeated"))
+                             if f["npc"] == npc and f["day"] == day), None)
         witnesses = {
             v.npc: v.name for v in views
             if v.npc != npc and v.hp > 0 and v.body not in {"dead", "down"}
@@ -400,8 +584,13 @@ class Mercy:
     def defeat_bark(self, npc: str) -> str | None:
         now = self._now()
         if now is not None:
-            fact = next((f for f in reversed(self.chronicle.facts("defeated"))
-                         if f["npc"] == npc.upper() and f["day"] == now // 1440), None)
+            key = npc.upper()
+            day = now // 1440
+            if (idx := _mercy_index(self.chronicle)) is not None:
+                fact = idx.defeated_by_npc_day.get((key, day))
+            else:
+                fact = next((f for f in reversed(self.chronicle.facts("defeated"))
+                             if f["npc"] == key and f["day"] == day), None)
             if fact is not None:
                 return DEFEAT_BARK.format(times=defeat_times(fact["count"]))
         return None
@@ -430,8 +619,12 @@ class Mercy:
         if now - battle.last >= 20 and not self.dialogue.in_fight(npc):
             battle.hits.clear()
             # A load must not grant a second opportunity in the saved fight.
-            offers = self.chronicle.facts("mercy_offer")
-            battle.offered = any(f["npc"] == npc and self._ticks - f["t"] < 20000 for f in offers)
+            if (idx := _mercy_index(self.chronicle)) is not None:
+                max_t = idx.mercy_offer_max_t_by_npc.get(npc)
+                battle.offered = max_t is not None and self._ticks - max_t < 20000
+            else:
+                offers = self.chronicle.facts("mercy_offer")
+                battle.offered = any(f["npc"] == npc and self._ticks - f["t"] < 20000 for f in offers)
         battle.last, battle.hp, battle.opponent = now, hit.hp, attacker
         if attacker in {"PLAYER", "PC_HERO"} and self._betray(npc):
             if not hit.dead and not hit.down:
@@ -554,10 +747,16 @@ class Mercy:
                             fact = self._latest(view.npc)
                             if fact and fact.get("armed"):
                                 self._spare(view.npc.upper())
-            latest = {f["npc"]: f for f in self.chronicle.facts("surrender")}
-            for npc, fact in latest.items():
-                if fact["status"] == "pending" and msg.t >= fact["deadline"]:
-                    self._spare(npc)
+            if (idx := _mercy_index(self.chronicle)) is not None:
+                if idx.pending_surrenders:
+                    for npc, fact in idx.ordered_pending_surrenders():
+                        if msg.t >= fact["deadline"]:
+                            self._spare(npc)
+            else:
+                latest = {f["npc"]: f for f in self.chronicle.facts("surrender")}
+                for npc, fact in latest.items():
+                    if fact["status"] == "pending" and msg.t >= fact["deadline"]:
+                        self._spare(npc)
 
     async def prepare(self, npc: str) -> None:
         self.accepting.discard(npc)
@@ -586,22 +785,36 @@ class Mercy:
 
     def situation(self, npc: str) -> str | None:
         now = self._now()
+        idx = _mercy_index(self.chronicle)
         fact = fresh_surrender(self.chronicle, npc, now) if now is not None else None
         defeats: dict[str, Fact] = {}
-        for defeat in reversed(self.chronicle.facts("defeated")):
-            if now is None or not defeat["time"] <= now < defeat["until"]:
-                continue
-            if defeat["npc"] == npc or npc in defeat["witnesses"]:
-                defeats.setdefault(defeat["npc"], defeat)
+        if now is not None:
+            defeated_iter = (
+                reversed(idx.defeated_by_person.get(npc, {}).values())
+                if idx is not None
+                else reversed(self.chronicle.facts("defeated"))
+            )
+            for defeat in defeated_iter:
+                if not defeat["time"] <= now < defeat["until"]:
+                    continue
+                if defeat["npc"] == npc or npc in defeat["witnesses"]:
+                    defeats.setdefault(defeat["npc"], defeat)
         own = defeats.pop(npc, None)
         lines = [DEFEATED.format(times=defeat_times(own["count"]))] if own else []
         if fact and fact["status"] == "spared":
             lines.append(YIELDING)
         lines.extend(DEFEAT_SEEN.format(name=f["name"]) for f in defeats.values())
-        if now is not None and any(f["npc"] == npc and now < f["until"]
-                                   for f in self.chronicle.facts("hero_yield")):
-            lines.append(VICTOR)
-        for memory in self.chronicle.facts("humiliated"):
+        if idx is not None:
+            max_until = idx.hero_yield_max_until_by_npc.get(npc)
+            if now is not None and max_until is not None and now < max_until:
+                lines.append(VICTOR)
+            humiliated_iter = idx.humiliated_by_person.get(npc, ())
+        else:
+            if now is not None and any(f["npc"] == npc and now < f["until"]
+                                       for f in self.chronicle.facts("hero_yield")):
+                lines.append(VICTOR)
+            humiliated_iter = self.chronicle.facts("humiliated")
+        for memory in humiliated_iter:
             if memory["npc"] == npc:
                 lines.append("Ты помнишь, как обмочил его, когда он сдался.")
             elif npc in memory["witnesses"]:
@@ -660,15 +873,39 @@ class Mercy:
 
     def _betray(self, npc: str) -> bool:
         fact = fresh_yield(self.chronicle, npc, self._ticks)
-        if fact is None or any(f["yield"] == fact["id"] for f in self.chronicle.facts("yield_broken")):
+        if fact is None:
             return False
-        self.chronicle.record({"fact": "yield_broken", "yield": fact["id"], "npc": npc, "t": self._ticks})
+        if (idx := _mercy_index(self.chronicle)) is not None:
+            if fact["id"] in idx.broken_yields:
+                return False
+        elif any(f["yield"] == fact["id"] for f in self.chronicle.facts("yield_broken")):
+            return False
+        self.chronicle.record(
+            {"fact": "yield_broken", "yield": fact["id"], "npc": npc, "t": self._ticks}
+        )
+        if (idx := _mercy_index(self.chronicle)) is not None:
+            for truce in tuple(idx.truces_by_member.get(npc, ())):
+                tid = truce["id"]
+                cur_idx = _mercy_index(self.chronicle)
+                already_broken = (
+                    tid in cur_idx.broken_truces
+                    if cur_idx is not None
+                    else any(f["truce"] == tid for f in self.chronicle.facts("truce_broken"))
+                )
+                if not already_broken:
+                    self.chronicle.record({
+                        "fact": "truce_broken", "truce": tid, "npc": npc,
+                        "members": truce["members"], "reason": "yield_broken",
+                    })
+            return True
         for truce in self.chronicle.facts("truce"):
             if npc in truce["members"] and not any(
                 f["truce"] == truce["id"] for f in self.chronicle.facts("truce_broken")
             ):
-                self.chronicle.record({"fact": "truce_broken", "truce": truce["id"], "npc": npc,
-                                       "members": truce["members"], "reason": "yield_broken"})
+                self.chronicle.record({
+                    "fact": "truce_broken", "truce": truce["id"], "npc": npc,
+                    "members": truce["members"], "reason": "yield_broken",
+                })
         return True
 
     async def _ransom(self, npc: str, raw: object) -> tuple[list[Give], str | None, list[str], bool]:

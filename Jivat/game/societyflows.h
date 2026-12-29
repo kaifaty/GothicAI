@@ -1,9 +1,11 @@
 #pragma once
 
 #include "societyduration.h"
+#include "society/core.h"
 
 #include <bit>
 #include <fstream>
+#include <iomanip>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -46,7 +48,7 @@ struct SupplyTotals {
 class FlowReport {
   using F = SocialFlows;
   struct Column { const char* name; int64_t F::* value; };
-  static constexpr Column columns[] = {
+  static constexpr Column fields[] = {
       {"job_offers",&F::jobOffers},
       {"job_started",&F::jobStarted},
       {"job_done",&F::jobDone},
@@ -176,7 +178,9 @@ class FlowReport {
       {"reserve_out",&F::reserveOut},
       {"reserve_lost",&F::reserveLost},
       {"reserve_stolen",&F::reserveStolen},
+      {"cooked",&F::cooked},
     };
+  std::span<const Column> columns = fields;
 
   struct Stocks {
     int64_t gold, food, goods, cargo, shop;
@@ -192,7 +196,7 @@ class FlowReport {
     void advance(const F& f) {
       // Only changes matter. Count both sides of a completed exchange, including
       // barter and consignment. Private jobs also increment goodsSold, so remove them.
-      const auto output = f.harvested+f.homeWork;
+      const auto output = f.harvested+f.homeWork+f.soloWork;
       const auto exchanged = f.mealsBought+f.bulkFilled+f.peerSold+f.shopMeals+f.shopBulk+
                              f.consignedSales+f.commission+f.goodsSold-f.jobDone+f.goodsCost+f.clearing;
       productionDays = ((productionDays<<1) | unsigned(output>production)) & 0x3fffu;
@@ -202,7 +206,7 @@ class FlowReport {
       }
     };
 
-  std::ofstream out, residents, market, contracts, freshness, duty, prices;
+  std::ofstream out, residents, market, contracts, freshness, duty, prices, critical;
   DayDurations durations;
   std::vector<Stocks> opening;
   int64_t treasury;
@@ -242,7 +246,7 @@ class FlowReport {
                   -f.foodEaten-f.shopMeals-f.agedUnits-f.overflowUnits-f.closedUnits;
       losses += f.cargoSpoiled+f.lotSpoiled;
       classified += f.lostRawNoAttempt+f.lostRawCapacity+f.lostRawPrice+f.lostRawOther;
-      converted += f.convertedLots-f.cargoSold-f.peerSold-f.consignedSales;
+      converted += f.convertedLots-f.cargoSold-f.peerSold-f.consignedSales-f.cooked;
       }
     std::vector<Dates> dates(sim.flows.size());
     for(const auto& [key,units]:s.foodDates) {
@@ -255,6 +259,8 @@ class FlowReport {
       if(key.first==FoodStore::Shelf)
         d.shelfAge = sim.s.now-units.front().born;
       }
+    for(const auto& held:sim.shiftEscrow)
+      portions -= int64_t(held.second.size());
     if(portions || losses!=classified || converted)
       throw std::runtime_error("food balance mismatch at day "+std::to_string(day));
     for(uint32_t i=0; i<sim.flows.size(); ++i) {
@@ -281,6 +287,14 @@ class FlowReport {
                 << ',' << durations.hungry[i] << ',' << durations.worked[i] << ',' << durations.gathered[i];
       for(auto c:columns)
         residents << ',' << sim.flows[i].*c.value;
+      if(!durations.hungryCargo.empty())
+        residents << ',' << durations.hungryCargo[i];
+      if(sim.pantryTrial) {
+        const auto& f = sim.flows[i];
+        residents << ',' << f.soloWork << ',' << f.splitFood << ',' << f.splitGold << ',' << s.homes[i].partner;
+        }
+      if(sim.exportBudget>=0)
+        residents << ',' << sim.flows[i].exportLots << ',' << sim.flows[i].exportRevenue;
       residents << '\n';
       }
     }
@@ -393,6 +407,8 @@ class FlowReport {
       balances.push_back(s.gold[i]);
       for(auto c:columns)
         sum.*c.value += sim.flows[i].*c.value;
+      sum.exportLots += sim.flows[i].exportLots;
+      sum.exportRevenue += sim.flows[i].exportRevenue;
       }
     std::sort(balances.begin(),balances.end());
     const auto n = int64_t(balances.size());
@@ -416,6 +432,13 @@ class FlowReport {
       out << ",,,";
     for(auto c:columns)
       out << ',' << sum.*c.value;
+    if(sim.fieldShift)
+      out << ',' << sum.jobDone;
+    if(sim.exportBudget>=0) {
+      if(world && sum.exportRevenue+sim.exportBudget!=Sim::ExportPurse)
+        throw std::runtime_error("external balance mismatch at day "+std::to_string(day));
+      out << ',' << sum.exportLots << ',' << sum.exportRevenue;
+      }
     out << ',';
     if(world)
       out << s.treasuryGold-treasury-sum.treasuryDelta(sim.world->config.social.strictEconomy);
@@ -449,6 +472,8 @@ class FlowReport {
     FlowReport(Sim& sim, const std::filesystem::path& dir)
       : out(dir/"society-flows.csv",std::ios::binary), durations(sim),
         treasury(sim.s.social.treasuryGold), poorDays(sim.world->npcs.size()), activity(poorDays.size()) {
+      if(sim.hearthKind==NoKind)
+        columns = columns.first(columns.size()-1);
       out.exceptions(std::ios::failbit | std::ios::badbit);
       duty.exceptions(std::ios::failbit | std::ios::badbit);
       duty.open(dir/"society-duty.csv",std::ios::binary);
@@ -462,6 +487,9 @@ class FlowReport {
                      "oldest_cargo_sec,oldest_shelf_sec,cargo,shelf,date_entries\n";
         }
       if(sim.traceMarket) {
+        critical.exceptions(std::ios::failbit | std::ios::badbit);
+        critical.open(dir/"society-critical.csv",std::ios::binary);
+        critical << "day,need,person_sec\n";
         residents.exceptions(std::ios::failbit | std::ios::badbit);
         market.exceptions(std::ios::failbit | std::ios::badbit);
         residents.open(dir/"society-residents.csv",std::ios::binary);
@@ -476,6 +504,12 @@ class FlowReport {
                      "poor_7d,critical_person_sec,work_sec,forage_sec";
         for(auto c:columns)
           residents << ',' << c.name;
+        if(!durations.hungryCargo.empty())
+          residents << ",critical_cargo_sec";
+        if(sim.pantryTrial)
+          residents << ",solo_work,split_food,split_gold,partner";
+        if(sim.exportBudget>=0)
+          residents << ",export_lots,export_revenue";
         residents << '\n';
         market << "elapsed,npc,kind,gold,home_gold,food,home_food,cargo,critical,anchored,shops,closed,"
                   "hostile,remote,no_route,too_far,stocked,price,travel,meal_offers,sale_offers,full,broke,"
@@ -485,6 +519,10 @@ class FlowReport {
              "critical_person_sec,critical_max_sec,treasury,required_sec,covered_sec,vacant_sec";
       for(auto c:columns)
         out << ',' << c.name;
+      if(sim.fieldShift)
+        out << ",field_lots";
+      if(sim.exportBudget>=0)
+        out << ",export_lots,export_revenue";
       out << ",outside_treasury_delta,home_members,no_gold_with_home,home_gold,home_food,"
              "order_escrow,reserve_food,shortage_at,detected_at,delivered_at,restored_at,"
              "paid_order_at,paid_hire_at,paid_walk_at,paid_recovery_at,"
@@ -510,6 +548,8 @@ class FlowReport {
       }
 
     void mark(Sim& sim, Time elapsed, Time end) {
+      if(sim.counter.shop!=NoNpc && elapsed<end)
+        detail::sampleCounter(sim);
       if(sim.traceMarket) {
         for(const auto& m:sim.marketObservations)
           market << m.elapsed << ',' << m.npc << ',' << m.kind << ',' << m.gold << ',' << m.homeGold
@@ -545,6 +585,12 @@ class FlowReport {
           }
         if(homeGold!=0 || homeFood!=0)
           throw std::runtime_error("household flow mismatch at day "+std::to_string(day));
+        for(const auto& [key,owners]:sim.rationOwners) {
+          const auto& ss = sim.s.social;
+          const auto stock = key.first==FoodStore::Personal ? ss.foodStock.at(key.second) : ss.homes.at(key.second).food;
+          if(owners.size()!=stock)
+            throw std::runtime_error("ration trace mismatch at day "+std::to_string(day));
+          }
         if(jobs!=int64_t(sim.s.social.privateJobs.size()) || wages!=0 || rations!=0)
           throw std::runtime_error("private employment mismatch at day "+std::to_string(day));
         int64_t pending = 0;
@@ -557,7 +603,13 @@ class FlowReport {
         for(uint32_t i=0; i<sim.flows.size(); ++i) {
           const auto& f = sim.flows[i];
           const auto& before = opening[i];
-          const Stocks now(sim.s.social,i);
+          Stocks now(sim.s.social,i);
+          // A withheld ration still belongs to the employer until payday.
+          if(sim.shiftRations) {
+            const auto& hired = sim.s.social.hiredWorker;
+            if(auto it=hired.find(i); it!=hired.end())
+              now.food += int64_t(sim.shiftEscrow.at(it->second).size());
+            }
           if(config.supplyOrders) {
             const SupplyTotals actual(sim.s.social,i);
             if(f.orderLocked-f.orderRefund-f.orderPaid!=actual.escrow || f.orderPaid>f.jobCoinOut ||
@@ -565,7 +617,7 @@ class FlowReport {
               throw std::runtime_error("supply order mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
             }
           if(now.gold!=before.gold+f.goldDelta() || now.food!=before.food+f.foodDelta() ||
-             now.cargo!=before.cargo+f.harvested-f.cargoSold-f.cargoSpoiled-f.peerSold-f.deposited+f.returned || now.cargo>now.goods ||
+             now.cargo!=before.cargo+f.harvested-(sim.fieldShift ? f.jobDone : 0)-f.exportLots-f.cooked-f.cargoSold-f.cargoSpoiled-f.peerSold-f.deposited+f.returned || now.cargo>now.goods ||
              now.goods!=before.goods+f.goodsDelta() || now.shop!=before.shop+f.shopDelta())
             throw std::runtime_error("flow mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
           expected += f.treasuryDelta(config.strictEconomy);
@@ -597,6 +649,10 @@ class FlowReport {
             if(sim.s.social.merchantFood.count(i))
               write(sim,day,"shop",std::to_string(i),{i},false,i);
           }
+        if(day>0)
+          for(size_t k=0; k<durations.criticalSeconds.size(); ++k)
+            critical << day << ',' << std::quoted(sim.world->config.needs.id[k],'"','"')
+                     << ',' << durations.criticalSeconds[k] << '\n';
         durations.reset();
         }
       if(elapsed<end)
@@ -607,6 +663,7 @@ class FlowReport {
         if(freshness.is_open())
           freshness.close();
         if(sim.traceMarket) {
+          critical.close();
           residents.close();
           market.close();
           prices.close();

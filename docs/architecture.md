@@ -38,13 +38,70 @@ For a server session, the host assigns a body to a player slot, calls `bindInput
 
 **Plan and log.** M3 (#2793) starts with locomotion, turning and jump. Leave sources unbound to use local input alone. Run `check-standalone-game` for two sources and `scripts/island.sh` for the platform-only route.
 
+### Participant events
+
+**How it works now.** For server gameplay, bind each slot with
+`bindInput(slot, participant, party)`. The host supplies stable nonzero participant
+IDs and stable party IDs for the lifetime of the save. Zero party means solo.
+A movement-only binding has no participant and cannot dispatch SDK events.
+Use `dispatchModEvent(source, object, event, deliver)` after authorizing the
+interaction. The host chooses the event and object. The session checks the
+source, controlled body and object existence. Its delivery callback receives
+the intended input source and event after commit. Route by that source and
+discard replies if the connection has gone away.
+
+**Limits.** The host owns authentication, party membership, reach and game-specific
+permissions. The session supplies no transport or persistent account directory.
+Use ordinary events to omit participant privileges. Scoped state lives in
+the package save bucket. The [SDK reference](../sdk/v4/api.md#query) describes
+access, migration limits and an example.
+
+**Plan and log.** M9 (#2800) adds participant context, scoped state and
+addressed events. `check-standalone-game` exercises two players in the external
+meadow package and reconnects a participant in a different slot.
+
+### Rejoining a server world
+
+**How it works now.** The first successful server binding reserves an NPC's
+entity ID for a nonzero participant. On disconnect the host calls
+`disconnectInput(source)`. The slot and queued commands expire. A conscious
+NPC resumes its routine. After authenticating a returning participant, call
+`reconnectInput(freeSlot, participant)` to use the saved party or pass the
+current party explicitly. The server returns a new input source, or zero for
+unknown participants, unavailable bodies, occupied slots and duplicate joins.
+
+`GameSession::HeroStorage` writes the roster version and count in `game/session`
+only when participants exist. The loader cross-checks both against the separate
+`game/participants` entry. Each record holds the participant, party, NPC entity
+ID and whether the NPC was controlled. The world serializes each body and its
+inventory once. The package owns scoped state, quests and facts. AI Bridge
+records the memory branch and sequence when installed. Loading forks the
+branch at that sequence. Package compatibility is checked before restoring the
+world. The server resolves the roster against active NPCs and treats saved
+connections as disconnected. No slot, input source or pending command persists.
+
+**Limits.** Use server mode for a co-op save. An anonymous extra controller
+must disconnect before saving. Keep participant IDs stable across restarts.
+The host owns authentication and connection lifetimes. Detaching a world
+clears its bindings. Transferring a party between worlds is outside this flow.
+Single-player saves retain the existing session layout.
+
+**Plan and log.** M12 (#2801) extends `check-standalone-game`. To exercise a
+process restart, run `gothic-standalone-game-contract --save-coop FILE` with
+a fresh path, then `gothic-standalone-game-contract --load-coop FILE`. Compare
+the two M12 lines. Participants 22 and 11 return in reverse order to the same
+two NPCs with 7 and 3 herbs respectively. Their personal flags differ. Both
+see party 7, one quest and one fact. The new AI branch names the saved branch
+as its parent at sequence 17. The contract uses the headless meadow package,
+the host API and the bridge's session message without a live AI service.
+
 ### Fixed-step RPG server sessions
 
 **How it works now.** Create a [GameSession](../Jivat/common/game/gamesession.h) with headless resources and `Mode::Server`. The host calls `advanceServer` with elapsed milliseconds from its own clock. Each 16 ms step waits for the physics readiness check, invokes the host's ordered command batch once, then advances the clock, rules, world, mods and animation. A missed terrain deadline consumes no commands. At most four steps run per call. Longer stalls drop excess whole steps and retain the fraction below 16 ms.
 
 [Player activity areas](world-streaming-npc.md#player-activity-areas) determine AI and collision work independently of the local camera. Server sessions have no camera, local player or audio device. NPCs can assess a nearby participant, enemies, bodies and passive events.
 
-**Limits.** The default client still uses `tick`, including headless clients with a free camera. Save v65 keeps a neutral camera record. Server loads reject a local hero and start with no pending host time. Additional controllers must be released before saving. Client scene transitions, a network listener and command transport are outside this loop.
+**Limits.** The default client still uses `tick`, including headless clients with a free camera. Save v65 keeps a neutral camera record. Server loads reject a local hero and start with no pending host time. Additional controllers need a [saved participant](#rejoining-a-server-world) to remain connected during a save. Client scene transitions, a network listener and command transport are outside this loop.
 
 **Plan and log.** M2 (#2792) adds a host clock to the RPG session. The `check-standalone-game` contract compares two seconds on the meadow at simulated 30, 60 and 120 FPS, then checks NPC persistence and recovery from a stall.
 
@@ -52,6 +109,6 @@ For a server session, the host assigns a body to a player slot, calls `bindInput
 
 **How it works now.** [World](../Jivat/common/world/world.cpp) binds a nonzero session-local `PlayerId` to one active NPC at a time. The caller supplies the slot independently of the connection and the NPC's entity ID. `assignPlayer` validates the target before releasing the old body. A living, conscious NPC resumes its AI routine on release. Death retains ownership until release or removal. [GameSession::controlledNpc](../Jivat/common/game/gamesession.cpp) returns no input target while the actor is down or in transit. Resolve it again for each action. Never retain the pointer across world changes.
 
-**Compatibility and limits.** The local slot backs `player()` and the existing camera. Additional slots do not rebind the story symbol `HERO`. The SDK's `query.is_player(entity)` sees controlled bodies. Only the local slot receives device input today. The session provides no network transport or second view. Leave additional slots unassigned for single-player behavior. Save v65 and scene changes require all additional slots to be released.
+**Compatibility and limits.** The local slot backs `player()` and the existing camera. Additional slots do not rebind the story symbol `HERO`. The SDK's `query.is_player(entity)` sees controlled bodies. Only the local slot receives device input today. The session provides no network transport or second view. Leave additional slots unassigned for single-player behavior. Scene changes and standalone world snapshots require all additional slots to be released.
 
 **Plan and log.** M1 (#2791) adds world-local ownership and invalidation. Check `check-world-npcid` for two controllers, `check-standalone-game` for single-player and playerless packages, and `teleport-streaming` for local transfers. The [M0 audit](../reports/engine/2026-12-27-multiplayer/README.md) tracks the later input, interest, SDK and persistence work.

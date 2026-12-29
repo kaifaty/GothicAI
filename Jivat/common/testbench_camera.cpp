@@ -2,6 +2,7 @@
 #include "testbench_internal.h"
 #include "physics/dynamicworld.h"
 #include "physics/ragdoll.h"
+#include "graphics/waterfalls.h"
 
 #include <Tempest/Pixmap>
 #include <Tempest/SoundDevice>

@@ -3,8 +3,12 @@
 #include <Tempest/Matrix4x4>
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "engineconstants.h"
@@ -26,6 +30,7 @@ class SaveArchive;
 class AnimationSolver;
 class RenderRig;
 class BowDrawContract;
+struct PoseMeshSboContract;
 
 class Pose final {
   public:
@@ -277,7 +282,7 @@ class Pose final {
     size_t             logicalLayerCount() const { return lay.size(); }
     bool               isRotationLayer(const Animation::Sequence* sequence) const { return sequence!=nullptr && rotation==sequence; }
     CombatLayer        logicalLayer(size_t index) const;
-    const auto&        logicalDefaultSpeeds() const { return speeds; }
+    const auto&        logicalDefaultSpeeds() const noexcept { return speeds.readOrEmpty(); }
 
     // NPC-owned poses retain mutation inputs until the main-thread audit.
     // Natural layer/weapon changes are observations, not predictor inputs.
@@ -294,10 +299,10 @@ class Pose final {
       WeaponState weapon=WeaponState::NoWeapon;
       std::string name;
       };
-    void               enableLogicalInputs() { logicalInputEnabled=true; }
-    void               disableLogicalInputs() { logicalInputEnabled=false; logicalInputQueue.clear(); }
-    const auto&        logicalInputs() const { return logicalInputQueue; }
-    void               clearLogicalInputs() { logicalInputQueue.clear(); }
+    void               enableLogicalInputs() noexcept { logicalInputEnabled=true; }
+    void               disableLogicalInputs() noexcept { logicalInputEnabled=false; logicalInputQueue.reset(); }
+    const auto&        logicalInputs() const noexcept { return logicalInputQueue.readOrEmpty(); }
+    void               clearLogicalInputs() noexcept { logicalInputQueue.clear(); }
     void               recordLogicalWeapon(WeaponState weapon, bool natural);
 
     struct MeleeContact final {
@@ -311,6 +316,7 @@ class Pose final {
     friend class PoseOriginReplayContract;
     friend class BowDrawContract;
     friend class PoseAnimBlendLazyContract;
+    friend struct PoseMeshSboContract;
     // This tag is intentionally not defaulted: the ordinary public copy constructor
     // still copies the complete animation/recovery state.
     struct OriginReplayTag {};
@@ -333,6 +339,229 @@ class Pose final {
       uint8_t                    comb     = 0;
       BodyState                  bs       = BS_NONE;
       };
+
+    struct LayerVec final {
+      static constexpr uint32_t InlineCap = 1;
+      static_assert(std::is_trivially_copyable_v<Layer> && std::is_trivially_destructible_v<Layer>,
+                    "Pose::Layer must remain trivially copyable and trivially destructible");
+
+      uint32_t count = 0;
+      uint32_t cap   = InlineCap;
+      union Storage {
+        Layer  inlineLayer{};
+        Layer* heapPtr;
+        Storage() noexcept : inlineLayer{} {}
+        } storage;
+
+      LayerVec() noexcept = default;
+      ~LayerVec() {
+        if(cap > InlineCap)
+          delete[] storage.heapPtr;
+        }
+
+      LayerVec(const LayerVec& other) {
+        if(other.count <= InlineCap) {
+          count = other.count;
+          if(count == 1)
+            storage.inlineLayer = *other.data();
+          return;
+          }
+        const uint32_t newCap = std::max<uint32_t>(4u, other.count);
+        Layer* buf = new Layer[newCap];
+        std::copy_n(other.data(), other.count, buf);
+        std::construct_at(&storage.heapPtr, buf);
+        count = other.count;
+        cap   = newCap;
+        }
+
+      LayerVec& operator=(const LayerVec& other) {
+        if(this == &other)
+          return *this;
+        if(other.count <= cap) {
+          if(other.count > 0)
+            std::copy_n(other.data(), other.count, data());
+          count = other.count;
+          return *this;
+          }
+        const uint32_t newCap = std::max<uint32_t>(4u, other.count);
+        Layer* buf = new Layer[newCap];
+        std::copy_n(other.data(), other.count, buf);
+        if(cap > InlineCap)
+          delete[] storage.heapPtr;
+        std::construct_at(&storage.heapPtr, buf);
+        count = other.count;
+        cap   = newCap;
+        return *this;
+        }
+
+      LayerVec(LayerVec&& other) noexcept {
+        if(other.cap > InlineCap) {
+          std::construct_at(&storage.heapPtr, other.storage.heapPtr);
+          count = other.count;
+          cap   = other.cap;
+          std::construct_at(&other.storage.inlineLayer);
+          other.count = 0;
+          other.cap   = InlineCap;
+          } else {
+          count = other.count;
+          if(count == 1)
+            storage.inlineLayer = other.storage.inlineLayer;
+          other.count = 0;
+          }
+        }
+
+      LayerVec& operator=(LayerVec&& other) noexcept {
+        if(this == &other)
+          return *this;
+        if(cap > InlineCap)
+          delete[] storage.heapPtr;
+        if(other.cap > InlineCap) {
+          std::construct_at(&storage.heapPtr, other.storage.heapPtr);
+          count = other.count;
+          cap   = other.cap;
+          std::construct_at(&other.storage.inlineLayer);
+          other.count = 0;
+          other.cap   = InlineCap;
+          } else {
+          if(cap > InlineCap) {
+            if(other.count == 1)
+              std::construct_at(&storage.inlineLayer, other.storage.inlineLayer);
+            else
+              std::construct_at(&storage.inlineLayer);
+            cap = InlineCap;
+            } else {
+            if(other.count == 1)
+              storage.inlineLayer = other.storage.inlineLayer;
+            }
+          count       = other.count;
+          other.count = 0;
+          }
+        return *this;
+        }
+
+      size_t size()     const noexcept { return count; }
+      bool   empty()    const noexcept { return count == 0; }
+      size_t capacity() const noexcept { return cap; }
+
+      Layer*       data()       noexcept { return cap > InlineCap ? storage.heapPtr : &storage.inlineLayer; }
+      const Layer* data() const noexcept { return cap > InlineCap ? storage.heapPtr : &storage.inlineLayer; }
+
+      Layer&       operator[](size_t i)       noexcept { return data()[i]; }
+      const Layer& operator[](size_t i) const noexcept { return data()[i]; }
+
+      Layer&       front()       noexcept { return data()[0]; }
+      const Layer& front() const noexcept { return data()[0]; }
+      Layer&       back()        noexcept { return data()[count - 1]; }
+      const Layer& back()  const noexcept { return data()[count - 1]; }
+
+      Layer*       begin()       noexcept { return data(); }
+      const Layer* begin() const noexcept { return data(); }
+      Layer*       end()         noexcept { return data() + count; }
+      const Layer* end()   const noexcept { return data() + count; }
+
+      void clear() noexcept { count = 0; }
+
+      void reserve(size_t minCap) {
+        if(minCap <= cap)
+          return;
+        const size_t grown = std::max<size_t>(cap > InlineCap ? size_t(cap) * 2u : size_t(4u), minCap);
+        const uint32_t newCap = uint32_t(grown);
+        Layer* buf = new Layer[newCap];
+        if(count > 0)
+          std::copy_n(data(), count, buf);
+        if(cap > InlineCap)
+          delete[] storage.heapPtr;
+        std::construct_at(&storage.heapPtr, buf);
+        cap = newCap;
+        }
+
+      void resize(size_t n) {
+        if(n <= count) {
+          count = uint32_t(n);
+          return;
+          }
+        if(n > cap)
+          reserve(n);
+        Layer* p = data();
+        for(size_t i = count; i < n; ++i)
+          p[i] = Layer{};
+        count = uint32_t(n);
+        }
+
+      void push_back(const Layer& l) {
+        if(count < cap) {
+          data()[count++] = l;
+          return;
+          }
+        const Layer copy = l;
+        reserve(size_t(count) + 1u);
+        data()[count++] = copy;
+        }
+
+      Layer* erase(const Layer* pos) noexcept {
+        Layer* base = data();
+        if(pos < base || pos >= base + count)
+          return base + count;
+        const size_t idx = size_t(pos - base);
+        for(size_t i = idx + 1u; i < count; ++i)
+          base[i - 1u] = base[i];
+        --count;
+        return base + idx;
+        }
+      };
+
+    template<class T>
+    struct LazyBox final {
+      std::unique_ptr<T> ptr;
+
+      LazyBox() noexcept = default;
+      ~LazyBox() = default;
+      LazyBox(const LazyBox& other)
+        :ptr((other.ptr && !other.ptr->empty()) ? std::make_unique<T>(*other.ptr) : nullptr) {
+        }
+      LazyBox& operator=(const LazyBox& other) {
+        if(this == &other)
+          return *this;
+        if(!other.ptr || other.ptr->empty()) {
+          ptr.reset();
+          } else if(ptr) {
+          *ptr = *other.ptr;
+          } else {
+          ptr = std::make_unique<T>(*other.ptr);
+          }
+        return *this;
+        }
+      LazyBox(LazyBox&&) noexcept = default;
+      LazyBox& operator=(LazyBox&&) noexcept = default;
+
+      explicit operator bool() const noexcept { return ptr != nullptr; }
+      T*       get()        const noexcept { return ptr.get(); }
+      T*       operator->() const noexcept { return ptr.get(); }
+      T&       operator*()  const noexcept { return *ptr; }
+
+      const T& readOrEmpty() const noexcept {
+        static const T empty{};
+        return ptr ? *ptr : empty;
+        }
+
+      T& ensure() {
+        if(!ptr)
+          ptr = std::make_unique<T>();
+        return *ptr;
+        }
+
+      void clear() noexcept {
+        if(ptr)
+          ptr->clear();
+        }
+
+      void reset() noexcept {
+        ptr.reset();
+        }
+      };
+
+    using SpeedVec        = std::vector<std::pair<std::string,float>>;
+    using LogicalInputVec = std::vector<LogicalInput>;
 
     // the layer's own clock at the time t: its animation plays `speed` times as fast from its start
     static uint64_t layerTime(const Layer& l, uint64_t t);
@@ -400,7 +629,8 @@ class Pose final {
     bool                            trackAimMetrics=true;
     bool                            trackBowDrawMetrics=true;
     bool                            captureFootIkAnkles=true;
-    std::vector<Layer>              lay;
+    bool                            logicalInputEnabled=false;
+    LayerVec                        lay;
     const Animation::Sequence*      rotation=nullptr;
     int32_t                         itemUseSt     = 0;
     int32_t                         itemUseDestSt = 0;
@@ -432,9 +662,8 @@ class Pose final {
     bool                            cachedIdle = true;
     bool                            cachedItemInHand = false;
     BodyState                       cachedBodyState = BS_NONE;
-    std::vector<std::pair<std::string,float>> speeds; // setAnimSpeed
-    bool                            logicalInputEnabled=false;
-    std::vector<LogicalInput>       logicalInputQueue;
+    LazyBox<SpeedVec>               speeds; // setAnimSpeed
+    LazyBox<LogicalInputVec>        logicalInputQueue;
 
     float                           headRotX = 0, headRotY = 0;
     RootDriver                      rootNow, rootShown;  // sampled this frame; the one rootShift was made from

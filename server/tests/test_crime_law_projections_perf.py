@@ -10,8 +10,8 @@ from typing import Any
 from gothic_ai.chronicle import Chronicle, Fact
 from gothic_ai.crime_law import REPORT_DELAYS, CrimeLaw, crime_law_index
 from gothic_ai.crime_law_runtime import CrimeLawRuntime
-from gothic_ai.crime_memory import CrimeMemoryRuntime, _memory_cases, memory_value
 from gothic_ai.crime_meet import CrimeMeet
+from gothic_ai.crime_memory import CrimeMemoryRuntime, _memory_cases, memory_value
 from gothic_ai.crime_react import CrimeReact
 from gothic_ai.crimes import Crimes
 from gothic_ai.game import GameError

@@ -548,21 +548,36 @@ bool worldCommand(const WorldContext& context,const std::string& line,const std:
     if(!checkNeighbourObjects(w,a[2]))
       arenaAbort("world-data neighbour failed object residency, collision or door state");
     }
-  else if(c=="world-data" && a.size()==3 && (a[1]=="prepare" || a[1]=="check")) {
+  else if(c=="world-data" && a.size()==3 && (a[1]=="prepare" || a[1]=="check" ||
+          (a[1]=="regional-door" && (a[2]=="prepare" || a[2]=="check")))) {
+    const bool regional=a[1]=="regional-door";
+    const auto& operation=regional ? a[2] : a[1];
     Interactive* door=nullptr;
-    for(uint32_t id=0;auto* mob=w.mobsiById(id);++id)
-      if(mob->isDoor() && mob->stateCount()>0 && mob->placementKey().path==a[2]) {
-        door=mob;
-        break;
+    for(uint32_t id=0;auto* mob=w.mobsiById(id);++id) {
+      if(!mob->isDoor() || mob->stateCount()<=0) continue;
+      if(regional) {
+        // Select by placement, independent of load order and saved door state.
+        if(mob->fromNeighbour() || mob->placementKey().path.empty()) continue;
+        if(door && door->placementKey().path<=mob->placementKey().path) continue;
         }
+      else if(mob->placementKey().path!=a[2]) continue;
+      door=mob;
+      }
     if(!door) {arenaAbort("world-data needs an authored door with an open state");return true;}
-    if(a[1]=="prepare") {
+    const auto before=door->stateId();
+    if(operation=="prepare") {
+      if(regional && before>0) {
+        arenaAbort("regional door was already open");
+        return true;
+        }
       door->setAsCracked(true);
       door->resetPositionToTA(1);
       }
-    const bool pass=door->stateId()==1 && door->isCracked() && !door->isLocked();
-    event("world_data_door","\"operation\":"+jsonStr(a[1])+",\"pass\":"+(pass?"true":"false")+
+    const bool pass=door->stateId()==1 && door->isCracked() && !door->isLocked() &&
+                    w.findInteractiveByEntityId(door->entityId())==door;
+    event("world_data_door","\"operation\":"+jsonStr(operation)+",\"pass\":"+(pass?"true":"false")+
       ",\"key\":"+jsonStr(door->placementKey().path)+",\"mob_id\":"+std::to_string(w.mobsiId(door))+
+      ",\"entity_id\":"+std::to_string(door->entityId().raw)+",\"before\":"+std::to_string(before)+
       ",\"state\":"+std::to_string(door->stateId())+",\"cracked\":"+(door->isCracked()?"true":"false")+
       ",\"locked\":"+(door->isLocked()?"true":"false")+
       ",\"world_load_ms\":"+ragdollNumber(float(w.loadMilliseconds())));

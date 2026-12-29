@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -108,7 +109,7 @@ async def test_cleanup_session_handles_disabled_and_enabled_subsystems():
     brain = SimpleNamespace(cancel=Mock())
     img_dir = tempfile.TemporaryDirectory(prefix="test-session-feat-")
     img_path = Path(img_dir.name)
-    assert img_path.is_dir()
+    assert await asyncio.to_thread(img_path.is_dir)
 
     await _cleanup_session(
         state,
@@ -120,7 +121,7 @@ async def test_cleanup_session_handles_disabled_and_enabled_subsystems():
     )
     task.cancel.assert_called_once_with()
     brain.cancel.assert_called_once_with()
-    assert not img_path.exists()
+    assert not await asyncio.to_thread(img_path.exists)
     assert closed == [
         "bodypilot",
         "feats", "fates", "fate_cards", "feat_challenges", "questlog", "book", "consequences",
