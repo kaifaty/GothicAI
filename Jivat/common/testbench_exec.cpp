@@ -515,7 +515,7 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
     say(buf + s.animNames());
     }
   else if(c=="cansee" && aimSpotsCommand(bench.hasPrev,line,a,w,pl)) return;
-  else if((c=="hp" || c=="give" || c=="equip" || c=="disarm" || c=="draw" || c=="put" || c=="put-at" || c=="pin" || c=="npcgo") && npcCommandsCommand(npcCommandsContext(),line,a,w,pl,ctrl)) return;
+  else if((c=="hp" || c=="give" || c=="equip" || c=="unequip" || c=="disarm" || c=="draw" || c=="put" || c=="put-at" || c=="pin" || c=="npcgo") && npcCommandsCommand(npcCommandsContext(),line,a,w,pl,ctrl)) return;
   else if(c=="bowstrength" && archeryCommand(archeryContext(),line,a,w,pl,ctrl)) return;
   else if(c=="sfx") {
     // sfx <name>...: the files a sound effect plays (its variants _A1.. too), whether they load
