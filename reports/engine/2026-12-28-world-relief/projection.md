@@ -71,6 +71,10 @@ these windows had valid GPU times.
 | Control | A | 510 | 0.995 | | 9.561 | 9.984 | 10.103 | −1.654 |
 | Control | B | 523 | 1.057 | +0.062 | 9.411 | 9.806 | 9.902 | −1.476 |
 
+The [#2946 audit](khorinis.md) found that both runs fell back without
+the ground carpet. The 61 maps and timings here describe that original
+bake. The restored 12 carpet maps are outside these measurements.
+
 Both modes peaked at 4475 MiB device use with at least 5579 MiB free
 at 250 ms sampling. Outside steady windows, streaming waits occupied
 112/110 ms at the ledge, 73/68 ms on the dense view and 809/663 ms on
