@@ -3383,6 +3383,42 @@ int main() {
               "at target stock a delivery must leave room for sales tax");
         bank.merchantFood[0] = 0;
         check(Society::goodsPrice(credit,0)>normalBid,"depletion must raise the funded bid");
+
+        credit.nextRelief.resize(wMage.npcs.size());
+        credit.flows.resize(wMage.npcs.size());
+        const int reward = wMage.config.social.baseMealPrice;
+        const auto donor = bank.gold[5];
+        bank.gold[6] = 0;
+        bank.foodStock[5] = 6;
+        credit.s.needLevel[6*wMage.config.needs.size()+wMage.socialIdx.needFood] = 0;
+        auto share = [&] {
+          bank.foodStock[6] = 0;
+          transfer(Society::SocialAction::HelpShareFood);
+          check(bank.foodStock[6]==1,"food aid completes independently of the reward");
+          };
+        bank.treasuryGold = Society::SocialState::OpeningTreasury+2*reward;
+        share();
+        check(bank.gold[5]==donor,"an opening surplus is not levy income");
+        credit.reliefCredit = 2*reward;
+        bank.treasuryGold = Society::SocialState::OpeningTreasury;
+        share();
+        check(bank.gold[5]==donor && credit.reliefCredit==2*reward,"protect the treasury floor");
+        bank.treasuryGold += 2*reward;
+        bank.homes.resize(wMage.npcs.size());
+        bank.homes[5].partner = 6;
+        bank.homes[6].partner = 5;
+        bank.homes[5].gold = reward;
+        share();
+        bank.homes[5].gold = 0;
+        bank.homes[5].food = 1;
+        share();
+        check(bank.gold[5]==donor && credit.reliefCredit==2*reward,"count family funds and rations before paying");
+        bank.homes[5].food = 0;
+        share();
+        share();
+        check(bank.gold[5]==donor+reward && credit.flows[5].publicReward==reward &&
+              bank.treasuryGold==Society::SocialState::OpeningTreasury+reward && credit.reliefCredit==reward,
+              "only one completed delivery per recipient can earn a reward in 24 hours");
         }
 
         wMage.config.social.economicMemory = false;
@@ -3531,6 +3567,42 @@ int main() {
           const Society::Choice choice{who,0,Society::Chooser::Teacher};
           Society::act(test,{&choice,1});
           };
+        {
+          auto town = Society::makeSim(wMage,cfg);
+          town.flows.resize(wMage.npcs.size());
+          town.nextRelief.resize(wMage.npcs.size());
+          auto& ledger = town.s.social;
+          ledger.merchantFood[0] = 20;
+          ledger.foodStock[5] = 0;
+          ledger.gold[5] = 30;
+          ledger.goodsStock[5] = ledger.foodCargo[5] = 1;
+          Society::upsertRelation(town,0,5,100,-90,-40,0);
+          trade(town,5,0,Action::TradeBuyMeal,0);
+          check(ledger.gold[5]==30 && ledger.merchantFood[0]==20,"private sellers can refuse a hostile buyer");
+          town.civicSellers.resize(wMage.npcs.size());
+          town.civicSellers[0] = 1;
+          auto options = bmb;
+          size_t count = 1;
+          Society::detail::appendSocialOptions(town,5,options,0,count,town.s.place[5],0,false);
+          bool meal = false, pack = false, sale = false;
+          for(size_t j=1; j<count; ++j) {
+            const auto& o = options.menu[j];
+            if(o.targetNpc!=0 || o.type!=Society::OptionType::Social)
+              continue;
+            meal |= o.socialAction==Action::TradeBuyMeal;
+            pack |= o.socialAction==Action::TradeBuyFood && !o.payloadSlot;
+            sale |= o.socialAction==Action::TradeSellGoods;
+            }
+          check(meal && pack && !sale,"city duty covers retail food only");
+          const auto opening = ledger.treasuryGold;
+          const auto price = Society::mealPrice(town,0);
+          trade(town,5,0,Action::TradeBuyMeal,0);
+          const auto bulk = Society::foodPrice(town,0);
+          trade(town,5,0,Action::TradeBuyFood,0);
+          check(ledger.gold[5]==30-price-bulk && ledger.merchantFood[0]==17 && ledger.foodStock[5]==2 &&
+                town.reliefCredit>0 && town.reliefCredit==town.flows[0].salesTax &&
+                ledger.treasuryGold==opening+town.reliefCredit,"city meals and packs charge full price and credit actual levy once");
+        }
         {
           auto retail = wMage;
           retail.config.social.merchantTargetFood = 24;

@@ -151,6 +151,10 @@ add_subdirectory(common/society)
 # runner's --society-export; compile it once into the library.
 list(APPEND JIVAT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/game/societyexport.cpp")
 target_sources(${PROJECT_NAME} PRIVATE ${JIVAT_SOURCES} ${ObjCSOURCES})
+# The rivers of a whole world take seconds of several cores: let their loops become vector ones.
+if(NOT MSVC)
+  set_source_files_properties(common/graphics/riverstate.cpp PROPERTIES COMPILE_OPTIONS "-O3;-fno-math-errno;-fno-trapping-math")
+endif()
 
 # Ship the stock game's regional identities with the executable for existing terrain pairs.
 set(regional_npcs "${CMAKE_CURRENT_SOURCE_DIR}/data/base_gothic/regional-npcs.json")
@@ -700,6 +704,16 @@ endif()
     COMMAND $<TARGET_FILE:gothic-society-queue-contract>
     DEPENDS gothic-society-queue-contract USES_TERMINAL)
 
+  # Society::Paths & SharedCaches contract: admissible A* + 4-ary heap, 64-shard flat caches, RouteSlab, prefixCm binary search & paired Release A/B/B/A; no game data.
+  add_executable(gothic-society-paths-contract EXCLUDE_FROM_ALL tests/society_paths_contract.cpp)
+  target_link_libraries(gothic-society-paths-contract PRIVATE society-core)
+  if(NOT MSVC)
+    target_compile_options(gothic-society-paths-contract PRIVATE -Wall -Wconversion -Werror -ffp-contract=off)
+  endif()
+  add_custom_target(check-society-paths
+    COMMAND $<TARGET_FILE:gothic-society-paths-contract>
+    DEPENDS gothic-society-paths-contract USES_TERMINAL)
+
 # Asset-free contracts; run explicitly with their check-* targets.
   add_executable(gothic-navpolicy-contract EXCLUDE_FROM_ALL
     tests/navpolicy_contract.cpp common/navpolicy.cpp common/game/navigationmemory.cpp)
@@ -1121,6 +1135,15 @@ if(JIVAT_BUILD_TOOLS)
   add_custom_target(check-aimwalk
     COMMAND $<TARGET_FILE:gothic-aimwalk-contract>
     DEPENDS gothic-aimwalk-contract USES_TERMINAL)
+  add_executable(gothic-melee-network-contract EXCLUDE_FROM_ALL tests/melee_network_contract.cpp)
+  target_link_libraries(gothic-melee-network-contract PRIVATE Jivat AiBridge gothic-base-import)
+  if(JIVAT_ENABLE_NETWORK)
+    target_link_libraries(gothic-melee-network-contract PRIVATE jivat-network)
+    target_compile_definitions(gothic-melee-network-contract PRIVATE MELEE_NETWORK_UDP)
+  endif()
+  add_custom_target(check-melee-network
+    COMMAND $<TARGET_FILE:gothic-melee-network-contract>
+    DEPENDS gothic-melee-network-contract USES_TERMINAL)
   add_executable(gothic-physics-contract EXCLUDE_FROM_ALL
     tests/physics_contract.cpp
     tests/physics_contract_common.cpp

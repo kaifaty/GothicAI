@@ -1163,7 +1163,10 @@ BaseStore::Selection BaseStore::resolveVideos(const fs::path& gothic, const fs::
   const auto snapshot=installed ? BaseImport::snapshot(gothic) : std::string();
   VideoData::Identity identity;
   fs::path pointed;
-  bool reused=current.part("videos",pointed,identity,installed ? &snapshot : nullptr);
+  // A package can change in place without an installation snapshot. Derive its
+  // video key from the verified base before looking up the immutable cache entry.
+  const bool packageImport=import && !mainBase.empty();
+  bool reused=!packageImport && current.part("videos",pointed,identity,installed ? &snapshot : nullptr);
   std::string rejection;
   if(reused && !videoMatches(pointed,identity,cancelled.get(),rejection)) reused=false;
   checkVideoCancelled(cancelled.get());

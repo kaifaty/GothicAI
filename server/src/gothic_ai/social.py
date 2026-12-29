@@ -33,7 +33,7 @@ import heapq
 import logging
 import math
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -41,8 +41,8 @@ from .chronicle import Chronicle, Fact
 from .game import GameError, GameLink
 from .gamedata.storygraph import StoryGraph, walk
 from .npc_cheat import betrayed, keeps
-from .people_knowledge import PLAYER, SOURCES, rumor_subject, source_events, source_kind
-from .promise_breach import broken_promises, silence_facts
+from .people_knowledge import PLAYER, SOURCES, context_index, rumor_subject, source_events, source_kind
+from .promise_breach import broken_promises, crime_silenced_npcs, silence_facts
 from .protocol import GameMessage, Loading, Session
 
 if TYPE_CHECKING:
@@ -695,24 +695,83 @@ class Rumors:
         self.dead.clear()
         self.tells.clear()
         self.waiting = None
-        for f in self.chronicle.facts():
-            self._on_fact(f, loading=True)
+        facts = self.chronicle.facts()
+        if not facts:
+            return
+        context_kinds = {s.context for s in SOURCES.values() if s.context}
+        contexts: dict[tuple[str, Any], Fact] = {}
+        silences_by_crime: dict[Any, set[str]] = {}
+        cover = self.crimes is not None and self.crimes.cover
+        for f in facts:
+            kind = f.get("fact")
+            if kind in context_kinds:
+                contexts.setdefault((kind, f.get("id")), f)
+            if kind == "forgiven":
+                crime = f.get("crime")
+                if crime:
+                    silences_by_crime.setdefault(crime, set()).add(f.get("npc", ""))
+            elif kind in {"silenced", "deal"}:
+                for p in silence_facts(self.chronicle, f, cover=cover):
+                    if p.get("crime"):
+                        silences_by_crime.setdefault(p["crime"], set()).add(p.get("npc", ""))
+        by_crime: dict[str, list[Rumor]] = {}
+        crime_rumor_by_id: dict[str, Rumor] = {}
+        by_rumor_sig: dict[tuple[Any, Any, Any], list[Rumor]] = {}
+        for f in facts:
+            self._on_fact(
+                f,
+                loading=True,
+                contexts=contexts,
+                silences_by_crime=silences_by_crime,
+                by_crime=by_crime,
+                crime_rumor_by_id=crime_rumor_by_id,
+                by_rumor_sig=by_rumor_sig,
+            )
 
-    def _on_fact(self, f: Fact, *, loading: bool = False) -> None:
+    def _on_fact(
+        self,
+        f: Fact,
+        *,
+        loading: bool = False,
+        contexts: Mapping[tuple[str, Any], Fact] | None = None,
+        silences_by_crime: Mapping[Any, set[str]] | None = None,
+        by_crime: dict[str, list[Rumor]] | None = None,
+        crime_rumor_by_id: dict[str, Rumor] | None = None,
+        by_rumor_sig: dict[tuple[Any, Any, Any], list[Rumor]] | None = None,
+    ) -> None:
+        def _register(rumor: Rumor) -> Rumor:
+            existing = self.rumors.get(rumor.key)
+            if existing is not None:
+                return existing
+            self.rumors[rumor.key] = rumor
+            if by_crime is not None and rumor.crime:
+                by_crime.setdefault(rumor.crime, []).append(rumor)
+            if crime_rumor_by_id is not None and rumor.crime and rumor.kind in CRIME_KINDS:
+                crime_rumor_by_id.setdefault(rumor.crime, rumor)
+            if by_rumor_sig is not None:
+                by_rumor_sig.setdefault((rumor.quest, rumor.about, rumor.subject), []).append(rumor)
+            return rumor
+
         if f.get("fact") in SOURCES:
-            for event in source_events(f, self.chronicle.facts()):
-                r = Rumor(
-                    event.key, event.kind, event.about, event.about_name, event.description(),
-                    subject=event.subject, subject_name=event.subject_name,
+            if contexts is not None:
+                events = source_events(f, (), contexts=contexts)
+            elif (ctx := context_index(self.chronicle)) is not None:
+                events = source_events(f, (), contexts=ctx)
+            else:
+                events = source_events(f, self.chronicle.facts())
+            for event in events:
+                r = _register(
+                    Rumor(
+                        event.key, event.kind, event.about, event.about_name, event.description(),
+                        subject=event.subject, subject_name=event.subject_name,
+                    )
                 )
-                r = self.rumors.setdefault(r.key, r)
                 r.known[event.source] = 0
                 r.since[event.source] = event.day
             return
         match f.get("fact"):
             case "feat_fame":
-                r = Rumor(f["feat"], "fame", PLAYER, "герой", f["title"], text=f["text"])
-                r = self.rumors.setdefault(r.key, r)
+                r = _register(Rumor(f["feat"], "fame", PLAYER, "герой", f["title"], text=f["text"]))
                 for npc in f["witnesses"]:
                     r.known[npc] = 0
                     r.since.setdefault(npc, int(f["day"]))
@@ -730,16 +789,20 @@ class Rumors:
                 if "day" in f:
                     r.since[r.about] = int(f["day"])
                 if r.crime:
-                    self._crime_silence(r)
-                self.rumors.setdefault(r.key, r)
+                    self._crime_silence(r, silences_by_crime=silences_by_crime)
+                _register(r)
             case "crime_seen" if self.crimes is not None:
-                crime = next((c for c in self.crimes.facts() if c.get("id") == f.get("crime")), None)
+                crime_id = f.get("crime")
+                crime = self.crimes.crime(crime_id) if crime_id is not None else None
                 if crime is None or crime.get("kind") not in CRIME_KINDS or not f.get("npc"):
                     return
-                r = next(
-                    (r for r in self.rumors.values() if r.crime == crime["id"] and r.kind in CRIME_KINDS),
-                    None,
-                )
+                if crime_rumor_by_id is not None:
+                    r = crime_rumor_by_id.get(crime["id"])
+                else:
+                    r = next(
+                        (r for r in self.rumors.values() if r.crime == crime["id"] and r.kind in CRIME_KINDS),
+                        None,
+                    )
                 if r is None:
                     npc = f["npc"]
                     r = Rumor(
@@ -750,17 +813,20 @@ class Rumors:
                         self.crimes.describe(crime),
                         crime=crime["id"],
                     )
-                    self._crime_silence(r)
-                    self.rumors[r.key] = r
+                    self._crime_silence(r, silences_by_crime=silences_by_crime)
+                    r = _register(r)
                 r.known[f["npc"]] = 0
                 if "day" in crime:
                     r.since[f["npc"]] = int(crime["day"])
             case "testimony" if self.crimes is not None and f.get("npc"):
                 for crime in self.crimes.testimony_crimes(f):
-                    r = next(
-                        (r for r in self.rumors.values() if r.crime == crime and r.kind in CRIME_KINDS),
-                        None,
-                    )
+                    if crime_rumor_by_id is not None:
+                        r = crime_rumor_by_id.get(crime)
+                    else:
+                        r = next(
+                            (r for r in self.rumors.values() if r.crime == crime and r.kind in CRIME_KINDS),
+                            None,
+                        )
                     if r is not None and f["npc"] not in r.known:
                         r.known[f["npc"]] = 1
                         r.since[f["npc"]] = int(f.get("minute", int(f.get("day", 0)) * DAY)) // DAY
@@ -768,10 +834,30 @@ class Rumors:
                 if f.get("kind") in CRIME_KINDS and self.crimes is None:
                     return
                 about = f.get("about") or f.get("from", "")
-                for r in self.rumors.values():
+                quest = f.get("quest")
+                subj = rumor_subject(f)
+                if by_rumor_sig is not None:
+                    candidates: Iterable[Rumor] = by_rumor_sig.get((quest, about, subj), ())
+                elif "kind" in f:
+                    old_key = f"{f['kind']}:{about}:{quest}"
+                    expected_key = old_key if subj == PLAYER else f"subject:{subj}:{old_key}"
+                    direct = self.rumors.get(expected_key)
                     if (
-                        r.quest == f.get("quest") and r.about == about
-                        and f.get("kind", r.kind) == r.kind and r.subject == rumor_subject(f)
+                        direct is not None
+                        and direct.quest == quest
+                        and direct.about == about
+                        and direct.kind == f["kind"]
+                        and direct.subject == subj
+                    ):
+                        candidates = (direct,)
+                    else:
+                        candidates = self.rumors.values()
+                else:
+                    candidates = self.rumors.values()
+                for r in candidates:
+                    if (
+                        r.quest == quest and r.about == about
+                        and f.get("kind", r.kind) == r.kind and r.subject == subj
                     ):
                         if "day" in f and (loading or f.get("to", "") not in r.known):
                             self.tells[(r.key, f.get("from", ""), int(f["day"]))] += 1
@@ -789,7 +875,7 @@ class Rumors:
                 r.known[r.about] = 0
                 if "day" in f:
                     r.since[r.about] = int(f["day"])
-                self.rumors.setdefault(r.key, r)
+                _register(r)
             case "deal":
                 if keeps(self.chronicle, str(f.get("deal", "")), "silence"):
                     for key in f.get("silence", ()):
@@ -798,27 +884,37 @@ class Rumors:
                 for promise in silence_facts(
                     self.chronicle, f, cover=self.crimes is not None and self.crimes.cover,
                 ):
-                    for r in self.rumors.values():
-                        if r.crime == promise["crime"]:
-                            r.silent.add(promise.get("npc", ""))
+                    targets = (
+                        by_crime.get(promise["crime"], ())
+                        if by_crime is not None
+                        else (r for r in self.rumors.values() if r.crime == promise["crime"])
+                    )
+                    for r in targets:
+                        r.silent.add(promise.get("npc", ""))
             case "forgiven" | "silenced" if f.get("crime"):
                 if f.get("cover") and (self.crimes is None or not self.crimes.cover):
                     return
                 if f.get("fact") == "silenced" and not silence_facts(self.chronicle, f):
                     return
-                for r in self.rumors.values():
-                    if r.crime == f["crime"]:
-                        r.silent.add(f.get("npc", ""))
+                targets = (
+                    by_crime.get(f["crime"], ())
+                    if by_crime is not None
+                    else (r for r in self.rumors.values() if r.crime == f["crime"])
+                )
+                for r in targets:
+                    r.silent.add(f.get("npc", ""))
             case "died":
                 self.dead.add(f.get("npc", ""))
 
-    def _crime_silence(self, r: Rumor) -> None:
+    def _crime_silence(
+        self, r: Rumor, *, silences_by_crime: Mapping[Any, set[str]] | None = None
+    ) -> None:
         """A settlement also applies when a later lie starts another rumor about the same deed."""
-        for f in self.chronicle.facts():
-            promises = [f] if f.get("fact") == "forgiven" else silence_facts(
-                self.chronicle, f, cover=self.crimes is not None and self.crimes.cover,
-            )
-            r.silent.update(p.get("npc", "") for p in promises if p.get("crime") == r.crime)
+        if silences_by_crime is not None:
+            r.silent.update(silences_by_crime.get(r.crime, ()))
+            return
+        cover = self.crimes is not None and self.crimes.cover
+        r.silent.update(crime_silenced_npcs(self.chronicle, r.crime, cover=cover))
 
     def _on_message(self, msg: GameMessage) -> None:
         if isinstance(msg, Loading):

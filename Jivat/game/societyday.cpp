@@ -130,6 +130,8 @@ int main(int argc, char** argv) {
   std::string policy = "routine", traceNpc;
   std::optional<std::string> shock, dutyTrial, priceTrial, mealTrip;
   bool summaryOnly = false, flows = false, access = false, workTrial = false;
+  bool reliefTrial = false;
+  std::optional<std::string> civicSeller;
   unsigned long days = 1;
   unsigned long long seed = 0;
   for(int i=1; i<argc; ++i) {
@@ -150,6 +152,10 @@ int main(int argc, char** argv) {
       access = true;
     else if(std::strcmp(argv[i],"--flows")==0)
       flows = true;
+    else if(std::strcmp(argv[i],"--civic-seller")==0 && hasValue && !civicSeller)
+      civicSeller = argv[++i];
+    else if(std::strcmp(argv[i],"--relief-trial")==0 && !reliefTrial)
+      reliefTrial = true;
     else if(std::strcmp(argv[i],"--price-trial")==0 && hasValue && !priceTrial)
       priceTrial = argv[++i];
     else if(std::strcmp(argv[i],"--meal-trip")==0 && hasValue && !mealTrip)
@@ -268,6 +274,22 @@ int main(int argc, char** argv) {
         throw std::runtime_error("unknown --trace NPC: "+traceNpc);
       }
     sim.traceMarket = access;
+    if((reliefTrial || civicSeller) && (!access || !w.config.social.marketExchange || !w.config.social.economicMemory ||
+                                       shock || dutyTrial || priceTrial || workTrial || mealTrip))
+      throw std::runtime_error("civic trials require --access, exchange, economic memory and no other trials");
+    if(reliefTrial)
+      sim.nextRelief.resize(w.npcs.size());
+    if(civicSeller) {
+      sim.civicSellers.resize(w.npcs.size());
+      bool found = false;
+      for(const auto& [shop,stock]:sim.s.social.merchantFood)
+        if(w.npcs.key[shop]==*civicSeller) {
+          sim.civicSellers[shop] = 1;
+          found = true;
+          }
+      if(!found)
+        throw std::runtime_error("unknown --civic-seller shop key: "+*civicSeller);
+      }
     if(mealTrip=="visit")
       sim.mealTrips.resize(w.npcs.size());
     std::optional<Society::BuyerReport> buyer;

@@ -617,7 +617,7 @@ class Control:
             log_dir,
             self._on_event,
             session=lock,
-            preparation=preparation(layout.game_bin, layout.game_dir, log_dir, game_proc.env),
+            preparation=preparation(layout.game_bin, layout.game_dir, log_dir, game_proc.env, repo=layout.repo),
             continue_after_prepare=mode == "continue" and layout.standalone_game is None,
         )
         if sys.platform == "linux":

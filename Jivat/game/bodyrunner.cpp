@@ -1549,6 +1549,7 @@ int main(int argc, const char** argv) {
     Resources resources;
     Gothic gothic;
     gothic.setUngroupedGround(UngroupedGround);
+    gothic.setSimulatedWater(SimulatedWater);
     auto stuckLogger = StuckLogger::fromEnvironment();
     gothic.isNpcInDialogFn = [](const Npc*) { return false; };
     gothic.setupGlobalScripts();

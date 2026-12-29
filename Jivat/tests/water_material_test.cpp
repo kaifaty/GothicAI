@@ -3,6 +3,7 @@
 // and Material::AlphaFunc::Waterfall pipeline predicates. CPU only: no device, no game data.
 #include "graphics/material.h"
 #include "graphics/riverflow.h"
+#include "graphics/riverstate.h"
 #include "graphics/watermap.h"
 #include "graphics/watermaterial.h"
 #include "graphics/waterfallstream.h"
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -844,6 +846,89 @@ void testWaterBed() {
   fs::remove_all(root);
   }
 
+// The steady state of a short river between two lakes.
+void testRiverState() {
+  std::array<asset::WorldMesh,2> mesh;
+  for(auto& m : mesh) {
+    m.materials.resize(2);
+    m.materials[0].group = asset::MaterialGroup::WATER;
+    m.materials[0].name  = "NW_MISC_SWAMPWATER_SEA_01";
+    m.materials[1].group = asset::MaterialGroup::STONE;
+    }
+  const auto level = [](float x) { return 4000.f-std::clamp(x-3000.f, 0.f, 2000.f)*0.03f; };
+  const auto add = [&](float x0, float x1, float side, bool water, auto&& height) {
+    auto& m = mesh[water ? 0 : 1];
+    for(float x=x0; x<x1; x+=100.f)
+      for(float z=-side; z<side; z+=100.f) {
+        const auto i = uint32_t(m.vertices.size());
+        for(const auto& [px,pz] : {std::pair(x,z), std::pair(x+100.f,z), std::pair(x+100.f,z+100.f), std::pair(x,z+100.f)})
+          m.vertices.push_back({px, height(px,pz), pz});
+        m.polygons.vertex_indices.insert(m.polygons.vertex_indices.end(), {i,i+1,i+2,i,i+2,i+3});
+        m.polygons.material_indices.insert(m.polygons.material_indices.end(), 2, water ? 0u : 1u);
+        }
+    };
+  const auto top  = [&](float x, float) { return level(x); };
+  const auto lake = [&](float x, float z) {
+    const float out = std::max(std::abs(z), 1500.f-std::min(x, 8000.f-x));
+    return level(x)-200.f+500.f*std::clamp((out-1000.f)/500.f, 0.f, 1.f);
+    };
+  add(0, 3000, 1500, false, lake);
+  add(5000, 8000, 1500, false, lake);
+  add(3000, 5000, 1500, false, [&](float x, float z) { return level(x)-80.f+0.0005f*z*z; });
+  add(100, 3000, 1400, true, top);
+  add(3000, 5000, 400, true, top);
+  add(5000, 7900, 1400, true, top);
+  std::array<WaterMap::Cell,2> cells;
+  cells[0].add(mesh[0]);
+  cells[1].add(mesh[1]);
+  const auto map = WaterMap::build(cells);
+
+  const std::atomic_bool on = false, off = true;
+  require(RiverState::solve(*map, 1, off)==nullptr, "a calculation can be given up");
+  const auto one = RiverState::solve(*map, 1, on), three = RiverState::solve(*map, 3, on);
+  const auto& s  = one->stats();
+  std::cout << "river state: " << s.tiles << " tiles of " << s.solved << ", " << s.seconds << " s, level " << s.drift
+            << " cm, speed " << s.speed << " m/s by " << s.speedDrift << ", " << s.ms << " and " << three->stats().ms << " ms\n";
+  RiverState::Water middle, bank;
+  require(one->water(160, 0, middle) && middle.speedX>0.3f && std::abs(middle.speedZ)<0.2f, "the river runs down its bed");
+  require(std::abs(middle.rest-level(4012.5f))<2.f && std::abs(middle.over)<60.f, "its level belongs to the map's");
+  require(one->water(160, 50, bank) && bank.rest<LiveWater::NoWater, "a bank has no water of the map");
+  require(!one->water(4000, 0, middle) && one->cell(4000, 0)==nullptr, "nothing is known far from it");
+
+  namespace fs = std::filesystem;
+  const auto root = fs::temp_directory_path()/"gothic_river_state_unit_test";
+  fs::remove_all(root);
+  const WaterMap::Cache cache{root/"one", "0a", "TEST", "content"}, other{root/"three", "0a", "TEST", "content"};
+  one->save(cache);
+  three->save(other);
+  const auto bytes = [](const WaterMap::Cache& c) {
+    std::ifstream in(WaterMap::cachePath(c, ".rivers"), std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+  require(!bytes(cache).empty() && bytes(cache)==bytes(other), "every calculation gives the same file, on any number of threads");
+  const auto copy = RiverState::read(cache);
+  require(copy && copy->stats().tiles==s.tiles && copy->cell(160, 0)->speedX==one->cell(160, 0)->speedX, "the cached state");
+  require(!RiverState::read({root/"one", "0a", "TEST", "other content"}), "another world's file is a miss");
+
+  // Someone in the river far from any solver.
+  LiveWater live;
+  live.setRivers(std::make_shared<const RiverStateLoad>(map, cache));
+  const auto at = live.at(4012.5f, 12.5f);
+  require(at && at->flows && at->speed.x>0.3f && at->covers(level(4012.5f)) && at->wave==0.f, "the river carries far from the camera");
+  live.ask(4012.5f, 12.5f);
+  live.advance({}, 1000, {});
+  const auto held = live.at(4012.5f, 12.5f);
+  require(held && std::abs(held->calm-at->calm)<1e-3f && std::abs(held->speed.x-at->speed.x)<1e-3f, "and a block starts from there");
+  {
+  std::fstream damage(WaterMap::cachePath(cache, ".rivers"), std::ios::binary | std::ios::in | std::ios::out);
+  damage.seekp(500);
+  damage.put('\x5a');
+  damage.put('\xa5');
+  }
+  require(!RiverState::read(cache), "a damaged file is a miss");
+  fs::remove_all(root);
+  }
+
 int main() {
   try {
     testParsing();
@@ -853,6 +938,7 @@ int main() {
     testLiveWater();
     testWaterMap();
     testWaterBed();
+    testRiverState();
     std::cout << "water_material_test: " << assertions << " assertions passed\n";
     return 0;
     }

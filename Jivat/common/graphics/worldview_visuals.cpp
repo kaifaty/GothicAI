@@ -96,12 +96,13 @@ void WorldView::VisualStreaming::release(Chunk& chunk, StreamedVisual& visual, b
   ++residency.vobStats().vobReleased;
   }
 
-bool WorldView::VisualStreaming::publishCell(Chunk& chunk, Queue::Time deadline) {
+bool WorldView::VisualStreaming::publishCell(Key id, Queue::Time deadline) {
   // Ordinary slices keep their per-object deadline. Group required
   // placements only, and include activation in the publication timer.
+  auto& chunk=chunks.at(id);
   const bool hiding=chunk.state==ChunkResidency::State::Outside;
   if((hiding ? chunk.keepModels : deadline==Queue::Time::max()) &&
-     !chunk.components.empty() && chunk.size()-chunk.cursor>=2) {
+     id.component && chunk.size()-chunk.cursor>=2) {
     VisualObjects::StaticBatch batch(visuals,chunk.size()-chunk.cursor);
     const bool done=advanceCell(chunk,deadline);
     const auto before=ChunkResidency::Clock::now();
@@ -140,7 +141,7 @@ void WorldView::VisualStreaming::submit(Key id, Chunk& chunk) {
   chunk.ticket=runtime->schedule(WorldEntities::Kind::Model,reason,priority,
     [weak=weak_from_this(),id](Queue::Time deadline) {
       auto self=weak.lock();
-      return !self || self->publishCell(self->chunks.at(id),deadline);
+      return !self || self->publishCell(id,deadline);
       });
   }
 
@@ -249,19 +250,33 @@ void WorldView::detachVisualQueue() {
   if(visualStreaming) visualStreaming->runtime=nullptr;
   }
 
+size_t WorldView::VisualStreaming::slot(const Chunk& chunk, const StreamedVisual& visual) const {
+  const size_t i=visual.entityKey.empty() ?
+      size_t(std::find(chunk.visuals.begin(),chunk.visuals.end(),&visual)-chunk.visuals.begin()) :
+      entities.at(visual.entityKey);
+  if(i>=chunk.size() || chunk.visuals[i]!=&visual)
+    throw std::logic_error("stale visual cell slot");
+  return i;
+  }
+
 void WorldView::addStreamedVisual(StreamedVisual& visual, ChunkId id) {
   if(!visualStreaming)
     return;
-  if(!visual.entityKey.empty() && !visualStreaming->entities.emplace(visual.entityKey,&visual).second)
-    throw std::runtime_error("duplicate static visual: "+std::string(visual.entityKey));
-  visual.streamView=this;
-  visual.streamCell=id;
   auto& streaming=*visualStreaming;
   const auto key=VisualStreaming::key(id,visual);
   if(key.component) streaming.watchCamera();
   auto& chunk=streaming.chunks[key];
-  if(key.component) chunk.components.push_back(visual.entityKey);
-  else chunk.visuals.push_back(&visual);
+  if(key.component && !streaming.entities.emplace(visual.entityKey,chunk.size()).second)
+    throw std::runtime_error("duplicate static visual: "+std::string(visual.entityKey));
+  try {
+    chunk.visuals.push_back(&visual);
+    }
+  catch(...) {
+    if(key.component) streaming.entities.erase(visual.entityKey);
+    throw;
+    }
+  visual.streamView=this;
+  visual.streamCell=id;
   chunk.unpublished+=!visual.isViewPublished();
   chunk.missing+=visual.isViewMissing();
   chunk.cursor=0;
@@ -277,20 +292,18 @@ void WorldView::addStreamedVisual(StreamedVisual& visual, ChunkId id) {
 void WorldView::removeStreamedVisual(StreamedVisual& visual, bool release) {
   auto& streaming=*visualStreaming;
   auto& chunk=streaming.chunks.at(VisualStreaming::key(visual.streamCell,visual));
+  const size_t i=streaming.slot(chunk,visual);
   if(release)
     streaming.release(chunk,visual);
   chunk.unpublished-=!visual.isViewPublished();
   chunk.missing-=visual.isViewMissing();
-  auto erase=[](auto& entries,auto value) {
-    auto it=std::find(entries.begin(),entries.end(),value);
-    *it=entries.back();
-    entries.pop_back();
-    };
-  if(visual.entityKey.empty()) erase(chunk.visuals,&visual);
-  else {
-    erase(chunk.components,visual.entityKey);
-    streaming.entities.erase(visual.entityKey);
+  if(i!=chunk.size()-1) {
+    auto* tail=chunk.visuals.back();
+    chunk.visuals[i]=tail;
+    if(!tail->entityKey.empty()) streaming.entities.at(tail->entityKey)=i;
     }
+  chunk.visuals.pop_back();
+  if(!visual.entityKey.empty()) streaming.entities.erase(visual.entityKey);
   chunk.cursor=0;
   if(streaming.runtime && !chunk.size()) {
     if(chunk.ticket) streaming.runtime->cancel(chunk.ticket);
@@ -307,13 +320,10 @@ void WorldView::moveStreamedVisual(StreamedVisual& visual, ChunkId id) {
 
 void WorldView::replaceStreamedVisual(StreamedVisual& previous, StreamedVisual& next) {
   auto& chunk=visualStreaming->chunks.at(VisualStreaming::key(previous.streamCell,previous));
-  if(previous.entityKey.empty())
-    *std::find(chunk.visuals.begin(),chunk.visuals.end(),&previous)=&next;
+  chunk.visuals[visualStreaming->slot(chunk,previous)]=&next;
   next.streamView=this;
   next.streamCell=previous.streamCell;
   next.entityKey=std::exchange(previous.entityKey,{});
-  if(!next.entityKey.empty())
-    visualStreaming->entities.at(next.entityKey)=&next;
   previous.streamView=nullptr;
   }
 

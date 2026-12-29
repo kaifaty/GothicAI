@@ -168,7 +168,7 @@ mkdir "$task/inputs/$run"
 runtime="$task/inputs/$run/runtime"
 mkdir -p "$runtime/build/jivat" "$runtime/tools" "$runtime/hd-textures/textures" "$task/inputs/$run/content"
 cp -p "$bin" "$runtime/build/jivat/Gothic2Notr"
-cp -p "$(dirname "$bin")/content-convert" "$runtime/build/jivat/content-convert"
+cp -p "$(dirname "$bin")"/{content-convert,gothic2-import,content-validate.py} "$runtime/build/jivat/"
 printf '%s\n' "$digest" >"$runtime/build/source.sha256"
 SH
 RUNTIME="$TASK/inputs/$RUN/runtime"

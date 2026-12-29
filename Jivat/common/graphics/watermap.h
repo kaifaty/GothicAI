@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace asset {
@@ -52,6 +53,11 @@ class WaterMap final {
       std::filesystem::path root; // empty: no cache
       std::string           base, world, content;
       };
+    // The key of a world of the game.
+    static Cache                 gameCache(std::string_view world, std::span<const std::string_view> ungroupedGround);
+    // Of a file made from the map, empty without a cache. version: of what is in the file, 0 for the map itself.
+    static std::filesystem::path cachePath(const Cache& cache, std::string_view extension);
+    static std::string           identity (const Cache& cache, uint32_t version);
 
     struct Stats {
       bool   cacheHit = false;
@@ -122,7 +128,7 @@ class WaterMap final {
     // The world load: the derived cache, else every cell of the loaded table. Call before the table's triangle
     // lists are released. Throws when a cell cannot be read.
     static std::shared_ptr<const WaterMap> load(std::string_view world, const ChunkTable& chunks,
-                                                const asset::WorldMesh& landscape,
+                                                const asset::WorldMesh& landscape, const Cache& cache,
                                                 std::span<const std::string_view> ungroupedGround);
     static std::shared_ptr<const WaterMap> build(std::span<const Cell> cells);
 
@@ -152,6 +158,8 @@ class WaterMap final {
     // Columns of w x h cells from the world cell (x0,z0), row by row. Where sheets overlap open water wins over a bank
     // and the higher water over the lower one.
     void columns (int32_t x0, int32_t z0, int32_t w, int32_t h, float cellCm, Column* out) const;
+    // The squares of this size with a current, by their x and z in whole sizes.
+    std::vector<std::pair<int32_t,int32_t>> flowing(float extentCm) const;
     // Whether any water stands in the square.
     bool hasWater(float originX, float originZ, float extentCm) const;
 

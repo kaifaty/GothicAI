@@ -6,8 +6,10 @@ entry in SOURCES; the rumor desk, the situation and witness warnings use that sa
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from .chronicle import Chronicle, Fact
 from .llm import Tool, ToolCall
@@ -236,15 +238,83 @@ class PersonKnowledge:
         return source.text.format(**vars(self)) if source is not None else self.title
 
 
-def source_events(fact: Fact, facts: list[Fact]) -> list[PersonKnowledge]:
+def _context_kinds() -> frozenset[str]:
+    return frozenset(s.context for s in SOURCES.values() if s.context)
+
+
+def _build_contexts(facts: Iterable[Fact]) -> dict[tuple[str, Any], Fact]:
+    kinds = _context_kinds()
+    contexts: dict[tuple[str, Any], Fact] = {}
+    if not kinds:
+        return contexts
+    for f in facts:
+        kind = f.get("fact")
+        if kind in kinds:
+            contexts.setdefault((kind, f.get("id")), f)
+    return contexts
+
+
+@dataclass
+class _ContextIndex:
+    branch: str | None = None
+    seq: int = 0
+    kinds: frozenset[str] = frozenset()
+    contexts: dict[tuple[str, Any], Fact] = field(default_factory=dict)
+
+    def reset(self, branch: str | None, kinds: frozenset[str]) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.kinds = kinds
+        self.contexts.clear()
+
+
+_CONTEXT_INDEX: WeakKeyDictionary[Chronicle, _ContextIndex] = WeakKeyDictionary()
+
+
+def context_index(chronicle: Chronicle) -> Mapping[tuple[str, Any], Fact] | None:
+    """Return an incrementally synced ``(context_kind, id) -> first Fact`` map for a real Chronicle."""
+    if not isinstance(chronicle, Chronicle):
+        return None
+    kinds = _context_kinds()
+    idx = _CONTEXT_INDEX.get(chronicle)
+    if idx is None:
+        idx = _ContextIndex()
+        _CONTEXT_INDEX[chronicle] = idx
+    if idx.branch != chronicle.branch or idx.kinds != kinds:
+        idx.reset(chronicle.branch, kinds)
+    branch, head, entries = chronicle.entries_since(idx.seq)
+    if branch != idx.branch or head < idx.seq:
+        idx.reset(branch, kinds)
+        branch, head, entries = chronicle.entries_since(0)
+        idx.branch = branch
+    if kinds:
+        for _, f in entries:
+            kind = f.get("fact")
+            if kind in kinds:
+                idx.contexts.setdefault((kind, f.get("id")), f)
+    idx.seq = head
+    return idx.contexts
+
+
+def source_events(
+    fact: Fact,
+    facts: Iterable[Fact] = (),
+    *,
+    contexts: Mapping[tuple[str, Any], Fact] | None = None,
+) -> list[PersonKnowledge]:
     """A source can name one observer or several; all start the same piece of news."""
     source = SOURCES.get(fact.get("fact", ""))
     if source is None:
         return []
-    context = next(
-        (f for f in facts if f.get("fact") == source.context and f.get("id") == fact.get(source.key)),
-        {},
-    )
+    if not source.context:
+        context: Fact = {}
+    elif contexts is not None:
+        context = contexts.get((source.context, fact.get(source.key)), {})
+    else:
+        context = next(
+            (f for f in facts if f.get("fact") == source.context and f.get("id") == fact.get(source.key)),
+            {},
+        )
     values = {**context, **fact}
     source = next(
         (s for s in (source, *source.alternatives)
@@ -288,9 +358,60 @@ def source_events(fact: Fact, facts: list[Fact]) -> list[PersonKnowledge]:
     return entries
 
 
-def source_event(fact: Fact, facts: list[Fact]) -> PersonKnowledge | None:
+def source_event(
+    fact: Fact,
+    facts: Iterable[Fact] = (),
+    *,
+    contexts: Mapping[tuple[str, Any], Fact] | None = None,
+) -> PersonKnowledge | None:
     """The first discovery, for callers that need only one source observer."""
-    return next(iter(source_events(fact, facts)), None)
+    return next(iter(source_events(fact, facts, contexts=contexts)), None)
+
+
+@dataclass
+class _PeopleIndex:
+    branch: str | None = None
+    seq: int = 0
+    sources_sig: tuple[tuple[str, Source], ...] = ()
+    context_kinds: frozenset[str] = frozenset()
+    dead: set[Any] = field(default_factory=set)
+    refuted: set[Any] = field(default_factory=set)
+    latest_belief: dict[tuple[Any, Any], Any] = field(default_factory=dict)
+    contexts: dict[tuple[str, Any], Fact] = field(default_factory=dict)
+    facts_by_npc: dict[Any, list[tuple[int, Fact]]] = field(default_factory=dict)
+    fame_by_npc: dict[Any, list[tuple[int, Fact]]] = field(default_factory=dict)
+
+    def reset(self, branch: str | None, sources_sig: tuple[tuple[str, Source], ...]) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.sources_sig = sources_sig
+        self.context_kinds = frozenset(s.context for _, s in sources_sig if s.context)
+        self.dead.clear()
+        self.refuted.clear()
+        self.latest_belief.clear()
+        self.contexts.clear()
+        self.facts_by_npc.clear()
+        self.fame_by_npc.clear()
+
+
+def _merge_by_seq(
+    mapping: Mapping[Any, list[tuple[int, Fact]]], names: tuple[str, ...]
+) -> list[Fact]:
+    if len(names) == 1:
+        return [f for _, f in mapping.get(names[0], ())]
+    combined: list[tuple[int, Fact]] = []
+    for name in names:
+        combined.extend(mapping.get(name, ()))
+    if not combined:
+        return []
+    combined.sort(key=lambda pair: pair[0])
+    out: list[Fact] = []
+    last_seq = -1
+    for seq, fact in combined:
+        if seq != last_seq:
+            out.append(fact)
+            last_seq = seq
+    return out
 
 
 class PeopleKnowledge:
@@ -298,28 +419,96 @@ class PeopleKnowledge:
 
     def __init__(self, chronicle: Chronicle) -> None:
         self.chronicle = chronicle
+        self._index = _PeopleIndex()
 
     def _names(self, npc: str) -> tuple[str, ...]:
         """What the person learned under any of his script names is his knowledge (identity.py)."""
         return self.chronicle.memory.identities.names(npc)
 
+    def _sync_index(self) -> _PeopleIndex | None:
+        if not isinstance(self.chronicle, Chronicle):
+            return None
+        idx = getattr(self, "_index", None)
+        if idx is None:
+            idx = self._index = _PeopleIndex()
+        sources_sig = tuple(SOURCES.items())
+        if idx.branch != self.chronicle.branch or idx.sources_sig != sources_sig:
+            idx.reset(self.chronicle.branch, sources_sig)
+        branch, head, entries = self.chronicle.entries_since(idx.seq)
+        if branch != idx.branch or head < idx.seq:
+            idx.reset(branch, sources_sig)
+            branch, head, entries = self.chronicle.entries_since(0)
+            idx.branch = branch
+        context_kinds = idx.context_kinds
+        for seq, f in entries:
+            kind = f.get("fact")
+            if kind == "died":
+                idx.dead.add(f.get("npc"))
+            elif kind == "blame_refuted":
+                idx.refuted.add(f.get("blamed"))
+            elif kind == "blamed":
+                idx.latest_belief[(f.get("npc"), f.get("crime"))] = f.get("id")
+            if kind in context_kinds:
+                idx.contexts.setdefault((kind, f.get("id")), f)
+            added_npcs: set[Any] | None = None
+            src = SOURCES.get(kind, None) if isinstance(kind, str) else None
+            if src is not None:
+                obs_fields = {s.observer for s in (src, *src.alternatives)}
+                added_npcs = set()
+                for field_name in obs_fields:
+                    observers = f.get(field_name, [])
+                    if isinstance(observers, str):
+                        observers = [observers]
+                    if not isinstance(observers, list):
+                        continue
+                    for obs_raw in observers:
+                        if not obs_raw:
+                            continue
+                        obs = str(obs_raw).upper()
+                        if obs != PLAYER and obs not in added_npcs:
+                            added_npcs.add(obs)
+                            idx.facts_by_npc.setdefault(obs, []).append((seq, f))
+            if kind == "rumor":
+                to = f.get("to")
+                if to:
+                    subj = rumor_subject(f)
+                    if subj != PLAYER:
+                        if added_npcs is None or to not in added_npcs:
+                            idx.facts_by_npc.setdefault(to, []).append((seq, f))
+                    elif f.get("kind") == "fame":
+                        idx.fame_by_npc.setdefault(to, []).append((seq, f))
+            elif kind == "feat_fame":
+                for witness in dict.fromkeys(f.get("witnesses", ())):
+                    idx.fame_by_npc.setdefault(witness, []).append((seq, f))
+        idx.seq = head
+        return idx
+
     def of(self, npc: str) -> list[PersonKnowledge]:
         names = self._names(npc)
-        facts = self.chronicle.facts()
-        dead = {f.get("npc") for f in facts if f.get("fact") == "died"}
-        refuted = {f.get("blamed") for f in facts if f.get("fact") == "blame_refuted"}
-        latest_belief = {
-            (f.get("npc"), f.get("crime")): f.get("id")
-            for f in facts if f.get("fact") == "blamed"
-        }
+        if (idx := self._sync_index()) is not None:
+            dead = idx.dead
+            refuted = idx.refuted
+            latest_belief = idx.latest_belief
+            contexts: Mapping[tuple[str, Any], Fact] = idx.contexts
+            candidate_facts = _merge_by_seq(idx.facts_by_npc, names)
+        else:
+            facts = self.chronicle.facts()
+            dead = {f.get("npc") for f in facts if f.get("fact") == "died"}
+            refuted = {f.get("blamed") for f in facts if f.get("fact") == "blame_refuted"}
+            latest_belief = {
+                (f.get("npc"), f.get("crime")): f.get("id")
+                for f in facts if f.get("fact") == "blamed"
+            }
+            contexts = _build_contexts(facts)
+            candidate_facts = facts
         known: dict[tuple[str, str, str], PersonKnowledge] = {}
-        for f in facts:
+        for f in candidate_facts:
             if f.get("fact") == "blamed" and (
                 f.get("id") in refuted
                 or latest_belief.get((f.get("npc"), f.get("crime"))) != f.get("id")
             ):
                 continue
-            entry = next((e for e in source_events(f, facts) if e.source in names), None)
+            entry = next((e for e in source_events(f, (), contexts=contexts) if e.source in names), None)
             if entry is None and (
                 f.get("fact") == "rumor" and f.get("to") in names
                 and rumor_subject(f) != PLAYER and source_kind(f.get("kind", "")) is not None
@@ -371,8 +560,12 @@ class PeopleKnowledge:
 
     def _fame_context(self, npc: str) -> str | None:
         names = self._names(npc)
+        if (idx := self._sync_index()) is not None:
+            fame_facts: Iterable[Fact] = _merge_by_seq(idx.fame_by_npc, names)
+        else:
+            fame_facts = self.chronicle.facts()
         known: dict[str, tuple[str, bool]] = {}
-        for fact in self.chronicle.facts():
+        for fact in fame_facts:
             direct = fact.get("fact") == "feat_fame" and any(n in fact["witnesses"] for n in names)
             heard = (
                 fact.get("fact") == "rumor" and fact.get("kind") == "fame"

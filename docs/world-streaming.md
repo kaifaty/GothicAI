@@ -146,6 +146,29 @@ Answers to research questions, 2026-10-30. The user accepted the proposed option
 
 Irdorat remains a separate world, there they sail on a ship. Degradability in the future – hybrid: the original mesh until the place was hit, local SDF for funnels, pre-cut buildings. Streaming solutions should not close this path: a piece of 64 m remains a unit that can be rebuilt.
 
+## Static component storage
+
+[StaticObjects](../Jivat/common/world/staticobjects.cpp) groups model and collision
+descriptors by value for the lifetime of the world. The registration owns its key
+and two references. Each reference keeps its own layer override policy. A scene
+swap selects another immutable descriptor for that placement. Variants with
+different wind, decal or mass properties stay distinct. The temporary row lookup
+lasts only for one catalogue install. GPU resources and physics shapes still
+retire independently.
+
+[WorldView](../Jivat/common/graphics/worldview_visuals.cpp) queues the cell key.
+Publication walks the current dense array of visuals. Removing an entry moves
+the tail into its slot and updates the index for the moved key. Moving the C++
+owner replaces the pointer in that slot. Empty cells cancel pending work.
+Only stable identities cross a save or package boundary. All indices are local
+to the view. This is automatic with landscape streaming. Use
+`JIVAT_STREAMING=0` for resident views. Unique descriptors stay until world
+exit, so scenes with mostly unique assets benefit less from sharing.
+
+Check descriptor variants, independent overrides and page retirement with
+`gothic-world-catalogue-contract`, queued compaction with `gothic-mesh-gltf-test`
+and restored ownership and transforms with `gothic-worlddata-contract`.
+
 ## Component range reads
 
 [ComponentStream](../Jivat/common/world/componentstream.cpp) shares a single decoded
@@ -176,6 +199,16 @@ samples. In game, sound uses this file queue. Prepared mesh and terrain callback
 are separate from file reads.
 
 ## Plan and log
+
+2026-12-28 — [Stage 20.4](https://github.com/kaifaty/GothicAI/issues/2868) introduced
+[shared descriptors and dense visual cells](#static-component-storage). A Linux
+allocation probe used the 12,386 static registrations of NEWWORLD and ten copies
+with distinct placement keys. Across 17,989 asset references the source had 310
+names but 412 model and 236 collision variants. Allocator capacity per registration
+fell from 271.5 to 134.2 bytes at original density and 128.6 bytes at tenfold
+density. Storing separate full descriptors behind a dense index cost 284.8 and
+286.8 bytes respectively. These figures cover registration containers and owned
+strings, excluding the source catalogue, models, shapes and allocator metadata.
 
 2026-12-28 — [Stage 20.3](https://github.com/kaifaty/GothicAI/issues/2867) introduced [component range reads](#component-range-reads) and bounded buffer reuse.
 

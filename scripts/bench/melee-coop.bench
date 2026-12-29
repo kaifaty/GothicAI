@@ -1,0 +1,31 @@
+# Two scripted controllers in one RPG world. Read melee_pair and the native blade journal together.
+# WORLD=NEWWORLD.ZEN JIVAT_BODY_TRACE=1 MELEE_BLADE_SHADOW=1 MELEE_PHYSICS_HITS=1 NPC_CHARACTER_VIRTUAL=1
+seed 73013
+set time 12 0
+release all
+overlay off
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 500
+watch player
+clear 3000
+wait 100
+melee-shadow weapon 1h
+stats str 100 1h 100 talent 2
+insert BDT_1013_BANDIT_L
+put BDT_1013_BANDIT_L 165 0
+stats npc BDT_1013_BANDIT_L hpmax 500 hp 500
+insert BDT_1000_BANDIT_L
+put BDT_1000_BANDIT_L 330 0
+stats npc BDT_1000_BANDIT_L str 100 1h 100 talent 2
+melee-shadow bandit 1h BDT_1000_BANDIT_L
+cam two BDT_1000_BANDIT_L 450 55 1
+cam cut
+wait 1000
+rec coop
+wait 500
+hp BDT_1013_BANDIT_L
+melee-shadow pair BDT_1000_BANDIT_L BDT_1013_BANDIT_L
+wait 1800
+hp BDT_1013_BANDIT_L
+wait 1200
+stop

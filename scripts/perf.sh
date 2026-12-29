@@ -26,6 +26,11 @@ import sys
 
 root = Path(sys.argv[1])
 digest = hashlib.sha256()
+for name in ("converters/gothic2/main.cpp", "sdk/content/validate.py"):
+    path = root / name
+    if path.is_file():
+        digest.update(name.encode() + b'\0')
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
 for tree in ("Jivat", "converters/zengin", "sdk/content/native", "scripts/convert", "assets/engine-core/fonts"):
     for directory, dirs, files in os.walk(root / tree):
         dirs[:] = sorted(name for name in dirs if name != '.git'

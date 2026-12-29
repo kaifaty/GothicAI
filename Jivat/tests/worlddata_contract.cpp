@@ -1067,6 +1067,8 @@ components.define("ruins:rune_lock", {
     const auto original=game.placed(home("start"));
     const EntityId made{objects.size()*scenes.size()+1};
     const Attachment location{original,"socket",{{0,35,0},asset::Mat3::identity()}};
+    const auto child=game.placed(home("only"));
+    const Attachment attached{made,"top",{{3,4,5},asset::Mat3::identity()}};
     if(fresh) {
       const auto boot=game.tick(1);
       require(boot.size()==1 && boot[0].event.address=="BOOT" && game.find(original)->light.value(),"missing startup");
@@ -1074,7 +1076,7 @@ components.define("ruins:rune_lock", {
       game.remove(old);
       require(!game.find(old) && game.create(home("old"),location)==made,"creation must allocate a fresh ID");
       game.setLight(made,true);
-      game.move(game.placed(home("only")),{made,"top",{{3,4,5},asset::Mat3::identity()}});
+      game.move(child,attached);
       reject([&]{ game.move(original,{made,"loop",{}}); },"parent cycle");
       reject([&]{ game.remove(made); },"live children");
       game.remove(game.create(home("old"),{})); // highest ID absent from the slot
@@ -1087,10 +1089,14 @@ components.define("ruins:rune_lock", {
       game.enter("HOME");
       require(game.tick(1000).empty(),"early delivery or repeated startup");
       game.save(profile,0);
+      auto restored=Simulation::load(profile,0,"edition",scenes);
+      require(restored.placed(home("start"))==original && restored.placed(home("only"))==child &&
+              !restored.find(old),"reload reassigned a surviving or removed placement");
       }
     require(game.activeWorld()=="HOME" && !game.placed(home("old")) && game.find(made) &&
             game.find(made)->created && game.find(made)->transform==location && game.find(made)->light.value() &&
-            game.find(game.placed(home("only")))->transform.parent==made,"lost placement changes");
+            game.find(child) && game.find(child)->transform==attached &&
+            game.worldPose(child)==WorldEntities::Pose{{3,39,5},asset::Mat3::identity()},"lost placement changes");
     if(resume!=1) {
       require(game.time()==1000 && game.find(original)->light.value(),"wrong pre-delivery state");
       const auto got=game.tick(1001);

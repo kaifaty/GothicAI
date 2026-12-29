@@ -32,6 +32,9 @@ inline bool later(const Pending& x, const Pending& y) {
   return x.time!=y.time ? x.time>y.time : x.seq>y.seq;
   }
 
+// world.cpp
+double computeWorldHeuristicScale(const World& w) noexcept;
+
 // sim.cpp
 SimTime  toSimTime(Time t);
 Seq      push(State& s, Time t, uint32_t npc, Pending::Kind kind);

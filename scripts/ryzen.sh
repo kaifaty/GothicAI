@@ -201,6 +201,11 @@ digest = hashlib.sha256()
 if sys.argv[2] == 'ON':
     digest.update(b'JIVAT_ENABLE_FRAME_PROFILE=ON\0')
 digest.update((root / 'scripts/ryzen-build.sh').read_bytes())
+for source in ('converters/gothic2/main.cpp', 'sdk/content/validate.py'):
+    path = root / source
+    if path.is_file():
+        digest.update(source.encode() + b'\0')
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
 for source in ('Jivat', 'converters/zengin', 'sdk/content/native', 'scripts/convert', 'assets/engine-core/fonts'):
     for path in sorted((root / source).rglob('*')):
         if 'build' in path.relative_to(root).parts:

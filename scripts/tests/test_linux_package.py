@@ -85,6 +85,8 @@ def tree(tmp_path):
     elf(root / "Jivat/build/jivat/Gothic2Notr")
     write(root, "Jivat/build/jivat/native-catalog-version.txt", "7\n")
     elf(root / "Jivat/build/jivat/content-convert")
+    elf(root / "Jivat/build/jivat/gothic2-import")
+    write(root, "Jivat/build/jivat/content-validate.py")
     elf(root / "Jivat/build/jivat/engine-platform-link")
     elf(root / "Jivat/build/jivat/engine-island")
     elf(root / "Jivat/build/jivat/gothic-body-runner")
@@ -147,12 +149,16 @@ def test_packs_the_game_with_its_manifest_and_checksums(tree):
         tools = {m.name.removeprefix(f"{tools_name}/"): m for m in archive.getmembers() if m.isfile()}
         converter = "Jivat/build/jivat/content-convert"
         offline = "Jivat/ai_bridge/storygraph/build/storygraph"
+        provider = "Jivat/build/jivat/gothic2-import"
+        validator = "Jivat/build/jivat/content-validate.py"
+        assert tools[provider].mode & 0o111
+        assert all(f"GothicAI-test/{path}" not in members for path in (provider, validator))
         assert tools[converter].mode & 0o111 and tools[offline].mode & 0o111
         assert json.loads(archive.extractfile(tools[offline]).read()[4:])["offline"] is True
         assert "licenses/SOURCE.txt" in tools
         for relative in ENGINE_LICENSES:
             assert archive.extractfile(tools[f"licenses/{relative}"]).read() == (tree / relative).read_bytes()
-        assert {path for path in tools if not path.startswith("licenses/")} == {converter, offline, "LICENSE"}
+        assert {path for path in tools if not path.startswith("licenses/")} == {converter, provider, validator, offline, "LICENSE"}
     tools_manifest = json.loads((dist / f"{tools_name}.manifest.json").read_text())
     assert {entry["path"] for entry in tools_manifest["files"]} == set(tools)
     for package_manifest in (manifest, tools_manifest):

@@ -142,7 +142,7 @@ void WaterSolver::release() {
   }
 
 // On another thread.
-WaterSolver::Job WaterSolver::read(const WaterMap& map, const std::vector<float>& looks, Job job) {
+WaterSolver::Job WaterSolver::read(const WaterMap& map, const RiverState* rivers, const std::vector<float>& looks, Job job) {
   job.dry = !map.hasWater(float(job.x) * CellCm, float(job.z) * CellCm, float(GridSize) * CellCm);
   if(job.dry)
     return job;
@@ -151,8 +151,17 @@ WaterSolver::Job WaterSolver::read(const WaterMap& map, const std::vector<float>
     columns.resize(size_t(w) * size_t(h));
     map.columns(x, z, w, h, CellCm, columns.data());
     job.fills.push_back({x, z, w, h, uint32_t(job.cells.size())});
-    for(const auto& c : columns)
-      job.cells.push_back({c.bed, c.depth, c.currentX, c.currentZ, c.hold, c.look < 0 ? 0.f : looks[size_t(c.look)]});
+    for(size_t i = 0; i < columns.size(); ++i) {
+      const auto& c = columns[i];
+      Cell cell = {c.bed, c.depth, c.currentX, c.currentZ, c.hold, c.look < 0 ? 0.f : looks[size_t(c.look)], c.depth, c.currentX, c.currentZ};
+      if(const auto* r = rivers != nullptr ? rivers->cell(x + int32_t(i) % w, z + int32_t(i) / w) : nullptr) {
+        cell.now  = float(r->depth) * 0.001f;
+        cell.nowX = float(r->speedX) * 0.001f;
+        cell.nowZ = float(r->speedZ) * 0.001f;
+        cell.foam = float(r->foam) / 65535.f;
+        }
+      job.cells.push_back(cell);
+      }
     };
   const int32_t dx = job.x - job.fromX, dz = job.z - job.fromZ;
   if(job.whole) {
@@ -214,7 +223,9 @@ void WaterSolver::update(const Vec3& camera, uint64_t tickCount, bool needed) {
     next.x     = nx;
     next.z     = nz;
     next.whole = !whole || std::abs(nx - x0) >= GridSize || std::abs(nz - z0) >= GridSize;
-    job = std::async(std::launch::async, [map = map, looks = looks, next] { return read(*map, *looks, next); });
+    job = std::async(std::launch::async, [map = map, rivers = rivers, looks = looks, next] {
+      return read(*map, rivers != nullptr ? rivers->get() : nullptr, *looks, next);
+      });
     }
   if(!whole)
     return;

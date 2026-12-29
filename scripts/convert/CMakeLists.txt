@@ -24,12 +24,28 @@ include(../../Jivat/cmake/BaseRuntime.cmake)
 include(../../Jivat/cmake/VideoImport.cmake)
 add_subdirectory(../../Jivat/ai_bridge/storygraph storygraph EXCLUDE_FROM_ALL)
 endif()
-add_executable(content-convert convert.cpp stressbase.cpp stressmeshes.cpp clusterlodcensus.cpp ../../Jivat/common/basestore.cpp
+add_executable(gothic2-import EXCLUDE_FROM_ALL ../../converters/gothic2/main.cpp
+  ../../sdk/content/native/common/game/definitions/nativebasecatalog.cpp)
+target_include_directories(gothic2-import SYSTEM PRIVATE ../../sdk/content/native/lib/rapidjson/include)
+target_link_libraries(gothic2-import PRIVATE gothic-video-import gothic-base-import)
+if(MSVC)
+  target_sources(gothic2-import PRIVATE ../../Jivat/cmake/utf8.manifest)
+endif()
+
+add_executable(content-convert provider.cpp importprocess.cpp convert.cpp stressbase.cpp stressmeshes.cpp clusterlodcensus.cpp ../../Jivat/common/basestore.cpp
   treenanitecook.cpp ../../Jivat/tools/treenaniteasset.cpp
   ../../Jivat/tools/nativebasecatalogimport.cpp
   ../../sdk/content/native/common/game/definitions/nativebasecatalog.cpp
   ../../Jivat/common/world/voblayer.cpp ../../Jivat/common/world/movablevobs.cpp
   ../../Jivat/common/game/definitions/particlecontent.cpp)
+add_dependencies(content-convert gothic2-import)
+add_custom_target(content-validator
+  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:content-convert>"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          "${CMAKE_CURRENT_SOURCE_DIR}/../../sdk/content/validate.py"
+          "$<TARGET_FILE_DIR:content-convert>/content-validate.py"
+  VERBATIM)
+add_dependencies(content-convert content-validator)
 if(WIN32)
   target_link_libraries(content-convert PRIVATE shell32)
 endif()

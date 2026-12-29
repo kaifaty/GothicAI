@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .characters import Card
 from .chronicle import Fact
+from .crime_law import crime_law_index
 from .crime_memory import CrimeMemoryRuntime
 from .crime_react import CrimeReact, Role
 from .crimes import HERO, Crimes
@@ -208,6 +209,13 @@ class CrimeMeet:
             self._wake.set()
 
     def _settled(self, npc: str, crime: str) -> bool:
+        if (idx := crime_law_index(self.chronicle)) is not None:
+            key = (npc, crime)
+            return (
+                npc in idx.dead_npcs
+                or key in idx.settled_plain
+                or (self.crimes.cover and key in idx.settled_cover)
+            )
         return any(
             fact.get("npc", "").upper() == npc
             and (
@@ -222,12 +230,17 @@ class CrimeMeet:
         )
 
     def _absolved(self, crime: Fact) -> bool:
+        if (idx := crime_law_index(self.chronicle)) is not None:
+            return (crime.get("community"), crime["id"]) in idx.absolved_pairs
         return any(
             fact.get("community") == crime.get("community") and crime["id"] in fact.get("crimes", [])
             for fact in self.chronicle.facts("absolved")
         )
 
     def _cases(self, npc: str) -> list[tuple[Fact, Literal["personal", "law"]]]:
+        idx = crime_law_index(self.chronicle)
+        if idx is not None and npc in idx.dead_npcs:
+            return []
         personal = {
             known.crime["id"]: (known.crime, "personal")
             for known in self.crimes.known(npc)
@@ -235,6 +248,23 @@ class CrimeMeet:
             and not known.forgiven and not known.silenced
             and not self.crimes.blamed(npc, known.crime["id"])
         }
+        if idx is not None:
+            for _, crime in idx.law_known_murders():
+                if self.law.is_guard(npc, crime.get("community")):
+                    personal[crime["id"]] = (crime, "law")
+            cover = self.crimes.cover
+            settled_plain = idx.settled_plain
+            settled_cover = idx.settled_cover
+            absolved_pairs = idx.absolved_pairs
+            return [
+                (crime, source) for crime, source in personal.values()
+                if (npc, crime["id"]) not in settled_plain
+                and not (cover and (npc, crime["id"]) in settled_cover)
+                and not (
+                    self.law.is_guard(npc, crime.get("community"))
+                    and (crime.get("community"), crime["id"]) in absolved_pairs
+                )
+            ]
         known = {
             (fact.get("community"), fact.get("crime"))
             for fact in self.chronicle.facts("crime_known")
@@ -444,7 +474,12 @@ class CrimeMeet:
         await self.memory.project(npc)
         if active.generation != self._generation or active.branch != self.chronicle.branch:
             return
-        if any(f.get("npc", "").upper() == npc for f in self.chronicle.facts("died")):
+        idx = crime_law_index(self.chronicle)
+        if (
+            npc in idx.dead_npcs
+            if idx is not None
+            else any(f.get("npc", "").upper() == npc for f in self.chronicle.facts("died"))
+        ):
             return
         if getattr(self.link, "body_owned", lambda _: False)(npc):
             return
@@ -534,8 +569,9 @@ class CrimeMeet:
         if generation != self._generation or branch != self.chronicle.branch:
             return
         courage = self.cards[npc].courage if npc in self.cards else 3
+        cases = self._cases(npc)
         candidates = []
-        for crime, source in self._cases(npc):
+        for crime, source in cases:
             role = self.reactions.role(npc, crime)
             if role is None:
                 continue
@@ -546,7 +582,7 @@ class CrimeMeet:
         if npc in self._rooms:
             rooms = [
                 Encounter(crime, role, "room")
-                for crime, source in self._cases(npc)
+                for crime, source in cases
                 if source == "personal" and crime.get("kind") == "theft"
                 and (role := self.reactions.role(npc, crime)) in {"owner", "member"}
                 and self.reactions.home(npc) is not None

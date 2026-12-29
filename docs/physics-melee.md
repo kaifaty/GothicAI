@@ -10,6 +10,7 @@ Contacts of the blade, balance, endurance, protection, hero combat and native AI
 - **Staff AI.** `FightAlgo` choose the approach and attacks at the previous distance. Individual flags control the behavior of the lying target (`melee_down_tactics`), parrying under strokes and attack of the stunned (`melee_parry_ai`), dodging and charging people with one-handed weapons (`melee_ai_dodge`, `melee_ai_charge`). AI charge is limited to staff `FightAlgo`.
 - **Code and switches.** Contacts are considered in `collisionworld_melee.cpp`, the treatment of stroke and damage - in `npc_melee_shadow.cpp` and `npc_damage.cpp`Calculation of momentum, endurance and parrying - in `common/game/meleeimpact.*`, `meleestamina.*` and `meleeparry.*`. Flags are set in a `[GAME]` file `Gothic.ini`. [The Fich registry](features/engine-physics.md) lists switches and commands of test benchs.
 - **Checks.**  `check-physics`, `check-ragdoll`, `check-meleestamina` and `check-meleeparry` contracts, `melee-*` test benchs and double runs `melee_physics_bench.py`.  `melee-blade-shadow.jsonl` journal records contacts and their outcomes. `JIVAT_BODY_TRACE=1` adds gap measurements and feed steps.
+- [Two attackers and one target](#two-attackers-and-one-target) compares server contact history with current poses and checks client agreement.
 
 ## Details
 
@@ -55,7 +56,86 @@ Contacts of the blade, balance, endurance, protection, hero combat and native AI
 - In `JIVAT_BODY_TRACE=1`, the same journal adds `diagnostic`: target at the beginning of the swing, the nearest capsule relative to the reach of MAN in the first published active pose minimum gap of blade/body and its components forward/up/sideway, target indentation, slope and window completion. The window boundary times and the actual sample are recorded separately; absence of a sample is not replaced by an evaluation. Without tracing, geometric diagnostics is not considered.
 - Mac- `melee_physics_bench.py --hits-pair` pair keeps a constant lineup: 4 character walk, 3 test bench, 3 attack (`melee-physics steady`). The summary also contains the playing time and the number of attacks started: due to the standard limitation of the long frame to 50 ms, the previous phase switching over game time could give different loads for the same 30 from real time. It's a test bench setup, not a game clock change or animation.
 
+### Two attackers and one target
+
+The [M7 contract](../Jivat/tests/melee_network_contract.cpp) uses two scripted
+clients and a single authority. Build `check-melee-network` for the fixed-step
+comparison. With `JIVAT_ENABLE_NETWORK=ON` it also runs two Yojimbo guests on
+loopback. There is no change to offline play.
+
+The clients start their local 60 ms swing on input. Only the server queries
+`CollisionWorld`. It sweeps both ends of a blade against a body capsule and a
+door, uses `MeleeDodge::guard` and `MeleeParry::classify`, and applies the RPG
+melee damage multiplier to a 24-point base hit. The target starts at 100 HP.
+Impulse accumulates against the 75 kg posture threshold. A fall prevents
+further hits for 25 ticks in this fixture. A result slot per attacker and swing
+makes retries idempotent. The two simultaneous swings share a number and have
+distinct owners. The [shadow contract](../Jivat/tests/melee_shadow_contract.cpp)
+also checks a return sweep in the same attack and a wall on just one side.
+
+Each server sample contains the target capsule, both weapon sweeps, defence age
+and door state. Eight samples at 50 Hz retain the current step and seven prior
+steps (140 ms of lookback). Older commands expire. Rewind only the contact
+query. Apply the result once to current health. The control queries the same
+geometry at processing time and exists only for comparison.
+
+The matrix sends each edge three times. It compares RTT of 40 and 200 ms with
+and without periodic loss. A one-step reorder window allows for the first retry.
+Contact cannot precede the end of the windup. The control fight has zero delay
+and no loss. Count changed verdicts over eight attacks, including any differing
+block or parry in the disputed subset. Step timing includes pose generation,
+history writes, ordering, contact resolution and state capture. It excludes
+packet delivery, client animation and graphics. The active-step percentile
+covers steps with at least one new verdict. Full snapshots include health and
+the outcome of each attack.
+
+**Measured comparison.** Windows Release on an exclusive Ryzen, 100 fights per
+cell (35,900 server steps). Input drops count lost copies out of 24. Snapshot
+drops count both receivers. Each pair below is current pose → retained pose.
+
+| RTT | Input drops | Snapshot drops | Changed / 8 | Disputed | Active step p95, µs |
+|---:|---:|---:|---:|---:|---:|
+| 40 ms | 0 | 0 | 0 → 0 | 0 → 0 | 7.8 → 7.7 |
+| 40 ms | 4 | 71 / 716 | 0 → 0 | 0 → 0 | 7.5 → 7.5 |
+| 200 ms | 0 | 0 | 5 → 0 | 2 → 0 | 7.5 → 7.5 |
+| 200 ms | 4 | 71 / 708 | 5 → 0 | 2 → 0 | 7.6 → 7.6 |
+
+Each ring uses 1,792 bytes for this scene. The p95 across all steps was 0.1 µs
+in every cell, at timer resolution. The reference registered hit and fall
+together, block, parry, door stop, hit, fall and death. Both clients ended at
+zero target HP even when individual verdicts differed. Retain the history for
+the network path because it preserved all eight results at 200 ms. The
+current-pose path is confined to this regression comparison.
+
+The UDP run uses the [Island relay](../Jivat/tests/network_impairment.h).
+The server accepts the input tick and swing number for the scheduled attacker
+bound to each slot. A six-step hold after contact lets both peers retry before
+the server resolves simultaneous swings in player order. The clients discard
+stale snapshots and must agree with the zero-delay fight after convergence.
+Both guests received snapshot 355 with zero target HP and all eight reference
+outcomes. Each relay dropped 101 datagrams, reordered 99 and duplicated 99.
+
+Run the separate [RPG scene](../scripts/bench/melee-coop.bench) with
+`WORLD=NEWWORLD.ZEN JIVAT_BODY_TRACE=1 MELEE_BLADE_SHADOW=1 MELEE_PHYSICS_HITS=1 NPC_CHARACTER_VIRTUAL=1 scripts/bench.sh melee-coop OUT`.
+The hero and an externally controlled fighter face one bandit. The bench
+requests both ordinary attacks before the next animation step and records
+the native result. Compare the IDs from `melee_pair`, target HP and blade journal.
+
+In the offscreen run, both attackers started at 2,167 ms. At physics step
+134 the partner dealt 346 damage and the hero dealt 113 to NPC 290. Each
+connected once, reducing HP from 500 to 41 without hitting the other fighter.
+The fixture places each attacker 165 cm from the target. At shorter distances
+the follow-through could hit the partner. Friendly fire rules are unchanged.
+The animation monitor flagged five joint motion outliers (peak 49.2 cm).
+
+**Scope.** The recording runs in one RPG world. The network contract uses
+scripted geometry, fixed combat stats and a shared tick clock. It exercises
+posture loss and zero HP without simulating a full ragdoll or NPC AI. It does
+not roll back other world objects or synchronize arbitrary RPG saves.
+
 ## Plan and log
+
+- M7 (#2798) adds a [paired attack and contact history comparison](#two-attackers-and-one-target).
 
 - **2026-11-14 — revising techniques and the concept of shields.**  19–24 [port-plan](../reports/Боёвка%20No%20Rest%20for%20the%20Wicked%20на%20рельсах%20Готики.md#user-decisions) solutions: parrying needs its own response, the two-handed remains without rolling, the teacher gives special moves. Shields are not yet being implemented; the design, the standard and what the engine already knows [the concept of shields and weapons roles](../reports/Щиты%20и%20роли%20оружия.md). The `anim-strikes-look`, `melee-ai-look` and `quiver-rolls` test benchs were left without repost and push doubles, `anim-riposte-pair` removed.
 - **2026-11-14 — removed frontal riff and push shoulder hero and AI.** According to [user-decision 14.11.2026](../reports/Боёвка%20No%20Rest%20for%20the%20Wicked%20на%20рельсах%20Готики.md), both methods are not suitable for Gothic; code, four flags, switches, rules, contracts and logic test benchs removed. The behavior is consistent with the previous `melee_riposte=0`, `melee_ai_riposte=0`, `melee_barge=0`, `melee_ai_barge=0`: heavy armor forward gives a slow roll with a 40–390 ms window and a 30 price, a direct blow to the stunned remains normal with ×1,5, a back kick — ×3. Charge saves target slot and recharge 6000 ms. The [`melee-stunned-strike`](../scripts/bench/melee-stunned-strike.bench) test bench checks a slow roll and one usual frontal hit on a stunned. A possible future shield strike will require a separate implementation.

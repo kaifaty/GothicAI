@@ -212,6 +212,10 @@ printf '%s\n' "$binary" > "$out/source-binary.txt"
 mkdir -p "$out/reference"
 cp "$binary" "$out/reference/Gothic2Notr"
 cp "$converter" "$out/"
+# Frozen reference builds may predate the external importer.
+for tool in "${converter%/*}"/{gothic2-import,content-validate.py}; do
+  if [[ -f "$tool" ]]; then cp "$tool" "$out/"; fi
+done
 binary="$out/reference/Gothic2Notr"
 cat > "$out/game-wrapper.sh" <<'WRAPPER'
 #!/usr/bin/env bash

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Coroutine
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .chronicle import Chronicle, Fact
@@ -42,6 +43,20 @@ BLAME_TOOL = Tool(
         "additionalProperties": False,
     },
 )
+
+
+@dataclass
+class _BlameIndex:
+    branch: str | None = None
+    seq: int = 0
+    latest: dict[tuple[str, str], Fact] = field(default_factory=dict)
+    latest_by_npc: dict[str, dict[str, Fact]] = field(default_factory=dict)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.latest.clear()
+        self.latest_by_npc.clear()
 
 
 class Blame:
@@ -81,9 +96,43 @@ class Blame:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
+    def _sync_index(self) -> _BlameIndex | None:
+        if not isinstance(self.chronicle, Chronicle):
+            return None
+        idx = getattr(self, "_index", None)
+        if idx is None:
+            idx = self._index = _BlameIndex()
+        if idx.branch != self.chronicle.branch:
+            idx.reset(self.chronicle.branch)
+        branch, head, entries = self.chronicle.entries_since(idx.seq)
+        if branch != idx.branch or head < idx.seq:
+            idx.reset(branch)
+            branch, head, entries = self.chronicle.entries_since(0)
+            idx.branch = branch
+        for _, fact in entries:
+            kind = fact.get("fact")
+            if kind == "blamed":
+                key = (fact.get("npc", ""), fact.get("crime", ""))
+                idx.latest[key] = fact
+                idx.latest_by_npc.setdefault(key[0], {})[key[1]] = fact
+            elif kind == "blame_refuted":
+                key = (fact.get("npc", ""), fact.get("crime", ""))
+                previous = idx.latest.get(key)
+                if previous is not None and self._same(previous, fact):
+                    idx.latest.pop(key)
+                    by_npc = idx.latest_by_npc.get(key[0])
+                    if by_npc is not None:
+                        by_npc.pop(key[1], None)
+        idx.seq = head
+        return idx
+
     def beliefs(self, npc: str | None = None) -> list[Fact]:
         if not self.enabled:
             return []
+        if (idx := self._sync_index()) is not None:
+            if npc is None:
+                return list(idx.latest.values())
+            return list(idx.latest_by_npc.get(npc.upper(), {}).values())
         latest: dict[tuple[str, str], Fact] = {}
         for fact in self.chronicle.facts():
             key = (fact.get("npc", ""), fact.get("crime", ""))
@@ -96,6 +145,10 @@ class Blame:
         return [f for f in latest.values() if npc is None or f["npc"] == npc.upper()]
 
     def active(self, npc: str, crime: str) -> Fact | None:
+        if not self.enabled:
+            return None
+        if (idx := self._sync_index()) is not None:
+            return idx.latest.get((npc.upper(), crime))
         return next((f for f in self.beliefs(npc) if f["crime"] == crime), None)
 
     @staticmethod

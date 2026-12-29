@@ -12,7 +12,7 @@
                                         profile, Inworld key (hidden input), ChatGPT sign-in
     gothic-launcher setup --check       what is still missing before `up`, in plain Russian
     gothic-launcher check [DIR]         check the ready base or installation, without provider requests
-    gothic-launcher prepare [DIR]       prepare the base and videos, without starting services or game
+    gothic-launcher prepare [DIR] [--game GAME]    prepare content without starting services or game
     gothic-launcher control             the launcher window's link to the core (see control.py)
     gothic-launcher play                Ryzen desktop session (also used by the terminal fallback)
 
@@ -51,6 +51,7 @@ from .commands import (
     preparation,
     prepared_game_environment,
     repo_dir,
+    resolve_content,
     services,
     storygraph_tool,
     tools,
@@ -115,7 +116,7 @@ def _up(args: argparse.Namespace, session: SessionFile) -> int:
         session=session,
         echo=_echo if args.verbose else None,
         preparation=(
-            preparation(layout.game_bin, layout.game_dir, log_dir, game_proc.env) if game_proc else None
+            preparation(layout.game_bin, layout.game_dir, log_dir, game_proc.env, repo=layout.repo) if game_proc else None
         ),
         continue_after_prepare=args.continue_ and layout.standalone_game is None,
     )
@@ -185,12 +186,27 @@ def prepare(args: argparse.Namespace) -> int:
     config = _config()
     if args.dir is not None:
         config.settings.game.dir = args.dir
-    layout = find_layout(config)
-    log_dir = new_log_dir()
-    sup = Supervisor(
-        [], None, log_dir, print_event,
-        preparation=preparation(layout.game_bin, layout.game_dir, log_dir, layout.game_env),
-    )
+    source = config.settings.game.dir
+    if args.game or (source is not None and (source / "manifest.json").is_file()):
+        # A provider or an SDK package does not need a Gothic II installation or a native catalog.
+        if source is None:
+            raise LaunchError("specify a source directory or set game.dir")
+        repo = repo_dir(config)
+        binary = config.settings.paths.game_bin
+        if binary is None:
+            if repo is None:
+                raise LaunchError("set paths.game_bin or paths.repo to locate content-convert")
+            binary = default_game_bin(repo)
+        converter = content_converter(binary.absolute())
+        if not converter.is_file() or not os.access(converter, os.X_OK):
+            raise LaunchError(f"missing executable converter: {converter}")
+        log_dir = new_log_dir()
+        proc = resolve_content(converter, source.absolute(), log_dir, game=args.game, repo=repo)
+    else:
+        layout = find_layout(config)
+        log_dir = new_log_dir()
+        proc = preparation(layout.game_bin, layout.game_dir, log_dir, layout.game_env, repo=layout.repo)
+    sup = Supervisor([], None, log_dir, print_event, preparation=proc)
     return asyncio.run(_run(sup))
 
 
@@ -665,7 +681,8 @@ def main() -> None:
     p = sub.add_parser("check", help="check the ready game base or installation without provider requests")
     p.add_argument("dir", nargs="?", type=Path, help="game settings directory (default: game.dir)")
     p = sub.add_parser("prepare", help="prepare the game base and videos without starting game or services")
-    p.add_argument("dir", nargs="?", type=Path, help="game directory (default: game.dir)")
+    p.add_argument("dir", nargs="?", type=Path, help="installation or SDK package (default: game.dir)")
+    p.add_argument("--game", choices=("gothic1", "gothic2", "gothic3"), help="source game for the importer")
 
     p = sub.add_parser(
         "setup", help="first run: game folder, remote-only profile, Inworld key, ChatGPT sign-in"

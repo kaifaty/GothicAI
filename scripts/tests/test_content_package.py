@@ -102,3 +102,98 @@ def test_gothic2_package(tmp_path):
     assert child["parent"] == parent["id"] == "gothic2:demo.zen/test/17"
     assert parent["transform"][12:15] == [-2, 0, 7]
     assert child["transform"][12:15] == [-2, 0, 0]
+
+
+def check_providers(binary, root):
+    """Run directly with a built content-convert. Only the importers are synthetic."""
+    from concurrent.futures import ThreadPoolExecutor
+    import os
+
+    tools = root / "Утилиты SDK"
+    tools.mkdir()
+    converter = shutil.copy(binary, tools / "content-convert")
+    shutil.copy(binary.with_name("content-validate.py"), tools)
+    cache = root / "Кэш"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("JIVAT_")}
+    env["JIVAT_BASE_CACHE"] = str(cache)
+
+    def resolve(source, *options, command="resolve", error=None):
+        result = subprocess.run(
+            [converter, command, source, *options], cwd=root, env=env,
+            capture_output=True, encoding="utf-8", timeout=30,
+        )
+        if error is not None:
+            assert result.returncode == 1 and not result.stdout, result
+            assert error in result.stderr, result.stderr
+            return
+        assert result.returncode == 0, result.stderr
+        path = Path(result.stdout.rstrip("\n"))
+        assert path.is_absolute() and result.stdout == f"{path}\n", result.stdout
+        return path
+
+    first = root / "Старый лагерь & башня"
+    (first / "System").mkdir(parents=True)
+    (first / "System/Gothic.exe").touch()
+    third = root / "Trelis"
+    third.mkdir()
+    (third / "Gothic3.exe").touch()
+    author = shutil.copytree(CONTENT / "example", root / "Author")
+    (author / "card.txt").rename(author / "report.json")
+    manifest = author / "manifest.json"
+    manifest.write_text(manifest.read_text().replace("card.txt", "report.json"))
+    assert resolve(author) == author
+    resolve(first, error="gothic1-import")
+
+    for game in ("gothic1", "gothic3"):
+        importer = tools / (game + "-import")
+        importer.write_text("""#!/usr/bin/env python3
+import hashlib, json, os, signal, sys
+from pathlib import Path
+
+program, kind, source, stage = sys.argv
+assert kind == "package" and Path(source).is_dir()
+out = Path(stage)
+assert out.is_dir() and not any(out.iterdir())
+mode = os.environ.get("TEST_RESULT", "complete")
+game = Path(program).name.split("-")[0]
+report = json.dumps(dict(schema=1, game=game, kind=kind, status="complete")).encode()
+(out / "report.json").write_bytes(report)
+print("preparing", file=sys.stderr)
+if mode == "interrupt":
+    os.kill(os.getpid(), signal.SIGTERM)
+if mode == "fail":
+    sys.exit(9)
+digest = hashlib.sha256(report).hexdigest() if mode != "corrupt" else "0" * 64
+resource = dict(id="sample:report", path="report.json", codec="application/json", sha256=digest)
+manifest = dict(schema=1, coordinates="right-handed-y-up-cm", locales=[], resources=[resource],
+                templates=[], instances=[], extensions=[])
+(out / "manifest.json").write_text(json.dumps(manifest))
+print(json.dumps(dict(schema=1, game=game, kind=kind, status="diagnostic")) if mode == "diagnostic"
+      else report.decode())
+""", encoding="utf-8")
+        importer.chmod(0o755)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        package, other = workers.map(resolve, [first, first])
+    assert package == other == resolve(first, command="resolve-base")
+    assert package.parent == cache / "packages/gothic1"
+    assert resolve(third).parent == cache / "packages/gothic3"
+    (first / "Gothic3.exe").touch()
+    resolve(first, error="ambiguous")
+    assert resolve(first, "--game", "gothic1") == package
+    resolve(first, "--game", "gothic1", command="resolve-videos", error="Gothic II")
+
+    for mode, error in (("interrupt", "interrupted"), ("fail", "code 9"),
+                        ("diagnostic", "diagnostic"), ("corrupt", "manifest.json")):
+        env["TEST_RESULT"] = mode
+        resolve(first, "--game", "gothic1", error=error)
+        assert list(package.parent.iterdir()) == [package]
+        assert resolve(package) == package  # validates without running a provider
+    resolve(package, "--game", "gothic3", error="incompatible")
+
+
+if __name__ == "__main__":
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory() as directory:
+        check_providers(Path(sys.argv[1]).resolve(), Path(directory).resolve())

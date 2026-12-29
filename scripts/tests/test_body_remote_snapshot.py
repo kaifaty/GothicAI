@@ -191,7 +191,7 @@ def prepare(remote, task_name, suite):
         prepare(remote, "body-api", "body_api_suite.py")
     task = remote["home"] / "gothic-ai" / task_name
     source = task / "source"
-    for directory in ("Jivat", "converters/zengin", "sdk/content/native", "assets/engine-core/fonts",
+    for directory in ("Jivat", "converters/zengin", "sdk/content/native", "converters/gothic2", "assets/engine-core/fonts",
                       "scripts/bench", "evals/npc-body"):
         (source / directory).mkdir(parents=True)
     (source / "scripts" / suite).write_text(SUITE)
@@ -201,6 +201,8 @@ def prepare(remote, task_name, suite):
     (source / "Jivat/native.cpp").write_text("v1")
     (source / "converters/zengin/adapter.cpp").write_text("v1")
     (source / "sdk/content/native/codec.cpp").write_text("v1")
+    (source / "converters/gothic2/main.cpp").write_text("v1")
+    (source / "sdk/content/validate.py").write_text("v1")
     for name in ("body-api.bench", "body-observe.bench", "body-melee.bench", "body-headless-senses.bench", "body-arena.bench"):
         (source / "scripts/bench" / name).write_text("v1")
     for name in ("body-api-v1.json", "body-observe-v1.json", "melee-v1.json", "body-arena-v1.json", "body-trajectories-v1.json"):
@@ -215,6 +217,8 @@ def prepare(remote, task_name, suite):
         path = build / "jivat" / name
         path.write_text("v1")
         path.chmod(0o755)
+    executable(build / "jivat/gothic2-import", "")
+    (build / "jivat/content-validate.py").write_text("v1")
     executable(build / "jivat/content-convert", '''import json
 import os
 from pathlib import Path
@@ -259,6 +263,11 @@ def test_queued_body_suite_runs_archived_snapshot_after_sync(remote, script, act
             assert archive.extractfile("scripts/" + suite).read().decode() == SUITE
             assert archive.extractfile("converters/zengin/adapter.cpp").read() == b"v1"
             assert archive.extractfile("sdk/content/native/codec.cpp").read() == b"v1"
+            if script == "body-headless-remote.sh":
+                assert archive.extractfile("converters/gothic2/main.cpp").read() == b"v1"
+                assert archive.extractfile("sdk/content/validate.py").read() == b"v1"
+                assert os.access(out / "reference/gothic2-import", os.X_OK)
+                assert (out / "reference/content-validate.py").read_text() == "v1"
             assert archive.extractfile("evals/npc-body/" + config).read() == b"v1"
         # The real sync heredoc must permit another run in this workspace;
         # executing this queued run is safe because its inputs are frozen.

@@ -796,6 +796,9 @@ if '--build' in args:
         if target == 'content-convert':
             output.write_text('#!/bin/sh\nexit 0\n')
             output.chmod(0o755)
+            output.with_name('gothic2-import').touch()
+            output.with_name('gothic2-import').chmod(0o755)
+            output.with_name('content-validate.py').touch()
             continue
         output.write_text('#!/usr/bin/env python3\nimport os, sys\nfrom pathlib import Path\n'
                           'Path(os.environ["TEST_GAME_PATH"]).write_text(str(Path(sys.argv[0]).resolve()))\n'
@@ -2070,7 +2073,9 @@ build_storygraph "$TEST_ROOT/worktree" "'''+self.story_digest+r'''"
                             (self.cache / 'storygraph' / self.story_digest, 'storygraph')]:
             self.assertTrue(os.access(entry / name, os.X_OK))
         self.assertEqual((self.cache / self.engine_digest / 'runtime.dat').read_text(), 'runtime')
-        self.assertTrue(os.access(self.cache / self.engine_digest / 'content-convert', os.X_OK))
+        for name in ('content-convert', 'gothic2-import'):
+            self.assertTrue(os.access(self.cache / self.engine_digest / name, os.X_OK))
+        self.assertTrue((self.cache / self.engine_digest / 'content-validate.py').is_file())
         self.assertTrue((self.state / 'build/jivat/Gothic2Notr').exists())
         self.assertTrue((self.state / 'storygraph-build/storygraph').exists())
 
@@ -2205,6 +2210,7 @@ remote() { "$@"; }
     def test_storygraph_digest_tracks_engine_and_converter_sources(self):
         # Both builds depend on Jivat, ZenGin, the content SDK and scripts/convert.
         inputs = ['Jivat/ai_bridge/storygraph/main.cpp', 'Jivat/common/basestore.cpp',
+                  'converters/gothic2/main.cpp', 'sdk/content/validate.py',
                   'converters/zengin/vendor/ZenKit/src/Archive.cc', 'converters/zengin/baseimport.cpp',
                   'sdk/content/native/common/baseidentity.cpp', 'sdk/content/native/common/utils/utf8.h',
                   'Jivat/game/main.cpp', 'scripts/convert/main.cpp', 'scripts/ryzen-build.sh',
