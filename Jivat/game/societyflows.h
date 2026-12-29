@@ -46,7 +46,7 @@ struct SupplyTotals {
 class FlowReport {
   using F = SocialFlows;
   struct Column { const char* name; int64_t F::* value; };
-  static constexpr Column columns[] = {
+  static constexpr Column fields[] = {
       {"job_offers",&F::jobOffers},
       {"job_started",&F::jobStarted},
       {"job_done",&F::jobDone},
@@ -176,7 +176,9 @@ class FlowReport {
       {"reserve_out",&F::reserveOut},
       {"reserve_lost",&F::reserveLost},
       {"reserve_stolen",&F::reserveStolen},
+      {"cooked",&F::cooked},
     };
+  std::span<const Column> columns = fields;
 
   struct Stocks {
     int64_t gold, food, goods, cargo, shop;
@@ -242,7 +244,7 @@ class FlowReport {
                   -f.foodEaten-f.shopMeals-f.agedUnits-f.overflowUnits-f.closedUnits;
       losses += f.cargoSpoiled+f.lotSpoiled;
       classified += f.lostRawNoAttempt+f.lostRawCapacity+f.lostRawPrice+f.lostRawOther;
-      converted += f.convertedLots-f.cargoSold-f.peerSold-f.consignedSales;
+      converted += f.convertedLots-f.cargoSold-f.peerSold-f.consignedSales-f.cooked;
       }
     std::vector<Dates> dates(sim.flows.size());
     for(const auto& [key,units]:s.foodDates) {
@@ -281,6 +283,8 @@ class FlowReport {
                 << ',' << durations.hungry[i] << ',' << durations.worked[i] << ',' << durations.gathered[i];
       for(auto c:columns)
         residents << ',' << sim.flows[i].*c.value;
+      if(!durations.hungryCargo.empty())
+        residents << ',' << durations.hungryCargo[i];
       residents << '\n';
       }
     }
@@ -449,6 +453,8 @@ class FlowReport {
     FlowReport(Sim& sim, const std::filesystem::path& dir)
       : out(dir/"society-flows.csv",std::ios::binary), durations(sim),
         treasury(sim.s.social.treasuryGold), poorDays(sim.world->npcs.size()), activity(poorDays.size()) {
+      if(sim.hearthKind==NoKind)
+        columns = columns.first(columns.size()-1);
       out.exceptions(std::ios::failbit | std::ios::badbit);
       duty.exceptions(std::ios::failbit | std::ios::badbit);
       duty.open(dir/"society-duty.csv",std::ios::binary);
@@ -476,6 +482,8 @@ class FlowReport {
                      "poor_7d,critical_person_sec,work_sec,forage_sec";
         for(auto c:columns)
           residents << ',' << c.name;
+        if(!durations.hungryCargo.empty())
+          residents << ",critical_cargo_sec";
         residents << '\n';
         market << "elapsed,npc,kind,gold,home_gold,food,home_food,cargo,critical,anchored,shops,closed,"
                   "hostile,remote,no_route,too_far,stocked,price,travel,meal_offers,sale_offers,full,broke,"
@@ -565,7 +573,7 @@ class FlowReport {
               throw std::runtime_error("supply order mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
             }
           if(now.gold!=before.gold+f.goldDelta() || now.food!=before.food+f.foodDelta() ||
-             now.cargo!=before.cargo+f.harvested-f.cargoSold-f.cargoSpoiled-f.peerSold-f.deposited+f.returned || now.cargo>now.goods ||
+             now.cargo!=before.cargo+f.harvested-f.cooked-f.cargoSold-f.cargoSpoiled-f.peerSold-f.deposited+f.returned || now.cargo>now.goods ||
              now.goods!=before.goods+f.goodsDelta() || now.shop!=before.shop+f.shopDelta())
             throw std::runtime_error("flow mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
           expected += f.treasuryDelta(config.strictEconomy);

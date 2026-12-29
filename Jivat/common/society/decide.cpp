@@ -477,6 +477,8 @@ void release(Sim& sim, uint32_t npc) {
         sim.flows[npc].foragePartialSec += worked;
       }
     }
+  if(act->kind==sim.hearthKind && !sim.cooking.empty())
+    finishCooking(sim,npc,act->begin>=0 && s.now-act->begin>=3600 && s.now>=act->end);
   auto& h = holders(s,OptionType(act->type),act->object,act->point);
   if(h==0)
     throw std::logic_error("society core: a reservation is released twice");
@@ -591,6 +593,8 @@ void startChosen(Sim& sim, uint32_t npc, const Option& o) {
   cancelActivity(s,npc);
   s.deferred[npc]  = 0;
   const uint32_t freed = releaseRoutine(sim,npc);
+  if(o.kind==sim.hearthKind && !sim.cooking.empty())
+    beginCooking(sim,npc,o.travel);
   ++holders(s,o.type,o.object,o.point);
   const auto target=targetOf(o.type,o.object,o.point);
   sim.places.addChosen(target,npc);
@@ -1529,7 +1533,9 @@ void arrivedChosen(Sim& sim, uint32_t npc) {
   const Time dur = duration(sim,npc,act->kind,s.state[npc],levels,anchored,full);
   act->end    = toSimTime(s.now+dur);
   act->finish = uint8_t(!full ? FinishReason::MaxTime : anchored ? FinishReason::AboveLow : FinishReason::Setpoint);
-  act->minEnd = toSimTime(s.now+std::min(dec(sim).minDwell,dur));
+  // A routine recheck during the walk must not cancel the reserved hour.
+  act->minEnd = act->kind==sim.hearthKind && !sim.cooking.empty() ? act->end :
+                toSimTime(s.now+std::min(dec(sim).minDwell,dur));
   scheduleActivity(sim,npc);
   }
 
@@ -1712,7 +1718,9 @@ void applyChoices(Sim& sim, std::span<const Choice> choices) {
     // A place taken since the menu was made (by an earlier row of this batch): a chosen activity goes on; otherwise
     // the NPC is asked again at this second, with the menu as it is now.
     const uint32_t own = s.routineTarget[npc]==targetOf(o.type,o.object,o.point) ? 1u : 0u;
-    if(uint32_t(holders(s,o.type,o.object,o.point))-own>=sim.world->config.objectKinds.capacity[o.kind]) {
+    // An earlier buyer in this batch can also have taken the last ingredient.
+    if(uint32_t(holders(s,o.type,o.object,o.point))-own>=sim.world->config.objectKinds.capacity[o.kind] ||
+       (o.kind==sim.hearthKind && !sim.cooking.empty() && !canCook(sim,npc,o.point,o.travel))) {
       emit(sim,EventKind::ActionFailed,npc,uint8_t(FailReason::Taken),o.kind,o.point,o.object);
       if(mode!=Mode::Chosen)
         ask(sim,npc,rows.cause[r]);
@@ -2130,6 +2138,11 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
       if(plan.enabled && plan.work>0) {
         const auto work = detail::cachedNeedIndex(w,w.socialIdx.needWork,"work");
         score += plan.adjust(o,work<n && detail::fills(w,o.state,work));
+        }
+      if(o.kind==sim.hearthKind && !sim.cooking.empty()) {
+        // Value future food against the grower's remembered sale bid.
+        const double hunger = 1.0-now[w.socialIdx.needFood];
+        score += 1.35*hunger*hunger-0.08*detail::bestSupplyBid(sim,npc,false);
         }
       if(socialEnabled(sim) && w.config.objectKinds.id[o.kind]=="forage")
         score -= 0.35;

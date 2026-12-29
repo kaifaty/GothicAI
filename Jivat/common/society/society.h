@@ -1322,7 +1322,14 @@ struct MealTrip {
   Time seen=0, age=-1;
   };
 
+struct Cooking {
+  int64_t removed=0;
+  Time born=0;
+  };
+
 struct Sim {
+  uint16_t hearthKind=NoKind;
+  std::vector<Cooking> cooking;
   // Optional day-runner experiments, disabled by empty vectors.
   std::vector<uint8_t> civicSellers;
   std::vector<Time> nextRelief;
