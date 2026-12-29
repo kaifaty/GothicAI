@@ -111,7 +111,10 @@ def main():
     parser.add_argument("--hearth", choices=("control", "cook"), help="experimental override")
     parser.add_argument("--pantry", choices=("control", "solo"), help="experimental override")
     parser.add_argument("--field-shift", action="store_true", help="pay for field time instead of delivery")
+    parser.add_argument("--shift-pay", choices=("cash", "food", "mixed"), help="compare two-meal wages")
     args = parser.parse_args()
+    if args.shift_pay and not args.field_shift:
+        parser.error("--shift-pay requires --field-shift")
     if args.profile != "experimental" and (args.hearth or args.pantry or args.field_shift):
         parser.error("only --profile experimental accepts overrides")
     paired = args.profile == "paired"
@@ -126,6 +129,8 @@ def main():
             options.extend(["--" + name, value])
         if args.field_shift:
             options.append("--field-shift")
+            if args.shift_pay:
+                options.extend(["--shift-pay", args.shift_pay])
     if not 1 <= args.days <= 365:
         parser.error("days must be in 1..365")
     args.out.mkdir(parents=True, exist_ok=False)
@@ -149,7 +154,8 @@ def main():
                     for result in summarize(folder / "society-flows.csv", seed, layout, mode, args.days):
                         if not paired:
                             result.update(profile=args.profile, hearth=rules.get("hearth", "off"),
-                                          pantry=rules.get("pantry", "off"), field_shift=args.field_shift)
+                                          pantry=rules.get("pantry", "off"), field_shift=args.field_shift,
+                                          shift_pay=args.shift_pay or ("bid" if args.field_shift else "delivery"))
                             result.update({k: files["config.json"]["social"][k] for k in (
                                 "market_exchange", "economic_memory", "households", "private_hiring",
                                 "harvest_contracts", "supply_orders", "food_reserve")})

@@ -752,9 +752,38 @@ void settleShift(Sim& sim, uint32_t worker) {
   ss.privateJobs.erase(worker);
   ss.hiredWorker.erase(shop);
   recordFlow(sim,worker,complete ? &SocialFlows::jobDone : &SocialFlows::jobLapsed);
+  int paid = int(job.wage*job.worked/FieldHour);
+  if(sim.shiftRations) {
+    // The cash guarantee covers fractional earnings, expiry and a full pack.
+    const auto& cfg = sim.world->config.social;
+    int delivered = 0;
+    for(auto unit:sim.shiftEscrow.at(worker)) {
+      if(cfg.foodLifetime && sim.s.now-unit.born>=cfg.foodLifetime) {
+        recordFlow(sim,shop,&SocialFlows::foodSpoiled);
+        recordFlow(sim,shop,&SocialFlows::agedUnits);
+        traceJob(sim,worker,shop,"ration_expired");
+        } else if(paid>=cfg.baseMealPrice && ss.foodStock[worker]<16) {
+        detail::addPayRation(sim,worker,unit);
+        ++ss.foodStock[worker];
+        ++delivered;
+        paid -= cfg.baseMealPrice;
+        } else if(ss.foodStock[shop]<16) {
+        detail::addFood(sim,Store::Personal,shop,unit);
+        ++ss.foodStock[shop];
+        } else {
+        recordFlow(sim,shop,&SocialFlows::foodSpoiled);
+        recordFlow(sim,shop,&SocialFlows::overflowUnits);
+        }
+      }
+    sim.shiftEscrow.erase(worker);
+    if(delivered) {
+      recordFlow(sim,shop,&SocialFlows::jobFoodOut,delivered);
+      recordFlow(sim,worker,&SocialFlows::jobFoodIn,delivered);
+      traceJob(sim,worker,shop,"ration_paid",job.worked,delivered);
+      }
+    }
   if(!job.worked)
     return;
-  const int paid = int(job.wage*job.worked/FieldHour);
   ss.gold[worker] += paid;
   ss.gold[shop] += job.wage-paid;
   recordFlow(sim,worker,&SocialFlows::jobCoinIn,paid);
@@ -1102,7 +1131,8 @@ void reviewSupply(Sim& sim, uint32_t shop, Time deadline) {
     return;
   firstFlowEvent(sim,shop,&SocialFlows::shortageAt);
   firstFlowEvent(sim,shop,&SocialFlows::detectedAt);
-  const int wage = std::clamp(goodsPrice(sim,shop),1,int(HireMax-HireBase));
+  const int wage = sim.matchedPay ? 2*sim.world->config.social.baseMealPrice :
+                   std::clamp(goodsPrice(sim,shop),1,int(HireMax-HireBase));
   traceJob(sim,shop,shop,"demand",0,wage);
   if(ss.gold[shop]<2*wage) {
     traceJob(sim,shop,shop,"unfunded",0,wage);
@@ -1149,6 +1179,7 @@ void runDailyMaintenance(Sim& sim) {
         collectTax(sim,i,(ss.gold[i]-reserve)/4);
       // Preserve two personal rations. Excess perishables spoil daily, tools wear weekly.
       if(!cfg.foodLifetime && ss.foodStock[i]>2) {
+        takeFood(sim,Store::Personal,i);
         --ss.foodStock[i];
         recordFlow(sim,i,&SocialFlows::foodSpoiled);
         }
@@ -1564,6 +1595,11 @@ int jobWage(Sim& sim, uint32_t worker, uint32_t shop, bool observe=false) {
         traceJob(sim,worker,shop,"blocked_cargo",0,it->second.wage);
       return -1;
       }
+    if(ss.foodStock[shop]<sim.shiftRations) {
+      if(observe)
+        traceJob(sim,worker,shop,"ration_short",0,sim.shiftRations);
+      return -1;
+      }
     return it->second.wage;
     }
   if(ss.foodCargo[worker])
@@ -1589,6 +1625,10 @@ bool privateTrade(Sim& sim, uint32_t worker, uint32_t shop, uint8_t terms) {
     const auto deadline = sim.s.now+JobTerm;
     ss.privateJobs.emplace(worker,PrivateJob{shop,wage,deadline,0});
     ss.hiredWorker.emplace(shop,worker);
+    for(int k=0;k<sim.shiftRations;++k) {
+      sim.shiftEscrow[worker].push_back(takeFood(sim,Store::Personal,shop));
+      --ss.foodStock[shop];
+      }
     pushSocial(sim,deadline,worker);
     traceJob(sim,worker,shop,"hired",0,wage);
     if(ss.foodCargo[worker])
@@ -3817,6 +3857,10 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       o.payloadSlot = delivery ? uint8_t(DeliverJob) : uint8_t(HireBase+wage);
       o.goldDelta = int16_t(wage);
       o.foodDelta = wage==0;
+      if(sim.shiftRations) {
+        o.foodDelta = sim.shiftRations;
+        o.goldDelta = int16_t(wage-sim.shiftRations*cfg.baseMealPrice);
+        }
       if(pushOpt(o,true,econUsed,4)) {
         traceJob(sim,npc,shop,delivery ? "delivery_offer" : "offer",o.travel,wage);
         if(!delivery && ss.foodCargo[npc])

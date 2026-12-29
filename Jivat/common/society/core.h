@@ -11,6 +11,7 @@ namespace detail {
 void expireFood(Sim&);
 FoodUnit takeFood(Sim&,FoodStore,uint32_t);
 void addFood(Sim&,FoodStore,uint32_t,FoodUnit,int count=1);
+void addPayRation(Sim&,uint32_t worker,FoodUnit);
 void moveFood(Sim&,FoodStore,uint32_t,FoodStore,uint32_t,int count=1,int yield=1);
 void checkTravelerFood(const Sim&,const Traveler&);
 

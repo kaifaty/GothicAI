@@ -258,6 +258,8 @@ class FlowReport {
       if(key.first==FoodStore::Shelf)
         d.shelfAge = sim.s.now-units.front().born;
       }
+    for(const auto& held:sim.shiftEscrow)
+      portions -= int64_t(held.second.size());
     if(portions || losses!=classified || converted)
       throw std::runtime_error("food balance mismatch at day "+std::to_string(day));
     for(uint32_t i=0; i<sim.flows.size(); ++i) {
@@ -567,6 +569,12 @@ class FlowReport {
           }
         if(homeGold!=0 || homeFood!=0)
           throw std::runtime_error("household flow mismatch at day "+std::to_string(day));
+        for(const auto& [key,owners]:sim.rationOwners) {
+          const auto& ss = sim.s.social;
+          const auto stock = key.first==FoodStore::Personal ? ss.foodStock.at(key.second) : ss.homes.at(key.second).food;
+          if(owners.size()!=stock)
+            throw std::runtime_error("ration trace mismatch at day "+std::to_string(day));
+          }
         if(jobs!=int64_t(sim.s.social.privateJobs.size()) || wages!=0 || rations!=0)
           throw std::runtime_error("private employment mismatch at day "+std::to_string(day));
         int64_t pending = 0;
@@ -579,7 +587,13 @@ class FlowReport {
         for(uint32_t i=0; i<sim.flows.size(); ++i) {
           const auto& f = sim.flows[i];
           const auto& before = opening[i];
-          const Stocks now(sim.s.social,i);
+          Stocks now(sim.s.social,i);
+          // A withheld ration still belongs to the employer until payday.
+          if(sim.shiftRations) {
+            const auto& hired = sim.s.social.hiredWorker;
+            if(auto it=hired.find(i); it!=hired.end())
+              now.food += int64_t(sim.shiftEscrow.at(it->second).size());
+            }
           if(config.supplyOrders) {
             const SupplyTotals actual(sim.s.social,i);
             if(f.orderLocked-f.orderRefund-f.orderPaid!=actual.escrow || f.orderPaid>f.jobCoinOut ||

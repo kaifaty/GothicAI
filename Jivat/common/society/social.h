@@ -474,6 +474,7 @@ enum class FoodStore : uint8_t { Personal, Cargo, Shelf, Home, Reserve, Consigne
 struct FoodUnit {
   Time born = 0;
   uint8_t attempts = 0; // attempted, capacity refused, quote unaffordable
+  uint32_t payee = 0xFFFFFFFFu; // Stand-only provenance, never used for decisions or checkpoints.
   };
 
 // Dense packed flat hash map with power-of-2 bucket table and Knuth Algorithm R backward-shift deletion.
