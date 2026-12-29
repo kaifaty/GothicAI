@@ -144,6 +144,13 @@ namespace {
       }
     }
 
+  bool portCanFlow(const WaterVolumes::Port& port) noexcept {
+    if(!port.enabled || !std::isfinite(port.radius) || port.radius <= 0.f || !isFiniteVec3(port.pos))
+      return false;
+    return sanitizeFlowVec3(port.flow).quadLength() > 0.f ||
+           sanitizeFiniteClamp(port.rate, 0.f, WaterVolumes::kMaxPortRateCmS, 0.f) > 0.f;
+    }
+
   bool containsPadded(const WaterVolumes::Body& b, const Tempest::Vec3& posCm) {
     constexpr float padXZ = 100.f;
     constexpr float padY  = 200.f;
@@ -200,6 +207,7 @@ void WaterVolumes::clear() {
   sinkBodyIndices_.clear();
   bodySourceIndices_.clear();
   bodySinkIndices_.clear();
+  bodyMayFlow_.clear();
   stepNetRates_.clear();
   stepPersistentDrivers_.clear();
   ++structureRevision_;
@@ -218,6 +226,7 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
   bodyDefaults_.resize(bodies_.size());
   bodySourceIndices_.assign(bodies_.size(), {});
   bodySinkIndices_.assign(bodies_.size(), {});
+  bodyMayFlow_.assign(bodies_.size(), uint8_t{0});
   stepNetRates_.assign(bodies_.size(), 0.0);
   stepPersistentDrivers_.assign(bodies_.size(), uint8_t{0});
 
@@ -276,6 +285,9 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
       bodySinkIndices_[it->second].push_back(i);
       }
     }
+
+  for(size_t i = 0; i < bodies_.size(); ++i)
+    updateBodyFlowFlag(i);
   }
 
 void WaterVolumes::step(float dtSec) {
@@ -338,7 +350,38 @@ void WaterVolumes::step(float dtSec) {
     }
   }
 
+void WaterVolumes::updateBodyFlowFlag(size_t bodyIdx) {
+  if(bodyIdx >= bodies_.size())
+    return;
+  if(bodyMayFlow_.size() != bodies_.size())
+    bodyMayFlow_.assign(bodies_.size(), uint8_t{0});
+  uint8_t mayFlow = sanitizeFlowVec3(bodies_[bodyIdx].flow).quadLength() > 0.f ? 1u : 0u;
+  if(mayFlow == 0u) {
+    for(const size_t srcIdx : bodySourceIndices_[bodyIdx]) {
+      if(portCanFlow(sources_[srcIdx])) {
+        mayFlow = 1u;
+        break;
+        }
+      }
+    }
+  if(mayFlow == 0u) {
+    for(const size_t snkIdx : bodySinkIndices_[bodyIdx]) {
+      if(portCanFlow(sinks_[snkIdx])) {
+        mayFlow = 1u;
+        break;
+        }
+      }
+    }
+  bodyMayFlow_[bodyIdx] = mayFlow;
+  }
+
+bool WaterVolumes::bodyMayFlow(size_t bodyIdx) const noexcept {
+  return bodyIdx < bodyMayFlow_.size() && bodyMayFlow_[bodyIdx] != 0u;
+  }
+
 Tempest::Vec3 WaterVolumes::computeFlowAt(size_t bodyIdx, const Tempest::Vec3& posCm) const {
+  if(bodyIdx >= bodies_.size() || (bodyIdx < bodyMayFlow_.size() && bodyMayFlow_[bodyIdx] == 0u))
+    return {};
   Tempest::Vec3 accum = sanitizeFlowVec3(bodies_[bodyIdx].flow);
   for(const size_t srcIdx : bodySourceIndices_[bodyIdx])
     addPortContribution(sources_[srcIdx], false, posCm, accum);
@@ -627,8 +670,10 @@ bool WaterVolumes::setBodyFlow(std::string_view id, const Tempest::Vec3& flow,
     b->persistent = *persistent;
     changed = true;
     }
-  if(changed)
+  if(changed) {
     b->revision = ++revision_;
+    updateBodyFlowFlag(size_t(b - bodies_.data()));
+    }
   return true;
   }
 
@@ -713,8 +758,10 @@ bool WaterVolumes::setPortState(bool isSink, std::string_view id,
     }
   if(changed) {
     const uint64_t nextRev = ++revision_;
-    if(bodyIdx < bodies_.size())
+    if(bodyIdx < bodies_.size()) {
       bodies_[bodyIdx].revision = nextRev;
+      updateBodyFlowFlag(bodyIdx);
+      }
     }
   return true;
   }
@@ -755,8 +802,10 @@ bool WaterVolumes::resetBody(std::string_view id, bool immediate, std::optional<
     b.level = b.defaultLevel;
     changed = true;
     }
-  if(changed)
+  if(changed) {
     b.revision = ++revision_;
+    updateBodyFlowFlag(i);
+    }
   return true;
   }
 

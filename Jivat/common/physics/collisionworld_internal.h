@@ -171,6 +171,7 @@ struct CollisionWorld::CollisionBody::DynamicsAux {
   uint64_t                 nextNoiseStep = 0;
   uint64_t                 nextSplashStep = 0;
   uint64_t                 itemWakeUntilStep = 0;
+  uint64_t                 waterFlowProbeRev = 0;
   float                    buoyancyFraction = 0.f;
   float                    waterRestTime = 0.f;
   float                    waterY = 0.f;
@@ -196,6 +197,7 @@ struct CollisionWorld::BuoyancyBody {
   float& waterY;
   float& volume;
   uint64_t& nextSplashStep;
+  uint64_t& flowProbeRev;
   CollisionBody* wrapper;
   Ragdoll* rig;
   uint32_t bone;

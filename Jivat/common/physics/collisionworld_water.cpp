@@ -67,7 +67,11 @@ void CollisionWorld::setWaterVelocityField(std::shared_ptr<const WaterVelocityFi
   }
 
 void CollisionWorld::setWaterVolumes(const WaterVolumes* volumes) {
-  waterVolumes=volumes;
+  if(waterVolumes!=volumes) {
+    waterVolumes=volumes;
+    impl->lastWaterVolumesRevision=0;
+    impl->lastWaterVolumesStructureRevision=0;
+    }
   }
 
 bool CollisionWorld::queryWaterSurface(const Tempest::Vec3& centerCm, float bottomCm, float& surfaceCm) const {
@@ -181,6 +185,7 @@ void CollisionWorld::restoreRagdollBuoyancy(Ragdoll& rig) {
     part.volume=0;
     part.sleepDisabled=false;
     part.restTime=0;
+    part.flowProbeRev=0;
     const JPH::BodyID id(part.body);
     Tempest::Vec3 center;
     float bottom=0;
@@ -376,6 +381,7 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
           if(dynBody->aux) {
             dynBody->aux->waterPreserveSleep = false;
             dynBody->aux->waterInitialized = false;
+            dynBody->aux->waterFlowProbeRev = 0;
             }
           markBuoyancyPending(*dynBody);
           toActivate.push_back(id);
@@ -415,6 +421,7 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
                 continue;
               p.preserveSleep = false;
               p.initialized = false;
+              p.flowProbeRev = 0;
               toActivate.push_back(id);
               }
             }
@@ -431,7 +438,8 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
   const auto& locksNoLock = impl->system.GetBodyLockInterfaceNoLock();
   const auto sample = [&](BuoyancyBody& target) {
     bool waveWake=false;
-    if(target.initialized && !bodyNoLock.IsActive(target.id)) {
+    const bool isActive=bodyNoLock.IsActive(target.id);
+    if(target.initialized && !isActive) {
       const auto pos=toCentimeters(bodyNoLock.GetCenterOfMassPosition(target.id));
       if(target.inWater && (streams || liveWater))
         waveWake=(streams && streams->velocity(pos).quadLength()>.0025f) || (liveWater && liveWater->stirred(pos));
@@ -451,13 +459,20 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
           }
         }
       if(!waveWake && target.inWater && hasVolumes) {
-        const Tempest::Vec3 volPos(pos.x,std::min(pos.y,target.waterY),pos.z);
-        const auto vol=waterVolumes->sample(volPos);
-        waveWake=vol.submerged && vol.flowCmS.quadLength()>1.f;
+        const uint64_t rev=waterVolumes->revision();
+        if(target.flowProbeRev!=rev) {
+          const Tempest::Vec3 volPos(pos.x,std::min(pos.y,target.waterY),pos.z);
+          const auto vol=waterVolumes->sample(volPos);
+          waveWake=vol.submerged && vol.flowCmS.quadLength()>1.f;
+          if(!waveWake)
+            target.flowProbeRev=rev;
+          }
         }
       }
-    if(target.initialized && !waveWake && (!anyActive || !bodyNoLock.IsActive(target.id)))
+    if(target.initialized && !waveWake && (!anyActive || !isActive))
       return;
+    if(isActive || waveWake)
+      target.flowProbeRev=0;
     // Never hold a native body lock while querying the world: rayCast obtains
     // its own locks, including for overlapping sensors.
     Tempest::Vec3 center;
@@ -645,7 +660,7 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
     auto& aux = *body->aux;
     BuoyancyBody target {body->id,aux.buoyancyShape.GetPtr(),aux.buoyancyFraction,
       aux.waterInitialized,aux.inWater,aux.waterSleepDisabled,aux.waterPreserveSleep,
-      aux.waterRestTime,aux.waterY,aux.waterVolume,aux.nextSplashStep,body,nullptr,0};
+      aux.waterRestTime,aux.waterY,aux.waterVolume,aux.nextSplashStep,aux.waterFlowProbeRev,body,nullptr,0};
     sample(target);
     if(aux.waterInitialized) {
       body->buoyancyInitPending = false;
@@ -694,7 +709,7 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
     for(size_t i=0; i<parts.size(); ++i) {
       auto& p = parts[i];
       BuoyancyBody target {JPH::BodyID(p.body),nullptr,p.fraction,p.initialized,p.inWater,
-        p.sleepDisabled,p.preserveSleep,p.restTime,p.waterY,p.volume,p.nextSplashStep,nullptr,rig,uint32_t(bones[i])};
+        p.sleepDisabled,p.preserveSleep,p.restTime,p.waterY,p.volume,p.nextSplashStep,p.flowProbeRev,nullptr,rig,uint32_t(bones[i])};
       if(waterSurface || hasVolumes || volumesDirty) {
         sample(target);
         anyBuoyancyWet |= target.inWater;

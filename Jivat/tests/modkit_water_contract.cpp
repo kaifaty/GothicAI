@@ -681,6 +681,59 @@ void testPhysicsWaterVolumes() {
     CHECK(std::isfinite(npc.position().y));
   }
 
+  // 1i. PRRT_kwDOVE4YF87KGUqY: O(1) bodyMayFlow short-circuit for 512+512 enabled zero-flow ports
+  //     and sleeping wet bodies do not churn on unchanged calm volumes.
+  {
+    WaterVolumes zeroFlowVols;
+    WaterVolumes::Body zb;
+    zb.id           = "phys:zero_flow_basin";
+    zb.shape        = WaterVolumes::Shape::Box;
+    zb.center       = {0.f, 100.f, 0.f};
+    zb.halfExtents  = {1000.f, 100.f, 1000.f};
+    zb.defaultLevel = 80.f;
+    zb.level        = 80.f;
+    zb.minLevel     = 0.f;
+    zb.maxLevel     = 200.f;
+
+    std::vector<WaterVolumes::Port> zSources(512);
+    std::vector<WaterVolumes::Port> zSinks(512);
+    for(size_t i = 0; i < 512; ++i) {
+      zSources[i].id      = "phys:zsrc_" + std::to_string(i);
+      zSources[i].bodyId  = "phys:zero_flow_basin";
+      zSources[i].pos     = {float(i), 50.f, 0.f};
+      zSources[i].radius  = 300.f;
+      zSources[i].rate    = 0.f;
+      zSources[i].enabled = true;
+
+      zSinks[i].id        = "phys:zsnk_" + std::to_string(i);
+      zSinks[i].bodyId    = "phys:zero_flow_basin";
+      zSinks[i].pos       = {float(i), 50.f, 100.f};
+      zSinks[i].radius    = 300.f;
+      zSinks[i].rate      = 0.f;
+      zSinks[i].enabled   = true;
+      }
+
+    zeroFlowVols.setBodiesAndPorts({zb}, zSources, zSinks);
+    CHECK(!zeroFlowVols.bodyMayFlow(0));
+    const auto s0 = zeroFlowVols.sample({50.f, 40.f, 0.f});
+    CHECK(s0.submerged && s0.flowCmS.quadLength() == 0.f);
+
+    CHECK(zeroFlowVols.setSourceState("phys:zsrc_10", std::nullopt, std::nullopt,
+                                      Tempest::Vec3{40.f, 0.f, 0.f}, std::nullopt, std::nullopt));
+    CHECK(zeroFlowVols.bodyMayFlow(0));
+    const auto s1 = zeroFlowVols.sample({10.f, 50.f, 0.f});
+    CHECK(s1.submerged && s1.flowCmS.x > 30.f);
+
+    CHECK(zeroFlowVols.setSourceState("phys:zsrc_10", std::nullopt, std::nullopt,
+                                      Tempest::Vec3{0.f, 0.f, 0.f}, std::nullopt, std::nullopt));
+    CHECK(!zeroFlowVols.bodyMayFlow(0));
+
+    CHECK(zeroFlowVols.setBodyFlow("phys:zero_flow_basin", {20.f, 0.f, 0.f}));
+    CHECK(zeroFlowVols.bodyMayFlow(0));
+    CHECK(zeroFlowVols.resetBody("phys:zero_flow_basin", false));
+    CHECK(!zeroFlowVols.bodyMayFlow(0));
+  }
+
   std::cout << "PASS: physics WaterVolumes (waterRay, ceiling occlusion, flow, viscosity, sleep wake & sweep)\n";
   }
 

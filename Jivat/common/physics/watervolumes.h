@@ -126,6 +126,7 @@ class WaterVolumes final {
     const std::vector<Port>& sources() const { return sources_; }
     const std::vector<Port>& sinks() const { return sinks_; }
 
+    bool     bodyMayFlow(size_t bodyIdx) const noexcept;
     std::string_view bodyIdAt(size_t idx) const noexcept;
 
     bool     empty() const { return bodies_.empty(); }
@@ -139,6 +140,7 @@ class WaterVolumes final {
       Tempest::Vec3 flow      = {};
       };
 
+    void          updateBodyFlowFlag(size_t bodyIdx);
     Tempest::Vec3 computeFlowAt(size_t bodyIdx, const Tempest::Vec3& posCm) const;
 
     std::vector<Body>                bodies_;
@@ -149,6 +151,7 @@ class WaterVolumes final {
     std::vector<size_t>              sinkBodyIndices_;
     std::vector<std::vector<size_t>> bodySourceIndices_;
     std::vector<std::vector<size_t>> bodySinkIndices_;
+    std::vector<uint8_t>             bodyMayFlow_;
     std::vector<double>              stepNetRates_;
     std::vector<uint8_t>             stepPersistentDrivers_;
     uint64_t                         revision_          = 0;
