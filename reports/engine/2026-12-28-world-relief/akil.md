@@ -2,10 +2,13 @@
 
 ## How it works now
 
-This is an offline shape study on original NEWWORLD L0. It produces
-diagnostic images and contour measurements only. [Regional-52](regions.md)
-keeps the original ledge and its collision. The arch edit is in another
-cell. No player switch or rollback is necessary.
+The owner kept the original 11.5 m period on both courses and accepted
+the repeated cracks as a limitation of regional-52 (#3138). The
+[geometry comparison](rock-budget.md) also retained the original mesh.
+The 12 m upper-course alias remains a private trial.
+
+The original profile probe below produces diagnostic images and contour
+measurements on NEWWORLD L0. It has no player switch.
 
 Use Python 3.11+, NumPy, trimesh, embreex, Pillow and SciPy with the
 converted base content directory. Use a fresh private output directory.
@@ -194,3 +197,23 @@ This comparison does not measure performance or certify alias LOD cost.
 Private evidence under `~/.local/share/gothic-ai/relief3137/3138/` includes
 `prep38b.log`, the `course/` delta (cell and registry), `akil-course/`
 frames and clips and `akil-regional/` controls. No installation change.
+
+### Accepted layout and rollback (#3138)
+
+The decision applies to NEWWORLD cell `5_0` in the regional-52 staging
+copy. Keep the matching upper and lower motifs seen in `ledge-fade` and
+`ledge-far`. The 12 m mapping in #3214 removed the repeat, but the
+stair-shaped lighting at the right corner was more distracting during
+the close approach and lateral move. The first 12.1 m trial also stays
+out. No new texture set was commissioned.
+
+The `akil-regional/` frames and logs document the accepted appearance.
+To roll back the trial, cook a copy of
+`~/.local/share/gothic-ai/relief2938/2947/accepted/` as described in
+[regions.md](regions.md#accepted-technical-baseline). Use the original
+cell and its matching material index together. Do not copy the alias or
+a single cooked cell into another build. The shared STEIN_02 and STEIN_03 sets,
+grass edge, original collision and independent shoulder and arch remain
+as in the [technical baseline](regions.md#accepted-technical-baseline).
+The decision reused the existing paired frames and motion checks.
+It changes neither the installed game nor the distribution feed.
