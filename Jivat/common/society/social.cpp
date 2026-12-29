@@ -738,6 +738,19 @@ bool workingField(const Sim& sim, uint32_t worker) {
   }
 
 constexpr Time FieldHour = 3600;
+constexpr uint32_t FieldLot = 378000; // LCM of the five harvest durations.
+
+// One hour adds at most two lots. Visits to several sites can also complete
+// earlier work. Reserve the upper bound once, before the first visit.
+int shiftSpace(const Sim& sim, uint32_t shop) {
+  if(!sim.skilledShift)
+    return 2;
+  int64_t carried = 0;
+  for(const auto& [site,progress]:sim.fieldWork)
+    if(site.first==shop)
+      carried += progress;
+  return 4+2*int(carried/FieldLot);
+  }
 
 void updateShelf(Sim& sim, uint32_t shop, bool delivery);
 
@@ -825,20 +838,17 @@ void creditShift(Sim& sim, uint32_t worker, Time since) {
   if(sim.skilledShift) {
     const auto target = ss.fieldTargets.find(worker);
     const auto point = target==ss.fieldTargets.end() ? sim.s.place[worker] : target->second;
-    // A funded hour covers one site. Its carry plus one hour yields at most two lots.
-    if(point==NoPoint || (job.field!=NoPoint && job.field!=point))
+    if(point==NoPoint)
       return;
-    job.field = point;
     auto& progress = sim.fieldWork[{job.employer,point}];
     auto& career = ss.careers[worker];
-    // LCM of the five harvest durations. Split at practice boundaries so that
+    // Split at practice boundaries so that
     // callbacks and changes of worker cannot retroactively speed up old labor.
-    constexpr uint32_t lot = 378000;
     for(Time left=seconds;left>0;) {
       const auto part = std::min(left,FieldHour-career.practice);
-      progress += uint32_t(part*(lot/harvestSeconds(sim,worker)));
-      job.lots = uint8_t(job.lots+progress/lot);
-      progress %= lot;
+      progress += uint32_t(part*(FieldLot/harvestSeconds(sim,worker)));
+      job.lots = uint16_t(job.lots+progress/FieldLot);
+      progress %= FieldLot;
       left -= part;
       career.practice = uint16_t(career.practice+part);
       if(career.practice==FieldHour) {
@@ -1549,8 +1559,9 @@ bool acceptsLot(const Sim& sim, uint32_t shop, bool tools) {
   if(tools)
     return SocialRole(ss.socialRole[shop])==SocialRole::Merchant && ss.goodsStock[shop]<2;
   const auto it = ss.merchantFood.find(shop);
-  const int reserved = (ss.consignments.count(shop) ? 2 : 0) +
-                       (sim.fieldShift && ss.hiredWorker.count(shop) ? (sim.skilledShift ? 4 : 2) : 0);
+  int reserved = ss.consignments.count(shop) ? 2 : 0;
+  if(sim.fieldShift && ss.hiredWorker.count(shop))
+    reserved += ss.privateJobs.at(ss.hiredWorker.at(shop)).reservedPortions;
   return it!=ss.merchantFood.end() && it->second+reserved+2<=sim.world->config.social.merchantTargetFood;
   }
 
@@ -1673,7 +1684,7 @@ int jobWage(Sim& sim, uint32_t worker, uint32_t shop, bool observe=false) {
      (!sim.fieldShift && ss.goodsStock[worker]>=16) || isOnDutyShift(sim,worker,sim.s.now) ||
      !merchantAvailable(sim,worker,shop) || !acceptsLot(sim,shop,false))
     return -1;
-  if(sim.skilledShift && ss.merchantFood.at(shop)+(ss.consignments.count(shop) ? 2 : 0)+4>cfg.merchantTargetFood)
+  if(sim.skilledShift && ss.merchantFood.at(shop)+(ss.consignments.count(shop) ? 2 : 0)+shiftSpace(sim,shop)>cfg.merchantTargetFood)
     return -1;
   if(cfg.supplyOrders) {
     const auto it = ss.supply.find(shop);
@@ -1714,6 +1725,8 @@ bool privateTrade(Sim& sim, uint32_t worker, uint32_t shop, uint8_t terms) {
       return false;
     const auto deadline = sim.s.now+JobTerm;
     ss.privateJobs.emplace(worker,PrivateJob{shop,wage,deadline,0});
+    if(sim.skilledShift)
+      ss.privateJobs.at(worker).reservedPortions = uint16_t(shiftSpace(sim,shop));
     ss.hiredWorker.emplace(shop,worker);
     for(int k=0;k<sim.shiftRations;++k) {
       sim.shiftEscrow[worker].push_back(takeFood(sim,Store::Personal,shop));

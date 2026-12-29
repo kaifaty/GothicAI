@@ -462,8 +462,8 @@ struct PrivateJob {
   uint8_t harvested = 0;
   uint16_t worked = 0;
   Time creditedUntil = 0;
-  uint32_t field = 0xFFFFFFFFu;
-  uint8_t lots = 0; // Employer output pending shift settlement, never delivery cargo.
+  uint16_t reservedPortions = 2;
+  uint16_t lots = 0; // Employer output pending shift settlement, never delivery cargo.
   };
 
 struct Home {

@@ -2875,6 +2875,13 @@ int main() {
               check(ss.careers[5].practice==1800 && !ss.careers[5].experience && !farm.flows[5].jobCoinIn,
                     "overlapping field intervals count once and remain distinct from cash settlement");
               if(skill==1) {
+                auto split = farm;
+                split.s.social.fieldTargets[5] = 3;
+                split.s.now += 1800;
+                Society::detail::socialOnNeedFilled(split,5,field,1800);
+                check(split.fieldWork.at({0,3})==189000 && split.fieldWork.at({0,4})==189000 &&
+                      split.flows[5].jobCoinIn==bid && split.s.social.careers[5].experience==1 && !split.flows[5].fieldLots,
+                      "moving between fields preserves both half lots and pays for the full hour");
                 auto relay = farm;
                 Society::syncActor(relay,5,{1,true});
                 auto& crew = relay.s.social;
@@ -2898,6 +2905,16 @@ int main() {
                     farm.flows[5].jobCoinIn==bid && farm.flows[5].jobDone==1 && farm.flows[5].fieldLots==lots &&
                     farm.flows[0].goodsReceived==lots && ss.merchantFood.at(0)==2*lots,
                     "one hour grants one wage and one practice credit without taking cargo or converting tools");
+              if(skill==1) {
+                auto next = farm;
+                actAtShop(next,sell,hireAtBid);
+                next.s.social.fieldTargets[5] = 3;
+                next.s.now += 3600;
+                Society::detail::socialOnNeedFilled(next,5,field,3600);
+                check(next.s.social.careers[5].experience==2 && next.fieldWork.at({0,3})==54000 &&
+                      next.flows[5].fieldLots==2 && next.flows[5].jobCoinIn==2*bid,
+                      "the next hour at a different field uses the worker's level two rate");
+                }
               // Synthetic demand: a separate customer requests two or four meals at the posted prices.
               for(int demand:{2,4}) {
                 auto sales = farm;
@@ -2906,7 +2923,7 @@ int main() {
                   actAtShop(sales,Society::SocialAction::TradeBuyMeal,0,6);
                 const auto& shop = sales.flows[0];
                 const int sold = std::min(demand,2*lots);
-                check(shop.shopMeals==sold && shop.shopRevenue==7*sold && shop.salesTax==sold &&
+                check(bid==7 && shop.shopMeals==sold && shop.shopRevenue==7*sold && shop.salesTax==sold &&
                       shop.shopRevenue-shop.salesTax-shop.orderPaid==6*sold-bid &&
                       sales.s.social.merchantFood.at(0)==2*lots-sold && !shop.shopSpoiled,
                       "extra output increases realized margin only when a buyer takes it");
