@@ -82,7 +82,7 @@ MarketObservation& marketEvent(Sim& sim, uint32_t npc, const char* kind, uint32_
   if(npc<sim.mealTrips.size() && sim.mealTrips[npc].age>=0 && std::string_view(kind).starts_with("meal_")) {
     auto& trip = sim.mealTrips[npc];
     traceTrip(ev,trip,trip.age);
-    if(std::string_view(kind)!="meal_start")
+    if(std::string_view(kind)!="meal_start" && std::string_view(kind)!="meal_aid")
       trip = {};
     }
   return ev;
@@ -652,7 +652,7 @@ void recordShopSale(Sim& sim, uint32_t merchant, int32_t price) {
     const int32_t levy = (price+4)/8;
     collectTax(sim,merchant,levy);
     recordFlow(sim,merchant,&SocialFlows::salesTax,levy);
-    if(!sim.nextRelief.empty())
+    if(!sim.nextRelief.empty() || !sim.nextMealAid.empty())
       sim.reliefCredit += levy;
     }
   }
@@ -1391,6 +1391,20 @@ bool civicSeller(const Sim& sim, uint32_t shop) {
   return shop<sim.civicSellers.size() && sim.civicSellers[shop];
   }
 
+int32_t mealAid(const Sim& sim, uint32_t buyer, uint32_t shop, int32_t price) {
+  if(buyer>=sim.nextMealAid.size() || !civicSeller(sim,shop) || sim.s.now<sim.nextMealAid[buyer])
+    return 0;
+  const auto& w = *sim.world;
+  const auto& ss = sim.s.social;
+  const auto funds = ss.mealFunds(buyer);
+  const size_t food = detail::cachedNeedIndex(w,w.socialIdx.needFood,"food");
+  if(funds>=price || ss.hasRation(buyer) || food>=needCount(w) ||
+     needLevel(sim,buyer,food)>w.config.needs.critical[food])
+    return 0;
+  const int32_t gap = price-int32_t(funds);
+  return sim.reliefCredit>=gap && ss.treasuryGold>=SocialState::OpeningTreasury+gap ? gap : 0;
+  }
+
 bool merchantAvailable(const Sim& sim, uint32_t npc, uint32_t target, bool retail=false) {
   const auto& ss = sim.s.social;
   if(target>=ss.gold.size() || !isHumanActive(sim,target) || isAsleep(sim,target) || detail::moving(sim.s,target))
@@ -1723,18 +1737,26 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
          (npc<sim.mealTrips.size() && sim.mealTrips[npc].age>=0 && sim.s.place[target]!=o.point))
         return rejectTrade(&SocialFlows::failUnavailable);
       const int32_t price = mealPrice(sim,target);
-      if(ss.mealFunds(npc)<price)
+      const int32_t aid = mealAid(sim,npc,target,price);
+      const int32_t cost = price-aid;
+      if(ss.mealFunds(npc)<cost)
         return rejectTrade(&SocialFlows::failCash);
       if(ss.merchantFood[target]<=0)
         return rejectTrade(&SocialFlows::failStock);
       recordLastAction(ss,npc,o.socialAction);
-      if(ss.gold[npc]<price) {
-        const int deficit = price-ss.gold[npc];
+      if(ss.gold[npc]<cost) {
+        const int deficit = cost-ss.gold[npc];
         ss.homes[std::min(npc,ss.homes[npc].partner)].gold -= deficit;
         recordFlow(sim,npc,&SocialFlows::homeGoldIn,deficit);
         ss.gold[npc] += deficit;
         }
-      ss.gold[npc]    -= price;
+      if(aid>0) {
+        ss.treasuryGold -= aid;
+        sim.reliefCredit -= aid;
+        sim.nextMealAid[npc] = sim.s.now+DaySeconds;
+        recordFlow(sim,npc,&SocialFlows::publicReward,aid);
+        }
+      ss.gold[npc]    -= cost;
       ss.gold[target] += price;
       takeFood(sim,Store::Shelf,target);
       --ss.merchantFood[target];
@@ -1742,6 +1764,8 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
       recordFlow(sim,npc,&SocialFlows::foodCost,price);
       recordShopSale(sim,target,price);
       recordFlow(sim,npc,&SocialFlows::mealsBought);
+      if(aid>0 && sim.traceMarket)
+        marketEvent(sim,npc,"meal_aid",target,aid);
       auto* paid = sim.traceMarket ? &marketEvent(sim,npc,"meal_paid",target,price,retailReason()) : nullptr;
       recordFlow(sim,target,&SocialFlows::shopMeals);
       if(!sim.shelfPrices.empty())
@@ -3776,7 +3800,8 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
         market->amount = mStock;
         }
       }
-    if((!anchored || foodCrit) && ss.mealFunds(npc)<mp)
+    const int32_t cost = mp-mealAid(sim,npc,other,mp);
+    if((!anchored || foodCrit) && ss.mealFunds(npc)<cost)
       recordFlow(sim,npc,&SocialFlows::maskPoor);
     else if((!anchored || foodCrit) && mStock<=0)
       recordFlow(sim,npc,&SocialFlows::maskStock);
@@ -3788,7 +3813,7 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       o.point        = targetPt;
       o.state        = eatState;
       o.travel       = ahead+tr;
-      o.goldDelta    = int16_t(-mp);
+      o.goldDelta    = int16_t(-cost);
       if(pushOpt(o,true,econUsed,4) && market) {
         ++market->mealOffers;
         if(traced)

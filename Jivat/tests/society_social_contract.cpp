@@ -3604,6 +3604,75 @@ int main() {
                 ledger.treasuryGold==opening+town.reliefCredit,"city meals and packs charge full price and credit actual levy once");
         }
         {
+          auto city = wMage;
+          city.config.social.baseMealPrice = 10;
+          auto town = Society::makeSim(city,cfg);
+          town.flows.resize(city.npcs.size());
+          town.nextMealAid.resize(city.npcs.size());
+          town.civicSellers.resize(city.npcs.size());
+          auto& ledger = town.s.social;
+          ledger.merchantFood[0] = 20;
+          ledger.gold[5] = 1;
+          ledger.foodStock[5] = 0;
+          ledger.homes.resize(city.npcs.size());
+          ledger.homes[5].partner = 6;
+          ledger.homes[6].partner = 5;
+          ledger.homes[5].gold = 2;
+          auto& hunger = town.s.needLevel[5*city.config.needs.size()+city.socialIdx.needFood];
+          hunger = 0;
+          const auto price = Society::mealPrice(town,0);
+          const auto gap = price-3;
+          const auto levy = (price+4)/8;
+          const auto till = ledger.gold[0];
+          const auto floor = Society::SocialState::OpeningTreasury;
+          town.reliefCredit = 3*price;
+          ledger.treasuryGold = floor+town.reliefCredit;
+          const auto mealOffered = [&]() {
+            auto options = bmb;
+            size_t count = 1;
+            Society::detail::appendSocialOptions(town,5,options,0,count,town.s.place[5],0,false);
+            for(size_t j=1; j<count; ++j) {
+              const auto& o = options.menu[j];
+              if(o.targetNpc==0 && o.type==Society::OptionType::Social && o.socialAction==Action::TradeBuyMeal) {
+                check(o.goldDelta==-3,"the menu quotes only the household contribution");
+                return true;
+                }
+              }
+            return false;
+            };
+          const auto buy = [&]() { trade(town,5,0,Action::TradeBuyMeal,0); };
+          buy();
+          check(!mealOffered() && ledger.merchantFood[0]==20,"private shops cannot draw meal aid");
+          town.civicSellers[0] = 1;
+          ledger.homes[5].food = 1;
+          check(!mealOffered(),"family rations take precedence over aid");
+          buy();
+          ledger.homes[5].food = 0;
+          check(mealOffered(),"a hungry resident can order an affordable subsidized meal");
+          ledger.treasuryGold = floor+gap-1;
+          buy();
+          ledger.treasuryGold = floor+3*price;
+          town.reliefCredit = gap-1;
+          buy();
+          town.reliefCredit = 3*price;
+          ledger.merchantFood[0] = 0;
+          buy();
+          check(ledger.gold[5]==1 && ledger.homes[5].gold==2 && ledger.gold[0]==till &&
+                town.nextMealAid[5]==0 && town.flows[5].publicReward==0 && town.reliefCredit==3*price &&
+                ledger.treasuryGold==floor+3*price,"stale meals recheck funding and stock before charging");
+          ledger.merchantFood[0] = 20;
+          buy();
+          check(ledger.gold[5]==0 && ledger.homes[5].gold==0 && ledger.gold[0]==till+price-levy &&
+                ledger.merchantFood[0]==19 && town.flows[5].publicReward==gap && town.flows[5].foodCost==price &&
+                town.flows[0].salesTax==levy && town.reliefCredit==3*price-gap+levy &&
+                ledger.treasuryGold==floor+town.reliefCredit && town.nextMealAid[5]==town.s.now+Society::DaySeconds,
+                "city covers only the shortfall and the shop pays tax on the full meal");
+          hunger = 0;
+          buy();
+          check(!mealOffered() && town.flows[5].mealsBought==1 && ledger.merchantFood[0]==19,
+                "a second subsidized meal is blocked during the resident's cooldown");
+        }
+        {
           auto retail = wMage;
           retail.config.social.merchantTargetFood = 24;
           retail.config.social.economicMemory = false;

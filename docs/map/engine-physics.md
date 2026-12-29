@@ -81,6 +81,7 @@ Placed `Item`: Census of original shapes after furniture, sleeping bodies next t
 | Society Lab buyer access | [Implementation](../../Jivat/game/societybuyer.h) | [Experiment](../society-sim.md#buyer-access-3027) |
 | Society Lab village factors | [Implementation](../../scripts/society_factors.py), [daily report](../../scripts/society_factor_report.py) | [Experiment](../society-sim.md#village-factors-3028) |
 | Society Lab remembered meal trips | [Implementation](../../Jivat/game/societyday.cpp) | [Experiment](../society-sim.md#remembered-meal-trips-3029) |
+| Society Lab municipal meal aid | [Runner](../../Jivat/game/societyday.cpp) | [Experiment](../society-sim.md#municipal-meal-aid-3109) |
 | Society Lab civic food sales and levy-funded relief | [Runner](../../Jivat/game/societyday.cpp) | [Experiment](../society-sim.md#civic-food-service-3087) |
 | Society Lab weekly cash report | [Implementation](../../scripts/society_weekly_cash.py) | [Experiment](../society-sim.md#weekly-village-cash-3032) |
 | Duty demand, attendance and relief | [Daily samples](../../Jivat/game/societyduration.h), [Khorinis audit](../../scripts/society_khorinis_audit.py) | [Duty trials](../society-sim.md#duty-demand-and-relief-2930) with fixed legacy demand |

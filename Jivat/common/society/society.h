@@ -1326,6 +1326,7 @@ struct Sim {
   // Optional day-runner experiments, disabled by empty vectors.
   std::vector<uint8_t> civicSellers;
   std::vector<Time> nextRelief;
+  std::vector<Time> nextMealAid;
   int64_t reliefCredit=0; // Unspent levy allowance, already included in treasuryGold.
   std::vector<MealTrip> mealTrips;
   std::vector<PriceHistory> directPrices, shelfPrices;
