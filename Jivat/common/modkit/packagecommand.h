@@ -9,6 +9,7 @@ struct PackageCommand {
   struct SetState {
     std::string key;
     ItemPropValue value;
+    std::string scope{};
     };
   struct SetTime {
     int32_t hour;
@@ -36,7 +37,10 @@ struct PackageCommand {
       }
     else {
       auto& entry = std::get<SetState>(action);
-      state.set(owner, entry.key, entry.value);
+      if(entry.scope.empty())
+        state.set(owner, entry.key, entry.value);
+      else
+        state.setScoped(owner, entry.scope, entry.key, entry.value);
       }
     return true;
     }

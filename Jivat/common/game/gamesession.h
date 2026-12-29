@@ -91,7 +91,10 @@ class GameSession final {
     gtime        time() const { return  wrldTime; }
     void         setTime(gtime t);
     bool         tick(uint64_t dt);
-    uint32_t     bindInput(PlayerId id);
+    uint32_t     bindInput(PlayerId id, uint32_t participant = 0, uint32_t party = 0);
+    // The host chooses the event and authorized object. Only payload values may come from a client.
+    bool         dispatchModEvent(uint32_t source, modkit::EntityId object, const modkit::ModEvent& event,
+                                  const std::function<void(uint32_t,const modkit::ModEvent&)>& deliver);
     bool         submitInput(uint32_t source, uint64_t step, const PlayerCommand& command);
     bool         disconnectInput(uint32_t source);
     uint64_t     nextInputStep() const { return inputStep; }

@@ -5,6 +5,8 @@ export type EntityId = number
 export type ItemUid = number
 export type PlacementComponents = { model: string?, collision: string?, mass_kg: number? }
 export type EntityPlacement = { id: string, kind: "entity", world_id: string, pos: { number }, components: PlacementComponents }
+export type StateScope = "world" | "party" | "player" | "object"
+export type ParticipantContext = { player: number, party: number?, actor: EntityId, object: EntityId? }
 export type PropScalar = number | boolean | string
 export type Vec3 = { x: number, y: number, z: number }
 export type EntityPose = { x: number, y: number, z: number, yaw: number }
@@ -236,6 +238,8 @@ export type TxContext = {
   modify_gold: (self: TxContext, entity: EntityId, delta: number) -> boolean,
   add_xp: (self: TxContext, entity: EntityId, amount: number) -> boolean,
   modify_attr: (self: TxContext, entity: EntityId, attr: string, delta: number) -> boolean,
+  set_scoped: (self: TxContext, scope: StateScope, key: string, value: PropScalar) -> (),
+  notify: (self: TxContext, player: number, event: string, value: PropScalar) -> (),
   set_state: (self: TxContext, key: string, value: PropScalar) -> (),
   once: (self: TxContext, key: string, fn: () -> ()) -> boolean,
   emit_event: (self: TxContext, event_name: string, payload: { [string]: PropScalar }?) -> (),
@@ -647,11 +651,13 @@ declare world: {
 }
 
 declare state: {
+  get_scoped: (scope: StateScope, key: string) -> PropScalar?,
   get: (key: string) -> PropScalar?,
   set: (key: string, value: PropScalar) -> (),
 }
 
 declare query: {
+  participant: () -> ParticipantContext?,
   -- Zero unless exactly one actor is controlled. Never use as sender identity.
   hero_id: () -> EntityId,
   item_count: (entity: EntityId, item_id: string) -> number,

@@ -160,6 +160,25 @@ Runtime status-effect API (backed by `StatusEffectSystem` and declarative `data/
 Reads/writes persistent scalar mod state saved under `mods/state/<mod_id>.json` in component saves.
 
 ### `query.*`
+A server handler can call `query.participant()` for a fresh table with `player`, optional `party`, controlled `actor` and optional target `object`. Ordinary events, including nested broadcasts, return nil. Only the host binds a live input source to the actor, group and authorized target. Ignore identity fields in the payload.
+
+Use `state.get_scoped(scope, key)` and `tx:set_scoped(scope, key, scalar)` inside participant handlers. The only scopes are `world` (shared in the save), `party`, `player` and `object`. Missing values return nil. An unavailable context, absent group or target, or explicit ID in the scope raises an error. Legacy keys remain separate and `tx:once` remains save-wide per package. Old saves start with empty scopes. Older engines do not preserve scoped data when resaving.
+
+`tx:notify(player, event, scalar)` delivers an event with a `value` field to the sender or a connected member of the same party after commit. Other recipients raise an error. This uses the host delivery callback, never the global event bus.
+
+```luau
+events.on("example:activate", function()
+  local c = assert(query.participant())
+  if c.object and not state.get_scoped("object", "used") then
+    assert(world.transaction(function(tx)
+      tx:set_scoped("object", "used", true)
+      tx:set_scoped("player", "discovered", true)
+      tx:notify(c.player, "example:notice", "Discovered")
+    end))
+  end
+end)
+```
+
 `query.hero_id()` returns the sole controlled actor’s entity ID, or 0 if no actor or multiple actors are controlled. It does not identify the sender of a command.
 
 For compatibility with imported Gothic rules, `query.rules().crime.beliar_penalty` exposes the patched `hp_num`, `hp_den`, `min_hp` and `vfx` settings.

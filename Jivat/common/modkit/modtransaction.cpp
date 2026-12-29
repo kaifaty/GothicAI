@@ -68,10 +68,10 @@ void TxPlan::addModifyAttr(EntityId entity, std::string attrName, int32_t delta)
   ops.push_back(std::move(op));
   }
 
-void TxPlan::addSetState(std::string key, ItemPropValue value) {
+void TxPlan::addSetState(std::string key, ItemPropValue value, std::string scope) {
   Op op;
   op.kind = OpKind::Package;
-  op.command.action = PackageCommand::SetState{std::move(key), std::move(value)};
+  op.command.action = PackageCommand::SetState{std::move(key), std::move(value), std::move(scope)};
   ops.push_back(std::move(op));
   }
 
@@ -392,7 +392,7 @@ bool TxPlan::stageComponent(const ComponentType& type, ComponentUpdate& result, 
     if(op.kind==OpKind::Package && std::holds_alternative<PackageCommand::SetState>(op.command.action)) {
       const auto& entry = std::get<PackageCommand::SetState>(op.command.action);
       auto field=type.state.find(entry.key);
-      if(field==type.state.end() || field->second.index()!=entry.value.index()) {
+      if(!entry.scope.empty() || field==type.state.end() || field->second.index()!=entry.value.index()) {
         error="unknown component field or wrong type: "+entry.key;
         return false;
         }

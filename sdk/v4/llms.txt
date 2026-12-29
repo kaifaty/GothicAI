@@ -452,6 +452,25 @@ Full exact signatures are in `sdk/v4/gothic_sdk.d.luau` and `sdk/v4/api.md`.
 - **Statuses & Native UI:** `tx:apply_status(ent, status_id [, opts])`, `tx:remove_status(ent, status_id)`, `tx:dispel_status(ent, tags)`, `tx:show_panel(panel_spec)`, `tx:close_panel()`, `tx:set_hud(hud_spec)`, `tx:remove_hud(hud_id)`, `tx:show_document(doc_spec_or_item_id)`.
 
 ### Read-Only Queries (`query.*`)
+A server handler can call `query.participant()` for a fresh table with `player`, optional `party`, controlled `actor` and optional target `object`. Ordinary events, including nested broadcasts, return nil. Only the host binds a live input source to the actor, group and authorized target. Ignore identity fields in the payload.
+
+Use `state.get_scoped(scope, key)` and `tx:set_scoped(scope, key, scalar)` inside participant handlers. The only scopes are `world` (shared in the save), `party`, `player` and `object`. Missing values return nil. An unavailable context, absent group or target, or explicit ID in the scope raises an error. Legacy keys remain separate and `tx:once` remains save-wide per package. Old saves start with empty scopes. Older engines do not preserve scoped data when resaving.
+
+`tx:notify(player, event, scalar)` delivers an event with a `value` field to the sender or a connected member of the same party after commit. Other recipients raise an error. This uses the host delivery callback, never the global event bus.
+
+```luau
+events.on("example:activate", function()
+  local c = assert(query.participant())
+  if c.object and not state.get_scoped("object", "used") then
+    assert(world.transaction(function(tx)
+      tx:set_scoped("object", "used", true)
+      tx:set_scoped("player", "discovered", true)
+      tx:notify(c.player, "example:notice", "Discovered")
+    end))
+  end
+end)
+```
+
 `query.hero_id()` returns the sole controlled actor’s entity ID, or 0 if no actor or multiple actors are controlled. It does not identify the sender of a command.
 
 `hero_id()`, `item_count(e, id)`, `gold(e)`, `attr(e, name)`, `item_props(e, uid)`, `item_id(e, uid)`, `active_weapon(e)`, `quest_status(id)`, `reputation(faction)`, `has_fact(id)`, `npc_by_symbol(sym)`, `npc_symbol(e)`, `npc_alive(sym)`, `entity_pos(e)`, `entities_in_radius(x, y, z, r)`, `time_of_day()`, `world_id()`, `level(e)`, `rules()`, `spell(id)`, `npc_archetype(id)`, `guild(e)`, `is_player(e)`, `is_dead(e)`, `is_unconscious(e)`, `talent(e, name)`, `npc_flag(e [, flag])`, `has_transform(e)`, `chapter()`, `flag(name)`, `story_const(name)`, `knows_dialog([npc,] id)`, `string(id)`.

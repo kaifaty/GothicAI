@@ -4,6 +4,7 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 
 | Feature | How to disable | Module | Verification | Document |
 |---|---|---|---|---|
+| Participant events and scoped package state | Leave participant IDs unbound | `common/game/gamesession.cpp`, `common/modkit/modhost.cpp` | `check-standalone-game` | [Participant events](../architecture.md#participant-events) |
 | Per-step movement and look commands | Leave server sources unbound | `common/playercommand.h`, `common/game/playercontrol.cpp`, `common/game/gamesession.cpp` | `check-standalone-game`, `scripts/island.sh` | [Player commands](../architecture.md#per-step-player-commands) |
 | Fixed-step server command dispatch | Use the default client session | `common/game/gamesession.cpp` | `check-standalone-game` | [Server sessions](../architecture.md#fixed-step-rpg-server-sessions) |
 | Per-controller ownership of NPC bodies | Leave additional slots unassigned | `common/world/world.cpp`, `common/game/gamesession.cpp` | `check-world-npcid`, `check-standalone-game`, `teleport-streaming` | [Controller ownership](../architecture.md#controller-ownership-in-rpg-sessions) |
