@@ -2907,6 +2907,9 @@ int main() {
             policy.farmingSkill[market.npcs.id[6]] = 1;
             jobs.s.social.gold[1] = 50;
             Society::detail::onSocialEvent(jobs,0);
+            // A four-portion shelf would cancel the second slot after one master hour.
+            jobs.planDemand = true;
+            jobs.demand[0].target = jobs.demand[1].target = 8;
             Society::detail::socialOnPlaceChange(jobs,1,jobs.s.place[1],1);
             jobs.s.place[1] = 1;
             actAtShop(jobs,sell,hireAtBid);
@@ -2928,6 +2931,8 @@ int main() {
               };
             auto first = jobs;
             first.localOffers = Society::LocalOffers::Single;
+            auto nearby = jobs;
+            nearby.localOffers = Society::LocalOffers::Nearby;
             auto compare = jobs;
             compare.localOffers = Society::LocalOffers::Compare;
             auto busy = jobs;
@@ -2936,7 +2941,8 @@ int main() {
             busy.counter.opening = busy.s.now+3600;
             check(quotes(busy).empty(),"a funded counter duty rules out overlapping work");
             const auto single = quotes(first), both = quotes(compare), raised = quotes(jobs);
-            check(single.size()==1 && single.count(0) && both.size()==2 && both.at(0)==bid && both.at(1)==bid &&
+            check(single.size()==1 && single.count(0) && quotes(nearby)==both &&
+                  both.size()==2 && both.at(0)==bid && both.at(1)==bid &&
                   raised.size()==2 && raised.at(0)==bid+1 && raised.at(1)==bid &&
                   jobs.s.social.gold[0]==50-2*bid && jobs.flows[0].orderLocked==2*bid,
                   "two reachable shops compete for the same worker without spending on a quote");

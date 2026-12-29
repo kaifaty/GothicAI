@@ -271,10 +271,11 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
             for cmd, row in zip(calls, csv.DictReader(stream), strict=True):
                 counter = expected if cmd[-1].name == "assigned" else "off"
                 assert row.get("counter", "off") == counter
-                assert ("--local-offers" in cmd) == (name in offers)
-                assert row.get("local_offers") == (name if name in offers else None)
-                if name in offers:
-                    assert cmd[cmd.index("--local-offers") + 1] == name
+                offer = None if name in ("reference", "paired") else name if name in offers else "nearby"
+                assert ("--local-offers" in cmd) == bool(offer)
+                assert row.get("local_offers") == offer
+                if offer:
+                    assert cmd[cmd.index("--local-offers") + 1] == offer
                 inherited = name in ("default", "current", "inherit", "solo", "relay", "daily", "weekly", "rotate",
                                      "shelf", "history", "v3", "mentor", *policies, *offers)
                 skilled = name in ("skilled", "both") or (inherited and cmd[-1].name == "assigned")

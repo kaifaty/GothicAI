@@ -76,3 +76,11 @@ opening and the worker's net alternative separately. Recompute if the premium
 changes attendance. Under limited demand compare fewer visits against shorter
 visits. Count savings once, through lower payroll or through actual extra sales.
 Keep past tuition out of the decision.
+
+## Local outside options
+
+The [vacancy experiment](society-village.md#local-employers-3167)
+separates access to a second employer from hearing about a distant opening.
+Check the residual order first. When a master fills the shelf, the owner
+can release the second wage. Skill transfers to the next farm, but the
+first farm has no reason to bid for another hour without further demand.
