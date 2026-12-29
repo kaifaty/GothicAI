@@ -193,12 +193,13 @@ class FlowReport {
     int64_t production=0, trade=0;
     unsigned productionDays=0, tradeDays=0;
 
-    void advance(const F& f) {
+    void advance(const F& f, bool fieldShift) {
       // Only changes matter. Count both sides of a completed exchange, including
       // barter and consignment. Private jobs also increment goodsSold, so remove them.
       const auto output = f.harvested+f.homeWork+f.soloWork;
+      const auto privateLots = fieldShift ? f.fieldLots : f.jobDone;
       const auto exchanged = f.mealsBought+f.bulkFilled+f.peerSold+f.shopMeals+f.shopBulk+
-                             f.consignedSales+f.commission+f.goodsSold-f.jobDone+f.goodsCost+f.clearing;
+                             f.consignedSales+f.commission+f.goodsSold-privateLots+f.goodsCost+f.clearing;
       productionDays = ((productionDays<<1) | unsigned(output>production)) & 0x3fffu;
       tradeDays = ((tradeDays<<1) | unsigned(exchanged>trade)) & 0x7fu;
       production = output;
@@ -293,6 +294,8 @@ class FlowReport {
         const auto& f = sim.flows[i];
         residents << ',' << f.soloWork << ',' << f.splitFood << ',' << f.splitGold << ',' << s.homes[i].partner;
         }
+      if(sim.skilledShift)
+        residents << ',' << sim.flows[i].fieldLots;
       if(sim.exportBudget>=0)
         residents << ',' << sim.flows[i].exportLots << ',' << sim.flows[i].exportRevenue;
       residents << '\n';
@@ -354,7 +357,7 @@ class FlowReport {
       const auto& f = sim.flows[i];
       auto& a = activity[i];
       if(day>0)
-        a.advance(f);
+        a.advance(f,sim.fieldShift);
       if(day>=14 && std::popcount(a.productionDays & 0x7fu)>=5 && std::popcount(a.productionDays>>7)>=5)
         ++producers;
       if(std::popcount(a.tradeDays)>=3)
@@ -407,6 +410,7 @@ class FlowReport {
       balances.push_back(s.gold[i]);
       for(auto c:columns)
         sum.*c.value += sim.flows[i].*c.value;
+      sum.fieldLots += sim.flows[i].fieldLots;
       sum.exportLots += sim.flows[i].exportLots;
       sum.exportRevenue += sim.flows[i].exportRevenue;
       }
@@ -433,7 +437,7 @@ class FlowReport {
     for(auto c:columns)
       out << ',' << sum.*c.value;
     if(sim.fieldShift)
-      out << ',' << sum.jobDone;
+      out << ',' << sum.fieldLots;
     if(sim.exportBudget>=0) {
       if(world && sum.exportRevenue+sim.exportBudget!=Sim::ExportPurse)
         throw std::runtime_error("external balance mismatch at day "+std::to_string(day));
@@ -508,6 +512,8 @@ class FlowReport {
           residents << ",critical_cargo_sec";
         if(sim.pantryTrial)
           residents << ",solo_work,split_food,split_gold,partner";
+        if(sim.skilledShift)
+          residents << ",field_lots";
         if(sim.exportBudget>=0)
           residents << ",export_lots,export_revenue";
         residents << '\n';
@@ -617,7 +623,7 @@ class FlowReport {
               throw std::runtime_error("supply order mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
             }
           if(now.gold!=before.gold+f.goldDelta() || now.food!=before.food+f.foodDelta() ||
-             now.cargo!=before.cargo+f.harvested-(sim.fieldShift ? f.jobDone : 0)-f.exportLots-f.cooked-f.cargoSold-f.cargoSpoiled-f.peerSold-f.deposited+f.returned || now.cargo>now.goods ||
+             now.cargo!=before.cargo+f.harvested-f.fieldLots-f.exportLots-f.cooked-f.cargoSold-f.cargoSpoiled-f.peerSold-f.deposited+f.returned || now.cargo>now.goods ||
              now.goods!=before.goods+f.goodsDelta() || now.shop!=before.shop+f.shopDelta())
             throw std::runtime_error("flow mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
           expected += f.treasuryDelta(config.strictEconomy);
