@@ -270,7 +270,7 @@ class WorldView {
     FarRiver&              farRiver()          { return farRivers; }
     const FarRiver&        farRiver() const    { return farRivers; }
     void                   setRiverActors(const RiverFlow::ActorInput* actors, size_t count) {
-      riverSys.setActors(actors, solver.active() ? 0u : count); // the solver has their waves
+      riverSys.setActors(actors, count);
       std::array<GrassBend::ActorInput, GrassBend::MaxActors> gActors;
       const size_t gn = std::min(count, gActors.size());
       for(size_t i = 0; i < gn; ++i) {
