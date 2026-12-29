@@ -21,7 +21,7 @@ Detailed mechanics, parameters, counters, and thresholds live in dedicated subsy
 | [`society-district-pilot.md`](society-district-pilot.md) | `ResidentDistrict` bodies-free regions, inter-region travel/migrations, S4–S5 `society-sim` & game pilot (`JIVAT_SOCIETY_WORLD`), `JIVAT_SOCIETY_WALK=1..3`, `JIVAT_FAR_IDLE`/`JIVAT_FAR_MONSTER`, persistence (`worlds/<name>/society`), and `Society::Combat` / `JIVAT_FAR_FIGHT` |
 | [`society-core.md`](society-core.md) | `society-core` event rules, `npc-day-parity` parity numbers, seven needs, C3 decision menus/teacher/random policies, CLI usage, `gothic-society-core-contract`, Mac M1 Pro speed baselines, limitations, and `society-world` v3 inputs |
 | [`society-social-economy.md`](society-social-economy.md) | S6-a social core (`RelationSlot`, `BeliefSlot`, `Task`, `DutyGroup`, paired protocol, Journal v8, checkpoints v5–v10), Society Lab 1.5, `strict_economy`, freshness, credit, production/delivery/trade, private hiring, supply orders, households, foraging, `--flows`/`--access` diagnostics, and synthetic worlds |
-| [`society-village.md`](society-village.md) | Society Lab 30-resident paired village baselines, experiment inventory, and adoption decisions |
+| [`society-village.md`](society-village.md) | Society Lab 30-resident villages, [current v2](society-village.md#current-v2) with paid evening service in assigned villages, experiment inventory and decisions |
 | [`society-employment.md`](society-employment.md) | Research and experiment design for recurring employment and finite port export demand |
 
 ### Summary by subsystem
@@ -1832,3 +1832,7 @@ The [village log](society-village.md#paid-field-hours-3128) compares a funded ho
 ### Evening service (#3130)
 
 [Counter experiment](society-village.md#evening-municipal-counter-3130) compares the same municipal shelf with and without a paid evening clerk and checkout aid.
+
+### Village current v2
+
+[Adoption and wage replays](society-village.md#current-v2) combine #3130 without checkout aid with #3149 in assigned villages. Free retains v1. Compare #3128 and #3129 against the corresponding baseline before studying recurring employment.

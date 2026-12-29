@@ -235,10 +235,12 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
 
     calls = []
     monkeypatch.setattr(village.subprocess, "run", lambda cmd, check: calls.append(cmd))
-    monkeypatch.setattr(village, "summarize", lambda *args: [{}])
+    monkeypatch.setattr(village, "summarize", lambda path, seed, layout, mode, days: [{"layout": layout}])
     for name, options, expected in (
         ("default", [], "relay"),
         ("current", ["--profile", "current"], "relay"),
+        ("inherit", ["--profile", "experimental"], "relay"),
+        ("solo", ["--profile", "experimental", "--counter", "solo"], "solo"),
         ("shift", ["--profile", "experimental", "--field-shift"], "relay"),
         ("v1", ["--profile", "experimental", "--counter", "off"], "off"),
         ("reference", ["--profile", "reference"], "off"),
@@ -248,6 +250,7 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
         out = tmp_path / name
         monkeypatch.setattr(sys, "argv", ["village", "--runner", "day", "--seed", "1", "--out", str(out), *options])
         village.main()
+        assert len(calls) == (2 * len(village.MODES) if name == "paired" else 2)
         with (out / "comparison.csv").open() as stream:
             for cmd, row in zip(calls, csv.DictReader(stream), strict=True):
                 counter = expected if cmd[-1].name == "assigned" else "off"
