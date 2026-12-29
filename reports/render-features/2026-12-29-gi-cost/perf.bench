@@ -1,0 +1,60 @@
+seed 73013
+cheat god
+cadence normal
+overlay off
+ui off
+view full
+cam lift off
+set time 22 0
+goto pos 3924 -73 -6663
+clear 3000
+watch player
+cam look 110
+cam world 160 170 180
+wait 500
+perf sample perf-entry/view-1
+wait 4000
+perf stop
+cam hold
+wait 4000
+perf sample perf-interior/view-1
+wait 8000
+perf stop
+perf sample perf-relight/view-1
+set time 12 0
+wait 2500
+perf stop
+goto NW_CITY_MERCHANT_TRADE_04
+watch player
+cam look 120
+cam world 700 280 0
+wait 8000
+cam hold
+perf sample perf-market/view-1
+wait 8000
+perf stop
+goto NW_FOREST_PATH_16
+watch player
+cam look 150
+cam world 500 230 0
+wait 10000
+cam hold
+perf sample perf-forest/view-1
+wait 10000
+perf stop
+perf sample perf-turn/view-1
+cam cut
+cam world 500 230 180
+wait 3000
+cam cut
+cam world 500 230 0
+wait 3000
+perf stop
+watch player
+cam look 150
+cam world 500 230 0
+wait 3000
+perf sample perf-fast/view-1
+route 2000 NW_FOREST_PATH_16 NW_CITY_HABOUR_BENCH_01
+perf stop
+wait 500
