@@ -298,6 +298,9 @@ class VecSociety {
     size_t                     stride() const { return layout.stride; }
     size_t                     worlds() const { return simulations.size(); }
     auto                       featureVersion() const { return Society::FeatureVersion; }
+    size_t                     selfDim() const { return layout.selfDim; }
+    size_t                     ctxDim() const { return layout.ctxDim; }
+    size_t                     personaDim() const { return layout.personaDim; }
     const auto&                ownNames() const { return layout.own; }
     const auto&                optionNames() const { return layout.options; }
 
@@ -448,6 +451,9 @@ NB_MODULE(_native, m) {
     .def_prop_ro("stride",&VecSociety::stride)
     .def_prop_ro("worlds",&VecSociety::worlds)
     .def_prop_ro("feature_version",&VecSociety::featureVersion)
+    .def_prop_ro("self_dim",&VecSociety::selfDim)
+    .def_prop_ro("ctx_dim",&VecSociety::ctxDim)
+    .def_prop_ro("persona_dim",&VecSociety::personaDim)
     .def_prop_ro("own_feature_names",&VecSociety::ownNames)
     .def_prop_ro("option_feature_names",&VecSociety::optionNames);
   }

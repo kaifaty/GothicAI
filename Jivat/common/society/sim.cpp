@@ -1518,7 +1518,8 @@ void restore(Sim& sim, const Snapshot& snapshot) {
     throw std::invalid_argument("society core: the snapshot is of another world");
   if(snapshot.configHash!=sim.world->config.resolvedHash ||
      snapshot.state.needSince.empty()!=sim.s.needSince.empty() ||
-     snapshot.state.mode.empty()!=sim.s.mode.empty())
+     snapshot.state.mode.empty()!=sim.s.mode.empty() ||
+     (!sim.s.mode.empty() && snapshot.state.lastDecisionAt.size()!=total))
     throw std::invalid_argument("society core: the snapshot is of a run with other needs or decisions");
   sim.s       = snapshot.state;
   rebuildGuestSlotIndex(sim.s,sim.world->npcs.size());
@@ -1787,6 +1788,7 @@ uint32_t importTraveler(Sim& sim, const Traveler& traveler, uint32_t entryPoint,
       s.routineKind.push_back(NoKind);
       s.routineWait.push_back(0);
       s.forecastFor.push_back(NoSimTime);
+      s.lastDecisionAt.push_back(NoSimTime);
       }
     }
 

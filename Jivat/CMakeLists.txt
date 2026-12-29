@@ -714,6 +714,18 @@ endif()
     COMMAND $<TARGET_FILE:gothic-society-paths-contract>
     DEPENDS gothic-society-paths-contract USES_TERMINAL)
 
+  # FiLM-SetPointer + minGRU SocNet (.socnet v2) parity, C2/C4 observation & privacy contracts, 0-alloc & single-core benchmark; no game data.
+  add_executable(gothic-society-policy-contract EXCLUDE_FROM_ALL
+    tests/society_policy_contract.cpp
+    common/nets/smallnet.cpp
+    common/nets/socnet.cpp)
+  target_include_directories(gothic-society-policy-contract PRIVATE common)
+  target_include_directories(gothic-society-policy-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
+  target_link_libraries(gothic-society-policy-contract PRIVATE society-core)
+  if(NOT MSVC)
+    target_compile_options(gothic-society-policy-contract PRIVATE -Wall -Wconversion -Werror -ffp-contract=off)
+  endif()
+
 # Asset-free contracts; run explicitly with their check-* targets.
   add_executable(gothic-navpolicy-contract EXCLUDE_FROM_ALL
     tests/navpolicy_contract.cpp common/navpolicy.cpp common/game/navigationmemory.cpp)
@@ -783,6 +795,14 @@ endif()
         ${CMAKE_CURRENT_BINARY_DIR}/bodypolicy-fixture/fixture.bodynet
         ${CMAKE_CURRENT_BINARY_DIR}/bodypolicy-fixture/golden.jsonl.gz
       DEPENDS gothic-bodypolicy-contract USES_TERMINAL)
+    add_custom_target(check-society-policy
+      COMMAND ${CMAKE_COMMAND} -E env
+        OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+        ${BODY_POLICY_PYTHON} -I ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/society_policy_numpy.py
+        fixture ${CMAKE_CURRENT_BINARY_DIR}/society-policy-fixture
+      COMMAND $<TARGET_FILE:gothic-society-policy-contract>
+        ${CMAKE_CURRENT_BINARY_DIR}/society-policy-fixture --benchmark
+      DEPENDS gothic-society-policy-contract USES_TERMINAL)
   endif()
   if(Python3_Interpreter_FOUND)
     add_custom_target(check-navpolicy
