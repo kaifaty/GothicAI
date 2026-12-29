@@ -15,30 +15,47 @@ Minimal standalone Action-RPG package (`kind = "game"`) built for **Phase R1** o
    - Opens the standalone Main Menu (`New Game`, `Load Quick Save`, `Quit`).
    - In-game: move with `WASD`, open Pause Menu with `Esc` (`Quick Save`, `Load Quick Save`, `Mod Hub (F11)`), or press `F11` directly to open Mod Hub.
 
-## Party travel vote
+## Co-op party rules
 
-**How it works now.** The server host calls `GameSession::dispatchModEvent`
-with the bound input source. The [party script](scripts/party.luau) uses only
-`query.participant()` for identity, party and the host-selected destination.
-Omit these events for single-player play.
+**How it works now.** The server calls `GameSession::dispatchModEvent`
+with the bound input source. The [party script](scripts/party.luau) uses
+`query.participant()` for identity. One party of 2–4 shares the world clock.
+Omit party events for single-player play.
 
-1. Dispatch `empty_game:party_join` after each bind or reconnect and
-   `empty_game:party_leave` before an orderly exit. A group can have up to
-   four members. A roster change invalidates pending consent.
-2. With at least two members, send `empty_game:propose_travel` with a
-   destination object. The proposer agrees immediately. Each member receives
-   `empty_game:travel_vote` with a numeric vote ID in `value`.
-3. Dispatch `empty_game:answer_travel` with the same object and payload
-   `{id = voteId, accept = true}` or `accept = false`. Any member can cancel.
-   Unanimous consent sends `empty_game:travel_ready` once per member.
-   A refusal sends `empty_game:travel_cancelled`. Both carry the vote ID.
-   Stale replies and replies for a different object have no effect.
+- Send `empty_game:party_join` after binding or reconnecting each player and
+  `empty_game:party_leave` before an orderly exit. Movement, crossing cells
+  and returning are independent. Menus stop local input only. The server
+  continues advancing the world. The package offers no group fast travel.
+- Friendly hits deal zero damage. A kill of a non-player by a member splits
+  120 XP equally between standing members within 30 m of the attacker.
+  An isolated attacker keeps the full reward. Leaving ends protection.
+- With a standing ally, lethal combat damage leaves the victim at 1 HP.
+  This is a package wound, not engine death. Wounded players can still move
+  but cannot help, earn XP or sleep. Another hit can kill them. For
+  `empty_game:assist`, supply the wounded ally as the host-selected object.
+  Within 2.5 m, assistance restores half maximum HP. If a hit leaves nobody
+  standing, the wounded die and the package emits `empty_game:party_defeated`.
+  The encounter ends without automatic resurrection.
+- `empty_game:propose_sleep` starts a unanimous vote including distant members.
+  The proposer consents immediately. Each member receives `empty_game:sleep_vote`
+  with a numeric ID in `value`. Send `empty_game:answer_sleep` with
+  `{id = voteId, accept = true}` or `accept = false`. Agreement advances
+  the clock eight hours once, including across midnight, and sends
+  `empty_game:slept` to each member. A refusal sends `empty_game:sleep_cancelled`.
+  Roster changes invalidate consent. Stale and duplicate answers do nothing.
+- Combat means positive damage dealt or taken by a member in the last five
+  simulation seconds. A hit invalidates consent immediately and blocks sleep
+  until that interval expires. Combat callbacks lack a participant route,
+  so this invalidation does not broadcast a cancellation.
 
-**Limits.** Votes live in the package VM for the session. The next party
-action checks for disconnected actors. Re-register returning players even
-if no tick elapsed. The host must authorize the target and keep the group
-within capacity. Readiness does not move the party between scenes.
+**Limitations.** The host enforces the single party and capacity. The VM
+keeps votes and membership only for this session. A disconnect is detected
+at the next roster check. Re-register participants even on immediate rebind.
+Real inter-region streaming belongs to #3221.
 
-**Plan and log.** #2804 starts with membership and consent. The
-`check-standalone-game` server input scenario checks refusal, disconnect,
-rejoin, stale and duplicate replies, unanimous consent and explicit exit.
+**Plan and log.** #2804 replaced travel consent with sleep consent. Run
+`check-standalone-game`. Its server scenario drives two actors across the
+meadow cell boundary and back, tests the local pause flag, inventory and
+progress, injects hits at the damage hooks, and checks consent with two
+and four participants. The `[party]` rows report stage, both X/Z pairs
+in centimetres, XP, HP and absolute world minutes.

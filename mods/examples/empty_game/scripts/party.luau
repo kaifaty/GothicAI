@@ -1,99 +1,183 @@
--- Only server-dispatched events have a participant. A vote lives for one roster.
-local parties = {}
+-- One shared clock, one co-op party. Only the server binds players to actors.
+local partyId
+local members = {}
+local vote
 local serial = 0
+local combatMs = 0
 
-local function broadcast(group, event, id)
-  assert(world.transaction(function(tx)
-    for player in pairs(group.members) do
-      tx:notify(player, event, id)
-    end
-  end))
+local function standing(actor)
+  return query.is_player(actor) and query.attr(actor, "hp") > 1
+    and not query.is_dead(actor) and not query.is_unconscious(actor)
 end
 
-local function cancel(group)
-  local vote = group.vote
-  if vote then
-    group.vote = nil
-    broadcast(group, "empty_game:travel_cancelled", vote.id)
+local function nearby(a, b, radius)
+  local p, q = query.entity_pos(a), query.entity_pos(b)
+  return p and q and (p.x-q.x)^2 + (p.y-q.y)^2 + (p.z-q.z)^2 <= radius^2
+end
+
+local function notify(tx, event, id)
+  for player, actor in pairs(members) do
+    if query.attr(actor, "hp") > 0 and not query.is_dead(actor) and not query.is_unconscious(actor) then
+      tx:notify(player, event, id)
+    end
   end
 end
 
-local function size(group)
-  local count = 0
-  for _ in pairs(group.members) do count += 1 end
-  return count
+local function cancel()
+  if not vote then return end
+  local id = vote.id
+  vote = nil
+  assert(world.transaction(function(tx) notify(tx, "empty_game:sleep_cancelled", id) end))
 end
 
-local function prune(group)
-  local changed = false
-  for player, actor in pairs(group.members) do
-    if not query.is_player(actor) then
-      group.members[player] = nil
+local function roster(c)
+  local count, changed = 0, false
+  for player, actor in pairs(members) do
+    if query.is_player(actor) then
+      count += 1
+    else
+      members[player] = nil
       changed = true
     end
   end
-  if changed then cancel(group) end
+  if count == 0 then
+    partyId, vote, combatMs = nil, nil, 0
+  elseif changed then
+    if c.party == partyId then cancel() else vote = nil end
+  end
+  return count
 end
 
 events.on("empty_game:party_join", function()
   local c = query.participant()
-  if not c or not c.party then return end
-  -- A reconnect can reuse the same actor before the next simulation tick.
-  for id, group in pairs(parties) do
-    if id ~= c.party and group.members[c.player] then
-      group.members[c.player] = nil
-      group.vote = nil
-      if not next(group.members) then parties[id] = nil end
+  if not c then return end
+  local count = roster(c)
+  if partyId and partyId ~= c.party then
+    -- A new binding cannot send notifications on behalf of the previous party.
+    if members[c.player] then
+      members[c.player] = nil
+      vote = nil
+      if not next(members) then partyId = nil end
     end
+    return
   end
-  local group = parties[c.party] or {members = {}}
-  prune(group)
-  if not group.members[c.player] and size(group) >= 4 then return end
-  cancel(group)
-  group.members[c.player] = c.actor
-  parties[c.party] = group
+  if not c.party then return end
+  if count >= 4 and not members[c.player] then return end
+  cancel() -- A returning player can reclaim the same actor before the next tick.
+  partyId = c.party
+  members[c.player] = c.actor
 end)
 
-local function current(c)
-  local group = c and c.party and parties[c.party]
-  if not group or group.members[c.player] ~= c.actor then return nil end
-  prune(group)
-  return group
+local function current()
+  local c = query.participant()
+  if not c or c.party ~= partyId or members[c.player] ~= c.actor then return nil end
+  return c
 end
 
 events.on("empty_game:party_leave", function()
-  local c = query.participant()
-  local group = current(c)
-  if not group then return end
-  cancel(group)
-  group.members[c.player] = nil
-  if not next(group.members) then parties[c.party] = nil end
+  local c = current()
+  if not c then return end
+  roster(c)
+  cancel()
+  members[c.player] = nil
+  if not next(members) then partyId = nil end
 end)
 
-events.on("empty_game:propose_travel", function()
-  local c = query.participant()
-  local group = current(c)
-  if not group or not c.object or group.vote then return end
-  if size(group) < 2 then return end
+local function canSleep(c)
+  if roster(c) < 2 or combatMs > 0 then return false end
+  for _, actor in pairs(members) do
+    if not standing(actor) then return false end
+  end
+  return true
+end
+
+events.on("empty_game:propose_sleep", function()
+  local c = current()
+  if not c or not canSleep(c) or vote then return end
   serial += 1
-  group.vote = {id = serial, destination = c.object, agreed = {[c.player] = true}}
-  broadcast(group, "empty_game:travel_vote", serial)
+  vote = {id = serial, agreed = {[c.player] = true}}
+  assert(world.transaction(function(tx) notify(tx, "empty_game:sleep_vote", serial) end))
 end)
 
-events.on("empty_game:answer_travel", function(answer)
-  local c = query.participant()
-  local group = current(c)
-  local vote = group and group.vote
-  if not vote or vote.id ~= answer.id or vote.destination ~= c.object then return end
-  if answer.accept == false then
-    cancel(group)
+events.on("empty_game:answer_sleep", function(answer)
+  local c = current()
+  if not c or not vote or vote.id ~= answer.id then return end
+  if not canSleep(c) or not vote or answer.accept == false then
+    cancel()
     return
   end
   if answer.accept ~= true then return end
   vote.agreed[c.player] = true
-  for player in pairs(group.members) do
+  for player in pairs(members) do
     if not vote.agreed[player] then return end
   end
-  group.vote = nil
-  broadcast(group, "empty_game:travel_ready", vote.id)
+  local time = query.time_of_day()
+  vote = nil
+  assert(world.transaction(function(tx)
+    tx:set_time((time.hour + 8) % 24, time.minute)
+    notify(tx, "empty_game:slept", answer.id)
+  end))
+end)
+
+local function member(actor)
+  for _, id in pairs(members) do
+    if actor == id then return query.is_player(id) end
+  end
+  return false
+end
+
+hooks.register("damage.calculate", function(hit)
+  if not member(hit.victim) then return end
+  if hit.attacker ~= hit.victim and member(hit.attacker) then return 0 end
+  -- Last chance for an ally to help. A second hit can finish the wounded.
+  local hp = query.attr(hit.victim, "hp")
+  if hp > 1 and hit.current_damage >= hp then
+    for _, actor in pairs(members) do
+      if actor ~= hit.victim and standing(actor) then return hp - 1 end
+    end
+  end
+end)
+
+events.on("empty_game:assist", function()
+  local c = current()
+  if not c or not standing(c.actor) or not member(c.object) then return end
+  local target = c.object
+  if query.attr(target, "hp") ~= 1 or query.is_dead(target) or not nearby(c.actor, target, 250) then return end
+  assert(world.transaction(function(tx)
+    tx:modify_attr(target, "hp", math.max(1, math.floor(query.attr(target, "hp_max") / 2) - 1))
+  end))
+end)
+
+events.on("modkit:tick", function(tick)
+  combatMs = math.max(0, combatMs - tick.dt_ms)
+end)
+
+events.on("modkit:combat_hit", function(hit)
+  if hit.damage <= 0 or not (member(hit.attacker) or member(hit.victim)) then return end
+  combatMs = 5000
+  -- Combat events have no participant notification route.
+  vote = nil
+  if member(hit.victim) then
+    for _, actor in pairs(members) do
+      if standing(actor) then return end
+    end
+    assert(world.transaction(function(tx)
+      for _, actor in pairs(members) do
+        if query.is_player(actor) and query.attr(actor, "hp") == 1 then
+          tx:modify_attr(actor, "hp", -1)
+        end
+      end
+      tx:emit_event("empty_game:party_defeated", {})
+    end))
+  elseif hit.killed and member(hit.attacker) and not query.is_player(hit.victim) then
+    local eligible = {}
+    for _, actor in pairs(members) do
+      if standing(actor) and nearby(hit.attacker, actor, 3000) then
+        table.insert(eligible, actor)
+      end
+    end
+    assert(world.transaction(function(tx)
+      for _, actor in ipairs(eligible) do tx:add_xp(actor, 120 / #eligible) end
+    end))
+  end
 end)

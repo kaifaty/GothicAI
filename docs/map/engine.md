@@ -4,7 +4,7 @@ Part of the engine map: platform, layers, AI bridge, native rules of "Crow’s N
 
 [Cooperative NPC speech](../architecture.md#npc-conversation-turns) – `ai_bridge/sessionspeech.*` routes text and voice through the host. Check with the standalone game and Python voice contract.
 
-[Party travel vote](../../mods/examples/empty_game/README.md#party-travel-vote) – the standalone package's `scripts/party.luau` handles consent in `check-standalone-game`.
+[Co-op party rules](../../mods/examples/empty_game/README.md#co-op-party-rules) – the standalone package's `scripts/party.luau` handles combat, assistance and sleep in `check-standalone-game`.
 
 [Server saves and reconnect](../architecture.md#rejoining-a-server-world) – `common/game/gamesession.*` restores participant ownership and party membership. Check with `check-standalone-game`.
 

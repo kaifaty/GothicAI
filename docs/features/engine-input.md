@@ -5,7 +5,7 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 | Feature | How to disable | Module | Verification | Document |
 |---|---|---|---|---|
 | Participant memory in NPC replies | Omit participant facts | `ai_bridge/sessionspeech.cpp`, `people_knowledge.py` | `tests.test_voice --memory` | [Participant memory](../architecture.md#what-an-npc-knows-about-a-participant) |
-| Party travel vote in the standalone example | Omit party events | `mods/examples/empty_game/scripts/party.luau` | `check-standalone-game` | [Party rules](../../mods/examples/empty_game/README.md#party-travel-vote) |
+| Co-op party rules in the standalone example | Omit party events | `mods/examples/empty_game/scripts/party.luau` | `check-standalone-game` | [Party rules](../../mods/examples/empty_game/README.md#co-op-party-rules) |
 | NPC conversation turns | Leave server speech unbound | `common/game/gamesession.cpp` | `check-standalone-game` | [Conversation turns](../architecture.md#npc-conversation-turns) |
 | Server roster and reconnect after restart | Leave participant IDs unbound | `common/game/gamesession.cpp`, `common/world/objects/npc_save.cpp` | `check-standalone-game` | [Rejoining a server world](../architecture.md#rejoining-a-server-world) |
 | Participant events and scoped package state | Leave participant IDs unbound | `common/game/gamesession.cpp`, `common/modkit/modhost.cpp` | `check-standalone-game` | [Participant events](../architecture.md#participant-events) |
