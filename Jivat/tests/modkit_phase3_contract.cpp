@@ -24,6 +24,7 @@
 #include "modkit/modhost.h"
 #include "modkit/worldadapter.h"
 #include "resources.h"
+#include "physics/dynamicworld.h"
 #include "savearchive.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
@@ -117,6 +118,8 @@ void testQuestCampaignHeadless(uint32_t partySize) {
       };
     dispatch(22,hero,anvil,lead);
     require(!read("world","leader"),"only Harad can offer the trial");
+    dispatch(22,world.addActor("Bystander"),harad,lead);
+    require(!read("world","leader"),"only the original speaker may claim the trial");
     dispatch(11,hero,harad,lead);
     for(uint32_t i=2;i<=partySize;++i) {
       const auto companion = world.addActor("Companion"+std::to_string(i),false);
@@ -138,6 +141,10 @@ void testQuestCampaignHeadless(uint32_t partySize) {
     require(restored.getScoped("forge_trial","world","plan")==modkit::ItemPropValue(choice) &&
             restored.getScoped("forge_trial","player:22","proposal")==modkit::ItemPropValue(suggestion),
             "saved party decision must preserve personal disagreement");
+    world.findActor(harad)->dead = true;
+    host.dispatchNpcDeath(world,harad,"VLK_412_HARAD",hero,"PC_HERO");
+    require(host.stateStore().questStatus("forge_trial:trial_of_embers")==modkit::QuestStatus::Failed,
+            "Death of the smith must fail the active shipment");
     std::cout << "PASS: Harad shared decision for " << partySize << " players\n";
     return;
     }
@@ -255,7 +262,166 @@ end)
   std::puts("PASS: Headless Phase 3 tx:set_routine and query.npc_by_symbol/npc_symbol");
   }
 
-void testLiveWorldPhase3(const char* gameDir) {
+void testEpisode(Gothic& gothic, uint32_t size) {
+  const auto server = GameSession::Mode::Server;
+  const std::string plan = size==2 ? "escort" : "intercept";
+  const std::string rival = size==2 ? "intercept" : "escort";
+  const uint32_t eligible = size==4 ? 3u : size;
+  auto slot = [](uint32_t i) { return PlayerId(i+2); };
+  auto player = [](uint32_t i) { return (i+1)*11u; };
+  std::vector<uint32_t> routes(size);
+  std::vector<modkit::EntityId> bodies(size);
+  std::vector<int64_t> startGold(size);
+  std::vector<uint8_t> bytes;
+  gothic.setGame(std::make_unique<GameSession>("NEWWORLD.ZEN",nullptr,server));
+  for(bool reload : {false,true}) {
+    auto& session = *gothic.gameSession();
+    auto& world = *session.world();
+    auto& host = session.modHost();
+    modkit::RealWorldAdapter adapter(world);
+    auto symbol = [&](const char* name) {
+      const auto id = world.rules().findSymbolIndex(name);
+      require(id!=size_t(-1),std::string("Missing episode actor ")+name);
+      return id;
+      };
+    auto* harad = world.findNpcByInstance(symbol("VLK_412_HARAD"));
+    require(harad && !harad->isDead(),"Harad must be alive");
+    const auto origin = harad->position();
+    auto read = [&](std::string_view scope, std::string_view key) {
+      return host.stateStore().getScoped("forge_trial",scope,key);
+      };
+    auto send = [&](uint32_t i, Npc& target, const modkit::ModEvent& event) {
+      require(session.dispatchModEvent(routes[i],target.entityId(),event,[](uint32_t,const modkit::ModEvent&){}),
+              "Missing episode route for "+event.name);
+      };
+    auto join = [&](uint32_t i) {
+      auto* npc = world.addNpc(symbol("PC_HERO"),origin+Tempest::Vec3{100.f,0.f,100.f*float(i)});
+      require(npc && world.assignPlayer(slot(i),*npc),"Cannot assign episode actor");
+      routes[i] = session.bindInput(slot(i),player(i),7);
+      require(routes[i]!=0,"Cannot bind episode actor");
+      bodies[i] = npc->entityId();
+      startGold[i] = adapter.goldCount(bodies[i]);
+      };
+    auto record = [&](const char* step, uint32_t expectedPaid, size_t expectedLoot) {
+      uint32_t paid = 0;
+      size_t loot = 0;
+      int64_t trust[2] = {};
+      for(uint32_t i=0;i<size;++i) {
+        if(!bodies[i].valid())
+          continue;
+        const auto scope = "player:"+std::to_string(player(i));
+        const auto amount = adapter.goldCount(bodies[i])-startGold[i];
+        const bool got = read(scope,"paid")==modkit::ItemPropValue(true);
+        require(got==(i<expectedPaid) && amount==(got ? 150 : 0),"Unexpected individual reward");
+        if(got)
+          ++paid;
+        const auto value = read(scope,"trust");
+        if(got)
+          require(read(scope,"journal").has_value(),"Missing private journal after payment");
+        if(expectedPaid>0 && i<eligible)
+          require(value==modkit::ItemPropValue(int64_t(i==0 ? 10 : 5)),"Incorrect personal trust");
+        if(i>=eligible)
+          require(!value && !read(scope,"proposal"),"Late arrival affected the decision");
+        if(i<2 && value)
+          trust[i] = std::get<int64_t>(*value);
+        const auto count = adapter.itemCount(bodies[i],"forge_trial:seal");
+        require(count==(i==0 ? expectedLoot : 0),"Incorrect seal owner");
+        loot += count;
+        }
+      if(!step)
+        return;
+      std::cout << "M11B size=" << size << " step=" << step << " route=" << plan
+                << " paid=" << paid << " unique=" << loot << " hero=" << trust[0] << " ally=" << trust[1] << std::endl;
+      };
+    auto reward = [&] {
+      for(uint32_t i=0;i<size;++i) {
+        send(i,*harad,{"forge_trial:reward",{}});
+        send(i,*harad,{"forge_trial:reward",{}});
+        }
+      };
+    if(!reload) {
+      for(uint32_t i=0;i<eligible;++i)
+        join(i);
+      auto* hero = world.player(slot(0));
+      require(host.execDialog(adapter,"forge_trial:harad_offer",bodies[0],harad->entityId(),"VLK_412_HARAD"),
+              "Harad's offer failed");
+      send(0,*harad,{"forge_trial:lead",{}});
+      require(read("world","leader")==modkit::ItemPropValue(int64_t(11)),"Missing episode leader");
+      record("dialog",0,0);
+      for(uint32_t i=1;i<eligible;++i)
+        send(i,*harad,{"forge_trial:plan",{{"plan",rival}}});
+      require(!read("world","plan"),"Early proposal committed the route");
+      send(0,*harad,{"forge_trial:plan",{{"plan",plan}}});
+      if(size>eligible) {
+        join(eligible);
+        send(eligible,*harad,{"forge_trial:plan",{{"plan",rival}}});
+        }
+      require(read("world","plan")==modkit::ItemPropValue(plan),"Wrong shared plan");
+      record("choice",0,0);
+      reward();
+      record(nullptr,0,0);
+      auto* enemy = world.addNpc(symbol(size==2 ? "Wolf" : "Scavenger"),origin+Tempest::Vec3{500.f,0.f,0.f});
+      require(enemy && !enemy->isDown(),"Expected a live encounter");
+      send(0,*enemy,{"forge_trial:hunt",{}});
+      Damage damage{};
+      damage[DamageType::POINT] = 1000;
+      require(enemy->applyFarCombatHit(*hero,damage,COLL_DOEVERYTHING,-1,false,true,0) && enemy->isDead() &&
+              host.stateStore().get("forge_trial","kill")==modkit::ItemPropValue(true),"Encounter did not end with a lethal hit");
+      record("combat",0,0);
+      send(0,*enemy,{"forge_trial:loot",{}});
+      send(0,*enemy,{"forge_trial:loot",{}});
+      require(read("world","owner")==modkit::ItemPropValue(int64_t(11)),"Missing seal owner");
+      record("loot",0,1);
+      const auto old = routes[0];
+      require(session.disconnectInput(old),"Failed to disconnect leader");
+      routes[0] = session.reconnectInput(slot(0),11);
+      require(routes[0] && routes[0]!=old && world.player(slot(0))==hero,"Failed to restore leader");
+      if(size>1)
+        send(1,*harad,{"forge_trial:reward",{}});
+      record("reconnect",0,1);
+      reward();
+      record("reward",eligible,1);
+      send(0,*harad,{"forge_trial:cross",{}});
+      require(!read("world","crossed"),"Crossing accepted at the forge");
+      for(int step=1;step<=32;++step)
+        require(hero->setPosition(origin+Tempest::Vec3{100.f+100.f*float(step),0.f,0.f}),"Failed to move in world");
+      send(0,*harad,{"forge_trial:cross",{}});
+      require(session.world()==&world && read("world","crossed")==modkit::ItemPropValue(true),
+              "Crossing must finish in the original world");
+      record("cross",eligible,1);
+      {
+        Tempest::MemWriter writer(bytes);
+        Serialize out(writer);
+        Tempest::Pixmap thumb;
+        session.save(out,"Harad",thumb);
+      }
+      gothic.clearGame().reset();
+      Tempest::MemReader reader(bytes);
+      Serialize in(reader);
+      gothic.setGame(std::make_unique<GameSession>(in,nullptr,server));
+      }
+    else {
+      for(uint32_t i=0;i<size;++i) {
+        routes[i] = session.reconnectInput(slot(i),player(i));
+        require(routes[i] && world.player(slot(i)) && world.player(slot(i))->entityId()==bodies[i],
+                "Player lost their body on reload");
+        }
+      require(read("world","plan")==modkit::ItemPropValue(plan) &&
+              host.stateStore().questStatus("forge_trial:trial_of_embers")==modkit::QuestStatus::Success &&
+              read("world","owner")==modkit::ItemPropValue(int64_t(11)) &&
+              read("world","crossed")==modkit::ItemPropValue(true),"Lost episode result after crossing");
+      auto* hero = world.player(slot(0));
+      require((hero->position()-origin).length()>3000.f,"Lost crossing position on reload");
+      record(nullptr,eligible,1);
+      require(hero->setPosition(origin+Tempest::Vec3{100.f,0.f,0.f}),"Cannot revisit Harad");
+      reward();
+      record("reload",eligible,1);
+      gothic.clearGame().reset();
+      }
+    }
+  }
+
+void testLiveWorldPhase3(const char* gameDir, bool episode) {
   setenv("GOTHIC_AI", "0", 1);
   const auto modsDir = (repoRoot() / "mods" / "examples").string();
   const char* argv[] = {"gothic-modkit-phase3-contract", "-g", gameDir, "--mods", modsDir.c_str(), "-nointro"};
@@ -265,6 +431,11 @@ void testLiveWorldPhase3(const char* gameDir) {
   gothic.isNpcInDialogFn = [](const Npc*) { return false; };
   gothic.setupGlobalScripts();
   GameMusic   music;
+  if(episode) {
+    for(uint32_t size : {1u,2u,4u})
+      testEpisode(gothic,size);
+    return;
+    }
 
   gothic.setGame(std::make_unique<GameSession>("NEWWORLD.ZEN"));
   auto* world = gothic.world();
@@ -390,8 +561,8 @@ int main(int argc, const char** argv) {
   testQuestCampaignHeadless(2);
   testQuestCampaignHeadless(4);
   testRoutineAndQueryBindingsHeadless();
-  if(argc == 3 && std::string_view(argv[1]) == "--world") {
-    testLiveWorldPhase3(argv[2]);
+  if(argc == 3 && (std::string_view(argv[1]) == "--world" || std::string_view(argv[1]) == "--episode")) {
+    testLiveWorldPhase3(argv[2],std::string_view(argv[1])=="--episode");
     }
   std::puts("ALL PHASE 3 MODKIT CONTRACT TESTS PASSED");
   return 0;

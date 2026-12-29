@@ -6,5 +6,5 @@
   "description": "Квест и диалоги Харада на испытание в кузнице с фактами для ИИ-NPC",
   "state_schema": 2,
   "dependencies": ["ember_smithing"],
-  "data": ["data/quests.json", "data/dialogs.json"]
+  "data": ["data/quests.json", "data/dialogs.json", "data/items.json"]
 }

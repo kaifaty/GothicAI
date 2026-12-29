@@ -1,0 +1,12 @@
+{
+  "items": [{
+    "id": "forge_trial:seal",
+    "name": "Harad's shipment seal",
+    "description": "A scorched lump of charcoal stamped with the smith's mark.",
+    "visual": "ItMi_Coal.3DS",
+    "category": "misc",
+    "stackable": false,
+    "base_value": 0,
+    "default_props": { "unique": true }
+  }]
+}
