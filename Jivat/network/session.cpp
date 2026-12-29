@@ -16,6 +16,27 @@ constexpr int Reliable = 0;
 constexpr int Unreliable = 1;
 enum MessageType { Hello, Decision, Payload, Count };
 
+// Local terminal states only. The reliable decision still carries values 1..3.
+Admission disconnectStatus(int reason) {
+  switch(reason) {
+    case YOJIMBO_CLIENT_DISCONNECT_REASON_INVALID_CONNECT_TOKEN:
+    case YOJIMBO_CLIENT_DISCONNECT_REASON_CONNECT_TOKEN_EXPIRED:
+      return Admission::InvalidInvitation;
+    case YOJIMBO_CLIENT_DISCONNECT_REASON_CONNECTION_REQUEST_TIMED_OUT:
+    case YOJIMBO_CLIENT_DISCONNECT_REASON_CONNECTION_RESPONSE_TIMED_OUT:
+    case YOJIMBO_CLIENT_DISCONNECT_REASON_CONNECTION_TIMED_OUT:
+      return Admission::TimedOut;
+    case YOJIMBO_CLIENT_DISCONNECT_REASON_DISCONNECTED_BY_SERVER:
+      return Admission::DisconnectedByHost;
+    case YOJIMBO_CLIENT_DISCONNECT_REASON_CONNECTION_DENIED:
+      // The pinned netcode sends this only at capacity.
+      return Admission::Full;
+    default:
+      return Admission::Disconnected;
+    }
+  }
+
+
 struct HelloMessage final : Message {
   Compatibility version = {};
 
@@ -275,8 +296,11 @@ struct Guest::Impl final : Peer {
 
   Impl(Invitation invitation,Compatibility version)
     :version(version),client(yojimbo::GetDefaultAllocator(),yojimbo::Address("0.0.0.0"),config(),*this,0) {
-    if(!client.Connect(invitation.participant,invitation.token.data()))
-      throw std::invalid_argument("Invalid or expired invitation");
+    if(!client.Connect(invitation.participant,invitation.token.data())) {
+      if(disconnectStatus(client.GetDisconnectReason())==Admission::InvalidInvitation)
+        throw std::invalid_argument("Invalid or expired invitation");
+      throw std::runtime_error("Cannot start network client");
+      }
     }
 
   ~Impl() override {
@@ -300,8 +324,7 @@ Admission Guest::tick(double seconds) {
   client.AdvanceTime(seconds-impl->start);
   client.ReceivePackets();
   if(client.IsDisconnected()) {
-    state = client.GetDisconnectReason()==yojimbo::YOJIMBO_CLIENT_DISCONNECT_REASON_CONNECTION_DENIED
-            ? Admission::Full : Admission::Disconnected;
+    state = disconnectStatus(client.GetDisconnectReason());
     return state;
     }
   if(client.IsConnected()) {

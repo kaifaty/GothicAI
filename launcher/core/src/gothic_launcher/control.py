@@ -24,6 +24,11 @@ Methods (params in brackets):
     test.speech                        one line in Xardas' voice through a temporary TTS service, aloud
     session.start [mode, smoke?]       "menu" (default), "continue" or "new"; smoke: quota-free run
     session.stop
+    coop.status                        current private session, participants and disconnect reason
+    coop.host [address, character, public?] start a private world on an IPv4 endpoint
+    coop.join [address, invitation]    join or return using a fresh invitation
+    coop.invite [character]            return one private code for this character
+    coop.leave                         save and close the world or leave as a guest
     mods.list                          discovered mods in resolved load order with errors
     mods.toggle [id, enabled]          enable or disable one mod; returns updated mods inventory
     mods.install [path, sha256?]       validate & install a .gmod/.zip; returns installed & inventory
@@ -81,6 +86,7 @@ from .commands import (
     services,
     tools,
 )
+from .coop import Coop
 from .mods import (
     ModError,
     effective_mods_dir,
@@ -140,6 +146,7 @@ class Control:
         self.admitted = admitted  # internal worker, already inside its gq unit
         self.session_log_dir = session_log_dir
         self.no_voice = no_voice
+        self.coop = Coop(self._coop_config, self.write)
         self.supervisor: Supervisor | LinuxSession | None = None
         self.task: asyncio.Task[None] | None = None
         self.session: dict[str, Any] | None = None  # the running (or last) session, as the window sees it
@@ -178,6 +185,11 @@ class Control:
             "test.llm": self.test_llm,
             "session.start": self.session_start,
             "session.stop": self.session_stop,
+            "coop.status": self.coop.status,
+            "coop.host": self.coop.host,
+            "coop.join": self.coop.join,
+            "coop.invite": self.coop.invite,
+            "coop.leave": self.coop.leave,
             "mods.list": self.mods_list,
             "mods.toggle": self.mods_toggle,
             "mods.install": self.mods_install,
@@ -207,6 +219,7 @@ class Control:
             self.write({"id": req, "result": result})
 
     async def shutdown(self) -> None:
+        await self.coop.shutdown()
         if self.supervisor is not None:
             self.supervisor.stop()
         if self.task is not None:
@@ -527,9 +540,15 @@ class Control:
 
     # --- the session ---------------------------------------------------------------------------
 
-    async def session_start(self, mode: str = "menu", smoke: bool = False) -> dict[str, Any]:
+    def _coop_config(self) -> Config:
         self._not_updating()
         if self.task is not None and not self.task.done():
+            raise RequestError("Игра уже запущена")
+        return self._config()
+
+    async def session_start(self, mode: str = "menu", smoke: bool = False) -> dict[str, Any]:
+        self._not_updating()
+        if self.coop.active or (self.task is not None and not self.task.done()):
             raise RequestError("Игра уже запущена")
         if mode not in ("menu", "continue", "new"):
             raise RequestError(f"unknown mode {mode!r}")
@@ -627,7 +646,10 @@ class Control:
         return sup
 
     async def session_stop(self) -> dict[str, Any] | None:
-        await self.shutdown()
+        if self.coop.active:
+            await self.coop.leave()
+        else:
+            await self.shutdown()
         return self.session
 
     def _on_linux_message(self, msg: dict[str, Any]) -> None:
@@ -738,7 +760,7 @@ class Control:
             await self.refresh_update()
         async with self._status_lock:
             self._not_updating()
-            if self.session is not None and self.session["state"] in ("waiting", "running"):
+            if self.coop.active or (self.session and self.session["state"] in ("waiting", "running")):
                 raise RequestError("Сначала остановите игру")
             if self._testing.locked() or self._helpers:
                 raise RequestError("Сначала завершите проверку")

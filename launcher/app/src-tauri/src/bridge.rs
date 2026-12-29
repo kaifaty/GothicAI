@@ -128,7 +128,7 @@ fn read(app: AppHandle, stdout: impl std::io::Read, pending: Pending, running: A
                 let _ = tx.send(answer);
             }
         } else if msg.get("event").is_some() {
-            if msg["event"] == "session" {
+            if msg["event"] == "session" || msg["event"] == "coop" {
                 running.store(msg["data"]["state"] == "running", Ordering::SeqCst);
             }
             let _ = app.emit("core", &msg);
