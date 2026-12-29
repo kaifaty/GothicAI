@@ -123,8 +123,8 @@ def main():
             convert = tools / BIN / ("content-convert" + exe)
             check_package(convert, game / READER)
             tool = SCRIPTS / "content/world/wcb_compilers.py"
-            for args in (["set", "world-set"], ["cook", convert, "world-set", "cooked"]):
-                subprocess.run([sys.executable, "-I", tool, *args], cwd=tmp, check=True)
+            for command in (["set", "world-set"], ["cook", convert, "world-set", "cooked"]):
+                subprocess.run([sys.executable, "-I", tool, *command], cwd=tmp, check=True)
     print(f"Checked game and tools archives for {args.name}")
 
 
