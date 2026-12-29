@@ -17,6 +17,7 @@
 #include <Tempest/MemWriter>
 
 #include <array>
+#include <filesystem>
 #include <stdexcept>
 #include <vector>
 
@@ -138,7 +139,11 @@ uint32_t CoopWorld::elapsed() const {
 
 void CoopWorld::save(const std::string& path) {
   SaveGameHeader::requireWritable(path,nullptr);
-  SlotPublication publication(std::u8string(path.begin(),path.end()));
+  const std::filesystem::path slot(std::u8string(path.begin(),path.end()));
+  SlotPublication publication(slot);
+  // Another server may have published this slot since we started.
+  if(std::filesystem::exists(std::filesystem::symlink_status(slot)))
+    throw std::runtime_error("Co-op save path already occupied");
   std::vector<uint8_t> bytes;
   {
     Tempest::MemWriter writer(bytes);
