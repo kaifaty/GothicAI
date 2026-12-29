@@ -1,0 +1,91 @@
+# Matched regional-52 and Akil layout. Keep both controls outside the edit.
+# @timeout 1200
+# @world NEWWORLD.ZEN
+seed 73013
+cheat god
+overlay off
+ui off
+view full
+walkmode run
+watch player
+cam game
+set time 12 0
+goto pos 35110 3829 429
+clear 2000
+cam lift off
+cam at 34800 3990 900 34800 4040 1390
+streaming wait
+wait 3200
+shot ledge
+wait 500
+cam fly 34800 3990 -500 34800 4040 -10 4000
+wait 2000
+shot ledge-fade
+wait 2500
+shot ledge-far
+wait 600
+cluster-lod base
+wait 1800
+shot ledge-l0
+wait 500
+cluster-lod normal
+wait 1600
+rec approach
+cam fly 34800 3990 900 34800 4040 1390 4100
+wait 4400
+stop
+wait 500
+rec slide
+cam fly 35102 3990 900 35102 4040 1390 3200
+wait 3600
+stop
+wait 500
+shot slide-end
+wait 500
+cam at 34800 3990 -500 34800 4040 -10
+set time 17 30
+wait 3600
+shot ledge-low
+wait 500
+cam game
+goto NW_FARM2_TO_TAVERN_02
+clear 3000
+face wp NW_FARM2_TO_TAVERN_04
+turn 180
+streaming wait
+wait 4000
+shot road
+wait 500
+set time 12 0
+cam lift off
+cam at 32138 4365 3116 32732 4365 4687
+wait 2900
+shot shoulder
+wait 500
+cam game
+goto NW_FARM2_TO_TAVERN_05
+clear 3000
+face wp NW_FARM2_TO_TAVERN_06
+streaming wait
+wait 3000
+cam lift off
+cam at 30947 4333 89 30992 4308 -691
+wait 3100
+shot arch
+wait 500
+set time 17 30
+wait 3200
+cam game
+goto NW_FARM2_TO_TAVERN_07
+face wp NW_FARM2_TO_TAVERN_08
+streaming wait
+wait 2000
+rec passage
+press forward
+wait 3000
+release forward
+wait 500
+stop
+wait 600
+shot passage-end
+wait 500
