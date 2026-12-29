@@ -2891,7 +2891,7 @@ namespace detail {
 // The day runner advances at five-minute marks, including both shift boundaries.
 // The village runner offers the same real evening vacancy to its last two
 // residents. Lock the full award outside the spendable treasury before travel.
-void planCounter(Sim& sim,int term,int daysLeft) {
+void planCounter(Sim& sim,int term,int daysLeft,bool rotate) {
   auto& c = sim.counter;
   auto& ss = sim.s.social;
   const auto opening = sim.s.now/DaySeconds*DaySeconds+18*3600;
@@ -2916,10 +2916,9 @@ void planCounter(Sim& sim,int term,int daysLeft) {
   if(!shopOpen || ss.treasuryGold<budget)
     return;
   const auto first = uint32_t(sim.world->npcs.size()-1);
-  // Retain a clerk who covered at least half the previous shift. Otherwise
-  // approach the substitute first. A complete absence costs one renewal.
-  const auto preferred = incumbent==NoNpc ? first :
-                         c.lastAttendance>=7200 ? incumbent : incumbent==first ? first-1 : first;
+  // Rotation changes the order of offers only. A complete absence still costs one renewal.
+  const auto alternate = incumbent==first ? first-1 : first;
+  const auto preferred = incumbent!=NoNpc && !rotate && c.lastAttendance>=7200 ? incumbent : alternate;
   for(auto i:{preferred,preferred==first ? first-1 : first}) {
     if(!available(i) || (i==incumbent && !c.lastAttendance) ||
        (!ss.foodStock[i] && ss.mealFunds(i)<sim.world->config.social.baseMealPrice) ||

@@ -224,7 +224,7 @@ int usage() {
                       "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] "
                       "[--export-market | --export-policy closed|spot|spot-open|advance|advance-open] "
                       "[--field-shift [--skilled-shift [--mentoring]] [--shift-pay cash|food|mixed]] "
-                      "[--demand-plan shelf|history] [--civic-seller <npc_key> [--counter solo|relay|daily|weekly] [--meal-aid]] "
+                      "[--demand-plan shelf|history] [--civic-seller <npc_key> [--counter solo|relay|daily|weekly|rotate] [--meal-aid]] "
                       "[--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
   }
@@ -431,10 +431,10 @@ int main(int argc, char** argv) {
                   !w.config.social.marketExchange || !w.config.social.economicMemory || w.npcs.size()!=30 ||
                   reliefTrial || priceTrial || workTrial || dutyTrial || mealTrip || shock))
       throw std::runtime_error("--pantry requires control or solo, --access, village households, exchange and memory");
-    const bool contracts = counter=="daily" || counter=="weekly";
+    const bool contracts = counter=="daily" || counter=="weekly" || counter=="rotate";
     if(counter && ((!contracts && *counter!="solo" && *counter!="relay") ||
                    !civicSeller || !access || !traceNpc.empty() || reliefTrial))
-      throw std::runtime_error("--counter needs solo, relay, daily or weekly, --civic-seller and --access without tracing or relief trial");
+      throw std::runtime_error("--counter needs solo, relay, daily, weekly or rotate, --civic-seller and --access without tracing or relief trial");
     if(contracts && (!summaryOnly || w.startMinute!=8*60))
       throw std::runtime_error("Counter contracts require --summary-only and an 08:00 start");
     const auto firstClerk = contracts ? AlternateNpc : counter=="relay" ? ReliefNpc : Society::NoNpc;
@@ -605,7 +605,8 @@ int main(int argc, char** argv) {
           Society::detail::adjustNeedLevel(sim,sim.counter.relief,w.socialIdx.needWork,
                                            double(sim.counter.lastAttendance)/7200.0);
         if(contracts && elapsed%Society::DaySeconds==0 && elapsed<end) {
-          Society::detail::planCounter(sim,*counter=="weekly" ? 7 : 1,int((end-elapsed)/Society::DaySeconds));
+          Society::detail::planCounter(sim,*counter=="weekly" ? 7 : 1,int((end-elapsed)/Society::DaySeconds),
+                                       *counter=="rotate");
           for(auto npc=AlternateNpc; npc<=ReliefNpc; ++npc) {
             const auto e = w.entryIndex(npc,1);
             const auto point = npc==sim.counter.relief ? sim.counter.point : w.npcs.startPoint[npc];
