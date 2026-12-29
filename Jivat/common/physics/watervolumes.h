@@ -80,6 +80,7 @@ class WaterVolumes final {
     Sample surfaceAt(float xCm, float yCm, float zCm, float stepHeightCm) const;
     bool   mayMeet(float xCm, float zCm, float minYCm) const;
     bool   overlapsAabb(const Tempest::Vec3& minCm, const Tempest::Vec3& maxCm) const;
+    bool   overlapsChangedAabb(uint64_t sinceGlobalRevision, const Tempest::Vec3& minCm, const Tempest::Vec3& maxCm) const;
     void   collectChangedBoundsSince(uint64_t sinceGlobalRevision, std::vector<ChangedAabb>& out) const;
 
     const Body* findBody(std::string_view id, std::optional<uint32_t> ownerTag = std::nullopt) const;
@@ -170,9 +171,16 @@ class WaterVolumes final {
       bool    valid = false;
       };
 
-    static constexpr size_t kRevGridDimXZ     = 16;
-    static constexpr size_t kRevGridDimY      = 8;
-    static constexpr size_t kBodyQueryGridDim = 32;
+    struct BodyBvhNode final {
+      Tempest::Vec3 minCm = {};
+      Tempest::Vec3 maxCm = {};
+      uint32_t      left  = 0;
+      uint32_t      right = 0;
+      uint32_t      count = 0;
+      };
+
+    static constexpr size_t kRevGridDimXZ = 16;
+    static constexpr size_t kRevGridDimY  = 8;
 
     void          rebuildRevisionGrid();
     void          mixBodyRevision(size_t bodyIdx, uint64_t bodyRev);
@@ -192,9 +200,8 @@ class WaterVolumes final {
     std::vector<BodyFlowIndex>       bodyFlowIndices_;
     std::vector<BodyCellBounds>      bodyCellBounds_;
     std::vector<uint64_t>            cellRevisions_;
-    std::vector<uint32_t>            globalBodyIndices_;
-    std::vector<uint32_t>            bodyGridOffsets_;
-    std::vector<uint32_t>            bodyGridIds_;
+    std::vector<BodyBvhNode>         bodyBvhNodes_;
+    std::vector<uint32_t>            bodyBvhOrder_;
     Tempest::Vec3                    paddedMinCm_   = {};
     Tempest::Vec3                    paddedMaxCm_   = {};
     Tempest::Vec3                    bodyMinCm_     = {};
@@ -202,10 +209,7 @@ class WaterVolumes final {
     float                            bodyGridInvX_  = 0.f;
     float                            bodyGridInvY_  = 0.f;
     float                            bodyGridInvZ_  = 0.f;
-    float                            bodyQueryInvX_ = 0.f;
-    float                            bodyQueryInvZ_ = 0.f;
     bool                             hasBodyBounds_ = false;
-    bool                             hasBodyGrid_   = false;
     std::vector<double>              stepNetRates_;
     std::vector<uint8_t>             stepPersistentDrivers_;
     uint64_t                         revision_          = 0;

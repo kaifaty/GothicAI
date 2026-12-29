@@ -933,6 +933,46 @@ void testPhysicsWaterVolumes() {
     CHECK(bodyGridVols.revisionAt({500000.f, 50.f, 500000.f}) == rFarBefore);
   }
 
+  // 1n. PRRT_kwDOVE4YF87KK8NH & PRRT_kwDOVE4YF87KK8NK: BVH over 256 long X strips separated in Z
+  //     and overlapsChangedAabb filtering for 1,000,000 cm cylinder AABB corners.
+  {
+    WaterVolumes bvhVols;
+    std::vector<WaterVolumes::Body> strips(256);
+    for(size_t i = 0; i < 255; ++i) {
+      strips[i].id           = "phys:strip_" + std::to_string(i);
+      strips[i].shape        = WaterVolumes::Shape::Box;
+      strips[i].center       = {0.f, 100.f, float(i * 1000)};
+      strips[i].halfExtents  = {500000.f, 100.f, 100.f};
+      strips[i].defaultLevel = 80.f;
+      strips[i].level        = 80.f;
+      strips[i].minLevel     = 0.f;
+      strips[i].maxLevel     = 200.f;
+      }
+    strips[255].id           = "phys:big_cyl";
+    strips[255].shape        = WaterVolumes::Shape::Cylinder;
+    strips[255].center       = {0.f, 100.f, -400000.f};
+    strips[255].radius       = 500000.f;
+    strips[255].halfHeight   = 100.f;
+    strips[255].defaultLevel = 80.f;
+    strips[255].level        = 80.f;
+    strips[255].minLevel     = 0.f;
+    strips[255].maxLevel     = 200.f;
+    bvhVols.setBodiesAndPorts(std::move(strips), {}, {});
+
+    const auto stripHit = bvhVols.surfaceAt(250000.f, 120.f, 123000.f, 60.f);
+    CHECK(stripHit.insideHoriz && stripHit.bodyIndex == 123);
+    CHECK(!bvhVols.surfaceAt(250000.f, 120.f, 123500.f, 60.f).insideHoriz);
+
+    const uint64_t revBefore = bvhVols.revision();
+    CHECK(bvhVols.setBodyLevel("phys:big_cyl", 90.f));
+    // AABB corner of big_cyl outside cylinder radius returns false cleanly
+    CHECK(!bvhVols.overlapsChangedAabb(revBefore, {490000.f, 0.f, -400000.f + 490000.f},
+                                      {495000.f, 150.f, -400000.f + 495000.f}));
+    // Unchanged strip returns false for overlapsChangedAabb, true for overlapsAabb
+    CHECK(bvhVols.overlapsAabb({-10.f, 0.f, 123000.f - 10.f}, {10.f, 150.f, 123000.f + 10.f}));
+    CHECK(!bvhVols.overlapsChangedAabb(revBefore, {-10.f, 0.f, 123000.f - 10.f}, {10.f, 150.f, 123000.f + 10.f}));
+  }
+
   std::cout << "PASS: physics WaterVolumes (waterRay, ceiling occlusion, flow, viscosity, sleep wake & sweep)\n";
   }
 

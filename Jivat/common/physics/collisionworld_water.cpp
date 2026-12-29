@@ -374,7 +374,7 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
             ragdollHits.push_back(id);
             continue;
             }
-          if(!waterVolumes->overlapsAabb(toCentimeters(minB), toCentimeters(maxB)))
+          if(!waterVolumes->overlapsChangedAabb(impl->lastWaterVolumesRevision, toCentimeters(minB), toCentimeters(maxB)))
             continue;
           dynBody->buoyancyPreserveSleep = false;
           dynBody->buoyancyInitPending = true;
@@ -417,7 +417,7 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
                 minB = bounds.mMin;
                 maxB = bounds.mMax;
                 }
-              if(!waterVolumes->overlapsAabb(toCentimeters(minB), toCentimeters(maxB)))
+              if(!waterVolumes->overlapsChangedAabb(impl->lastWaterVolumesRevision, toCentimeters(minB), toCentimeters(maxB)))
                 continue;
               p.preserveSleep = false;
               p.initialized = false;
