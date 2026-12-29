@@ -681,8 +681,7 @@ void World::updateLandscape(const Camera& camera) {
       pushRiverActor(npc);
       });
     wview->setRiverActors(riverActors.data(), riverActorCount);
-    wview->splashWater(impacts);
-    wview->splashWater(steps);
+    wview->splashWater(impacts,steps);
     if(sinceLast>0.f || nowNear.empty()) {
       waterActors     = std::move(nowNear);
       waterActorsTime = tickCount();

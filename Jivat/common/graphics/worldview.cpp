@@ -140,19 +140,18 @@ void WorldView::updateWaterRain(const Vec3& camera, uint64_t tickCount, float st
     }
   }
 
-void WorldView::splashWater(std::span<const WaterImpact> impacts) {
-  if(!gpuPfx || water==nullptr)
-    return;
+void WorldView::splashWater(std::span<const WaterImpact> falls, std::span<const WaterImpact> steps) {
   uint32_t left = WaterSplash::FrameDrops;
-  for(const auto& i : impacts) {
-    const auto  ground = water->ground(i.pos.x, i.pos.z, i.pos.y);
-    const float depth  = ground && ground->bed ? i.pos.y - *ground->bed : 1000.f; // the open sea has no bed
-    const auto  splash = WaterSplash::of(i, depth, left);
-    for(const auto& drops : splash.all())
-      gpuPfx->emit(drops);
-    left -= splash.count();
-    solver.addFoam(splash.foam);
-    }
+  for(const auto& impacts : {falls, steps})
+    for(const auto& i : impacts) {
+      const auto  ground = water!=nullptr ? water->ground(i.pos.x, i.pos.z, i.pos.y) : std::nullopt;
+      const float depth  = ground && ground->bed ? i.pos.y - *ground->bed : 1000.f; // the open sea has no bed
+      const auto  splash = WaterSplash::of(i, depth, left);
+      for(const auto& drops : splash.all())
+        gpuPfx->emit(drops);
+      left -= splash.count();
+      solver.addFoam(splash.foam);
+      }
   }
 
 void WorldView::setWaterOptics() {
