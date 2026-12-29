@@ -8,6 +8,8 @@
 namespace Society {
 namespace detail {
 
+void creditCounter(Sim&,Time until);
+void sampleCounter(Sim&);
 void expireFood(Sim&);
 FoodUnit takeFood(Sim&,FoodStore,uint32_t);
 void addFood(Sim&,FoodStore,uint32_t,FoodUnit,int count=1);

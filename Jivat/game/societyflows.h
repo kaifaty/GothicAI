@@ -1,6 +1,7 @@
 #pragma once
 
 #include "societyduration.h"
+#include "society/core.h"
 
 #include <bit>
 #include <fstream>
@@ -547,6 +548,8 @@ class FlowReport {
       }
 
     void mark(Sim& sim, Time elapsed, Time end) {
+      if(sim.counter.shop!=NoNpc && elapsed<end)
+        detail::sampleCounter(sim);
       if(sim.traceMarket) {
         for(const auto& m:sim.marketObservations)
           market << m.elapsed << ',' << m.npc << ',' << m.kind << ',' << m.gold << ',' << m.homeGold
