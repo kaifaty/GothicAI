@@ -59,12 +59,15 @@ float depth(const GetupRoom& room,const Vec3& p) {
   return ret;
   }
 
-float bodyDepth(const GetupRoom& room,const Npc& npc) {
-  float ret=0;
+struct Depth { float cm=0; const char* part=""; };
+Depth bodyDepth(const GetupRoom& room,const Npc& npc) {
+  Depth ret;
+  const auto add=[&](const Vec3& at,const char* part) { if(const float d=depth(room,at);d>ret.cm) ret={d,part}; };
   for(const auto* bone:{"BIP01 HEAD","BIP01 SPINE2","BIP01 PELVIS","BIP01 L FOOT","BIP01 R FOOT"})
-    ret=std::max(ret,depth(room,npc.mapBone(bone)));
-  for(const float y:{60.f,110.f,160.f})
-    ret=std::max(ret,depth(room,npc.position()+Vec3(0,y,0)));
+    add(npc.mapBone(bone),bone);
+  if(!npc.hasRagdoll())
+    for(const float y:{60.f,110.f,160.f})
+      add(npc.position()+Vec3(0,y,0),"axis");
   return ret;
   }
 
@@ -141,6 +144,8 @@ void check(GetupRoom& room,World& world,const std::string& name,bool shut) {
     ",\"aside_cm\":"+ragdollNumber(Vec2(room.up.x-room.pelvis.x,room.up.z-room.pelvis.z).length())+
     ",\"over_floor_cm\":"+ragdollNumber(room.up.y-room.floor)+",\"way\":"+jsonStr(room.returned ? "quest return" : "getup place")+
     ",\"inside_cm\":"+ragdollNumber(room.inside)+",\"inside_blend_cm\":"+ragdollNumber(room.insideBlend)+
+    ",\"inside_lying_cm\":"+ragdollNumber(room.insideLying)+",\"inside_part\":"+jsonStr(room.insidePart)+
+    ",\"inside_at_ms\":"+std::to_string(room.insideAt)+
     ",\"feet_gap_cm\":["+ragdollNumber(room.feetLow)+","+ragdollNumber(room.feetHigh)+"]"+
     ",\"body_height_cm\":"+ragdollNumber(npc.bBoxCol()!=nullptr ? npc.bBoxCol()[1].y-npc.bBoxCol()[0].y : 0.f)+",\"head_cm\":"+ragdollNumber(room.head)+",\"walked_cm\":"+ragdollNumber(room.walked)+",\"now_cm\":"+ragdollVector(at)+",\"collides\":"+(npc.hasCollision()?"true":"false")+
     ",\"hp_lost\":"+std::to_string(room.hpLost)+",\"faints\":"+std::to_string(room.faints)+",\"pass\":"+(pass?"true":"false"));
@@ -163,14 +168,18 @@ void getupRoomFields(GetupRoom& room,World& world) {
   if(npc.hasRagdoll()) {
     room.pelvis=pelvisOf(npc);room.onBack=npc.ragdollBody()->onBack();
     room.floor=floorUnder(world,room.pelvis);
+    room.insideLying=bodyDepth(room,npc).cm;
     return;
     }
   if(room.released==0) {
     room.released=now;room.up=npc.position();room.returned=npc.ragdollQuestReturnCount()!=room.returns;
     }
-  const float in=bodyDepth(room,npc);
-  auto&       worst=npc.isRagdollBlending() ? room.insideBlend : room.inside;
-  worst=std::max(worst,in);
+  const auto in=bodyDepth(room,npc);
+  auto&      worst=npc.isRagdollBlending() ? room.insideBlend : room.inside;
+  if(in.cm>std::max(room.insideBlend,room.inside)) {
+    room.insidePart=in.part;room.insideAt=now-room.released;
+    }
+  worst=std::max(worst,in.cm);
   if(!npc.isRagdollBlending())
     room.head=std::max(room.head,npc.mapBone("BIP01 HEAD").y-npc.position().y);
   if(room.walkAt!=0 && now<room.walkAt+WalkTime) {

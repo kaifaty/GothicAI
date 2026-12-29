@@ -12,7 +12,7 @@ release all
 overlay off
 ragdoll on
 living on
-view clean
+view nopfx
 
 label open-front
 release all
