@@ -2138,17 +2138,24 @@ int main() {
         Society::upsertRelation(simF,5,6,100,+100,+50,0);
         Society::encode(simF,fb);
         const auto lay = Society::featureLayout(w);
+        const auto colIndex = [](const std::vector<std::string>& cols, const char* name) {
+          const auto it = std::find(cols.begin(),cols.end(),name);
+          check(it!=cols.end(),std::string("missing feature column ")+name);
+          return it!=cols.end() ? size_t(it-cols.begin()) : size_t(0);
+          };
         const size_t C = lay.options.size();
+        const size_t affCol  = colIndex(lay.options,"social.rel.aff");
+        const size_t foodCol = colIndex(lay.own,"social.food_stock");
         bool diff = false;
         for(size_t k=0; k<C; ++k)
           if(fb.options[k]!=fb.options[C+k]) diff = true;
-        const float affPos = fb.options[C-4];
-        const float food2  = fb.own[lay.own.size()-4];
+        const float affPos = fb.options[affCol];
+        const float food2  = fb.own[foodCol];
         Society::upsertRelation(simF,5,6,0,-200,0,0); // aff -> -100
         simF.s.social.foodStock[5] = 0;
         Society::encode(simF,fb);
-        const float affNeg = fb.options[C-4];
-        const float food0  = fb.own[lay.own.size()-4];
+        const float affNeg = fb.options[affCol];
+        const float food0  = fb.own[foodCol];
         check(diff && affPos>0.5f && affNeg<-0.5f && food2>food0,
               "encode() must distinguish RespondAccept vs RespondDecline and encode target affinity & foodStock");
 

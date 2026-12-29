@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Record C++ society-teacher episodes, train a GRU actor, and export SmallNet weights."""
+"""Record C++ society-teacher episodes, train a FiLM-SetPointer + minGRU actor, and export .socnet v2 weights."""
 
 from __future__ import annotations
 
@@ -11,26 +11,34 @@ from pathlib import Path
 
 import numpy as np
 
+try:
+    from . import society_policy_numpy as soc_np
+except ImportError:
+    import society_policy_numpy as soc_np
 
-FORMAT = "gothic-society-net"
-MODEL_VERSION = 1
+try:
+    import torch
+    import torch.nn as nn
+except ImportError:
+    torch = None
+    nn = None
+
+
+FORMAT = soc_np.FORMAT
+MODEL_VERSION = soc_np.MODEL_VERSION
+FEATURE_VERSION = soc_np.FEATURE_VERSION
 TEACHER_FORMAT = "gothic-society-teacher"
-ARCHITECTURE = "gru128-dot"
-HIDDEN = 128
+ARCHITECTURE = soc_np.ARCHITECTURE
+MODEL_DIM = soc_np.MODEL_DIM
+VALID_RNN_DIMS = soc_np.VALID_RNN_DIMS
+DEFAULT_RNN_DIM = 64
 DAY_SECONDS = 86_400
 ARRAYS = ("npc", "time", "own", "options", "mask", "choice")
 SCORE_TIE_TOLERANCE = 1e-5
 
 
 def layout(metadata):
-    own = list(metadata["own_feature_names"])
-    options = list(metadata["option_feature_names"])
-    version, menu = metadata["feature_version"], metadata["menu_size"]
-    if (type(version) is not int or version <= 0 or type(menu) is not int or menu < 1
-            or any(not names or any(type(name) is not str or not name for name in names)
-                   or len(names) != len(set(names)) for names in (own, options))):
-        raise ValueError("invalid society feature layout")
-    return dict(feature_version=version, menu_size=menu, own_feature_names=own, option_feature_names=options)
+    return soc_np.layout(metadata)
 
 
 def record(worlds, config, output, *, seed, episodes, days, world_batch, threads):
@@ -47,9 +55,15 @@ def record(worlds, config, output, *, seed, episodes, days, world_batch, threads
         for first in range(seed, seed + episodes, world_batch):
             seeds = list(range(first, min(first + world_batch, seed + episodes)))
             sim = VecSociety(str(world), str(config), seeds, threads=threads)
-            meta = layout(dict(feature_version=sim.feature_version, menu_size=sim.stride,
-                               own_feature_names=sim.own_feature_names,
-                               option_feature_names=sim.option_feature_names))
+            meta = layout(dict(
+                feature_version=sim.feature_version,
+                menu_size=sim.stride,
+                self_dim=sim.self_dim,
+                ctx_dim=sim.ctx_dim,
+                persona_dim=sim.persona_dim,
+                own_feature_names=sim.own_feature_names,
+                option_feature_names=sim.option_feature_names,
+            ))
             if manifest.setdefault("layout", meta) != meta:
                 raise ValueError("all worlds must share the same feature layout")
             if any((sim.world_hash, value) in seen for value in seeds):
@@ -119,27 +133,150 @@ def read_episode(file, rows, meta):
     return result
 
 
-def model_for(torch, meta):
-    class Actor(torch.nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.memory = torch.nn.GRU(len(meta["own_feature_names"]), HIDDEN, batch_first=True)
-            self.option = torch.nn.Linear(len(meta["option_feature_names"]), HIDDEN)
+class SocActor(nn.Module if nn is not None else object):
+    """FiLM-SetPointer + minGRU decision actor matching C++ SmallNet::SocNet bit-for-bit."""
 
-        def forward(self, own, options, mask, valid):
-            hidden, _ = self.memory(own)
-            candidates = self.option(options).relu()
-            logits = (candidates * hidden[valid].unsqueeze(1)).sum(-1) / math.sqrt(HIDDEN)
-            return logits.masked_fill(~mask, float("-inf"))
+    def __init__(self, meta: dict, *, model_dim: int = MODEL_DIM, rnn_dim: int = DEFAULT_RNN_DIM):
+        if nn is None or torch is None:
+            raise ImportError("PyTorch is required to construct SocActor")
+        super().__init__()
+        meta = layout(meta)
+        if model_dim != MODEL_DIM:
+            raise ValueError(f"unsupported model_dim: {model_dim} (expected {MODEL_DIM})")
+        if rnn_dim not in VALID_RNN_DIMS:
+            raise ValueError(f"unsupported rnn_dim: {rnn_dim} (expected one of {VALID_RNN_DIMS})")
 
-    return Actor()
+        self.self_dim = meta["self_dim"]
+        self.ctx_dim = meta["ctx_dim"]
+        self.persona_dim = meta["persona_dim"]
+        self.option_dim = len(meta["option_feature_names"])
+        self.menu_size = meta["menu_size"]
+        self.model_dim = model_dim
+        self.rnn_dim = rnn_dim
+        self.inv_sqrt_d = 1.0 / math.sqrt(float(model_dim))
+
+        f_sc = self.self_dim + self.ctx_dim
+        if self.persona_dim > 0:
+            self.film = nn.Linear(self.persona_dim, 2 * model_dim)
+        else:
+            self.film = None
+        self.self_in = nn.Linear(f_sc, model_dim)
+        self.self_hid = nn.Linear(model_dim, model_dim)
+        self.self_ln = nn.LayerNorm(model_dim, eps=1e-5)
+        self.mingru_z = nn.Linear(model_dim, rnn_dim)
+        self.mingru_h = nn.Linear(model_dim, rnn_dim)
+        self.mingru_proj = nn.Linear(rnn_dim, model_dim)
+        self.opt_enc = nn.Linear(self.option_dim, model_dim)
+        self.pool_q = nn.Linear(model_dim, model_dim)
+        self.set_fuse = nn.Linear(2 * model_dim, model_dim)
+        self.opt_key = nn.Linear(model_dim, model_dim)
+
+    def _encode_self(self, own):
+        f_sc = self.self_dim + self.ctx_dim
+        h0 = self.self_in(own[..., :f_sc]).relu()
+        h1 = self.self_hid(h0)
+        ln = self.self_ln(h1)
+        if self.film is not None:
+            gamma, beta = self.film(own[..., f_sc:]).split(self.model_dim, dim=-1)
+            return (gamma * ln + beta).relu()
+        return ln.relu()
+
+    def _set_pointer(self, h_self, options, mask):
+        mask_bool = mask.to(dtype=torch.bool)
+        # Mask out invalid option inputs before opt_enc so NaN/Inf in padded slots never pollute gradients or logits.
+        safe_options = torch.where(mask_bool.unsqueeze(-1), options, options.new_zeros(()))
+        e = self.opt_enc(safe_options).relu()
+        q_pool = self.pool_q(h_self)
+        att = (e * q_pool.unsqueeze(-2)).sum(dim=-1) * self.inv_sqrt_d
+
+        has_valid = mask_bool.any(dim=-1, keepdim=True)
+        att_masked = torch.where(
+            has_valid,
+            att.masked_fill(~mask_bool, float("-inf")),
+            att.new_zeros(()),
+        )
+        alpha = torch.softmax(att_masked, dim=-1)
+        alpha = torch.where(mask_bool, alpha, alpha.new_zeros(()))
+        c_set = (alpha.unsqueeze(-1) * e).sum(dim=-2)
+        c_set = torch.where(has_valid, c_set, c_set.new_zeros(()))
+
+        q_final = self.set_fuse(torch.cat([h_self, c_set], dim=-1)).relu()
+        k = self.opt_key(e)
+        logits = (k * q_final.unsqueeze(-2)).sum(dim=-1) * self.inv_sqrt_d
+        return logits.masked_fill(~mask_bool, float("-inf"))
+
+    def step(self, own, options, mask, hidden=None):
+        squeeze = own.ndim == 1
+        if squeeze:
+            own = own.unsqueeze(0)
+            options = options.unsqueeze(0)
+            mask = mask.unsqueeze(0)
+            if hidden is not None:
+                hidden = hidden.unsqueeze(0)
+
+        h_in = self._encode_self(own)
+        z = torch.sigmoid(self.mingru_z(h_in))
+        h_tilde = self.mingru_h(h_in)
+        if hidden is None:
+            hidden = own.new_zeros((own.size(0), self.rnn_dim))
+        next_hidden = (1.0 - z) * hidden + z * h_tilde
+        h_self = self.mingru_proj(next_hidden)
+        logits = self._set_pointer(h_self, options, mask)
+
+        if squeeze:
+            return logits.squeeze(0), next_hidden.squeeze(0)
+        return logits, next_hidden
+
+    def forward(self, own, options, mask, valid=None, hidden=None, *, return_hidden: bool = False):
+        if own.ndim <= 2:
+            logits, next_hidden = self.step(own, options, mask, hidden=hidden)
+            return (logits, next_hidden) if return_hidden else logits
+
+        if own.ndim != 3:
+            raise ValueError(f"expected own tensor with 2 or 3 dims, got {own.ndim}")
+
+        batch_size, seq_len, _ = own.shape
+        h_in = self._encode_self(own)
+        z_all = torch.sigmoid(self.mingru_z(h_in))
+        h_tilde_all = self.mingru_h(h_in)
+        h = own.new_zeros((batch_size, self.rnn_dim)) if hidden is None else hidden
+        valid_bool = valid.to(dtype=torch.bool) if valid is not None else None
+
+        h_steps = []
+        for t in range(seq_len):
+            z_t = z_all[:, t]
+            h_tilde_t = h_tilde_all[:, t]
+            h_next = (1.0 - z_t) * h + z_t * h_tilde_t
+            if valid_bool is not None:
+                h = torch.where(valid_bool[:, t : t + 1], h_next, h)
+            else:
+                h = h_next
+            h_steps.append(h)
+
+        h_seq = torch.stack(h_steps, dim=1)
+        h_self = self.mingru_proj(h_seq)
+
+        if options.ndim == 3 and valid_bool is not None:
+            logits = self._set_pointer(h_self[valid_bool], options, mask)
+        elif options.ndim == 4:
+            logits = self._set_pointer(h_self, options, mask)
+        else:
+            raise ValueError(
+                f"incompatible options shape {tuple(options.shape)} for sequence input {tuple(own.shape)}"
+            )
+        return (logits, h) if return_hidden else logits
 
 
-def evaluate_epoch(torch, model, files, meta, *, actors_per_batch, rng=None, optimizer=None):
+def model_for(torch_mod, meta, *, model_dim: int = MODEL_DIM, rnn_dim: int = DEFAULT_RNN_DIM):
+    del torch_mod
+    return SocActor(meta, model_dim=model_dim, rnn_dim=rnn_dim)
+
+
+def evaluate_epoch(torch_mod, model, files, meta, *, actors_per_batch, rng=None, optimizer=None):
     model.train(optimizer is not None)
     device = next(model.parameters()).device
     loss_sum = correct = total = 0
-    with torch.set_grad_enabled(optimizer is not None):
+    with torch_mod.set_grad_enabled(optimizer is not None):
         for index in (rng.permutation(len(files)) if rng is not None else range(len(files))):
             episode = read_episode(*files[index], meta)
             bounds = np.r_[0, np.flatnonzero(episode["npc"][1:] != episode["npc"][:-1]) + 1, len(episode["npc"])]
@@ -147,21 +284,27 @@ def evaluate_epoch(torch, model, files, meta, *, actors_per_batch, rng=None, opt
             order = rng.permutation(actors) if rng is not None else range(actors)
             for first in range(0, actors, actors_per_batch):
                 group = [slice(bounds[i], bounds[i + 1]) for i in order[first:first + actors_per_batch]]
-                sequences = [torch.as_tensor(episode["own"][rows], dtype=torch.float32) for rows in group]
-                own = torch.nn.utils.rnn.pad_sequence(sequences, batch_first=True).to(device)
-                valid = (torch.arange(own.size(1))[None, :] < torch.tensor([len(s) for s in sequences])[:, None]).to(device)
+                sequences = [torch_mod.as_tensor(episode["own"][rows], dtype=torch_mod.float32) for rows in group]
+                own = torch_mod.nn.utils.rnn.pad_sequence(sequences, batch_first=True).to(device)
+                valid = (
+                    torch_mod.arange(own.size(1))[None, :]
+                    < torch_mod.tensor([len(s) for s in sequences])[:, None]
+                ).to(device)
 
                 def joined(key, dtype):
-                    return torch.as_tensor(np.concatenate([episode[key][rows] for rows in group]),
-                                           dtype=dtype, device=device)
+                    return torch_mod.as_tensor(
+                        np.concatenate([episode[key][rows] for rows in group]),
+                        dtype=dtype,
+                        device=device,
+                    )
 
-                actions = joined("choice", torch.long)
-                logits = model(own, joined("options", torch.float32), joined("mask", torch.bool), valid)
-                loss = torch.nn.functional.cross_entropy(logits, actions)
+                actions = joined("choice", torch_mod.long)
+                logits = model(own, joined("options", torch_mod.float32), joined("mask", torch_mod.bool), valid)
+                loss = torch_mod.nn.functional.cross_entropy(logits, actions)
                 if optimizer is not None:
                     optimizer.zero_grad(set_to_none=True)
                     loss.backward()
-                    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0, error_if_nonfinite=True)
+                    torch_mod.nn.utils.clip_grad_norm_(model.parameters(), 1.0, error_if_nonfinite=True)
                     optimizer.step()
                 loss_sum += float(loss.detach()) * len(actions)
                 correct += int((logits.argmax(-1) == actions).sum())
@@ -169,8 +312,8 @@ def evaluate_epoch(torch, model, files, meta, *, actors_per_batch, rng=None, opt
     return dict(decisions=total, cross_entropy=loss_sum / total, agreement=correct / total)
 
 
-def train(training, validation, output, *, epochs, seed, actors_per_batch, device):
-    import torch
+def train(training, validation, output, *, epochs, seed, actors_per_batch, device, rnn_dim=DEFAULT_RNN_DIM):
+    import torch as torch_mod
 
     meta, train_files, train_groups = dataset(training)
     val_meta, val_files, val_groups = dataset(validation)
@@ -180,136 +323,149 @@ def train(training, validation, output, *, epochs, seed, actors_per_batch, devic
         raise ValueError("training and validation share world and seed pairs")
     if min(epochs, actors_per_batch) < 1 or not 0 <= seed < 2**64:
         raise ValueError("epochs and actors per batch must be positive and the seed must fit uint64")
-    if str(device).startswith("cuda") and not torch.cuda.is_available():
+    if rnn_dim not in VALID_RNN_DIMS:
+        raise ValueError(f"unsupported rnn_dim: {rnn_dim}")
+    if str(device).startswith("cuda") and not torch_mod.cuda.is_available():
         raise ValueError("CUDA was requested but is unavailable")
-    torch.manual_seed(seed)
+    torch_mod.manual_seed(seed)
     if str(device) == "cpu":
-        torch.set_num_threads(1)
-    model = model_for(torch, meta).to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=0.001)
+        torch_mod.set_num_threads(1)
+    model = model_for(torch_mod, meta, model_dim=MODEL_DIM, rnn_dim=rnn_dim).to(device)
+    optimizer = torch_mod.optim.AdamW(model.parameters(), lr=0.001)
     rng = np.random.default_rng(seed)
     best = None
     for epoch in range(1, epochs + 1):
-        training_stats = evaluate_epoch(torch, model, train_files, meta, actors_per_batch=actors_per_batch,
-                                        rng=rng, optimizer=optimizer)
-        validation_stats = evaluate_epoch(torch, model, val_files, meta, actors_per_batch=actors_per_batch)
+        training_stats = evaluate_epoch(
+            torch_mod, model, train_files, meta, actors_per_batch=actors_per_batch, rng=rng, optimizer=optimizer
+        )
+        validation_stats = evaluate_epoch(torch_mod, model, val_files, meta, actors_per_batch=actors_per_batch)
         stats = dict(epoch=epoch, train=training_stats, validation=validation_stats)
         print(json.dumps(stats, allow_nan=False), flush=True)
         if best is None or validation_stats["cross_entropy"] < best["metrics"]["validation"]["cross_entropy"]:
-            best = dict(format=FORMAT, version=MODEL_VERSION, architecture=ARCHITECTURE, layout=meta, metrics=stats,
-                        seed=seed, train_groups=sorted(train_groups), validation_groups=sorted(val_groups),
-                        state_dict={name: value.detach().cpu().clone() for name, value in model.state_dict().items()})
+            best = dict(
+                format=FORMAT,
+                version=MODEL_VERSION,
+                architecture=ARCHITECTURE,
+                model_dim=MODEL_DIM,
+                rnn_dim=rnn_dim,
+                layout=meta,
+                metrics=stats,
+                seed=seed,
+                train_groups=sorted(train_groups),
+                validation_groups=sorted(val_groups),
+                state_dict={name: value.detach().cpu().clone() for name, value in model.state_dict().items()},
+            )
     with output.open("xb") as file:
-        torch.save(best, file)
+        torch_mod.save(best, file)
     return best["metrics"]
 
 
-def load_checkpoint(torch, path):
-    checkpoint = torch.load(path, weights_only=True, map_location="cpu")
-    if (checkpoint.get("format"), checkpoint.get("version"), checkpoint.get("architecture")) != (FORMAT, MODEL_VERSION, ARCHITECTURE):
+def load_checkpoint(torch_mod, path):
+    checkpoint = torch_mod.load(path, weights_only=True, map_location="cpu")
+    if (checkpoint.get("format"), checkpoint.get("version"), checkpoint.get("architecture")) != (
+        FORMAT,
+        MODEL_VERSION,
+        ARCHITECTURE,
+    ):
         raise ValueError("unsupported society checkpoint")
+    model_dim = checkpoint.get("model_dim", MODEL_DIM)
+    rnn_dim = checkpoint.get("rnn_dim", DEFAULT_RNN_DIM)
     meta = layout(checkpoint["layout"])
-    model = model_for(torch, meta)
+    model = model_for(torch_mod, meta, model_dim=model_dim, rnn_dim=rnn_dim)
     model.load_state_dict(checkpoint["state_dict"])
     return meta, model.eval()
 
 
 def export(checkpoint, output):
-    import torch
+    import torch as torch_mod
 
-    meta, model = load_checkpoint(torch, checkpoint)
-    tensors, payload, offset = [], [], 0
-    for name, value in model.state_dict().items():
-        name = name.removesuffix("_l0")
-        array = np.asarray(value.numpy(), dtype="<f4")
-        if not np.isfinite(array).all():
-            raise ValueError(f"nonfinite weights in {name}")
-        data = array.tobytes(order="C")
-        tensors.append(dict(name=name, shape=list(array.shape), dtype="float32", offset=offset, nbytes=len(data)))
-        payload.append(data)
-        offset += len(data)
-    header = dict(format=FORMAT, version=MODEL_VERSION, architecture=ARCHITECTURE, byte_order="little",
-                  offset_origin="first byte after JSON header newline", data_nbytes=offset,
-                  checkpoint_sha256=hashlib.sha256(checkpoint.read_bytes()).hexdigest(), tensors=tensors, **meta)
-    with output.open("xb") as stream:
-        stream.write(json.dumps(header, separators=(",", ":"), allow_nan=False).encode("utf-8") + b"\n")
-        stream.writelines(payload)
-    return header
+    meta, model = load_checkpoint(torch_mod, checkpoint)
+    arrays = {name: np.asarray(value.detach().cpu().numpy(), dtype="<f4") for name, value in model.state_dict().items()}
+    ckpt_sha = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+    return soc_np.write_socnet_v2(
+        output,
+        meta,
+        arrays,
+        model_dim=model.model_dim,
+        rnn_dim=model.rnn_dim,
+        checkpoint_sha256=ckpt_sha,
+        overwrite=False,
+    )
 
 
 def check(checkpoint, weights, validation):
-    import torch
+    import torch as torch_mod
 
-    torch.set_num_threads(1)
-    meta, model = load_checkpoint(torch, checkpoint)
+    torch_mod.set_num_threads(1)
+    meta, model = load_checkpoint(torch_mod, checkpoint)
     data_meta, files, _ = dataset(validation)
     if data_meta != meta:
         raise ValueError("checkpoint and validation feature layouts differ")
-    with weights.open("rb") as stream:
-        line = stream.readline(1 << 20)
-        if not line.endswith(b"\n"):
-            raise ValueError("socnet has no bounded JSON header")
-        header = json.loads(line)
-        payload = stream.read()
-    if ((header.get("format"), header.get("version"), header.get("architecture")) != (FORMAT, MODEL_VERSION, ARCHITECTURE)
-            or layout(header) != meta or header.get("byte_order") != "little"
-            or header.get("offset_origin") != "first byte after JSON header newline"
-            or header.get("data_nbytes") != len(payload)
-            or header.get("checkpoint_sha256") != hashlib.sha256(checkpoint.read_bytes()).hexdigest()):
+
+    header, arrays = soc_np.read_socnet_v2(weights)
+    if (
+        soc_np.layout(header) != meta
+        or header.get("model_dim") != model.model_dim
+        or header.get("rnn_dim") != model.rnn_dim
+        or header.get("checkpoint_sha256") != hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+    ):
         raise ValueError("socnet metadata does not match checkpoint")
-    expected = {key.removesuffix("_l0"): value for key, value in model.state_dict().items()}
-    arrays, offset = {}, 0
-    for entry in header["tensors"]:
-        name = entry["name"]
-        if (name in arrays or name not in expected or entry["dtype"] != "float32"
-                or tuple(entry["shape"]) != tuple(expected[name].shape) or entry["offset"] != offset
-                or entry["nbytes"] != 4 * expected[name].numel()):
-            raise ValueError(f"invalid tensor header entry {name}")
-        arrays[name] = np.frombuffer(payload, dtype="<f4", count=expected[name].numel(), offset=offset).reshape(entry["shape"])
-        if not np.isfinite(arrays[name]).all():
-            raise ValueError(f"nonfinite weights in {name}")
-        offset += entry["nbytes"]
-    if arrays.keys() != expected.keys() or offset != len(payload):
-        raise ValueError("incomplete socnet payload")
 
-    def sigmoid(value):
-        return np.exp(np.minimum(value, 0)) / (1 + np.exp(-np.abs(value)))
+    expected = {key: value.detach().cpu().numpy() for key, value in model.state_dict().items()}
+    if arrays.keys() != expected.keys():
+        raise ValueError("socnet tensor keys do not match checkpoint")
+    for name, exp_val in expected.items():
+        if arrays[name].shape != exp_val.shape or not np.allclose(arrays[name], exp_val, atol=0.0, rtol=0.0):
+            raise ValueError(f"socnet tensor {name} values do not match checkpoint")
 
-    max_error = max_hidden_error = decisions = differing = near_ties = 0
-    with torch.inference_mode():
+    max_error = max_hidden_error = 0.0
+    decisions = differing = near_ties = 0
+    with torch_mod.inference_mode():
         for file, rows in files:
             d = read_episode(file, rows, meta)
             prev_npc = None
+            hidden_np = np.zeros(model.rnn_dim, dtype=np.float32)
+            torch_hidden = None
             for npc, own, options, mask in zip(d["npc"], d["own"], d["options"], d["mask"], strict=True):
-                mask = mask.astype(bool, copy=False)
+                mask_bool = mask.astype(bool, copy=False)
                 if npc != prev_npc:
-                    hidden = np.zeros(HIDDEN, dtype=np.float32)
+                    hidden_np = np.zeros(model.rnn_dim, dtype=np.float32)
                     torch_hidden = None
                     prev_npc = npc
-                torch_out, torch_hidden = model.memory(torch.as_tensor(own, dtype=torch.float32).reshape(1, 1, -1), torch_hidden)
-                torch_scores = (model.option(torch.as_tensor(options, dtype=torch.float32)).relu()
-                                @ torch_out.reshape(HIDDEN) / math.sqrt(HIDDEN)).numpy()
-                ir, iz, inn = np.split(arrays["memory.weight_ih"] @ own + arrays["memory.bias_ih"], 3)
-                hr, hz, hn = np.split(arrays["memory.weight_hh"] @ hidden + arrays["memory.bias_hh"], 3)
-                update = sigmoid(iz + hz)
-                candidate = np.tanh(inn + sigmoid(ir + hr) * hn)
-                hidden = candidate + update * (hidden - candidate)
-                scores = np.maximum(0, options @ arrays["option.weight"].T + arrays["option.bias"]) @ hidden / math.sqrt(HIDDEN)
-                max_error = max(max_error, float(np.abs(scores[mask] - torch_scores[mask]).max()))
-                max_hidden_error = max(max_hidden_error, float(np.abs(hidden - torch_out.numpy().reshape(HIDDEN)).max()))
-                exported = np.argmax(np.where(mask, scores, -np.inf))
-                reference = np.argmax(np.where(mask, torch_scores, -np.inf))
+
+                torch_logits_t, torch_hidden = model.step(
+                    torch_mod.as_tensor(own, dtype=torch_mod.float32),
+                    torch_mod.as_tensor(options, dtype=torch_mod.float32),
+                    torch_mod.as_tensor(mask_bool, dtype=torch_mod.bool),
+                    torch_hidden,
+                )
+                torch_scores = torch_logits_t.cpu().numpy()
+                exported, scores, hidden_np = soc_np.numpy_forward(arrays, header, own, options, mask_bool, hidden_np)
+
+                max_error = max(max_error, float(np.abs(scores[mask_bool] - torch_scores[mask_bool]).max()))
+                max_hidden_error = max(max_hidden_error, float(np.abs(hidden_np - torch_hidden.cpu().numpy()).max()))
+                reference = int(np.argmax(np.where(mask_bool, torch_scores, -np.inf)))
                 if exported != reference:
                     differing += 1
                     if max(scores[exported] - scores[reference],
                            torch_scores[reference] - torch_scores[exported]) <= SCORE_TIE_TOLERANCE:
                         near_ties += 1
                 decisions += 1
-    if max_error > 1e-4 or max_hidden_error > 1e-4 or differing != near_ties:
-        raise ValueError(f"socnet parity failed: logits={max_error}, hidden={max_hidden_error}, "
-                         f"differing choices={differing}, near ties={near_ties}")
-    return dict(decisions=decisions, max_logits_error=max_error, max_hidden_error=max_hidden_error,
-                differing_choices=differing, near_tie_choices=near_ties)
+
+    argmax_match = (decisions - differing) / decisions if decisions > 0 else 0.0
+    if max_error >= 1e-5 or max_hidden_error >= 1e-5 or differing != near_ties or argmax_match < 0.9999:
+        raise ValueError(
+            f"socnet parity failed: logits={max_error}, hidden={max_hidden_error}, "
+            f"differing choices={differing}, near ties={near_ties}, argmax_match={argmax_match:.6f}"
+        )
+    return dict(
+        decisions=decisions,
+        max_logits_error=max_error,
+        max_hidden_error=max_hidden_error,
+        differing_choices=differing,
+        near_tie_choices=near_ties,
+        argmax_match=argmax_match,
+    )
 
 
 def main():
@@ -331,6 +487,7 @@ def main():
     fit.add_argument("--epochs", type=int, default=5)
     fit.add_argument("--seed", type=int, default=0)
     fit.add_argument("--actors-per-batch", type=int, default=16)
+    fit.add_argument("--rnn-dim", type=int, choices=VALID_RNN_DIMS, default=DEFAULT_RNN_DIM)
     fit.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     dump = sub.add_parser("export", help="export a checkpoint as a little-endian SmallNet file")
     dump.add_argument("checkpoint", type=Path)
@@ -346,7 +503,7 @@ def main():
                             days=args.days, world_batch=args.world_batch, threads=args.threads)
         elif args.command == "train":
             result = train(args.train, args.validation, args.out, epochs=args.epochs, seed=args.seed,
-                           actors_per_batch=args.actors_per_batch, device=args.device)
+                           actors_per_batch=args.actors_per_batch, device=args.device, rnn_dim=args.rnn_dim)
         elif args.command == "export":
             result = export(args.checkpoint, args.out)
         else:

@@ -815,8 +815,34 @@ struct SocialState {
   FlatMap<uint64_t,SimTime>           pairCooldowns; // (min<<32)|max -> expiry
   FlatMap<uint32_t,SimTime>           stealCooldown; // npc -> expiry
   std::map<uint32_t,Consignment>              consignments; // shop slot -> one harvest lot
+  FlatMap<uint32_t,uint32_t>                  consignmentByOwner; // owner npc -> shop slot
   std::vector<Time>                           forageReady; // when each point will next be full
   FlatMap<uint32_t,int32_t>           merchantFood;  // merchant npc -> stock
+
+  void setConsignment(uint32_t shop, const Consignment& lot) {
+    const auto prev = consignments.find(shop);
+    if(prev!=consignments.end() && prev->second.owner!=lot.owner) {
+      const auto ownIt = consignmentByOwner.find(prev->second.owner);
+      if(ownIt!=consignmentByOwner.end() && ownIt->second==shop)
+        consignmentByOwner.erase(ownIt);
+      }
+    consignments[shop] = lot;
+    consignmentByOwner[lot.owner] = shop;
+    }
+  std::map<uint32_t,Consignment>::iterator eraseConsignment(std::map<uint32_t,Consignment>::iterator it) {
+    const auto ownIt = consignmentByOwner.find(it->second.owner);
+    if(ownIt!=consignmentByOwner.end() && ownIt->second==it->first)
+      consignmentByOwner.erase(ownIt);
+    return consignments.erase(it);
+    }
+  void eraseConsignmentAtShop(uint32_t shop) {
+    const auto it = consignments.find(shop);
+    if(it!=consignments.end())
+      eraseConsignment(it);
+    }
+  bool hasConsignmentOwner(uint32_t owner) const noexcept {
+    return consignmentByOwner.contains(owner);
+    }
   std::vector<DutyGroup>              dutyGroups;
   static constexpr int64_t            OpeningTreasury = 10000;
   int64_t                             treasuryGold = OpeningTreasury;
