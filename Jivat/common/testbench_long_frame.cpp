@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "game/archery.h"
+#include "game/damagecalculator.h"
 #include "game/gamerules.h"
 #include "world/bullet.h"
 #include "world/objects/item.h"
@@ -19,8 +20,10 @@ namespace {
 constexpr uint64_t Even  = 10;   // ms, the frames before the blow and after the ones under test
 constexpr size_t   Warm  = 40;   // frames: the target runs evenly by then
 constexpr size_t   Tail  = 60;   // frames
+constexpr uint64_t First = 1;    // ms: the game starts a blow before the poses of a frame, the bench after them
 constexpr uint64_t Span  = 400;  // ms, the frames under test together: a flight of 100 ms, a swing of 400 ms
 constexpr float    Chest = 100.f;
+constexpr float    Limb  = 60.f; // cm from the axis of a person, along the ground
 
 float turned(const Vec3& a,const Vec3& b) { // degrees
   const float len=a.length()*b.length();
@@ -66,7 +69,9 @@ void run(LongFrame& state,ItemWake& wake,std::deque<uint64_t>& frames,World& wor
   state.sword=sword;state.across=across;state.fired=false;state.arrow=nullptr;state.way=way;
   state.now=LongFrame::Blow();
   state.longest=0;
+  state.even=std::all_of(order.begin(),order.end(),[](uint64_t ms) {return ms==Even;});
   frames.assign(Warm,Even);
+  frames.push_back(First);
   uint64_t sum=0;
   for(size_t i=0;sum<Span;++i) {
     const auto next=order[i%order.size()];
@@ -106,7 +111,9 @@ void fire(LongFrame& state,ItemWake& wake,World& world,Npc& player,float speed) 
   state.from=Vec3(at.x-300.f,at.y+Chest,to.z);
   Item arrow(world,symbol,Item::T_Inventory);
   auto& bullet=world.shootArrow(arrow,state.from,Vec3::normalize(Archery::launch(state.from,to,shot)-state.from),shot);
-  bullet.setOrigin(&player);bullet.setPrecise(1.f);
+  DamageCalculator::Damage damage;
+  damage[PROT_POINT]=50;
+  bullet.setOrigin(&player);bullet.setPrecise(1.f);bullet.setDamage(damage);
   state.arrow=&bullet;state.arrowAt=state.from;
   }
 
@@ -114,26 +121,32 @@ void finish(LongFrame& state) {
   state.running=false;
   auto& now=state.now;
   const auto kind=std::string(state.sword ? "sword" : "arrow")+(state.across ? " across" : "");
-  auto& first=state.first[kind];
-  if(first.frames.empty())
-    first=now;
-  const float place =(now.point-first.point).length();
-  const float late  =float(now.ms)-float(first.ms);
-  const float push  =first.impulse.length()>0 ? now.impulse.length()/first.impulse.length()-1.f : 0.f;
-  const float turn  =turned(now.impulse,first.impulse);
-  // The target makes its way of a frame before the weapon does: the contact moves by no more than that.
-  const float allowed=state.speed*float(state.longest)+5.f;
+  auto& even=state.reference[kind];
+  if(even.frames.empty())
+    even=now;
+  const float place =(now.point-even.point).length();
+  const float late  =float(now.ms)-float(even.ms);
+  const float push  =even.impulse.length()>0 ? now.impulse.length()/even.impulse.length()-1.f : 0.f;
+  const float turn  =turned(now.impulse,even.impulse);
+  // An arrow: the target makes its way of a frame first, the arrow then flies the whole frame, so the contact moves by
+  // no more than that way. A blade goes straight from pose to pose and may meet another limb: it has to be on the body.
+  const float allowed=state.sword ? Limb : state.speed*float(state.longest)+5.f;
   bool pass=now.hits<=1 && now.damages<=1;
   if(!state.across)
-    pass=pass && now.hits==1 && now.damages==1 && place<=allowed && std::abs(late)<=float(state.longest+Even);
+    pass=pass && now.hits==1 && now.damages==1 && (state.sword ? now.body : place)<=allowed;
+  // The physics takes the poses of the last frame: a contact shows up to two frames late.
+  if(!state.across && !state.even)
+    pass=pass && std::abs(late)<=float(2*state.longest);
   state.failed|=!pass;
   event("long_frame_blow","\"weapon\":"+jsonStr(kind)+",\"frames_ms\":["+now.frames+"],\"target_speed_cm_ms\":"+ragdollNumber(state.speed)+
     ",\"hits\":"+std::to_string(now.hits)+",\"damages\":"+std::to_string(now.damages)+",\"hp_lost\":"+std::to_string(now.hp)+
     ",\"seen_ms\":"+std::to_string(now.ms)+",\"seen_later_ms\":"+ragdollNumber(late)+",\"point_cm\":"+ragdollVector(now.point)+
     ",\"flown_cm\":"+ragdollNumber(state.sword || now.hits==0 ? 0.f : (now.point-state.from).length())+
-    ",\"apart_cm\":"+ragdollNumber(place)+",\"allowed_cm\":"+ragdollNumber(allowed)+",\"bone\":"+std::to_string(int64_t(now.bone))+
+    ",\"apart_cm\":"+ragdollNumber(place)+",\"from_body_cm\":"+ragdollNumber(now.body)+",\"allowed_cm\":"+ragdollNumber(allowed)+",\"bone\":"+std::to_string(int64_t(now.bone))+
     ",\"impulse_ns\":"+ragdollVector(now.impulse)+",\"impulse_off\":"+ragdollNumber(push)+",\"impulse_turned_deg\":"+ragdollNumber(turn)+
     ",\"physics_steps\":"+std::to_string(state.steps)+",\"pass\":"+(pass?"true":"false"));
+  if(state.even)
+    even=now; // the first blow is struck at one who has only just been made
   }
 
 } // namespace
@@ -167,6 +180,7 @@ void longFrameFields(LongFrame& state,ItemWake& wake,size_t left,World& world,Np
   const auto  hits=got.hits-state.hits;
   if(hits>now.hits && now.hits==0) {
     now.point=got.point;now.impulse=got.impulseNs;now.bone=got.bone;now.ms=world.tickCount()-state.start;
+    now.body=Vec3(got.point.x-at.x,0,got.point.z-at.z).length();
     }
   now.hits=hits;
   if(const auto hp=npc.attribute(ATR_HITPOINTS);hp<state.hp) {
@@ -193,7 +207,8 @@ bool longFrameCommand(LongFrame& state,std::deque<uint64_t>& frames,const std::v
   if(a.size()<2 || a[0]!="long-frame")
     return false;
   if(a[1]=="verdict" && a.size()==2) {
-    if(state.failed || state.first.empty())arenaAbort("long-frame: a blow depends on the frames");
+    if(state.failed || state.reference.empty())arenaAbort("long-frame: a blow depends on the frames");
+    if(state.target!=nullptr) {w.removeNpc(*state.target);state.target=nullptr;}
     return true;
     }
   std::vector<uint64_t> order;
@@ -203,7 +218,7 @@ bool longFrameCommand(LongFrame& state,std::deque<uint64_t>& frames,const std::v
     arenaAbort("long-frame expects arrow|across|sword|frames <ms> [<ms>...] or verdict");
   else if(a[1]=="frames") {
     uint64_t sum=0;
-    frames.clear();
+    frames.assign(1,First);
     for(size_t i=0;sum<Span;++i) {
       frames.push_back(order[i%order.size()]);sum+=frames.back();
       }

@@ -733,19 +733,20 @@ struct LongFrame {
     int32_t       hp=0;
     uint64_t      ms=0; // the end of the frame that shows it, from the shot or the start of the swing
     size_t        bone=size_t(-1);
+    float         body=0; // cm from the axis of the target
     Tempest::Vec3 point,impulse;
     };
   Npc*          target=nullptr;
   const void*   arrow=nullptr; // a key only: the arrow may be gone
   Tempest::Vec3 way,last,from,arrowAt;
-  bool     sword=false,across=false,running=false,fired=false,failed=false;
+  bool     sword=false,across=false,even=false,running=false,fired=false,failed=false;
   size_t   after=0;
   uint64_t tick=0,start=0,step=0,steps=0,longest=0;
   uint32_t hits=0;
   int32_t  hp=0;
   float    speed=0; // cm/ms
   Blow     now;
-  std::map<std::string,Blow> first; // by weapon, in even short frames
+  std::map<std::string,Blow> reference; // by weapon: the last one in even short frames
   std::chrono::steady_clock::time_point wall;
   };
 
