@@ -1197,11 +1197,22 @@ end)
       Tempest::MemWriter writer(badOverridesBodies);
       Serialize fout(writer);
       fout.setEntry("game/water-overrides");
-      fout.write(uint32_t(0x314F5747u), uint16_t(1u), uint32_t(1u), std::string("WORLD_A.ZEN"), uint32_t(1000000u));
+      fout.write(uint32_t(0x314F5747u), uint16_t(1u), uint32_t(1u), std::string("WORLD_A"), uint32_t(100u));
     }
     Tempest::MemReader r3(badOverridesBodies);
     Serialize fin3(r3);
     CHECK(!world3.loadWaterSnapshot(fin3));
+
+    std::vector<uint8_t> badOverridesUnknown;
+    {
+      Tempest::MemWriter writer(badOverridesUnknown);
+      Serialize fout(writer);
+      fout.setEntry("game/water-overrides");
+      fout.write(uint32_t(0x314F5747u), uint16_t(1u), uint32_t(1u), std::string("UNKNOWN_WORLD"), uint32_t(1u));
+    }
+    Tempest::MemReader r4(badOverridesUnknown);
+    Serialize fin4(r4);
+    CHECK(!world3.loadWaterSnapshot(fin4));
   }
 
   // PRRT_kwDOVE4YF87KE0rw: resetting an inactive parked world body followed by persistent set_water_level

@@ -1508,28 +1508,56 @@ void World::saveWaterState(SaveArchive& fout) const {
   }
 
 void World::loadWaterState(SaveArchive& fin) {
-  {
-    const modkit::WorldDef* homeDef = game.contentRegistry().findWorldByFile(wname);
-    const modkit::WorldDef* neighbourDef = !pairedNeighbourWorld_.empty()
-        ? game.contentRegistry().findWorldByFile(pairedNeighbourWorld_)
-        : nullptr;
-    if(homeDef != nullptr || neighbourDef != nullptr) {
-      hydrateWaterVolumes(homeDef != nullptr ? homeDef->water : modkit::WorldWaterDef{},
-                          neighbourDef != nullptr ? &neighbourDef->water : nullptr,
-                          pairedNeighbourShift_);
-      }
+  const modkit::WorldDef* homeDef = game.contentRegistry().findWorldByFile(wname);
+  const modkit::WorldDef* neighbourDef = !pairedNeighbourWorld_.empty()
+      ? game.contentRegistry().findWorldByFile(pairedNeighbourWorld_)
+      : nullptr;
+  if(homeDef != nullptr || neighbourDef != nullptr) {
+    hydrateWaterVolumes(homeDef != nullptr ? homeDef->water : modkit::WorldWaterDef{},
+                        neighbourDef != nullptr ? &neighbourDef->water : nullptr,
+                        pairedNeighbourShift_);
     }
   if(!fin.setEntry("worlds/", wname, "/water-state"))
     return;
   try {
+    constexpr size_t   kMaxWorldStateBodies = modkit::kMaxWaterBodiesPerWorld * 2u;
+    constexpr size_t   kMaxWorldStatePorts  = (modkit::kMaxWaterSourcesPerWorld + modkit::kMaxWaterSinksPerWorld) * 2u;
+    constexpr size_t   kMaxWaterIdLen       = 256u;
+    constexpr uint64_t kMaxWaterEntryBytes  = 4ull * 1024ull * 1024ull;
+    if(fin.remainingBytes() > kMaxWaterEntryBytes) {
+      Tempest::Log::e("water state load: entry exceeds budget");
+      return;
+      }
+
+    auto readBoundedStr = [&](std::string& out, size_t maxLen) -> bool {
+      uint32_t sz = 0;
+      fin.read(sz);
+      if(size_t(sz) > maxLen || uint64_t(sz) > fin.remainingBytes())
+        return false;
+      out.resize(sz);
+      if(sz > 0)
+        fin.readBytes(&out[0], sz);
+      return true;
+      };
+
     uint32_t magic = 0;
     uint16_t schema = 0;
     std::string savedWorld;
-    fin.read(magic, schema, savedWorld);
+    fin.read(magic, schema);
     if(magic != 0x31545757u || (schema != 1u && schema != 2u))
       return;
-    constexpr size_t kMaxWorldStateBodies = modkit::kMaxWaterBodiesPerWorld * 2u;
-    constexpr size_t kMaxWorldStatePorts  = (modkit::kMaxWaterSourcesPerWorld + modkit::kMaxWaterSinksPerWorld) * 2u;
+    if(!readBoundedStr(savedWorld, kMaxWaterIdLen)) {
+      Tempest::Log::e("water state load: invalid world name");
+      return;
+      }
+
+    const size_t maxAllowedBodies = std::min(
+        kMaxWorldStateBodies,
+        (homeDef ? homeDef->water.bodies.size() : 0u) + (neighbourDef ? neighbourDef->water.bodies.size() : 0u));
+    const size_t maxAllowedPorts = std::min(
+        kMaxWorldStatePorts,
+        (homeDef ? homeDef->water.sources.size() + homeDef->water.sinks.size() : 0u) +
+        (neighbourDef ? neighbourDef->water.sources.size() + neighbourDef->water.sinks.size() : 0u));
     const uint64_t minBodyBytes = (schema >= 2u) ? 29ull : 25ull;
     const uint64_t minPortBytes = (schema >= 2u) ? 31ull : 27ull;
 
@@ -1537,7 +1565,7 @@ void World::loadWaterState(SaveArchive& fin) {
     modkit::WaterOverrideState neighbourState;
     uint32_t bodyCount = 0;
     fin.read(bodyCount);
-    if(size_t(bodyCount) > kMaxWorldStateBodies ||
+    if(size_t(bodyCount) > maxAllowedBodies ||
        uint64_t(bodyCount) * minBodyBytes > fin.remainingBytes()) {
       Tempest::Log::e("water state load: invalid body count");
       return;
@@ -1546,10 +1574,14 @@ void World::loadWaterState(SaveArchive& fin) {
       modkit::WaterBodyOverride b;
       uint32_t ownerTag = 0;
       Tempest::Vec3 fl{};
+      if(!readBoundedStr(b.id, kMaxWaterIdLen) || b.id.empty()) {
+        Tempest::Log::e("water state load: invalid body id");
+        return;
+        }
       if(schema >= 2u)
-        fin.read(b.id, ownerTag, b.level, b.viscosity, fl, b.persistent);
+        fin.read(ownerTag, b.level, b.viscosity, fl, b.persistent);
       else
-        fin.read(b.id, b.level, b.viscosity, fl, b.persistent);
+        fin.read(b.level, b.viscosity, fl, b.persistent);
       b.hasLevel     = true;
       b.hasViscosity = true;
       b.hasFlow      = true;
@@ -1561,7 +1593,7 @@ void World::loadWaterState(SaveArchive& fin) {
       }
     uint32_t portCount = 0;
     fin.read(portCount);
-    if(size_t(portCount) > kMaxWorldStatePorts ||
+    if(size_t(portCount) > maxAllowedPorts ||
        uint64_t(portCount) * minPortBytes > fin.remainingBytes()) {
       Tempest::Log::e("water state load: invalid port count");
       return;
@@ -1571,10 +1603,14 @@ void World::loadWaterState(SaveArchive& fin) {
       uint32_t ownerTag = 0;
       uint8_t sinkFlag = 0;
       Tempest::Vec3 fl{};
+      if(!readBoundedStr(p.id, kMaxWaterIdLen) || p.id.empty()) {
+        Tempest::Log::e("water state load: invalid port id");
+        return;
+        }
       if(schema >= 2u)
-        fin.read(p.id, ownerTag, sinkFlag, p.enabled, p.rate, fl, p.radius, p.persistent);
+        fin.read(ownerTag, sinkFlag, p.enabled, p.rate, fl, p.radius, p.persistent);
       else
-        fin.read(p.id, sinkFlag, p.enabled, p.rate, fl, p.radius, p.persistent);
+        fin.read(sinkFlag, p.enabled, p.rate, fl, p.radius, p.persistent);
       p.isSink     = (sinkFlag != 0);
       p.hasEnabled = true;
       p.hasRate    = true;

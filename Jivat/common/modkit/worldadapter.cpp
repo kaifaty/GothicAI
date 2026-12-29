@@ -1874,37 +1874,84 @@ bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
   else if(const WorldDef* wdefFile = registry.findWorldByFile(currentWorldId); wdefFile != nullptr)
     hydrateWaterFromDef(wdefFile->water);
 
-  constexpr size_t kMaxWaterOverrideWorlds = 512u;
-  constexpr size_t kMaxWaterPortsPerWorld  = kMaxWaterSourcesPerWorld + kMaxWaterSinksPerWorld;
+  constexpr size_t   kMaxWaterPortsPerWorld = kMaxWaterSourcesPerWorld + kMaxWaterSinksPerWorld;
+  constexpr size_t   kMaxAggWaterBodies     = 4096u;
+  constexpr size_t   kMaxAggWaterPorts      = 8192u;
+  constexpr size_t   kMaxWaterIdLen         = 256u;
+  constexpr uint64_t kMaxWaterEntryBytes    = 4ull * 1024ull * 1024ull;
 
-  auto readWorldStateEntry = [&](std::string_view entryName, std::string& outWorld, WaterOverrideState& outState) -> bool {
+  auto readBoundedStr = [&](std::string& out, size_t maxLen) -> bool {
+    uint32_t sz = 0;
+    fin.read(sz);
+    if(size_t(sz) > maxLen || uint64_t(sz) > fin.remainingBytes())
+      return false;
+    out.resize(sz);
+    if(sz > 0)
+      fin.readBytes(&out[0], sz);
+    return true;
+    };
+
+  std::map<std::string, const WorldDef*, std::less<>> knownWorlds;
+  for(const auto& [wid, wdef] : registry.worlds()) {
+    (void)wid;
+    if(wdef.water.bodies.empty() && wdef.water.sources.empty() && wdef.water.sinks.empty())
+      continue;
+    if(const std::string k = canonicalWorldKey(registry, wdef.id); !k.empty())
+      knownWorlds.emplace(k, &wdef);
+    }
+
+  size_t totalStateBodies = 0;
+  size_t totalStatePorts  = 0;
+  std::map<std::string, bool, std::less<>> seenStateWorlds;
+
+  auto readWorldStateEntry = [&](std::string_view entryName, std::string_view entryWorld,
+                                 std::string& outWorld, std::string& outKey, WaterOverrideState& outState) -> bool {
     if(!fin.setEntry(entryName))
       return true;
     try {
+      if(fin.remainingBytes() > kMaxWaterEntryBytes)
+        return false;
       uint32_t magic = 0;
       uint16_t schema = 0;
-      fin.read(magic, schema, outWorld);
+      fin.read(magic, schema);
       if(magic != 0x31545757u || schema != 1u)
         return false;
+      if(!readBoundedStr(outWorld, kMaxWaterIdLen))
+        return false;
+      const std::string_view worldRef = outWorld.empty() ? entryWorld : std::string_view(outWorld);
+      outKey = canonicalWorldKey(registry, worldRef);
+      const auto knownIt = knownWorlds.find(outKey);
+      if(outKey.empty() || knownIt == knownWorlds.end() || !seenStateWorlds.emplace(outKey, true).second)
+        return false;
+      const WorldWaterDef& wwater = knownIt->second->water;
+      const size_t maxWorldBodies = std::min(kMaxWaterBodiesPerWorld, wwater.bodies.size());
+      const size_t maxWorldPorts  = std::min(kMaxWaterPortsPerWorld, wwater.sources.size() + wwater.sinks.size());
+
       uint32_t bodyCount = 0;
       fin.read(bodyCount);
-      if(size_t(bodyCount) > kMaxWaterBodiesPerWorld ||
+      if(size_t(bodyCount) > maxWorldBodies ||
+         size_t(bodyCount) > kMaxAggWaterBodies - totalStateBodies ||
          uint64_t(bodyCount) * 25ull > fin.remainingBytes())
         return false;
       outState.bodies.reserve(bodyCount);
       for(uint32_t i = 0; i < bodyCount; ++i) {
         WaterBodyOverride b;
         Tempest::Vec3 fl{};
-        fin.read(b.id, b.level, b.viscosity, fl, b.persistent);
+        if(!readBoundedStr(b.id, kMaxWaterIdLen) || b.id.empty())
+          return false;
+        fin.read(b.level, b.viscosity, fl, b.persistent);
         b.hasLevel     = true;
         b.hasViscosity = true;
         b.hasFlow      = true;
         b.flow         = Vec3f{fl.x, fl.y, fl.z};
         outState.bodies.push_back(std::move(b));
         }
+      totalStateBodies += bodyCount;
+
       uint32_t portCount = 0;
       fin.read(portCount);
-      if(size_t(portCount) > kMaxWaterPortsPerWorld ||
+      if(size_t(portCount) > maxWorldPorts ||
+         size_t(portCount) > kMaxAggWaterPorts - totalStatePorts ||
          uint64_t(portCount) * 27ull > fin.remainingBytes())
         return false;
       outState.ports.reserve(portCount);
@@ -1912,7 +1959,9 @@ bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
         WaterPortOverride p;
         uint8_t sinkFlag = 0;
         Tempest::Vec3 fl{};
-        fin.read(p.id, sinkFlag, p.enabled, p.rate, fl, p.radius, p.persistent);
+        if(!readBoundedStr(p.id, kMaxWaterIdLen) || p.id.empty())
+          return false;
+        fin.read(sinkFlag, p.enabled, p.rate, fl, p.radius, p.persistent);
         p.isSink     = (sinkFlag != 0);
         p.hasEnabled = true;
         p.hasRate    = true;
@@ -1921,6 +1970,7 @@ bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
         p.flow       = Vec3f{fl.x, fl.y, fl.z};
         outState.ports.push_back(std::move(p));
         }
+      totalStatePorts += portCount;
       return true;
       }
     catch(...) {
@@ -1939,15 +1989,15 @@ bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
        entry.compare(0, prefix.size(), prefix) != 0 ||
        entry.compare(entry.size() - suffix.size(), suffix.size(), suffix) != 0)
       continue;
-    std::string savedWorld;
-    WaterOverrideState st;
-    if(!readWorldStateEntry(entry, savedWorld, st))
-      return false;
     const std::string_view entryWorld =
         std::string_view(entry).substr(prefix.size(), entry.size() - prefix.size() - suffix.size());
+    std::string savedWorld;
+    std::string k;
+    WaterOverrideState st;
+    if(!readWorldStateEntry(entry, entryWorld, savedWorld, k, st))
+      return false;
     if(savedWorld.empty())
       savedWorld.assign(entryWorld);
-    const std::string k = canonicalWorldKey(registry, savedWorld);
     if((!activeKey.empty() && k == activeKey) || savedWorld == currentWorldId) {
       applyWaterOverridesTo(waterVolumes_, st);
       } else if(!k.empty() && !st.empty()) {
@@ -1957,20 +2007,40 @@ bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
 
   if(fin.setEntry("game/water-overrides")) {
     try {
+      if(fin.remainingBytes() > kMaxWaterEntryBytes) {
+        waterOverrides_.clear();
+        return false;
+        }
       uint32_t magic = 0;
       uint16_t schema = 0;
       uint32_t worldCount = 0;
       fin.read(magic, schema, worldCount);
       if(magic != 0x314F5747u || schema != 1u)
         return false;
-      if(size_t(worldCount) > kMaxWaterOverrideWorlds ||
+      if(size_t(worldCount) > knownWorlds.size() ||
          uint64_t(worldCount) * 12ull > fin.remainingBytes())
         return false;
+      size_t totalOverrideBodies = 0;
+      size_t totalOverridePorts  = 0;
       for(uint32_t wi = 0; wi < worldCount; ++wi) {
         std::string worldKey;
+        if(!readBoundedStr(worldKey, kMaxWaterIdLen) || worldKey.empty()) {
+          waterOverrides_.clear();
+          return false;
+          }
+        const auto knownIt = knownWorlds.find(worldKey);
+        if(knownIt == knownWorlds.end() || waterOverrides_.find(worldKey) != waterOverrides_.end()) {
+          waterOverrides_.clear();
+          return false;
+          }
+        const WorldWaterDef& wwater = knownIt->second->water;
+        const size_t maxWorldBodies = std::min(kMaxWaterBodiesPerWorld, wwater.bodies.size());
+        const size_t maxWorldPorts  = std::min(kMaxWaterPortsPerWorld, wwater.sources.size() + wwater.sinks.size());
+
         uint32_t bodyCount = 0;
-        fin.read(worldKey, bodyCount);
-        if(size_t(bodyCount) > kMaxWaterBodiesPerWorld ||
+        fin.read(bodyCount);
+        if(size_t(bodyCount) > maxWorldBodies ||
+           size_t(bodyCount) > kMaxAggWaterBodies - totalOverrideBodies ||
            uint64_t(bodyCount) * 29ull > fin.remainingBytes()) {
           waterOverrides_.clear();
           return false;
@@ -1980,14 +2050,21 @@ bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
         for(uint32_t bi = 0; bi < bodyCount; ++bi) {
           WaterBodyOverride b;
           Tempest::Vec3 fl{};
-          fin.read(b.id, b.hasLevel, b.level, b.hasViscosity, b.viscosity,
+          if(!readBoundedStr(b.id, kMaxWaterIdLen) || b.id.empty()) {
+            waterOverrides_.clear();
+            return false;
+            }
+          fin.read(b.hasLevel, b.level, b.hasViscosity, b.viscosity,
                    b.hasFlow, fl, b.persistent, b.reset);
           b.flow = Vec3f{fl.x, fl.y, fl.z};
           state.bodies.push_back(std::move(b));
           }
+        totalOverrideBodies += bodyCount;
+
         uint32_t portCount = 0;
         fin.read(portCount);
-        if(size_t(portCount) > kMaxWaterPortsPerWorld ||
+        if(size_t(portCount) > maxWorldPorts ||
+           size_t(portCount) > kMaxAggWaterPorts - totalOverridePorts ||
            uint64_t(portCount) * 31ull > fin.remainingBytes()) {
           waterOverrides_.clear();
           return false;
@@ -1996,13 +2073,19 @@ bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
         for(uint32_t pi = 0; pi < portCount; ++pi) {
           WaterPortOverride p;
           Tempest::Vec3 fl{};
-          fin.read(p.id, p.isSink, p.hasEnabled, p.enabled, p.hasRate, p.rate,
+          if(!readBoundedStr(p.id, kMaxWaterIdLen) || p.id.empty()) {
+            waterOverrides_.clear();
+            return false;
+            }
+          fin.read(p.isSink, p.hasEnabled, p.enabled, p.hasRate, p.rate,
                    p.hasFlow, fl, p.hasRadius, p.radius, p.persistent);
           p.flow = Vec3f{fl.x, fl.y, fl.z};
           state.ports.push_back(std::move(p));
           }
-        if(!worldKey.empty() && !state.empty())
-          waterOverrides_[std::move(worldKey)] = std::move(state);
+        totalOverridePorts += portCount;
+
+        if(!state.empty())
+          waterOverrides_.emplace(std::move(worldKey), std::move(state));
         }
       }
     catch(...) {
