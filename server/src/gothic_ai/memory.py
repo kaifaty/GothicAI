@@ -164,6 +164,7 @@ class MemoryStore:
         self._embedding_error_at = float("-inf")
         self._lock = threading.RLock()
         self._lineages: dict[str, tuple[tuple[str, int, int], ...]] = {}
+        self._no_facts_after: dict[str, int] = {}
         self._vec_cache: OrderedDict[tuple[str, str], np.ndarray] = OrderedDict()
         self._matrix_cache: OrderedDict[tuple[str, str, str], _SearchMatrix] = OrderedDict()
         self._db = sqlite3.connect(
@@ -185,6 +186,7 @@ class MemoryStore:
             self._db.execute("ALTER TABLE branches ADD COLUMN cow INTEGER NOT NULL DEFAULT 0")
         if "cow_seq" not in branch_cols:
             self._db.execute("ALTER TABLE branches ADD COLUMN cow_seq INTEGER NOT NULL DEFAULT 0")
+        self._tracked_changes = self._db.total_changes
 
     def close(self) -> None:
         if self._embedding_task is not None:
@@ -255,6 +257,7 @@ class MemoryStore:
             if self._db.execute("SELECT 1 FROM branches WHERE id=?", (branch,)).fetchone():
                 return self.head(branch)
             with self._tx():
+                before = self._db.total_changes
                 cow_seq = 0
                 if parent:
                     if self._known(parent):
@@ -269,6 +272,11 @@ class MemoryStore:
                     (branch, parent, parent_seq, time.time(), cow_seq),
                 )
                 self._lineages.pop(branch, None)
+                if before != self._tracked_changes:
+                    self._no_facts_after.clear()
+                else:
+                    self._no_facts_after.pop(branch, None)
+                self._tracked_changes = self._db.total_changes
             return cow_seq
 
     async def aensure_branch(self, branch: str, parent: str | None = None, parent_seq: int = 0) -> int:
@@ -713,23 +721,35 @@ class MemoryStore:
 
     def facts(self, branch: str) -> list[str]:
         """The branch's facts, oldest first (inherited ones included)."""
-        return self._slice_contents(branch, "fact")
+        return self._slice_contents(branch, "fact", (PATCHES,))
 
     def facts_since(self, branch: str, seq: int) -> list[tuple[int, str]]:
         """The branch's facts after `seq`, oldest first, with their seq: what a reader that has the facts up
         to `seq` lacks (seqs only grow on a branch, and CoW slices skip already-read ancestors)."""
         out: list[tuple[int, str]] = []
         with self._lock:
+            if not self._offload_io:
+                if self._db.total_changes != self._tracked_changes:
+                    self._no_facts_after.clear()
+                    self._tracked_changes = self._db.total_changes
+                elif (cached := self._no_facts_after.get(branch)) is not None and seq >= cached:
+                    return []
             for s_branch, lo, hi in self._lineage_slices(branch):
                 if hi <= seq:
                     continue
                 lower = max(lo, seq)
                 rows = self._db.execute(
                     "SELECT seq, content FROM events "
-                    "WHERE branch=? AND kind='fact' AND seq>? AND seq<=? ORDER BY seq",
-                    (s_branch, lower, hi),
+                    "WHERE branch=? AND npc=? AND kind='fact' AND seq>? AND seq<=? ORDER BY seq",
+                    (s_branch, PATCHES, lower, hi),
                 ).fetchall()
                 out.extend((int(s), content) for s, content in rows)
+            if not self._offload_io:
+                if out:
+                    self._no_facts_after[branch] = out[-1][0]
+                else:
+                    prev = self._no_facts_after.get(branch)
+                    self._no_facts_after[branch] = seq if prev is None else min(prev, seq)
         return out
 
     async def afacts_since(self, branch: str, seq: int) -> list[tuple[int, str]]:
@@ -769,10 +789,10 @@ class MemoryStore:
                     row = self._db.execute(
                         "SELECT CASE WHEN json_extract(content, '$.fact')='chapter' "
                         "THEN json_extract(content, '$.value') ELSE json_extract(content, '$.chapter') END "
-                        "FROM events WHERE branch=? AND kind='fact' AND seq>? AND seq<=? "
+                        "FROM events WHERE branch=? AND npc=? AND kind='fact' AND seq>? AND seq<=? "
                         "AND (json_extract(content, '$.fact')='chapter' "
                         "OR json_extract(content, '$.chapter') IS NOT NULL) ORDER BY seq DESC LIMIT 1",
-                        (s_branch, lo, upper),
+                        (s_branch, PATCHES, lo, upper),
                     ).fetchone()
                     if row is not None and row[0] is not None:
                         chapter = row[0]
@@ -795,7 +815,7 @@ class MemoryStore:
 
     def patches(self, branch: str) -> list[str]:
         """The story graph changes of the branch, oldest first (inherited ones included)."""
-        return self._slice_contents(branch, "patch")
+        return self._slice_contents(branch, "patch", (PATCHES,))
 
     def branches(self) -> list[BranchInfo]:
         # Separate NPC ranges let the events_by_npc index skip '*' facts and patches.
@@ -837,12 +857,18 @@ class MemoryStore:
         game_time: str | None,
     ) -> int:
         with self._tx():
+            before = self._db.total_changes
             seq = self.head(branch) + 1
             self._db.execute(
                 "INSERT INTO events (branch, seq, npc, kind, role, content, covers, game_time, created) "
                 "VALUES (?,?,?,?,?,?,?,?,?)",
                 (branch, seq, npc, kind, role, content, covers, game_time, time.time()),
             )
+            if before != self._tracked_changes:
+                self._no_facts_after.clear()
+            elif kind == "fact":
+                self._no_facts_after.pop(branch, None)
+            self._tracked_changes = self._db.total_changes
         return seq
 
     def _known(self, branch: str) -> bool:

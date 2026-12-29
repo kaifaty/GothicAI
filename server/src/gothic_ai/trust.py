@@ -18,7 +18,8 @@ The last two the conversational model weighs in character.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from .chronicle import Chronicle, Fact
 from .llm import Tool, ToolCall
@@ -66,6 +67,77 @@ class Record:
         return "; ".join(reasons)
 
 
+@dataclass
+class _TrustIndex:
+    branch: str | None = None
+    seq: int = 0
+    titles: dict[Any, Any] = field(default_factory=dict)
+    crime_kinds: dict[Any, Any] = field(default_factory=dict)
+    amended_by_npc: dict[str, set[tuple[Any, Any]]] = field(default_factory=dict)
+    facts_by_npc: dict[str, list[Fact]] = field(default_factory=dict)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.titles.clear()
+        self.crime_kinds.clear()
+        self.amended_by_npc.clear()
+        self.facts_by_npc.clear()
+
+
+_TRUST_INDEX: WeakKeyDictionary[Chronicle, _TrustIndex] = WeakKeyDictionary()
+
+
+def _sync_trust_index(chronicle: Chronicle) -> _TrustIndex:
+    idx = _TRUST_INDEX.get(chronicle)
+    if idx is None:
+        idx = _TrustIndex()
+        _TRUST_INDEX[chronicle] = idx
+    if idx.branch != chronicle.branch:
+        idx.reset(chronicle.branch)
+    branch, head, entries = chronicle.entries_since(idx.seq)
+    if branch != idx.branch or head < idx.seq:
+        idx.reset(branch)
+        branch, head, entries = chronicle.entries_since(0)
+        idx.branch = branch
+    for _, f in entries:
+        kind = f.get("fact")
+        if kind == "rumor" and rumor_subject(f) != "PLAYER":
+            continue
+        quest = f.get("quest") or (f.get("id") if kind == "quest" else None)
+        if quest and f.get("title"):
+            idx.titles.setdefault(quest, f["title"])
+        if kind == "crime":
+            if "kind" in f:
+                idx.crime_kinds.setdefault(f.get("id"), f["kind"])
+        elif kind == "amends" and not f.get("crime"):
+            pair = (f.get("quest"), f.get("about"))
+            seen: set[str] = set()
+            for target in (f.get("npc"), f.get("to")):
+                if isinstance(target, str) and target not in seen:
+                    seen.add(target)
+                    idx.amended_by_npc.setdefault(target, set()).add(pair)
+                    idx.facts_by_npc.setdefault(target, []).append(f)
+        elif kind == "deal":
+            npc = f.get("npc")
+            forgive = f.get("forgive")
+            if isinstance(npc, str) and forgive:
+                idx.amended_by_npc.setdefault(npc, set()).update(_lie(key) for key in forgive)
+                idx.facts_by_npc.setdefault(npc, []).append(f)
+        elif kind in {"found_out", "caught", "broken", "gate_vouch_broken"} or (
+            kind == "claim" and f.get("truth")
+        ):
+            npc = f.get("npc")
+            if isinstance(npc, str):
+                idx.facts_by_npc.setdefault(npc, []).append(f)
+        elif kind == "rumor" and f.get("kind") in {"broken", "caught", "found_out"}:
+            to = f.get("to")
+            if isinstance(to, str):
+                idx.facts_by_npc.setdefault(to, []).append(f)
+    idx.seq = head
+    return idx
+
+
 class Trust:
     """The hero's word in the eyes of each npc: a TurnExtension with situation lines only."""
 
@@ -75,23 +147,31 @@ class Trust:
 
     def of(self, npc: str) -> Record:
         npc = npc.upper()
-        facts = [
-            f for f in self.chronicle.facts()
-            if f.get("fact") != "rumor" or rumor_subject(f) == "PLAYER"
-        ]
-        titles = _titles(facts)
+        if isinstance(self.chronicle, Chronicle):
+            idx = _sync_trust_index(self.chronicle)
+            facts = idx.facts_by_npc.get(npc, ())
+            titles = idx.titles
+            amended = idx.amended_by_npc.get(npc, ())
+            crime_kinds: dict[Any, Any] | None = idx.crime_kinds
+        else:
+            facts = [
+                f for f in self.chronicle.facts()
+                if f.get("fact") != "rumor" or rumor_subject(f) == "PLAYER"
+            ]
+            titles = _titles(facts)
+            amended = {
+                (f.get("quest"), f.get("about"))
+                for f in facts
+                if f.get("fact") == "amends" and not f.get("crime") and npc in (f.get("npc"), f.get("to"))
+            }
+            amended |= {
+                _lie(key)
+                for f in facts
+                if f.get("fact") == "deal" and f.get("npc") == npc
+                for key in f.get("forgive", [])
+            }
+            crime_kinds = None
         r = Record()
-        amended = {
-            (f.get("quest"), f.get("about"))
-            for f in facts
-            if f.get("fact") == "amends" and not f.get("crime") and npc in (f.get("npc"), f.get("to"))
-        }
-        amended |= {
-            _lie(key)
-            for f in facts
-            if f.get("fact") == "deal" and f.get("npc") == npc
-            for key in f.get("forgive", [])
-        }
         for f in facts:
             quest = f.get("quest", "")
             title = f.get("title") or titles.get(quest) or quest
@@ -114,11 +194,14 @@ class Trust:
                 case "broken" if f.get("npc") == npc:
                     r.broke.append(f"promised to return {f.get('what', '')} but did not")
                 case "gate_vouch_broken" if f.get("npc") == npc:
-                    kind = f.get("crime_kind") or next(
-                        (deed["kind"] for deed in facts
-                         if deed.get("fact") == "crime" and deed.get("id") == f.get("crime")),
-                        "",
-                    )
+                    if crime_kinds is not None:
+                        kind = f.get("crime_kind") or crime_kinds.get(f.get("crime"), "")
+                    else:
+                        kind = f.get("crime_kind") or next(
+                            (deed["kind"] for deed in facts
+                             if deed.get("fact") == "crime" and deed.get("id") == f.get("crime")),
+                            "",
+                        )
                     r.crimes.append(f"you vouched for him and he committed a crime: {kind}")
                 case "rumor" if f.get("to") == npc and f.get("kind") == "broken":
                     about = f.get("about_name") or f.get("about", "")

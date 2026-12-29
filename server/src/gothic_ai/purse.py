@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from .chronicle import Chronicle, Fact
 from .contracts import GOLD, STASH_FILE, Give
@@ -59,6 +61,46 @@ def _gift(fact: Fact) -> int:
     return max(0, given - _fact_gold(fact.get("later", ())) - _fact_gold(fact.get("hero_gives", ())))
 
 
+@dataclass
+class _PurseIndex:
+    branch: str | None = None
+    seq: int = 0
+    currency: str = ""
+    spent_by_npc: dict[str, int] = field(default_factory=dict)
+
+    def reset(self, branch: str | None, currency: str) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.currency = currency
+        self.spent_by_npc.clear()
+
+
+_PURSE_INDEX: WeakKeyDictionary[Chronicle, _PurseIndex] = WeakKeyDictionary()
+
+
+def _spent_gifts(chronicle: Chronicle, npc: str) -> int:
+    if not isinstance(chronicle, Chronicle):
+        return sum(_gift(f) for f in chronicle.facts("deal") if f.get("npc") == npc)
+    idx = _PURSE_INDEX.get(chronicle)
+    if idx is None:
+        idx = _PurseIndex(currency=GOLD)
+        _PURSE_INDEX[chronicle] = idx
+    if idx.branch != chronicle.branch or idx.currency != GOLD:
+        idx.reset(chronicle.branch, GOLD)
+    branch, head, entries = chronicle.entries_since(idx.seq, "deal")
+    if branch != idx.branch or head < idx.seq:
+        idx.reset(branch, GOLD)
+        branch, head, entries = chronicle.entries_since(0, "deal")
+        idx.branch = branch
+    for _, f in entries:
+        amount = _gift(f)
+        who = f.get("npc")
+        if amount and isinstance(who, str):
+            idx.spent_by_npc[who] = idx.spent_by_npc.get(who, 0) + amount
+    idx.seq = head
+    return idx.spent_by_npc.get(npc, 0)
+
+
 class Purse:
     def __init__(
         self,
@@ -88,13 +130,15 @@ class Purse:
             return "Rejected: the hero has not asked you for money and you do not offer it unprompted."
         later = _gold(x.give for x in deal.later)
         gift = max(0, given - later - _gold(deal.hero_gives))
-        spent = sum(_gift(f) for f in self.chronicle.facts("deal") if f.get("npc") == deal.npc)
-        if gift > 0 and spent + gift > limits["gift"]:
-            left = max(0, limits["gift"] - spent)
-            return (
-                f"Rejected: your lifetime gift limit is {limits['gift']} gold. You can still give {left}. "
-                "Offer a loan for more and put the repayment in hero_later."
-            )
+        if gift > 0:
+            spent = _spent_gifts(self.chronicle, deal.npc)
+            if spent + gift > limits["gift"]:
+                left = max(0, limits["gift"] - spent)
+                return (
+                    f"Rejected: your lifetime gift limit is {limits['gift']} gold. "
+                    f"You can still give {left}. "
+                    "Offer a loan for more and put the repayment in hero_later."
+                )
         repaid = {d.id for d in deal.repay}
         owed = sum(
             d.give.count

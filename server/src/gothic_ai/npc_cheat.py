@@ -67,15 +67,21 @@ class _IntentIndex:
     branch: str | None = None
     seq: int = 0
     broken: set[tuple[Any, Any]] = field(default_factory=set)
+    dishonest_by_npc: dict[str, list[Fact]] = field(default_factory=dict)
     betrayed_seq: int = 0
     betrayed_deals: set[Any] = field(default_factory=set)
+    broken_seq: int = 0
+    broken_deals: set[tuple[Any, Any]] = field(default_factory=set)
 
     def reset(self, branch: str | None) -> None:
         self.branch = branch
         self.seq = 0
         self.broken.clear()
+        self.dishonest_by_npc.clear()
         self.betrayed_seq = 0
         self.betrayed_deals.clear()
+        self.broken_seq = 0
+        self.broken_deals.clear()
 
 
 _INTENT_INDEX: WeakKeyDictionary[Chronicle, _IntentIndex] = WeakKeyDictionary()
@@ -100,6 +106,9 @@ def _sync_intent_index(chronicle: Chronicle) -> _IntentIndex:
         idx.branch = branch
     for _, f in entries:
         if not f.get("keeps", True):
+            npc = f.get("npc")
+            if isinstance(npc, str):
+                idx.dishonest_by_npc.setdefault(npc, []).append(f)
             deal = f.get("deal")
             if isinstance(deal, (str, int)):
                 for h in f.get("how", ()):
@@ -107,6 +116,40 @@ def _sync_intent_index(chronicle: Chronicle) -> _IntentIndex:
                         idx.broken.add((deal, h))
     idx.seq = head
     return idx
+
+
+def _sync_broken_index(chronicle: Chronicle) -> _IntentIndex:
+    idx = _get_intent_index(chronicle)
+    branch, head, entries = chronicle.entries_since(idx.broken_seq, "npc_broken")
+    if branch != idx.branch or head < idx.broken_seq:
+        idx.reset(branch)
+        branch, head, entries = chronicle.entries_since(0, "npc_broken")
+        idx.branch = branch
+    for _, f in entries:
+        deal, how = f.get("deal"), f.get("how")
+        if isinstance(deal, (str, int)) and isinstance(how, str):
+            idx.broken_deals.add((deal, how))
+    idx.broken_seq = head
+    return idx
+
+
+def dishonest_intents(chronicle: Chronicle, npc: str) -> list[Fact]:
+    """Chronological dishonest `npc_intent` facts recorded for `npc`."""
+    npc = npc.upper()
+    if isinstance(chronicle, Chronicle):
+        return list(_sync_intent_index(chronicle).dishonest_by_npc.get(npc, ()))
+    return [
+        f
+        for f in chronicle.facts("npc_intent")
+        if f.get("npc") == npc and not f.get("keeps", True)
+    ]
+
+
+def has_breach(chronicle: Chronicle, deal: str, how: str) -> bool:
+    """Whether an `npc_broken` fact for `(deal, how)` has already been recorded."""
+    if isinstance(chronicle, Chronicle):
+        return (deal, how) in _sync_broken_index(chronicle).broken_deals
+    return any(f.get("deal") == deal and f.get("how") == how for f in chronicle.facts("npc_broken"))
 
 
 def _sync_betrayed_index(chronicle: Chronicle) -> _IntentIndex:
@@ -138,7 +181,7 @@ def keeps(chronicle: Chronicle, deal_id: str, how: str) -> bool:
 
 
 def breach(chronicle: Chronicle, npc: str, deal: str, how: str, **fields: Any) -> Fact | None:
-    if any(f.get("deal") == deal and f.get("how") == how for f in chronicle.facts("npc_broken")):
+    if has_breach(chronicle, deal, how):
         return None
     fact = {**fields, "fact": "npc_broken", "npc": npc.upper(), "deal": deal, "how": how}
     chronicle.record(fact)
