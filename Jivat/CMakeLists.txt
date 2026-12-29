@@ -1616,6 +1616,18 @@ add_custom_target(check-standalone-game
   COMMAND $<TARGET_FILE:gothic-standalone-game-contract>
   DEPENDS gothic-standalone-game-contract USES_TERMINAL)
 
+if(UNIX)
+  # Post-load glibc malloc_trim(0) policy, env switches, [loadprobe-malloc] & Gothic::finishLoading contract (zero Gothic II files).
+  add_executable(gothic-postload-trim-contract EXCLUDE_FROM_ALL tests/postload_trim_contract.cpp)
+  target_link_libraries(gothic-postload-trim-contract PRIVATE Jivat AiBridge)
+  target_include_directories(gothic-postload-trim-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
+  target_compile_definitions(gothic-postload-trim-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+  target_compile_options(gothic-postload-trim-contract PRIVATE -Wall -Wconversion -Werror)
+  add_custom_target(check-postload-trim
+    COMMAND $<TARGET_FILE:gothic-postload-trim-contract>
+    DEPENDS gothic-postload-trim-contract USES_TERMINAL)
+endif()
+
 # Npc::ServerDeedState lifecycle, simulation-loss latching & save-invariance contract (zero Gothic II files).
 add_executable(gothic-npc-server-deed-contract EXCLUDE_FROM_ALL tests/npc_server_deed_contract.cpp)
 target_link_libraries(gothic-npc-server-deed-contract PRIVATE Jivat)

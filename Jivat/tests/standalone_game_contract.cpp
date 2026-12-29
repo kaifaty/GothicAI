@@ -18,6 +18,7 @@
 #include "game/serialize.h"
 #include "jsonread.h"
 #include "sessionbranch.h"
+#include "sessionspeech.h"
 #include "gothic.h"
 #include "modkit/contentregistry.h"
 #include "modkit/modcontent.h"
@@ -40,6 +41,8 @@
 #include <Tempest/TextCodec>
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -483,6 +486,39 @@ void testServerSession(Gothic& gothic) {
       CHECK(loaded.world()->releasePlayer(PlayerId(2)));
       CHECK(loaded.advanceServer(16, {}) == 1);
       CHECK(std::count(near.begin(), near.end(), observer) == 1);
+
+      // Two speakers can independently address one NPC. The host chooses who can hear.
+      CHECK(loaded.world()->assignPlayer(PlayerId(2), *restored));
+      CHECK(loaded.world()->assignPlayer(PlayerId(3), *sender));
+      const auto a=loaded.bindInput(PlayerId(2),11), b=loaded.bindInput(PlayerId(3),22);
+      const auto addressee=observer->entityId();
+      const uint32_t listeners[]={a,b,b};
+      using Audience=GameSession::ReplyAudience;
+      CHECK(!loaded.beginNpcTurn(a,1,sender->entityId(),listeners));
+      const auto first=loaded.beginNpcTurn(a,1,addressee,listeners);
+      const auto second=loaded.beginNpcTurn(b,1,addressee,listeners);
+      CHECK(first && first->speaker==restored->entityId() && first->addressee==addressee);
+      CHECK(first && first->witnesses==std::vector<uint32_t>{22});
+      CHECK(second && second->participant==22 && second->witnesses==std::vector<uint32_t>{11});
+      CHECK(!loaded.beginNpcTurn(a,1,addressee,listeners));
+      CHECK(loaded.advanceServer(16,{})==1);
+      CHECK(loaded.finishNpcTurn(b,1,Audience::Private,listeners)==std::vector<uint32_t>{b});
+      CHECK(loaded.finishNpcTurn(a,1,Audience::Audible,listeners)==std::vector<uint32_t>({a,b}));
+      CHECK(loaded.finishNpcTurn(a,1,Audience::Private).empty());
+      CHECK(!loaded.beginNpcTurn(a,1,addressee,listeners));
+      CHECK(loaded.beginNpcTurn(a,2,addressee,listeners));
+      CHECK(loaded.beginNpcTurn(b,2,addressee,listeners));
+      CHECK(loaded.disconnectInput(a));
+      const auto back=loaded.reconnectInput(PlayerId(2),11);
+      CHECK(back && back!=a);
+      const uint32_t current[]={back,b};
+      CHECK(loaded.finishNpcTurn(a,2,Audience::Audible,current).empty());
+      CHECK(loaded.finishNpcTurn(b,2,Audience::Audible,current)==std::vector<uint32_t>{b});
+      CHECK(loaded.beginNpcTurn(b,3,addressee,current));
+      CHECK(loaded.finishNpcTurn(b,3,Audience::Cancel).empty());
+      CHECK(loaded.beginNpcTurn(b,4,addressee,current));
+      CHECK(loaded.finishNpcTurn(b,3,Audience::Private).empty());
+      CHECK(loaded.finishNpcTurn(b,4,Audience::Private)==std::vector<uint32_t>{b});
       }
     }
   }
@@ -814,6 +850,96 @@ void testCoopRestart(Gothic& gothic, std::string_view mode, const fs::path& path
   gothic.sessionStartFn = {};
   }
 
+// Loopback only. The fixture supplies client PCM, the expected subtitles and
+// WAVs. The peer delays turn three and closes the link during turn four.
+void testHostSpeech(Gothic& gothic, const fs::path& dir) {
+  auto read = [&](const char* file) {
+    std::ifstream input(dir/file, std::ios::binary);
+    input.exceptions(std::ios::badbit | std::ios::failbit);
+    return std::string(std::istreambuf_iterator<char>(input),{});
+    };
+  const auto question=read("question.txt"), spoken=read("voice.pcm");
+  const auto open=read("public.txt"), secret=read("private.txt");
+  const auto openWav=read("public.wav"), secretWav=read("private.wav");
+  const auto port=read("port");
+  if(port.empty() || port.find_first_not_of("0123456789")!=std::string::npos || open==secret || openWav==secretWav)
+    throw std::runtime_error("Invalid speech fixture");
+  GameSession game("meadow.zen",gothic.createStandaloneRules(),GameSession::Mode::Server);
+  auto& world=*game.world();
+  const auto hero=game.rules()->findSymbolIndex("PC_HERO");
+  auto bind=[&](uint32_t slot,uint32_t participant,float x) {
+    auto* player=world.addNpc(hero,Tempest::Vec3{x,160.f,0.f});
+    if(!player || !world.assignPlayer(PlayerId(slot),*player))
+      throw std::runtime_error("Missing speech participant");
+    return game.bindInput(PlayerId(slot),participant);
+    };
+  auto a=bind(2,11,-150.f);
+  const auto b=bind(3,22,150.f);
+  auto* actor=world.addNpc(hero,Tempest::Vec3{0.f,160.f,0.f});
+  if(!actor || !a || !b)
+    throw std::runtime_error("Missing speech actors");
+  const auto npc=actor->entityId();
+  SessionSpeech speech(game,"ws://127.0.0.1:"+port);
+  using Audience=GameSession::ReplyAudience;
+  using Clock=std::chrono::steady_clock;
+  const auto start=Clock::now();
+  auto now=[&] { return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count()); };
+  auto listeners=[&](modkit::EntityId id) {
+    CHECK(id==npc);
+    return std::vector<uint32_t>{a,b};
+    };
+  unsigned openA=0, openB=0, privateB=0, stale=0, offline=0;
+  auto deliver=[&](uint32_t source,std::string_view text,std::span<const uint8_t> wav) {
+    const std::string_view bytes(reinterpret_cast<const char*>(wav.data()),wav.size());
+    if(text==open && bytes==openWav && (source==a || source==b))
+      ++(source==a ? openA : openB);
+    else if(text==secret && bytes==secretWav && source==b)
+      ++privateB;
+    else
+      ++stale;
+    std::cout << "M10 deliver player=" << (source==a ? 11 : 22) << " text=" << (text==open ? "public" : "private")
+              << " bytes=" << wav.size() << '\n';
+    };
+  auto wait=[&](auto done) {
+    const auto deadline=now()+10000;
+    while(!done()) {
+      if(now()>=deadline)
+        throw std::runtime_error("Speech fixture timed out");
+      game.advanceServer(16,{});
+      speech.pump(now(),listeners,deliver);
+      std::this_thread::sleep_for(std::chrono::milliseconds(4));
+      }
+    };
+  wait([&]{ return speech.connected(); });
+  auto ask=[&](uint32_t source,uint64_t seq,std::string_view text) {
+    return speech.submit(source,seq,npc,"INNKEEPER","Innkeeper",Audience::Audible,listeners(npc),text,{},now());
+    };
+  CHECK(ask(a,1,question));
+  CHECK(!ask(a,1,question));
+  const std::span pcm(reinterpret_cast<const uint8_t*>(spoken.data()),spoken.size());
+  CHECK(speech.submit(b,1,npc,"INNKEEPER","Innkeeper",Audience::Private,{}, {},pcm,now()));
+  CHECK(speech.pending()==2);
+  std::cout << "M10 begin text=11 voice=22 npc=" << npc.raw << '\n';
+  wait([&]{ return speech.pending()==0; });
+  CHECK(openA==1 && openB==1 && privateB==1);
+  CHECK(ask(a,2,"Delayed"));
+  CHECK(game.disconnectInput(a));
+  a=game.reconnectInput(PlayerId(2),11);
+  CHECK(a);
+  CHECK(ask(b,2,"Disconnect"));
+  const auto before=game.tickCount();
+  wait([&]{ return !speech.connected() && speech.pending()==0; });
+  CHECK(!game.npcTurnPending(b,2));
+  if(ask(a,1,question))
+    ++offline;
+  for(unsigned i=0;i<10;++i)
+    game.advanceServer(16,{});
+  const auto ticks=(game.tickCount()-before)/16;
+  CHECK(ticks>=10 && !offline && !stale && openA==1 && openB==1 && privateB==1);
+  std::cout << "M10 end public=" << openA+openB << " private=" << privateB
+            << " stale=" << stale << " offline=" << offline << " ticks=" << ticks << '\n';
+  }
+
 void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpGameDir, bool solar,
                                   std::string_view mode = {}, const fs::path& path = {}) {
   const std::string gameArg = tmpGameDir.string();
@@ -843,6 +969,8 @@ void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpG
   if(solar)
     return testSolarClock(gothic);
 
+  if(mode=="--speech")
+    return testHostSpeech(gothic,path);
   testCoopRestart(gothic,mode,path);
   if(!mode.empty())
     return;
@@ -933,8 +1061,8 @@ int main(int argc, char** argv) {
     }
 
   const std::string_view mode = argc>1 ? argv[1] : "";
-  if(argc!=1 && !(argc==3 && (mode=="--save-coop" || mode=="--load-coop"))) {
-    std::fprintf(stderr, "Expected --save-coop FILE or --load-coop FILE\n");
+  if(argc!=1 && !(argc==3 && (mode=="--save-coop" || mode=="--load-coop" || mode=="--speech"))) {
+    std::fprintf(stderr, "Expected --save-coop FILE, --load-coop FILE or --speech DIR\n");
     return 1;
     }
   const fs::path tmpDir = fs::temp_directory_path() / "gothic_phase_r1_empty_game";

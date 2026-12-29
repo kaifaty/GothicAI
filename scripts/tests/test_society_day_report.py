@@ -220,7 +220,7 @@ def test_generated_pair_changes_only_assignments(tmp_path, monkeypatch):
     assert assigned == free
 
 
-def test_village_reference_inputs():
+def test_village_reference_inputs(tmp_path, monkeypatch):
     # Keep the six-world #3038 comparison independent of future preset tuning.
     for free, expected in (
         (False, "69f1b2f3c50dc9739e9e0eb44b82d6cbc2cbec400e9e3ec3d29a8225e4a3e820"),
@@ -232,6 +232,35 @@ def test_village_reference_inputs():
             for name in ("world.json", "config.json", "cards.json", "skills.json"):
                 digest.update(worldgen.encode(files[name]).encode())
         assert digest.hexdigest() == expected
+
+    calls = []
+    monkeypatch.setattr(village.subprocess, "run", lambda cmd, check: calls.append(cmd))
+    monkeypatch.setattr(village, "summarize", lambda path, seed, layout, mode, days: [{"layout": layout}])
+    for name, options, expected in (
+        ("default", [], "relay"),
+        ("current", ["--profile", "current"], "relay"),
+        ("inherit", ["--profile", "experimental"], "relay"),
+        ("solo", ["--profile", "experimental", "--counter", "solo"], "solo"),
+        ("shift", ["--profile", "experimental", "--field-shift"], "relay"),
+        ("v1", ["--profile", "experimental", "--counter", "off"], "off"),
+        ("reference", ["--profile", "reference"], "off"),
+        ("paired", ["--profile", "paired"], "off"),
+    ):
+        calls.clear()
+        out = tmp_path / name
+        monkeypatch.setattr(sys, "argv", ["village", "--runner", "day", "--seed", "1", "--out", str(out), *options])
+        village.main()
+        assert len(calls) == (2 * len(village.MODES) if name == "paired" else 2)
+        with (out / "comparison.csv").open() as stream:
+            for cmd, row in zip(calls, csv.DictReader(stream), strict=True):
+                counter = expected if cmd[-1].name == "assigned" else "off"
+                assert row.get("counter", "off") == counter
+                assert "--meal-aid" not in cmd
+                if counter == "off":
+                    assert "--counter" not in cmd and "--civic-seller" not in cmd
+                else:
+                    assert cmd[cmd.index("--counter") + 1] == counter
+                    assert cmd[cmd.index("--civic-seller") + 1] == "R_00006#0"
 
 
 def test_viability_recovery():

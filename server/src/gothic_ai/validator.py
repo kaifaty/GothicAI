@@ -52,6 +52,16 @@ Vals = frozenset[int] | None  # the values an expression can still take; None: a
 MAX_VALUES = 64
 
 
+def _clone_patch_value(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _clone_patch_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_clone_patch_value(v) for v in value]
+    if isinstance(value, tuple):
+        return tuple(_clone_patch_value(v) for v in value)
+    return value
+
+
 @dataclass
 class WorldState:
     """What the game reported (story_state): variables, who lives, what the hero has heard."""
@@ -112,47 +122,64 @@ class Patches:
 
     @classmethod
     def of(cls, ops: Iterable[dict[str, Any]]) -> Patches:
-        return cls().then(ops)
+        out = cls()
+        out._apply_in_place(ops)
+        return out
 
     def then(self, ops: Iterable[dict[str, Any]]) -> Patches:
         out = copy.deepcopy(self)
+        out._apply_in_place(ops)
+        return out
+
+    def clone(self) -> Patches:
+        return Patches(
+            disabled=set(self.disabled),
+            conditions={k: _clone_patch_value(v) for k, v in self.conditions.items()},
+            nodes={k: _clone_patch_value(v) for k, v in self.nodes.items()},
+            told=set(self.told),
+            programs={k: _clone_patch_value(v) for k, v in self.programs.items()},
+            vars={k: _clone_patch_value(v) for k, v in self.vars.items()},
+            triggers={k: _clone_patch_value(v) for k, v in self.triggers.items()},
+        )
+
+    def _apply_in_place(self, ops: Iterable[dict[str, Any]]) -> None:
         for op in ops:
-            node = script_symbol(str(op.get("node", ""))) if not isinstance(op.get("node"), dict) else ""
+            raw_node = op.get("node", "")
+            node = script_symbol(str(raw_node)) if not isinstance(raw_node, dict) else ""
             match op.get("op"):
                 case "add_node":
                     made = dict(op["node"])
                     made["id"] = script_symbol(str(made.get("id", "")))
                     made["npc"] = str(made.get("npc", "")).upper()
-                    out.nodes[made["id"]] = made
+                    self.nodes[made["id"]] = made
                 case "remove_node":
-                    out.nodes.pop(node, None)
-                    out.told.discard(node)
+                    self.nodes.pop(node, None)
+                    self.told.discard(node)
                 case "disable":
-                    out.disabled.add(node)
+                    self.disabled.add(node)
                 case "enable":
-                    out.disabled.discard(node)
+                    self.disabled.discard(node)
                 case "condition" if op.get("expr") is None:
-                    out.conditions.pop(node, None)
+                    self.conditions.pop(node, None)
                 case "condition":
-                    out.conditions.setdefault(node, []).append(op["expr"])
+                    self.conditions.setdefault(node, []).append(op["expr"])
                 case "told":
-                    out.told.add(node)
+                    self.told.add(node)
                 case "program":
                     key = node + (":CONDITION" if op.get("part") == "condition" else "")
                     if op.get("steps") is None:
-                        out.programs.pop(key, None)
+                        self.programs.pop(key, None)
                     else:
-                        out.programs[key] = op["steps"]
+                        self.programs[key] = op["steps"]
                 case "vars":
                     for name, value in (op.get("vars") or {}).items():
-                        out.vars.setdefault(str(name).upper(), value)
+                        self.vars.setdefault(str(name).upper(), value)
                 case "trigger":
                     id = str(op.get("id", "")).upper()
                     if op.get("steps") is None:
-                        out.triggers.pop(id, None)
+                        self.triggers.pop(id, None)
                     else:
-                        out.triggers[id] = dict(op, id=id)
-        return out
+                        self.triggers[id] = dict(op, id=id)
 
 
 class Story:

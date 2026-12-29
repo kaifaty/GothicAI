@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .gamedata.storygraph import QUEST_STATES, Expr, Node, Quest, StoryGraph, walk
+from .story import StoryPatches, uses_default_ops
 from .validator import Patches
 
 if TYPE_CHECKING:
@@ -34,7 +35,6 @@ if TYPE_CHECKING:
     from .game import GameLink
     from .llm import Tool, ToolCall
     from .protocol import Snapshot
-    from .story import StoryPatches
     from .turn import ToolOutcome
 
 log = logging.getLogger(__name__)
@@ -378,6 +378,8 @@ class Knowledge:
     def _disabled(self) -> set[str]:
         if self.patches is None:
             return set()
+        if uses_default_ops(self.patches):
+            return set(self.patches.disabled_dialogs())
         return Patches.of([*self.patches.static, *self.patches.ops()]).disabled
 
     def ambient(self, guild: int | None, voice: int | None, *, named: bool) -> list[Node]:

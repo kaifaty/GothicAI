@@ -1,4 +1,4 @@
-# Game ↔ AI server protocol (v69)
+# Game ↔ AI server protocol (v70)
 
 ## Versions
 
@@ -90,6 +90,7 @@ None.
 | v67 | the base price per unit in `snapshot.npc.inventory[].value` and `story_state.item_values` | [Deals](#deals-v10) |
 | v68 |  `WorldPack` selection in `hello`: `game_id`, `ai_pack`, `ai_overlays[]` for standalone RPG games and add-on overlays `<mod>/ai/` | [WorldPack](#worldpack-v68) |
 | v69 | Seamless region crossings and shared position coordinates | [Game → server](#game--server) |
+| v70 | Host-routed participant text and voice | [Cooperative speech](#cooperative-speech-v70) |
 
 `ProtocolVersion` the bridge was behind the server number on v22 and with v27 again equal to it.
 
@@ -399,6 +400,28 @@ After `hello`, the server sends `{"type":"svm_mode","replace":true}` only if the
 In the SVM replacement mode of the human NPC (`guild < GIL_SEPERATOR_HUM`, not `npc.isPlayer()`) in the world, the engine suppresses native sound and native subtitles and sends `svm_line`:  `id`, a unique symbol of `npc`, the name `svm` (e.g. `$KILLENEMY`), native text `text`, the symbol of the addressee `target` if available and `overlay` for the line on the go. This is the `GameScript::aiOutputSvm` path for `AI_OutputSVM`, `AI_OutputSVM_Overlay`, `B_Say…` and SVM, bridge and the combat shout straight bridge. Hero never intercepted: his native SVM sound and do not generate `svm_line`. In the (`DialogMenu::Pipe::outputSvm` / `outputOv`) SVM dialog `svm_line`. Beasts and monsters keep their behaviors.
 
 The AI queue waits for the same duration as in the native line, and ends it as said: the warning and the next action of the script do not accelerate. There is no separate response to the event. The server requests Gemma for native meaning and environment and speaks conventional `say` / `say_audio` on the go, keeping the addressee `target`. The first phrase should be ready for 2,0 from the reception and contain no more than 12 words; delay and lack of response do not return the native line. Occupancy restrictions, distance and repetitions, NPC history and track are described in the following paragraphs [current conduct of the agent](npc-agent.md#how-it-works-now).
+
+## Cooperative speech (v70)
+
+One game host connects to `/coop` for one live session. It sends `hello` with
+`client="coop"`, protocol 70, UTF-8 and the game's world pack. An invalid
+handshake closes this socket without replacing the interactive session.
+
+* `npc_turn` carries a strictly increasing positive uint32 `turn` per socket,
+  a positive uint32 `participant`, decimal strings `speaker` and `addressee`
+  for distinct nonzero uint64 entity IDs, the persona symbol `npc`, display
+  `name` (up to 256 UTF-8 bytes each), and `witnesses` (up to 64 distinct
+  other participant IDs). Supply either `text` (1–2048 UTF-8 bytes) or
+  `pcm` (base64, mono signed 16-bit little-endian 16 kHz, up to 16 seconds).
+* `npc_reply` echoes `turn` with subtitle `text` and optional base64 `wav`
+  (up to 768000 decoded bytes). Failure carries empty text and `error`.
+  Clients never choose recipients. The game host binds each reply to the
+  original input source and resolves its audience at delivery time.
+
+The AI service accepts up to 64 concurrent requests per connection. Duplicate
+or older turns are ignored. The service times out after 29 seconds. The host
+discards outstanding replies after 30 seconds or on disconnect. See the
+[host contract](architecture.md#npc-conversation-turns).
 
 ## Conversation and lines (v7)
 

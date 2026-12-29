@@ -285,9 +285,9 @@ inline void processMb(double& rss, double& footprint) {
 #endif
   }
 
-struct MallocBytes { size_t inUse=0, allocated=0; };
+struct MallocBytes { size_t inUse=0, allocated=0, mmapBytes=0; };
 inline MallocBytes mallocBytes() {
-  size_t inUse=0, allocated=0;
+  size_t inUse=0, allocated=0, mmapBytes=0;
 #if defined(__APPLE__)
   vm_address_t* zones=nullptr;
   unsigned count=0;
@@ -305,6 +305,7 @@ inline MallocBytes mallocBytes() {
 #if __GLIBC_PREREQ(2,33)
   const auto stats = mallinfo2();
   inUse     = stats.uordblks;
+  mmapBytes = stats.hblkhd;
   allocated = stats.arena+stats.hblkhd;
 #else
   return {};
@@ -312,8 +313,45 @@ inline MallocBytes mallocBytes() {
 #else
   return {};
 #endif
-  return {inUse,allocated};
+  return {inUse,allocated,mmapBytes};
   }
+
+double peakRssMb();
+
+struct PostLoadTrimRequest final {
+  bool isLoad     = false; // true for world/save load; false for save
+  bool succeeded  = false; // true only when load completed with a live session/world
+  bool gameParity = true;  // true in game & bodyrunner --game-parity; false in non-parity training
+  };
+
+enum class PostLoadTrimSkipReason : uint8_t {
+  None = 0,
+  NotWorldLoad,
+  LoadFailed,
+  NonParity,
+  DisabledByEnv,
+  UnsupportedPlatform,
+  };
+
+struct PostLoadTrimMetrics final {
+  double   trimMs        = 0.0;
+  double   peakRssMb     = 0.0;
+  double   preRssMb      = 0.0;
+  double   postRssMb     = 0.0;
+  uint64_t uordblksBytes = 0;
+  uint64_t hblkhdBytes   = 0;
+  };
+
+struct PostLoadTrimResult final {
+  bool                   trimmed    = false;
+  PostLoadTrimSkipReason skipReason = PostLoadTrimSkipReason::None;
+  int                    trimReturn = 0;
+  PostLoadTrimMetrics    metrics{};
+  };
+
+bool postLoadMallocTrimEnabled();
+PostLoadTrimSkipReason evaluatePostLoadTrimPolicy(const PostLoadTrimRequest& request, bool glibcPlatform);
+PostLoadTrimResult reclaimPostLoadMemory(const PostLoadTrimRequest& request);
 
 // STARTUP is synchronous. Exclusive clocks and signed allocator deltas subtract
 // nested work on this thread; footprint is a process-wide observation, not ownership.

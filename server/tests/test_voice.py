@@ -9,17 +9,23 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
 from gothic_ai.dialogue import DialogueManager
+from gothic_ai.game import GameServer
 from gothic_ai.journal import Journal
-from gothic_ai.llm.fake import FakeBackend
+from gothic_ai.llm import FakeBackend, FakeStep, OffBackend
 from gothic_ai.persona import PersonaProvider
+from gothic_ai.protocol import PROTOCOL_VERSION
+from gothic_ai.session import run_session
 from gothic_ai.talk import TalkDesk
+from gothic_ai.tts import TtsClient
 from gothic_ai.voice import LAUGH, MIC_DENIED, AsrClient, VoiceInput, laughter
 from gothic_ai.voice_audio import Microphone, PlayerAudio
 from tests.fake_game import FakeGame, connected
 from tests.test_dialogue import XARDAS, _until
+from tests.test_tts import fake_tts
 
 XARDAS_NEAR = {
     "id": XARDAS,
@@ -79,6 +85,48 @@ async def fake_asr(text: str = "Дай мне зелье", laughing: float | Non
     async with serve(handler, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
         yield f"ws://127.0.0.1:{port}", utterances
+
+
+async def test_host_turns_keep_player_context_and_voice_on_the_same_reply(monkeypatch):
+    async with fake_asr("Open the gate.") as (a, recorded), fake_tts() as (t, voiced):
+        llm = FakeBackend(script=[FakeStep("[friendly] Yes."), FakeStep("Wait.")], delay=0)
+        env = SimpleNamespace(
+            args=None, state=None, world_pack=None, graph=None, place_book=None,
+            personas=PersonaProvider(None),
+            llm=llm, asr=AsrClient(a), tts=TtsClient(t), budget=None,
+        )
+        server = GameServer(port=0, on_link=lambda link: run_session(env, link))
+        task = asyncio.create_task(server.serve_forever())
+        try:
+            await server.started.wait()
+            async with connect(f"ws://127.0.0.1:{server.port}/coop") as ws, asyncio.timeout(5):
+                await ws.send(json.dumps(dict(type="hello", protocol=PROTOCOL_VERSION, client="coop",
+                                              codepage="UTF-8")))
+                npc = dict(type="npc_turn", npc=XARDAS, name="Xardas", addressee="3")
+                one = dict(npc, turn=1, participant=11, speaker="1", witnesses=[22], text="Ready?")
+                two = dict(npc, turn=2, participant=22, speaker="2", witnesses=[],
+                           pcm=base64.b64encode(speech()).decode())
+                for msg in (one, one, two):
+                    await ws.send(json.dumps(msg))
+                replies = [json.loads(await ws.recv()) for _ in range(2)]
+                assert server.link is None
+                assert {r["turn"]: r["text"] for r in replies} == {1: "Yes.", 2: "Wait."}
+                assert all(r["type"] == "npc_reply" and base64.b64decode(r["wav"])[:4] == b"RIFF"
+                           for r in replies)
+                assert recorded == [32000] and len(voiced) == 2
+                assert [messages[-1].content for _, messages, _ in llm.calls] == ["Ready?", "Open the gate."]
+                assert "Participant 11 (actor 1)" in llm.calls[0][1][0].content
+                assert "Witness participants: [22]" in llm.calls[0][1][0].content
+                assert "Participant 22 (actor 2)" in llm.calls[1][1][0].content
+                monkeypatch.setattr(llm, "stream", OffBackend().stream)
+                await ws.send(json.dumps(dict(one, turn=3)))
+                error = dict(type="npc_reply", turn=3, text="", error="unavailable")
+                assert json.loads(await ws.recv()) == error
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            await env.asr.aclose()
+            await env.tts.aclose()
 
 
 async def test_push_to_talk_anywhere_becomes_the_heros_phrase_to_whom_he_looks_at():
@@ -512,3 +560,92 @@ async def test_player_audio_cancels_prequeued_chunks_at_stop():
     finally:
         audio._task.cancel()
         await asyncio.gather(audio._task, return_exceptions=True)
+
+
+async def _host_contract(binary, folder):
+    """Run the C++ meadow against a loopback server and deterministic voice fixtures."""
+    from gothic_ai.protocol import NpcTurn
+    from gothic_ai.tts import Speech
+
+    question = (folder / "question.txt").read_text(encoding="utf-8")
+    public = (folder / "public.txt").read_text(encoding="utf-8")
+    private = (folder / "private.txt").read_text(encoding="utf-8")
+    transcript = (folder / "voice.txt").read_text(encoding="utf-8")
+    seen, sent = [], []
+
+    async def speak(text, *_):
+        filename = {public: "public.wav", private: "private.wav", "Too late.": "public.wav"}[text]
+        return Speech((folder / filename).read_bytes(), 1, "fixture", 0)
+
+    async def stream(*, messages, **kwargs):
+        line = messages[-1].content
+        if line == "Disconnect":
+            await asyncio.sleep(30)
+        if line == "Delayed":
+            await asyncio.sleep(0.1)
+        reply = {question: public, transcript: private, "Delayed": "Too late."}[line]
+        async for part in FakeBackend(reply, delay=0).stream(messages=messages, **kwargs):
+            yield part
+
+    async def host(link):
+        assert link.hello.game_id == "empty_game"
+        link.listeners.append(lambda msg: seen.append(msg) if isinstance(msg, NpcTurn) else None)
+        send = link.send
+
+        async def send_and_drop(reply):
+            await send(reply)
+            sent.append(reply.turn)
+            if reply.turn == 3:
+                # The original speaker has left. The other player is still waiting.
+                await asyncio.sleep(0.3)
+                await link._conn.close()
+
+        link.send = send_and_drop
+        await run_session(env, link)
+
+    async with fake_asr(transcript) as (url, recorded):
+        env = SimpleNamespace(
+            args=None, state=None, world_pack=None, graph=None, place_book=None,
+            personas=PersonaProvider(None),
+            llm=SimpleNamespace(stream=stream), asr=AsrClient(url),
+            tts=SimpleNamespace(speak=speak), budget=None,
+        )
+        server = GameServer(port=0, on_link=host)
+        task = asyncio.create_task(server.serve_forever())
+        try:
+            await server.started.wait()
+            (folder / "port").write_text(str(server.port), encoding="ascii")
+            proc = await asyncio.create_subprocess_exec(binary, "--speech", folder, cwd=binary.parents[1])
+            assert await proc.wait() == 0
+            assert [m.turn for m in seen] == [1, 2, 3, 4]
+            assert [m.participant for m in seen] == [11, 22, 11, 22]
+            assert seen[0].witnesses == [22] and seen[1].witnesses == []
+            assert seen[0].speaker != seen[1].speaker and len({m.addressee for m in seen}) == 1
+            pcm = (folder / "voice.pcm").read_bytes()
+            assert base64.b64decode(seen[1].pcm) == pcm and recorded == [len(pcm)]
+            assert sorted(sent) == [1, 2, 3]
+            print("Host contract passed: four turns, delayed reply sent, disconnected during turn four")
+        finally:
+            await env.asr.aclose()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    from gothic_ai.tts import _wav
+
+    with TemporaryDirectory() as tmp:
+        fixture = Path(tmp)
+        samples = {
+            "question.txt": b"Where is the smith?", "public.txt": b"East gate.", "private.txt": b"Wormwood.",
+            "public.wav": _wav(speech(0.5), 16000), "private.wav": _wav(speech(0.7), 16000),
+            "voice.txt": b"Password?", "voice.pcm": speech(),
+        }
+        for name, data in samples.items():
+            if len(sys.argv) > 2:
+                data = (Path(sys.argv[2]) / name).read_bytes()
+            (fixture / name).write_bytes(data)
+        asyncio.run(_host_contract(Path(sys.argv[1]).resolve(), fixture))
