@@ -796,6 +796,24 @@ events.on("water_persist:phase_b", function()
   state.set("phase_b_ok", ok)
   if err ~= nil then state.set("phase_b_err", err) end
 end)
+
+events.on("water_persist:phase_a_reset_level", function()
+  local ok: boolean, err: string? = world.transaction(function(tx)
+    tx:set_water_viscosity("water_persist:a_reset_then_visc", 4.5, { persistent = true })
+    tx:set_water_flow("water_persist:a_reset_then_visc", { x = 120, y = 0, z = 0 }, { persistent = true })
+  end)
+  state.set("phase_a2_ok", ok)
+  if err ~= nil then state.set("phase_a2_err", err) end
+end)
+
+events.on("water_persist:phase_b_reset_level", function()
+  local ok: boolean, err: string? = world.transaction(function(tx)
+    tx:reset_water_body("water_persist:a_reset_then_visc", "WORLD_A.ZEN")
+    tx:set_water_level("water_persist:a_reset_then_visc", 140.0, { persistent = true, world = "WORLD_A.ZEN" })
+  end)
+  state.set("phase_b2_ok", ok)
+  if err ~= nil then state.set("phase_b2_err", err) end
+end)
 )");
 
   modkit::ContentRegistry reg;
@@ -902,6 +920,27 @@ end)
     CHECK(world3.loadWaterSnapshot(fin));
     const auto aPers = world3.waterBody("water_persist:a_persistent");
     CHECK(aPers.has_value() && std::fabs(aPers->level - 25.f) < 1e-3f && !aPers->persistent);
+  }
+
+  // PRRT_kwDOVE4YF87KE0rw: resetting an inactive parked world body followed by persistent set_water_level
+  // must clear previously parked viscosity/flow back to data defaults (1.0 and {0, 0, 0}).
+  {
+    modkit::HeadlessWorldAdapter worldResetLevel(reg);
+    CHECK(worldResetLevel.setActiveWorld("WORLD_A.ZEN"));
+    host.emitEvent(worldResetLevel, modkit::ModEvent{"water_persist:phase_a_reset_level", {}});
+    CHECK(host.stateStore().get("water_persist", "phase_a2_ok") == modkit::ItemPropValue(true));
+
+    CHECK(worldResetLevel.setActiveWorld("WORLD_B.ZEN"));
+    host.emitEvent(worldResetLevel, modkit::ModEvent{"water_persist:phase_b_reset_level", {}});
+    CHECK(host.stateStore().get("water_persist", "phase_b2_ok") == modkit::ItemPropValue(true));
+
+    CHECK(worldResetLevel.setActiveWorld("WORLD_A.ZEN"));
+    const auto aBody = worldResetLevel.waterBody("water_persist:a_reset_then_visc");
+    CHECK(aBody.has_value());
+    CHECK(aBody->persistent);
+    CHECK(std::fabs(aBody->level - 140.f) < 1e-3f);
+    CHECK(std::fabs(aBody->viscosity - 1.0f) < 1e-3f);
+    CHECK(std::fabs(aBody->flow.x) < 1e-3f && std::fabs(aBody->flow.y) < 1e-3f && std::fabs(aBody->flow.z) < 1e-3f);
   }
 
   // WorldDefs omitting world_file must keep distinct canonical keys ("ID:NS:WORLD") so setActiveWorld

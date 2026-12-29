@@ -1601,7 +1601,6 @@ bool HeadlessWorldAdapter::setWaterBodyOverrideLocal(std::string_view worldRef, 
   auto& state = waterOverrides_[key];
   for(auto& existing : state.bodies) {
     if(existing.id == ov.id) {
-      existing.reset      = existing.reset && !ov.hasLevel;
       existing.persistent = true;
       if(ov.hasLevel)     { existing.hasLevel = true; existing.level = ov.level; }
       if(ov.hasViscosity) { existing.hasViscosity = true; existing.viscosity = ov.viscosity; }

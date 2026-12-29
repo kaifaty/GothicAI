@@ -1807,7 +1807,7 @@ bool GameSession::setWaterBodyOverride(std::string_view worldRef, const modkit::
   auto& state = waterOverrides[key];
   for(auto& existing : state.bodies) {
     if(existing.id == ov.id) {
-      existing.reset      = existing.reset && !ov.hasLevel;
+      // Keep existing.reset intact so resetBody runs before merging any partial fields on re-entry.
       existing.persistent = true;
       if(ov.hasLevel)     { existing.hasLevel = true; existing.level = ov.level; }
       if(ov.hasViscosity) { existing.hasViscosity = true; existing.viscosity = ov.viscosity; }
