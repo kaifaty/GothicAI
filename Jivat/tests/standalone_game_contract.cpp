@@ -483,6 +483,39 @@ void testServerSession(Gothic& gothic) {
       CHECK(loaded.world()->releasePlayer(PlayerId(2)));
       CHECK(loaded.advanceServer(16, {}) == 1);
       CHECK(std::count(near.begin(), near.end(), observer) == 1);
+
+      // Two speakers can independently address one NPC. The host chooses who can hear.
+      CHECK(loaded.world()->assignPlayer(PlayerId(2), *restored));
+      CHECK(loaded.world()->assignPlayer(PlayerId(3), *sender));
+      const auto a=loaded.bindInput(PlayerId(2),11), b=loaded.bindInput(PlayerId(3),22);
+      const auto addressee=observer->entityId();
+      const uint32_t listeners[]={a,b,b};
+      using Audience=GameSession::ReplyAudience;
+      CHECK(!loaded.beginNpcTurn(a,1,sender->entityId(),listeners));
+      const auto first=loaded.beginNpcTurn(a,1,addressee,listeners);
+      const auto second=loaded.beginNpcTurn(b,1,addressee,listeners);
+      CHECK(first && first->speaker==restored->entityId() && first->addressee==addressee);
+      CHECK(first && first->witnesses==std::vector<uint32_t>{22});
+      CHECK(second && second->participant==22 && second->witnesses==std::vector<uint32_t>{11});
+      CHECK(!loaded.beginNpcTurn(a,1,addressee,listeners));
+      CHECK(loaded.advanceServer(16,{})==1);
+      CHECK(loaded.finishNpcTurn(b,1,Audience::Private,listeners)==std::vector<uint32_t>{b});
+      CHECK(loaded.finishNpcTurn(a,1,Audience::Audible,listeners)==std::vector<uint32_t>({a,b}));
+      CHECK(loaded.finishNpcTurn(a,1,Audience::Private).empty());
+      CHECK(!loaded.beginNpcTurn(a,1,addressee,listeners));
+      CHECK(loaded.beginNpcTurn(a,2,addressee,listeners));
+      CHECK(loaded.beginNpcTurn(b,2,addressee,listeners));
+      CHECK(loaded.disconnectInput(a));
+      const auto back=loaded.reconnectInput(PlayerId(2),11);
+      CHECK(back && back!=a);
+      const uint32_t current[]={back,b};
+      CHECK(loaded.finishNpcTurn(a,2,Audience::Audible,current).empty());
+      CHECK(loaded.finishNpcTurn(b,2,Audience::Audible,current)==std::vector<uint32_t>{b});
+      CHECK(loaded.beginNpcTurn(b,3,addressee,current));
+      CHECK(loaded.finishNpcTurn(b,3,Audience::Cancel).empty());
+      CHECK(loaded.beginNpcTurn(b,4,addressee,current));
+      CHECK(loaded.finishNpcTurn(b,3,Audience::Private).empty());
+      CHECK(loaded.finishNpcTurn(b,4,Audience::Private)==std::vector<uint32_t>{b});
       }
     }
   }

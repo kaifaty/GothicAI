@@ -60,6 +60,31 @@ access, migration limits and an example.
 addressed events. `check-standalone-game` exercises two players in the external
 meadow package and reconnects a participant in a different slot.
 
+### NPC conversation turns
+
+**How it works now.** For a server session, call `beginNpcTurn` with the
+input source, a strictly increasing sequence, an active NPC and the sources
+allowed to hear the speaker. Only forward accepted turns. Each source can have
+one pending turn. Two participants can speak to the same NPC independently.
+The returned speaker, addressee and witness IDs come from live server bindings.
+
+Call `finishNpcTurn` once for the complete reply. Use the same resulting
+routes for audio and subtitles. Private replies go only to the initiator.
+The listener lists restrict witnesses only. Audible replies also reach original
+witnesses still eligible at reply time. Cancel the turn if the initiator
+loses permission. Bind callbacks to the originating session, since a new
+session may reuse source and sequence numbers.
+Disconnect drops pending speech. A new connection never inherits the old
+route. Use `Cancel` on service failure or timeout to release the turn.
+
+**Limits.** The host supplies hearing policy and cancels timed-out requests.
+The API is scoped to one live session. It does not open devices, send AI
+messages or play audio. Existing single-player speech is unchanged.
+
+**Plan and log.** #2802 starts with the `check-standalone-game` meadow
+contract covering simultaneous turns, duplicate requests, private replies,
+disconnect, late completion and cancellation.
+
 ### Rejoining a server world
 
 **How it works now.** The first successful server binding reserves an NPC's

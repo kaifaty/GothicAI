@@ -261,6 +261,9 @@ struct GameSession::Input {
   modkit::EntityId             body;
   PlayerControl                control;
   std::optional<PlayerCommand> pending;
+  uint64_t                     lastTurn = 0;
+  modkit::EntityId             interlocutor{};
+  std::vector<uint32_t>        listeners;
   };
 
 GameSession::GameSession(std::string file)
@@ -1151,6 +1154,60 @@ bool GameSession::dispatchModEvent(uint32_t source, modkit::EntityId object, con
     return false;
   modRuntime.emitEvent(adapter,event,0,&ctx);
   return true;
+  }
+
+auto GameSession::speechInput(uint32_t source) -> Input* {
+  const auto it=inputs.find(source);
+  if(it==inputs.end() || !it->second->participant)
+    return nullptr;
+  auto& input=*it->second;
+  auto* npc=controlledNpc(input.slot);
+  return npc && npc->entityId()==input.body ? &input : nullptr;
+  }
+
+auto GameSession::beginNpcTurn(uint32_t source, uint64_t sequence, modkit::EntityId npc,
+                               std::span<const uint32_t> listeners) -> std::optional<NpcTurn> {
+  auto* input=speechInput(source);
+  if(!input || input->interlocutor || sequence<=input->lastTurn)
+    return {};
+  auto* target=wrld->activeActor(npc);
+  if(!target || target->isPlayer() || target->isDown() || target->inTransit())
+    return {};
+  NpcTurn turn{source,input->participant,sequence,input->body,npc,{}};
+  for(auto route:listeners) {
+    if(route==source || std::find(input->listeners.begin(),input->listeners.end(),route)!=input->listeners.end())
+      continue;
+    if(auto* witness=speechInput(route)) {
+      input->listeners.push_back(route);
+      turn.witnesses.push_back(witness->participant);
+      }
+    }
+  input->lastTurn=sequence;
+  input->interlocutor=npc;
+  return turn;
+  }
+
+auto GameSession::finishNpcTurn(uint32_t source, uint64_t sequence, ReplyAudience audience,
+                                std::span<const uint32_t> listeners) -> std::vector<uint32_t> {
+  const auto it=inputs.find(source);
+  if(it==inputs.end() || it->second->lastTurn!=sequence || !it->second->interlocutor)
+    return {};
+  auto& input=*it->second;
+  const auto npc=input.interlocutor;
+  input.interlocutor={};
+  std::vector<uint32_t> prior;
+  prior.swap(input.listeners);
+  if(audience==ReplyAudience::Cancel || !speechInput(source))
+    return {};
+  auto* target=wrld->activeActor(npc);
+  if(!target || target->isPlayer() || target->isDown() || target->inTransit())
+    return {};
+  std::vector<uint32_t> routes{source};
+  if(audience==ReplyAudience::Audible)
+    for(auto route:prior)
+      if(speechInput(route) && std::find(listeners.begin(),listeners.end(),route)!=listeners.end())
+        routes.push_back(route);
+  return routes;
   }
 
 bool GameSession::submitInput(uint32_t source, uint64_t stepId, const PlayerCommand& command) {

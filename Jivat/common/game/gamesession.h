@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <unordered_map>
 
 #include "game/scripttypes.h"
@@ -97,6 +98,18 @@ class GameSession final {
     // The host chooses the event and authorized object. Only payload values may come from a client.
     bool         dispatchModEvent(uint32_t source, modkit::EntityId object, const modkit::ModEvent& event,
                                   const std::function<void(uint32_t,const modkit::ModEvent&)>& deliver);
+    struct NpcTurn {
+      uint32_t source, participant;
+      uint64_t sequence;
+      modkit::EntityId speaker, addressee;
+      std::vector<uint32_t> witnesses; // Participant IDs, never client-supplied.
+      };
+    enum class ReplyAudience { Cancel, Private, Audible };
+    // The host supplies eligible input sources at utterance and reply time.
+    std::optional<NpcTurn> beginNpcTurn(uint32_t source, uint64_t sequence, modkit::EntityId npc,
+                                        std::span<const uint32_t> listeners);
+    std::vector<uint32_t> finishNpcTurn(uint32_t source, uint64_t sequence, ReplyAudience audience,
+                                        std::span<const uint32_t> listeners = {});
     bool         submitInput(uint32_t source, uint64_t step, const PlayerCommand& command);
     bool         disconnectInput(uint32_t source);
     uint64_t     nextInputStep() const { return inputStep; }
@@ -124,6 +137,7 @@ class GameSession final {
   private:
     bool         step(uint64_t dt, const std::function<void()>* commands);
     struct Input;
+    Input*       speechInput(uint32_t source);
     std::map<uint32_t,std::unique_ptr<Input>> inputs;
     uint32_t     nextSource = 1;
     uint64_t     inputStep = 1;
