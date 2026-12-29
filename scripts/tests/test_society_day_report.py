@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import struct
 import sys
@@ -12,6 +13,7 @@ import society_poverty as poverty
 import society_storage as storage
 import society_worldgen as worldgen
 import society_viability_sweep as sweep
+import society_village as village
 
 
 def _write_v7_journal(path: Path, records: list[tuple[int, int, int, int, int, int, int, int]]) -> None:
@@ -216,6 +218,20 @@ def test_generated_pair_changes_only_assignments(tmp_path, monkeypatch):
                 assert len(routine) == 1 and routine[0]["state"] == "ZS_STAND_WP"
                 assert routine[0]["waypoint"] == npc["start_waypoint"]
     assert assigned == free
+
+
+def test_village_reference_inputs():
+    # Keep the six-world #3038 comparison independent of future preset tuning.
+    for free, expected in (
+        (False, "69f1b2f3c50dc9739e9e0eb44b82d6cbc2cbec400e9e3ec3d29a8225e4a3e820"),
+        (True, "83fac1958f0d7c79e44ae968bd3e1a17c8eb02e25a285c9db2911377066d8d62"),
+    ):
+        digest = hashlib.sha256()
+        for seed in village.VILLAGE_SEEDS:
+            files = village.village(seed, free, "full")
+            for name in ("world.json", "config.json", "cards.json", "skills.json"):
+                digest.update(worldgen.encode(files[name]).encode())
+        assert digest.hexdigest() == expected
 
 
 def test_viability_recovery():

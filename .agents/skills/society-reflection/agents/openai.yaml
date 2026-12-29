@@ -1,0 +1,4 @@
+interface:
+  display_name: "Society Lab Reflection"
+  short_description: "Research NPC and economic simulation outcomes"
+  default_prompt: "Use $society-reflection to explain this Society Lab run and design the next discriminating experiment."

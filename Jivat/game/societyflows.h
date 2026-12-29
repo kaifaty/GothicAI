@@ -4,6 +4,7 @@
 
 #include <bit>
 #include <fstream>
+#include <iomanip>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -204,7 +205,7 @@ class FlowReport {
       }
     };
 
-  std::ofstream out, residents, market, contracts, freshness, duty, prices;
+  std::ofstream out, residents, market, contracts, freshness, duty, prices, critical;
   DayDurations durations;
   std::vector<Stocks> opening;
   int64_t treasury;
@@ -472,6 +473,9 @@ class FlowReport {
                      "oldest_cargo_sec,oldest_shelf_sec,cargo,shelf,date_entries\n";
         }
       if(sim.traceMarket) {
+        critical.exceptions(std::ios::failbit | std::ios::badbit);
+        critical.open(dir/"society-critical.csv",std::ios::binary);
+        critical << "day,need,person_sec\n";
         residents.exceptions(std::ios::failbit | std::ios::badbit);
         market.exceptions(std::ios::failbit | std::ios::badbit);
         residents.open(dir/"society-residents.csv",std::ios::binary);
@@ -611,6 +615,10 @@ class FlowReport {
             if(sim.s.social.merchantFood.count(i))
               write(sim,day,"shop",std::to_string(i),{i},false,i);
           }
+        if(day>0)
+          for(size_t k=0; k<durations.criticalSeconds.size(); ++k)
+            critical << day << ',' << std::quoted(sim.world->config.needs.id[k],'"','"')
+                     << ',' << durations.criticalSeconds[k] << '\n';
         durations.reset();
         }
       if(elapsed<end)
@@ -621,6 +629,7 @@ class FlowReport {
         if(freshness.is_open())
           freshness.close();
         if(sim.traceMarket) {
+          critical.close();
           residents.close();
           market.close();
           prices.close();
