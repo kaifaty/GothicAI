@@ -196,6 +196,21 @@ struct Entry {
   Component value;
   };
 
+// Conversion inputs only. The previous directory is never a publication target.
+struct BuildInput {
+  std::filesystem::path previous;
+  std::string revision;
+  std::filesystem::path newDestination(std::filesystem::path path,bool allowEmpty=false) const;
+  };
+
+struct BuildStats {
+  size_t reused=0, rebuilt=0, corrupt=0, removed=0;
+  size_t pagesReused=0, pagesRebuilt=0;
+  size_t added=0, changed=0, damagedPages=0;
+  std::string reason;
+  std::string summary() const;
+  };
+
 class Catalogue final {
   public:
     struct Page {
@@ -204,8 +219,8 @@ class Catalogue final {
       uint32_t size=0, checksum=0, first=0, count=0;
       };
     // The destination is a new directory. No existing catalogue is replaced.
-    static void write(const std::filesystem::path& destination, const WorldChunkManifest& world,
-                      std::vector<Placement> placements);
+    static BuildStats write(const std::filesystem::path& destination, const WorldChunkManifest& world,
+                            std::vector<Placement> placements, const BuildInput& input={});
     static Catalogue open(const std::filesystem::path& directory, const WorldChunkManifest& world);
     // Derived archives retain the open generation while reads are in flight.
     void pack(const std::filesystem::path& file,const WorldChunkManifest& world,std::string_view fingerprint) const;
@@ -266,7 +281,7 @@ class Catalogue final {
 
 // Compile a standalone world.json directly, without a Gothic object tree.
 std::vector<Placement> readStandalone(const std::filesystem::path& worldDir, std::string_view provider);
-void writeStandalone(const std::filesystem::path& worldDir, std::string_view provider,
-                     const std::filesystem::path& destination);
+BuildStats writeStandalone(const std::filesystem::path& worldDir, std::string_view provider,
+                           const std::filesystem::path& destination, const BuildInput& input={});
 
 }

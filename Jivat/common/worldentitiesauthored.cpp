@@ -2,6 +2,7 @@
 #include "baseidentity.h"
 #include "definitionjson.h"
 
+#include <chrono>
 #include <cmath>
 #include <set>
 
@@ -165,17 +166,21 @@ std::vector<Placement> readStandalone(const std::filesystem::path& worldDir, std
   return placements;
   }
 
-void writeStandalone(const std::filesystem::path& worldDir, std::string_view provider,
-                     const std::filesystem::path& destination) {
+BuildStats writeStandalone(const std::filesystem::path& worldDir, std::string_view provider,
+                           const std::filesystem::path& output, const BuildInput& input) {
   namespace fs=std::filesystem;
   const auto manifest=readWorldChunkManifest(worldDir);
+  const auto destination=input.newDestination(output);
   auto staging=destination;
-  staging+=".standalone";
-  if(fs::exists(destination) || !fs::create_directories(staging))
+  staging+=".standalone-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+  if(!fs::create_directories(staging))
     throw std::runtime_error("entity catalogue destination already exists");
+  BuildStats stats;
   try {
     const auto dir=staging/"entities";
-    Catalogue::write(dir,manifest,readStandalone(worldDir,provider));
+    auto build=input;
+    if(build.revision.empty()) build.revision="authored-v1:"+std::string(provider);
+    stats=Catalogue::write(dir,manifest,readStandalone(worldDir,provider),build);
     Catalogue::open(dir,manifest).pack(dir/"components.wca",manifest,BaseImport::sha256File(dir/"index.bin"));
     fs::rename(dir,destination);
     }
@@ -186,5 +191,6 @@ void writeStandalone(const std::filesystem::path& worldDir, std::string_view pro
     }
   std::error_code ec;
   fs::remove(staging,ec);
+  return stats;
   }
 }

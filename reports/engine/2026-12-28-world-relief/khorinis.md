@@ -134,3 +134,81 @@ This pair checks the fallback and geometry. Both sides use the new maps.
 `7d5adc046b2febf60076e391a99d8c40842fa105cec1053b2a99f0b8e656cf87`.
 See `verified46.log`, `pair46-{1..5}.jpg` and the full `pair46-off` and
 `pair46-on` captures in the same directory. No installation or feed change.
+
+### Arch, shoulder and waterfall (#3139)
+
+Compare original NEWWORLD cells with a private copy of
+[regional-52](regions.md). Keep the existing arch correction. Adding
+more splits at these sites would touch a protected seam, a navigable
+opening or the authored waterfall. The [Akil study](rocks.md) found
+no general profile treatment that justifies those changes.
+
+#### Face map
+
+| Camera | Cell and original faces | Constraint |
+|---|---|---|
+| arch | `4_-1`, STEIN_03 195293 / 195294 | Keep the [4 cm bow](profile.md), apex and both feet. No second split on the opening. |
+| shoulder | `5_0`, STEIN_02 / PATH_06 pairs 226282 / 228489 and 226417 / 228499 | Keep the road support. The first rock carries flags 148. |
+| shoulder-end | `5_0`, STEIN_02 / WALDBODEN_03 pairs 226287 / 226504, 226411 / 226651 and 226416 / 226666 | The first two rock faces are occluders. Keep the soil edge and grass. |
+| waterfall | `4_-4`, CAVEWALL_02 182632, staged local triangle 4686. Water also occupies `5_-4`. | Preserve both chunk overrides, water fields, contacts and the pool. Do not edit the shared cave material to change one outline. |
+
+Use [the site sequence](../../../scripts/bench/khorinis-sites.bench)
+on both copies. For the offline comparison, read original L0 triangles
+in inventory order. Replace whole cells present in the overlay. Count
+local IDs from zero in GLB primitive order before visibility filtering.
+Use [depth contours](../../../scripts/content/world/relief_visibility.py)
+at 640×360 with a 60° vertical field of view, no texture or alpha test.
+For the far views move each eye and target 5 m back along the view axis.
+Compare pixels in the symmetric difference to the opposite contour.
+
+| View | Changed pixels, main / far | Interpretation |
+|---|---|---|
+| Arch | 43 / 6 | At most 1 px shift. The 12 m view changes 50 pixels within 1 px too. |
+| Shoulder | 0 / 0 | Also zero after the lateral move. The straight grass boundary is internal to the slope. |
+| Waterfall | 1409 / 1177 | 742 / 532 changes have no match within 32 px. The staged stream geometry occupies a different area. The sampled rock retains the same vertices and 121 / 46 px chords. |
+
+The large waterfall difference includes water and opaque tree cards.
+It cannot measure rock improvement in isolation. The angular side masses
+already flank the original falls. The arch and road compare the entire
+pack, including the previous contact repair. The [physical shadow](shadow.md)
+is unchanged by this decision.
+
+#### Game comparison
+
+One offscreen pair at 640×480 on the same #2946 Linux build, noon
+and 17:30, seed 73013. Both sets verified all 403 cooked cells including
+contact data. Both loaded the catalogue and collision bundle. Original
+and staged collision have 472,222 and 566,935 triangles respectively.
+The difference includes the town and waterfall edits. The staged
+material count is 206. This is a package comparison on a fixed build,
+without the subsequent river, water colour and rain changes.
+
+- The 183-frame approach retains the arch opening through the LOD
+  transition. Compare `arch`, `arch-l0`, `arch12` and `arch8`. There is
+  still a sharp skyline and a stretched strip of grass at the left foot.
+  The original and staged ground stay in contact. The #2941 walk check
+  found no unsupported sample on the 10.99 m link between farm waypoints
+  07 and 08. Both versions have a maximum step of 5 cm there.
+- The 96-frame shoulder move keeps the road attached. The top reads as
+  a straight slope behind branches. The main visible difference is the
+  direction and contrast of the fractures while the silhouette stays unchanged.
+- Both streams reach the pool in the 105-frame retreat. The staged
+  streams are much brighter and show less spray. The pale right wedge
+  is more conspicuous. This is a limitation of the current view.
+  Keep the bank to protect the existing water effect.
+
+Private evidence under `~/.local/share/gothic-ai/relief3137/3139/`
+includes paired PNGs, motion sheets and clips in `out-original` and
+`out-regional`, depth masks and face IDs under `analysis`, and the
+mapping in `map.log`. To undo the comparison discard the staging copies.
+No installation, water or global material edits were made.
+
+The first passage clip is invalid. The input log shows an immediate
+release. The checked-in passage block starts at NW_FARM2_TO_TAVERN_07,
+faces 08 and waits 3 s between press and release. It ran in the Akil
+layout pair on the same staged arch, without another site run. Both
+105-frame clips show about 10.4 m of travel, from z ≈ −13.9 to −24.3 m.
+The control is regional-52. The other side changes materials in cell
+`5_0` only. See `~/.local/share/gothic-ai/relief3137/3138/akil-regional/`
+for the corrected control clip and input log. The original-game side
+has camera footage and the ground check only.

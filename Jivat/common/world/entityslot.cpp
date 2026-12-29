@@ -577,9 +577,10 @@ Requirements packageRequirements(const fs::path& packages,const fs::path& root,s
         std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){ return char(std::tolower(c)); });
         if(ext==".png" || ext==".dds" || ext==".jpg" || ext==".jpeg") continue;
         const auto key=f.path().lexically_relative(content).generic_string();
-        // The archive is derived from the indexed data. Sparse layers, unlike
+        // The archive and cook metadata are derived from the indexed data. Sparse layers, unlike
         // whole-file overrides, can all contribute blocks to the same world.
-        if(f.path().filename()=="components.wca" && f.path().parent_path().filename()=="entities") continue;
+        if(f.path().parent_path().filename()=="entities" &&
+           (f.path().filename()=="components.wca" || f.path().filename()=="cook.bin")) continue;
         if(f.path().filename()=="components.wclayer") {
           auto& chain=result["asset/"+key];
           chain=BaseImport::sha256(chain+mod.id+"/"+BaseImport::sha256File(f.path()));

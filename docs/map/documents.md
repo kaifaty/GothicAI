@@ -160,6 +160,8 @@
 | [Projected shading cost](../../reports/engine/2026-12-28-world-relief/projection.md) | Matched Khorinis views, GPU frame distributions, streaming and close-up limits. |
 | [Khorinis relief overlay](../../reports/engine/2026-12-28-world-relief/khorinis.md) | Assembly, coverage, static contacts, exclusions and rollback. |
 | [Three-world relief overlay](../../reports/engine/2026-12-28-world-relief/regions.md) | Installed snapshot, regional coverage, comparison and rollback. |
+| [Valley snow study](../../reports/engine/2026-12-28-world-relief/valley.md) | Local palette and side projection check. |
+| [Canyon beds](../../reports/engine/2026-12-28-world-relief/canyon.md) | Local wall variation and temple control. |
 | [World relief inventory](../../reports/engine/2026-12-28-world-relief/README.md) | Three-region area, shared texture keys, boundary risks and silhouette priorities. |
 | [Rock profile](../../reports/engine/2026-12-28-world-relief/profile.md) | Local edge selection, contour limits and walkability of the bandit arch. |
 | [Akil ledge](../../reports/engine/2026-12-28-world-relief/akil.md) | Protected edges, paired matte views and profile decision. |

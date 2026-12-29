@@ -1,0 +1,218 @@
+diff --git a/Jivat/common/graphics/renderer.h b/Jivat/common/graphics/renderer.h
+--- a/Jivat/common/graphics/renderer.h
++++ b/Jivat/common/graphics/renderer.h
+@@ -637,7 +637,9 @@
+       int64_t                   dayTime     = -1;  // the game's time of day (gtime, ms) of this frame, set by draw
+       int64_t                   lastDayTime = -1;  // of the last lighting: a jump lights the probes anew
+       // the counters of probe_stats (live probes, traced in the frame), read back a frame slot later (FrameProfile)
+       Tempest::StorageBuffer    stats[ResourceTypes::MaxFramesInFlight];
++      Tempest::StorageBuffer    probeAge;
++      uint32_t                  statsPeriod[ResourceTypes::MaxFramesInFlight] = {};
+       bool                      statsWritten[ResourceTypes::MaxFramesInFlight] = {};
+       Tempest::StorageImage     halfDiffSky;   // RGBA16F half-res: rgb = diffuse GI irradiance (in probeStoreScale units), a = skyVisibility (>= 0)
+       Tempest::StorageImage     halfFolCrown;  // RGBA16F half-res (when hasActiveOrm()): rgb = reflSum or throughSum (in probeStoreScale units), a = 0|1(refl)|2(through)
+diff --git a/Jivat/common/graphics/renderer_internal.h b/Jivat/common/graphics/renderer_internal.h
+--- a/Jivat/common/graphics/renderer_internal.h
++++ b/Jivat/common/graphics/renderer_internal.h
+@@ -9,6 +9,7 @@
+ uint32_t nextPot(uint32_t x);
+
+ // probe_stats: live, traced, relit, integrated, allocated at hits, freed (probe_aux.comp, Stats)
+-inline constexpr uint32_t giStatsCount = 6;
++inline constexpr uint32_t giAgeGroups = 128;
++inline constexpr uint32_t giStatsCount = 9 + giAgeGroups*8;
+
+ }
+diff --git a/Jivat/common/graphics/renderer_gi.cpp b/Jivat/common/graphics/renderer_gi.cpp
+--- a/Jivat/common/graphics/renderer_gi.cpp
++++ b/Jivat/common/graphics/renderer_gi.cpp
+@@ -651,7 +651,9 @@
+   cmd.setPipeline(ordered ? shaders.probeMakeHashOrdered : shaders.probeMakeHash);
+   cmd.dispatchThreads(gi.maxProbes);
+
+   cmd.setDebugMarker("GI-Lighting");
++  auto& probeAge = usesSsbo(gi.probeAge, gi.maxProbes*33u*2u*sizeof(uint32_t));
++  cmd.setBinding(22,probeAge);
+   cmd.setPushData(push);
+   cmd.setBinding(0, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
+   cmd.setBinding(2, probesGBuffDiff, Sampler::nearest());
+@@ -716,9 +718,11 @@
+     cmd.setBinding(6, voteTiles);
+     cmd.setBinding(7, requests);
+     cmd.setBinding(8, activeProbes);
++    cmd.setBinding(22,probeAge);
+     cmd.setPipeline(shaders.probeStats);
+-    cmd.dispatch(1);
++    cmd.dispatch(RendererInternal::giAgeGroups);
++    gi.statsPeriod[fId] = push.relitPeriod;
+     gi.statsWritten[fId] = true;
+     }
+   }
+
+diff --git a/Jivat/common/graphics/renderer_lighting.cpp b/Jivat/common/graphics/renderer_lighting.cpp
+--- a/Jivat/common/graphics/renderer_lighting.cpp
++++ b/Jivat/common/graphics/renderer_lighting.cpp
+@@ -1,4 +1,6 @@
+ #include "renderer.h"
++#include <Tempest/Log>
++#include <algorithm>
+ #include "resources.h"
+ #include "renderer_internal.h"
+ #include "camera.h"
+@@ -255,7 +257,17 @@
+   if(!FrameProfile::enabled() || !gi.statsWritten[fId] || gi.stats[fId].isEmpty())
+     return;
+   uint32_t v[RendererInternal::giStatsCount] = {};
+   Resources::device().readBytes(gi.stats[fId], v, sizeof(v));
++  uint32_t m[8] = {};
++  for(uint32_t g=0;g<RendererInternal::giAgeGroups;++g)
++    for(uint32_t j=0;j<8;++j) {
++      const auto x=v[9+8*g+j];
++      m[j] = j<6 ? std::max(m[j],x) : m[j]+x;
++      }
++  Log::i("GIAGE frame=",v[6]," reset=",v[7]," period=",gi.statsPeriod[fId],
++         " live=",v[0]," traced=",v[1]," relit=",v[2]," integrated=",v[3]," hit=",v[4],
++         " freed=",v[5]," newList=",v[8]," useAge=",m[0]," shAge=",m[1]," shGap=",m[2],
++         " dirAge=",m[3]," dirGap=",m[4]," seenDirAge=",m[5]," stale=",m[6]," mismatch=",m[7]);
+   FrameProfile::add(FrameProfile::Amount::GiProbesLive,     v[0]);
+   FrameProfile::add(FrameProfile::Amount::GiProbesTraced,   v[1]);
+   FrameProfile::add(FrameProfile::Amount::GiProbesRelit,    v[2]);
+diff --git a/Jivat/shader/lighting/rt/probe_lighting.comp b/Jivat/shader/lighting/rt/probe_lighting.comp
+--- a/Jivat/shader/lighting/rt/probe_lighting.comp
++++ b/Jivat/shader/lighting/rt/probe_lighting.comp
+@@ -68,7 +68,14 @@
+ layout(binding = 14, std430) buffer Pbo { ProbesHeader probeHeader; Probe probe[]; };
+ layout(binding = 15, std430) readonly buffer BVH { BVHNode node[]; } lightsTree; // lights_bvh.comp
+ layout(binding = 16, r32ui) uniform restrict uimage2D probesRadiance;
+ layout(binding = 17, std430) readonly buffer Nbo { uint newList[]; }; // the new probes, probe_allocation.comp
++// Every allowed relitPeriod divides 32. The eight samples in each residue class share one turn.
++layout(binding = 22, std430) buffer ProbeAge { uvec2 stampGap[]; } audit;
++void recordAge(uint id, uint slot, bool fresh) {
++  const uint k = id*33u + slot;
++  const uint gap = fresh ? 0u : frameId - audit.stampGap[k].x;
++  audit.stampGap[k] = uvec2(frameId, gap);
++  }
+ layout(binding = 18, std430) buffer Hbo0 { uint voteTable[]; };          // requests of probes at hits
+ layout(binding = 19, std430) buffer Rbo  { uint ageHistogram[probeAgeBuckets]; ProbeRequest request[]; } req;
+ #if defined(ORDERED) && (defined(RELIGHT) || defined(RELIGHT_NEW))
+@@ -555,7 +562,9 @@
+       const uint sampleId = gl_LocalInvocationIndex;
+       const vec3 dir      = probeRay(probe[probeId].pos, sampleId);
+       const vec4 clr      = shadeSample(probe[probeId].pos, dir, probeId, sampleId, sourceStamp(probeId), false);
+       imageStore(probesRadiance, gbufferCoord(probeId, sampleId), uvec4(clr.a>0 ? packRGB9E5(clr.rgb*probeStoreScale) : NoSample));
++      if(sampleId<32u)
++        recordAge(probeId, sampleId, (probe[probeId].bits & NEW_BIT)!=0u);
+       }
+     return;
+     }
+@@ -575,7 +584,9 @@
+     const uint sampleId = gl_LocalInvocationIndex;
+     const vec3 dir      = probeRay(probe[probeId].pos, sampleId);
+     const vec4 clr      = shadeSample(probe[probeId].pos, dir, probeId, sampleId, sourceStamp(probeId), false);
+     imageStore(probesRadiance, gbufferCoord(probeId, sampleId), uvec4(clr.a>0 ? packRGB9E5(clr.rgb*probeStoreScale) : NoSample));
++    if(sampleId<32u)
++      recordAge(probeId, sampleId, (probe[probeId].bits & NEW_BIT)!=0u);
+     }
+   }
+ #elif defined(RELIGHT)
+@@ -598,7 +609,9 @@
+       const uint sampleId = (tid%perProbe)*relitPeriod + turn%relitPeriod;
+       const vec3 dir      = probeRay(probe[probeId].pos, sampleId);
+       const vec4 clr      = shadeSample(probe[probeId].pos, dir, probeId, sampleId, sourceStamp(probeId), true);
+       imageStore(probesRadiance, gbufferCoord(probeId, sampleId), uvec4(clr.a>0 ? packRGB9E5(clr.rgb*probeStoreScale) : NoSample));
++      if(sampleId<32u)
++        recordAge(probeId, sampleId, (probe[probeId].bits & NEW_BIT)!=0u);
+       }
+     return;
+     }
+@@ -621,7 +634,9 @@
+   const uint sampleId = (gl_GlobalInvocationID.x%perProbe)*relitPeriod + turn%relitPeriod;
+   const vec3 dir      = probeRay(probe[probeId].pos, sampleId);
+   const vec4 clr      = shadeSample(probe[probeId].pos, dir, probeId, sampleId, sourceStamp(probeId), true);
+   imageStore(probesRadiance, gbufferCoord(probeId, sampleId), uvec4(clr.a>0 ? packRGB9E5(clr.rgb*probeStoreScale) : NoSample));
++  if(sampleId<32u)
++    recordAge(probeId, sampleId, (probe[probeId].bits & NEW_BIT)!=0u);
+   }
+ #else
+ #if defined(MATERIAL_MAPS)
+@@ -760,6 +775,8 @@
+   if(laneId<7) {
+     const vec4 ret = mix(shHist[laneId], shEst[laneId], shReset!=0 ? 1.0 : a);
+     imageStore(probesLighting, probeIrrTexel(probeId, int(laneId)), ret);
++    if(laneId==0)
++      recordAge(probeId, 32u, fresh);
+     }
+   // probe_relight relit it this frame (the same tests as there): the next frame takes the next samples
+   if(laneId==0 && !fresh)
+diff --git a/Jivat/shader/lighting/rt/probe_aux.comp b/Jivat/shader/lighting/rt/probe_aux.comp
+--- a/Jivat/shader/lighting/rt/probe_aux.comp
++++ b/Jivat/shader/lighting/rt/probe_aux.comp
+@@ -18,8 +18,12 @@
+ // read back by the CPU a frame slot later (FrameProfile: gi_probes_live, gi_probes_traced, gi_probes_from_hits,
+ // gi_probes_freed, gi_probes_relit, gi_probes_integrated)
+ layout(binding = 4, std430) writeonly buffer Stats {
+   uint live; uint traced; uint relit; uint integrated; uint fromHits; uint freed;
++  uint frame; uint lightReset; uint newCount;
++  uint age[];
+   } stats;
++layout(binding = 22, std430) readonly buffer ProbeAge { uvec2 stampGap[]; } audit;
++shared uint summary[8];
+ #endif
+ layout(binding = 5, std430) buffer Nbo  { uint newList[]; };   // probes to trace, probe_allocation.comp
+ layout(binding = 6, std430) buffer Tbo  { uint voteTiles[]; }; // screen tiles with a vote, probe_allocation.comp
+@@ -333,7 +337,45 @@
+ #endif
+
+ #if defined(STATS)
+ void main_stats() {
++  const uint lane = gl_LocalInvocationIndex;
++  if(lane<8u)
++    summary[lane] = 0u;
++  barrier();
++  const uint now = probeHeader.frame;
++  const uint limit = min(probeHeader.count, uint(probe.length()));
++  for(uint id=gl_GlobalInvocationID.x+1u;id<limit;id+=gl_NumWorkGroups.x*gl_WorkGroupSize.x) {
++    const uint bits = probe[id].bits;
++    if((bits & UNUSED_BIT)!=0u)
++      continue;
++    const bool seen = (bits & SEEN_BIT)!=0u;
++    const bool fresh = (bits & NEW_BIT)!=0u;
++    const uvec2 sh = audit.stampGap[id*33u+32u];
++    uint oldest = 0u;
++    uint gap = 0u;
++    uint count = 0u;
++    for(uint j=0u;j<32u;++j) {
++      const uvec2 dir = audit.stampGap[id*33u+j];
++      oldest = max(oldest, now-dir.x);
++      if(dir.x==now) {
++        ++count;
++        gap = max(gap, dir.y);
++        }
++      }
++    atomicMax(summary[0], now-probe[id].lastUse);
++    atomicMax(summary[1], now-sh.x);
++    atomicMax(summary[2], sh.x==now ? sh.y : 0u);
++    atomicMax(summary[3], oldest);
++    atomicMax(summary[4], gap);
++    atomicMax(summary[5], seen ? oldest : 0u);
++    if(now-sh.x>1u || (seen && sh.x!=now) || oldest>63u || gap>64u || (sh.x==now && sh.y>2u))
++      atomicAdd(summary[6], 1u);
++    if((count>0u)!=(sh.x==now) || (fresh && count!=32u))
++      atomicAdd(summary[7], 1u);
++    }
++  barrier();
++  if(lane<8u)
++    stats.age[gl_WorkGroupID.x*8u+lane] = summary[lane];
+   if(gl_GlobalInvocationID.x!=0)
+     return;
+   // after the allocation: the free list holds the dead slots left, probe zero is the sky
+@@ -344,6 +386,9 @@
+   stats.relit     = activeProbes.relightCmd.w;
+   stats.integrated = activeProbes.lightingCmd.w;
+   stats.fromHits  = probeHeader.hitCount;
+   stats.freed     = probeHeader.freedCount;
++  stats.frame = now;
++  stats.lightReset = probeHeader.lightReset;
++  stats.newCount = probeHeader.newCount;
+   }
+ #endif

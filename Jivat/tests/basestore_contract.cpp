@@ -399,6 +399,7 @@ void snapshotSelection(const fs::path& root) {
   unsetenv("JIVAT_BASE");
   require(rejected,"legacy read must reject a different installation");
   const auto previousBase=base;
+  require(BaseStore::previousBase(game)==previousBase,"changed source lost the previous component generation");
   identity=BaseImport::identify(game,mounted);
   base=cache/identity.fingerprint;
   writeBaseFixture(base,identity);

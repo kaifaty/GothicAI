@@ -982,23 +982,38 @@ class GossipDesk:
         if hello is None or hello.protocol < PROTOCOL:
             return  # an older bridge: no new occasion, passes are the schedule's facts as before (D12)
         rumors, social, clock = self.rumors, self.rumors.social, self.rumors.clock
-        a = view.npc.upper()
-        if clock is None or social is None or self.busy(a) or self.floor_busy():
+        if clock is None or social is None or not rumors.rumors or not view.sees:
             return
-        day = clock // DAY
+        a = view.npc.upper()
+        if self.busy(a) or self.floor_busy():
+            return
+        ties = social.ties.get(a)
+        if not ties:
+            return
+        targets: list[tuple[str, float, str]] = []
         for o in view.sees:
+            if o.kind != "human" or o.distance > WALK_CM:
+                continue
             b = o.id.upper()
             # the tie as it is: Social.tie() would make one
-            if o.kind != "human" or o.distance > WALK_CM or social.ties.get(a, {}).get(b) is None:
-                continue
-            for r in list(rumors.rumors.values()):
-                if a not in r.known or not rumors._new_to(r, a, b) or not r.tells(a, day):
+            if ties.get(b) is not None:
+                targets.append((b, o.distance, o.name))
+        if not targets:
+            return
+        day = clock // DAY
+        tellable = [(r.key, r) for r in rumors.rumors.values() if a in r.known and r.tells(a, day)]
+        if not tellable:
+            return
+        checked = self._checked
+        for b, dist, name in targets:
+            for r_key, r in tellable:
+                key = (r_key, a, b)
+                if (again := checked.get(key)) is not None and clock < again:
                     continue
-                key = (r.key, a, b)
-                if (again := self._checked.get(key)) is not None and clock < again:
+                if not rumors._new_to(r, a, b):
                     continue
-                self._checked[key] = clock + PAIR_GAP_MIN
-                self._spawn(self._offer(r, a, b, o.distance, o.name))
+                checked[key] = clock + PAIR_GAP_MIN
+                self._spawn(self._offer(r, a, b, dist, name))
 
     async def _offer(self, r: Rumor, a: str, b: str, gap_cm: float, b_name: str) -> None:
         """Asked in shadow (traced, never acted on; once per PAIR_GAP_MIN), then the lot decides as for a

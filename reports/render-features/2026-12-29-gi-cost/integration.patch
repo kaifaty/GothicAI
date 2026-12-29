@@ -1,0 +1,125 @@
+diff --git a/Jivat/shader/lighting/rt/probe_lighting.comp b/Jivat/shader/lighting/rt/probe_lighting.comp
+index c6f8f339c..eeeccd243 100644
+--- a/Jivat/shader/lighting/rt/probe_lighting.comp
++++ b/Jivat/shader/lighting/rt/probe_lighting.comp
+@@ -27,8 +27,10 @@
+ layout(primitive_culling);
+ #if defined(RELIGHT_NEW) || defined(ORDER_REQUESTS)
+ layout(local_size_x = 256) in;
+-#else
++#elif defined(RELIGHT)
+ layout(local_size_x = 64) in;
++#else
++layout(local_size_x = 32) in;
+ #endif
+
+ const uint  samplesCount = 4;
+@@ -84,13 +86,13 @@ layout(binding = 21, std430) readonly buffer Abo {
+ #endif
+
+ #if !defined(RELIGHT) && !defined(RELIGHT_NEW) && !defined(ORDER_REQUESTS)
+-shared vec4 shSum [gl_WorkGroupSize.x][9]; // a thread's sums of L*Y_k over its samples, their count in [0].w (9 Kb)
++shared vec4 shSum [gl_WorkGroupSize.x][9]; // a thread's sums of L*Y_k over its samples, their count in [0].w (4.5 KiB)
+ shared vec4 shEst [7];                     // the coefficients of this frame, packed as the texels
+ shared vec4 shHist[7];                     // and of the last frame
+ shared uint shReset;
+ #if defined(MATERIAL_MAPS)
+ // Keep sky visibility separate from the counts used by the RGB integration.
+-shared vec2 skySamples[gl_WorkGroupSize.x][3][2];
++shared vec2 skySamples[samplesTotal/samplesCount][3][2];
+ #endif
+ shared uint shProbeId;
+ #endif
+@@ -625,14 +627,14 @@ void main() {
+   }
+ #else
+ #if defined(MATERIAL_MAPS)
+-void storeSkySample(vec3 dir, float valid, bool sky) {
++void storeSkySample(uint blockId, vec3 dir, float valid, bool sky) {
+   if(valid==0)
+     return;
+
+   for(int i=0; i<3; ++i) {
+     const int d = dir[i]>=0 ? 1 : 0;
+     const float weight = abs(dir[i]);
+-    skySamples[gl_LocalInvocationIndex][i][d] += vec2(sky ? weight : 0.0, weight);
++    skySamples[blockId][i][d] += vec2(sky ? weight : 0.0, weight);
+     }
+   }
+
+@@ -641,13 +643,20 @@ float resolveSkyVisibility(vec2 sampleWeights) {
+   }
+ #endif
+
+-void loadSamples(const uint probeId, const bool fresh) {
++void loadSamples(const uint probeId, const bool fresh, const uint blockId, out vec4 sum[9]) {
+   // this thread's samples projected on the harmonics: L*Y_k, summed here, then over the workgroup in shSum
+-  vec4 sum[9];
++#if defined(MATERIAL_MAPS)
++  if(fresh) {
++    for(int i=0; i<3; ++i) {
++      skySamples[blockId][i][0] = vec2(0);
++      skySamples[blockId][i][1] = vec2(0);
++      }
++    }
++#endif
+   for(int k=0; k<9; ++k)
+     sum[k] = vec4(0);
+   for(uint i=0; i<samplesCount; ++i) {
+-    const uint  sampleId = gl_LocalInvocationIndex*samplesCount+i;
++    const uint  sampleId = blockId*samplesCount+i;
+     const vec3  dir      = probeRay(probe[probeId].pos, sampleId);
+     const ivec2 uv       = gbufferCoord(probeId, sampleId);
+
+@@ -665,12 +674,10 @@ void loadSamples(const uint probeId, const bool fresh) {
+     if(fresh) {
+       // the sky visibility depends on the trace only: a new probe counts it
+       const uint bits = uint(texelFetch(gbufferDiff, uv, 0).a*255.0+0.5);
+-      storeSkySample(dir, v!=NoSample ? 1.0 : 0.0, (bits & 0x4)!=0);
++      storeSkySample(blockId, dir, v!=NoSample ? 1.0 : 0.0, (bits & 0x4)!=0);
+       }
+ #endif
+     }
+-  for(int k=0; k<9; ++k)
+-    shSum[gl_LocalInvocationIndex][k] = sum[k];
+   }
+
+ void processProbe(const uint probeId) {
+@@ -687,19 +694,18 @@ void processProbe(const uint probeId) {
+     return;
+   const float a = off ? 1.0 - pow(1.0 - alpha, float(offPeriod)) : alpha;
+
+-#if defined(MATERIAL_MAPS)
+-  for(int i=0; i<3; ++i) {
+-    skySamples[laneId][i][0] = vec2(0);
+-    skySamples[laneId][i][1] = vec2(0);
+-    }
+-#endif
+-  loadSamples(probeId, fresh);
++  // Pair the same two blocks as the first reduction step. Keep all four
++  // additions in each block in order before combining them in registers.
++  vec4 lo[9], hi[9];
++  loadSamples(probeId, fresh, laneId, lo);
++  loadSamples(probeId, fresh, laneId+gl_WorkGroupSize.x, hi);
++  for(int k=0; k<9; ++k)
++    shSum[laneId][k] = lo[k]+hi[k];
+   barrier();
+
+ #if defined(MATERIAL_MAPS)
+   if(fresh) {
+-    for(uint i=gl_WorkGroupSize.x; i>0;) {
+-      i /= 2;
++    for(uint i=gl_WorkGroupSize.x; i>0; i/=2) {
+       if(laneId<i) {
+         for(int r=0; r<3; ++r) {
+           skySamples[laneId][r][0] += skySamples[laneId+i][r][0];
+@@ -719,8 +725,7 @@ void processProbe(const uint probeId) {
+     }
+ #endif
+
+-  for(uint i=gl_WorkGroupSize.x; i>0;) {
+-    i /= 2;
++  for(uint i=gl_WorkGroupSize.x/2; i>0; i/=2) {
+     if(laneId<i) {
+       for(int k=0; k<9; ++k)
+         shSum[laneId][k] += shSum[laneId+i][k];

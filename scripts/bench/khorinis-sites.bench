@@ -1,0 +1,115 @@
+# Site checks with the same cameras on original and staged cells.
+# @timeout 1200
+seed 73013
+cheat god
+overlay off
+ui off
+view full
+walkmode run
+watch player
+cam game
+set time 12 0
+goto NW_FARM2_TO_TAVERN_02
+clear 3000
+face wp NW_FARM2_TO_TAVERN_04
+turn 180
+streaming wait
+wait 5000
+shot road
+wait 500
+cam lift off
+cam at 32138 4365 3116 32732 4365 4687
+wait 2400
+shot shoulder
+wait 400
+rec shoulder-slide
+cam fly 31894 4404 3197 31894 4404 3697 2600
+wait 3200
+stop
+wait 500
+shot shoulder-end
+wait 500
+set time 17 30
+wait 3200
+shot shoulder-low
+wait 500
+cam game
+set time 12 0
+goto NW_FARM2_TO_TAVERN_05
+clear 3000
+face wp NW_FARM2_TO_TAVERN_06
+streaming wait
+wait 4200
+shot arch-game
+wait 500
+cam lift off
+cam at 30947 4333 89 30992 4308 -691
+streaming wait
+wait 3000
+shot arch
+wait 500
+cluster-lod base
+wait 1500
+shot arch-l0
+wait 500
+cluster-lod normal
+wait 1500
+rec approach
+cam fly 31010 4298 -998 31055 4273 -1778 5500
+wait 6100
+stop
+wait 600
+shot arch8
+wait 600
+cam at 30987 4311 -599 31032 4286 -1379
+wait 2400
+shot arch12
+wait 500
+set time 17 30
+wait 3500
+shot arch-low
+wait 500
+cam game
+goto NW_FARM2_TO_TAVERN_07
+face wp NW_FARM2_TO_TAVERN_08
+streaming wait
+wait 2000
+rec passage
+press forward
+wait 3000
+release forward
+wait 500
+stop
+wait 600
+shot passage-end
+wait 500
+set time 12 0
+goto NW_XARDAS_TOWER_WATERFALL_01
+clear 2000
+cam lift off
+cam at 31450 4500 -21600 30850 5100 -23650
+streaming wait
+wait 3500
+shot waterfall
+wait 500
+rec bank
+cam fly 31585 4365 -21138 30985 4965 -23188 3100
+wait 3500
+stop
+wait 600
+shot waterfall-far
+wait 500
+set time 17 30
+wait 3400
+shot waterfall-low
+wait 500
+cam game
+goto pos 35110 3829 429
+clear 2000
+set time 12 0
+cam lift off
+cam at 34800 3990 900 34800 4040 1390
+streaming wait
+wait 3000
+shot ledge-control
+wait 500
