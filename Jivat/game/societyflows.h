@@ -194,7 +194,7 @@ class FlowReport {
     void advance(const F& f) {
       // Only changes matter. Count both sides of a completed exchange, including
       // barter and consignment. Private jobs also increment goodsSold, so remove them.
-      const auto output = f.harvested+f.homeWork;
+      const auto output = f.harvested+f.homeWork+f.soloWork;
       const auto exchanged = f.mealsBought+f.bulkFilled+f.peerSold+f.shopMeals+f.shopBulk+
                              f.consignedSales+f.commission+f.goodsSold-f.jobDone+f.goodsCost+f.clearing;
       productionDays = ((productionDays<<1) | unsigned(output>production)) & 0x3fffu;
@@ -285,6 +285,10 @@ class FlowReport {
         residents << ',' << sim.flows[i].*c.value;
       if(!durations.hungryCargo.empty())
         residents << ',' << durations.hungryCargo[i];
+      if(sim.pantryTrial) {
+        const auto& f = sim.flows[i];
+        residents << ',' << f.soloWork << ',' << f.splitFood << ',' << f.splitGold << ',' << s.homes[i].partner;
+        }
       residents << '\n';
       }
     }
@@ -484,6 +488,8 @@ class FlowReport {
           residents << ',' << c.name;
         if(!durations.hungryCargo.empty())
           residents << ",critical_cargo_sec";
+        if(sim.pantryTrial)
+          residents << ",solo_work,split_food,split_gold,partner";
         residents << '\n';
         market << "elapsed,npc,kind,gold,home_gold,food,home_food,cargo,critical,anchored,shops,closed,"
                   "hostile,remote,no_route,too_far,stocked,price,travel,meal_offers,sale_offers,full,broke,"
