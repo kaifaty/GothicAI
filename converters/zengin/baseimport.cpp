@@ -1,4 +1,5 @@
 #include "baseimport.h"
+#include "baseformat.h"
 #include "profile.h"
 #include "import/basegothicexport.h"
 #include "import/basegothic_ai.h"
@@ -700,7 +701,9 @@ int convertModels(const fs::path& gothic, const fs::path& out, bool verifyOnly) 
   }
 
 
-int convertWorld(const fs::path& gothic, const std::string& name, const fs::path& out) {
+int convertWorld(const fs::path& gothic, const std::string& name, const fs::path& out, const fs::path& previousEntities) {
+      if(!previousEntities.empty())
+        WorldEntities::BuildInput{previousEntities,{}}.newDestination(out,true);
       const auto version=ZenGin::detect(gothic);
       const auto world = loadWorld(gothic,name,version);
       require(!fs::exists(out/"entities"),"world destination already contains an entity catalogue");
@@ -713,7 +716,10 @@ int convertWorld(const fs::path& gothic, const std::string& name, const fs::path
       const auto manifest = writeWorldChunks(world.mesh,world.source,out);
       prepareWorld(out,manifest,entities);
       WorldData::write(world.data,out);
-      WorldEntities::Catalogue::write(out/"entities",manifest,std::move(entities));
+      const auto revision=std::string(BaseImportSha256)+(version==zenkit::GameVersion::GOTHIC_1 ? ":g1" : ":g2")+
+                          (stock ? ":supported" : ":all");
+      const auto stats=WorldEntities::Catalogue::write(out/"entities",manifest,std::move(entities),{previousEntities,revision});
+      std::cout << id << ": " << stats.summary() << "\n";
       addWorldArchives(out,world.archives);
       const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-t0).count();
       std::cout << manifest.chunks.size() << " chunks written to " << out.string() << " (" << ms << " ms); unreferenced: "
@@ -821,7 +827,9 @@ int verifyWorld(const fs::path& gothic, const std::string& name, const fs::path&
   return verifyWorld(loadWorld(gothic,name,ZenGin::detect(gothic)),out,overrides);
   }
 
-void build(const fs::path& gothic, const fs::path& out, const Progress& progress) {
+void build(const fs::path& gothic, const fs::path& out, const Progress& progress, const fs::path& previousBase) {
+  if(!previousBase.empty())
+    WorldEntities::BuildInput{previousBase,{}}.newDestination(out,true);
   require(ZenGin::detect(gothic)==zenkit::GameVersion::GOTHIC_2,"the combined base requires Gothic II");
   const auto identity=identify(gothic);
   fs::remove(out/"base.json");
@@ -837,7 +845,8 @@ void build(const fs::path& gothic, const fs::path& out, const Progress& progress
   fs::create_directories(contentOut);
   for(const char* world:{"NEWWORLD","OLDWORLD","ADDONWORLD","DRAGONISLAND"}) {
     if(progress) progress(std::string("base import: ")+world);
-    require(convertWorld(gothic,std::string(world)+".ZEN",contentOut/"worlds"/world)==0,"world import failed");
+    const auto previous=previousBase.empty() ? fs::path{} : previousBase/"content"/"worlds"/world/"entities";
+    require(convertWorld(gothic,std::string(world)+".ZEN",contentOut/"worlds"/world,previous)==0,"world import failed");
     }
   if(progress) progress("base import: ZEN files");
   require(convertZen(gothic,contentOut/"zen",false)==0,"ZEN import failed");

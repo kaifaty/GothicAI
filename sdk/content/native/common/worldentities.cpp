@@ -2,6 +2,8 @@
 
 #include "gothicglb.h"
 #include "worldbinary.h"
+#include "sha256.h"
+#include <cstring>
 
 #include <algorithm>
 #include <array>
@@ -35,7 +37,37 @@ uint32_t count(size_t n) {
   return uint32_t(n);
   }
 
-struct Output : wcb::ByteWriter {
+// Compare canonical fields directly with the old payload. The comparison uses
+// the same field list as the writer, including lengths and signed float zero.
+struct CompareBytes {
+  std::span<const uint8_t> bytes;
+  bool equal=true;
+  void u8(uint8_t v) {
+    if(bytes.empty() || bytes.front()!=v) equal=false;
+    if(!bytes.empty()) bytes=bytes.subspan(1);
+    }
+  void u32(uint32_t v) {
+    if(bytes.size()<4) { equal=false; return; }
+    if(wcb::le32(bytes.data())!=v) equal=false;
+    bytes=bytes.subspan(4);
+    }
+  void i32(int32_t v) { u32(uint32_t(v)); }
+  void text(const std::string& v) {
+    if(bytes.size()<v.size()) { equal=false; return; }
+    if(std::memcmp(bytes.data(),v.data(),v.size())!=0) equal=false;
+    bytes=bytes.subspan(v.size());
+    }
+  };
+
+struct OutputBytes : wcb::ByteWriter {
+  void text(const std::string& v) { out.insert(out.end(),v.begin(),v.end()); }
+  };
+
+template<class Sink>
+struct Fields : Sink {
+  using Sink::u8;
+  using Sink::u32;
+  using Sink::i32;
   void field(uint32_t v) { u32(v); }
   void field(int32_t v) { i32(v); }
   void field(const SceneCamera::Frame& f) {
@@ -50,7 +82,7 @@ struct Output : wcb::ByteWriter {
   void field(float v) { check(std::isfinite(v),"non-finite float"); u32(std::bit_cast<uint32_t>(v)); }
   void field(const std::string& v) {
     u32(count(v.size()));
-    out.insert(out.end(),v.begin(),v.end());
+    this->text(v);
     }
   void field(asset::Color v) { u8(v.r); u8(v.g); u8(v.b); u8(v.a); }
   template<class T> void field(const std::vector<T>& v) {
@@ -58,6 +90,8 @@ struct Output : wcb::ByteWriter {
     for(auto& x:v) field(x);
     }
   };
+
+using Output=Fields<OutputBytes>;
 
 struct Input {
   std::span<const uint8_t> bytes;
@@ -294,9 +328,9 @@ auto cellKey(ChunkId cell) { return std::pair{cell.x,cell.z}; }
 using Cells = std::map<std::pair<int32_t,int32_t>,std::vector<uint32_t>>;
 using Groups = std::map<Group,std::vector<uint32_t>>;
 
-template<class Detail,class WriteBlock>
+template<class WritePage,class Detail,class WriteBlock>
 Output writeDirectory(Output& index,const std::vector<Entity>& entities,const Cells& cells,
-                      const Groups& grouped,Detail detail,WriteBlock block) {
+                      const Groups& grouped,WritePage page,Detail detail,WriteBlock block) {
   Output pages;
   index.u32(count(cells.size()));
   for(const auto& [cell,owners]:cells) {
@@ -304,12 +338,14 @@ Output writeDirectory(Output& index,const std::vector<Entity>& entities,const Ce
     index.i32(cell.second);
     index.u32(count(owners.size()));
     const auto at=pages.out.size();
-    for(auto owner:owners) {
-      index.u32(owner);
-      auto d=detail(owner);
-      checkSocket(entities,d);
-      geometry(pages,d);
-      }
+    for(auto owner:owners) index.u32(owner);
+    page(pages,owners,[&](auto& sink) {
+      for(auto owner:owners) {
+        auto d=detail(owner);
+        checkSocket(entities,d);
+        geometry(sink,d);
+        }
+      });
     index.u32(count(pages.out.size()-at));
     index.u32(worldChunkCrc32(pages.out.data()+at,pages.out.size()-at));
     }
@@ -346,8 +382,76 @@ Output projectInline(Input& in,std::vector<Entity>& rows,Output& index,const std
     }
   validate(rows,name);
   return writeDirectory(index,rows,cells,grouped,
+    [](Output& out,const auto&,auto encode){encode(out);},
     [&](uint32_t i) {return std::move(details[i]);},
     [&](Output& out,Kind,const auto&) {out.u32(in.u32());out.u32(in.u32());});
+  }
+
+// cook.bin binds the converter settings and the previous WENT directory.
+// The directory supplies the per-record key (kind, cell, ordered owner keys),
+// payload lengths and checksums. A hit also requires exact source field equality.
+std::string cookStamp(const BuildInput& input,const WorldChunkManifest& world,std::span<const uint8_t> index) {
+  Output dependencies;
+  dependencies.field(world.source.world);
+  dependencies.u32(Version);
+  dependencies.u32(ChunkId::Size);
+  dependencies.field(input.revision);
+  Sha256 digest;
+  digest.update("WCA1",4);
+  digest.update(dependencies.out.data(),dependencies.out.size());
+  digest.update(index.data(),index.size());
+  return digest.finish();
+  }
+
+// Both directories are sorted by kind and cell. Keep a single file open
+// across matching records and read directly into the next generation's pack.
+struct PriorPack {
+  fs::path directory;
+  std::ifstream file;
+  const char* name=nullptr;
+  uint64_t position=0;
+
+  explicit PriorPack(const fs::path& directory):directory(directory) {}
+
+  template<class Record,class Encode>
+  bool append(Output& destination,const char* pack,const Record* old,Encode encode,size_t& corrupt) {
+    auto& out=destination.out;
+    const auto at=out.size();
+    if(old) {
+      if(pack!=name) {
+        name=pack;
+        file=std::ifstream(directory/pack,std::ios::binary);
+        position=0;
+        }
+      bool valid=false;
+      if(file && old->size<=256u*1024*1024) {
+        if(position!=old->offset)
+          file.seekg(std::streamoff(old->offset));
+        out.resize(at+old->size);
+        file.read(reinterpret_cast<char*>(out.data()+at),old->size);
+        position=old->offset+old->size;
+        valid=file && worldChunkCrc32(out.data()+at,old->size)==old->checksum;
+        }
+      if(valid) {
+        Fields<CompareBytes> match;
+        match.bytes=std::span(out).subspan(at);
+        encode(match);
+        if(match.equal && match.bytes.empty()) return true;
+        }
+      else ++corrupt;
+      out.resize(at);
+      }
+    encode(destination);
+    return false;
+    }
+  };
+
+fs::path createStaging(const fs::path& destination) {
+  for(unsigned i=0;;++i) {
+    auto staging=destination;
+    staging+=".tmp."+std::to_string(i);
+    if(fs::create_directories(staging)) return staging;
+    }
   }
 
 void checkGrid(const WorldChunkManifest& world) {
@@ -367,9 +471,37 @@ Key Key::child(std::string_view socket, std::string_view object) const {
   return {path+"/"+std::string(socket)+"/"+std::string(object)};
   }
 
-void Catalogue::write(const fs::path& destination, const WorldChunkManifest& world, std::vector<Placement> placements) {
+fs::path BuildInput::newDestination(fs::path path,bool allowEmpty) const {
+  if(!path.has_filename()) path=path.parent_path();
+  check(!path.empty() && (!fs::exists(path) ||
+        (allowEmpty && fs::is_directory(fs::symlink_status(path)) && fs::is_empty(path))),
+        "destination already exists: "+path.string());
+  if(!previous.empty()) {
+    const auto prior=fs::weakly_canonical(fs::absolute(previous));
+    auto ancestor=fs::weakly_canonical(fs::absolute(path));
+    const bool present=fs::exists(prior);
+    for(;;) {
+      // A case-insensitive volume can give the same directory two spellings.
+      check(ancestor!=prior && !(present && fs::exists(ancestor) && fs::equivalent(ancestor,prior)),
+            "destination inside the previous generation");
+      if(ancestor==ancestor.root_path()) break;
+      ancestor=ancestor.parent_path();
+      }
+    }
+  return path;
+  }
+
+std::string BuildStats::summary() const {
+  return "entity cook: "+reason+", blocks reused="+std::to_string(reused)+" rebuilt="+std::to_string(rebuilt)+
+         " new="+std::to_string(added)+" changed="+std::to_string(changed)+" corrupt="+std::to_string(corrupt)+
+         " removed="+std::to_string(removed)+", pages reused="+std::to_string(pagesReused)+
+         " rebuilt="+std::to_string(pagesRebuilt)+" corrupt="+std::to_string(damagedPages);
+  }
+
+BuildStats Catalogue::write(const fs::path& output, const WorldChunkManifest& world,
+                            std::vector<Placement> placements, const BuildInput& input) {
   checkGrid(world);
-  check(!fs::exists(destination),"destination already exists: "+destination.string());
+  const auto destination=input.newDestination(output);
   std::sort(placements.begin(),placements.end(),[](auto& a,auto& b){return a.key<b.key;});
   Output index;
   index.u32(Magic);
@@ -411,8 +543,66 @@ void Catalogue::write(const fs::path& destination, const WorldChunkManifest& wor
     defaults(index,e);
     }
   validate(entities,world.source.world);
+  BuildStats stats;
+  Catalogue previous;
+  stats.reason="clean";
+  if(!input.previous.empty()) {
+    stats.reason="metadata missing or invalid";
+    try {
+      const auto path=input.previous/"cook.bin";
+      const auto file=input.previous/"index.bin";
+      if(fs::file_size(path)==64 && fs::file_size(file)<=512u*1024*1024) {
+        const auto stamp=gothicglb::readFile(path);
+        const auto bytes=gothicglb::readFile(file);
+        if(cookStamp(input,world,bytes)!=std::string(stamp.begin(),stamp.end()))
+          stats.reason="converter, settings or index changed";
+        else {
+          // A local edit changes the whole-world CRC. Validate against the
+          // old source stamp, then check each candidate range independently.
+          Input header{bytes};
+          check(header.u32()==Magic && header.u32()==Version,"unsupported cook directory");
+          std::string name;
+          header.field(name);
+          check(name==world.source.world,"different world");
+          WorldChunkManifest old;
+          old.chunkSize=ChunkId::Size;
+          old.source.world=name;
+          old.source.size=header.u64();
+          old.source.crc32=header.u32();
+          previous=decode(input.previous,old,bytes,true);
+          stats.reason="incremental";
+          }
+        }
+      }
+    catch(const std::runtime_error&) {
+      stats.reason="metadata missing or invalid";
+      }
+    }
+  auto sameOwners=[&](const auto& owners,std::span<const uint32_t> old,bool page) {
+    return std::equal(owners.begin(),owners.end(),old.begin(),old.end(),[&](uint32_t a,uint32_t b) {
+      const auto& left=entities[a];
+      const auto& right=previous.rows[b];
+      if(left.key!=right.key) return false;
+      if(!page) return true;
+      if(left.parent==NoParent || right.parent==NoParent) return left.parent==right.parent;
+      return entities[left.parent].key==previous.rows[right.parent].key;
+      });
+    };
+  for(const auto& part:previous.blocks())
+    if(!grouped.contains(group(part.kind,part.cell))) ++stats.removed;
+  PriorPack prior(input.previous);
   std::array<Output,std::size(Files)> packs;
-  auto pages=writeDirectory(index,entities,cells,grouped,[&](uint32_t owner) {
+  auto pages=writeDirectory(index,entities,cells,grouped,[&](Output& out,const auto& owners,auto encode) {
+    const auto cell=entities[owners.front()].cell;
+    const auto it=std::lower_bound(previous.locations.begin(),previous.locations.end(),cellKey(cell),
+                                   [](const Page& p,auto key){return cellKey(p.cell)<key;});
+    const bool match=it!=previous.locations.end() && it->cell==cell &&
+      sameOwners(owners,std::span(previous.pageOwners).subspan(it->first,it->count),true);
+    if(prior.append(out,"pages.bin",match ? &*it : nullptr,encode,stats.damagedPages))
+      ++stats.pagesReused;
+    else
+      ++stats.pagesRebuilt;
+    },[&](uint32_t owner) {
       const auto& p=placements[owner];
       const auto parent=entities[owner].parent;
       const auto pose=parent==NoParent ? p.world : relative(placements[parent].world,p.world);
@@ -420,19 +610,30 @@ void Catalogue::write(const fs::path& destination, const WorldChunkManifest& wor
       },[&](Output& out,Kind kind,const auto& owners) {
     auto& pack=packs[size_t(kind)];
     const auto at=pack.out.size();
-    for(auto owner:owners) {
-      auto& parts=placements[owner].components;
-      auto part=std::find_if(parts.begin(),parts.end(),[&](auto& c){return c.index()==size_t(kind);});
-      component(pack,*part);
+    const auto* old=previous.block(kind,entities[owners.front()].cell);
+    const auto corrupt=stats.corrupt;
+    auto encode=[&](auto& sink) {
+      for(auto owner:owners) {
+        auto& parts=placements[owner].components;
+        auto part=std::find_if(parts.begin(),parts.end(),[&](auto& c){return c.index()==size_t(kind);});
+        component(sink,*part);
+        }
+      };
+    if(prior.append(pack,Files[size_t(kind)],old && sameOwners(owners,old->owners,false) ? old : nullptr,
+                    encode,stats.corrupt))
+      ++stats.reused;
+    else {
+      ++stats.rebuilt;
+      if(!old) ++stats.added;
+      else if(corrupt==stats.corrupt) ++stats.changed;
       }
     out.u32(count(pack.out.size()-at));
     out.u32(worldChunkCrc32(pack.out.data()+at,pack.out.size()-at));
     });
   index.u32(worldChunkCrc32(index.out.data(),index.out.size()));
 
-  auto staging=destination;
-  staging+=".tmp";
-  check(fs::create_directories(staging),"staging directory exists: "+staging.string());
+  const auto stamp=cookStamp(input,world,index.out);
+  const auto staging=createStaging(destination);
   try {
     for(size_t i=0;i<packs.size();++i)
       if(!packs[i].out.empty())
@@ -440,6 +641,7 @@ void Catalogue::write(const fs::path& destination, const WorldChunkManifest& wor
     if(!pages.out.empty())
       gothicglb::writeFile(staging/"pages.bin",pages.out.data(),pages.out.size());
     gothicglb::writeFile(staging/"index.bin",index.out.data(),index.out.size());
+    gothicglb::writeFile(staging/"cook.bin",stamp.data(),stamp.size());
     const auto cooked=open(staging,world);
     for(const auto& page:cooked.pages())
       for(const auto& d:cooked.details(page.cell)) {
@@ -455,6 +657,7 @@ void Catalogue::write(const fs::path& destination, const WorldChunkManifest& wor
         check(std::find(parts.begin(),parts.end(),entry.value)!=parts.end(),"round trip differs");
         }
     fs::rename(staging,destination);
+    return stats;
     }
   catch(...) {
     std::error_code ignore;

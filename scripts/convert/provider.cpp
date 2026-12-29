@@ -9,6 +9,7 @@
 #include <chrono>
 #include <fstream>
 #include <set>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -105,8 +106,10 @@ std::string_view detect(const fs::path& input) {
   }
 }
 
-void Provider::gothic2(std::string_view part, const fs::path& input, const fs::path& temporary) {
-  const auto report=ImportProcess::run(ImportProcess::sibling("gothic2-import"),{fs::path(part),input,temporary});
+void Provider::gothic2(std::string_view part, const fs::path& input, const fs::path& temporary, const fs::path& previousBase) {
+  std::vector<fs::path> args{fs::path(part),input,temporary};
+  if(!previousBase.empty()) args.push_back(previousBase);
+  const auto report=ImportProcess::run(ImportProcess::sibling("gothic2-import"),args);
   checkReport(report,"gothic2",part);
   }
 

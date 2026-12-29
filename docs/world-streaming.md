@@ -260,6 +260,10 @@ a prepared base to exercise both codecs.
 
 ## Plan and log
 
+2026-12-29 — [Stage 20.7](https://github.com/kaifaty/GothicAI/issues/2871)
+added [incremental component conversion](asset-migration-converter.md#incremental-component-conversion)
+for installation imports and standalone worlds.
+
 2026-12-29 — [Stage 20.6](https://github.com/kaifaty/GothicAI/issues/2870)
 retained raw records after comparing cold and warm publication latency.
 The [measurement log](../reports/engine/2026-12-20-world-components/implementation.md#206-стоимость-сжатия-блоков-компонентов)

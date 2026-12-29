@@ -4,7 +4,7 @@
 
 BaseStore::Selection BaseStore::ensure(const std::filesystem::path& gothic,
                                       const BaseImport::Files& mounted, const BaseImport::Progress& log) {
-  return resolve(gothic,mounted,log,[&](const auto& out) { BaseImport::build(gothic,out,log); });
+  return resolve(gothic,mounted,log,[&](const auto& out) { BaseImport::build(gothic,out,log,previousBase(gothic)); });
   }
 
 BaseStore::Selection BaseStore::ensureVideos(const std::filesystem::path& gothic,

@@ -47,6 +47,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -357,6 +358,82 @@ void entityCatalogue(const fs::path& root) {
   auto stale=world;
   ++stale.source.crc32;
   reject("stale world",[&]{ Catalogue::open(dir,stale); });
+
+  {
+  // The barn sorts first. Removing it renumbers both remaining owners without
+  // changing their keys, local placement data or component payloads.
+  auto barn=parent;
+  barn.key=Key::placed(world.source.world,"pack","barn");
+  barn.world.position.x=7000;
+  const auto original=root/"original";
+  const BuildInput previous{original,"v1"};
+  const auto clean=Catalogue::write(original,world,{child,parent,barn},{{},"v1"});
+  require(clean.rebuilt==5 && clean.pagesRebuilt==2 && !clean.reused,"wrong initial block count");
+  auto contents=[](const fs::path& path) {
+    std::map<fs::path,std::string> files;
+    for(const auto& file:fs::directory_iterator(path))
+      files.emplace(file.path().filename(),readText(file.path()));
+    return files;
+    };
+  const auto before=contents(original);
+  require(before.contains("cook.bin"),"missing component fingerprints");
+  auto compare=[&](const std::string& name,const WorldChunkManifest& source,
+                   const std::vector<Placement>& input,const BuildInput& prior) {
+    const auto out=root/name,reference=root/(name+"-clean");
+    const auto stats=Catalogue::write(out/"",source,input,prior);
+    Catalogue::write(reference,source,input,{{},prior.revision});
+    require(contents(out)==contents(reference),name+": incremental files differ from clean conversion");
+    return stats;
+    };
+
+  // A failed conversion and an abandoned staging tree must not block a retry.
+  reject("inside the previous generation",[&]{ Catalogue::write(original/"new",world,{parent},previous); });
+  const auto alias=root/"ORIGINAL";
+  if(fs::exists(alias) && fs::equivalent(alias,original))
+    reject("inside the previous generation",[&]{ Catalogue::write(alias/"new",world,{parent},previous); });
+  const auto retry=root/"retry";
+  reject("attachment",[&]{ Catalogue::write(retry,world,{parent,barn,broken},previous); });
+  require(!fs::exists(retry) && contents(original)==before,"failed conversion published changes");
+  fs::create_directory(root/"retry.tmp.0");
+  writeText(root/"retry.tmp.0/index.bin","incomplete");
+  Catalogue::open(original,world).verify();
+  const auto repeat=compare("retry",world,{barn,parent,child},previous);
+  require(repeat.reused==5 && !repeat.rebuilt && repeat.pagesReused==2 && !repeat.pagesRebuilt,
+          "unchanged conversion rebuilt data");
+
+  auto edited=child;
+  std::get<Sound>(edited.components.front()).clip="chime";
+  const auto local=compare("local-edit",stale,{barn,parent,edited},previous);
+  require(local.rebuilt==1 && local.reused==4 && local.pagesReused==2,"local sound edit invalidated unrelated data");
+  const auto erased=compare("erased",stale,{parent,child},previous);
+  require(erased.removed==1 && erased.reused==4 && !erased.rebuilt && erased.pagesReused==1,
+          "removing an earlier owner invalidated unrelated data");
+  const auto relocated=compare("relocated",stale,{parent,barn,moved},previous);
+  require(relocated.reused==2 && relocated.rebuilt==3 && relocated.pagesRebuilt==2 && relocated.pagesReused==1,
+          "crossing a cell did not update just the affected groups");
+  auto shifted=parent;
+  shifted.world.position.x+=10;
+  const auto relative=compare("relative",world,{shifted,barn,moved},{root/"relocated","v1"});
+  require(relative.pagesRebuilt==2 && relative.pagesReused==1 && relative.reused==5,
+          "parent motion did not invalidate the remote attachment page");
+
+  auto house=parent,other=barn;
+  for(auto* placement:{&house,&other})
+    std::get<Model>(placement->components.front()).asset="new-mesh";
+  const auto shared=compare("shared-model",stale,{house,other,child},previous);
+  require(shared.rebuilt==2 && shared.reused==3,"shared model change missed one of its cells");
+  const auto revision=compare("revision",world,{parent,barn,child},{original,"v2"});
+  require(revision.rebuilt==5 && !revision.reused && revision.pagesRebuilt==2,"stale converter revision reused");
+  require(contents(original)==before,"incremental conversion modified its source");
+
+  auto bytes=before.at("model.bin");
+  bytes.back()^=1;
+  writeText(original/"model.bin",bytes);
+  const auto repair=compare("repair",world,{parent,barn,child},previous);
+  require(repair.corrupt==1 && repair.rebuilt==1 && repair.reused==4 && repair.pagesReused==2 &&
+          readText(original/"model.bin")==bytes,"damaged block was not repaired in isolation");
+  std::puts("Incremental catalogue: clean equivalence, retry, dependencies, revision and repair passed");
+  }
 
   // Even opening the index must not decode other types. Remove access to them
   // after opening, then check the sound payload and the owning key.

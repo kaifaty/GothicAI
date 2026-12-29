@@ -1,8 +1,10 @@
 // Converts Gothic resources into our own formats (docs/asset-migration.md).
 //
-//   content-convert world <gothic dir> <WORLD.ZEN> <out dir>
+//   content-convert world <gothic dir> <WORLD.ZEN> <out dir> [previous entities dir]
 //       Write chunks/<x>_<z>.glb, world.json and non-mesh world data;
 //       read everything back and compare with the source.
+//   content-convert world-entities <standalone world dir> <provider> <new directory> [previous entities dir]
+//       Build a catalogue and archive from world.json, optionally reusing verified records.
 //   content-convert verify-world <gothic dir> <WORLD.ZEN> <world dir> [override dir]
 //       Compare existing chunks and world data with the source .ZEN.
 //   content-convert check-vob-layer <base world dir> <layer.json> [content dir]
@@ -422,7 +424,7 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
 BaseStore::Selection resolveCombined(const fs::path& input, const BaseImport::Files& archives,
                                      const BaseImport::Progress& progress) {
   return BaseStore::resolve(input,archives,progress,[&](const auto& out) {
-    Provider::gothic2("base",input,out);
+    Provider::gothic2("base",input,out,BaseStore::previousBase(input));
     });
   }
 
@@ -459,6 +461,25 @@ asset::Material material(const std::string& name, const std::string& texture, as
   m.texture_scale = {0.25f,0.125f};
   m.alpha_func = asset::AlphaFunction::NONE;
   return m;
+  }
+
+// Direct incremental commands have no BaseStore temporary generation.
+template<class Build>
+int publishConversion(const fs::path& output,const fs::path& previous,Build build) {
+  const auto destination=WorldEntities::BuildInput{previous,{}}.newDestination(output);
+  auto stage=destination;
+  stage+=".tmp-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+  require(fs::create_directories(stage),"cannot reserve conversion staging directory");
+  try {
+    require(build(stage)==0,"conversion failed");
+    fs::rename(stage,destination);
+    return 0;
+    }
+  catch(...) {
+    std::error_code ec;
+    fs::remove_all(stage,ec);
+    throw;
+    }
   }
 
 int selfTest() {
@@ -1684,12 +1705,22 @@ int main(int argc, char** argv) {
       base.writeLayer(path(3),WorldEntities::Catalogue::open(path(2),manifest));
       return 0;
       }
-    if(args.size()==4 && args[0]=="world-entities") {
-      WorldEntities::writeStandalone(path(1),args[2],path(3));
+    if((args.size()==4 || args.size()==5) && args[0]=="world-entities") {
+      const auto stats=WorldEntities::writeStandalone(path(1),args[2],path(3),{args.size()==5 ? path(4) : fs::path{},{}});
+      std::cout << stats.summary() << "\n";
       return 0;
       }
+    if(args.size()==5 && args[0]=="world")
+      return publishConversion(path(3),path(4),[&](const auto& out) {
+        return BaseImport::convertWorld(path(1),args[2],out,path(4));
+        });
     if(args.size()==4 && args[0]=="world")
       return BaseImport::convertWorld(path(1),args[2],path(3));
+    if(args.size()==4 && args[0]=="base")
+      return publishConversion(path(2),path(3),[&](const auto& out) {
+        BaseImport::build(path(1),out,{},path(3));
+        return 0;
+        });
     if(args.size()==3 && args[0]=="base") {
       BaseImport::build(path(1),path(2));
       return 0;
@@ -1825,9 +1856,10 @@ int main(int argc, char** argv) {
     if((args.size()==4 || args.size()==5) && args[0]=="verify-world") {
       return BaseImport::verifyWorld(path(1),args[2],path(3),args.size()==5 ? path(4) : fs::path());
       }
-    std::cerr << "usage: content-convert world|verify-world <gothic dir> <WORLD.ZEN> <dir> [override]\n"
+    std::cerr << "usage: content-convert world <gothic dir> <WORLD.ZEN> <dir> [previous entities dir]\n"
+                 "       content-convert verify-world <gothic dir> <WORLD.ZEN> <dir> [override]\n"
                  "       content-convert world-component-layer <base world dir> <replacement entities dir> <new components.wclayer>\n"
-                 "       content-convert world-entities <standalone world dir> <provider> <new directory>\n"
+                 "       content-convert world-entities <standalone world dir> <provider> <new directory> [previous entities dir]\n"
                  "       content-convert check-vob-layer <base world dir> <layer.json> [content dir]\n"
                  "       content-convert check-vob-tree <base root> <tree.json> [content root]\n"
                  "       content-convert check-particles <base root> <content dir>\n"
@@ -1843,7 +1875,7 @@ int main(int argc, char** argv) {
                  "       content-convert videos|verify-videos <gothic dir> <dir>\n"
                  "       content-convert resolve-base|resolve-videos|resolve <directory> [--game gothic1|gothic2|gothic3]\n"
                  "       content-convert sources|verify-sources <gothic dir> <dir>\n"
-                 "       content-convert base <gothic dir> <dir>\n"
+                 "       content-convert base <gothic dir> <dir> [previous base dir]\n"
                  "       content-convert no-programs-fixture <ready stock base> <new dir>\n"
                  "       content-convert native-base <ready stock base> <new dir>\n"
                  "       content-convert native-base-v3 <ready stock base> <new dir>\n"
