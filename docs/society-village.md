@@ -1402,8 +1402,10 @@ For v7 use `--profile experimental --local-offers first`. Food and mixed
 wage trials retain first-offer hiring. The first change is at second 3926
 in assigned 1. Resident 13 sees both shops at seven coins with no walk,
 takes neither, and sees them again at 4046. At 4335 resident 19 sees
-both and takes shop 6. These three extra quotes (46 to 49 across assigned)
-change no hire. Daily resident rows match v7 except for offer counts.
+both and takes shop 6. These three extra quotes
+change no hire. In assigned 102 the duty check removes six conflicting
+offers to guard 9, leaving 43 assigned quotes across 40 decisions
+versus 46 across 46 in v7. Daily resident rows match v7 except for offer counts.
 Free has no simultaneous local bids. This enables comparison without
 claiming a raise or an improvement in hunger.
 
@@ -1413,8 +1415,8 @@ six first-day postings. The initial signing window lasts 15 hours.
 Resident 18 in assigned 102 took seven coins at shop 7 at second 9015,
 then signed with shop 6 at 36096 with level four and the same wage.
 No private hire followed day one. Free 102 replaced worker 21 with 11
-after 3302 seconds at shop 4. No prior-day seven-day poor resident saw
-a bid in either layout. This classification misses day-one hardship.
+after 3302 seconds at shop 4. Nobody flagged poor over the preceding seven days
+at the previous close saw a bid in either layout. This classification misses day-one hardship.
 One free hire had personal cash below the base meal price, two with
 wider notices. Household funds can differ.
 
