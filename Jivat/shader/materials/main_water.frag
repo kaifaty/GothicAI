@@ -14,6 +14,8 @@ WaterMedium waterMedium; // of this water, set by mainWater
 #include "water/water_boil.glsl"
 #include "water/water_shore.glsl"
 #include "water/river_flow.glsl"
+#define WATER_RAIN_SCENE
+#include "water/water_rain.glsl"
 #include "common/env_field.glsl"
 #include "lighting/shadow_sampling.glsl"
 #include "lighting/tonemapping.glsl"
@@ -339,6 +341,19 @@ void mainWater(vec4 t) {
     // LOD 1 directional river current ripples + LOD 0 2.5D wave/wake normals.
     evalRiverSurfaceWaves(shInp.pos, macroN, camDist, minLength, riverInfo, surfNormal);
     }
+  float raining = 0.0;
+  if(scene.waterRain.x>0.0 && turbidity<=0.0 && waterId==0u)
+    raining = rainOnWater(shInp.pos.xz);
+  if(raining>0.0) {
+    // The rings go where they are finer than the pixels. There the reflection alone gets weaker.
+    const float seen = 1.0 - smoothstep(1.5, 4.5, sqrt(length(lx)*length(ly)));
+    if(seen>0.0) {
+      const float sgn  = surfNormal.y<0.0 ? -1.0 : 1.0;
+      const float time = float(scene.tickCount32 % 3600000u)*0.001;
+      const vec2  ring = rainRings(shInp.pos.xz*0.01, riverInfo.flowVelMs, time, raining)*seen;
+      surfNormal = normalize(surfNormal - vec3(ring.x, 0.0, ring.y)*sgn);
+      }
+    }
 
   float reflMask = 1.0, covered = 0.0;
   const float riverFlowMask = riverOn
@@ -357,6 +372,7 @@ void mainWater(vec4 t) {
     applyWaterIceCrust(shInp.pos, scene.sunDir, scene.sunColor, scene.ambient, scene.exposure,
                        shadow, wEnv.b, surfNormal, outColor.rgb, reflMask);
     }
+  reflMask *= 1.0 - RainDulls*raining;
   if(turbidity>0.0) {
     // Water in a pot clouded with ash and fat, or a stew: the material's colour, lit like a surface, over the clear water.
     // With a depth (cm) the cloud thickens with the liquid it is seen through (Beer-Lambert): a stew is clearer at the wall.

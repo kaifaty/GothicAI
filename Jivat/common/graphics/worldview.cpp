@@ -119,6 +119,27 @@ WorldView::WorldView(std::pair<Vec3,Vec3> bounds, std::string_view skyPreset)
   sGlobal.lights = &gLights.lightsSsbo();
   }
 
+void WorldView::updateWaterRain(const Vec3& camera, uint64_t tickCount, float strength) {
+  const auto* physics = GameServices::inst().physicsWorld();
+  rain.update(camera, tickCount, physics!=nullptr ? strength : 0.f, [physics](const Vec3& from, const Vec3& to) -> std::optional<bool> {
+    if(!physics->terrainReady(from, to))
+      return std::nullopt;
+    return physics->rayStatic(from, to).hasCol;
+    });
+  sGlobal.setWaterRain(rain);
+  for(const auto& at : rain.splashes()) {
+    auto drops = GpuPfx::preset(GpuPfx::Kind::Water, at + Vec3(0.f, 1.f, 0.f), 3u);
+    drops.radius   = 1.f;
+    drops.speedMin = 45.f;
+    drops.speedMax = 120.f;
+    drops.lifeMin  = 0.10f;
+    drops.lifeMax  = 0.20f;
+    drops.sizeMin  = 0.2f;
+    drops.sizeMax  = 0.5f;
+    gpuPfx->emit(drops);
+    }
+  }
+
 void WorldView::setWaterOptics() {
   std::vector<std::string> errors;
   const auto entries = WaterOptics::load(worldContent, errors);

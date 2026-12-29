@@ -110,6 +110,8 @@ struct SceneDesc {
   uint  wetZonePad2;
   vec4  wetZone[2*WET_ZONE_MAX];
   vec4  waterSurface;     // the solver's surface: xy its corner XZ, z its side (cm), w: active (0 or 1)
+  vec4  waterRain;        // rain on water (water/water_rain.glsl): x its strength 0..1; zw the shelter map's corner in cells
+  uvec4 waterRoof[32];    // the shelter map: a bit a cell, 1 under a roof
   };
 
 // bench `vsm study <bits>`: the shadow test on a mesh's facets (reports/render-features/2026-11-11-facet-shards)

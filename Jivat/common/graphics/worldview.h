@@ -25,6 +25,7 @@
 #include "watershore.h"
 #include "farriver.h"
 #include "watersolver.h"
+#include "waterrain.h"
 #include "landscapeseamfield.h"
 #include "waterfallstream.h"
 #include "riverflow.h"
@@ -231,6 +232,7 @@ class WorldView {
       shore.setMap(map);
       riverSys.setMap(map);
       solver.setMap(map, looks);
+      rain.setWater(map, simulated ? live : nullptr);
       solver.setLive(std::move(live));
       farRivers.setWater(map, looks, rivers);
       solver.setRivers(std::move(rivers));
@@ -261,6 +263,8 @@ class WorldView {
     WaterSolver&           waterSolver()       { return solver; }
     const WaterSolver&     waterSolver() const { return solver; }
     // The rivers beyond the solver's window.
+    // Rings and splashes of rain (0..1) on the water near the camera.
+    void                   updateWaterRain(const Tempest::Vec3& camera, uint64_t tickCount, float strength);
     FarRiver&              farRiver()          { return farRivers; }
     const FarRiver&        farRiver() const    { return farRivers; }
     void                   setRiverActors(const RiverFlow::ActorInput* actors, size_t count) {
@@ -305,6 +309,7 @@ class WorldView {
     bool                                flowing = false;
     WaterSolver        solver;
     FarRiver           farRivers;
+    WaterRain          rain;
     GrassBendField     grassBend;
     VisualObjects      visuals;
 
