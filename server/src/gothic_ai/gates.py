@@ -6,10 +6,13 @@ import asyncio
 import contextlib
 import inspect
 import logging
+import math
 import uuid
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from .chronicle import Chronicle, Fact
 from .contracts import GOLD
@@ -163,9 +166,250 @@ def _ground(node: Node) -> list[Any]:
     return ["&&", node.condition or ["int", 1], granting.get("when") or ["int", 1]]
 
 
+def _is_hashable(value: Any) -> bool:
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return True
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
+
+
+def _finite_num(value: Any) -> int | float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value):
+        return value
+    return None
+
+
+def _safe_game_minutes(fact: Mapping[str, Any]) -> int | None:
+    if (at := _finite_num(fact.get("at"))) is not None:
+        return int(at) if isinstance(at, float) else at
+    if all(key in fact for key in ("day", "hour", "minute")):
+        day = _finite_num(fact.get("day"))
+        hour = _finite_num(fact.get("hour"))
+        minute = _finite_num(fact.get("minute"))
+        if day is not None and hour is not None and minute is not None:
+            try:
+                return int(day) * DAY_MINUTES + int(hour) * 60 + int(minute)
+            except (TypeError, ValueError, OverflowError):
+                return None
+    return None
+
+
+def _safe_claim_id(claim: Mapping[str, Any]) -> Any | None:
+    cid = claim.get("id")
+    if cid:
+        return cid if _is_hashable(cid) else None
+    npc = claim.get("npc")
+    day = _finite_num(claim.get("day"))
+    hour = _finite_num(claim.get("hour"))
+    minute = _finite_num(claim.get("minute"))
+    if isinstance(npc, str) and npc and day is not None and hour is not None and minute is not None:
+        return f"{npc}_{day}_{hour}_{minute}"
+    return None
+
+
 def _claim_id(claim: Fact) -> str:
     # Step 1 saves have the guard and clock, but no explicit claim id.
     return claim.get("id") or f"{claim['npc']}_{claim['day']}_{claim['hour']}_{claim['minute']}"
+
+
+@dataclass
+class _GatesIndex:
+    branch: str | None = None
+    seq: int = 0
+    vouches: list[Fact] = field(default_factory=list)
+    heard_vouches_by_to: dict[Any, set[Any]] = field(default_factory=dict)
+    broken_vouch_crimes: set[tuple[Any, Any]] = field(default_factory=set)
+    crimes_by_id: dict[Any, Fact] = field(default_factory=dict)
+    caught_npcs: set[Any] = field(default_factory=set)
+    caught_claims: set[Any] = field(default_factory=set)
+    relationship_npcs: set[Any] = field(default_factory=set)
+    claims_by_id: dict[Any, list[Fact]] = field(default_factory=dict)
+    checked_any_claims: set[Any] = field(default_factory=set)
+    checked_truth_by_claim: dict[Any, Fact] = field(default_factory=dict)
+    pending_named_claims: dict[int, Fact] = field(default_factory=dict)
+    pending_seqs_by_cid: dict[Any, list[int]] = field(default_factory=dict)
+    unchecked_truth_by_npc: dict[Any, dict[int, Fact]] = field(default_factory=dict)
+    unchecked_truth_by_about: dict[Any, dict[int, Fact]] = field(default_factory=dict)
+    unchecked_truth_by_npc_about: dict[tuple[Any, Any], dict[int, Fact]] = field(default_factory=dict)
+    unchecked_truth_seqs_by_cid: dict[
+        Any, list[tuple[int, Any, Any, tuple[Any, Any] | None]]
+    ] = field(default_factory=dict)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.vouches.clear()
+        self.heard_vouches_by_to.clear()
+        self.broken_vouch_crimes.clear()
+        self.crimes_by_id.clear()
+        self.caught_npcs.clear()
+        self.caught_claims.clear()
+        self.relationship_npcs.clear()
+        self.claims_by_id.clear()
+        self.checked_any_claims.clear()
+        self.checked_truth_by_claim.clear()
+        self.pending_named_claims.clear()
+        self.pending_seqs_by_cid.clear()
+        self.unchecked_truth_by_npc.clear()
+        self.unchecked_truth_by_about.clear()
+        self.unchecked_truth_by_npc_about.clear()
+        self.unchecked_truth_seqs_by_cid.clear()
+
+    def ingest(self, seq: int, fact: Fact) -> None:
+        kind = fact.get("fact")
+        if kind in ("gate_vouch", "contract", "quest_given", "deal", "meet"):
+            npc = fact.get("npc")
+            if npc is not None and _is_hashable(npc):
+                self.relationship_npcs.add(npc)
+        elif kind == "quest":
+            giver = fact.get("giver")
+            if giver is not None and _is_hashable(giver):
+                self.relationship_npcs.add(giver)
+
+        if kind == "gate_vouch":
+            vid = fact.get("id")
+            vnpc = fact.get("npc")
+            at = _finite_num(fact.get("at"))
+            expires = _finite_num(fact.get("expires"))
+            if (
+                vid is not None
+                and vid != ""
+                and _is_hashable(vid)
+                and isinstance(vnpc, str)
+                and vnpc
+                and at is not None
+                and expires is not None
+            ):
+                self.vouches.append(fact)
+        elif kind == "gate_vouch_heard":
+            vouch_id = fact.get("vouch")
+            to = fact.get("to")
+            if vouch_id is not None and _is_hashable(vouch_id) and to is not None and _is_hashable(to):
+                self.heard_vouches_by_to.setdefault(to, set()).add(vouch_id)
+        elif kind == "gate_vouch_broken":
+            vid = fact.get("vouch")
+            cid = fact.get("crime")
+            if vid is not None and _is_hashable(vid) and cid is not None and _is_hashable(cid):
+                self.broken_vouch_crimes.add((vid, cid))
+        elif kind == "crime":
+            cid = fact.get("id")
+            if cid is not None and _is_hashable(cid):
+                self.crimes_by_id.setdefault(cid, fact)
+        elif kind == "caught":
+            gc = fact.get("gate_claim")
+            if gc:
+                if _is_hashable(gc):
+                    self.caught_claims.add(gc)
+                npc = fact.get("npc")
+                if npc is not None and _is_hashable(npc):
+                    self.caught_npcs.add(npc)
+        elif kind == "gate_claim":
+            cid = _safe_claim_id(fact)
+            if cid is None:
+                return
+            self.claims_by_id.setdefault(cid, []).append(fact)
+            about = fact.get("about")
+            npc = fact.get("npc")
+            claim_text = fact.get("claim")
+            if (
+                cid not in self.checked_any_claims
+                and isinstance(about, str)
+                and about
+                and isinstance(npc, str)
+                and npc
+                and isinstance(claim_text, str)
+                and _finite_num(fact.get("day")) is not None
+            ):
+                self.pending_named_claims[seq] = fact
+                self.pending_seqs_by_cid.setdefault(cid, []).append(seq)
+            if cid not in self.checked_truth_by_claim and isinstance(claim_text, str):
+                npc_key = npc if (about and npc is not None and _is_hashable(npc)) else None
+                about_key = about if (about is not None and _is_hashable(about)) else None
+                pair_key = (
+                    (npc, about)
+                    if (
+                        npc is not None
+                        and _is_hashable(npc)
+                        and about is not None
+                        and _is_hashable(about)
+                    )
+                    else None
+                )
+                if npc_key is not None or about_key is not None or pair_key is not None:
+                    if npc_key is not None:
+                        self.unchecked_truth_by_npc.setdefault(npc_key, {})[seq] = fact
+                    if about_key is not None:
+                        self.unchecked_truth_by_about.setdefault(about_key, {})[seq] = fact
+                    if pair_key is not None:
+                        self.unchecked_truth_by_npc_about.setdefault(pair_key, {})[seq] = fact
+                    self.unchecked_truth_seqs_by_cid.setdefault(cid, []).append(
+                        (seq, npc_key, about_key, pair_key)
+                    )
+        elif kind == "gate_claim_checked":
+            cid = fact.get("claim")
+            if cid is None or not _is_hashable(cid):
+                return
+            self.checked_any_claims.add(cid)
+            for p_seq in self.pending_seqs_by_cid.pop(cid, ()):
+                self.pending_named_claims.pop(p_seq, None)
+            if fact.get("truth") is not None:
+                self.checked_truth_by_claim.setdefault(cid, fact)
+                for u_seq, npc_key, about_key, pair_key in self.unchecked_truth_seqs_by_cid.pop(cid, ()):
+                    if (
+                        npc_key is not None
+                        and (bucket := self.unchecked_truth_by_npc.get(npc_key)) is not None
+                    ):
+                        bucket.pop(u_seq, None)
+                        if not bucket:
+                            self.unchecked_truth_by_npc.pop(npc_key, None)
+                    if (
+                        about_key is not None
+                        and (bucket := self.unchecked_truth_by_about.get(about_key)) is not None
+                    ):
+                        bucket.pop(u_seq, None)
+                        if not bucket:
+                            self.unchecked_truth_by_about.pop(about_key, None)
+                    if (
+                        pair_key is not None
+                        and (bucket := self.unchecked_truth_by_npc_about.get(pair_key)) is not None
+                    ):
+                        bucket.pop(u_seq, None)
+                        if not bucket:
+                            self.unchecked_truth_by_npc_about.pop(pair_key, None)
+
+
+_GATES_INDEX: WeakKeyDictionary[Chronicle, _GatesIndex] = WeakKeyDictionary()
+
+
+def _gates_index(chronicle: Any) -> _GatesIndex | None:
+    if not isinstance(chronicle, Chronicle) or "facts" in chronicle.__dict__:
+        return None
+    idx = _GATES_INDEX.get(chronicle)
+    if idx is None:
+        idx = _GatesIndex()
+        _GATES_INDEX[chronicle] = idx
+    if idx.branch != chronicle.branch:
+        idx.reset(chronicle.branch)
+    branch, head, entries = chronicle.entries_since(idx.seq)
+    if branch != idx.branch or head < idx.seq:
+        idx.reset(branch)
+        branch, head, entries = chronicle.entries_since(0)
+        idx.branch = branch
+    try:
+        for seq, fact in entries:
+            idx.ingest(seq, fact)
+        idx.seq = head
+    except Exception:
+        idx.reset(None)
+        raise
+    return idx
 
 
 class Gates:
@@ -380,10 +624,23 @@ class Gates:
                 for n in self.grounds.get(npc, {}).values()
             )
             for vouch in self.vouches.get(npc, []):
-                when = "сегодня" if vouch["day"] == self._now // DAY_MINUTES else f"в день {vouch['day'] + 1}"
+                day = _finite_num(vouch.get("day"))
+                hour = _finite_num(vouch.get("hour"))
+                minute = _finite_num(vouch.get("minute"))
+                if day is None or hour is None or minute is None:
+                    at = _finite_num(vouch.get("at"))
+                    if at is None:
+                        continue
+                    day_i, rem = divmod(int(at), DAY_MINUTES)
+                    hour_i, minute_i = divmod(rem, 60)
+                else:
+                    day_i, hour_i, minute_i = int(day), int(hour), int(minute)
+                name = vouch.get("name") if isinstance(vouch.get("name"), str) else ""
+                role = vouch.get("role") if isinstance(vouch.get("role"), str) else ""
+                when = "сегодня" if day_i == self._now // DAY_MINUTES else f"в день {day_i + 1}"
                 lines.append(
-                    f"За героя поручился {vouch['name']}, {vouch['role']}, {when} "
-                    f"в {vouch['hour']:02d}:{vouch['minute']:02d} (basis vouch)."
+                    f"За героя поручился {name}, {role}, {when} "
+                    f"в {hour_i:02d}:{minute_i:02d} (basis vouch)."
                 )
             if not self.grounds.get(npc) and not self.vouches.get(npc):
                 lines.append("Подтверждённых оснований сейчас нет.")
@@ -402,14 +659,30 @@ class Gates:
             "отвечаешь за это сам. "
             "Истории про драконов сами по себе не основание, как и в родном разговоре."
         )
-        for claim in self.chronicle.facts("gate_claim"):
-            if (claim.get("npc") == npc and claim.get("about")
-                    and not any(f.get("claim") == _claim_id(claim) and f.get("truth") is not None
-                                for f in self.chronicle.facts("gate_claim_checked"))):
+        if (idx := _gates_index(self.chronicle)) is not None:
+            for claim in idx.unchecked_truth_by_npc.get(npc, {}).values():
                 lines.append(
                     f"Принятое заявление: «{claim['claim']}»; назван {claim['about']}. "
                     "Для его проверки через ask_witness скопируй заявление в said дословно."
                 )
+        else:
+            checked_truth = {
+                f.get("claim")
+                for f in self.chronicle.facts("gate_claim_checked")
+                if f.get("truth") is not None and _is_hashable(f.get("claim"))
+            }
+            for claim in self.chronicle.facts("gate_claim"):
+                if (
+                    claim.get("npc") == npc
+                    and claim.get("about")
+                    and isinstance(claim.get("claim"), str)
+                    and (cid := _safe_claim_id(claim)) is not None
+                    and cid not in checked_truth
+                ):
+                    lines.append(
+                        f"Принятое заявление: «{claim['claim']}»; назван {claim['about']}. "
+                        "Для его проверки через ask_witness скопируй заявление в said дословно."
+                    )
         return "\n".join(lines)
 
     def tools(self, npc: str) -> list[Tool]:
@@ -450,7 +723,20 @@ class Gates:
         return ToolOutcome("Ты поручился за героя на двое суток; сообщи об этом привратнику.", "accepted")
 
     def _active(self, now: int) -> list[Fact]:
-        return [f for f in self.chronicle.facts("gate_vouch") if f["at"] <= now < f["expires"]]
+        if (idx := _gates_index(self.chronicle)) is not None:
+            return [f for f in idx.vouches if f["at"] <= now < f["expires"]]
+        return [
+            f
+            for f in self.chronicle.facts("gate_vouch")
+            if (vid := f.get("id")) is not None
+            and vid != ""
+            and _is_hashable(vid)
+            and isinstance(f.get("npc"), str)
+            and f.get("npc")
+            and (at := _finite_num(f.get("at"))) is not None
+            and (expires := _finite_num(f.get("expires"))) is not None
+            and at <= now < expires
+        ]
 
     async def _known_vouches(self, npc: str, *, token: Token | None = None) -> list[Fact]:
         token = self._token() if token is None else token
@@ -480,7 +766,14 @@ class Gates:
         if not self._valid(token):
             return []
         self._now = now
-        heard = {f["vouch"] for f in self.chronicle.facts("gate_vouch_heard") if f.get("to") == npc}
+        if (idx := _gates_index(self.chronicle)) is not None:
+            heard = set(idx.heard_vouches_by_to.get(npc, ()))
+        else:
+            heard = {
+                f["vouch"]
+                for f in self.chronicle.facts("gate_vouch_heard")
+                if f.get("to") == npc and f.get("vouch") is not None and _is_hashable(f.get("vouch"))
+            }
         out = []
         for v in active:
             person = people.get(v["npc"], {})
@@ -502,13 +795,19 @@ class Gates:
         if not self._valid(token):
             return False
         about = about.upper()
-        for fact in self.chronicle.facts():
-            kind = fact.get("fact")
-            if (kind in {"gate_vouch", "contract", "quest_given", "deal", "meet"}
-                    and fact.get("npc") == about):
+        if (idx := _gates_index(self.chronicle)) is not None:
+            if about in idx.relationship_npcs:
                 return True
-            if kind == "quest" and fact.get("giver") == about:
-                return True
+        else:
+            for fact in self.chronicle.facts():
+                kind = fact.get("fact")
+                if (
+                    kind in ("gate_vouch", "contract", "quest_given", "deal", "meet")
+                    and fact.get("npc") == about
+                ):
+                    return True
+                if kind == "quest" and fact.get("giver") == about:
+                    return True
         quests = [q.var for q in self.graph.quests_of(about)
                   if any(self.graph.nodes[n].npc == about for n in q.running)]
         try:
@@ -525,6 +824,8 @@ class Gates:
         return any(values.get(q) in (1, 2) for q in quests)
 
     def _caught(self, npc: str) -> bool:
+        if (idx := _gates_index(self.chronicle)) is not None:
+            return npc in idx.caught_npcs
         return any(f.get("npc") == npc and f.get("gate_claim") for f in self.chronicle.facts("caught"))
 
     def _keepers(self) -> Mapping[str, Mapping[str, Any]]:
@@ -540,16 +841,46 @@ class Gates:
         if not self._active_sync():
             return None
         npc, to = npc.upper(), to.upper()
+        if (idx := _gates_index(self.chronicle)) is not None:
+            if to in self._keepers():
+                heard = idx.heard_vouches_by_to.get(to, ())
+                for v in reversed(idx.vouches):
+                    if (
+                        v["at"] <= self._now < v["expires"]
+                        and v["npc"] == npc
+                        and v["id"] not in heard
+                    ):
+                        name = v.get("name") if isinstance(v.get("name"), str) else ""
+                        return f"gate:vouch:{v['id']}", f"{name} поручился за героя"
+            for claim in reversed(idx.unchecked_truth_by_npc_about.get((npc, to), {}).values()):
+                cid = _safe_claim_id(claim)
+                if cid is not None:
+                    return f"gate:claim:{cid}", claim["claim"]
+            return None
         if to in self._keepers():
-            heard = {f["vouch"] for f in self.chronicle.facts("gate_vouch_heard") if f.get("to") == to}
+            heard_fallback = {
+                f["vouch"]
+                for f in self.chronicle.facts("gate_vouch_heard")
+                if f.get("to") == to and f.get("vouch") is not None and _is_hashable(f.get("vouch"))
+            }
             for v in reversed(self._active(self._now)):
-                if v["npc"] == npc and v["id"] not in heard:
-                    return f"gate:vouch:{v['id']}", f"{v['name']} поручился за героя"
+                if v["npc"] == npc and v["id"] not in heard_fallback:
+                    name = v.get("name") if isinstance(v.get("name"), str) else ""
+                    return f"gate:vouch:{v['id']}", f"{name} поручился за героя"
+        checked_truth = {
+            f.get("claim")
+            for f in self.chronicle.facts("gate_claim_checked")
+            if f.get("truth") is not None and _is_hashable(f.get("claim"))
+        }
         for claim in reversed(self.chronicle.facts("gate_claim")):
-            if (claim.get("about") == to and claim.get("npc") == npc
-                    and not any(f.get("claim") == _claim_id(claim) and f.get("truth") is not None
-                                for f in self.chronicle.facts("gate_claim_checked"))):
-                return f"gate:claim:{_claim_id(claim)}", claim["claim"]
+            if (
+                claim.get("about") == to
+                and claim.get("npc") == npc
+                and isinstance(claim.get("claim"), str)
+                and (cid := _safe_claim_id(claim)) is not None
+                and cid not in checked_truth
+            ):
+                return f"gate:claim:{cid}", claim["claim"]
         return None
 
     async def told(self, key: str, npc: str, to: str) -> None:
@@ -572,7 +903,14 @@ class Gates:
                     "fact": "gate_vouch_heard", "vouch": id, "from": npc, "to": to, "at": at,
                 })
         elif kind == "claim":
-            claim = next((f for f in self.chronicle.facts("gate_claim") if _claim_id(f) == id), None)
+            if (idx := _gates_index(self.chronicle)) is not None:
+                claims = idx.claims_by_id.get(id, ())
+                claim = claims[0] if claims else None
+            else:
+                claim = next(
+                    (f for f in self.chronicle.facts("gate_claim") if _safe_claim_id(f) == id),
+                    None,
+                )
             if claim is not None and claim.get("npc") == npc and claim.get("about") == to:
                 await self._check_claim(claim, to, npc)
 
@@ -581,12 +919,28 @@ class Gates:
         if not self._valid(token):
             return None
         said = said.strip().strip("«»\"' .")  # ask_witness strips these before calling its hooks
-        checked = {f["claim"] for f in self.chronicle.facts("gate_claim_checked")
-                   if f.get("truth") is not None}
-        claims = [f for f in self.chronicle.facts("gate_claim")
-                  if f.get("about") == witness.upper()
-                  and f.get("claim", "").strip().strip("«»\"' .") == said
-                  and _claim_id(f) not in checked]
+        witness_upper = witness.upper()
+        if (idx := _gates_index(self.chronicle)) is not None:
+            claims = [
+                f
+                for f in idx.unchecked_truth_by_about.get(witness_upper, {}).values()
+                if f["claim"].strip().strip("«»\"' .") == said
+            ]
+        else:
+            checked = {
+                f["claim"]
+                for f in self.chronicle.facts("gate_claim_checked")
+                if f.get("truth") is not None and _is_hashable(f.get("claim"))
+            }
+            claims = [
+                f
+                for f in self.chronicle.facts("gate_claim")
+                if f.get("about") == witness_upper
+                and isinstance(f.get("claim"), str)
+                and f["claim"].strip().strip("«»\"' .") == said
+                and (cid := _safe_claim_id(f)) is not None
+                and cid not in checked
+            ]
         if not claims:
             return None
         answer = None
@@ -605,10 +959,24 @@ class Gates:
         async with self._claim_lock:
             if not self._valid(token):
                 return ""
-            if claim not in self.chronicle.facts("gate_claim"):
+            cid = _safe_claim_id(claim)
+            if cid is None:
                 return ""
-            checked = next((f for f in self.chronicle.facts("gate_claim_checked")
-                            if f.get("claim") == _claim_id(claim) and f.get("truth") is not None), None)
+            if (idx := _gates_index(self.chronicle)) is not None:
+                if not any(c == claim for c in idx.claims_by_id.get(cid, ())):
+                    return ""
+                checked = idx.checked_truth_by_claim.get(cid)
+            else:
+                if claim not in self.chronicle.facts("gate_claim"):
+                    return ""
+                checked = next(
+                    (
+                        f
+                        for f in self.chronicle.facts("gate_claim_checked")
+                        if f.get("claim") == cid and f.get("truth") is not None
+                    ),
+                    None,
+                )
             truth = checked["truth"] if checked is not None else claim.get("truth")
             if truth is None:
                 truth = await self.claim_truth(witness)
@@ -625,10 +993,10 @@ class Gates:
             if not self._valid(token):
                 return ""
             self.dialogue.remember(
-                witness, witness, f"Тебе передали заявление героя «{claim['claim']}». {answer}",
+                witness, witness, f"Тебе передали заявление героя «{claim.get('claim', '')}». {answer}",
             )
             self.chronicle.record({
-                "fact": "gate_claim_checked", "claim": _claim_id(claim), "npc": witness.upper(),
+                "fact": "gate_claim_checked", "claim": cid, "npc": witness.upper(),
                 "to": asker.upper(), "truth": bool(truth),
             })
             return answer
@@ -643,11 +1011,19 @@ class Gates:
         token = self._token() if token is None else token
         if not self._valid(token):
             return
-        if claim not in self.chronicle.facts("gate_claim"):
+        cid = _safe_claim_id(claim)
+        if cid is None:
             return
-        id = _claim_id(claim)
-        if any(f.get("gate_claim") == id for f in self.chronicle.facts("caught")):
-            return
+        if (idx := _gates_index(self.chronicle)) is not None:
+            if not any(c == claim for c in idx.claims_by_id.get(cid, ())):
+                return
+            if cid in idx.caught_claims:
+                return
+        else:
+            if claim not in self.chronicle.facts("gate_claim"):
+                return
+            if any(f.get("gate_claim") == cid for f in self.chronicle.facts("caught")):
+                return
         npc = claim["npc"]
         guards = sorted(self.city_gate_npcs) if npc in self.city_gate_npcs else [npc]
         steps = [
@@ -685,7 +1061,9 @@ class Gates:
             _GATE_RUN_CTX.reset(ctx_token)
         if not self._valid(token):
             return
-        lie = Lie(f"SAID_GATE_{id}", npc, "Привратник", claim["claim"], "проход в город", said=True)
+        lie = Lie(
+            f"SAID_GATE_{cid}", npc, "Привратник", claim.get("claim", ""), "проход в город", said=True
+        )
         ok = await caught(
             self.link,
             self.dialogue,
@@ -693,7 +1071,7 @@ class Gates:
             self.dialogue.journal,
             lie,
             how,
-            extra={"gate_claim": id},
+            extra={"gate_claim": cid},
             guard=lambda: self._valid(token),
         )
         if not ok or not self._valid(token):
@@ -721,9 +1099,26 @@ class Gates:
         token = self._token()
         if not self._valid(token):
             return
-        checked = {f.get("claim") for f in self.chronicle.facts("gate_claim_checked")}
-        pending = [f for f in self.chronicle.facts("gate_claim")
-                   if f.get("about") and _claim_id(f) not in checked]
+        if (idx := _gates_index(self.chronicle)) is not None:
+            pending = list(idx.pending_named_claims.values())
+        else:
+            checked = {
+                f.get("claim")
+                for f in self.chronicle.facts("gate_claim_checked")
+                if f.get("claim") is not None and _is_hashable(f.get("claim"))
+            }
+            pending = [
+                f
+                for f in self.chronicle.facts("gate_claim")
+                if isinstance(f.get("about"), str)
+                and f["about"]
+                and isinstance(f.get("npc"), str)
+                and f["npc"]
+                and isinstance(f.get("claim"), str)
+                and _finite_num(f.get("day")) is not None
+                and (cid := _safe_claim_id(f)) is not None
+                and cid not in checked
+            ]
         if not pending:
             return
         try:
@@ -750,11 +1145,14 @@ class Gates:
             if not self._valid(token):
                 return
             about = claim["about"]
+            cid = _safe_claim_id(claim)
+            if cid is None:
+                continue
             person = people.get(about, {})
             if (not self._city_person(person)
                     or not any(r.get("waypoint") and r.get("pos") for r in person.get("routine", []))):
                 self.chronicle.record({
-                    "fact": "gate_claim_checked", "claim": _claim_id(claim), "npc": about,
+                    "fact": "gate_claim_checked", "claim": cid, "npc": about,
                     "truth": None, "skipped": "not a reachable city person",
                 })
                 continue
@@ -768,7 +1166,7 @@ class Gates:
                 return
             if live.get("state") in (None, "dead", "absent"):
                 self.chronicle.record({
-                    "fact": "gate_claim_checked", "claim": _claim_id(claim), "npc": about,
+                    "fact": "gate_claim_checked", "claim": cid, "npc": about,
                     "truth": None, "skipped": "named person is dead or absent",
                 })
                 continue
@@ -781,9 +1179,26 @@ class Gates:
             token = self._token()
             try:
                 if self._valid(token):
-                    checked = {f.get("claim") for f in self.chronicle.facts("gate_claim_checked")}
-                    if any(f.get("about") and _claim_id(f) not in checked
-                           for f in self.chronicle.facts("gate_claim")):
+                    if (idx := _gates_index(self.chronicle)) is not None:
+                        has_pending = bool(idx.pending_named_claims)
+                    else:
+                        checked = {
+                            f.get("claim")
+                            for f in self.chronicle.facts("gate_claim_checked")
+                            if f.get("claim") is not None and _is_hashable(f.get("claim"))
+                        }
+                        has_pending = any(
+                            isinstance(f.get("about"), str)
+                            and f["about"]
+                            and isinstance(f.get("npc"), str)
+                            and f["npc"]
+                            and isinstance(f.get("claim"), str)
+                            and _finite_num(f.get("day")) is not None
+                            and (cid := _safe_claim_id(f)) is not None
+                            and cid not in checked
+                            for f in self.chronicle.facts("gate_claim")
+                        )
+                    if has_pending:
                         await self.check_claims()
             except (GameError, TimeoutError) as error:
                 if not isinstance(error, GameDisconnected) and self._valid(token):
@@ -799,22 +1214,54 @@ class Gates:
             return
         if fact.get("fact") != "crime_known" or fact.get("community") != self.community:
             return
-        deed = next((f for f in self.chronicle.facts("crime") if f.get("id") == fact.get("crime")), None)
-        at = game_minutes(fact)
-        if deed is None or deed.get("community") != self.community or at is None:
+        at = _safe_game_minutes(fact)
+        crime_id = fact.get("crime")
+        if at is None or crime_id is None or not _is_hashable(crime_id):
             return
-        for v in self.chronicle.facts("gate_vouch"):
+        idx = _gates_index(self.chronicle)
+        if idx is not None:
+            deed = idx.crimes_by_id.get(crime_id)
+        else:
+            deed = next((f for f in self.chronicle.facts("crime") if f.get("id") == crime_id), None)
+        if deed is None or deed.get("community") != self.community:
+            return
+        deed_id = deed.get("id")
+        if deed_id is None or not _is_hashable(deed_id):
+            return
+        if idx is not None:
+            vouches = tuple(idx.vouches)
+        else:
+            vouches = tuple(
+                f
+                for f in self.chronicle.facts("gate_vouch")
+                if f.get("id") is not None
+                and f.get("id") != ""
+                and _is_hashable(f.get("id"))
+                and isinstance(f.get("npc"), str)
+                and f.get("npc")
+                and _finite_num(f.get("at")) is not None
+                and _finite_num(f.get("expires")) is not None
+            )
+        for v in vouches:
             if not v["at"] <= at < v["expires"] + 3 * DAY_MINUTES:
                 continue
-            if any(f.get("vouch") == v["id"] and f.get("crime") == deed["id"]
-                   for f in self.chronicle.facts("gate_vouch_broken")):
+            cur_idx = _gates_index(self.chronicle)
+            if cur_idx is not None:
+                already_broken = (v["id"], deed_id) in cur_idx.broken_vouch_crimes
+            else:
+                already_broken = any(
+                    f.get("vouch") == v["id"] and f.get("crime") == deed_id
+                    for f in self.chronicle.facts("gate_vouch_broken")
+                )
+            if already_broken:
                 continue
-            title = f"{v['name']} поручился за преступника"
+            name = v.get("name") if isinstance(v.get("name"), str) else ""
+            title = f"{name} поручился за преступника"
             observers = [npc for npc in self.vouch_observers if npc != v["npc"]]
             self.chronicle.record({
                 "fact": "gate_vouch_broken", "id": uuid.uuid4().hex, "vouch": v["id"],
-                "npc": v["npc"], "name": v["name"], "crime": deed["id"], "title": title,
-                "crime_kind": deed["kind"],
+                "npc": v["npc"], "name": name, "crime": deed_id, "title": title,
+                "crime_kind": deed.get("kind", ""),
                 "witnesses": observers,
                 "witness_names": {
                     npc: self.vouchers[npc]["name"] for npc in observers if npc in self.vouchers
@@ -822,7 +1269,7 @@ class Gates:
                 "at": at, "day": at // DAY_MINUTES,
             })
             self.dialogue.remember(
-                v["npc"], v["name"],
+                v["npc"], name,
                 f"Городу стало известно преступление героя: {deed.get('kind', '')}. "
                 "Ты поручился за него и отвечаешь своим именем. Герой подорвал твоё доверие.",
             )
