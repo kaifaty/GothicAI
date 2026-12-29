@@ -11,7 +11,7 @@ python3 scripts/society_village.py --runner "$DAY" --out cook --profile experime
 python3 scripts/society_village.py --runner "$DAY" --out solo --profile experimental --hearth control
 ```
 
-- `current` is [v8](#current-v8). Both layouts [compare nearby jobs](#local-employers-3167), cook and harvest for themselves. Use `--profile experimental --local-offers first` for v7. Include `--local-offers first` when replaying earlier versions. Assigned uses skilled field shifts at the posted bid and adds seller 6 with [daily renewable evening shifts](#renewable-evening-service-3164) for 29 and 28 with the alternate approached first and no checkout aid. Assigned also sells ready lots at [weekly pickup](#advance-export-orders-3163) with no raw reserve. Free retains delivery contracts and uses [local demand](#local-demand-and-hiring-3162) without a designated seller. Use `--profile experimental --counter solo` for daytime civic sales only, `--profile experimental --counter daily` for v6, or `--profile experimental --counter relay` for v5, add `--export-policy closed` for v4, add `--demand-plan shelf` for v3, add `--delivery` for v2. For v1 replace `--counter relay` with `--counter off` in the v2 command. By default `experimental` inherits v8. Override only the rule being studied. The two examples keep cooking and solo production respectively. Control switches retain diagnostics. Omitting all overrides must reproduce current simulation files.
+- `current` is [v9](#current-v9). Both layouts [compare nearby jobs](#local-employers-3167), cook and harvest for themselves. Free adds [port advances](#port-payroll-advances). Use `--profile experimental --export-policy v8` for v8. Add `--local-offers first` for v7. Keep `--export-policy v8` through v5. Include `--local-offers first` when replaying earlier versions. Assigned uses skilled field shifts at the posted bid and adds seller 6 with [daily renewable evening shifts](#renewable-evening-service-3164) for 29 and 28 with the alternate approached first and no checkout aid. Assigned also sells ready lots at [weekly pickup](#advance-export-orders-3163) with no raw reserve. Free retains delivery contracts and uses [local demand](#local-demand-and-hiring-3162) without a designated seller. Use `--profile experimental --counter solo` for daytime civic sales only, `--profile experimental --counter daily` for v6, or `--profile experimental --counter relay` for v5, use `--export-policy closed` instead for v4, add `--demand-plan shelf` for v3, add `--delivery` for v2. For v1 replace `--counter relay` with `--counter off` in the v2 command. By default `experimental` inherits v9. Override only the rule being studied. The two examples keep cooking and solo production respectively. Control switches retain diagnostics. Omitting all overrides must reproduce current simulation files.
 - `reference` reproduces the [#3038 contract-credit arm](society-sim.md#annual-transfer-decision-3038) without either switch. For an immutable replay use revision `13de64320e7480f4144eadad97b7efd9692abae1` for both executables. The input test pins the two SHA-256 digests from #3038. Future runner changes must also be compared with the archived outputs since identical inputs alone do not freeze behavior.
 - `--profile paired` preserves [#2773](society-sim.md#paired-village-protocol-2773), including the older three seeds, four modes and CSV schema. Use the raw runner for the separate historical policies below. Other experiments, the game and Khorinis do not inherit these village defaults.
 - `comparison.csv` records the profile, resolved food, seller, counter, aid, pay, demand, local offers and export settings at days 7, 30 and the final day. Each `SEED/full/LAYOUT` holds generated inputs and reports. With `--access`, `society-critical.csv` counts world person-seconds per need over the preceding day using five-minute left endpoints for present, living people with needs. Needs can overlap. Do not equate these samples with exact journal crossings.
@@ -1638,7 +1638,7 @@ in free. Free sold just 78 port lots for 747 coins. Severe cases rose
 to 87, and 1/18 lost 494.17 hours. Extra protection at the shelf does
 not guarantee access for a household.
 
-Keep v8 for now. Assigned hunger rose by 272.25 hours with the port.
+Before testing advances we kept v8. Assigned hunger rose by 272.25 hours with the port.
 Both port variants improved aggregate free hunger but introduced the same
 two severe cases. The evidence supports a larger market for local sales
 in free, with very little paid work linked directly to the port. The
@@ -1670,3 +1670,103 @@ seeds at days 7, 30 and 365. Require balanced escrows and wallets, replay,
 more paid work and no aggregate hunger increase versus current for
 adoption. Inspect new severe cases, poor buyers and lost passes.
 Block serious displacement, including any individual loss of 365 hours.
+
+**Method.** Compare `--profile experimental --export-policy port-advance`
+with `port` and the v8 default at `8f4ea539c`. Final implementation
+`7c1be44ab` also handles a shop closing before pickup. The trader earmarks
+the original bids. Only the gap between the shop wallet and two wages
+goes directly to payroll. A partial shift or closed order returns unused
+escrow to the trader first. At pickup any remaining advance reduces the
+balance due. If sales fall short, the buyer bears the loss. No wage debt
+follows the worker. The two merchants have no recourse or credit history.
+
+The job journal records `port_advance`, `port_return`, `port_offset` and
+`port_loss` in the wage column. At any close the inflow to the village
+equals gross export sales plus advances less returns and offsets. Loss
+is already included. Unsettled principal plus losses must match advances
+less returns and offsets. Weekly turnover excludes financing. Check
+`society_weekly_cash.py` and the social contract, including departure,
+missed collection, unused escrow and partial recovery.
+
+| Layout | Financed orders | Advanced | Returned | Offset | Lost | Starts | Wage receipts | Wages |
+|---|---|---|---|---|---|---|---|---|
+| Assigned | 16 | 167 | 48 | 62 | 57 | 36 | 25 | 144 |
+| Free | 9 | 97 | 58 | 20 | 19 | 18 | 7 | 44 |
+
+These rows count financed orders only. In assigned 1 on day 160 shop 6
+had no cash. A 12-coin advance funded two slots. Worker 23 received
+six coins. The unused six returned to the buyer, who lost the other
+six at pickup. The number of orders changes with later inventory and
+cash. The original 46 unfunded requests are not a fixed backlog.
+
+| Seed | Assigned hunger h | Free hunger h | Free severe | First financing difference day, assigned / free |
+|---|---|---|---|---|
+| 1 | 352.67 | 8532.50 | 7 | 160 / 244 |
+| 41 | 710.75 | 7143.75 | 6 | 104 / – |
+| 73 | 1154.17 | 5206.00 | 2 | 6 / – |
+| 101 | 973.25 | 9635.17 | 9 | – / 244 |
+| 102 | 567.75 | 6858.33 | 5 | – / – |
+| 103 | 395.17 | 5871.33 | 7 | – / – |
+
+The following rows use the same definitions as the port comparison.
+Current means v8. Advance here means port payroll financing, distinct
+from the older raw cargo advance order.
+
+| Layout | Arm | Days | Hunger h | Severe | Poor days | Poor % | Gini | Gross | Loss | Work h | Meal price | Local lots | Turnover | Export lots / coins | Port lots | Hires after day 2 / pay after day 2 | Last pay day | Hires while poor / ever poor |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| assigned | current | 7 | 7.67 | 0 | 4 | 0.32 | 0.395 | 4921.0 | 1396 | 6309.1 | 6.82 | 1735 | 15634 | 23 / 105 | 0 | 0 / 0 | 1 | 0 / 0 |
+| assigned | port | 7 | 7.67 | 0 | 0 | 0.00 | 0.394 | 4921.0 | 1428 | 6309.1 | 6.82 | 1735 | 15615 | 9 / 86 | 9 | 0 / 0 | 1 | 0 / 0 |
+| assigned | advance | 7 | 7.67 | 0 | 0 | 0.00 | 0.395 | 4925.5 | 1426 | 6307.9 | 6.81 | 1734 | 15619 | 10 / 96 | 10 | 1 / 6 | 7 | 0 / 0 |
+| assigned | current | 30 | 185.67 | 0 | 306 | 5.67 | 0.568 | 21332.3 | 6059 | 28120.8 | 6.39 | 7228 | 67404 | 83 / 386 | 0 | 0 / 0 | 1 | 0 / 0 |
+| assigned | port | 30 | 212.75 | 0 | 210 | 3.89 | 0.565 | 21411.0 | 6236 | 28113.8 | 6.40 | 7248 | 67253 | 43 / 409 | 43 | 0 / 0 | 1 | 0 / 0 |
+| assigned | advance | 30 | 163.08 | 0 | 197 | 3.65 | 0.567 | 21363.6 | 6201 | 28109.3 | 6.41 | 7269 | 67647 | 44 / 419 | 44 | 1 / 6 | 7 | 0 / 0 |
+| assigned | current | 365 | 3578.58 | 0 | 3602 | 5.48 | 0.683 | 258493.8 | 66908 | 348436.2 | 6.33 | 86321 | 820983 | 779 / 3593 | 0 | 0 / 0 | 1 | 0 / 0 |
+| assigned | port | 365 | 3850.83 | 0 | 3293 | 5.01 | 0.684 | 260721.7 | 69911 | 348544.0 | 6.30 | 86265 | 813546 | 351 / 3343 | 351 | 0 / 0 | 1 | 0 / 0 |
+| assigned | advance | 365 | 4153.75 | 0 | 3508 | 5.34 | 0.690 | 259848.9 | 69287 | 348701.9 | 6.30 | 86301 | 813776 | 354 / 3372 | 354 | 36 / 144 | 343 | 7 / 27 |
+| free | current | 7 | 2.08 | 0 | 0 | 0.00 | 0.367 | 4335.3 | 1398 | 4147.7 | 6.77 | 1582 | 12532 | 0 / 0 | 0 | 2 / 12 | 3 | 0 / 0 |
+| free | port | 7 | 2.08 | 0 | 0 | 0.00 | 0.367 | 4335.3 | 1397 | 4147.7 | 6.77 | 1582 | 12627 | 10 / 95 | 10 | 2 / 12 | 3 | 0 / 0 |
+| free | advance | 7 | 2.08 | 0 | 0 | 0.00 | 0.367 | 4335.3 | 1397 | 4147.7 | 6.77 | 1582 | 12627 | 10 / 95 | 10 | 2 / 12 | 3 | 0 / 0 |
+| free | current | 30 | 205.25 | 0 | 325 | 6.02 | 0.594 | 19622.6 | 6018 | 22135.3 | 6.29 | 6331 | 54540 | 0 / 0 | 0 | 5 / 26 | 10 | 0 / 0 |
+| free | port | 30 | 181.58 | 0 | 316 | 5.85 | 0.595 | 19784.9 | 6071 | 22080.9 | 6.33 | 6427 | 55320 | 46 / 437 | 46 | 9 / 44 | 12 | 0 / 0 |
+| free | advance | 30 | 181.58 | 0 | 316 | 5.85 | 0.595 | 19784.9 | 6071 | 22080.9 | 6.33 | 6427 | 55320 | 46 / 437 | 46 | 9 / 44 | 12 | 0 / 0 |
+| free | current | 365 | 66499.25 | 81 | 34493 | 52.50 | 0.777 | 222851.6 | 56216 | 295323.2 | 6.55 | 34120 | 269267 | 0 / 0 | 0 | 5 / 26 | 10 | 0 / 0 |
+| free | port | 365 | 44002.25 | 38 | 24320 | 37.02 | 0.790 | 230166.7 | 56664 | 294990.2 | 6.65 | 45697 | 375350 | 365 / 3490 | 365 | 11 / 50 | 238 | 0 / 2 |
+| free | advance | 365 | 43247.08 | 36 | 23887 | 36.36 | 0.789 | 230195.8 | 56454 | 295015.2 | 6.65 | 46070 | 378241 | 368 / 3520 | 368 | 29 / 94 | 322 | 7 / 20 |
+
+## Current v9
+
+**Adopt port advances in free only.** Against v8, 144 residents improved
+and 36 worsened on hunger. Severe cases fell from 81 to 36. No individual
+lost 365 hours and no annual pass was lost. The gain for prior net buyers
+was 6,758.25 hours. Most of the aggregate improvement came from the port
+itself. Financing reduced hunger by another 755.17 hours against port
+and increased private payments after day two from eight to fifteen.
+Seven starts went to residents already poor at the preceding close.
+Last pay was day 322. The effect is concentrated in two seeds.
+
+**Distribution.** The new severe case versus v8 is 41/18, from 160.08 to
+392.75 hours. Free 41 had no advance. The worst loss of 317.83 hours
+for 41/27 and the contraction of peer sales there already occurred
+in the port control. Against port alone, 101/17 crossed from 352.67
+to 370.58 hours while three others left severe hunger. Resident 101/22
+lost 171.17 hours and spent 22.92 hours hungry on day 355, ending with
+three coins and no ration. Inspect access to meals during shipping weeks
+before attributing those losses to a specific sale. Free critical work
+need increased to 84,151.8 hours against 82,594.8 in v8. Water, social
+and sleep were 90.0, 37.5 and 33.3 hours. The improvement does not
+establish annual stability or transfer to other worlds.
+
+**Keep assigned on v8 pickup.** Financing created 36 starts after day
+two, but hunger rose 302.92 hours versus port and 575.17 versus v8.
+Prior net buyers account for 500.08 hours of the latter. Assigned 73/9
+lost 294.75 hours versus v8 and bought 944 portions versus 1,122 under
+port alone. Day 343 ended with 200 coins, no ration and 19.33 critical
+hours. A cash shortage alone cannot explain this. Critical work need
+rose to 50,077.9 hours. A next test could tie collection to outstanding
+local meal requests and compare access for buyers at the same purse.
+
+Replay v8 with `--profile experimental --export-policy v8`.
+The assigned market and v7 local hiring controls remain available.
+Recheck earlier free decisions against the new baseline before combining
+them. The port scenarios do not implement land shipment or imports in
+#2964. Independent validation remains under #3131.

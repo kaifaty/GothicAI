@@ -245,6 +245,7 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
     for name, options, expected in (
         ("default", [], "rotate"),
         ("current", ["--profile", "current"], "rotate"),
+        ("v8", ["--profile", "experimental", "--export-policy", "v8"], "rotate"),
         ("inherit", ["--profile", "experimental"], "rotate"),
         ("shelf", ["--profile", "experimental", "--demand-plan", "shelf"], "rotate"),
         ("history", ["--profile", "experimental", "--demand-plan", "history"], "rotate"),
@@ -277,7 +278,7 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
                 assert row.get("local_offers") == offer
                 if offer:
                     assert cmd[cmd.index("--local-offers") + 1] == offer
-                inherited = name in ("default", "current", "inherit", "solo", "relay", "daily", "weekly", "rotate",
+                inherited = name in ("default", "current", "v8", "inherit", "solo", "relay", "daily", "weekly", "rotate",
                                      "shelf", "history", "v3", "mentor", *policies, *offers)
                 skilled = name in ("skilled", "both") or (inherited and cmd[-1].name == "assigned")
                 assert ("--mentoring" in cmd) == (name in ("mentor", "both") and skilled)
@@ -286,7 +287,9 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
                 assert ("--field-shift" in cmd) == (skilled or name == "shift")
                 if name != "paired":
                     assert row["skilled_shift"] == str(skilled)
-                    policy = "spot-open" if cmd[-1].name == "assigned" else "closed"
+                    policy = "spot-open" if cmd[-1].name == "assigned" else "port-advance"
+                    if name == "v8" and cmd[-1].name == "free":
+                        policy = "closed"
                     if name in policies:
                         policy = name
                     elif name in ("v1", "v2", "v3", "reference"):

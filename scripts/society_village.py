@@ -117,8 +117,8 @@ def main():
     exports = parser.add_mutually_exclusive_group()
     exports.add_argument("--export-market", action="store_true", help="legacy spot buyer with delivery contracts")
     exports.add_argument("--export-policy", choices=("closed", "spot", "spot-open", "advance", "advance-open",
-                                                     "port", "port-stock", "port-advance"),
-                         help="weekly buyer or port orders with hiring, stock only or advance funding")
+                                                     "port", "port-stock", "port-advance", "v8"),
+                         help="weekly buyer or port orders with hiring, stock only or advance funding, v8 restores previous markets")
     contracts = parser.add_mutually_exclusive_group()
     contracts.add_argument("--delivery", action="store_true", help="use v2 delivery contracts in both layouts")
     contracts.add_argument("--field-shift", action="store_true", help="pay for field time instead of delivery")
@@ -187,8 +187,11 @@ def main():
                     if plan != "off":
                         labor.extend(["--demand-plan", plan])
                     export_policy = "spot" if args.export_market else args.export_policy
-                    if export_policy is None:
-                        export_policy = "spot-open" if rules and layout == "assigned" else "closed"
+                    if export_policy in (None, "v8"):
+                        if rules and layout == "assigned":
+                            export_policy = "spot-open"
+                        else:
+                            export_policy = "port-advance" if rules and export_policy is None else "closed"
                     if rules and not args.export_market:
                         labor.extend(["--export-policy", export_policy])
                     if skilled:
@@ -208,6 +211,10 @@ def main():
                             if rules:
                                 result.setdefault("export_lots", 0)
                                 result.setdefault("export_revenue", 0)
+                                # The default combines two different markets in one CSV.
+                                if args.export_policy is None and not args.export_market:
+                                    for key in PORT:
+                                        result.setdefault(key, 0)
                             result.update(profile=args.profile, hearth=rules.get("hearth", "off"),
                                           pantry=rules.get("pantry", "off"), counter=counter, civic_seller=seller,
                                           meal_aid=False, export_market=export_policy != "closed",
