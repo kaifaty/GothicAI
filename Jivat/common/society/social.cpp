@@ -831,6 +831,48 @@ void settleShift(Sim& sim, uint32_t worker) {
   updateShelf(sim,shop,true);
   }
 
+uint32_t fieldPoint(const Sim& sim, uint32_t worker) {
+  const auto& targets = sim.s.social.fieldTargets;
+  const auto it = targets.find(worker);
+  return it==targets.end() ? sim.s.place[worker] : it->second;
+  }
+
+// A standing offer exchanges one independent field visit for the posted
+// cash wage. Match only a complete shared interval, before the tutor settles it.
+void mentorShift(Sim& sim, uint32_t worker, uint32_t point, const PrivateJob& job, Time start) {
+  auto& ss = sim.s.social;
+  const auto shop = job.employer;
+  const auto fee = job.wage;
+  if(sim.shiftRations || fee<=0 || ss.gold[shop]<fee || farming(sim,worker)>=5 ||
+     !isHumanActive(sim,worker) || !isHumanActive(sim,shop))
+    return;
+  for(uint32_t tutor=0;tutor<sim.world->npcs.size();++tutor) {
+    if(tutor==worker || !isHumanActive(sim,tutor) || ss.merchantFood.count(tutor) ||
+       ss.dutyGroupOf[tutor]!=NoDutyGroup || ss.activeTask[tutor]!=NoTask ||
+       ss.privateJobs.count(tutor) || sim.counter.relief==tutor || !workingField(sim,tutor) ||
+       fieldPoint(sim,tutor)!=point || farming(sim,tutor)<=farming(sim,worker))
+      continue;
+    const auto visit = std::max(Time(sim.s.stateStart[tutor]),Time(ss.workLastTick[tutor]));
+    if(visit<start || sim.s.now-visit<15*60)
+      continue;
+    // The trainee accepts free instruction from a trusted-enough expert.
+    // The expert requires at least a meal and can independently refuse.
+    if(relationAffinity(sim,worker,residentIdOf(sim,tutor))<0 ||
+       relationAffinity(sim,tutor,residentIdOf(sim,worker))<0 ||
+       fee<sim.world->config.social.baseMealPrice)
+      continue;
+    ss.gold[shop] -= fee;
+    ss.gold[tutor] += fee;
+    recordFlow(sim,shop,&SocialFlows::jobCoinOut,fee);
+    recordFlow(sim,tutor,&SocialFlows::jobCoinIn,fee);
+    ss.workLastTick[tutor] = detail::toSimTime(sim.s.now);
+    ++ss.careers[worker].experience;
+    traceJob(sim,worker,shop,"mentored",sim.s.now-visit,fee);
+    traceJob(sim,tutor,shop,"mentor_paid",sim.s.now-visit,fee);
+    return;
+    }
+  }
+
 void creditShift(Sim& sim, uint32_t worker, Time since) {
   auto& ss = sim.s.social;
   auto& job = ss.privateJobs.at(worker);
@@ -840,8 +882,7 @@ void creditShift(Sim& sim, uint32_t worker, Time since) {
     return;
   const Time seconds = std::min(end-start,FieldHour-job.worked);
   if(sim.skilledShift) {
-    const auto target = ss.fieldTargets.find(worker);
-    const auto point = target==ss.fieldTargets.end() ? sim.s.place[worker] : target->second;
+    const auto point = fieldPoint(sim,worker);
     if(point==NoPoint)
       return;
     auto& progress = sim.fieldWork[{job.employer,point}];
@@ -861,6 +902,8 @@ void creditShift(Sim& sim, uint32_t worker, Time since) {
           ++career.experience;
         }
       }
+    if(sim.mentoring && job.worked+seconds==FieldHour && start+seconds==sim.s.now)
+      mentorShift(sim,worker,point,job,start);
     if(!progress)
       sim.fieldWork.erase({job.employer,point});
     }

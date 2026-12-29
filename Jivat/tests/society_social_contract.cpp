@@ -2812,12 +2812,13 @@ int main() {
           check(bid>0 && order.remaining==2 && store.gold[0]==50-2*bid &&
                 town.flows[1].orderUnfunded==1 && !store.supply.at(1).remaining,
                 "only a solvent shop can lock both payments");
-          const auto actAtShop = [&](Society::Sim& test, Society::SocialAction action, uint8_t terms, uint32_t who=5) {
+          const auto actAtShop = [&](Society::Sim& test, Society::SocialAction action, uint8_t terms, uint32_t who=5, uint32_t shop=0) {
             Society::detail::socialOnPlaceChange(test,who,test.s.place[who],1);
             test.s.place[who] = 1;
             test.s.batch = bmb;
             test.s.batch.npc[0] = who;
             test.s.batch.menu[0].socialAction = action;
+            test.s.batch.menu[0].targetNpc = shop;
             test.s.batch.menu[0].payloadSlot = terms;
             const Society::Choice choice{who,0,Society::Chooser::Teacher};
             Society::act(test,{&choice,1});
@@ -2971,6 +2972,87 @@ int main() {
                       "extra output increases realized margin only when a buyer takes it");
                 }
               }
+            // Same two funded shifts and field. Stop the second after 45 minutes.
+            policy.farmingSkill[market.npcs.id[5]] = 1;
+            policy.farmingSkill[market.npcs.id[6]] = 4;
+            for(bool taught:{false,true}) {
+              auto lesson = town;
+              lesson.fieldShift = lesson.skilledShift = true;
+              lesson.mentoring = taught;
+              auto& ss = lesson.s.social;
+              ss.gold[1] = 50;
+              Society::detail::onSocialEvent(lesson,0);
+              actAtShop(lesson,sell,hireAtBid);
+              ss.fieldTargets[5] = ss.fieldTargets[6] = 4;
+              lesson.s.state[6] = field;
+              lesson.s.stateStart[6] = Society::SimTime(lesson.s.now);
+              const auto tutorCash = ss.gold[6];
+              if(taught) {
+                auto split = lesson;
+                split.s.now += 1800;
+                Society::detail::socialOnNeedFilled(split,5,field,1800);
+                Society::syncActor(split,5,{1,true});
+                check(split.s.social.careers[5].practice==1800 && !split.s.social.careers[5].experience &&
+                      !split.flows[6].jobCoinIn && split.flows[5].jobCoinIn==bid/2,
+                      "interrupted instruction pays only completed ordinary practice");
+                auto joined = lesson;
+                joined.s.now += 1800;
+                Society::detail::socialOnNeedFilled(joined,5,field,1800);
+                joined.s.stateStart[6] += 2400;
+                joined.s.now += 1800;
+                Society::detail::socialOnNeedFilled(joined,5,field,1800);
+                check(joined.s.social.careers[5].experience==2 && joined.flows[6].jobCoinIn==bid,
+                      "a demonstration on the last visit can complete a split shift");
+                auto capped = lesson;
+                capped.s.social.careers[5].experience = 3;
+                capped.s.now += 3600;
+                Society::detail::socialOnNeedFilled(capped,5,field,3600);
+                check(capped.s.social.careers[5].experience==4 && !capped.flows[6].jobCoinIn,
+                      "practice reaching the skill cap needs no tuition");
+                auto late = lesson;
+                late.s.stateStart[6] += 2701;
+                late.s.now += 3600;
+                Society::detail::socialOnNeedFilled(late,5,field,3600);
+                check(late.s.social.careers[5].experience==1 && !late.flows[6].jobCoinIn,
+                      "a late tutor cannot claim the full hour");
+                }
+              lesson.s.now += 3600;
+              Society::detail::socialOnNeedFilled(lesson,5,field,3600);
+              Society::detail::socialOnNeedFilled(lesson,6,field,3600);
+              check(ss.careers[5].experience==1+int(taught) && lesson.flows[5].fieldLots==1 &&
+                    ss.gold[0]==50-2*bid-int(taught)*bid && ss.gold[6]==tutorCash+int(taught)*bid &&
+                    lesson.flows[6].jobCoinIn==int(taught)*bid && lesson.flows[6].harvested==2*int(!taught),
+                    "one tutor hour earns the fee or produces two personal lots, never both");
+              for(bool leave:{false,true}) {
+                auto next = lesson;
+                auto& crew = next.s.social;
+                const uint32_t owner = leave ? 1u : 0u;
+                if(leave)
+                  next.s.place[1] = 1;
+                actAtShop(next,sell,hireAtBid,5,owner);
+                crew.fieldTargets[5] = 4;
+                next.s.now += 2700;
+                Society::detail::socialOnNeedFilled(next,5,field,2700);
+                Society::syncActor(next,5,{1,true});
+                check(next.flows[5].jobCoinIn==12 && next.flows[5].fieldLots==1+int(taught) &&
+                      crew.merchantFood.at(owner)==2*int(!leave)+2*int(taught) &&
+                      next.flows[0].jobCoinOut==(leave ? 7 : 12)+int(taught)*bid,
+                      "skill travels with the worker while training cost stays with the first shop");
+                if(leave)
+                  continue;
+                for(int demand:{2,4}) {
+                  auto sales = next;
+                  sales.s.social.gold[6] = 40;
+                  for(int i=0;i<demand;++i)
+                    actAtShop(sales,Society::SocialAction::TradeBuyMeal,0,6);
+                  const auto& shop = sales.flows[0];
+                  const int sold = taught ? demand : 2;
+                  check(shop.shopMeals==sold && shop.shopRevenue-shop.salesTax-shop.jobCoinOut==
+                        6*sold-12-int(taught)*bid,"only sold output recovers tuition");
+                  }
+                }
+              }
+            policy.farmingSkill.erase(market.npcs.id[6]);
             policy.farmingSkill.erase(market.npcs.id[5]);
             // Same prepaid hour, with zero, one or two ready portions in the quote.
             for(uint8_t portions=0; portions<=2; ++portions) {
