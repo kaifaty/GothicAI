@@ -534,7 +534,7 @@ void staticComponents(const fs::path& root) {
   look(away,away,false,false);
   require(objects.releaseIdleShapes()==1,"last body failed to release its collision mesh");
 
-  const auto& name=entry.second.model.asset;
+  const auto& name=entry.second.model->asset;
   const auto request=[&] {
     return stream.schedule(Kind::Model,Stream::Reason::View,0,[&](auto) {
       model=stream.acquireModel(name,false);
@@ -734,9 +734,30 @@ void componentStreaming(const fs::path& root) {
   for(bool graphics:{false,true}) {
     StaticObjects objects(packed,graphics,true);
     const auto* entry=objects.resolve(source);
-    require(entry && (!graphics || entry->second.model.asset=="replacement") &&
-            entry->second.collision.asset=="collider","scene overwrote a component layer");
+    require(entry && (!graphics || entry->second.model->asset=="replacement") &&
+            entry->second.collision->asset=="collider","scene overwrote a component layer");
     }
+  {
+  auto twin=first,variant=first;
+  twin.key=Key::placed("SESSION","pack","twin");
+  variant.key=Key::placed("SESSION","pack","variant");
+  std::get<Model>(variant.components[1]).strength=0.5f;
+  std::get<Collision>(variant.components[2]).massKg=8.f;
+  Catalogue::write(root/"shared",manifest,{first,twin,variant});
+  StaticObjects objects(Catalogue::open(root/"shared",manifest),true,true);
+  const auto& originalParts=objects.at(first.key).second;
+  const auto& same=objects.at(twin.key).second;
+  const auto& different=objects.at(variant.key).second;
+  require(originalParts.model==same.model && originalParts.collision==same.collision &&
+          different.model->strength==0.5f && different.collision->massKg==8.f &&
+          originalParts.model->strength==0 && originalParts.collision->massKg==0,
+          "descriptor sharing ignored authored properties");
+  source.visual->name="alternate";
+  require(objects.resolve(source) && originalParts.model->asset=="alternate" &&
+          originalParts.collision->asset=="alternate" && same.model->asset=="mesh" &&
+          same.collision->asset=="shape","scene swap changed a shared descriptor");
+  source.visual->name="mesh";
+  }
   auto effect=first;
   WorldEntities::Particle fx;
   fx.visual="fire";
@@ -834,6 +855,48 @@ void componentStreaming(const fs::path& root) {
   auto drain=[&](Stream& stream) {
     waitComponent([&]{ stream.pump(frame); return !stream.stats().pending && !stream.stats().reading; });
     };
+  {
+  // Release the placement page and retire the middle subscriber before the
+  // shared sound block can publish. Its replacement has a new owner and pose.
+  auto session=fresh();
+  const auto parent=session.placed(first.key);
+  const auto child=session.placed(second.key);
+  const auto& cat=*session.catalogueFor(second.key);
+  auto page=cat.details({0,0});
+  const auto source=std::find_if(page.begin(),page.end(),[&](const auto& row) {
+    return cat.identities()[row.owner].key==second.key;
+    });
+  require(source!=page.end(),"missing child on the active page");
+  const WorldEntities::Attachment pose{parent,source->socket,{{1,2,3},asset::Mat3::identity()}};
+  const auto middle=session.create(second.key,pose);
+  const auto last=session.create(second.key,pose);
+  std::vector<WorldEntities::EntityId> owners;
+  Stream stream(session,limits,{
+    [&](const Stream::Resource& r,const Instance& state) {
+      require(session.find(r.entity)==&state && state.prototype==second.key && state.transform.parent==parent,
+              "sound published to a different placement");
+      owners.push_back(r.entity);
+      },
+    [](const Stream::Resource&,Simulation*){}
+    });
+  const auto keep=stream.request(child,Kind::Sound,{Reason::Listener});
+  const auto stale=stream.request(middle,Kind::Sound,{Reason::Listener});
+  const auto tail=stream.request(last,Kind::Sound,{Reason::Listener});
+  stream.pump({frame.readBytes,0,frame.until});
+  std::vector<PlacementDetail>().swap(page);
+  session.remove(middle);
+  const auto replacement=session.create(second.key,{parent,"hook",{{4,5,6},asset::Mat3::identity()}});
+  const auto renewed=stream.request(replacement,Kind::Sound,{Reason::Listener});
+  stream.cancel(stale);
+  drain(stream);
+  std::sort(owners.begin(),owners.end());
+  require(stale && replacement!=middle && !session.find(middle) && stream.status(stale)==Status::Missing &&
+          owners==std::vector<WorldEntities::EntityId>{child,last,replacement} &&
+          session.find(last)->transform==pose && session.worldPose(replacement).position==asset::Vec3{4,5,6} &&
+          stream.stats().ioReads==1,"shared block lost or aliased a live owner after removal");
+  for(auto ticket:{keep,tail,renewed}) stream.cancel(ticket);
+  require(!stream.stats().bytes && !stream.stats().consumers,"retired subscriber retained a reservation");
+  }
   {
   // Two neighbouring ranges, with two consumers of one placement and a
   // second placement in the same block. Cancel only one consumer in flight.
@@ -1359,7 +1422,7 @@ void bakeCatalogue(const fs::path& world,const fs::path& out,std::string_view mo
     if((row->role!=Role::Model && row->role!=Role::Scenery) || !row->visual || MovableVobs::classify(*row))
       continue;
     const auto* entry=objects.resolve(*row);
-    if(!entry || entry->second.collision.asset.empty() || entry->second.model.asset.empty()) continue;
+    if(!entry || entry->second.collision->asset.empty() || entry->second.model->asset.empty()) continue;
     // Scene transforms are absolute. Keep the original key on the first copy.
     // The 19.4 offsets move replicas by 40 cells or retain their XZ coverage.
     for(int i=0;i<copies;++i) {
@@ -1373,7 +1436,7 @@ void bakeCatalogue(const fs::path& world,const fs::path& out,std::string_view mo
       p.world.position[axis]+=shift;
       p.bounds.min[axis]+=shift;
       p.bounds.max[axis]+=shift;
-      p.components={entry->second.model,entry->second.collision};
+      p.components={*entry->second.model,*entry->second.collision};
       }
     }
   require(!placements.empty(),"no static collision models in NEWWORLD");

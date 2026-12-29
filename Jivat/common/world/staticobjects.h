@@ -6,6 +6,7 @@
 #include "physics/physicmeshshape.h"
 
 #include <map>
+#include <unordered_set>
 
 namespace WorldEntities {
 class ComponentStream;
@@ -15,13 +16,17 @@ class ComponentStream;
 class StaticObjects final {
   public:
     struct Parts {
-      Model model;
-      Collision collision;
+      inline static const Model emptyModel{};
+      inline static const Collision emptyCollision{};
+      const Model* model=&emptyModel;
+      const Collision* collision=&emptyCollision;
       bool modelOverridden=false, collisionOverridden=false;
       };
     using Registration=std::pair<const Key,Parts>;
 
     StaticObjects(const Catalogue& catalogue, bool graphics, bool streamSounds);
+    StaticObjects(const StaticObjects&)=delete;
+    StaticObjects& operator=(const StaticObjects&)=delete;
     ~StaticObjects();
     void addCatalogue(const Catalogue& catalogue, bool graphics, bool streamSounds);
     const Registration* resolve(const WorldEntities::SceneEntry& source);
@@ -34,6 +39,19 @@ class StaticObjects final {
     void report() const;
 
   private:
+    // A view can retain a descriptor across neighbouring catalogue installs.
+    // Rehashing preserves references. Equality includes every authored field.
+    struct AssetHash {
+      size_t operator()(const Model& v) const noexcept {
+        return std::hash<std::string>{}(v.asset) ^ std::hash<float>{}(v.strength) ^
+               (std::hash<float>{}(v.width)<<1) ^ (std::hash<float>{}(v.height)<<2);
+        }
+      size_t operator()(const Collision& v) const noexcept {
+        return std::hash<std::string>{}(v.asset) ^ std::hash<float>{}(v.massKg);
+        }
+      };
+    std::unordered_set<Model,AssetHash> modelData;
+    std::unordered_set<Collision,AssetHash> collisionData;
     std::map<Key,Parts> objects;
     struct ScenePart { Component value; bool overridden=false; };
     std::map<Key,ScenePart> scene;

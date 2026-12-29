@@ -33,11 +33,10 @@ struct WorldView::VisualStreaming : std::enable_shared_from_this<VisualStreaming
   LoadProbe::Publication publication;
   struct Chunk {
     Queue::Ticket ticket = 0;
-    // A component cell queues immutable keys. Resolve the current instance
-    // only when the camera actually publishes or releases it.
-    std::vector<std::string_view> components;
+    // Queue jobs hold only the cell key. Moves and removals update the dense
+    // list on the owner thread before the next publication slice.
     std::vector<StreamedVisual*> visuals;
-    size_t size() const { return components.size() + visuals.size(); }
+    size_t size() const { return visuals.size(); }
     ChunkResidency::State state = ChunkResidency::State::Outside;
     size_t cursor = 0;
     size_t unpublished = 0, missing = 0;
@@ -54,9 +53,10 @@ struct WorldView::VisualStreaming : std::enable_shared_from_this<VisualStreaming
   ChunkResidency& residency;
   VisualObjects& visuals;
   std::map<Key, Chunk> chunks;
-  std::unordered_map<std::string_view, StreamedVisual*> entities;
+  std::unordered_map<std::string_view, size_t> entities; // local slot in the visual's cell
+  size_t slot(const Chunk& chunk, const StreamedVisual& visual) const;
   StreamedVisual& resolve(const Chunk& chunk, size_t i) const {
-    return chunk.components.empty() ? *chunk.visuals[i] : *entities.at(chunk.components[i]);
+    return *chunk.visuals[i];
     }
   std::vector<std::string_view> forecast;
   uint64_t subscription = 0, cameraSubscription = 0;
@@ -72,7 +72,7 @@ struct WorldView::VisualStreaming : std::enable_shared_from_this<VisualStreaming
   bool keepModels(Key id, ChunkResidency::State next) const;
   bool publish(Chunk& chunk, StreamedVisual& visual, bool required = true);
   void release(Chunk& chunk, StreamedVisual& visual, bool keepModel = false);
-  bool publishCell(Chunk& chunk, Queue::Time deadline);
+  bool publishCell(Key id, Queue::Time deadline);
   bool advanceCell(Chunk& chunk, Queue::Time deadline);
   void submit(Key id, Chunk& chunk);
   void queue(Key id, Chunk& chunk);
