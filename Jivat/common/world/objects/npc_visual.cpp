@@ -679,6 +679,10 @@ Tempest::Vec2 Npc::bodyWetness() const {
   return visual.wetness();
   }
 
+float Npc::wadingDepth() const {
+  return mvAlgo.wadingDepth();
+  }
+
 float Npc::waterImmersion() const {
   return mvAlgo.immersion();
   }

@@ -19,10 +19,10 @@ void applyBodyWetness(float wet, bool skin, inout vec3 albedo, inout vec4 orm) {
   const bool  own    = orm.a>0.5;
   const float rough  = own ? orm.g : 0.92;
   const float metal  = own && !skin ? orm.b : 0.0;
-  const float porous = skin ? 0.1 : smoothstep(0.35, 0.85, rough)*(1.0-metal);
+  const float porous = skin ? 0.1 : smoothstep(0.25, 0.65, rough)*(1.0-metal);
   const float k      = wet*porous;
-  albedo = pow(max(albedo, vec3(1e-4)), vec3(1.0+0.32*k))*(1.0-0.30*k);
-  orm.g  = mix(rough, min(rough, mix(0.18, 0.42, porous)), 0.9*wet);
+  albedo = pow(max(albedo, vec3(1e-4)), vec3(1.0+0.35*k))*(1.0-0.32*k);
+  orm.g  = mix(rough, min(rough, mix(0.15, 0.34, porous)), 0.9*wet);
   if(!own)
     orm.a = 1.0;
   }

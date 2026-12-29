@@ -136,7 +136,8 @@ void MdlVisual::setVisual(const Skeleton *v) {
   }
 
 void MdlVisual::updateWetness(const Npc& npc, uint64_t tickCount) {
-  const bool inWater = npc.isInWater() || npc.isSwim() || npc.isDive();
+  const float depth  = npc.wadingDepth(); // the game's own "in water" begins at the knee
+  const bool inWater = depth>2.f || npc.isSwim() || npc.isDive();
   if(!wetBody && !inWater)
     return;
   if(!wetBody)
@@ -147,10 +148,10 @@ void MdlVisual::updateWetness(const Npc& npc, uint64_t tickCount) {
   else if(npc.isSwim())
     reached = 160.f; // to the chin
   else if(inWater)
-    reached = std::max(0.f,npc.waterLevel()-npc.position().y);
+    reached = depth;
   const float dt = tickCount>wetBody->tick ? float(tickCount-wetBody->tick)*0.001f : 0.f;
   wetBody->tick = tickCount;
-  BodyWetness::step(wetBody->state,dt,std::isfinite(reached) ? reached : 0.f);
+  BodyWetness::step(wetBody->state,dt,reached);
   showWetness();
   if(wetBody->state.amount<=0.f && !inWater)
     wetBody.reset();
