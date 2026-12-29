@@ -3,12 +3,15 @@
 #include "frameprofile.h"
 #include "graphics/waterfallstream.h"
 #include "graphics/watermap.h"
+#include "physics/watervolumes.h"
 
 #include <Jolt/Geometry/Plane.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/Shape/ConvexShape.h>
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace CollisionWorldInternal {
@@ -59,6 +62,33 @@ void CollisionWorld::setWaterSurfaceCallback(std::function<bool(const Tempest::V
 
 void CollisionWorld::setWaterVelocityField(std::shared_ptr<const WaterVelocityField> field) {
   waterField=std::move(field);
+  }
+
+void CollisionWorld::setWaterVolumes(const WaterVolumes* volumes) {
+  waterVolumes=volumes;
+  }
+
+bool CollisionWorld::queryWaterSurface(const Tempest::Vec3& centerCm, float bottomCm, float& surfaceCm) const {
+  bool  has=false;
+  float best=-std::numeric_limits<float>::infinity();
+  if(waterSurface) {
+    float s=0.f;
+    if(waterSurface(centerCm,bottomCm,s)) {
+      best=s;
+      has=true;
+      }
+    }
+  if(waterVolumes!=nullptr && !waterVolumes->empty()) {
+    const float stepHeight=std::max(0.f,centerCm.y-bottomCm)+0.1f;
+    const auto  volHit=waterVolumes->surfaceAt(centerCm.x,centerCm.y,centerCm.z,stepHeight);
+    if(volHit.insideHoriz && volHit.surfaceY>=bottomCm-0.1f && (!has || volHit.surfaceY>best)) {
+      best=volHit.surfaceY;
+      has=true;
+      }
+    }
+  if(has)
+    surfaceCm=best;
+  return has;
   }
 
 void CollisionWorld::setRivers(std::shared_ptr<const WaterMap> map, std::shared_ptr<const LiveWater> live) {
@@ -126,6 +156,19 @@ WaterVelocityField::Sample CollisionWorld::sampleWaterVelocity(const Tempest::Ve
     flow.velocityMs+=river;
     flow.npcScale=std::max(flow.npcScale,.65f);
     }
+  if(waterVolumes!=nullptr && !waterVolumes->empty()) {
+    const Tempest::Vec3 volPos=std::isfinite(levelCm)
+        ? Tempest::Vec3(posCm.x,std::min(posCm.y,levelCm),posCm.z)
+        : posCm;
+    const auto vol=waterVolumes->sample(volPos);
+    if(vol.submerged) {
+      const Tempest::Vec3 volVel=vol.flowCmS*0.01f;
+      flow.velocityMs+=volVel;
+      flow.viscosity=vol.viscosity;
+      if(volVel.quadLength()>0.f && flow.npcScale==0.f)
+        flow.npcScale=1.f;
+      }
+    }
   return flow;
   }
 
@@ -148,7 +191,7 @@ void CollisionWorld::restoreRagdollBuoyancy(Ragdoll& rig) {
       bottom=body.GetWorldSpaceBounds().mMin.GetY()*100.f;
       }
     float surface=0;
-    if(!buoyancy && part.preserveSleep && waterSurface && waterSurface(center,bottom,surface) && surface>bottom) {
+    if(!buoyancy && part.preserveSleep && queryWaterSurface(center,bottom,surface) && surface>bottom) {
       part.preserveSleep=false;
       impl->system.GetBodyInterface().ActivateBody(id);
       }
@@ -174,7 +217,7 @@ void CollisionWorld::setBuoyancyEnabled(bool enabled) {
       center=toCentimeters(native.GetCenterOfMassPosition());
       }
     if(terrain && terrain->window() && !terrain->ready(center,center)) continue;
-    const bool wet=waterSurface && waterSurface(center,min.GetY()*100.f,surface) &&
+    const bool wet=queryWaterSurface(center,min.GetY()*100.f,surface) &&
                    surface>min.GetY()*100.f;
     const bool wasInWater = body->aux && body->aux->inWater;
     if(body->aux) {
@@ -212,7 +255,7 @@ void CollisionWorld::setBuoyancyEnabled(bool enabled) {
         center=toCentimeters(native.GetCenterOfMassPosition());
         }
       if(terrain && terrain->window() && !terrain->ready(center,center)) continue;
-      const bool wet=waterSurface && waterSurface(center,min.GetY()*100.f,surface) &&
+      const bool wet=queryWaterSurface(center,min.GetY()*100.f,surface) &&
                      surface>min.GetY()*100.f;
       {
         JPH::BodyLockWrite lock(impl->system.GetBodyLockInterface(),id);
@@ -233,17 +276,91 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
   auto& waterBodies = impl->waterBodies;
   waterBodies.clear();
   impl->airDragBodies.clear();
-  if(!buoyancy || (!waterSurface && waterField==nullptr)) return;
+  const bool hasVolumes = waterVolumes!=nullptr && !waterVolumes->empty();
+  const bool volumesDirty = waterVolumes!=nullptr && waterVolumes->revision()!=impl->lastWaterVolumesRevision;
+  if(!buoyancy || (!waterSurface && waterField==nullptr && !hasVolumes && !volumesDirty)) return;
   FrameProfile::Scope timing(FrameProfile::Zone::Water);
+  if(volumesDirty && hasVolumes) {
+    std::vector<JPH::BodyID> toActivate;
+    for(auto* body : rigid) {
+      if(!waterThing(body->category()) || body->id.IsInvalid())
+        continue;
+      if(body->aux && body->aux->inWater)
+        continue;
+      JPH::Vec3 minB,maxB;
+      bool isSleeping=false;
+      const JPH::Shape* customShape = body->aux ? body->aux->buoyancyShape.GetPtr() : nullptr;
+      {
+        JPH::BodyLockRead lock(impl->system.GetBodyLockInterface(),body->id);
+        if(!lock.Succeeded()) continue;
+        const auto& native=lock.GetBody();
+        if(!native.IsDynamic()) continue;
+        isSleeping=!native.IsActive();
+        const auto* shape=customShape!=nullptr ? customShape : native.GetShape();
+        const auto bounds=shape->GetWorldSpaceBounds(native.GetCenterOfMassTransform(),JPH::Vec3::sOne());
+        minB=bounds.mMin;
+        maxB=bounds.mMax;
+        }
+      if(!isSleeping)
+        continue;
+      if(!waterVolumes->overlapsAabb(toCentimeters(minB),toCentimeters(maxB)))
+        continue;
+      body->buoyancyPreserveSleep=false;
+      body->buoyancyInitPending=true;
+      if(body->aux) {
+        body->aux->waterPreserveSleep=false;
+        body->aux->waterInitialized=false;
+        }
+      markBuoyancyPending(*body);
+      toActivate.push_back(body->id);
+      }
+    for(auto* rig : ragdolls) {
+      if(impl->meleeSubsteps==0 && rig->isKinematic())
+        continue;
+      auto& parts=rig->buoyancyParts();
+      if(parts.empty() || !rig->isSleeping())
+        continue;
+      for(auto& p : parts) {
+        if(p.inWater)
+          continue;
+        const JPH::BodyID id(p.body);
+        JPH::Vec3 minB,maxB;
+        {
+          JPH::BodyLockRead lock(impl->system.GetBodyLockInterface(),id);
+          if(!lock.Succeeded()) continue;
+          const auto& native=lock.GetBody();
+          if(!native.IsDynamic()) continue;
+          const auto bounds=native.GetShape()->GetWorldSpaceBounds(native.GetCenterOfMassTransform(),JPH::Vec3::sOne());
+          minB=bounds.mMin;
+          maxB=bounds.mMax;
+          }
+        if(!waterVolumes->overlapsAabb(toCentimeters(minB),toCentimeters(maxB)))
+          continue;
+        p.preserveSleep=false;
+        p.initialized=false;
+        toActivate.push_back(id);
+        }
+      }
+    if(!toActivate.empty())
+      impl->system.GetBodyInterface().ActivateBodies(toActivate.data(),int(toActivate.size()));
+    }
   const uint32_t activeCount = impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody);
   const bool anyActive = activeCount>0;
   const auto& bodyNoLock = impl->system.GetBodyInterfaceNoLock();
   const auto& locksNoLock = impl->system.GetBodyLockInterfaceNoLock();
   const auto sample = [&](BuoyancyBody& target) {
     bool waveWake=false;
-    if(target.initialized && target.inWater && (streams || liveWater) && !bodyNoLock.IsActive(target.id)) {
+    if(target.initialized && !bodyNoLock.IsActive(target.id)) {
       const auto pos=toCentimeters(bodyNoLock.GetCenterOfMassPosition(target.id));
-      waveWake=(streams && streams->velocity(pos).quadLength()>.0025f) || (liveWater && liveWater->stirred(pos));
+      if(target.inWater && (streams || liveWater))
+        waveWake=(streams && streams->velocity(pos).quadLength()>.0025f) || (liveWater && liveWater->stirred(pos));
+      if(!waveWake && volumesDirty)
+        waveWake=true;
+      if(!waveWake && target.inWater && hasVolumes) {
+        const Tempest::Vec3 volPos(pos.x,std::min(pos.y,target.waterY),pos.z);
+        const auto vol=waterVolumes->sample(volPos);
+        waveWake=vol.submerged && vol.flowCmS.quadLength()>1.f;
+        }
       }
     if(target.initialized && !waveWake && (!anyActive || !bodyNoLock.IsActive(target.id)))
       return;
@@ -270,7 +387,7 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
     if(terrain && terrain->window() && !terrain->ready(center,center))
       return;
     float surface=0;
-    const bool hasWater=waterSurface(center,bottom,surface);
+    const bool hasWater=queryWaterSurface(center,bottom,surface);
     bool activate=false;
     {
       JPH::BodyLockWrite lock(impl->system.GetBodyLockInterface(),target.id);
@@ -364,7 +481,7 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
       return;
     body->buoyancyVisitedStamp = stamp;
     ++impl->buoyancyBodyVisits;
-    if(!waterSurface) {
+    if(!waterSurface && !hasVolumes && !volumesDirty) {
       if(waterField!=nullptr && bodyNoLock.IsActive(body->id))
         impl->airDragBodies.push_back(body->id);
       return;
@@ -392,7 +509,7 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
       if(terrain && terrain->window() && !terrain->ready(center,center))
         return;
       float surface = 0;
-      const bool hasWater = waterSurface(center,bottom,surface);
+      const bool hasWater = queryWaterSurface(center,bottom,surface);
       bool wet = false;
       if(hasWater && surface>bottom) {
         JPH::BodyLockRead lock(impl->system.GetBodyLockInterface(),body->id);
@@ -443,7 +560,7 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
       }
     };
 
-  if(waterSurface) {
+  if(waterSurface || hasVolumes || volumesDirty) {
     for(size_t i=buoyancyPending.size(); i-->0; )
       visitDynamic(buoyancyPending[i]);
     }
@@ -475,7 +592,7 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
       auto& p = parts[i];
       BuoyancyBody target {JPH::BodyID(p.body),nullptr,p.fraction,p.initialized,p.inWater,
         p.sleepDisabled,p.preserveSleep,p.restTime,p.waterY,p.volume,p.nextSplashStep,nullptr,rig,uint32_t(bones[i])};
-      if(waterSurface) {
+      if(waterSurface || hasVolumes || volumesDirty) {
         sample(target);
         anyBuoyancyWet |= target.inWater;
         }
@@ -483,6 +600,8 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
         waterBodies.push_back(target);
       }
     }
+  if(waterVolumes!=nullptr)
+    impl->lastWaterVolumesRevision = waterVolumes->revision();
   }
 
 void CollisionWorld::applyBuoyancyStep(float seconds) {
@@ -529,18 +648,35 @@ void CollisionWorld::applyBuoyancyStep(float seconds) {
     if(total<=0.f || submerged<=0.f) continue;
     const float inverseMass=body.GetMotionProperties()->GetInverseMass();
     const float factor=target.fraction>0.f ? 1.f/target.fraction : 1000.f*total*inverseMass;
+    float viscosity=1.f;
     JPH::Vec3 fluidVel=JPH::Vec3::sZero();
-    if(waterField || streams || rivers || liveWater) {
+    if(waterField || streams || rivers || liveWater || (waterVolumes!=nullptr && !waterVolumes->empty())) {
       const auto flow=sampleWaterVelocity(toCentimeters(body.GetCenterOfMassPosition()),target.waterY);
+      viscosity=std::max(0.f,flow.viscosity);
       fluidVel=JPH::Vec3(flow.velocityMs.x,flow.velocityMs.y,flow.velocityMs.z);
       }
-    // Dampen velocity relative to the local fluid current (exact identity when fluidVel == 0).
+    // Dampen velocity relative to the local fluid current (exact identity when viscosity == 1.f and fluidVel == 0).
     const float supportedMass=std::clamp((submerged/total)*factor,0.f,1.f);
-    const float damping=std::exp(-2.f*supportedMass*seconds);
-    body.SetLinearVelocity(fluidVel+(body.GetLinearVelocity()-fluidVel)*damping);
-    body.SetAngularVelocity(body.GetAngularVelocity()*damping);
-    body.ApplyBuoyancyImpulse(total,submerged,buoyancyCenter,factor,.8f,.15f,
-                              fluidVel,impl->system.GetGravity(),seconds);
+    if(viscosity==1.f) {
+      const float damping=std::exp(-2.f*supportedMass*seconds);
+      body.SetLinearVelocity(fluidVel+(body.GetLinearVelocity()-fluidVel)*damping);
+      body.SetAngularVelocity(body.GetAngularVelocity()*damping);
+      body.ApplyBuoyancyImpulse(total,submerged,buoyancyCenter,factor,.8f,.15f,
+                                fluidVel,impl->system.GetGravity(),seconds);
+      } else {
+      const float linearExp=0.5f+1.5f*viscosity;
+      const float linearDamping=std::exp(-linearExp*supportedMass*seconds);
+      const float flowScale=std::clamp(0.5f+0.5f*viscosity,0.25f,2.f);
+      const JPH::Vec3 coupledFluidVel=fluidVel*flowScale;
+      const float angularScale=std::max(0.25f,viscosity);
+      const float angularDamping=std::exp(-2.f*angularScale*supportedMass*seconds);
+      body.SetLinearVelocity(coupledFluidVel+(body.GetLinearVelocity()-coupledFluidVel)*linearDamping);
+      body.SetAngularVelocity(body.GetAngularVelocity()*angularDamping);
+      body.ApplyBuoyancyImpulse(total,submerged,buoyancyCenter,factor,
+                                0.8f*std::max(0.25f,viscosity),
+                                0.15f*angularScale,
+                                coupledFluidVel,impl->system.GetGravity(),seconds);
+      }
     }
   }
 
@@ -558,7 +694,7 @@ void CollisionWorld::finishBuoyancy(float seconds) {
       const float radius=shape->GetLocalBounds().GetExtent().Length();
       const float pointSpeed=body.GetLinearVelocity().Length()+radius*body.GetAngularVelocity().Length();
       float fluidSpeed=0.f;
-      if(waterField || streams || rivers || liveWater)
+      if(waterField || streams || rivers || liveWater || (waterVolumes!=nullptr && !waterVolumes->empty()))
         fluidSpeed=sampleWaterVelocity(toCentimeters(body.GetCenterOfMassPosition()),target.waterY).velocityMs.length();
       target.restTime=(pointSpeed<.01f && fluidSpeed<.15f) ? target.restTime+seconds : 0.f;
       // Let Jolt sleep the whole contact island together. Deactivating one
@@ -614,8 +750,9 @@ std::vector<CollisionWorld::WaterBodySnapshot> CollisionWorld::waterBodySnapshot
       entry.velocity=toCentimeters(body.GetLinearVelocity());
       center=toCentimeters(body.GetCenterOfMassPosition());
       }
-    if(waterSurface && (!terrain || !terrain->window() || terrain->ready(center,center)) &&
-       waterSurface(center,entry.worldBounds[0].y,entry.waterY)) {
+    if((waterSurface || (waterVolumes!=nullptr && !waterVolumes->empty())) &&
+       (!terrain || !terrain->window() || terrain->ready(center,center)) &&
+       queryWaterSurface(center,entry.worldBounds[0].y,entry.waterY)) {
       JPH::BodyLockRead lock(impl->system.GetBodyLockInterface(),id);
       if(lock.Succeeded()) {
         const auto& body=lock.GetBody();

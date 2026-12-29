@@ -102,6 +102,8 @@ namespace modkit {
 class ContentRegistry;
 class ModHost;
 struct QuestRuntimeState;
+struct WaterOverrideState;
+struct WorldWaterDef;
 }
 
 struct ContainerQueryProbe final {
@@ -532,6 +534,9 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     ClothGpuCapes        clothGpuCapes() const;
     void                 saveElementalField(SaveArchive& fout) const;
     void                 loadElementalField(SaveArchive& fin);
+    void                       hydrateWaterVolumes(const modkit::WorldWaterDef& def);
+    modkit::WaterOverrideState exportPersistentWaterState() const;
+    void                       applyWaterOverrides(const modkit::WaterOverrideState& state);
     void                 startSpellField(int32_t spellId, const Tempest::Vec3& point, Npc* caster, Npc* target);
     size_t               spellFieldCount() const { return spellFields.size(); }
 
@@ -726,6 +731,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     std::vector<BloodStains::Stain>      blood;
     uint32_t                             nextBloodStainId = 1;
     float                                weatherRain      = 0.f;
+    void                                 saveWaterState(SaveArchive& fout) const;
+    void                                 loadWaterState(SaveArchive& fin);
     void                                 sweepBodies();
     void                                 sweepBodiesAt(int64_t now);
     void                                 sweepBloodStains();

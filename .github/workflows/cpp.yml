@@ -333,8 +333,11 @@ jobs:
             gothic-modkit-status-contract \
             gothic-modkit-assets-contract \
             gothic-modkit-patches-contract \
+            gothic-modkit-m6a-contract \
             gothic-modkit-m6c-contract \
             gothic-modkit-upgrade-contract \
+            gothic-modkit-water-contract \
+            gothic-mod-runner \
             gothic-bodyimpact-contract \
             gothic-healing-contract \
             gothic-meleestamina-contract \
@@ -484,8 +487,10 @@ jobs:
             gothic-modkit-status-contract
             gothic-modkit-assets-contract
             gothic-modkit-patches-contract
+            gothic-modkit-m6a-contract
             gothic-modkit-m6c-contract
             gothic-modkit-upgrade-contract
+            gothic-modkit-water-contract
             gothic-bodyimpact-contract
             gothic-healing-contract
             gothic-meleestamina-contract
@@ -533,6 +538,17 @@ jobs:
           for t in "${tests[@]}"; do
             run_contract "$t" || failed=$((failed + 1))
           done
+
+          echo "=== Running gothic-mod-runner --validate-package mods/examples/sluice_gate_demo ==="
+          start=$(date +%s)
+          if "$out/gothic-mod-runner" --validate-package mods/examples/sluice_gate_demo; then
+            elapsed=$(( $(date +%s) - start ))
+            echo "PASS gothic-mod-runner --validate-package mods/examples/sluice_gate_demo (${elapsed}s)"
+          else
+            elapsed=$(( $(date +%s) - start ))
+            echo "FAIL gothic-mod-runner --validate-package mods/examples/sluice_gate_demo (${elapsed}s)" >&2
+            failed=$((failed + 1))
+          fi
 
           # Keep the full benchmark samples. Only serial runs give comparable timings.
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then

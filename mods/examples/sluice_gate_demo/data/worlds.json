@@ -1,0 +1,55 @@
+{
+  "worlds": [
+    {
+      "id": "sluice_demo:sluice_valley",
+      "world_file": "SLUICE_VALLEY.ZEN",
+      "start_waypoint": "WP_SLUICE_GATE",
+      "start_point": [0, 50, -350],
+      "waypoints": [
+        { "name": "WP_SLUICE_GATE", "pos": [0, 50, -350], "dir": [0, 0, 1], "free_point": false },
+        { "name": "WP_SLUICE_PASSAGE", "pos": [0, 30, 200], "dir": [0, 0, 1], "free_point": false },
+        { "name": "WP_SLUICE_DRAIN", "pos": [0, 30, 950], "dir": [0, 0, 1], "free_point": false }
+      ],
+      "water": {
+        "bodies": [
+          {
+            "id": "sluice_demo:canal_basin",
+            "shape": "box",
+            "center": [0, 125, 400],
+            "half_extents": [600, 125, 900],
+            "default_level": 15.0,
+            "level": 15.0,
+            "min_level": 0.0,
+            "max_level": 250.0,
+            "viscosity": 1.2,
+            "recovery_rate": 25.0,
+            "flow": [0, 0, 0],
+            "persistent": false
+          }
+        ],
+        "sources": [
+          {
+            "id": "sluice_demo:upper_inflow",
+            "body_id": "sluice_demo:canal_basin",
+            "pos": [0, 100, -100],
+            "radius": 600.0,
+            "rate": 80.0,
+            "flow": [0, 0, 350],
+            "enabled": false
+          }
+        ],
+        "sinks": [
+          {
+            "id": "sluice_demo:lower_drain",
+            "body_id": "sluice_demo:canal_basin",
+            "pos": [0, 60, 950],
+            "radius": 400.0,
+            "rate": 40.0,
+            "flow": [0, 0, 220],
+            "enabled": false
+          }
+        ]
+      }
+    }
+  ]
+}

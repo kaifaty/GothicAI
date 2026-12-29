@@ -920,15 +920,18 @@ bool ModHost::populateRegistryFromManifests(const std::vector<ModManifest>& mani
   // Data Stage Pass 1: items, recipes, quests, dialogs, factions & UI screens/themes in deterministic load order.
   for(const auto& m : manifests) {
     const auto& dir = dirByMod.at(m.id);
-    const auto loadData = [&](const std::string& text) { return registry.loadDataJson(m.id, text, error); };
     if(record != nullptr && !load(m.id, dir, "mod.json", [](const std::string&) { return true; }))
       return false;
     for(const auto& rel : m.dataFiles)
-      if(!load(m.id, dir, rel, loadData))
+      if(!load(m.id, dir, rel, [&](const std::string& text) {
+           return registry.loadDataJson(m.id, text, error, rel);
+           }))
         return false;
     if(m.game && !m.game->rulesFile.empty() &&
        std::find(m.dataFiles.begin(), m.dataFiles.end(), m.game->rulesFile) == m.dataFiles.end() &&
-       !load(m.id, dir, m.game->rulesFile, loadData))
+       !load(m.id, dir, m.game->rulesFile, [&](const std::string& text) {
+         return registry.loadDataJson(m.id, text, error, m.game->rulesFile);
+         }))
       return false;
     const bool allowUiOverride = (m.kind == ModKind::Game || m.id == "base_gothic");
     for(const auto& rel : m.uiFiles)
@@ -942,7 +945,7 @@ bool ModHost::populateRegistryFromManifests(const std::vector<ModManifest>& mani
     const auto& dir = dirByMod.at(m.id);
     for(const auto& rel : m.patchFiles)
       if(!load(m.id, dir, rel, [&](const std::string& text) {
-           return registry.applyPatchesJson(m.id, text, warnings, error); }))
+           return registry.applyPatchesJson(m.id, text, warnings, error, rel); }))
         return false;
     }
 

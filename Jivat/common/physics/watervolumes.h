@@ -1,0 +1,122 @@
+#pragma once
+
+#include <Tempest/Point>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Universal volumetric water bodies with dynamic level, viscosity, and flow sources/sinks.
+// Strictly platform-layer: depends only on Tempest::Vec3 and the C++ standard library.
+class WaterVolumes final {
+  public:
+    enum class Shape : uint8_t {
+      Box,
+      Cylinder,
+      Sphere,
+      };
+
+    struct Body final {
+      std::string   id;
+      Shape         shape        = Shape::Box;
+      Tempest::Vec3 center       = {};
+      Tempest::Vec3 halfExtents  = {};
+      float         radius       = 0.f;
+      float         halfHeight   = 0.f;
+      float         level        = 0.f;
+      float         defaultLevel = 0.f;
+      float         minLevel     = 0.f;
+      float         maxLevel     = 0.f;
+      float         viscosity    = 1.f;
+      float         recoveryRate = 25.f;
+      Tempest::Vec3 flow         = {};
+      bool          persistent   = false;
+      };
+
+    struct Port final {
+      std::string   id;
+      std::string   bodyId;
+      Tempest::Vec3 pos        = {};
+      float         radius     = 0.f;
+      float         rate       = 0.f;
+      Tempest::Vec3 flow       = {};
+      bool          enabled    = true;
+      bool          persistent = false;
+      };
+
+    struct Sample final {
+      bool          insideHoriz = false;
+      bool          submerged   = false;
+      float         floorY      = 0.f;
+      float         surfaceY    = 0.f;
+      float         depth       = 0.f;
+      float         viscosity   = 1.f;
+      Tempest::Vec3 flowCmS     = {};
+      std::string   bodyId;
+      };
+
+    void clear();
+    void setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port> sources, std::vector<Port> sinks);
+
+    void step(float dtSec);
+
+    Sample sample(const Tempest::Vec3& posCm) const;
+    Sample surfaceAt(float xCm, float yCm, float zCm, float stepHeightCm) const;
+    bool   mayMeet(float xCm, float zCm, float minYCm) const;
+    bool   overlapsAabb(const Tempest::Vec3& minCm, const Tempest::Vec3& maxCm) const;
+
+    const Body* findBody(std::string_view id) const;
+    Body*       findBody(std::string_view id);
+    const Port* findSource(std::string_view id) const;
+    Port*       findSource(std::string_view id);
+    const Port* findSink(std::string_view id) const;
+    Port*       findSink(std::string_view id);
+
+    bool setBodyLevel(std::string_view id, float level, std::optional<bool> persistent = std::nullopt);
+    bool setBodyFlow(std::string_view id, const Tempest::Vec3& flow, std::optional<bool> persistent = std::nullopt);
+    bool setBodyViscosity(std::string_view id, float viscosity, std::optional<bool> persistent = std::nullopt);
+    bool setPortState(bool isSink, std::string_view id,
+                      std::optional<bool> enabled,
+                      std::optional<float> rate,
+                      std::optional<Tempest::Vec3> flow,
+                      std::optional<float> radius,
+                      std::optional<bool> persistent);
+    bool setSourceState(std::string_view id,
+                        std::optional<bool> enabled,
+                        std::optional<float> rate,
+                        std::optional<Tempest::Vec3> flow,
+                        std::optional<float> radius,
+                        std::optional<bool> persistent);
+    bool setSinkState(std::string_view id,
+                      std::optional<bool> enabled,
+                      std::optional<float> rate,
+                      std::optional<Tempest::Vec3> flow,
+                      std::optional<float> radius,
+                      std::optional<bool> persistent);
+    bool resetBody(std::string_view id, bool immediate = false);
+
+    const std::vector<Body>& bodies() const { return bodies_; }
+    const std::vector<Port>& sources() const { return sources_; }
+    const std::vector<Port>& sinks() const { return sinks_; }
+
+    bool     empty() const { return bodies_.empty(); }
+    uint64_t revision() const { return revision_; }
+
+  private:
+    struct BodyDefaults final {
+      float         viscosity = 1.f;
+      Tempest::Vec3 flow      = {};
+      };
+
+    Tempest::Vec3 computeFlowAt(size_t bodyIdx, const Tempest::Vec3& posCm) const;
+
+    std::vector<Body>         bodies_;
+    std::vector<BodyDefaults> bodyDefaults_;
+    std::vector<Port>         sources_;
+    std::vector<Port>         sinks_;
+    std::vector<size_t>       sourceBodyIndices_;
+    std::vector<size_t>       sinkBodyIndices_;
+    uint64_t                  revision_ = 0;
+  };

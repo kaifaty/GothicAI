@@ -44,6 +44,7 @@ namespace RagdollBrace { struct Contacts; }
 
 class WaterfallStream;
 class WaterMap;
+class WaterVolumes;
 
 struct CollisionBodyHistory;
 struct CollisionStaticTriangle;
@@ -270,6 +271,7 @@ class CollisionWorld final {
     void accountMeleeReachTime(float milliseconds);
     void setWaterSurfaceCallback(std::function<bool(const Tempest::Vec3&,float,float&)> callback);
     void setWaterVelocityField(std::shared_ptr<const WaterVelocityField> field);
+    void setWaterVolumes(const WaterVolumes* volumes);
     // Rivers that carry bodies: the map's current and, near the camera, the solver's water. Either may be missing.
     void setRivers(std::shared_ptr<const WaterMap> map, std::shared_ptr<const LiveWater> live);
     // What the bodies in the water displace, one entry for a whole ragdoll.
@@ -500,6 +502,7 @@ class CollisionWorld final {
     void drainItemActivationEvents(bool appendSweeps);
     struct BuoyancyBody;
     void restoreRagdollBuoyancy(Ragdoll& rig);
+    bool queryWaterSurface(const Tempest::Vec3& centerCm, float bottomCm, float& surfaceCm) const;
     void prepareBuoyancy(std::vector<PhysicsNoise>& splashes);
     void applyBuoyancyStep(float seconds);
     void finishBuoyancy(float seconds);
@@ -568,6 +571,7 @@ class CollisionWorld final {
     std::shared_ptr<const WaterVelocityField> waterField;
     std::shared_ptr<const WaterMap> rivers;
     std::shared_ptr<const LiveWater> liveWater;
+    const WaterVolumes* waterVolumes = nullptr;
     Cloth* cloth = nullptr;
     bool buoyancy = true;
     bool itemWake = true;

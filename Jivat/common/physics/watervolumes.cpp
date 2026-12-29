@@ -1,0 +1,546 @@
+#include "physics/watervolumes.h"
+
+#include <algorithm>
+#include <cmath>
+#include <unordered_map>
+
+namespace {
+  bool isFiniteVec3(const Tempest::Vec3& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+    }
+
+  bool horizContains(const WaterVolumes::Body& b, float xCm, float zCm, float& floorY, float& surfaceY) {
+    switch(b.shape) {
+      case WaterVolumes::Shape::Box: {
+        if(b.halfExtents.x <= 0.f || b.halfExtents.y <= 0.f || b.halfExtents.z <= 0.f)
+          return false;
+        if(std::abs(xCm - b.center.x) > b.halfExtents.x || std::abs(zCm - b.center.z) > b.halfExtents.z)
+          return false;
+        floorY   = b.center.y - b.halfExtents.y;
+        surfaceY = b.level;
+        return true;
+        }
+      case WaterVolumes::Shape::Cylinder: {
+        if(b.radius <= 0.f || b.halfHeight <= 0.f)
+          return false;
+        const float dx = xCm - b.center.x;
+        const float dz = zCm - b.center.z;
+        if(dx * dx + dz * dz > b.radius * b.radius)
+          return false;
+        floorY   = b.center.y - b.halfHeight;
+        surfaceY = b.level;
+        return true;
+        }
+      case WaterVolumes::Shape::Sphere: {
+        if(b.radius <= 0.f)
+          return false;
+        const float dx = xCm - b.center.x;
+        const float dz = zCm - b.center.z;
+        const float d2 = dx * dx + dz * dz;
+        const float r2 = b.radius * b.radius;
+        if(d2 > r2)
+          return false;
+        const float verticalChord = std::sqrt(std::max(0.f, r2 - d2));
+        floorY   = b.center.y - verticalChord;
+        surfaceY = std::min(b.level, b.center.y + verticalChord);
+        if(b.level < floorY || surfaceY < floorY)
+          return false;
+        return true;
+        }
+      }
+    return false;
+    }
+
+  bool sphereContains3D(const WaterVolumes::Body& b, float xCm, float yCm, float zCm) {
+    const float dx = xCm - b.center.x;
+    const float dy = yCm - b.center.y;
+    const float dz = zCm - b.center.z;
+    return dx * dx + dy * dy + dz * dz <= b.radius * b.radius;
+    }
+
+  void addPortContribution(const WaterVolumes::Port& port, bool isSink, const Tempest::Vec3& posCm, Tempest::Vec3& accum) {
+    if(!port.enabled || port.radius <= 0.f)
+      return;
+    const Tempest::Vec3 delta = posCm - port.pos;
+    const float distSq = delta.quadLength();
+    const float radSq  = port.radius * port.radius;
+    if(distSq >= radSq)
+      return;
+    const float dist   = std::sqrt(distSq);
+    const float weight = 1.f - dist / port.radius;
+    if(port.flow.quadLength() > 0.f) {
+      accum += port.flow * weight;
+      return;
+      }
+    if(dist > 1e-4f && port.rate > 0.f) {
+      const float sign = isSink ? -1.f : 1.f;
+      const Tempest::Vec3 dir = delta * (sign / dist);
+      accum += dir * (port.rate * weight);
+      }
+    }
+  }
+
+void WaterVolumes::clear() {
+  if(bodies_.empty() && sources_.empty() && sinks_.empty())
+    return;
+  bodies_.clear();
+  bodyDefaults_.clear();
+  sources_.clear();
+  sinks_.clear();
+  sourceBodyIndices_.clear();
+  sinkBodyIndices_.clear();
+  ++revision_;
+  }
+
+void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port> sources, std::vector<Port> sinks) {
+  if(bodies_.empty() && sources_.empty() && sinks_.empty() &&
+     bodies.empty() && sources.empty() && sinks.empty())
+    return;
+
+  bodies_  = std::move(bodies);
+  sources_ = std::move(sources);
+  sinks_   = std::move(sinks);
+
+  bodyDefaults_.resize(bodies_.size());
+  std::unordered_map<std::string_view, size_t> idToIndex;
+  idToIndex.reserve(bodies_.size());
+  for(size_t i = 0; i < bodies_.size(); ++i) {
+    auto& b = bodies_[i];
+    if(b.maxLevel < b.minLevel)
+      std::swap(b.minLevel, b.maxLevel);
+    b.defaultLevel = std::clamp(b.defaultLevel, b.minLevel, b.maxLevel);
+    b.level        = std::clamp(b.level, b.minLevel, b.maxLevel);
+    if(!std::isfinite(b.viscosity) || b.viscosity < 0.f)
+      b.viscosity = 1.f;
+    if(!std::isfinite(b.recoveryRate) || b.recoveryRate < 0.f)
+      b.recoveryRate = 0.f;
+    if(!isFiniteVec3(b.flow))
+      b.flow = {};
+    bodyDefaults_[i] = BodyDefaults{b.viscosity, b.flow};
+    if(!b.id.empty())
+      idToIndex.emplace(b.id, i);
+    }
+
+  sourceBodyIndices_.assign(sources_.size(), size_t(-1));
+  for(size_t i = 0; i < sources_.size(); ++i) {
+    if(const auto it = idToIndex.find(sources_[i].bodyId); it != idToIndex.end())
+      sourceBodyIndices_[i] = it->second;
+    }
+
+  sinkBodyIndices_.assign(sinks_.size(), size_t(-1));
+  for(size_t i = 0; i < sinks_.size(); ++i) {
+    if(const auto it = idToIndex.find(sinks_[i].bodyId); it != idToIndex.end())
+      sinkBodyIndices_[i] = it->second;
+    }
+
+  ++revision_;
+  }
+
+void WaterVolumes::step(float dtSec) {
+  if(!(dtSec > 0.f) || !std::isfinite(dtSec) || bodies_.empty())
+    return;
+
+  bool changed = false;
+  for(size_t bodyIdx = 0; bodyIdx < bodies_.size(); ++bodyIdx) {
+    auto& b = bodies_[bodyIdx];
+    float netRate = 0.f;
+    bool  anyPersistentPort = false;
+
+    for(size_t i = 0; i < sources_.size(); ++i) {
+      if(sourceBodyIndices_[i] != bodyIdx || !sources_[i].enabled)
+        continue;
+      netRate += sources_[i].rate;
+      if(sources_[i].persistent && sources_[i].rate > 0.f)
+        anyPersistentPort = true;
+      }
+
+    for(size_t i = 0; i < sinks_.size(); ++i) {
+      if(sinkBodyIndices_[i] != bodyIdx || !sinks_[i].enabled)
+        continue;
+      netRate -= sinks_[i].rate;
+      if(sinks_[i].persistent && sinks_[i].rate > 0.f)
+        anyPersistentPort = true;
+      }
+
+    const float oldLevel      = b.level;
+    const bool  oldPersistent = b.persistent;
+
+    if(netRate != 0.f) {
+      b.level = std::clamp(b.level + netRate * dtSec, b.minLevel, b.maxLevel);
+      if(anyPersistentPort)
+        b.persistent = true;
+      } else if(!b.persistent && b.recoveryRate > 0.f && b.level != b.defaultLevel) {
+      const float delta = b.recoveryRate * dtSec;
+      if(b.level < b.defaultLevel)
+        b.level = std::min(b.defaultLevel, b.level + delta);
+      else
+        b.level = std::max(b.defaultLevel, b.level - delta);
+      }
+
+    if(b.level != oldLevel || b.persistent != oldPersistent)
+      changed = true;
+    }
+
+  if(changed)
+    ++revision_;
+  }
+
+Tempest::Vec3 WaterVolumes::computeFlowAt(size_t bodyIdx, const Tempest::Vec3& posCm) const {
+  Tempest::Vec3 accum = bodies_[bodyIdx].flow;
+  for(size_t i = 0; i < sources_.size(); ++i) {
+    if(sourceBodyIndices_[i] == bodyIdx)
+      addPortContribution(sources_[i], false, posCm, accum);
+    }
+  for(size_t i = 0; i < sinks_.size(); ++i) {
+    if(sinkBodyIndices_[i] == bodyIdx)
+      addPortContribution(sinks_[i], true, posCm, accum);
+    }
+  return accum;
+  }
+
+WaterVolumes::Sample WaterVolumes::sample(const Tempest::Vec3& posCm) const {
+  Sample out;
+  if(bodies_.empty() || !isFiniteVec3(posCm))
+    return out;
+
+  size_t bestIdx      = size_t(-1);
+  float  bestFloorY   = 0.f;
+  float  bestSurfaceY = 0.f;
+  bool   bestSubmerged = false;
+
+  for(size_t i = 0; i < bodies_.size(); ++i) {
+    const auto& b = bodies_[i];
+    float floorY = 0.f;
+    float surfaceY = 0.f;
+    if(!horizContains(b, posCm.x, posCm.z, floorY, surfaceY))
+      continue;
+    if(posCm.y < floorY)
+      continue;
+
+    bool submerged = false;
+    if(b.shape == Shape::Sphere) {
+      const bool inside3D = sphereContains3D(b, posCm.x, posCm.y, posCm.z);
+      if(posCm.y <= b.center.y && !inside3D)
+        continue;
+      submerged = inside3D && posCm.y <= surfaceY;
+      } else {
+      submerged = posCm.y <= surfaceY;
+      }
+
+    if(bestIdx == size_t(-1) || surfaceY > bestSurfaceY) {
+      bestIdx       = i;
+      bestFloorY    = floorY;
+      bestSurfaceY  = surfaceY;
+      bestSubmerged = submerged;
+      }
+    }
+
+  if(bestIdx == size_t(-1))
+    return out;
+
+  const auto& winner = bodies_[bestIdx];
+  out.insideHoriz = true;
+  out.submerged   = bestSubmerged;
+  out.floorY      = bestFloorY;
+  out.surfaceY    = bestSurfaceY;
+  out.bodyId      = winner.id;
+  if(bestSubmerged) {
+    out.depth     = std::max(0.f, bestSurfaceY - posCm.y);
+    out.viscosity = winner.viscosity;
+    out.flowCmS   = computeFlowAt(bestIdx, posCm);
+    } else {
+    out.depth     = 0.f;
+    out.viscosity = 1.f;
+    out.flowCmS   = {};
+    }
+  return out;
+  }
+
+WaterVolumes::Sample WaterVolumes::surfaceAt(float xCm, float yCm, float zCm, float stepHeightCm) const {
+  Sample out;
+  if(bodies_.empty() || !std::isfinite(xCm) || !std::isfinite(yCm) || !std::isfinite(zCm) || !std::isfinite(stepHeightCm))
+    return out;
+
+  const float minSurfaceY = yCm - stepHeightCm;
+  size_t bestIdx       = size_t(-1);
+  float  bestFloorY    = 0.f;
+  float  bestSurfaceY  = 0.f;
+  bool   bestSubmerged = false;
+
+  for(size_t i = 0; i < bodies_.size(); ++i) {
+    const auto& b = bodies_[i];
+    float floorY = 0.f;
+    float surfaceY = 0.f;
+    if(!horizContains(b, xCm, zCm, floorY, surfaceY))
+      continue;
+
+    if(yCm < floorY - stepHeightCm || surfaceY < minSurfaceY)
+      continue;
+
+    const bool submerged = b.shape == Shape::Sphere
+        ? (sphereContains3D(b, xCm, yCm, zCm) && yCm <= surfaceY)
+        : (yCm >= floorY && yCm <= surfaceY);
+
+    if(bestIdx == size_t(-1) || surfaceY > bestSurfaceY) {
+      bestIdx       = i;
+      bestFloorY    = floorY;
+      bestSurfaceY  = surfaceY;
+      bestSubmerged = submerged;
+      }
+    }
+
+  if(bestIdx == size_t(-1))
+    return out;
+
+  const auto& winner = bodies_[bestIdx];
+  out.insideHoriz = true;
+  out.submerged   = bestSubmerged;
+  out.floorY      = bestFloorY;
+  out.surfaceY    = bestSurfaceY;
+  out.bodyId      = winner.id;
+  if(bestSubmerged) {
+    out.depth     = std::max(0.f, bestSurfaceY - yCm);
+    out.viscosity = winner.viscosity;
+    out.flowCmS   = computeFlowAt(bestIdx, Tempest::Vec3(xCm, yCm, zCm));
+    } else {
+    out.depth     = 0.f;
+    out.viscosity = 1.f;
+    out.flowCmS   = {};
+    }
+  return out;
+  }
+
+bool WaterVolumes::mayMeet(float xCm, float zCm, float minYCm) const {
+  if(bodies_.empty() || !std::isfinite(xCm) || !std::isfinite(zCm) || !std::isfinite(minYCm))
+    return false;
+  for(const auto& b : bodies_) {
+    float floorY = 0.f;
+    float surfaceY = 0.f;
+    if(horizContains(b, xCm, zCm, floorY, surfaceY) && surfaceY >= minYCm)
+      return true;
+    }
+  return false;
+  }
+
+bool WaterVolumes::overlapsAabb(const Tempest::Vec3& minCm, const Tempest::Vec3& maxCm) const {
+  if(bodies_.empty() || !isFiniteVec3(minCm) || !isFiniteVec3(maxCm))
+    return false;
+
+  for(const auto& b : bodies_) {
+    float floorY = 0.f;
+    float surfaceY = 0.f;
+
+    switch(b.shape) {
+      case Shape::Box: {
+        if(b.halfExtents.x <= 0.f || b.halfExtents.y <= 0.f || b.halfExtents.z <= 0.f)
+          continue;
+        if(maxCm.x < b.center.x - b.halfExtents.x || minCm.x > b.center.x + b.halfExtents.x ||
+           maxCm.z < b.center.z - b.halfExtents.z || minCm.z > b.center.z + b.halfExtents.z)
+          continue;
+        floorY   = b.center.y - b.halfExtents.y;
+        surfaceY = b.level;
+        if(maxCm.y >= floorY && surfaceY >= minCm.y)
+          return true;
+        break;
+        }
+      case Shape::Cylinder: {
+        if(b.radius <= 0.f || b.halfHeight <= 0.f)
+          continue;
+        const float cx = std::clamp(b.center.x, minCm.x, maxCm.x) - b.center.x;
+        const float cz = std::clamp(b.center.z, minCm.z, maxCm.z) - b.center.z;
+        if(cx * cx + cz * cz > b.radius * b.radius)
+          continue;
+        floorY   = b.center.y - b.halfHeight;
+        surfaceY = b.level;
+        if(maxCm.y >= floorY && surfaceY >= minCm.y)
+          return true;
+        break;
+        }
+      case Shape::Sphere: {
+        if(b.radius <= 0.f)
+          continue;
+        floorY   = b.center.y - b.radius;
+        surfaceY = std::clamp(b.level, b.center.y - b.radius, b.center.y + b.radius);
+        if(maxCm.y < floorY || surfaceY < minCm.y)
+          continue;
+        const float cx = std::clamp(b.center.x, minCm.x, maxCm.x) - b.center.x;
+        const float cy = std::clamp(b.center.y, minCm.y, std::min(maxCm.y, surfaceY)) - b.center.y;
+        const float cz = std::clamp(b.center.z, minCm.z, maxCm.z) - b.center.z;
+        if(cx * cx + cy * cy + cz * cz <= b.radius * b.radius)
+          return true;
+        break;
+        }
+      }
+    }
+  return false;
+  }
+
+const WaterVolumes::Body* WaterVolumes::findBody(std::string_view id) const {
+  for(const auto& b : bodies_)
+    if(b.id == id)
+      return &b;
+  return nullptr;
+  }
+
+WaterVolumes::Body* WaterVolumes::findBody(std::string_view id) {
+  for(auto& b : bodies_)
+    if(b.id == id)
+      return &b;
+  return nullptr;
+  }
+
+const WaterVolumes::Port* WaterVolumes::findSource(std::string_view id) const {
+  for(const auto& p : sources_)
+    if(p.id == id)
+      return &p;
+  return nullptr;
+  }
+
+WaterVolumes::Port* WaterVolumes::findSource(std::string_view id) {
+  for(auto& p : sources_)
+    if(p.id == id)
+      return &p;
+  return nullptr;
+  }
+
+const WaterVolumes::Port* WaterVolumes::findSink(std::string_view id) const {
+  for(const auto& p : sinks_)
+    if(p.id == id)
+      return &p;
+  return nullptr;
+  }
+
+WaterVolumes::Port* WaterVolumes::findSink(std::string_view id) {
+  for(auto& p : sinks_)
+    if(p.id == id)
+      return &p;
+  return nullptr;
+  }
+
+bool WaterVolumes::setBodyLevel(std::string_view id, float level, std::optional<bool> persistent) {
+  auto* b = findBody(id);
+  if(b == nullptr || !std::isfinite(level) || level < b->minLevel || level > b->maxLevel)
+    return false;
+  bool changed = (b->level != level);
+  b->level = level;
+  if(persistent.has_value() && b->persistent != *persistent) {
+    b->persistent = *persistent;
+    changed = true;
+    }
+  if(changed)
+    ++revision_;
+  return true;
+  }
+
+bool WaterVolumes::setBodyFlow(std::string_view id, const Tempest::Vec3& flow, std::optional<bool> persistent) {
+  auto* b = findBody(id);
+  if(b == nullptr || !isFiniteVec3(flow))
+    return false;
+  bool changed = (b->flow.x != flow.x || b->flow.y != flow.y || b->flow.z != flow.z);
+  b->flow = flow;
+  if(persistent.has_value() && b->persistent != *persistent) {
+    b->persistent = *persistent;
+    changed = true;
+    }
+  if(changed)
+    ++revision_;
+  return true;
+  }
+
+bool WaterVolumes::setBodyViscosity(std::string_view id, float viscosity, std::optional<bool> persistent) {
+  auto* b = findBody(id);
+  if(b == nullptr || !std::isfinite(viscosity) || viscosity < 0.f)
+    return false;
+  bool changed = (b->viscosity != viscosity);
+  b->viscosity = viscosity;
+  if(persistent.has_value() && b->persistent != *persistent) {
+    b->persistent = *persistent;
+    changed = true;
+    }
+  if(changed)
+    ++revision_;
+  return true;
+  }
+
+bool WaterVolumes::setPortState(bool isSink, std::string_view id,
+                                std::optional<bool> enabled,
+                                std::optional<float> rate,
+                                std::optional<Tempest::Vec3> flow,
+                                std::optional<float> radius,
+                                std::optional<bool> persistent) {
+  Port* p = isSink ? findSink(id) : findSource(id);
+  if(p == nullptr)
+    return false;
+  if(rate.has_value() && (!std::isfinite(*rate) || *rate < 0.f))
+    return false;
+  if(radius.has_value() && (!std::isfinite(*radius) || *radius <= 0.f))
+    return false;
+  if(flow.has_value() && !isFiniteVec3(*flow))
+    return false;
+
+  bool changed = false;
+  if(enabled.has_value() && p->enabled != *enabled) {
+    p->enabled = *enabled;
+    changed = true;
+    }
+  if(rate.has_value() && p->rate != *rate) {
+    p->rate = *rate;
+    changed = true;
+    }
+  if(flow.has_value() && (p->flow.x != flow->x || p->flow.y != flow->y || p->flow.z != flow->z)) {
+    p->flow = *flow;
+    changed = true;
+    }
+  if(radius.has_value() && p->radius != *radius) {
+    p->radius = *radius;
+    changed = true;
+    }
+  if(persistent.has_value() && p->persistent != *persistent) {
+    p->persistent = *persistent;
+    changed = true;
+    }
+  if(changed)
+    ++revision_;
+  return true;
+  }
+
+bool WaterVolumes::setSourceState(std::string_view id,
+                                  std::optional<bool> enabled,
+                                  std::optional<float> rate,
+                                  std::optional<Tempest::Vec3> flow,
+                                  std::optional<float> radius,
+                                  std::optional<bool> persistent) {
+  return setPortState(false, id, enabled, rate, flow, radius, persistent);
+  }
+
+bool WaterVolumes::setSinkState(std::string_view id,
+                                std::optional<bool> enabled,
+                                std::optional<float> rate,
+                                std::optional<Tempest::Vec3> flow,
+                                std::optional<float> radius,
+                                std::optional<bool> persistent) {
+  return setPortState(true, id, enabled, rate, flow, radius, persistent);
+  }
+
+bool WaterVolumes::resetBody(std::string_view id, bool immediate) {
+  for(size_t i = 0; i < bodies_.size(); ++i) {
+    if(bodies_[i].id != id)
+      continue;
+    auto& b = bodies_[i];
+    const auto& def = bodyDefaults_[i];
+    bool changed = b.persistent ||
+                   b.viscosity != def.viscosity ||
+                   b.flow.x != def.flow.x || b.flow.y != def.flow.y || b.flow.z != def.flow.z;
+    b.persistent = false;
+    b.viscosity  = def.viscosity;
+    b.flow       = def.flow;
+    if(immediate && b.level != b.defaultLevel) {
+      b.level = b.defaultLevel;
+      changed = true;
+      }
+    if(changed)
+      ++revision_;
+    return true;
+    }
+  return false;
+  }

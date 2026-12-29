@@ -5,6 +5,7 @@
 #include "physics/physicsnoise.h"
 #include "physics/livewater.h"
 #include "physics/watervelocityfield.h"
+#include "physics/watervolumes.h"
 #include "physics/charactervirtualdiagnostics.h"
 #include "physics/navmesh.h"
 #include "physics/fracture.h"
@@ -210,6 +211,8 @@ class DynamicWorld final {
     void           advanceWater(const Tempest::Vec3& camera, uint64_t tickCount, std::vector<LiveWater::Body>&& characters);
     void           setWaterVelocityField(std::shared_ptr<const WaterVelocityField> field);
     WaterVelocityField::Sample waterVelocityAt(const Tempest::Vec3& posCm, float levelCm) const;
+    WaterVolumes&       waterVolumes() { return waterVolumes_; }
+    const WaterVolumes& waterVolumes() const { return waterVolumes_; }
     void           setItemWakeEnabled(bool enabled);
     void           setItemDeepestContactEnabled(bool enabled);
     void           setRagdollBirthGuardEnabled(bool enabled);
@@ -559,6 +562,7 @@ class DynamicWorld final {
     void           emitBreakNoise(const BodyData& body, const Tempest::Vec3& center);
     void           syncFragments(BodyData& body);
     void           cleanupFragments(BodyData& body);
+    WaterVolumes                      waterVolumes_;
     std::unique_ptr<CollisionWorld>    world;
     std::unique_ptr<ItemTrace>         itemTrace;
     std::unique_ptr<Cloth>             clothWorld;

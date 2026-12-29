@@ -448,6 +448,7 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules,
       modLoadWarning = "Save warning: " + std::to_string(missingArchetypes.size()) + " missing mod archetype(s)";
   }
 
+  loadWaterOverrides(fin);
   if(true) {
     // A pre-existing single-world object array must keep its original indices.
     const bool paired=fin.entrySize(("worlds/"+wname+"/regional-vobs").c_str()).has_value();
@@ -455,6 +456,7 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules,
       Gothic::inst().setLoadingProgress(int(v*0.55));
       },paired)));
     wrld->load(fin);
+    applyWaterOverridesForWorld(*wrld);
     if(wrld->hasJoinedPass() && !fin.entrySize(("worlds/"+wname+"/regional-rooms").c_str()))
       modkit::RpgWorldStartup::restoreNeighbourRooms(*wrld,startupFlags(modRuntime.stateStore()));
     if(wrld->hasJoinedPass() && !fin.entrySize(("worlds/"+wname+"/regional-routines").c_str()))
@@ -613,6 +615,8 @@ void GameSession::saveState(Serialize& fout,std::string_view name,const Pixmap* 
 
   wrld->saveSnapshot(fout);
   wrld->saveSocietyProjection(fout);
+  syncActiveWorldWaterOverrides();
+  saveWaterOverrides(fout);
   Gothic::inst().setLoadingProgress(60);
 
   if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
@@ -928,6 +932,7 @@ bool GameSession::previewModReload(std::string& report) {
 void GameSession::setWorld(std::unique_ptr<World> &&w) {
   BodyController::reset("world_changed");
   if(wrld) {
+    syncActiveWorldWaterOverrides();
     if(!isWorldKnown(wrld->name()))
       visitedWorlds.emplace_back(*wrld);
     }
@@ -943,6 +948,7 @@ void GameSession::setWorld(std::unique_ptr<World> &&w) {
 std::unique_ptr<World> GameSession::clearWorld() {
   BodyController::reset("world_changed");
   if(wrld) {
+    syncActiveWorldWaterOverrides();
     if(!isWorldKnown(wrld->name())) {
       visitedWorlds.emplace_back(*wrld);
       }
@@ -1490,6 +1496,7 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
   probeT = LoadProbe::now();
   if(!wss.isEmpty())
     wss.restore(*wrld);
+  applyWaterOverridesForWorld(*wrld);
   if(LoadProbe::enabled())
     LoadProbe::mark("change_restore_state",LoadProbe::msSince(probeT),"bytes="+std::to_string(wss.storedBytes()));
 
@@ -1763,5 +1770,208 @@ void GameSession::initScripts(bool firstTime, std::string_view entryWaypoint, bo
     } else {
     script.stop();
     wrld->resetPositionToTA(!firstTime);
+    }
+  }
+
+std::string GameSession::canonicalWorldKey(std::string_view worldRef) const {
+  return modkit::canonicalWorldKey(modRegistry, worldRef);
+  }
+
+const modkit::WaterOverrideState* GameSession::findWaterOverrides(std::string_view worldRef) const {
+  const std::string key = canonicalWorldKey(worldRef);
+  if(key.empty())
+    return nullptr;
+  if(const auto it = waterOverrides.find(key); it != waterOverrides.end())
+    return &it->second;
+  return nullptr;
+  }
+
+bool GameSession::setWaterBodyOverride(std::string_view worldRef, const modkit::WaterBodyOverride& ov) {
+  const std::string key = canonicalWorldKey(worldRef);
+  if(key.empty() || ov.id.empty())
+    return false;
+  if(ov.reset)
+    return resetWaterBodyOverride(key, ov.id);
+  if(!ov.persistent)
+    return clearWaterBodyOverride(key, ov.id);
+
+  auto& state = waterOverrides[key];
+  for(auto& existing : state.bodies) {
+    if(existing.id == ov.id) {
+      existing.reset      = false;
+      existing.persistent = true;
+      if(ov.hasLevel)     { existing.hasLevel = true; existing.level = ov.level; }
+      if(ov.hasViscosity) { existing.hasViscosity = true; existing.viscosity = ov.viscosity; }
+      if(ov.hasFlow)      { existing.hasFlow = true; existing.flow = ov.flow; }
+      return true;
+      }
+    }
+  modkit::WaterBodyOverride copy = ov;
+  copy.reset      = false;
+  copy.persistent = true;
+  state.bodies.push_back(std::move(copy));
+  return true;
+  }
+
+bool GameSession::setWaterPortOverride(std::string_view worldRef, const modkit::WaterPortOverride& ov) {
+  const std::string key = canonicalWorldKey(worldRef);
+  if(key.empty() || ov.id.empty())
+    return false;
+  if(!ov.persistent) {
+    auto it = waterOverrides.find(key);
+    if(it == waterOverrides.end())
+      return true;
+    auto& ports = it->second.ports;
+    ports.erase(std::remove_if(ports.begin(), ports.end(), [&](const modkit::WaterPortOverride& p) {
+      return p.id == ov.id && p.isSink == ov.isSink;
+      }), ports.end());
+    if(it->second.empty())
+      waterOverrides.erase(it);
+    return true;
+    }
+
+  auto& state = waterOverrides[key];
+  for(auto& existing : state.ports) {
+    if(existing.id == ov.id && existing.isSink == ov.isSink) {
+      existing.persistent = true;
+      if(ov.hasEnabled) { existing.hasEnabled = true; existing.enabled = ov.enabled; }
+      if(ov.hasRate)    { existing.hasRate = true; existing.rate = ov.rate; }
+      if(ov.hasFlow)    { existing.hasFlow = true; existing.flow = ov.flow; }
+      if(ov.hasRadius)  { existing.hasRadius = true; existing.radius = ov.radius; }
+      return true;
+      }
+    }
+  modkit::WaterPortOverride copy = ov;
+  copy.persistent = true;
+  state.ports.push_back(std::move(copy));
+  return true;
+  }
+
+bool GameSession::resetWaterBodyOverride(std::string_view worldRef, std::string_view bodyId) {
+  const std::string key = canonicalWorldKey(worldRef);
+  if(key.empty() || bodyId.empty())
+    return false;
+  auto& state = waterOverrides[key];
+  for(auto& existing : state.bodies) {
+    if(existing.id == bodyId) {
+      existing.hasLevel     = false;
+      existing.level        = 0.f;
+      existing.hasViscosity = false;
+      existing.viscosity    = 1.f;
+      existing.hasFlow      = false;
+      existing.flow         = modkit::Vec3f{};
+      existing.persistent   = false;
+      existing.reset        = true;
+      return true;
+      }
+    }
+  modkit::WaterBodyOverride tombstone;
+  tombstone.id    = std::string(bodyId);
+  tombstone.reset = true;
+  state.bodies.push_back(std::move(tombstone));
+  return true;
+  }
+
+bool GameSession::clearWaterBodyOverride(std::string_view worldRef, std::string_view bodyId) {
+  const std::string key = canonicalWorldKey(worldRef);
+  if(key.empty() || bodyId.empty())
+    return false;
+  auto it = waterOverrides.find(key);
+  if(it == waterOverrides.end())
+    return true;
+  auto& bodies = it->second.bodies;
+  bodies.erase(std::remove_if(bodies.begin(), bodies.end(), [&](const modkit::WaterBodyOverride& b) {
+    return b.id == bodyId;
+    }), bodies.end());
+  if(it->second.empty())
+    waterOverrides.erase(it);
+  return true;
+  }
+
+void GameSession::syncActiveWorldWaterOverrides() {
+  if(wrld == nullptr)
+    return;
+  const std::string key = canonicalWorldKey(wrld->name());
+  if(key.empty())
+    return;
+  auto active = wrld->exportPersistentWaterState();
+  if(active.empty())
+    waterOverrides.erase(key);
+  else
+    waterOverrides[key] = std::move(active);
+  }
+
+void GameSession::applyWaterOverridesForWorld(World& world) const {
+  const std::string key = canonicalWorldKey(world.name());
+  if(key.empty())
+    return;
+  if(const auto it = waterOverrides.find(key); it != waterOverrides.end())
+    world.applyWaterOverrides(it->second);
+  }
+
+void GameSession::saveWaterOverrides(SaveArchive& fout) const {
+  if(waterOverrides.empty())
+    return;
+  fout.setEntry("game/water-overrides");
+  fout.write(uint32_t(0x314F5747u), uint16_t(1u), uint32_t(waterOverrides.size())); // "GWO1", schema 1
+  for(const auto& [worldKey, state] : waterOverrides) {
+    fout.write(worldKey, uint32_t(state.bodies.size()));
+    for(const auto& b : state.bodies) {
+      fout.write(b.id, b.hasLevel, b.level, b.hasViscosity, b.viscosity,
+                 b.hasFlow, Tempest::Vec3(b.flow.x, b.flow.y, b.flow.z),
+                 b.persistent, b.reset);
+      }
+    fout.write(uint32_t(state.ports.size()));
+    for(const auto& p : state.ports) {
+      fout.write(p.id, p.isSink, p.hasEnabled, p.enabled, p.hasRate, p.rate,
+                 p.hasFlow, Tempest::Vec3(p.flow.x, p.flow.y, p.flow.z),
+                 p.hasRadius, p.radius, p.persistent);
+      }
+    }
+  }
+
+void GameSession::loadWaterOverrides(SaveArchive& fin) {
+  waterOverrides.clear();
+  if(!fin.setEntry("game/water-overrides"))
+    return;
+  try {
+    uint32_t magic = 0;
+    uint16_t schema = 0;
+    uint32_t worldCount = 0;
+    fin.read(magic, schema, worldCount);
+    if(magic != 0x314F5747u || schema != 1u)
+      return;
+    for(uint32_t wi = 0; wi < worldCount; ++wi) {
+      std::string worldKey;
+      uint32_t bodyCount = 0;
+      fin.read(worldKey, bodyCount);
+      modkit::WaterOverrideState state;
+      state.bodies.reserve(bodyCount);
+      for(uint32_t bi = 0; bi < bodyCount; ++bi) {
+        modkit::WaterBodyOverride b;
+        Tempest::Vec3 fl{};
+        fin.read(b.id, b.hasLevel, b.level, b.hasViscosity, b.viscosity,
+                 b.hasFlow, fl, b.persistent, b.reset);
+        b.flow = modkit::Vec3f{fl.x, fl.y, fl.z};
+        state.bodies.push_back(std::move(b));
+        }
+      uint32_t portCount = 0;
+      fin.read(portCount);
+      state.ports.reserve(portCount);
+      for(uint32_t pi = 0; pi < portCount; ++pi) {
+        modkit::WaterPortOverride p;
+        Tempest::Vec3 fl{};
+        fin.read(p.id, p.isSink, p.hasEnabled, p.enabled, p.hasRate, p.rate,
+                 p.hasFlow, fl, p.hasRadius, p.radius, p.persistent);
+        p.flow = modkit::Vec3f{fl.x, fl.y, fl.z};
+        state.ports.push_back(std::move(p));
+        }
+      if(!worldKey.empty() && !state.empty())
+        waterOverrides[std::move(worldKey)] = std::move(state);
+      }
+    }
+  catch(const std::exception& e) {
+    Tempest::Log::e("water overrides load: ", e.what());
+    waterOverrides.clear();
     }
   }

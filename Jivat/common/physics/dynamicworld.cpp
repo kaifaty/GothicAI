@@ -219,6 +219,7 @@ DynamicWorld::DynamicWorld(PhysicsHost* owner, const asset::WorldMesh& worldMesh
 DynamicWorld::DynamicWorld(PhysicsHost* owner, const StaticCollision::Input& input, const asset::WorldMesh* originalCloth,
                            const StaticCollision::Cache* cache) {
   world.reset(new CollisionWorld(owner));
+  world->setWaterVolumes(&waterVolumes_);
   host=owner;
   if(owner!=nullptr)
     splitStaticTriangles=Settings::getI("GAME","static_collision_split")!=0;
@@ -426,7 +427,8 @@ DynamicWorld::RayWaterResult DynamicWorld::waterRay(const Tempest::Vec3& from, f
 
 bool DynamicWorld::mayMeetWater(float x, float z, float minY) const {
   const auto* terrain=world->terrainQueries();
-  return waterMap==nullptr || waterMap->mayMeet(x,z,minY) || (terrain && terrain->neighbourCovers(x,z));
+  return waterMap==nullptr || waterMap->mayMeet(x,z,minY) || (terrain && terrain->neighbourCovers(x,z)) ||
+         waterVolumes_.mayMeet(x,z,minY);
   }
 
 DynamicWorld::RayWaterResult DynamicWorld::implWaterRay(const Tempest::Vec3& from, float stepHeight, uint32_t solidMask) const {
@@ -465,19 +467,41 @@ DynamicWorld::RayWaterResult DynamicWorld::implWaterRay(const Tempest::Vec3& fro
       level = hit.point.y;
     }
 
+  std::optional<float> staticWaterY;
   if(level) {
     const float waterY = *level;
     const auto cave=world->rayCast(from,Tempest::Vec3(to.x,std::max(waterY,from.y),to.z),
                                    solidMask!=0 ? solidMask : visualMask,false);
     // The ice floats on the water it covers: below it is water, not a cave.
-    if(cave.hasHit && cave.point.y<waterY && (cave.body==nullptr || cave.body->ptrType()!=P_IceSlab)) {
-      ret.wdepth = -std::numeric_limits<float>::infinity();
-      ret.hasCol = false;
-      } else {
-      ret.wdepth = waterY;
-      ret.hasCol = true;
+    if(!cave.hasHit || cave.point.y>=waterY || (cave.body!=nullptr && cave.body->ptrType()==P_IceSlab))
+      staticWaterY = waterY;
+    }
+
+  std::optional<float> volumeWaterY;
+  if(!waterVolumes_.empty()) {
+    const auto volHit = waterVolumes_.surfaceAt(from.x,from.y,from.z,stepHeight);
+    if(volHit.insideHoriz && volHit.surfaceY>=sFrom.y) {
+      bool occluded = false;
+      if(from.y < volHit.floorY - stepHeight) {
+        const auto cave=world->rayCast(from,Tempest::Vec3(to.x,std::max(volHit.surfaceY,from.y),to.z),
+                                       solidMask!=0 ? solidMask : visualMask,false);
+        occluded = cave.hasHit && cave.point.y<volHit.surfaceY &&
+                   (cave.body==nullptr || cave.body->ptrType()!=P_IceSlab);
+        }
+      if(!occluded)
+        volumeWaterY = volHit.surfaceY;
       }
-    return ret;
+    }
+
+  if(staticWaterY && volumeWaterY) {
+    ret.wdepth = std::max(*staticWaterY, *volumeWaterY);
+    ret.hasCol = true;
+    } else if(staticWaterY) {
+    ret.wdepth = *staticWaterY;
+    ret.hasCol = true;
+    } else if(volumeWaterY) {
+    ret.wdepth = *volumeWaterY;
+    ret.hasCol = true;
     }
 
   return ret;
@@ -723,7 +747,16 @@ void DynamicWorld::askWater(const Tempest::Vec3& pos) const {
   }
 
 uint32_t DynamicWorld::waterRevision(const Tempest::Vec3& pos) const {
-  return liveWater ? liveWater->revision(pos.x,pos.z) : 0u;
+  const uint32_t liveRev = liveWater ? liveWater->revision(pos.x,pos.z) : 0u;
+  const uint64_t volRev  = waterVolumes_.revision();
+  if(volRev == 0)
+    return liveRev;
+  uint64_t rev = uint64_t(liveRev);
+  rev ^= volRev + 0x9e3779b97f4a7c15ull + (rev << 6) + (rev >> 2);
+  uint32_t folded = uint32_t(rev ^ (rev >> 32));
+  if(folded == 0)
+    folded = 1u;
+  return folded;
   }
 
 void DynamicWorld::advanceWater(const Tempest::Vec3& camera, uint64_t tickCount, std::vector<LiveWater::Body>&& characters) {
@@ -917,6 +950,7 @@ void DynamicWorld::tick(uint64_t dt, bool deferCloth) {
   if(stream && stream->dirty) stream->refresh();
   if(auto* terrain=world->terrainQueries())
     terrain->servicePending();
+  waterVolumes_.step(float(dt) * 0.001f);
   if(host!=nullptr) {
     world->setBodyImpactEnabled(Settings::physicsFlags().bodyImpactDamage);
     bodies->refreshWindSettings();

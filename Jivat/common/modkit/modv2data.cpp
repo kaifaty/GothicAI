@@ -6,7 +6,10 @@
 #include <rapidjson/document.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <limits>
+#include <unordered_set>
 
 namespace modkit {
 
@@ -171,17 +174,42 @@ uint32_t readJsonTagMask(const rapidjson::Value& obj, const char* key) {
 
 // std::filesystem::path::stem() without the path: findWorldByFile() runs every frame and must not allocate.
 std::string_view fileStem(std::string_view p) {
-#if defined(_WIN32)
-  constexpr std::string_view separators = "/\\:";
-#else
-  constexpr std::string_view separators = "/";
-#endif
+  constexpr std::string_view separators = "/\\";
   if(const auto sep = p.find_last_of(separators); sep != std::string_view::npos)
     p.remove_prefix(sep + 1u);
   const auto dot = p.rfind('.');
   if(dot == std::string_view::npos || dot == 0u || p == "..")
     return p;
   return p.substr(0, dot);
+  }
+
+bool readFiniteFloat(const rapidjson::Value& val, float& out) {
+  if(!val.IsNumber())
+    return false;
+  const double d = val.GetDouble();
+  if(!std::isfinite(d) || std::abs(d) > double(std::numeric_limits<float>::max()))
+    return false;
+  out = float(d);
+  return true;
+  }
+
+bool isFiniteVec3(const Vec3f& v) noexcept {
+  return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+  }
+
+bool readFiniteVec3(const rapidjson::Value& val, Vec3f& out) {
+  if(!readVec3(val, out))
+    return false;
+  return isFiniteVec3(out);
+  }
+
+float waterBodyVerticalHalfSpan(const WaterBodyDef& b) noexcept {
+  switch(b.shape) {
+    case WaterBodyShape::Box:      return b.halfExtents.y;
+    case WaterBodyShape::Cylinder: return b.halfHeight;
+    case WaterBodyShape::Sphere:   return b.radius;
+    }
+  return 0.f;
   }
 
 bool parseSpellDamageType(const rapidjson::Value& val, SpellDef& def, std::string& error) {
@@ -689,7 +717,8 @@ const StatusEffectDef* ContentRegistry::findStatusEffect(std::string_view canoni
   return it != statusesById.end() ? &it->second : nullptr;
   }
 
-bool ContentRegistry::loadV2DataDoc(const std::string& modId, const void* docPtr, std::string& error) {
+bool ContentRegistry::loadV2DataDoc(const std::string& modId, const void* docPtr, std::string& error,
+                                    std::string_view filePath) {
   if(docPtr == nullptr) {
     error = "Invalid v2 data JSON for mod '" + modId + "'";
     return false;
@@ -706,13 +735,17 @@ bool ContentRegistry::loadV2DataDoc(const std::string& modId, const void* docPtr
       error = "Field 'worlds' must be an array";
       return false;
       }
-    for(const auto& wVal : wIt->value.GetArray()) {
+    const auto worldsArr = wIt->value.GetArray();
+    for(rapidjson::SizeType wIdx = 0; wIdx < worldsArr.Size(); ++wIdx) {
+      const auto& wVal = worldsArr[wIdx];
       if(!wVal.IsObject()) {
         error = "World entry must be an object";
         return false;
         }
       WorldDef def;
       def.ownerMod      = modId;
+      def.sourceFile    = std::string(filePath);
+      def.sourceIndex   = size_t(wIdx);
       def.id            = strOf(wVal, "id");
       def.worldFile     = strOf(wVal, "world_file");
       def.contentDir    = strOf(wVal, "content_dir");
@@ -847,6 +880,54 @@ bool ContentRegistry::loadV2DataDoc(const std::string& modId, const void* docPtr
           if(!mp.mobId.empty())
             def.mobs.push_back(std::move(mp));
           }
+        }
+      if(auto it = wVal.FindMember("water"); it != wVal.MemberEnd()) {
+        const std::string wPrefix = "worlds[" + std::to_string(wIdx) + "].water";
+        if(!it->value.IsObject()) {
+          error = detail::formatWaterError(filePath, wPrefix, "must be an object");
+          return false;
+          }
+        const auto& waterObj = it->value;
+        if(auto bIt = waterObj.FindMember("bodies"); bIt != waterObj.MemberEnd()) {
+          const std::string bodiesPrefix = wPrefix + ".bodies";
+          if(!bIt->value.IsArray()) {
+            error = detail::formatWaterError(filePath, bodiesPrefix, "must be an array");
+            return false;
+            }
+          const auto arr = bIt->value.GetArray();
+          def.water.bodies.reserve(arr.Size());
+          for(rapidjson::SizeType bIdx = 0; bIdx < arr.Size(); ++bIdx) {
+            WaterBodyDef body{};
+            const std::string elemPrefix = bodiesPrefix + "[" + std::to_string(bIdx) + "]";
+            if(!detail::parseWaterBodyDef(&arr[bIdx], body, elemPrefix, filePath, error))
+              return false;
+            def.water.bodies.push_back(std::move(body));
+            }
+          }
+        auto parsePorts = [&](const char* key, std::vector<WaterPortDef>& outPorts) -> bool {
+          auto pIt = waterObj.FindMember(key);
+          if(pIt == waterObj.MemberEnd())
+            return true;
+          const std::string portsPrefix = wPrefix + "." + key;
+          if(!pIt->value.IsArray()) {
+            error = detail::formatWaterError(filePath, portsPrefix, "must be an array");
+            return false;
+            }
+          const auto arr = pIt->value.GetArray();
+          outPorts.reserve(arr.Size());
+          for(rapidjson::SizeType pIdx = 0; pIdx < arr.Size(); ++pIdx) {
+            WaterPortDef port{};
+            const std::string elemPrefix = portsPrefix + "[" + std::to_string(pIdx) + "]";
+            if(!detail::parseWaterPortDef(&arr[pIdx], port, elemPrefix, filePath, error))
+              return false;
+            outPorts.push_back(std::move(port));
+            }
+          return true;
+          };
+        if(!parsePorts("sources", def.water.sources) || !parsePorts("sinks", def.water.sinks))
+          return false;
+        if(!detail::validateWorldWaterDef(def.water, size_t(wIdx), filePath, error))
+          return false;
         }
       if(auto it = wVal.FindMember("disabled"); it != wVal.MemberEnd() && it->value.IsBool())
         def.disabled = it->value.GetBool();
@@ -1974,6 +2055,8 @@ bool ContentRegistry::validateV2Freeze(std::string& error) const {
   for(const auto& [id, w] : worldsById) {
     if(w.disabled)
       continue;
+    if(!detail::validateWorldWaterDef(w.water, w.sourceIndex, w.sourceFile, error))
+      return false;
     for(const auto& sp : w.spawns) {
       if(findNpc(sp.npcId) == nullptr) {
         error = "World '" + id + "' spawn references unknown NPC '" + sp.npcId + "'";
@@ -2024,5 +2107,441 @@ void ContentRegistry::clearV2() {
   rulesWasPatched     = false;
   rulesProgWasPatched = false;
   }
+
+std::string canonicalWorldKey(const ContentRegistry& reg, std::string_view worldRef) {
+  if(worldRef.empty())
+    return {};
+  const WorldDef* def = reg.findWorld(worldRef);
+  if(def == nullptr)
+    def = reg.findWorldByFile(worldRef);
+
+  std::string_view ref = worldRef;
+  if(def != nullptr) {
+    ref = !def->worldFile.empty() ? std::string_view(def->worldFile) : std::string_view(def->id);
+    }
+
+  const bool isDriveLetter =
+      (ref.size() >= 3 && std::isalpha(static_cast<unsigned char>(ref[0])) && ref[1] == ':' &&
+       (ref[2] == '\\' || ref[2] == '/'));
+  if(!isDriveLetter) {
+    if(const size_t colon = ref.find(':'); colon != std::string_view::npos)
+      ref.remove_prefix(colon + 1);
+    }
+
+  if(const size_t slash = ref.find_last_of("/\\"); slash != std::string_view::npos)
+    ref.remove_prefix(slash + 1);
+
+  if(ref.size() >= 4 && detail::eqIgnoreCase(ref.substr(ref.size() - 4), ".zen"))
+    ref.remove_suffix(4);
+
+  return detail::toUpperAscii(ref);
+  }
+
+namespace detail {
+
+bool isValidWaterId(std::string_view id) noexcept {
+  if(id.empty())
+    return false;
+  for(const char c : id) {
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                    c == '_' || c == '.' || c == ':' || c == '-';
+    if(!ok)
+      return false;
+    }
+  return true;
+  }
+
+bool parseWaterBodyShape(std::string_view raw, WaterBodyShape& out) noexcept {
+  if(raw == "box")      { out = WaterBodyShape::Box; return true; }
+  if(raw == "cylinder") { out = WaterBodyShape::Cylinder; return true; }
+  if(raw == "sphere")   { out = WaterBodyShape::Sphere; return true; }
+  return false;
+  }
+
+std::string formatWaterError(std::string_view filePath, std::string_view fieldPath, std::string_view reason) {
+  std::string msg;
+  if(!filePath.empty()) {
+    msg.append(filePath);
+    msg.append(": ");
+    }
+  msg.append(fieldPath);
+  msg.append(": ");
+  msg.append(reason);
+  return msg;
+  }
+
+bool parseWaterBodyDef(const void* jsonValPtr, WaterBodyDef& out, std::string_view fieldPrefix,
+                       std::string_view filePath, std::string& error) {
+  if(jsonValPtr == nullptr) {
+    error = formatWaterError(filePath, fieldPrefix, "must be an object");
+    return false;
+    }
+  const auto& obj = *static_cast<const rapidjson::Value*>(jsonValPtr);
+  if(!obj.IsObject()) {
+    error = formatWaterError(filePath, fieldPrefix, "must be an object");
+    return false;
+    }
+
+  WaterBodyDef b;
+  if(auto it = obj.FindMember("id"); it == obj.MemberEnd() || !it->value.IsString()) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".id", "must be a non-empty string");
+    return false;
+    } else {
+    b.id.assign(it->value.GetString(), it->value.GetStringLength());
+    if(!isValidWaterId(b.id)) {
+      error = formatWaterError(filePath, std::string(fieldPrefix) + ".id", "invalid water body id '" + b.id + "'");
+      return false;
+      }
+    }
+
+  if(auto it = obj.FindMember("shape"); it == obj.MemberEnd() || !it->value.IsString()) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".shape", "must be 'box', 'cylinder', or 'sphere'");
+    return false;
+    } else {
+    const std::string_view s(it->value.GetString(), it->value.GetStringLength());
+    if(!parseWaterBodyShape(s, b.shape)) {
+      error = formatWaterError(filePath, std::string(fieldPrefix) + ".shape", "unknown water body shape '" + std::string(s) + "'");
+      return false;
+      }
+    }
+
+  if(auto it = obj.FindMember("center"); it == obj.MemberEnd() || !readFiniteVec3(it->value, b.center)) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".center", "must be a finite vec3");
+    return false;
+    }
+
+  if(auto it = obj.FindMember("half_extents"); it != obj.MemberEnd()) {
+    if(!readFiniteVec3(it->value, b.halfExtents)) {
+      error = formatWaterError(filePath, std::string(fieldPrefix) + ".half_extents", "must be a finite vec3");
+      return false;
+      }
+    b.hasHalfExtents = true;
+    }
+  if(auto it = obj.FindMember("radius"); it != obj.MemberEnd()) {
+    if(!readFiniteFloat(it->value, b.radius)) {
+      error = formatWaterError(filePath, std::string(fieldPrefix) + ".radius", "must be a finite number");
+      return false;
+      }
+    b.hasRadius = true;
+    }
+  if(auto it = obj.FindMember("half_height"); it != obj.MemberEnd()) {
+    if(!readFiniteFloat(it->value, b.halfHeight)) {
+      error = formatWaterError(filePath, std::string(fieldPrefix) + ".half_height", "must be a finite number");
+      return false;
+      }
+    b.hasHalfHeight = true;
+    }
+
+  if(auto it = obj.FindMember("default_level"); it != obj.MemberEnd()) {
+    if(!readFiniteFloat(it->value, b.defaultLevel)) {
+      error = formatWaterError(filePath, std::string(fieldPrefix) + ".default_level", "must be a finite number");
+      return false;
+      }
+    b.hasDefaultLevel = true;
+    }
+  if(auto it = obj.FindMember("level"); it != obj.MemberEnd()) {
+    if(!readFiniteFloat(it->value, b.level)) {
+      error = formatWaterError(filePath, std::string(fieldPrefix) + ".level", "must be a finite number");
+      return false;
+      }
+    b.hasLevel = true;
+    }
+
+  if(!b.hasDefaultLevel && !b.hasLevel) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".default_level",
+                             "either 'default_level' or 'level' is required");
+    return false;
+    }
+  if(!b.hasDefaultLevel)
+    b.defaultLevel = b.level;
+  if(!b.hasLevel)
+    b.level = b.defaultLevel;
+
+  const float halfSpan = waterBodyVerticalHalfSpan(b);
+  if(auto it = obj.FindMember("min_level"); it != obj.MemberEnd()) {
+    if(!readFiniteFloat(it->value, b.minLevel)) {
+      error = formatWaterError(filePath, std::string(fieldPrefix) + ".min_level", "must be a finite number");
+      return false;
+      }
+    b.hasMinLevel = true;
+    } else {
+    b.minLevel = b.center.y - halfSpan;
+    }
+
+  if(auto it = obj.FindMember("max_level"); it != obj.MemberEnd()) {
+    if(!readFiniteFloat(it->value, b.maxLevel)) {
+      error = formatWaterError(filePath, std::string(fieldPrefix) + ".max_level", "must be a finite number");
+      return false;
+      }
+    b.hasMaxLevel = true;
+    } else {
+    b.maxLevel = b.center.y + halfSpan;
+    }
+
+  if(auto it = obj.FindMember("viscosity"); it != obj.MemberEnd()) {
+    if(!readFiniteFloat(it->value, b.viscosity)) {
+      error = formatWaterError(filePath, std::string(fieldPrefix) + ".viscosity", "must be a finite number");
+      return false;
+      }
+    }
+  if(auto it = obj.FindMember("recovery_rate"); it != obj.MemberEnd()) {
+    if(!readFiniteFloat(it->value, b.recoveryRate)) {
+      error = formatWaterError(filePath, std::string(fieldPrefix) + ".recovery_rate", "must be a finite number");
+      return false;
+      }
+    }
+  if(auto it = obj.FindMember("flow"); it != obj.MemberEnd()) {
+    if(!readFiniteVec3(it->value, b.flow)) {
+      error = formatWaterError(filePath, std::string(fieldPrefix) + ".flow", "must be a finite vec3");
+      return false;
+      }
+    }
+  if(auto it = obj.FindMember("persistent"); it != obj.MemberEnd()) {
+    if(!it->value.IsBool()) {
+      error = formatWaterError(filePath, std::string(fieldPrefix) + ".persistent", "must be a boolean");
+      return false;
+      }
+    b.persistent = it->value.GetBool();
+    }
+
+  if(!validateWaterBodyDef(b, fieldPrefix, filePath, error))
+    return false;
+  out = std::move(b);
+  return true;
+  }
+
+bool parseWaterPortDef(const void* jsonValPtr, WaterPortDef& out, std::string_view fieldPrefix,
+                       std::string_view filePath, std::string& error) {
+  if(jsonValPtr == nullptr) {
+    error = formatWaterError(filePath, fieldPrefix, "must be an object");
+    return false;
+    }
+  const auto& obj = *static_cast<const rapidjson::Value*>(jsonValPtr);
+  if(!obj.IsObject()) {
+    error = formatWaterError(filePath, fieldPrefix, "must be an object");
+    return false;
+    }
+
+  WaterPortDef p;
+  if(auto it = obj.FindMember("id"); it == obj.MemberEnd() || !it->value.IsString()) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".id", "must be a non-empty string");
+    return false;
+    } else {
+    p.id.assign(it->value.GetString(), it->value.GetStringLength());
+    if(!isValidWaterId(p.id)) {
+      error = formatWaterError(filePath, std::string(fieldPrefix) + ".id", "invalid water port id '" + p.id + "'");
+      return false;
+      }
+    }
+
+  if(auto it = obj.FindMember("body_id"); it == obj.MemberEnd() || !it->value.IsString() || it->value.GetStringLength() == 0) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".body_id", "must be a non-empty string");
+    return false;
+    } else {
+    p.bodyId.assign(it->value.GetString(), it->value.GetStringLength());
+    }
+
+  if(auto it = obj.FindMember("pos"); it == obj.MemberEnd() || !readFiniteVec3(it->value, p.pos)) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".pos", "must be a finite vec3");
+    return false;
+    }
+
+  if(auto it = obj.FindMember("radius"); it == obj.MemberEnd() || !readFiniteFloat(it->value, p.radius)) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".radius", "must be a finite number");
+    return false;
+    }
+  if(auto it = obj.FindMember("rate"); it == obj.MemberEnd() || !readFiniteFloat(it->value, p.rate)) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".rate", "must be a finite number");
+    return false;
+    }
+  if(auto it = obj.FindMember("flow"); it != obj.MemberEnd()) {
+    if(!readFiniteVec3(it->value, p.flow)) {
+      error = formatWaterError(filePath, std::string(fieldPrefix) + ".flow", "must be a finite vec3");
+      return false;
+      }
+    }
+  if(auto it = obj.FindMember("enabled"); it != obj.MemberEnd()) {
+    if(!it->value.IsBool()) {
+      error = formatWaterError(filePath, std::string(fieldPrefix) + ".enabled", "must be a boolean");
+      return false;
+      }
+    p.enabled = it->value.GetBool();
+    }
+  if(auto it = obj.FindMember("persistent"); it != obj.MemberEnd()) {
+    if(!it->value.IsBool()) {
+      error = formatWaterError(filePath, std::string(fieldPrefix) + ".persistent", "must be a boolean");
+      return false;
+      }
+    p.persistent = it->value.GetBool();
+    }
+
+  if(!validateWaterPortDef(p, fieldPrefix, filePath, error))
+    return false;
+  out = std::move(p);
+  return true;
+  }
+
+bool validateWaterBodyDef(const WaterBodyDef& b, std::string_view fieldPrefix,
+                          std::string_view filePath, std::string& error) {
+  if(!isValidWaterId(b.id)) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".id", "invalid water body id '" + b.id + "'");
+    return false;
+    }
+  if(!isFiniteVec3(b.center)) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".center", "must be finite");
+    return false;
+    }
+  switch(b.shape) {
+    case WaterBodyShape::Box:
+      if(!b.hasHalfExtents) {
+        error = formatWaterError(filePath, std::string(fieldPrefix) + ".half_extents", "required for shape 'box'");
+        return false;
+        }
+      if(!isFiniteVec3(b.halfExtents) || b.halfExtents.x <= 0.f || b.halfExtents.y <= 0.f || b.halfExtents.z <= 0.f) {
+        error = formatWaterError(filePath, std::string(fieldPrefix) + ".half_extents", "components must be finite and > 0");
+        return false;
+        }
+      break;
+    case WaterBodyShape::Cylinder:
+      if(!b.hasRadius) {
+        error = formatWaterError(filePath, std::string(fieldPrefix) + ".radius", "required for shape 'cylinder'");
+        return false;
+        }
+      if(!std::isfinite(b.radius) || b.radius <= 0.f) {
+        error = formatWaterError(filePath, std::string(fieldPrefix) + ".radius", "must be finite and > 0");
+        return false;
+        }
+      if(!b.hasHalfHeight) {
+        error = formatWaterError(filePath, std::string(fieldPrefix) + ".half_height", "required for shape 'cylinder'");
+        return false;
+        }
+      if(!std::isfinite(b.halfHeight) || b.halfHeight <= 0.f) {
+        error = formatWaterError(filePath, std::string(fieldPrefix) + ".half_height", "must be finite and > 0");
+        return false;
+        }
+      break;
+    case WaterBodyShape::Sphere:
+      if(!b.hasRadius) {
+        error = formatWaterError(filePath, std::string(fieldPrefix) + ".radius", "required for shape 'sphere'");
+        return false;
+        }
+      if(!std::isfinite(b.radius) || b.radius <= 0.f) {
+        error = formatWaterError(filePath, std::string(fieldPrefix) + ".radius", "must be finite and > 0");
+        return false;
+        }
+      break;
+    }
+
+  if(!b.hasDefaultLevel && !b.hasLevel) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".default_level",
+                             "either 'default_level' or 'level' is required");
+    return false;
+    }
+  if(!std::isfinite(b.minLevel)) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".min_level", "must be finite");
+    return false;
+    }
+  if(!std::isfinite(b.maxLevel)) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".max_level", "must be finite");
+    return false;
+    }
+  if(b.maxLevel < b.minLevel) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".max_level", "must be >= min_level");
+    return false;
+    }
+  if(!std::isfinite(b.defaultLevel) || b.defaultLevel < b.minLevel || b.defaultLevel > b.maxLevel) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".default_level",
+                             "must be within [min_level, max_level]");
+    return false;
+    }
+  if(!std::isfinite(b.level) || b.level < b.minLevel || b.level > b.maxLevel) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".level",
+                             "must be within [min_level, max_level]");
+    return false;
+    }
+  if(!std::isfinite(b.viscosity) || b.viscosity < 0.f) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".viscosity", "must be >= 0");
+    return false;
+    }
+  if(!std::isfinite(b.recoveryRate) || b.recoveryRate < 0.f) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".recovery_rate", "must be >= 0");
+    return false;
+    }
+  if(!isFiniteVec3(b.flow)) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".flow", "must be finite");
+    return false;
+    }
+  return true;
+  }
+
+bool validateWaterPortDef(const WaterPortDef& p, std::string_view fieldPrefix,
+                          std::string_view filePath, std::string& error) {
+  if(!isValidWaterId(p.id)) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".id", "invalid water port id '" + p.id + "'");
+    return false;
+    }
+  if(p.bodyId.empty()) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".body_id", "must be a non-empty string");
+    return false;
+    }
+  if(!isFiniteVec3(p.pos)) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".pos", "must be finite");
+    return false;
+    }
+  if(!std::isfinite(p.radius) || p.radius <= 0.f) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".radius", "must be > 0");
+    return false;
+    }
+  if(!std::isfinite(p.rate) || p.rate < 0.f) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".rate", "must be >= 0");
+    return false;
+    }
+  if(!isFiniteVec3(p.flow)) {
+    error = formatWaterError(filePath, std::string(fieldPrefix) + ".flow", "must be finite");
+    return false;
+    }
+  return true;
+  }
+
+bool validateWorldWaterDef(const WorldWaterDef& w, size_t worldIdx,
+                           std::string_view filePath, std::string& error) {
+  const std::string wPrefix = "worlds[" + std::to_string(worldIdx) + "].water";
+  std::unordered_set<std::string_view> bodyIds;
+  bodyIds.reserve(w.bodies.size());
+  for(size_t i = 0; i < w.bodies.size(); ++i) {
+    const auto& b = w.bodies[i];
+    const std::string prefix = wPrefix + ".bodies[" + std::to_string(i) + "]";
+    if(!validateWaterBodyDef(b, prefix, filePath, error))
+      return false;
+    if(!bodyIds.insert(b.id).second) {
+      error = formatWaterError(filePath, prefix + ".id", "duplicate water body id '" + b.id + "'");
+      return false;
+      }
+    }
+
+  auto validatePortList = [&](const std::vector<WaterPortDef>& ports, std::string_view kind) -> bool {
+    std::unordered_set<std::string_view> portIds;
+    portIds.reserve(ports.size());
+    for(size_t i = 0; i < ports.size(); ++i) {
+      const auto& p = ports[i];
+      const std::string prefix = wPrefix + "." + std::string(kind) + "[" + std::to_string(i) + "]";
+      if(!validateWaterPortDef(p, prefix, filePath, error))
+        return false;
+      if(!portIds.insert(p.id).second) {
+        error = formatWaterError(filePath, prefix + ".id", "duplicate water port id '" + p.id + "'");
+        return false;
+        }
+      if(bodyIds.find(p.bodyId) == bodyIds.end()) {
+        error = formatWaterError(filePath, prefix + ".body_id", "unknown water body '" + p.bodyId + "'");
+        return false;
+        }
+      }
+    return true;
+    };
+
+  return validatePortList(w.sources, "sources") && validatePortList(w.sinks, "sinks");
+  }
+
+} // namespace detail
 
 } // namespace modkit

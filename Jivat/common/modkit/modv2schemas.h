@@ -166,6 +166,82 @@ struct CombatArcheryTuningDef final {
   float limbDamage   = 0.6f;
   };
 
+enum class WaterBodyShape : uint8_t { Box, Cylinder, Sphere };
+
+struct WaterBodyDef final {
+  std::string    id;
+  WaterBodyShape shape        = WaterBodyShape::Box;
+  Vec3f          center{};
+  Vec3f          halfExtents{};
+  float          radius       = 0.f;
+  float          halfHeight   = 0.f;
+  float          defaultLevel = 0.f;
+  float          level        = 0.f;
+  float          minLevel     = 0.f;
+  float          maxLevel     = 0.f;
+  float          viscosity    = 1.f;
+  float          recoveryRate = 25.f;
+  Vec3f          flow{};
+  bool           persistent      = false;
+  bool           hasHalfExtents  = false;
+  bool           hasRadius       = false;
+  bool           hasHalfHeight   = false;
+  bool           hasDefaultLevel = false;
+  bool           hasLevel        = false;
+  bool           hasMinLevel     = false;
+  bool           hasMaxLevel     = false;
+  };
+
+struct WaterPortDef final {
+  std::string id;
+  std::string bodyId;
+  Vec3f       pos{};
+  float       radius     = 0.f;
+  float       rate       = 0.f;
+  Vec3f       flow{};
+  bool        enabled    = true;
+  bool        persistent = false;
+  };
+
+struct WorldWaterDef final {
+  std::vector<WaterBodyDef> bodies;
+  std::vector<WaterPortDef> sources;
+  std::vector<WaterPortDef> sinks;
+  };
+
+struct WaterBodyOverride final {
+  std::string id;
+  bool        hasLevel     = false;
+  float       level        = 0.f;
+  bool        hasViscosity = false;
+  float       viscosity    = 1.f;
+  bool        hasFlow      = false;
+  Vec3f       flow{};
+  bool        persistent   = false;
+  bool        reset        = false;
+  };
+
+struct WaterPortOverride final {
+  std::string id;
+  bool        isSink     = false;
+  bool        hasEnabled = false;
+  bool        enabled    = true;
+  bool        hasRate    = false;
+  float       rate       = 0.f;
+  bool        hasFlow    = false;
+  Vec3f       flow{};
+  bool        hasRadius  = false;
+  float       radius     = 0.f;
+  bool        persistent = false;
+  };
+
+struct WaterOverrideState final {
+  std::vector<WaterBodyOverride> bodies;
+  std::vector<WaterPortOverride> ports;
+
+  bool empty() const noexcept { return bodies.empty() && ports.empty(); }
+  };
+
 struct WorldDef final {
   std::string                       id;           // canonical "ns:world"
   std::string                       worldFile;    // e.g. "meadow.zen"
@@ -185,6 +261,9 @@ struct WorldDef final {
   NavTolerancesDef                  navTolerances{};
   std::vector<WorldMobRoutineDef>   mobRoutines;
   std::vector<WorldRoomGuildDef>    roomGuilds;
+  WorldWaterDef                     water;
+  std::string                       sourceFile;
+  size_t                            sourceIndex = 0;
   bool                              disabled = false;
   std::string                       ownerMod;
   };

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import math
 import re
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -161,17 +162,20 @@ def _validate_node(
             errors.append(f"{label}: {path}: value {val!r} does not match pattern {pattern!r}")
 
     if isinstance(val, (int, float)) and not isinstance(val, bool):
+        if isinstance(val, float) and not math.isfinite(val):
+            errors.append(f"{label}: {path}: value {val} must be finite")
+            return
         minimum = schema.get("minimum")
-        if isinstance(minimum, (int, float)) and val < minimum:
+        if isinstance(minimum, (int, float)) and not isinstance(minimum, bool) and val < minimum:
             errors.append(f"{label}: {path}: value {val} is less than minimum {minimum}")
         maximum = schema.get("maximum")
-        if isinstance(maximum, (int, float)) and val > maximum:
+        if isinstance(maximum, (int, float)) and not isinstance(maximum, bool) and val > maximum:
             errors.append(f"{label}: {path}: value {val} exceeds maximum {maximum}")
         ex_min = schema.get("exclusiveMinimum")
-        if isinstance(ex_min, (int, float)) and val <= ex_min:
+        if isinstance(ex_min, (int, float)) and not isinstance(ex_min, bool) and val <= ex_min:
             errors.append(f"{label}: {path}: value {val} must be > {ex_min}")
         ex_max = schema.get("exclusiveMaximum")
-        if isinstance(ex_max, (int, float)) and val >= ex_max:
+        if isinstance(ex_max, (int, float)) and not isinstance(ex_max, bool) and val >= ex_max:
             errors.append(f"{label}: {path}: value {val} must be < {ex_max}")
 
     if isinstance(val, list):
@@ -388,6 +392,237 @@ def resolve_data_schemas(rel_posix: str, payload: Any, index: dict[str, Any]) ->
     return matched
 
 
+def _is_finite_number(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
+
+
+def _extract_vec3(
+    val: Any,
+    path: str,
+    label: str,
+    errors: list[str],
+    *,
+    positive: bool = False,
+) -> tuple[float, float, float] | None:
+    if isinstance(val, list):
+        if len(val) != 3:
+            return None
+        coords: list[float] = []
+        ok = True
+        for idx, comp in enumerate(val):
+            if isinstance(comp, (int, float)) and not isinstance(comp, bool):
+                fval = float(comp)
+                if not math.isfinite(fval):
+                    errors.append(f"{label}: {path}[{idx}]: value {comp} must be finite")
+                    ok = False
+                elif positive and fval <= 0.0:
+                    errors.append(f"{label}: {path}[{idx}]: value {comp} must be > 0")
+                    ok = False
+                else:
+                    coords.append(fval)
+            else:
+                ok = False
+        return (coords[0], coords[1], coords[2]) if ok and len(coords) == 3 else None
+
+    if isinstance(val, dict):
+        coords_map: dict[str, float] = {}
+        ok = True
+        for axis in ("x", "y", "z"):
+            if axis not in val:
+                ok = False
+                continue
+            comp = val[axis]
+            if isinstance(comp, (int, float)) and not isinstance(comp, bool):
+                fval = float(comp)
+                if not math.isfinite(fval):
+                    errors.append(f"{label}: {path}.{axis}: value {comp} must be finite")
+                    ok = False
+                elif positive and fval <= 0.0:
+                    errors.append(f"{label}: {path}.{axis}: value {comp} must be > 0")
+                    ok = False
+                else:
+                    coords_map[axis] = fval
+            else:
+                ok = False
+        if ok and len(coords_map) == 3:
+            return (coords_map["x"], coords_map["y"], coords_map["z"])
+    return None
+
+
+def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> list[str]:
+    if not isinstance(payload, dict):
+        return []
+    worlds = payload.get("worlds")
+    if not isinstance(worlds, list):
+        return []
+
+    errors: list[str] = []
+    for w_idx, world in enumerate(worlds):
+        if not isinstance(world, dict) or "water" not in world:
+            continue
+        water = world["water"]
+        if not isinstance(water, dict):
+            continue
+        water_path = f"$.worlds[{w_idx}].water"
+
+        body_ids: set[str] = set()
+        bodies = water.get("bodies", [])
+        if isinstance(bodies, list):
+            for b_idx, body in enumerate(bodies):
+                if not isinstance(body, dict):
+                    continue
+                b_path = f"{water_path}.bodies[{b_idx}]"
+                bid = body.get("id")
+                if isinstance(bid, str) and bid:
+                    if bid in body_ids:
+                        errors.append(f"{label}: {b_path}.id: duplicate water body id '{bid}'")
+                    else:
+                        body_ids.add(bid)
+
+                shape = body.get("shape")
+                center_vec = (
+                    _extract_vec3(body["center"], f"{b_path}.center", label, errors)
+                    if "center" in body
+                    else None
+                )
+                half_extents_vec = (
+                    _extract_vec3(body["half_extents"], f"{b_path}.half_extents", label, errors, positive=True)
+                    if "half_extents" in body
+                    else None
+                )
+                if "flow" in body:
+                    _extract_vec3(body["flow"], f"{b_path}.flow", label, errors)
+
+                for pos_key in ("radius", "half_height"):
+                    if pos_key in body:
+                        num = body[pos_key]
+                        if isinstance(num, (int, float)) and not isinstance(num, bool):
+                            if not math.isfinite(float(num)):
+                                errors.append(f"{label}: {b_path}.{pos_key}: value {num} must be finite")
+                            elif num <= 0:
+                                errors.append(f"{label}: {b_path}.{pos_key}: value {num} must be > 0")
+
+                for nonneg_key in ("viscosity", "recovery_rate"):
+                    if nonneg_key in body:
+                        num = body[nonneg_key]
+                        if isinstance(num, (int, float)) and not isinstance(num, bool):
+                            if not math.isfinite(float(num)):
+                                errors.append(f"{label}: {b_path}.{nonneg_key}: value {num} must be finite")
+                            elif num < 0:
+                                errors.append(f"{label}: {b_path}.{nonneg_key}: value {num} must be >= 0")
+
+                for lvl_key in ("default_level", "level", "min_level", "max_level"):
+                    if lvl_key in body:
+                        num = body[lvl_key]
+                        if isinstance(num, (int, float)) and not isinstance(num, bool) and not math.isfinite(float(num)):
+                            errors.append(f"{label}: {b_path}.{lvl_key}: value {num} must be finite")
+
+                if shape == "box" and "half_extents" not in body:
+                    errors.append(f"{label}: {b_path}.half_extents: required for shape 'box'")
+                elif shape == "cylinder":
+                    if "radius" not in body:
+                        errors.append(f"{label}: {b_path}.radius: required for shape 'cylinder'")
+                    if "half_height" not in body:
+                        errors.append(f"{label}: {b_path}.half_height: required for shape 'cylinder'")
+                elif shape == "sphere" and "radius" not in body:
+                    errors.append(f"{label}: {b_path}.radius: required for shape 'sphere'")
+
+                has_default = "default_level" in body
+                has_level = "level" in body
+                if not has_default and not has_level:
+                    errors.append(
+                        f"{label}: {b_path}.default_level: at least one of 'default_level' or 'level' is required"
+                    )
+
+                vertical_half_span: float | None = None
+                if shape == "box" and half_extents_vec is not None:
+                    vertical_half_span = half_extents_vec[1]
+                elif shape == "cylinder" and _is_finite_number(body.get("half_height")) and body["half_height"] > 0:
+                    vertical_half_span = float(body["half_height"])
+                elif shape == "sphere" and _is_finite_number(body.get("radius")) and body["radius"] > 0:
+                    vertical_half_span = float(body["radius"])
+
+                min_lvl: float | None = None
+                if "min_level" in body:
+                    if _is_finite_number(body["min_level"]):
+                        min_lvl = float(body["min_level"])
+                elif center_vec is not None and vertical_half_span is not None:
+                    min_lvl = center_vec[1] - vertical_half_span
+
+                max_lvl: float | None = None
+                if "max_level" in body:
+                    if _is_finite_number(body["max_level"]):
+                        max_lvl = float(body["max_level"])
+                elif center_vec is not None and vertical_half_span is not None:
+                    max_lvl = center_vec[1] + vertical_half_span
+
+                default_lvl = (
+                    float(body["default_level"])
+                    if _is_finite_number(body.get("default_level"))
+                    else (float(body["level"]) if not has_default and _is_finite_number(body.get("level")) else None)
+                )
+                level_lvl = (
+                    float(body["level"])
+                    if _is_finite_number(body.get("level"))
+                    else (float(body["default_level"]) if not has_level and _is_finite_number(body.get("default_level")) else None)
+                )
+
+                if min_lvl is not None and max_lvl is not None:
+                    if max_lvl < min_lvl:
+                        errors.append(f"{label}: {b_path}.max_level: must be >= min_level ({min_lvl})")
+                    else:
+                        if has_default and default_lvl is not None and (default_lvl < min_lvl or default_lvl > max_lvl):
+                            errors.append(
+                                f"{label}: {b_path}.default_level: value {default_lvl} must be in [{min_lvl}, {max_lvl}]"
+                            )
+                        if has_level and level_lvl is not None and (level_lvl < min_lvl or level_lvl > max_lvl):
+                            errors.append(
+                                f"{label}: {b_path}.level: value {level_lvl} must be in [{min_lvl}, {max_lvl}]"
+                            )
+
+        for kind_key, singular in (("sources", "source"), ("sinks", "sink")):
+            ports = water.get(kind_key, [])
+            if not isinstance(ports, list):
+                continue
+            port_ids: set[str] = set()
+            for p_idx, port in enumerate(ports):
+                if not isinstance(port, dict):
+                    continue
+                p_path = f"{water_path}.{kind_key}[{p_idx}]"
+                pid = port.get("id")
+                if isinstance(pid, str) and pid:
+                    if pid in port_ids:
+                        errors.append(f"{label}: {p_path}.id: duplicate water {singular} id '{pid}'")
+                    else:
+                        port_ids.add(pid)
+                body_ref = port.get("body_id")
+                if isinstance(body_ref, str):
+                    if not body_ref:
+                        errors.append(f"{label}: {p_path}.body_id: must not be empty")
+                    elif body_ref not in body_ids:
+                        errors.append(f"{label}: {p_path}.body_id: unknown water body '{body_ref}'")
+                if "pos" in port:
+                    _extract_vec3(port["pos"], f"{p_path}.pos", label, errors)
+                if "flow" in port:
+                    _extract_vec3(port["flow"], f"{p_path}.flow", label, errors)
+                if "radius" in port:
+                    r_val = port["radius"]
+                    if isinstance(r_val, (int, float)) and not isinstance(r_val, bool):
+                        if not math.isfinite(float(r_val)):
+                            errors.append(f"{label}: {p_path}.radius: value {r_val} must be finite")
+                        elif r_val <= 0:
+                            errors.append(f"{label}: {p_path}.radius: value {r_val} must be > 0")
+                if "rate" in port:
+                    rate_val = port["rate"]
+                    if isinstance(rate_val, (int, float)) and not isinstance(rate_val, bool):
+                        if not math.isfinite(float(rate_val)):
+                            errors.append(f"{label}: {p_path}.rate: value {rate_val} must be finite")
+                        elif rate_val < 0:
+                            errors.append(f"{label}: {p_path}.rate: value {rate_val} must be >= 0")
+
+    return errors
+
+
 def validate_catalog_schema(
     data: Any,
     *,
@@ -437,6 +672,8 @@ def validate_mod_schemas(
                 errors.extend(
                     validate_with_schema_file(payload, srel, label=str(target), schemas_dir=schemas_dir)
                 )
+            if "data/worlds.schema.json" in schema_rels:
+                errors.extend(_validate_world_water_semantics(payload, str(target)))
 
     # 2. Manifest-declared patches/*.json
     patches_list = manifest.get("patches", [])
