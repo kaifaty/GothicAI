@@ -156,6 +156,7 @@
 | [Repetitiveness of stand stop frames](../../reports/engine/2026-11-10-still-shots-repeat/README.md) | why two `streaming-shots` runs of one binary diverged in 1920×1080: SSAO phase by frame, two VSM shader errors (order of threads), second frame state from waiting for streaming; what's left to do, how to compare couples | measurement report |
 | [Relief map selection](../../reports/engine/2026-12-28-world-relief/materials.md) | Scan controls, synthetic candidates, physical scale and DDS verification. |
 | [Regional relief staging](../../reports/engine/2026-12-28-world-relief/staging.md) | Source and palette choices, texture sharing, packaging and rollback. |
+| [Projected shading cost](../../reports/engine/2026-12-28-world-relief/projection.md) | Matched Khorinis views, GPU frame distributions, streaming and close-up limits. |
 | [World relief inventory](../../reports/engine/2026-12-28-world-relief/README.md) | Three-region area, shared texture keys, boundary risks and silhouette priorities. |
 | [Rock profile](../../reports/engine/2026-12-28-world-relief/profile.md) | Local edge selection, contour limits and walkability of the bandit arch. |
 | [Grass fringe shadow](../../reports/engine/2026-12-28-world-relief/shadow.md) | Depth, sunlight and movement checks on the Khorinis ledge. |
