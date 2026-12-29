@@ -2686,6 +2686,8 @@ int main() {
           shared.config.social.privateHiring = hiring;
           auto family = Society::makeSim(shared,cfg);
           family.flows.resize(shared.npcs.size());
+          family.pantryTrial = true;
+          family.soloPantry = true;
           auto& stock = family.s.social;
           const auto daily = [&] {
             stock.nextDailyAt = Society::detail::toSimTime(family.s.now);
@@ -2728,6 +2730,20 @@ int main() {
           check(!stock.pool(5) && !stock.pool(6) && stock.gold[5]==3 && stock.gold[6]==27 &&
                 stock.foodStock[5]==2 && !stock.foodStock[6] && !Society::takeHomeRation(family,6),
                 "withdrawal splits the purse and leaves the odd ration with the remaining member");
+          check(family.flows[5].splitFood==1 && family.flows[6].splitFood==0 &&
+                family.flows[5].splitGold==3 && family.flows[6].splitGold==3 &&
+                family.flows[5].homeFoodIn==2 && family.flows[6].homeFoodIn==1 &&
+                diner.flows[5].splitGold==0,"a property return is distinct from a meal withdrawal");
+          Society::detail::socialOnNeedFilled(family,6,field,3600);
+          check(stock.foodStock[6]==2 && family.flows[6].soloWork==1 && !family.flows[6].homeWork &&
+                family.flows[6].foodMade==2 && !family.flows[6].harvested && !family.flows[6].workPay &&
+                stock.gold[6]==27,"a newly single worker keeps the two portions instead of selling or earning wages");
+          Society::upsertRelation(family,6,5,100,+120,+80,0);
+          daily();
+          check(stock.homes[5].partner==6 && stock.homes[5].food==2 && stock.foodStock[5]==1 &&
+                stock.foodStock[6]==1 && family.flows[6].homeJoined==2 && family.flows[6].homeLeft==1 &&
+                stock.gold[5]+stock.gold[6]+stock.homes[5].gold==30,
+                "rejoining pools one existing portion per partner and preserves total money");
 
           if(hiring) {
             auto loss = Society::makeSim(shared,cfg);
@@ -2807,6 +2823,94 @@ int main() {
           const auto sell = Society::SocialAction::TradeSellGoods;
           const auto field = uint16_t(std::find(market.stateNames.begin(),market.stateNames.end(),"ZS_PICK_FP")-
                                       market.stateNames.begin());
+          if(!reserve) {
+            auto shift = town;
+            auto& ledger = shift.s.social;
+            ledger.goodsStock[5] = ledger.foodCargo[5] = 1;
+            const auto wallet = ledger.gold[5];
+            actAtShop(shift,sell,uint8_t(Society::HireBase+bid));
+            check(ledger.privateJobs.empty(),"a delivery contract excludes workers with unsold cargo");
+            shift.fieldShift = true;
+            actAtShop(shift,sell,uint8_t(Society::HireBase+bid));
+            check(ledger.privateJobs.count(5) && ledger.gold[5]==wallet && !shift.flows[0].orderPaid,
+                  "a funded field shift accepts a loaded worker without an advance");
+            shift.s.now += 20*60;
+            Society::detail::socialOnNeedFilled(shift,5,field,20*60);
+            Society::detail::socialOnNeedFilled(shift,5,field,20*60);
+            auto interrupted = shift;
+            Society::syncActor(interrupted,0,{1,true});
+            check(interrupted.s.social.privateJobs.empty() && interrupted.s.social.gold[5]==wallet+bid/3 &&
+                  interrupted.flows[5].jobCoinIn==bid/3 && interrupted.flows[0].orderPaid==bid/3 &&
+                  interrupted.flows[0].orderRefund==2*bid-bid/3 && interrupted.s.social.foodCargo[5]==1,
+                  "closure pays overlapping minutes once and refunds unused escrow");
+            shift.s.now += 40*60;
+            Society::detail::socialOnNeedFilled(shift,5,field,40*60);
+            check(ledger.privateJobs.empty() && ledger.hiredWorker.empty() && ledger.merchantFood.at(0)==2 &&
+                  ledger.supply.at(0).remaining==1 && shift.flows[5].jobDone==1 && ledger.gold[5]==wallet+bid,
+                  "one hour stocks the employer and pays the worker before any delivery or resale");
+            actAtShop(shift,sell,Society::DeliverJob);
+            check(shift.flows[0].orderPaid==bid && shift.flows[5].jobCoinIn==bid && !shift.flows[5].workPay &&
+                  ledger.foodCargo[5]==1 && ledger.goodsStock[5]==1 && ledger.merchantFood.at(0)==2,
+                  "a stale delivery cannot spend personal cargo or collect a second payment");
+            // Same prepaid hour, with zero, one or two ready portions in the quote.
+            for(uint8_t portions=0; portions<=2; ++portions) {
+              auto village = market;
+              auto& terms = village.config.social;
+              terms.uniformStart = true;
+              terms.startFood = 2;
+              terms.foodLifetime = 3*3600;
+              auto paid = Society::makeSim(village,cfg);
+              paid.fieldShift = paid.matchedPay = true;
+              paid.shiftRations = portions;
+              paid.flows.resize(village.npcs.size());
+              auto& stocks = paid.s.social;
+              const int rate = 2*terms.baseMealPrice;
+              const auto hire = uint8_t(Society::HireBase+rate);
+              const int opening = stocks.gold[5];
+              paid.s.now += 3600;
+              Society::detail::onSocialEvent(paid,0);
+              check(paid.flows[0].orderLocked==2*rate,"every payment form backs both hours with the same budget");
+              if(portions==2) {
+                auto shortShop = paid;
+                Society::detail::takeFood(shortShop,Society::FoodStore::Personal,0);
+                --shortShop.s.social.foodStock[0];
+                actAtShop(shortShop,sell,hire);
+                check(shortShop.s.social.privateJobs.empty() && shortShop.s.social.foodStock[0]==1 &&
+                      shortShop.shiftEscrow.empty(),"one portion cannot fund a two-portion job");
+                }
+              actAtShop(paid,sell,hire);
+              check(stocks.privateJobs.count(5) && stocks.foodStock[0]==2-portions && stocks.foodStock[5]==2,
+                    "reserve the promised portions without advancing wages");
+              if(portions==2) {
+                auto stopped = paid;
+                Society::syncActor(stopped,0,{1,true});
+                check(stopped.shiftEscrow.empty() && stopped.s.social.foodStock[0]==2 &&
+                      stopped.flows[0].orderRefund==2*rate,"cancelling before work releases cash and food");
+                auto partial = paid;
+                partial.s.now += 45*60;
+                Society::detail::socialOnNeedFilled(partial,5,field,45*60);
+                Society::syncActor(partial,0,{1,true});
+                check(partial.s.social.foodStock[0]==1 && partial.s.social.foodStock[5]==3 &&
+                      partial.s.social.gold[5]==opening+3 && !partial.flows[5].harvested &&
+                      partial.shiftEscrow.empty(),"three quarters of an hour pay one portion and three coins");
+                auto aged = paid;
+                aged.s.now = village.startTime()+terms.foodLifetime;
+                Society::detail::expireFood(aged);
+                Society::detail::socialOnNeedFilled(aged,5,field,3600);
+                check(aged.s.social.foodStock[5]==0 && aged.s.social.gold[5]==opening+rate &&
+                      aged.shiftEscrow.empty(),"expired wages are replaced from reserved coins");
+                Society::validateFoodDates(aged.s.social,aged.s.now,terms.foodLifetime);
+                }
+              paid.s.now += 3600;
+              Society::detail::socialOnNeedFilled(paid,5,field,3600);
+              const int coins = rate-portions*terms.baseMealPrice;
+              check(stocks.gold[5]==opening+coins && stocks.foodStock[5]==2+portions &&
+                    paid.flows[5].jobFoodIn==portions && paid.flows[0].jobFoodOut==portions &&
+                    paid.flows[0].orderPaid==coins && stocks.merchantFood.at(0)==2 &&
+                    paid.shiftEscrow.empty(),"each payment mix buys one harvest and pays the same total value");
+              Society::validateFoodDates(stocks,paid.s.now,terms.foodLifetime);
+              }
+            }
           for(int lot=0; lot<2; ++lot) {
             actAtShop(town,sell,uint8_t(Society::HireBase+bid));
             check(store.privateJobs.count(5)==1,"sign a funded order");
@@ -3003,6 +3107,26 @@ int main() {
                 f.jobFoodIn==scenario && f.jobFoodIn==jobs.flows[0].jobFoodOut &&
                 f.learned==1 && ledger.careers[5].experience==2,"settle agreed terms once and gain experience");
           }
+        {
+          auto village = Society::makeSim(wMage,cfg);
+          village.flows.resize(wMage.npcs.size());
+          auto& stock = village.s.social;
+          village.exportBudget = 6;
+          stock.goodsStock[5] = stock.foodCargo[5] = 3;
+          stock.foodStock[5] = 2;
+          stock.gold[5] = 0;
+          village.s.now = wMage.startTime()+7*Society::DaySeconds;
+          Society::detail::onSocialEvent(village,0);
+          const auto& sales = village.flows[5];
+          check(!village.exportBudget && stock.gold[5]==6 && sales.exportRevenue==6 && sales.goodsRevenue==6 &&
+                sales.exportLots==1 && sales.goodsSold==1 && !sales.cargoSold && sales.cargoSpoiled==1 &&
+                stock.foodCargo[5]==1 && stock.goodsStock[5]==1 && stock.foodStock[5]==2,
+                "collection pays once for raw surplus before ordinary spoilage");
+          stock.goodsStock[5] = stock.foodCargo[5] = 3;
+          village.s.now += 7*Society::DaySeconds;
+          Society::detail::onSocialEvent(village,0);
+          check(stock.foodCargo[5]==2 && sales.exportLots==1,"an empty outside purse cannot buy another lot");
+        }
         auto replacement = Society::makeSim(wMage,cfg);
         replacement.flows.resize(wMage.npcs.size());
         for(auto shop:{0u,1u})
@@ -3714,6 +3838,28 @@ int main() {
                                       dated.stateNames.begin());
           const auto first = dated.startTime()+Society::DaySeconds-1;
           const auto second = first+1800;
+          {
+            auto solo = town;
+            solo.pantryTrial = true;
+            solo.soloPantry = true;
+            solo.s.social.homes.resize(dated.npcs.size());
+            solo.flows.resize(dated.npcs.size());
+            solo.s.now = first;
+            auto shortVisit = solo;
+            Society::detail::socialOnNeedFilled(shortVisit,2,field,3599);
+            check(!shortVisit.flows[2].soloWork && !shortVisit.s.social.foodStock[2],
+                  "a short field visit cannot fill a personal pantry");
+            Society::detail::socialOnNeedFilled(solo,2,field,3600);
+            solo.s.now += 3600;
+            Society::detail::socialOnNeedFilled(solo,2,field,3600);
+            check(solo.flows[2].soloWork==1 && solo.s.social.foodStock[2]==2 && solo.flows[2].harvested>0,
+                  "once stocked, the grower can harvest for sale again");
+            solo.s.now = first+policy.foodLifetime;
+            Society::detail::expireFood(solo);
+            check(!solo.s.social.foodStock[2] && solo.flows[2].foodSpoiled==2 && solo.s.social.foodCargo[2]>0,
+                  "personal portions expire without removing the younger crop");
+            Society::validateFoodDates(solo.s.social,solo.s.now,policy.foodLifetime);
+          }
           town.s.now = first;
           Society::detail::socialOnNeedFilled(town,2,field,1800);
           ++town.s.now;
@@ -3721,6 +3867,48 @@ int main() {
           town.s.now = second;
           Society::detail::socialOnNeedFilled(town,2,field,1800);
           check(food.foodCargo[2]==2,"the daily tick must preserve the previous harvest");
+          {
+            auto cook = town;
+            cook.cooking.resize(dated.npcs.size());
+            cook.flows.resize(dated.npcs.size());
+            auto& pantry = cook.s.social;
+            const auto hearth = dated.npcs.startPoint[2];
+            cook.s.place[2] = hearth;
+            check(Society::detail::canCook(cook,2,hearth,60) &&
+                  !Society::detail::canCook(cook,2,dated.npcs.startPoint[0],60),
+                  "only the grower's own hearth accepts the harvest");
+            cook.s.pointUse[hearth] = 1;
+            check(!Society::detail::canCook(cook,2,hearth,60),"an occupied hearth cannot be booked twice");
+            cook.s.pointUse[hearth] = 0;
+            pantry.privateJobs[2] = {0,2,cook.s.now+7200,1};
+            check(!Society::detail::canCook(cook,2,hearth,60),"a contracted harvest belongs to the order");
+            pantry.privateJobs.clear();
+            Society::detail::beginCooking(cook,2,60);
+            cook.s.now += 60;
+            Society::detail::finishCooking(cook,2,false);
+            check(pantry.foodCargo[2]==2 && !pantry.foodStock[2] && !cook.flows[2].cooked,
+                  "interrupted cooking leaves the lot intact");
+            auto delayed = cook;
+            delayed.s.now = first+policy.foodLifetime-3630;
+            check(Society::detail::canCook(delayed,2,hearth,0) && !Society::detail::canCook(delayed,2,hearth,60),
+                  "the oldest lot must last through travel and cooking");
+            Society::detail::beginCooking(delayed,2,0);
+            delayed.s.now = first+policy.foodLifetime;
+            Society::detail::expireFood(delayed);
+            Society::detail::finishCooking(delayed,2,true);
+            check(delayed.s.social.foodCargo[2]==1 && !delayed.s.social.foodStock[2] && !delayed.flows[2].cooked,
+                  "a lot lost in transit cannot be replaced with a younger one");
+            Society::detail::beginCooking(cook,2,0);
+            cook.s.now += 3600;
+            const auto goods = pantry.goodsStock[2];
+            Society::detail::finishCooking(cook,2,true);
+            const auto& portions = pantry.foodDates.at({Store::Personal,2});
+            check(cook.flows[2].cooked==1 && pantry.goodsStock[2]+1==goods && pantry.foodCargo[2]==1 &&
+                  pantry.foodStock[2]==2 && portions.size()==2 && portions.front().born==first &&
+                  portions.back().born==first && pantry.foodDates.at({Store::Cargo,2}).front().born==second,
+                  "one harvest becomes two portions without resetting their age");
+            Society::validateFoodDates(pantry,cook.s.now,policy.foodLifetime);
+          }
           trade(town,2,0,Action::TradeSellGoods,0);
           check(food.merchantFood[0]==2 && food.foodDates.at({Store::Shelf,0}).at(1).born==first &&
                 food.foodDates.at({Store::Cargo,2}).at(0).born==second,

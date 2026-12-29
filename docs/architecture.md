@@ -70,8 +70,9 @@ NPC resumes its routine. After authenticating a returning participant, call
 current party explicitly. The server returns a new input source, or zero for
 unknown participants, unavailable bodies, occupied slots and duplicate joins.
 
-`GameSession::HeroStorage` appends a versioned roster to `game/session` only
-when participants exist. Each record holds the participant, party, NPC entity
+`GameSession::HeroStorage` writes the roster version and count in `game/session`
+only when participants exist. The loader cross-checks both against the separate
+`game/participants` entry. Each record holds the participant, party, NPC entity
 ID and whether the NPC was controlled. The world serializes each body and its
 inventory once. The package owns scoped state, quests and facts. AI Bridge
 records the memory branch and sequence when installed. Loading forks the

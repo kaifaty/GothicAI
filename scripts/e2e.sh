@@ -764,6 +764,9 @@ fi
 START_ARGS=(-nomenu)
 if [ -n "${SAVE:-}" ]; then
   mkdir -p "$LOG_DIR/world-components"
+  if [[ -d "$SAVE.regions" && ! -L "$SAVE.regions" ]]; then
+    rsync -rt --exclude='*/' -- "$SAVE.regions/" "$LOG_DIR/world-components/save_slot_1.sav.regions/"
+  fi
   cp "$SAVE" "$LOG_DIR/world-components/save_slot_1.sav"
   START_ARGS=(-save 1)
 fi

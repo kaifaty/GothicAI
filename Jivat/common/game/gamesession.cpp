@@ -177,18 +177,23 @@ void GameSession::HeroStorage::writeRoster(Serialize& out, const Roster& roster,
   if(roster.empty())
     return;
   out.write(uint32_t(1),uint32_t(roster.size()));
+  out.setEntry("game/participants");
   for(const auto& [id,member]:roster)
     out.write(id,member.party,member.body.raw,uint8_t(world.activeActor(member.body)->isPlayer()));
   }
 
 auto GameSession::HeroStorage::readRoster(Serialize& in, std::vector<modkit::EntityId>& connected) -> Roster {
   Roster roster;
-  if(in.remainingBytes()==0)
-    return roster; // Original session layout, without a multiplayer suffix.
+  // Cross-check the session header with a separate entry so losing either is detectable.
+  if(in.remainingBytes()==0 && !in.entrySize("game/participants"))
+    return roster;
+  if(in.remainingBytes()!=2*sizeof(uint32_t))
+    throw std::runtime_error("Invalid server roster format");
   uint32_t version=0, count=0;
   in.read(version,count);
   constexpr size_t recordSize = 2*sizeof(uint32_t)+sizeof(uint64_t)+sizeof(uint8_t);
-  if(version!=1 || !count || in.remainingBytes()!=uint64_t(count)*recordSize)
+  if(version!=1 || !count || in.entrySize("game/participants")!=uint64_t(count)*recordSize ||
+     !in.setEntry("game/participants"))
     throw std::runtime_error("Invalid server roster format");
   std::set<modkit::EntityId> bodies;
   for(uint32_t i=0;i<count;++i) {
@@ -599,10 +604,8 @@ void GameSession::saveState(Serialize& fout,std::string_view name,const Pixmap* 
   saveCamera(fout,cam ? cam->saveState() : Camera::SaveState{});
   Gothic::inst().setLoadingProgress(5);
 
-  for(auto& i:visitedWorlds) {
-    fout.setEntry("worlds/",i.name);
+  for(const auto& i:visitedWorlds)
     i.save(fout);
-    }
   Gothic::inst().setLoadingProgress(25);
 
   wrld->saveSnapshot(fout);
@@ -1399,7 +1402,7 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
   if(LoadProbe::enabled()) {
     size_t stored = 0;
     for(auto& i:visitedWorlds)
-      stored += i.storage.size();
+      stored += i.storedBytes();
     LoadProbe::mark("change_store_old",LoadProbe::msSince(probeT),"stored_bytes="+std::to_string(stored));
     }
 
@@ -1423,13 +1426,10 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
   setWorld(std::move(ret));
 
   probeT = LoadProbe::now();
-  if(!wss.isEmpty()) {
-    Tempest::MemReader rd {wss.storage.data(),wss.storage.size()};
-    Serialize          fin{rd};
-    wrld->load(fin);
-    }
+  if(!wss.isEmpty())
+    wss.restore(*wrld);
   if(LoadProbe::enabled())
-    LoadProbe::mark("change_restore_state",LoadProbe::msSince(probeT),"bytes="+std::to_string(wss.storage.size()));
+    LoadProbe::mark("change_restore_state",LoadProbe::msSince(probeT),"bytes="+std::to_string(wss.storedBytes()));
 
   // Hero placement uses the frame's waypoint namespace. Entry scripts keep the original name.
   const auto target=wrld->portalTarget(destination,wayPoint);
@@ -1692,7 +1692,7 @@ void GameSession::initScripts(bool firstTime, std::string_view entryWaypoint, bo
     script.stop();
     LoadProbe::Startup::Scope placementProbe(LoadProbe::Startup::NpcPlacement);
     LoadProbe::Startup::Detail::Scope placement("placement_phase");
-    wrld->resetPositionToTA();
+    wrld->resetPositionToTA(!firstTime);
     modkit::RpgWorldStartup::applyOverrides(*wrld, res);
     placement.stop();
     mr->startupFloor().end();
@@ -1700,6 +1700,6 @@ void GameSession::initScripts(bool firstTime, std::string_view entryWaypoint, bo
       wrld->logStartupFloorDigest();
     } else {
     script.stop();
-    wrld->resetPositionToTA();
+    wrld->resetPositionToTA(!firstTime);
     }
   }

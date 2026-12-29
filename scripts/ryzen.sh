@@ -1890,6 +1890,9 @@ PATHPY
   rsync -a -- "$BENCH_SCENARIO" "$RYZEN_HOST:$REMOTE/inputs/$RUN/"
   if [[ -z "${WORLD:-}" ]]; then
     [[ -f "$SAVE" ]] || { echo "Missing SAVE: $SAVE" >&2; exit 2; }
+    if [[ -d "$SAVE.regions" && ! -L "$SAVE.regions" ]]; then
+      rsync -rt --exclude='*/' -- "$SAVE.regions/" "$RYZEN_HOST:$REMOTE/inputs/$RUN/SAVE.regions/"
+    fi
     rsync -a -- "$SAVE" "$RYZEN_HOST:$REMOTE/inputs/$RUN/SAVE"
     ENV_ARGS+=("SAVE=$STATE/inputs/$RUN/SAVE")
   fi
@@ -1942,6 +1945,9 @@ fi
 for name in SAVE VOICE_FILE; do
   if [[ -n "${!name:-}" ]]; then
     [[ -f "${!name}" ]] || { echo "Missing $name: ${!name}" >&2; exit 2; }
+    if [[ "$name" == SAVE && -d "${!name}.regions" && ! -L "${!name}.regions" ]]; then
+      rsync -rt --exclude='*/' -- "${!name}.regions/" "$RYZEN_HOST:$REMOTE/inputs/$RUN/SAVE.regions/"
+    fi
     rsync -a -- "${!name}" "$RYZEN_HOST:$REMOTE/inputs/$RUN/$name"
     ENV_ARGS+=("$name=$STATE/inputs/$RUN/$name")
   fi

@@ -227,6 +227,24 @@ def _start_crime_meet(state: ServerState, link: GameLink, cards: Any) -> asyncio
     )
 
 
+def _knows_hero(dialogue: Any, knowledge: Any, npc: str) -> bool:
+    """It has met the hero: it remembers talks with him, or he has heard its dialogs (knowledge)."""
+    conv = dialogue.conversations.get(npc)
+    if conv is not None and (conv.memory.entries or conv.memory.summary):
+        return True
+    if dialogue.branch is not None:
+        has_history = getattr(dialogue.memory, "has_history", None)
+        if callable(has_history):
+            if has_history(dialogue.branch, npc):
+                return True
+        else:
+            mem = dialogue.memory.load(dialogue.branch, npc)
+            if mem.entries or mem.summary:
+                return True
+    told = knowledge.views.get(npc) if knowledge is not None else None
+    return told is not None and bool(told.told)
+
+
 def _init_conversation_and_perception(
     env: SessionEnv,
     link: GameLink,
@@ -274,15 +292,7 @@ def _init_conversation_and_perception(
 
     def knows_hero(npc: str) -> bool:
         """It has met the hero: it remembers talks with him, or he has heard its dialogs (knowledge)."""
-        conv = dialogue.conversations.get(npc)
-        if conv is not None and (conv.memory.entries or conv.memory.summary):
-            return True
-        if dialogue.branch is not None:
-            mem = dialogue.memory.load(dialogue.branch, npc)
-            if mem.entries or mem.summary:
-                return True
-        told = state.story_ctx.knowledge.views.get(npc) if state.story_ctx.knowledge is not None else None
-        return told is not None and bool(told.told)
+        return _knows_hero(dialogue, state.story_ctx.knowledge, npc)
 
     state.world_ctx.init_incidents_and_perception(
         link,

@@ -38,6 +38,9 @@
 #include "world/objects/npc.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "game/gamesession.h"
+#include "game/worldstatestorage.h"
+#include "game/slotpublication.h"
+#include "gothicglb.h"
 #include "game/serialize.h"
 #include "gamemusic.h"
 #include "graphics/mesh/protomesh.h"
@@ -847,10 +850,32 @@ components.define("ruins:rune_lock", {
         } while(reader.stats().reading && Stream::Clock::now()<deadline);
       require(stopped && !published && reader.status(ticket)==Stream::Status::Missing,"stale item was published");
       }
+      {
+      WorldEntities::Scene bound[]={scenes[0],scenes[1]};
+      bound[0].triggers.push_back({key("cargo"),"CARGO",Handler::Forward,"CLICK"});
+      auto locked=Simulation::newGame("mechanisms",bound,"KEEP");
+      const auto carried=locked.takeItem(locked.placed(key("cargo")));
+      locked.enter("CELLAR");
+      bool refused=false;
+      try { locked.dropItem(carried,{}); } catch(const std::invalid_argument&) { refused=true; }
+      require(refused,"pickup left its world-local trigger behind");
+      locked.enter("KEEP");
+      const auto returned=locked.dropItem(carried,{});
+      require(locked.find(returned)->item==carried,"failed transfer lost inventory ownership");
+      }
       game.save(profile,8);
       game=Simulation::load(profile,8,"mechanisms",scenes);
       Attachment drop;
       drop.local.position.x=13000;
+      game.enter("CELLAR");
+      const auto moved=game.dropItem(uid,drop);
+      game.save(profile,8);
+      game=Simulation::load(profile,8,"mechanisms",scenes);
+      require(game.find(moved) && game.find(moved)->item==uid && !game.placed(key("cargo")) &&
+              game.catalogueFor(key("cargo"))->find(key("cargo")) && game.takeItem(moved)==uid,
+              "lost transferred pickup or its catalogue");
+      game.enter("KEEP");
+      require(!game.placed(key("cargo")),"transfer restored original pickup");
       const auto cargo=game.dropItem(uid,drop);
       require(cargo!=placed && !game.find(placed) && game.find(cargo)->item==uid &&
               game.worldPose(cargo).position.x==13000,"dropped item reused its placement or position");
@@ -1011,16 +1036,27 @@ components.define("ruins:rune_lock", {
       const auto a=joined.placed(local), b=joined.placed(remote);
       require(a!=b && joined.activateSound("AWAY/CONTRACT_SHARED"),"missing regional sound");
       std::vector<uint8_t> bytes;
+      constexpr std::string_view marker="region checksum fixture";
       {
       Tempest::MemWriter writer(bytes);
       Serialize out(writer);
       joined.saveSession(out);
+      out.setEntry("checksum");
+      out.writeBytes(marker.data(),marker.size());
       }
       {
       Tempest::MemReader reader(bytes);
       Serialize in(reader);
       joined=attach(&in);
       }
+      const auto payload=std::search(bytes.begin(),bytes.end(),marker.begin(),marker.end());
+      require(payload!=bytes.end(),"missing uncompressed checksum fixture");
+      *payload^=1;
+      reject([&]{
+        Tempest::MemReader reader(bytes);
+        Serialize in(reader);
+        in.setEntry("checksum");
+        },"corrupt game archive entry: checksum");
       require(joined.placed(local)==a && joined.placed(remote)==b && !joined.find(a)->sound.value() &&
               joined.find(b)->sound.value(),"regional sound identity or activation lost");
       std::map<Key,std::string> clips;
@@ -1107,17 +1143,48 @@ components.define("ruins:rune_lock", {
               "same-deadline order, emitter or trigger group changed");
       if(fresh) {
         game.save(profile,1);
+        // Preserve the two continuation slots while exercising replacement.
+        game.save(profile,10);
+        auto directory=slot(10);
+        directory+=".regions";
+        std::map<fs::path,fs::file_time_type> times;
+        for(const auto& entry:fs::directory_iterator(directory)) {
+          fs::last_write_time(entry.path(),entry.last_write_time()-std::chrono::hours(1));
+          times.emplace(entry.path(),fs::last_write_time(entry.path()));
+          }
+        require(times.size()==2,"expected two world blocks");
+        game.save(profile,10);
+        for(const auto& [path,time]:times)
+          require(fs::last_write_time(path)==time,"unchanged block rewritten");
+        auto alt=Simulation::load(profile,10,"edition",scenes);
+        alt.setLight(original,true);
+        alt.save(profile,10);
+        size_t reused=0;
+        for(const auto& entry:fs::directory_iterator(directory))
+          if(times.contains(entry.path()) && times.at(entry.path())==entry.last_write_time()) ++reused;
+        require(reused==1 && Simulation::load(profile,10,"edition",scenes).find(original)->light.value(),
+                "changed world did not reuse just the inactive block");
+        const auto block=fs::directory_iterator(directory)->path();
+        auto broken=readText(block);
+        broken.back()^=1;
+        writeText(block,broken);
+        reject([&]{ Simulation::load(profile,10,"edition",scenes); },"block checksum");
+        broken.back()^=1;
+        writeText(block,broken);
         const auto previous=readText(slot(0));
-        auto obstacle=slot(0);
-        obstacle+=".tmp";
-        require(fs::create_directory(obstacle),"cannot stage failed write");
+        {
+        SlotPublication writer(slot(0));
         reject([&]{ game.save(profile,0); },"staging path in use");
-        fs::remove(obstacle);
+        }
         require(readText(slot(0))==previous,"failed write changed previous slot");
         reject([&]{ Simulation::load(profile,1,"other edition",scenes); },"different game edition");
         auto changed=scenes;
         std::swap(changed[0].triggers[1],changed[0].triggers[2]);
         reject([&]{ Simulation::load(profile,1,"edition",changed); },"binding mismatch");
+        auto outdated=previous;
+        outdated[4]=6;
+        writeText(slot(9),outdated);
+        reject([&]{ Simulation::load(profile,9,"edition",scenes); },"incompatible format");
         auto damaged=previous;
         damaged.back()^=1;
         writeText(slot(9),damaged);
@@ -1247,6 +1314,126 @@ components.define("ruins:rune_lock", {
       }
     const auto deadline=gothic.world()->tickCount()+1000;
     gothic.world()->execTriggerEvent({"CONTRACT_PENDING","contract",deadline,TriggerEvent::T_Trigger});
+    if(!profile.empty()) {
+      // The visited member survives closing the original device and saving
+      // again. Compare the inner archive, independent of outer ZIP timestamps.
+      auto writeParked=[](const WorldStateStorage& state,SlotPublication* publication=nullptr) {
+        std::vector<uint8_t> slot;
+        {
+        Tempest::MemWriter writer(slot);
+        Serialize out(writer,publication);
+        out.setEntry("visited");
+        out.write(uint16_t(1),state.name);
+        state.save(out);
+        out.setEntry("next");
+        out.write(uint32_t(42));
+        }
+        return slot;
+        };
+      WorldStateStorage reloaded;
+      std::vector<uint8_t> expected;
+      {
+      WorldStateStorage parked(*gothic.world());
+      reloaded.name=parked.name;
+      const auto slot=writeParked(parked);
+      Tempest::MemReader reader(slot);
+      Serialize in(reader);
+      reloaded.load(in);
+      const auto blob=in.readBlob("worlds/"+parked.name+".zip");
+      expected.assign(blob.begin(),blob.end());
+      }
+      const auto slot=writeParked(reloaded);
+      Tempest::MemReader reader(slot);
+      Serialize in(reader);
+      const auto blob=in.readBlob("worlds/"+reloaded.name+".zip");
+      require(std::ranges::equal(blob,expected),"parked world changed on resave");
+
+      const auto installed=profile/"installed.sav";
+      auto publish=[&] {
+        SlotPublication transaction(installed);
+        transaction.commit(writeParked(reloaded,&transaction));
+        };
+      publish();
+      const auto blocks=SlotPublication::regions(installed);
+      const auto block=fs::directory_iterator(blocks)->path();
+      fs::last_write_time(block,fs::last_write_time(block)-std::chrono::hours(1));
+      const auto stamp=fs::last_write_time(block);
+      publish();
+      require(fs::last_write_time(block)==stamp,"unchanged RPG block rewritten");
+      const auto manifest=gothicglb::readFile(installed);
+      {
+      SlotPublication interrupted(installed);
+      interrupted.put(std::vector<uint8_t>{1,2,3});
+      }
+      require(gothicglb::readFile(installed)==manifest,"interrupted save replaced RPG manifest");
+      Tempest::MemReader source(manifest);
+      Serialize local(source,installed.string());
+      local.setEntry("visited");
+      RegionalSave::checkBlocks(local,true);
+      require(!local.entrySize(("worlds/"+reloaded.name+".zip").c_str()),"installed slot embeds parked data");
+      WorldStateStorage restored;
+      restored.name=reloaded.name;
+      restored.load(local);
+      const auto portable=writeParked(restored);
+      Tempest::MemReader standalone(portable);
+      Serialize exported(standalone);
+      require(std::ranges::equal(exported.readBlob("worlds/"+reloaded.name+".zip"),expected),
+              "regional restore lost the original world");
+      auto stale=installed;
+      stale+=".tmp";
+      fs::create_directory(stale);
+      std::ofstream(stale/"slot")<<"interrupted";
+      publish();
+      require(std::distance(fs::directory_iterator(blocks),fs::directory_iterator{})==1,
+              "uncommitted block survived cleanup");
+      {
+      std::ofstream corrupt(block,std::ios::binary|std::ios::app);
+      corrupt.put('!');
+      }
+      bool refused=false;
+      local.setEntry("visited");
+      try { RegionalSave::checkBlocks(local,true); } catch(const std::runtime_error&) { refused=true; }
+      require(refused,"corrupt RPG block passed preflight");
+
+      // A stored member over the compression threshold detects accidental
+      // recompression. Force ZIP64 separately without a 65k-entry fixture.
+      const auto path="worlds/"+reloaded.name+".zip";
+      const auto length=uint32_t(expected.size());
+      expected.insert(expected.begin(),sizeof(length),0);
+      std::memcpy(expected.data(),&length,sizeof(length));
+      for(const bool large:{false,true}) {
+        mz_zip_archive zip{};
+        void* raw=nullptr;
+        size_t size=0;
+        require(mz_zip_writer_init_heap_v2(&zip,0,0,large ? MZ_ZIP_FLAG_WRITE_ZIP64 : 0) &&
+                mz_zip_writer_add_mem(&zip,path.c_str(),expected.data(),expected.size(),MZ_NO_COMPRESSION) &&
+                mz_zip_writer_finalize_heap_archive(&zip,&raw,&size),"cannot make parked ZIP fixture");
+        mz_zip_writer_end(&zip);
+        std::unique_ptr<void,decltype(&mz_free)> owner(raw,mz_free);
+        Tempest::MemReader src(static_cast<const uint8_t*>(raw),size);
+        Serialize input(src);
+        reloaded.load(input);
+        const auto copied=writeParked(reloaded);
+        Tempest::MemReader dst(copied);
+        Serialize output(dst);
+        require(std::ranges::equal(output.readBlob(path),blob) && output.setEntry("next"),"parked slot lost its payload");
+        if(!large) require(copied.size()>=expected.size(),"stored world was recompressed");
+        }
+      std::vector<uint8_t> invalid;
+      {
+      Tempest::MemWriter writer(invalid);
+      Serialize out(writer);
+      out.setEntry("worlds/ADDONWORLD.ZEN.zip");
+      out.write(std::vector<uint8_t>{1,2,3});
+      }
+      Tempest::MemReader bad(invalid);
+      Serialize damaged(bad);
+      WorldStateStorage other;
+      other.name="ADDONWORLD.ZEN";
+      bool rejected=false;
+      try { other.load(damaged); } catch(const std::runtime_error&) { rejected=true; }
+      require(rejected && other.isEmpty(),"invalid inner archive accepted");
+      }
     std::vector<uint8_t> bytes;
     {
     Tempest::MemWriter writer(bytes);

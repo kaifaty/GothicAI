@@ -158,6 +158,7 @@
 | [Regional relief staging](../../reports/engine/2026-12-28-world-relief/staging.md) | Source and palette choices, texture sharing, packaging and rollback. |
 | [Projected shading cost](../../reports/engine/2026-12-28-world-relief/projection.md) | Matched Khorinis views, GPU frame distributions, streaming and close-up limits. |
 | [Khorinis relief overlay](../../reports/engine/2026-12-28-world-relief/khorinis.md) | Assembly, coverage, static contacts, exclusions and rollback. |
+| [Three-world relief overlay](../../reports/engine/2026-12-28-world-relief/regions.md) | Installed snapshot, regional coverage, comparison and rollback. |
 | [World relief inventory](../../reports/engine/2026-12-28-world-relief/README.md) | Three-region area, shared texture keys, boundary risks and silhouette priorities. |
 | [Rock profile](../../reports/engine/2026-12-28-world-relief/profile.md) | Local edge selection, contour limits and walkability of the bandit arch. |
 | [Grass fringe shadow](../../reports/engine/2026-12-28-world-relief/shadow.md) | Depth, sunlight and movement checks on the Khorinis ledge. |

@@ -353,6 +353,7 @@ struct SocialConfig {
 // Optional per-resident totals for the single-world summary runner. Kept outside
 // State so the journal, checkpoint layout and normal player costs stay unchanged.
 struct SocialFlows {
+  int64_t exportLots=0, exportRevenue=0; // Subsets of goodsSold and goodsRevenue.
   int64_t homeSpoiled=0, agedUnits=0, overflowUnits=0, closedUnits=0, convertedLots=0;
   int64_t lostRawNoAttempt=0, lostRawCapacity=0, lostRawPrice=0, lostRawOther=0;
   int64_t firstTradeAt=0, firstHireAt=0, firstReserveAt=0;
@@ -365,6 +366,7 @@ struct SocialFlows {
   int64_t paidOrderAt=0, paidHireAt=0, paidWalkAt=0, paidRecoveryAt=0; // first payment
   int64_t homeFoodIn=0, homeFoodOut=0, homeGoldIn=0, homeGoldOut=0;
   int64_t homeJoined=0, homeLeft=0, homeWork=0;
+  int64_t soloWork=0, splitFood=0, splitGold=0; // Splits are included in homeFoodIn/homeGoldIn.
   int64_t jobOffers=0, jobStarted=0, jobDone=0, jobLapsed=0, jobRejected=0;
   int64_t jobCoinIn=0, jobCoinOut=0, jobFoodIn=0, jobFoodOut=0, learned=0, openedShop=0, leftService=0;
   int64_t shiftPay=0, shiftMiss=0, workPay=0, workMiss=0;
@@ -381,6 +383,7 @@ struct SocialFlows {
   int64_t harvested=0, cargoSpoiled=0, cargoSold=0, toolsReceived=0, freight=0, deliverySec=0;
   int64_t supplyFull=0, supplySlow=0, routeMissing=0, routeFar=0, widerOffers=0, deliveryRejected=0;
   int64_t goodsMade=0, goodsSold=0, goodsWorn=0, goodsReceived=0;
+  int64_t cooked=0;
   int64_t forageTaken=0, forageEaten=0, foragePartialSec=0, forageEmpty=0, forageSkipped=0;
   int64_t shopRestock=0, shopSpoiled=0, shopMeals=0, shopBulk=0, mealsBought=0, forageStarts=0;
 
@@ -394,9 +397,9 @@ struct SocialFlows {
            goodsRevenue-goodsCost+helpGoldIn-helpGoldOut+theftGoldIn-theftGoldOut+debtIn-debtOut;
     }
   int64_t foodDelta() const {
-    return homeFoodIn-homeFoodOut+jobFoodIn-jobFoodOut+foodMade+foodBought-foodEaten-foodSpoiled+foodSubsidy+helpFoodIn-helpFoodOut+theftFoodIn-theftFoodOut;
+    return 2*cooked+homeFoodIn-homeFoodOut+jobFoodIn-jobFoodOut+foodMade+foodBought-foodEaten-foodSpoiled+foodSubsidy+helpFoodIn-helpFoodOut+theftFoodIn-theftFoodOut;
     }
-  int64_t goodsDelta() const { return goodsMade+toolsReceived+barterIn-barterOut-goodsSold-goodsWorn-cargoSpoiled-peerSold-deposited+returned; }
+  int64_t goodsDelta() const { return goodsMade-cooked+toolsReceived+barterIn-barterOut-goodsSold-goodsWorn-cargoSpoiled-peerSold-deposited+returned; }
   int64_t shopDelta() const { return reserveOut-reserveIn+2*(goodsReceived-toolsReceived)+shopRestock-shopSpoiled-shopMeals-shopBulk; }
   int64_t treasuryDelta(bool strict) const { return tax-shiftPay-clearing-(strict ? workPay+publicReward : 0); }
   };
@@ -472,6 +475,7 @@ enum class FoodStore : uint8_t { Personal, Cargo, Shelf, Home, Reserve, Consigne
 struct FoodUnit {
   Time born = 0;
   uint8_t attempts = 0; // attempted, capacity refused, quote unaffordable
+  uint32_t payee = 0xFFFFFFFFu; // Stand-only provenance, never used for decisions or checkpoints.
   };
 
 // Dense packed flat hash map with power-of-2 bucket table and Knuth Algorithm R backward-shift deletion.

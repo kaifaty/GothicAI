@@ -360,7 +360,7 @@ class WorldObjects final {
 
     void           emitPhysicsNoise(const PhysicsNoise& noise);
 
-    void           resetPositionToTA();
+    void           resetPositionToTA(bool restoringWorld = false);
     WorldScheduler&           scheduler()       { return simScheduler; }
     const WorldScheduler&     scheduler() const { return simScheduler; }
     SimEventBus&              events()          { return eventBus; }

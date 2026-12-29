@@ -126,7 +126,7 @@ void show(ModPanelMenu& panel, bool inGame) {
   bool hasQuickSave=false;
   try {
     Tempest::RFile file(SaveArchive::slotPath(0));
-    Serialize in(file);
+    Serialize in(file,SaveArchive::slotPath(0));
     hasQuickSave=SaveGameHeader::load(in,nullptr).isCompatible();
     }
   catch(const std::exception&) {

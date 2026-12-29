@@ -9,9 +9,9 @@
 
 #include <Tempest/Log>
 
-Serialize::Serialize(Tempest::ODevice& fout) : SaveArchive(fout) {}
+Serialize::Serialize(Tempest::ODevice& fout,SlotPublication* slot) : SaveArchive(fout),publication(slot) {}
 
-Serialize::Serialize(Tempest::IDevice& fin) : SaveArchive(fin) {}
+Serialize::Serialize(Tempest::IDevice& fin,std::string_view source) : SaveArchive(fin),sourceSlot(source) {}
 
 Serialize::~Serialize() noexcept(false) = default;
 

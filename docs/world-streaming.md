@@ -45,7 +45,7 @@ Status: step 1 (streaming one `NEWWORLD` over pieces 64 m) started 2026-10-30. [
 
 - **Component streaming.** A streaming world owns one [queue](../Jivat/common/componentqueue.h) even without audio. [ComponentStream](../Jivat/common/world/componentstream.cpp) orders catalogue reads and publication. Ordinary cells yield during preparation. A jump waits for required nearby models. [Static batches](../reports/engine/2026-12-20-world-components/implementation.md#component-static-batches) allocate instance ranges and combine identical texture requests within each required cell. Ordinary slices retain their deadlines. Reads and prepared meshes awaiting their first draw share 8 MiB, including 1 MiB reserved for required work. After rendering joins, camera cells, socket effects and positional sound share publication time. Required collision batches finish synchronously before physics advances. See [checks and limits](../reports/engine/2026-12-20-world-components/implementation.md#component-retirement).
 
-- **Session component runtime.** Each [World](../Jivat/common/world/world.cpp) has one [Simulation](../Jivat/common/world/entitysimulation.h) with the session’s ID generator, clock and script host. It owns the catalogue, mechanisms, routes and pending deliveries. [RPG v65](../Jivat/common/world/entityslot.cpp) saves fields, schema signatures and deadlines in the world archive. The offline WECS v6 contract shares the state codec and uses its own files. See [stage 14](../reports/engine/2026-12-20-world-components/implementation.md#component-runtime).
+- **Session component runtime.** Each [World](../Jivat/common/world/world.cpp) has one [Simulation](../Jivat/common/world/entitysimulation.h) with the session’s ID generator, clock and script host. It owns the catalogue, mechanisms, routes and pending deliveries. [RPG v65](../Jivat/common/world/entityslot.cpp) saves fields, schema signatures and deadlines in the world archive. The offline [WECS v7](#offline-component-slots) contract shares the state codec and uses its own files. See [stage 14](../reports/engine/2026-12-20-world-components/implementation.md#component-runtime).
 
 - **World entity catalogue.** [WCA1](asset-migration-converter.md#component-archives) serves pages and typed blocks through one open handle per prepared world. Sparse WCL1 overrides bind to the original index. Worlds without an archive use the loose catalogue. Selection is automatic. [Base import](../converters/zengin/baseimport.cpp) writes start points, lights, sounds, static model and collision descriptions, interactions, signals, motion tracks and parent transforms alongside the existing game data. [WorldEntities](../Jivat/common/worldentities.h) reads one component kind and 64 m cell at a time. Standalone worlds can use `content-convert world-entities`. WENT v9 keeps stable keys, parent indices, component membership and simulation defaults in `index.bin`. The converter writes the block directory once. `pages.bin` contains separately checksummed local poses, attachment sockets and bounds. Each placement belongs to its world origin cell, even when its bounds span several cells. Resolving a parent key never requires reading its page. A request owns the returned records until it drops them. Standalone simulation consumes one page at a time to initialize persistent transforms. The game uses the layered scene for transforms and bounds. Navigation and static registrations still read their descriptors independently. The catalogue has no runtime switch. See [format, limits and contracts](../reports/engine/2026-12-20-world-components/stage-1.md).
 - **At the terrain boundary.** [MoveAlgo](../Jivat/common/game/movealgo.cpp) tests detours from the NPC's world position. [Wet surfaces](../Jivat/common/graphics/renderer_post.cpp) keep the selected material buffers through drawing. The test camera treats rays outside prepared physics as occluded. See [stage 9](../reports/engine/2026-10-seamless-world/README.md#regional-stage-9).
@@ -198,7 +198,63 @@ generation by name. Batching follows component streaming automatically.
 samples. In game, sound uses this file queue. Prepared mesh and terrain callbacks
 are separate from file reads.
 
+## Offline component slots
+
+The standalone [simulation](../Jivat/common/world/entityslot.cpp) saves a WECS v7
+manifest in `world-components/slot_N.wcs`. Copy it together with its private
+`slot_N.wcs.regions` directory. Access a slot from one process at a time.
+The manifest pins the edition, gameplay packages and world dependencies,
+inventory, clock, counters and one SHA-256 digest and size per world. On restore,
+world and source key order reproduce the base IDs. Each block contains changes
+relative to that base, removals, new objects, mechanism phases and pending events.
+A carried pickup retains its item UID and source catalogue. Pickups with world-local
+behavior cannot be dropped in a different world.
+
+A save verifies new blocks before replacing the manifest, then reclaims obsolete
+blocks. Each block stands alone. No incremental chain or migration from v6 is
+supported. An OS lock protects publication. If the writer dies, the next save
+discards incomplete staging files. The offline simulation still builds the full
+logical roster.
+
+## Installed slots and portable exports
+
+The game saves active state and global data in `world-components/save_slot_N.sav`.
+Each parked world has a `worlds/<world>.zip.ref` entry containing the 64 lowercase
+ASCII hex digits of its block SHA-256. The matching ZIP block lives in
+`save_slot_N.sav.regions/<digest>`. Keep these together. Save from one process
+at a time and finish writing before copying. The slot browser checks presence
+and the game verifies checksums before releasing the running session.
+Publication replaces the manifest only after verifying the blocks. A successful
+commit removes obsolete blocks from that slot's private directory.
+
+To transfer a single file, run the [exporter](../scripts/export_save.py) with
+Python 3.10+ and a new output path on a filesystem with hard links.
+
+```sh
+python3 scripts/export_save.py world-components/save_slot_1.sav portable.sav
+```
+
+Copy the result to an unused slot name on the destination. It loads as a
+self-contained RPG v65 archive with the same base and package requirements.
+The next ordinary save writes regional blocks again. Portal rollback and
+in-memory checkpoints stay self-contained.
+
+[WorldStateStorage](../Jivat/common/game/worldstatestorage.cpp) keeps each visited
+world as one compressed ZIP member. A paired story region retains one shared
+snapshot. On load the engine checks the outer checksum and opens each inner
+world record in turn before retaining it. Only the destination is restored into
+live objects. Repeated installed saves reuse unchanged blocks.
+A portable ZIP64 input is repacked once when entering the ZIP32 cache.
+The active world still uses a full snapshot.
+Neither format has a runtime switch. Run `gothic-worlddata-contract` against
+a prepared base to exercise both codecs.
+
 ## Plan and log
+
+2026-12-29 — [Stage 20.5](https://github.com/kaifaty/GothicAI/issues/2869)
+introduced offline regional deltas, cross-world pickup identity and ZIP integrity
+checks. Installed RPG slots now reuse separate visited-world ZIP blocks and
+[export a single portable archive](#installed-slots-and-portable-exports).
 
 2026-12-28 — [Stage 20.4](https://github.com/kaifaty/GothicAI/issues/2868) introduced
 [shared descriptors and dense visual cells](#static-component-storage). A Linux
