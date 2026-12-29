@@ -4,6 +4,7 @@
 
 #include <bit>
 #include <fstream>
+#include <iomanip>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -616,7 +617,8 @@ class FlowReport {
           }
         if(day>0)
           for(size_t k=0; k<durations.criticalSeconds.size(); ++k)
-            critical << day << ',' << sim.world->config.needs.id[k] << ',' << durations.criticalSeconds[k] << '\n';
+            critical << day << ',' << std::quoted(sim.world->config.needs.id[k],'"','"')
+                     << ',' << durations.criticalSeconds[k] << '\n';
         durations.reset();
         }
       if(elapsed<end)
