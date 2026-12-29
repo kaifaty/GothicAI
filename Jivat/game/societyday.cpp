@@ -139,7 +139,8 @@ struct DutyTrial {
 int usage() {
   std::fprintf(stderr,"usage: gothic-society-day --world <export.json> --out <dir> [--days N] [--seed S] [--config <config.json>] "
                       "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only "
-                      "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] [--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
+                      "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] [--field-shift] "
+                      "[--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
   }
 
@@ -158,6 +159,7 @@ int main(int argc, char** argv) {
   std::optional<std::string> shock, dutyTrial, priceTrial, mealTrip;
   bool summaryOnly = false, flows = false, access = false, workTrial = false;
   bool reliefTrial = false;
+  bool fieldShift = false;
   bool mealAid = false;
   std::optional<std::string> civicSeller, hearth, pantry;
   unsigned long days = 1;
@@ -196,6 +198,8 @@ int main(int argc, char** argv) {
       mealTrip = argv[++i];
     else if(std::strcmp(argv[i],"--work-trial")==0 && !workTrial)
       workTrial = true;
+    else if(std::strcmp(argv[i],"--field-shift")==0 && !fieldShift)
+      fieldShift = true;
     else if(std::strcmp(argv[i],"--duty-trial")==0 && hasValue && !dutyTrial)
       dutyTrial = argv[++i];
     else if(std::strcmp(argv[i],"--opening-shock")==0 && hasValue && !shock)
@@ -262,6 +266,12 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--price-trial needs direct, shelf or both, legacy losses, --access and no shock or duty trial");
     if(workTrial && (!access || !w.config.social.economicMemory || !w.config.social.privateHiring || dutyTrial))
       throw std::runtime_error("--work-trial requires --access, economic_memory, private_hiring and no duty trial");
+    if(fieldShift && (!access || w.npcs.size()!=30 || w.people!=30 || !w.config.social.marketExchange ||
+                      !w.config.social.economicMemory || !w.config.social.privateHiring || !w.config.social.harvestContracts ||
+                      !w.config.social.supplyOrders || shock || dutyTrial || priceTrial || workTrial || mealTrip ||
+                      civicSeller || mealAid || reliefTrial))
+      throw std::runtime_error("--field-shift requires --access, 30 residents, exchange, memory, private hiring, "
+                               "harvest contracts, supply orders and no unrelated trials");
     if(dutyTrial && (!flows || policy!="teacher" || !w.config.social.strictEconomy || shock ||
                      (*dutyTrial!="meal" && *dutyTrial!="handoff")))
       throw std::runtime_error("--duty-trial needs meal or handoff, strict teacher flows and no opening shock");
@@ -305,6 +315,7 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--pantry requires control or solo, --access, village households, exchange and memory");
     const auto hearthKind = hearth ? addHearths(w) : Society::NoKind;
     auto sim = Society::makeSim(w,config);
+    sim.fieldShift = fieldShift;
     sim.pantryTrial = pantry.has_value();
     sim.soloPantry = pantry=="solo";
     sim.hearthKind = hearthKind;

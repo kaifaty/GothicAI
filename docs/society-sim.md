@@ -144,7 +144,7 @@ The entrance of the core and what the test bench relies on:
 Without `--pair`, choose `--preset village|port|fortress|monastery|border|region|scarcity` for 30, 120, 96, 48, 24, 1,024 or 30 residents respectively. The files are then directly under `--out`. Street geometry, housing, field slots and occupations are numerical inputs. The monastery also has public shrines. The scarcity case has one gathering site with one portion per year, no initial food and no fields.
 
 - Vary `--population` (1–10,000, region at least 1,000), `--producers`, `--merchants`, `--guards`, `--fields`, `--beds`, `--spacing-cm`, `--food`, `--gold` and `--traits mixed|uniform`. Population scales preset role and field counts down to whole numbers unless overridden. `--shift-hours` requests a minimum dividing 24. The core lengthens shifts for groups without enough relief. Three guards requesting six hours can work eight hours each. A lone guard leaves vacancies.
-- `--pair` creates two groups of 30 with matched resources. See [village inputs, profiles and checks](society-village.md). The village script defaults to cooking and personal production. Use `--profile reference` to omit both. With `--access` the day runner also writes daily critical person-seconds per need to `society-critical.csv`. Game defaults are unchanged.
+- `--pair` matches two groups of 30. [Village profiles](society-village.md) enable cooking and personal production by default. Use `--profile reference` for the old rules or `--profile experimental --field-shift` for hourly pay. The runner's `--access` adds daily critical person-seconds per need in `society-critical.csv`.
 - For #2649 or #2650, `--shocks events.json` (e.g. `[{"day":7,"kind":"crop_loss","fraction":0.5}]`) writes only the plan to `shocks.json`. It does not apply shocks.
 - [Contract and report tests](map/tests.md) check inventory equality before the first action, graph connectivity, access to targets and byte-identical paired inputs with and without a shock plan. Connected roads do not guarantee that a remote destination fits the teacher's travel budget.
 
@@ -1899,3 +1899,7 @@ Solo reduced annual critical hours by 64.7% assigned and 40.0% free. With cookin
 ### Cumulative village profiles (#3149)
 
 See the [inventory, replay and decision log](society-village.md) for the combined comparison following #3127. Use the accepted village profile for #3128. Transfer remains subject to #3131.
+
+### Paid field hours (#3128)
+
+The [village log](society-village.md#paid-field-hours-3128) compares a funded hour with delivery, including cargo exclusions, pay, losses and food access. The experiment changes only the village lab.

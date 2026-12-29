@@ -2129,7 +2129,8 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
          w.config.states.asleep[w.stateRow[o.state]] && !anchored)
         score += 1.0;
       if(w.config.social.strictEconomy && o.state<w.socialIdx.stateIsFoodProd.size() &&
-         w.socialIdx.stateIsFoodProd[o.state] && sim.s.social.foodCargo[npc]==0) {
+         w.socialIdx.stateIsFoodProd[o.state] &&
+         (sim.s.social.foodCargo[npc]==0 || (sim.fieldShift && sim.s.social.privateJobs.count(npc)))) {
         const auto& ss = sim.s.social;
         const auto role = SocialRole(ss.socialRole[npc]);
         if(role!=SocialRole::Merchant && role!=SocialRole::Innkeeper)
