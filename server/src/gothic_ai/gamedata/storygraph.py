@@ -150,8 +150,10 @@ class _TrackedDict(dict):
             self._version += 1
 
     def update(self, *args: Any, **kwargs: Any) -> None:
-        super().update(*args, **kwargs)
-        self._version += 1
+        try:
+            super().update(*args, **kwargs)
+        finally:
+            self._version += 1
 
     def setdefault(self, key: Any, default: Any = None) -> Any:
         existed = key in self
@@ -161,8 +163,10 @@ class _TrackedDict(dict):
         return value
 
     def __ior__(self, other: Any) -> _TrackedDict:
-        super().__ior__(other)
-        self._version += 1
+        try:
+            super().__ior__(other)
+        finally:
+            self._version += 1
         return self
 
     def __reduce__(self) -> tuple[type[_TrackedDict], tuple[dict[Any, Any]]]:

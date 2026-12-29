@@ -79,7 +79,14 @@ def _assert_parity(graph: StoryGraph, npcs: list[str]) -> None:
     for npc in npcs:
         for variant in (npc, npc.lower(), npc.title()):
             assert graph.dialogs_of(variant) == _ref_dialogs_of(graph, variant)
-            assert graph.quests_of(variant) == _ref_quests_of(graph, variant)
+            try:
+                ref_quests = _ref_quests_of(graph, variant)
+            except KeyError as ref_err:
+                with pytest.raises(KeyError) as got_err:
+                    graph.quests_of(variant)
+                assert got_err.value.args == ref_err.args
+            else:
+                assert graph.quests_of(variant) == ref_quests
             assert graph.things_of(variant) == _ref_things_of(graph, variant)
 
 
@@ -516,6 +523,19 @@ def test_nodes_dict_mutations_invalidate_all_caches(op_name: str):
     elif op_name == "clear":
         graph.nodes.clear()
         graph.nodes.clear()
+        _assert_parity(graph, RICH_NPCS)
+        # Re-populating a node + matching quest recovers from empty/missing-mover state
+        graph.quests.clear()
+        graph.nodes[new_node.id] = new_node
+        graph.quests["MIS_RUEBEN"] = Quest(
+            var="MIS_RUEBEN",
+            topics={},
+            running={new_node.id},
+            success=set(),
+            failed=set(),
+            obsolete=set(),
+            other=set(),
+        )
     elif op_name == "update_mapping":
         graph.nodes.update({new_node.id: new_node})
     elif op_name == "update_kwargs":
@@ -670,6 +690,20 @@ def test_attribute_reassignment_invalidates_and_rewraps():
         nr=1,
         effects=[{"do": "give", "item": ["sym", "ITFO_REASSIGN_2"]}],
     )
+    _assert_parity(graph, RICH_NPCS)
+    # Matching quest movers against reassigned plain_nodes succeeds with non-empty quests
+    graph.quests = {
+        "MIS_PLAIN": Quest(
+            var="MIS_PLAIN",
+            topics={},
+            running={"DIA_NEW"},
+            success=set(),
+            failed=set(),
+            obsolete=set(),
+            other=set(),
+        )
+    }
+    assert [q.var for q in graph.quests_of("BAU_950_LOBART")] == ["MIS_PLAIN"]
     _assert_parity(graph, RICH_NPCS)
 
     # Reassigning another _TrackedDict invalidates caches
@@ -927,3 +961,86 @@ def test_scale_2000_nodes_parity_and_no_rescan_or_rewalk(monkeypatch):
     assert movers_calls == rebuild_movers
     assert things_calls == rebuild_things
     assert walk_calls == rebuild_walk
+
+
+def test_partial_failure_in_update_and_ior_still_invalidates():
+    graph = _make_rich_graph()
+    npcs = [*RICH_NPCS, "NEW_NPC"]
+    _warm_all(graph, npcs)
+
+    n1 = _make_node(
+        "DIA_PARTIAL_1",
+        "NEW_NPC",
+        nr=1,
+        reads={"MIS_PARTIAL_1"},
+        effects=[{"do": "give", "item": ["sym", "ITMI_PARTIAL_1"]}],
+    )
+    n2 = _make_node(
+        "DIA_PARTIAL_2",
+        "NEW_NPC",
+        nr=2,
+        reads={"MIS_PARTIAL_2"},
+        effects=[{"do": "give", "item": ["sym", "ITMI_PARTIAL_2"]}],
+    )
+
+    with pytest.raises(ValueError):
+        graph.nodes.update([(n1.id, n1), ("invalid",)])
+    assert n1.id in graph.nodes
+    assert graph.dialogs_of("NEW_NPC") == [n1]
+    assert graph.things_of("NEW_NPC") == {"ITMI_PARTIAL_1"}
+    assert "ITMI_PARTIAL_1" in graph.things()
+    _assert_parity(graph, npcs)
+
+    with pytest.raises(ValueError):
+        graph.nodes |= [(n2.id, n2), ("invalid",)]
+    assert n2.id in graph.nodes
+    assert graph.dialogs_of("NEW_NPC") == [n1, n2]
+    assert graph.things_of("NEW_NPC") == {"ITMI_PARTIAL_1", "ITMI_PARTIAL_2"}
+    assert "ITMI_PARTIAL_2" in graph.things()
+    _assert_parity(graph, npcs)
+
+    q1 = Quest(
+        var="MIS_PARTIAL_1",
+        topics={},
+        running={n1.id},
+        success=set(),
+        failed=set(),
+        obsolete=set(),
+        other=set(),
+    )
+    q2 = Quest(
+        var="MIS_PARTIAL_2",
+        topics={},
+        running={n2.id},
+        success=set(),
+        failed=set(),
+        obsolete=set(),
+        other=set(),
+    )
+
+    with pytest.raises(ValueError):
+        graph.quests.update([(q1.var, q1), ("invalid",)])
+    assert q1.var in graph.quests
+    assert graph.quests_of("NEW_NPC") == [q1]
+    _assert_parity(graph, npcs)
+
+    with pytest.raises(ValueError):
+        graph.quests |= [(q2.var, q2), ("invalid",)]
+    assert q2.var in graph.quests
+    assert graph.quests_of("NEW_NPC") == [q1, q2]
+    _assert_parity(graph, npcs)
+
+    v1 = Var(readers={"DIA_HILDA_STEW"}, writers={n1.id}, others=set())
+    v2 = Var(readers={"DIA_XARDAS_OTHER"}, writers={n2.id}, others=set())
+
+    with pytest.raises(ValueError):
+        graph.vars.update([(q1.var, v1), ("invalid",)])
+    assert q1.var in graph.vars
+    assert "ITFO_STEW" in graph.things_of("NEW_NPC")
+    _assert_parity(graph, npcs)
+
+    with pytest.raises(ValueError):
+        graph.vars |= [(q2.var, v2), ("invalid",)]
+    assert q2.var in graph.vars
+    assert "ITRU_TELEPORT" in graph.things_of("NEW_NPC")
+    _assert_parity(graph, npcs)
