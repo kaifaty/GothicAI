@@ -9,7 +9,7 @@ struct PackageCommand {
   struct SetState {
     std::string key;
     ItemPropValue value;
-    std::string scope{};
+    std::string scope;
     };
   struct SetTime {
     int32_t hour;
