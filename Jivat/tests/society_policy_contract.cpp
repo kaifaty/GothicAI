@@ -946,6 +946,8 @@ void runC2Contracts(const Society::World& w, const Society::FeatureLayout& lay,
   // 2. Single-option Social auto-resolution (anchored guard with only RespondDecline allowed)
   {
     auto simAnc = Society::makeSim(w, cfg);
+    std::fill(simAnc.s.want.begin(), simAnc.s.want.end(), uint8_t(0));
+    simAnc.s.asked.clear();
     simAnc.s.place[5] = 2;
     simAnc.s.place[3] = 2;
     Society::SocialProposal prop{};
@@ -1168,6 +1170,8 @@ void runC2Contracts(const Society::World& w, const Society::FeatureLayout& lay,
   // 5. 2-option SocialProposal menu [RespondAccept, RespondDecline]
   {
     auto simProp = Society::makeSim(w, cfg);
+    std::fill(simProp.s.want.begin(), simProp.s.want.end(), uint8_t(0));
+    simProp.s.asked.clear();
     Society::SocialProposal prop{};
     prop.fromNpc    = 6;
     prop.action     = Society::SocialAction::Chat;
