@@ -666,6 +666,12 @@ void componentStreaming(const fs::path& root) {
     put32(data,start+72+get32(data,start+68),UINT32_MAX);
     });
   rejects("accepted invalid range",[&]{ Catalogue::openArchive(copy,manifest,fingerprint); });
+  // WCA1 is raw. Even a valid directory CRC must not authorize expansion.
+  corruptDirectory(archive,[](auto& data,size_t) {
+    const auto decoded=data.size()-12-4; // last range, just before the footer
+    put32(data,decoded,get32(data,decoded)+1);
+    });
+  rejects("accepted unequal raw lengths",[&]{ Catalogue::openArchive(copy,manifest,fingerprint); });
   auto packed=Catalogue::openArchive(archive,manifest,fingerprint);
   packed.verify();
   auto damage=[&](Kind kind) {
@@ -696,6 +702,18 @@ void componentStreaming(const fs::path& root) {
   Catalogue::write(root/"both",manifest,{changed,localChange,first});
   const auto both=root/"both.wclayer";
   packed.writeLayer(both,Catalogue::open(root/"both",manifest));
+  auto unsupported=readText(both);
+  unsupported.at(unsupported.size()-9)^=1; // WCL1 is the only supported layer encoding
+  writeText(copy,unsupported);
+  rejects("accepted unknown layer encoding",[&]{ packed.applyLayer(copy); });
+  corruptDirectory(both,[](auto& data,size_t start) {
+    const auto record=start+72+24;
+    put32(data,record+4,UINT32_MAX);
+    put32(data,record+20,UINT32_MAX);
+    });
+  rejects("accepted oversized layer record",[&]{ packed.applyLayer(copy); });
+  require(std::get<WorldEntities::Sound>(packed.read(Kind::Sound,{0,0})[1].value)==bell,
+          "oversized second record published the first override");
   corruptDirectory(both,[](auto& data,size_t start) {
     put32(data,start+72+24,get32(data,start+72));
     });
@@ -945,7 +963,8 @@ void componentStreaming(const fs::path& root) {
           stream.stats().ioReads==3 && sounds==5,"bad CRC escaped its range");
   stream.cancel(bad);
   stream.cancel(good);
-  require(!stream.stats().bytes && !stream.stats().bufferBytes,"failed block retained a buffer");
+  require(!stream.stats().bytes && !stream.stats().bufferBytes && stream.stats().peakBytes<=limits.bytes,
+          "failed block retained a buffer or exceeded the budget");
   }
   {
   Stream stream(game,limits,callbacks);
@@ -1141,7 +1160,7 @@ void componentStreaming(const fs::path& root) {
   const auto current=stream.request(a,Kind::Model,{Reason::View});
   drain(stream);
   const auto stats=stream.stats();
-  require(stream.error(current)=="owner rejected resource" && stats.bytes==0 &&
+  require(stream.error(current)=="owner rejected resource" && stats.bytes==0 && stats.peakBytes<=limits.bytes &&
           stats.kinds[size_t(Kind::Model)].discarded==1 && stats.kinds[size_t(Kind::Model)].reads==2,
           "generation reuse or partial publication");
   }
@@ -1175,7 +1194,8 @@ void componentStreaming(const fs::path& root) {
   const auto partial=reopened.request(a,Kind::Sound,{Reason::Listener});
   drain(reopened);
   require(reopened.status(partial)==Status::Failed && published.size()==before &&
-          !reopened.stats().bytes && !reopened.stats().bufferBytes,"partial range published or leaked a reservation");
+          !reopened.stats().bytes && !reopened.stats().bufferBytes && reopened.stats().peakBytes<=limits.bytes,
+          "partial range published, leaked a reservation or exceeded the budget");
   std::puts("Component stream: batched ranges, independent owners, budgets, cancellation, 4 late reads discarded, shutdown and reopen passed");
   }
 
