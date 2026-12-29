@@ -607,18 +607,18 @@ void runFixtureParityAndBenchmark(const fs::path& fixtureDir, bool benchmark) {
 
     if(benchmark) {
       require(haveBenchSample, "fixture missing K_valid == 16 step for benchmark");
-      constexpr int kWarmup   = 200;
-      constexpr int kMeasured = 2000;
+      constexpr size_t kWarmup   = 200;
+      constexpr size_t kMeasured = 2000;
       std::vector<float> benchHidden(rnnDim, 0.0f);
       std::vector<float> benchLogits(menu, 0.0f);
 
-      for(int i = 0; i < kWarmup; ++i)
+      for(size_t i = 0; i < kWarmup; ++i)
         (void)net.evaluate(benchOwn.data(), benchOptions.data(), benchMask.data(),
                            benchHidden.data(), ws, benchLogits.data());
 
       std::vector<double> timings;
       timings.reserve(kMeasured);
-      for(int i = 0; i < kMeasured; ++i) {
+      for(size_t i = 0; i < kMeasured; ++i) {
         const auto t0 = std::chrono::steady_clock::now();
         const uint16_t pick = net.evaluate(benchOwn.data(), benchOptions.data(), benchMask.data(),
                                            benchHidden.data(), ws, benchLogits.data());
@@ -1097,11 +1097,11 @@ void runC2Contracts(const Society::World& w, const Society::FeatureLayout& lay,
         const uint32_t npc = bA.npc[r];
         const uint16_t pA = net.evaluate(bA.own.data() + r * net.ownDim(),
                                          bA.options.data() + r * net.menuSize() * net.optionDim(),
-                                         bA.mask.data() + r * net.stride,
+                                         bA.mask.data() + r * bA.stride,
                                          hA.data() + size_t(npc) * net.rnnDim(), ws, logA.data());
         const uint16_t pB = net.evaluate(bB.own.data() + r * net.ownDim(),
                                          bB.options.data() + r * net.menuSize() * net.optionDim(),
-                                         bB.mask.data() + r * net.stride,
+                                         bB.mask.data() + r * bB.stride,
                                          hB.data() + size_t(npc) * net.rnnDim(), ws, logB.data());
         require(pA == pB && sameBits(logA, logB) && sameBits(hA, hB),
                 "restored/deserialized SocNet logits, hidden state, and choice must be bit-identical");
@@ -1118,7 +1118,7 @@ void runC2Contracts(const Society::World& w, const Society::FeatureLayout& lay,
           const uint16_t pick = net.evaluate(
             bA.own.data() + r * net.ownDim(),
             bA.options.data() + r * net.menuSize() * net.optionDim(),
-            bA.mask.data() + r * net.stride,
+            bA.mask.data() + r * bA.stride,
             hA.data() + size_t(npc) * net.rnnDim(), ws, logA.data());
           loopChoices.push_back({npc, pick, Society::Chooser::Net});
           }
@@ -1135,7 +1135,7 @@ void runC2Contracts(const Society::World& w, const Society::FeatureLayout& lay,
               const uint16_t pick = net.evaluate(
                 bA.own.data() + r * net.ownDim(),
                 bA.options.data() + r * net.menuSize() * net.optionDim(),
-                bA.mask.data() + r * net.stride,
+                bA.mask.data() + r * bA.stride,
                 hA.data() + size_t(npc) * net.rnnDim(), ws, logA.data());
               loopChoices.push_back({npc, pick, Society::Chooser::Net});
               }
