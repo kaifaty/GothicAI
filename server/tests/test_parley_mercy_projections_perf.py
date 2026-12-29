@@ -13,6 +13,7 @@ from gothic_ai.memory import MemoryStore
 from gothic_ai.mercy import (
     DEFEAT_BARK,
     Mercy,
+    _finite_num,
     _mercy_index,
     fresh_surrender,
     fresh_yield,
@@ -1008,3 +1009,52 @@ async def test_scale_parity_and_zero_full_scans_in_steady_state(monkeypatch):
     finally:
         await _close_stack(idx_sys)
         await _close_stack(ref_sys)
+
+
+async def test_malformed_persisted_facts_do_not_crash_unrelated_queries():
+    assert _finite_num(10**400) == 10**400
+    assert _finite_num(49000) == 49000
+    assert _finite_num(True) is None
+    assert _finite_num(False) is None
+    assert _finite_num(float("nan")) is None
+    assert _finite_num(float("inf")) is None
+    assert _finite_num("bad") is None
+
+    stack = _build_stack(indexed=True)
+    try:
+        # Inject malformed legacy/corrupted facts on unrelated records directly into SQLite.
+        malformed = [
+            {"fact": "parley_encounter", "status": "active"},  # missing id
+            {"fact": "parley_encounter", "id": ["bad"], "status": "active"},  # unhashable id
+            {"fact": "truce", "id": "t_null", "members": None, "until": NOW + 60},  # null members
+            {"fact": "truce", "id": "t_bad", "members": [{"x": 1}, OTHER_WIT], "until": NOW + 60},
+            {"fact": "truce", "id": "t_ok", "members": [MATE], "until": NOW + 60},
+            {"fact": "crime", "id": ["bad"], "witnesses": None},  # null witnesses + unhashable id
+            {"fact": "defeated", "npc": VICTIM_B, "day": 2, "witnesses": 123},
+            {"fact": "humiliated", "npc": CIVILIAN, "witnesses": [{"bad": 1}, WITNESS_1]},
+            {"fact": "hero_yield", "id": "hy_nan", "npc": CIVILIAN, "until": float("nan"), "t": 1},
+            {"fact": "hero_yield", "id": "hy_str", "npc": CIVILIAN, "until": "bad", "t": 1},
+            {"fact": "hero_yield", "id": "hy_ok", "npc": CIVILIAN, "until": NOW + 500, "t": 40000,
+             "deadline": 90000},
+            {"fact": "mercy_offer", "npc": CIVILIAN, "t": float("nan")},
+            {"fact": "mercy_offer", "npc": CIVILIAN, "t": "bad"},
+            {"fact": "mercy_offer", "npc": CIVILIAN, "t": 49000},
+            {"fact": "parley_ultimatum", "npc": BRAGO, "id": "u_ok", "name": "Браго",
+             "demand": "стой", "seconds": 10, "deadline": 90000, "status": "active"},
+        ]
+        for payload in malformed:
+            stack.memory.add_fact("A", json.dumps(payload))
+
+        # Unrelated valid Parley and Mercy queries succeed cleanly despite malformed entries.
+        assert stack.parley.ultimatum(BRAGO)["id"] == "u_ok"
+        assert stack.parley.bandit(BRAGO) is True
+        assert stack.parley.truce(MATE)["id"] == "t_ok"
+        assert fresh_yield(stack.chronicle, CIVILIAN, 50000)["id"] == "hy_ok"
+        assert stack.mercy.defeat_bark(VICTIM_A) is None
+        assert "сдался" in (stack.mercy.situation(CIVILIAN) or "")
+        # NaN/str mercy_offer entries did not latch or crash max tracking (49000 is preserved).
+        mercy_idx = _mercy_index(stack.chronicle)
+        assert mercy_idx is not None
+        assert mercy_idx.mercy_offer_max_t_by_npc[CIVILIAN] == 49000
+    finally:
+        await _close_stack(stack)

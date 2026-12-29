@@ -79,6 +79,22 @@ DRAWN = frozenset({"melee", "ranged", "magic"})
 Token = tuple[int, int, str | None, int]
 
 
+def _is_hashable(value: Any) -> bool:
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return True
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
+
+
+def _hashable_seq(raw: Any) -> list[Any]:
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return list(dict.fromkeys(item for item in raw if _is_hashable(item)))
+
+
 @dataclass
 class _SeqBucket:
     seqs: list[int] = field(default_factory=list)
@@ -175,29 +191,35 @@ class _ParleyIndex:
     def ingest(self, seq: int, fact: Fact) -> None:
         kind = fact.get("fact")
         if kind == "defeated":
-            dkey = (fact.get("npc"), fact.get("day"))
-            prev = self.defeated_latest_obj.get(dkey)
-            if prev is not None:
-                self.fact_seq_by_obj.pop(id(prev), None)
-            self.defeated_latest_obj[dkey] = fact
+            d_npc, d_day = fact.get("npc"), fact.get("day")
+            if _is_hashable(d_npc) and _is_hashable(d_day):
+                dkey = (d_npc, d_day)
+                prev = self.defeated_latest_obj.get(dkey)
+                if prev is not None:
+                    self.fact_seq_by_obj.pop(id(prev), None)
+                self.defeated_latest_obj[dkey] = fact
         self.fact_seq_by_obj[id(fact)] = (seq, fact)
         if kind == "parley_encounter":
-            eid = fact["id"]
-            if eid not in self.encounter_order:
+            eid = fact.get("id")
+            if eid is None or not _is_hashable(eid):
+                return
+            was_seen = eid in self.encounter_order
+            if not was_seen:
                 self.encounter_order[eid] = len(self.encounter_order)
             if fact.get("status") == "active":
-                if eid not in self.active_encounters and self.active_encounters:
+                if was_seen and eid not in self.active_encounters and self.active_encounters:
                     self.active_encounters_dirty = True
                 self.active_encounters[eid] = fact
             else:
                 self.active_encounters.pop(eid, None)
         elif kind == "parley_ultimatum":
             npc_raw = fact.get("npc")
-            if npc_raw is not None:
+            if npc_raw is not None and _is_hashable(npc_raw):
                 self.bandit_npcs.add(npc_raw)
-            if "npc" in fact:
-                unpc = fact["npc"]
-                if unpc not in self.ultimatum_order:
+            if "npc" in fact and _is_hashable(npc_raw):
+                unpc = npc_raw
+                was_seen = unpc in self.ultimatum_order
+                if not was_seen:
                     self.ultimatum_order[unpc] = len(self.ultimatum_order)
                 status = fact.get("status")
                 if status != "cleared":
@@ -205,33 +227,43 @@ class _ParleyIndex:
                 else:
                     self.uncleared_ultimatums.pop(unpc, None)
                 if status in {"active", "expired"}:
-                    if unpc not in self.open_ultimatums and self.open_ultimatums:
+                    if was_seen and unpc not in self.open_ultimatums and self.open_ultimatums:
                         self.open_ultimatums_dirty = True
                     self.open_ultimatums[unpc] = fact
                 else:
                     self.open_ultimatums.pop(unpc, None)
         elif kind == "truce":
-            for member in dict.fromkeys(fact.get("members", ())):
+            for member in _hashable_seq(fact.get("members")):
                 self.bandit_npcs.add(member)
                 self.truces_by_member.setdefault(member, []).append(fact)
         elif kind == "truce_broken":
-            self.broken_truces.add(fact.get("truce"))
+            truce_id = fact.get("truce")
+            if _is_hashable(truce_id):
+                self.broken_truces.add(truce_id)
         elif kind == "parley_cause":
             npc_raw = fact.get("npc")
-            if npc_raw is not None:
-                self.bandit_npcs.add(npc_raw)
-            self.parley_causes_by_npc.setdefault(npc_raw, _SeqBucket()).append(seq, fact)
+            if _is_hashable(npc_raw):
+                if npc_raw is not None:
+                    self.bandit_npcs.add(npc_raw)
+                self.parley_causes_by_npc.setdefault(npc_raw, _SeqBucket()).append(seq, fact)
         elif kind == "caught":
-            self.caught_npcs.add(fact.get("npc"))
+            caught_npc = fact.get("npc")
+            if _is_hashable(caught_npc):
+                self.caught_npcs.add(caught_npc)
         elif kind == "crime":
             cid = fact.get("id")
-            self.crimes_latest[cid] = fact
-            self.crimes_by_id.setdefault(cid, _SeqBucket()).append(seq, fact)
-            for witness in dict.fromkeys(fact.get("witnesses", ())):
+            if _is_hashable(cid):
+                self.crimes_latest[cid] = fact
+                self.crimes_by_id.setdefault(cid, _SeqBucket()).append(seq, fact)
+            for witness in _hashable_seq(fact.get("witnesses")):
                 self.crimes_by_witness.setdefault(witness, _SeqBucket()).append(seq, fact)
         elif kind == "crime_seen":
-            self.crime_seen_by_npc.setdefault(fact.get("npc"), _SeqBucket()).append(seq, fact)
-            self.crime_seen_by_crime.setdefault(fact.get("crime"), _SeqBucket()).append(seq, fact)
+            seen_npc = fact.get("npc")
+            if _is_hashable(seen_npc):
+                self.crime_seen_by_npc.setdefault(seen_npc, _SeqBucket()).append(seq, fact)
+            seen_crime = fact.get("crime")
+            if _is_hashable(seen_crime):
+                self.crime_seen_by_crime.setdefault(seen_crime, _SeqBucket()).append(seq, fact)
 
 
 _PARLEY_INDEX: WeakKeyDictionary[Chronicle, _ParleyIndex] = WeakKeyDictionary()
@@ -255,9 +287,13 @@ def _parley_index(chronicle: Any) -> _ParleyIndex | None:
         idx.reset(branch)
         branch, head, entries = chronicle.entries_since(0)
         idx.branch = branch
-    for seq, fact in entries:
-        idx.ingest(seq, fact)
-    idx.seq = head
+    try:
+        for seq, fact in entries:
+            idx.ingest(seq, fact)
+        idx.seq = head
+    except Exception:
+        idx.reset(None)
+        raise
     return idx
 
 

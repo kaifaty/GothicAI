@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 import uuid
 from collections import deque
@@ -93,6 +94,32 @@ ACCEPT_SURRENDER = Tool(
 )
 
 
+def _is_hashable(value: Any) -> bool:
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return True
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
+
+
+def _hashable_seq(raw: Any) -> list[Any]:
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return list(dict.fromkeys(item for item in raw if _is_hashable(item)))
+
+
+def _finite_num(value: Any) -> int | float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value):
+        return value
+    return None
+
+
 @dataclass
 class _MercyIndex:
     branch: str | None = None
@@ -143,55 +170,65 @@ class _MercyIndex:
         kind = fact.get("fact")
         if kind == "surrender":
             npc = fact.get("npc")
-            if npc is not None:
-                if npc not in self.surrender_order:
+            if npc is not None and _is_hashable(npc):
+                was_seen = npc in self.surrender_order
+                if not was_seen:
                     self.surrender_order[npc] = len(self.surrender_order)
                 self.surrenders_by_npc.setdefault(npc, []).append(fact)
                 self.surrender_latest[npc] = fact
                 if fact.get("status") == "pending":
-                    if npc not in self.pending_surrenders and self.pending_surrenders:
+                    if was_seen and npc not in self.pending_surrenders and self.pending_surrenders:
                         self.pending_surrenders_dirty = True
                     self.pending_surrenders[npc] = fact
                 else:
                     self.pending_surrenders.pop(npc, None)
         elif kind == "hero_yield":
             npc = fact.get("npc")
-            if npc is not None:
+            if npc is not None and _is_hashable(npc):
                 self.hero_yields_by_npc.setdefault(npc, []).append(fact)
-                until = fact.get("until")
+                until = _finite_num(fact.get("until"))
                 if until is not None:
                     prev_until = self.hero_yield_max_until_by_npc.get(npc)
                     if prev_until is None or until > prev_until:
                         self.hero_yield_max_until_by_npc[npc] = until
         elif kind == "yield_broken":
-            self.broken_yields.add(fact.get("yield"))
+            yield_id = fact.get("yield")
+            if _is_hashable(yield_id):
+                self.broken_yields.add(yield_id)
         elif kind == "defeated":
-            dkey = (fact.get("npc"), fact.get("day"))
+            d_npc, d_day = fact.get("npc"), fact.get("day")
+            if not (_is_hashable(d_npc) and _is_hashable(d_day)):
+                return
+            dkey = (d_npc, d_day)
             prev = self.defeated_by_npc_day.get(dkey)
             if prev is not None:
-                for person in dict.fromkeys((prev.get("npc"), *(prev.get("witnesses") or ()))):
-                    if person is not None and (bucket := self.defeated_by_person.get(person)) is not None:
+                prev_people = [prev.get("npc"), *_hashable_seq(prev.get("witnesses"))]
+                for person in dict.fromkeys(p for p in prev_people if p is not None and _is_hashable(p)):
+                    if (bucket := self.defeated_by_person.get(person)) is not None:
                         bucket.pop(dkey, None)
             self.defeated_by_npc_day[dkey] = fact
-            for person in dict.fromkeys((fact.get("npc"), *(fact.get("witnesses") or ()))):
-                if person is not None:
-                    self.defeated_by_person.setdefault(person, {})[dkey] = fact
+            cur_people = [d_npc, *_hashable_seq(fact.get("witnesses"))]
+            for person in dict.fromkeys(p for p in cur_people if p is not None):
+                self.defeated_by_person.setdefault(person, {})[dkey] = fact
         elif kind == "mercy_offer":
             npc = fact.get("npc")
-            when = fact.get("t")
-            if npc is not None and when is not None:
+            when = _finite_num(fact.get("t"))
+            if npc is not None and _is_hashable(npc) and when is not None:
                 prev_t = self.mercy_offer_max_t_by_npc.get(npc)
                 if prev_t is None or when > prev_t:
                     self.mercy_offer_max_t_by_npc[npc] = when
         elif kind == "humiliated":
-            for person in dict.fromkeys((fact.get("npc"), *(fact.get("witnesses") or ()))):
-                if person is not None:
-                    self.humiliated_by_person.setdefault(person, []).append(fact)
+            h_npc = fact.get("npc")
+            people = [*([] if not _is_hashable(h_npc) else [h_npc]), *_hashable_seq(fact.get("witnesses"))]
+            for person in dict.fromkeys(p for p in people if p is not None):
+                self.humiliated_by_person.setdefault(person, []).append(fact)
         elif kind == "truce":
-            for member in dict.fromkeys(fact.get("members", ())):
+            for member in _hashable_seq(fact.get("members")):
                 self.truces_by_member.setdefault(member, []).append(fact)
         elif kind == "truce_broken":
-            self.broken_truces.add(fact.get("truce"))
+            truce_id = fact.get("truce")
+            if _is_hashable(truce_id):
+                self.broken_truces.add(truce_id)
 
 
 _MERCY_INDEX: WeakKeyDictionary[Chronicle, _MercyIndex] = WeakKeyDictionary()
@@ -211,9 +248,13 @@ def _mercy_index(chronicle: Any) -> _MercyIndex | None:
         idx.reset(branch)
         branch, head, entries = chronicle.entries_since(0)
         idx.branch = branch
-    for _, fact in entries:
-        idx.ingest(fact)
-    idx.seq = head
+    try:
+        for _, fact in entries:
+            idx.ingest(fact)
+        idx.seq = head
+    except Exception:
+        idx.reset(None)
+        raise
     return idx
 
 
