@@ -1187,6 +1187,11 @@ auto GameSession::beginNpcTurn(uint32_t source, uint64_t sequence, modkit::Entit
   return turn;
   }
 
+bool GameSession::npcTurnPending(uint32_t source, uint64_t sequence) const {
+  const auto it=inputs.find(source);
+  return it!=inputs.end() && it->second->lastTurn==sequence && it->second->interlocutor.valid();
+  }
+
 auto GameSession::finishNpcTurn(uint32_t source, uint64_t sequence, ReplyAudience audience,
                                 std::span<const uint32_t> listeners) -> std::vector<uint32_t> {
   const auto it=inputs.find(source);

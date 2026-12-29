@@ -50,6 +50,7 @@ from .subsystems import (
     start_bodypilot,
     start_showrunner,
 )
+from .subsystems.dialogue import run_npc_turns
 from .talk import TalkDesk
 from .trace import TraceWriter
 from .tts import TtsClient
@@ -630,6 +631,10 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
         default_place_book=env.place_book,
         default_personas=env.personas,
     )
+    if link.hello and link.hello.client == "coop":
+        # The host owns the world and all listeners. Do not start the single-player microphone or desks.
+        await run_npc_turns(link, llm=env.llm, asr=env.asr, tts=env.tts, personas=personas, budget=env.budget)
+        return
     state.world_pack = pack
     set_active_story_policy(pack)
     env.memory.identities = known_people(args, pack)

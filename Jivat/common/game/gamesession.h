@@ -108,6 +108,7 @@ class GameSession final {
     // The host supplies eligible input sources at utterance and reply time.
     std::optional<NpcTurn> beginNpcTurn(uint32_t source, uint64_t sequence, modkit::EntityId npc,
                                         std::span<const uint32_t> listeners);
+    bool         npcTurnPending(uint32_t source, uint64_t sequence) const;
     std::vector<uint32_t> finishNpcTurn(uint32_t source, uint64_t sequence, ReplyAudience audience,
                                         std::span<const uint32_t> listeners = {});
     bool         submitInput(uint32_t source, uint64_t step, const PlayerCommand& command);

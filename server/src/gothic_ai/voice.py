@@ -98,12 +98,20 @@ class AsrClient:
         await self._lock.acquire()
         language = lang or session_language()
         session = AsrSession(self, rate, language, on_partial, hints)
-        await session.begin()
+        try:
+            await session.begin()
+        except BaseException:
+            await session.cancel()
+            raise
         return session
 
     async def recognize(self, pcm: bytes, rate: int, lang: str | None = None) -> Recognized:
         session = await self.open(rate, lang)
-        await session.feed(pcm)
+        try:
+            await session.feed(pcm)
+        except BaseException:
+            await session.cancel()
+            raise
         return await session.finish()
 
     async def _connection(self) -> ClientConnection:
@@ -241,12 +249,14 @@ class AsrSession:
         if self._closed:
             return
         self._closed = True
-        if self._reader is not None and not self._reader.done():
-            self._reader.cancel()
-            await asyncio.gather(self._reader, return_exceptions=True)
-        if not self._final.done():
-            await self.client._drop()  # the service may still answer: do not mix it into the next one
-        self.client._lock.release()
+        try:
+            if self._reader is not None and not self._reader.done():
+                self._reader.cancel()
+                await asyncio.gather(self._reader, return_exceptions=True)
+            if not self._final.done():
+                await self.client._drop()  # the service may still answer: do not mix it into the next one
+        finally:
+            self.client._lock.release()
 
 
 def _resolve(fut: asyncio.Future[Recognized], value: Recognized) -> None:

@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+
+from websockets.exceptions import ConnectionClosed
 
 from ..beasts import BeastDesk
 from ..bounty import Bounty
@@ -14,15 +18,18 @@ from ..concerns import Concerns
 from ..contracts import symbol_by_name
 from ..deals import Deals
 from ..dialogue import DialogueManager
-from ..game import GameLink
+from ..dialogue_text import MoodTags, to_game_text, tool_leak
+from ..game import GameError, GameLink
 from ..gossip import GossipDesk
 from ..group import GroupTalk
 from ..initiative import InitiativeDesk
 from ..interject import Interjections
 from ..journal import Journal
+from ..llm import Done, Message
 from ..mercy import Mercy
 from ..orders import Orders
 from ..parley import Parley
+from ..protocol import PROTOCOL_VERSION, GameMessage, NpcReplyCmd, NpcTurn
 from ..talk import TalkDesk, fights
 from ..wrath import Wrath
 
@@ -45,7 +52,95 @@ if TYPE_CHECKING:
     from ..storyguard import StoryGuard
     from ..trace import TraceWriter
     from ..tts import TtsClient
+    from ..voice import AsrClient
     from ..worldpack import WorldPack
+
+
+async def run_npc_turns(
+    link: GameLink,
+    *,
+    llm: LLMBackend,
+    asr: AsrClient | None,
+    tts: TtsClient | None,
+    personas: PersonaProvider,
+    budget: Budget | None = None,
+) -> None:
+    """Serve a dedicated game host. Only its connection knows the audience and the turn counter."""
+    last_turn = 0
+    pending: set[asyncio.Task[None]] = set()
+
+    async def answer(turn: NpcTurn) -> NpcReplyCmd:
+        text = turn.text
+        if turn.pcm is not None:
+            if asr is None:
+                return NpcReplyCmd(turn=turn.turn, text="", error="asr_unavailable")
+            pcm = base64.b64decode(turn.pcm, validate=True)
+            if not pcm or len(pcm) % 2 or len(pcm) > 512000:
+                return NpcReplyCmd(turn=turn.turn, text="", error="invalid_pcm")
+            text = (await asr.recognize(pcm, 16000)).text
+        if not text or not text.strip() or len(text.encode()) > 2048:
+            return NpcReplyCmd(turn=turn.turn, text="", error="invalid_text")
+        persona = personas.get(turn.npc, turn.name)
+        if budget:
+            budget.note(turn.npc)
+        context = (
+            f"Participant {turn.participant} (actor {turn.speaker}) addresses you (actor {turn.addressee}). "
+            f"Witness participants: {turn.witnesses}. Reply to this speaker in character. "
+            "Return only spoken dialogue. Do not mention internal IDs."
+        )
+        events = llm.stream(
+            instructions=persona.instructions,
+            messages=[Message("developer", context), Message("user", text)],
+        )
+        reply = ""
+        async for event in events:
+            if isinstance(event, Done):
+                reply = to_game_text("".join(p for p in MoodTags().feed(event.text) if isinstance(p, str)))
+        if not reply or len(reply.encode()) > 2048 or tool_leak(reply, ()):
+            return NpcReplyCmd(turn=turn.turn, text="", error="invalid_reply")
+        wav = None
+        if tts is not None:
+            speech = await tts.speak(reply, persona.voice_id, persona.voice)
+            if not speech.wav or len(speech.wav) > 768000:
+                return NpcReplyCmd(turn=turn.turn, text="", error="invalid_audio")
+            wav = base64.b64encode(speech.wav).decode("ascii")
+        return NpcReplyCmd(turn=turn.turn, text=reply, wav=wav)
+
+    async def respond(turn: NpcTurn, generation: int) -> None:
+        try:
+            async with asyncio.timeout(29):  # Leave a second before the host's deadline.
+                reply = await answer(turn)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("NPC turn %d failed (%s)", turn.turn, type(exc).__name__)
+            reply = NpcReplyCmd(turn=turn.turn, text="", error="unavailable")
+        if generation == link.world_generation and not link.closed.is_set():
+            try:
+                await link.send(reply)
+            except (GameError, ConnectionClosed):
+                pass  # The host may have left while a service was answering.
+
+    def receive(msg: GameMessage) -> None:
+        nonlocal last_turn
+        if not isinstance(msg, NpcTurn) or msg.turn <= last_turn:
+            return
+        if not link.hello or link.hello.protocol != PROTOCOL_VERSION or link.hello.client != "coop":
+            return
+        last_turn = msg.turn
+        if len(pending) >= 64:
+            return
+        task = asyncio.create_task(respond(msg, link.world_generation))
+        pending.add(task)
+        task.add_done_callback(pending.discard)
+
+    link.listeners.append(receive)
+    try:
+        # Register before reading the frame immediately following hello, even when both were buffered.
+        await link.run()
+    finally:
+        link.listeners.remove(receive)
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
 
 
 @dataclass

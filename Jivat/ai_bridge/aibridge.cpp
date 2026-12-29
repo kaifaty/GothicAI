@@ -34,7 +34,7 @@ using namespace Tempest;
 
 namespace {
 
-constexpr int         ProtocolVersion = 69;
+constexpr int         ProtocolVersion = 70;
 AiBridge*             activeBridge    = nullptr;
 constexpr const char* DefaultUrl      = "ws://127.0.0.1:47817";
 
@@ -82,6 +82,10 @@ std::string_view tailAfterTokens(std::string_view cmd, size_t skipTokens) {
   }
 
 } // namespace
+
+int BridgeHost::protocolVersion() {
+  return ProtocolVersion;
+  }
 
 const std::unordered_map<std::string_view,AiBridge::Impl::HandlerEntry>& AiBridge::Impl::messageHandlers() {
   static const std::unordered_map<std::string_view,HandlerEntry> kHandlers = {

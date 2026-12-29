@@ -164,6 +164,8 @@ from .dialogue import (
     LineStarted,
     LineVoice,
     Mood,
+    NpcReplyCmd,
+    NpcTurn,
     PlayerText,
     PttAudioCmd,
     PttCancel,
@@ -245,6 +247,7 @@ GameMessage = Annotated[
     | Snapshot
     | Perception
     | Pong
+    | NpcTurn
     | PlayerText
     | FollowEnded
     | PttStart
@@ -424,10 +427,12 @@ __all__ = [
     "NpcEvent",
     "NpcIdle",
     "NpcLook",
+    "NpcReplyCmd",
     "NpcRoster",
     "NpcSpec",
     "NpcState",
     "NpcThing",
+    "NpcTurn",
     "NpcView",
     "NpcViewCmd",
     "NpcViews",

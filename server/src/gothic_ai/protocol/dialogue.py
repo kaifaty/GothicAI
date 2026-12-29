@@ -2,11 +2,53 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from .core import _Command, _GameMessage
+
+_PositiveId = Annotated[int, Field(strict=True, gt=0, le=0xFFFFFFFF)]
+_EntityId = Annotated[str, Field(pattern=r"^[1-9][0-9]{0,19}$")]
+
+
+class NpcTurn(_GameMessage):
+    """One host-authorized utterance on a dedicated cooperative game connection."""
+
+    type: Literal["npc_turn"]
+    turn: _PositiveId
+    participant: _PositiveId
+    speaker: _EntityId
+    addressee: _EntityId
+    npc: str
+    name: str
+    witnesses: list[_PositiveId] = Field(max_length=64)
+    text: str | None = None
+    pcm: str | None = Field(default=None, min_length=4, max_length=682668)
+
+    @model_validator(mode="after")
+    def check_turn(self) -> Self:
+        if self.speaker == self.addressee or max(int(self.speaker), int(self.addressee)) >= 2**64:
+            raise ValueError("Invalid conversation actors")
+        if self.participant in self.witnesses or len(set(self.witnesses)) != len(self.witnesses):
+            raise ValueError("Duplicate conversation participant")
+        if not self.npc.strip() or max(len(self.npc.encode()), len(self.name.encode())) > 256:
+            raise ValueError("Invalid NPC identity")
+        if (self.text is None) == (self.pcm is None):
+            raise ValueError("Supply text or mono PCM16")
+        if self.text is not None and (not self.text.strip() or len(self.text.encode()) > 2048):
+            raise ValueError("Invalid turn text")
+        return self
+
+
+class NpcReplyCmd(_Command):
+    """Only the game host resolves the final audience for this turn."""
+
+    type: Literal["npc_reply"] = "npc_reply"
+    turn: _PositiveId
+    text: str
+    wav: str | None = None
+    error: str | None = None
 
 
 class PlayerText(_GameMessage):

@@ -77,13 +77,31 @@ session may reuse source and sequence numbers.
 Disconnect drops pending speech. A new connection never inherits the old
 route. Use `Cancel` on service failure or timeout to release the turn.
 
-**Limits.** The host supplies hearing policy and cancels timed-out requests.
-The API is scoped to one live session. It does not open devices, send AI
-messages or play audio. Existing single-player speech is unchanged.
+[SessionSpeech](../Jivat/ai_bridge/sessionspeech.h) connects a headless game
+to the [cooperative AI endpoint](protocol.md#cooperative-speech-v70). Create
+one instance per session with the AI base WebSocket URL. The bridge appends
+`/coop` and identifies the active world pack at handshake. Call `pump` on
+the game thread with monotonic milliseconds, a listener lookup per NPC and
+a delivery callback. Once connected, `submit` accepts typed text or a complete
+utterance from a client. The callback receives the input source, UTF-8 text
+and WAV together. Only the client captures or plays sound.
 
-**Plan and log.** #2802 starts with the `check-standalone-game` meadow
-contract covering simultaneous turns, duplicate requests, private replies,
-disconnect, late completion and cancellation.
+**Limits.** The host selects the persona and hearing policy. Omit the
+bridge to disable this path. Destroy it before its session and create a
+fresh bridge after connection loss. It does not replay pending turns.
+Replies are complete lines, independent of the single-player dialogue history.
+The host API does not provide a multiplayer lobby, microphone UI or game
+packet transport. The existing single-player speech path stays available.
+
+**Plan and log.** #2802 adds simultaneous turns, duplicate suppression,
+private replies and delayed completion to `check-standalone-game`. From
+`server/`, run `uv run python -m tests.test_voice ../Jivat/build/jivat/gothic-standalone-game-contract`
+after building the contract. Its loopback fixture runs the meadow and Python
+server with deterministic ASR, reply and voice fixtures. Both participants
+receive the public WAV and subtitle. Only participant 22 receives the private
+pair. The server sends a delayed reply after participant 11 reconnects, then
+disconnects during turn four. Neither reply reaches a player and simulation
+ticks continue. No audio devices or external model services are required.
 
 ### Rejoining a server world
 
