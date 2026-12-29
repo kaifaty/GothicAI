@@ -40,6 +40,39 @@ Use separate invocations for separate installations. The launcher passes the con
   Gothic II combined packages additionally require their loss report, base inventory and matching videos.
   Author packages return their validated directory. Loading an author game still requires its game adapter.
 
+### Migrate a Gothic II installation
+
+Keep the previous tools, native base, cache, mod versions and a copy of your saves until you have
+loaded a copied save and checked its inventory. In a fresh POSIX shell, set `GAME_ROOT` and
+`TOOLS_ROOT` to the unpacked roots of the matching Linux game and tools archives, `INSTALL` to
+your installation and `NEW_CACHE` to an unused directory. Use absolute paths. Explicitly select
+the shipped AI data so that the import also includes it outside the game directory.
+
+```sh
+set -e
+unset JIVAT_BASE JIVAT_BASE_FINGERPRINT JIVAT_VIDEOS_FINGERPRINT
+export PATH="${TOOLS_ROOT:?}/Jivat/build/jivat:$PATH"
+export GOTHIC_AI_GAMEDATA="${GAME_ROOT:?}/server/src/gothic_ai/gamedata"
+test -s "$GOTHIC_AI_GAMEDATA/characters.json"
+export JIVAT_BASE_CACHE="${NEW_CACHE:?}" JIVAT_BASE_STORE=''
+mkdir "$NEW_CACHE"
+content-convert formats
+content-convert resolve-base "$INSTALL"
+native=$(content-convert resolve "$INSTALL" --game gothic2)
+videos=$(content-convert resolve-videos "$INSTALL")
+printf '%s\n' "$native" "$videos"
+```
+
+Record both paths and their final directory names (fingerprints). Check that all three selections
+return the same paths on a second run before switching
+the game to `JIVAT_BASE="$native"` and `JIVAT_VIDEOS_FINGERPRINT="${videos##*/}"` with that cache.
+Use the combined base only for tools that require the original programs. If import or loading fails,
+stop the game, restore the previous tools, mods and cache settings, unset `JIVAT_BASE_FINGERPRINT`
+and point `JIVAT_BASE` at the previous native directory. Restore the previous video fingerprint or
+set it to an empty string to disable video. Keep the failed import separate for diagnosis.
+
+For recovery without an installation see the [NAS and cache procedure](../reports/engine/2026-12-29-import-migration/README.md#recovery).
+
 ### Provider process contract
 
 Use trusted sibling executables only. On Windows append `.exe`. Progress goes to stderr.
