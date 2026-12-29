@@ -15,7 +15,7 @@ Concurrent sessions have picked the same number while another PR was pending. Re
 
 Reservations
 
-None.
+- v70 — reserved: codex/m10a-2802
 
 ### Changes by version
 
