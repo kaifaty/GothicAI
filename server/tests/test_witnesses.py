@@ -1248,7 +1248,9 @@ async def test_handle_rejects_inactive_and_inflight_fresh_and_preserves_new_worl
             journal_entries: list[dict[str, Any]] = []
             w.witnesses.journal = Journal(journal_entries.append)
             scheduled: list[Any] = []
-            monkeypatch.setattr(w.dialogue, "after_speech", lambda _c, job: scheduled.append(job))
+            monkeypatch.setattr(
+                w.dialogue, "after_speech", lambda _c, job, scheduled=scheduled: scheduled.append(job),
+            )
 
             fake.hold_msg = "npc_view"
             fake.release_held = asyncio.get_running_loop().create_future()
@@ -1276,13 +1278,19 @@ async def test_handle_rejects_inactive_and_inflight_fresh_and_preserves_new_worl
             conv.trigger = Message("user", LIE)
             await w.witnesses.prepare(LOBART)
             jobs: list[Any] = []
-            monkeypatch.setattr(w.dialogue, "after_speech", lambda _c, job: jobs.append(job))
+            monkeypatch.setattr(w.dialogue, "after_speech", lambda _c, job, jobs=jobs: jobs.append(job))
             entered = asyncio.Event()
             release = asyncio.get_running_loop().create_future()
 
-            async def slow_borrow(_conv: Any, _why: str) -> bool:
-                entered.set()
-                await release
+            async def slow_borrow(
+                _conv: Any,
+                _why: str,
+                *,
+                _entered: asyncio.Event = entered,
+                _release: asyncio.Future[Any] = release,
+            ) -> bool:
+                _entered.set()
+                await _release
                 return False
 
             monkeypatch.setattr(w.dialogue, "borrow_body", slow_borrow)
@@ -1689,7 +1697,7 @@ async def test_minimal_stub_link_and_witnesses_new_resilience(monkeypatch):
             dialogue = DialogueManager(stub, FakeBackend(delay=0), PersonaProvider(None), memory=store)
             social = Social()
             desk = PerceptionDesk(
-                stub, social=lambda: social, places=BOOK,  # type: ignore[arg-type,return-value]
+                stub, social=lambda _social=social: _social, places=BOOK,  # type: ignore[arg-type,return-value]
             )
             sightings = Sightings(stub, store, desk, chronicle)
             wit = Witnesses(stub, dialogue, sightings, desk, chronicle, StoryGuard(None))
