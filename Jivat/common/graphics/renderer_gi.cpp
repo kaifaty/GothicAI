@@ -366,6 +366,7 @@ void Renderer::surfelsTrace(Tempest::Encoder<Tempest::CommandBuffer>& cmd, World
   cmd.setBinding(11,scene.rtScene.rtDesc);
   cmd.setBinding(12,shadowMap[1]);
   cmd.setBinding(13,lightsTree.bvh);
+  cmd.setBinding(14,scene.waterOptics);
 
   cmd.setPipeline(*pso);
   const uint32_t offset = postPass ? sizeof(uint32_t) : 0;
@@ -837,7 +838,7 @@ void Renderer::drawPathtrace(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Worl
   cmd.setDebugMarker("Pathtrace");
   cmd.setPushData(push);
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
-  //cmd.setBinding(1, zbuffer);
+  cmd.setBinding(1, scene.waterOptics);
   cmd.setBinding(2, sky.irradianceLut);
   cmd.setBinding(3, sky.viewCldLut, sky.sampler);
   //cmd.setBinding(4, shadowMap[1], Sampler::bilinear());

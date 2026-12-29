@@ -210,7 +210,7 @@ ShoreResult evalWaterShore(vec3 waterPos, vec3 waveN, float rayDepthCm, float ve
   const float ndl        = max(dot(foamN, scene.sunDir), 0.0);
   const vec3  sunLit     = scene.sunColor * ndl * shadow * Fd_Lambert;
   const vec3  ambLit     = scene.ambient * 1.35 + NightAmbient * 0.25;
-  const vec3  foamAlbedo = vec3(0.84, 0.88, 0.90);
+  const vec3  foamAlbedo = vec3(0.84, 0.88, 0.90) * waterMedium.foam;
   r.foamColor = foamAlbedo * (sunLit + ambLit) * scene.exposure;
 
   return r;
@@ -377,7 +377,7 @@ void applyWaterfallPlungeFoam(vec3 waterPos, vec3 waveN, float camDistCm, float 
   // Neutral-white physical lacy bubble-web foam with micro-relief shading.
   if(totalFoam > 0.002) {
     const float relief   = mix(0.84, 1.10, clamp(0.5 + foamNormXZ.y * 0.6, 0.0, 1.0));
-    const vec3 foamColor = vec3(0.92, 0.94, 0.96) * relief * (sunLit + ambLit) * scene.exposure;
+    const vec3 foamColor = vec3(0.92, 0.94, 0.96) * waterMedium.foam * relief * (sunLit + ambLit) * scene.exposure;
     color    = mix(color, foamColor, foamOver(clamp(totalFoam, 0.0, 0.90), covered));
     reflMask *= (1.0 - clamp(totalFoam * 0.88 + totalAer * 0.30, 0.0, 0.92));
     }

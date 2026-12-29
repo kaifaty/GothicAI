@@ -13,6 +13,8 @@
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/meshobjects.h"
 #include "graphics/streamedvisual.h"
+#include "graphics/watermap.h"
+#include "graphics/wateroptics.h"
 #include "graphics/wetzones.h"
 #include "graphics/worlddecaldata.h"
 #include "loadprobe.h"
@@ -115,6 +117,25 @@ WorldView::WorldView(std::pair<Vec3,Vec3> bounds, std::string_view skyPreset)
     Log::i("decals: ", decals.size(), " entries");
   // A scene without a single lamp still binds the (empty) light buffer: VSM visibility reads it unconditionally
   sGlobal.lights = &gLights.lightsSsbo();
+  }
+
+void WorldView::setWaterOptics() {
+  std::vector<std::string> errors;
+  const auto entries = WaterOptics::load(worldContent, errors);
+  if(water!=nullptr) {
+    const auto baked = WaterOptics::bake(*water, entries, errors);
+    sGlobal.waterOptics = Resources::device().ssbo(baked.bytes.data(), baked.bytes.size());
+    if(!entries.empty())
+      Log::i("[water-optics] ", baked.waters, " waters with their own colour, ", baked.bytes.size(), " bytes");
+    }
+  for(const auto& e:errors)
+    Log::e("[water-optics] ", e);
+  }
+
+float WorldView::cameraDepth() const {
+  const auto at    = sGlobal.camPos();
+  const auto level = water!=nullptr ? water->above(at.x,at.z,at.y,at.y+10000.f,true) : std::nullopt;
+  return level ? *level-at.y : 0.f;
   }
 
 void WorldView::setWorldDecals(std::vector<WorldDecalData::Decal> list) {

@@ -1,5 +1,6 @@
 #include "testbench.h"
 #include "testbench_internal.h"
+#include "physics/dynamicworld.h"
 #include "physics/ragdoll.h"
 #include "graphics/waterfalls.h"
 
@@ -97,6 +98,8 @@ void lookFrom(const CameraContext& ctx,const Vec3& org, const Vec3& tgt) {
   const float pit = std::atan2(d.y,lxz)*180.f/float(M_PI);
   c->setMarvinMode(Camera::M_Freeze);
   c->setPosition(org);
+  if(const auto* w = Gothic::inst().world())
+    c->setInWater(w->physic()->waterRay(org,0.f).hasCol);
   c->setSpin(PointF(-pit,yaw));
   c->setAngles(PointF(-pit,yaw));
   if(ctx.camera.cutPending) {

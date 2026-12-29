@@ -86,6 +86,7 @@ class Camera final {
     bool isMarvin() const;
     bool isFree() const;
     bool isInWater() const;
+    void setInWater(bool w) { inWater = w; } // a frozen camera does not follow the water itself
     bool isCutscene() const;
     bool isDialog() const { return camMod==Dialog; }
 

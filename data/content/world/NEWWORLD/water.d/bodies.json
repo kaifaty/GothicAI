@@ -1,0 +1,16 @@
+{"format": 1, "waters": [
+  {"name": "sea", "texture": "NW_WATER_LAKE01_A0.TGA",
+   "absorption": [0.2, 0.1, 0.05]},
+  {"name": "puddles and small pools", "texture": "NW_MISC_SWAMPWATER_01.TGA",
+   "absorption": [0.5, 0.7, 1.6], "scattering": [0.3, 0.24, 0.15], "foam": [0.97, 0.94, 0.88]},
+  {"name": "lake by the monastery, with duckweed", "at": [42950, 3142, 18350],
+   "absorption": [0.36, 0.21, 0.48], "scattering": [0.022, 0.028, 0.022], "foam": [0.98, 0.98, 0.93]},
+  {"name": "mountain lake", "at": [58275, 6475, 34225],
+   "absorption": [0.28, 0.1, 0.08], "scattering": [0.004, 0.006, 0.007]},
+  {"name": "river of Bengar", "at": [45725, 2450, -14425],
+   "absorption": [0.28, 0.1, 0.16], "scattering": [0.01, 0.01, 0.01], "blend_m": 12},
+  {"name": "pond under the falls of the river", "at": [44575, 1397, -9425],
+   "absorption": [0.3, 0.2, 0.42], "scattering": [0.018, 0.022, 0.019], "foam": [0.98, 0.97, 0.92], "blend_m": 12},
+  {"name": "lake by Xardas's old tower", "at": [31425, 3978, -22725],
+   "absorption": [0.28, 0.08, 0.1], "scattering": [0.01, 0.012, 0.012]}
+]}

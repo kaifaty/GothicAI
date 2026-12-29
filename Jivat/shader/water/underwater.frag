@@ -7,22 +7,19 @@
 
 layout(location = 0) out vec4 outColor;
 
+#if defined(SCATTERING)
+layout(push_constant, std430) uniform Push {
+  float depth; // of the camera under the surface, cm
+  } push;
+#endif
 layout(binding = 0, std140) uniform UboScene {
   SceneDesc scene;
   };
 layout(binding = 1) uniform sampler2D zbuffer;
-
-// fixme: copy-paste
-vec4 waterScatter(vec3 back, vec3 normal, const float len) {
-  const vec3 transmittance = waterTransmittance(len);
-#if defined(SCATTERING)
-  const float f       = fresnel(scene.sunDir,normal,IorWater);
-  const vec3  scatter = f * scene.sunColor * (1-exp(-len/20000.0)) * scene.exposure;
-  return vec4(scatter*transmittance, 1);
-#else
-  return vec4(transmittance, 1);
-#endif
-  }
+layout(binding = 2, std430) readonly buffer WaterOptics { uint opticsWords[]; };
+layout(binding = 3) uniform texture2D irradiance;
+#define WATER_OPTICS_MAP
+#include "water_optics.glsl"
 
 vec3 unproject(vec4 screen) {
   const vec4 pos4 = scene.viewProjectInv * screen;
@@ -37,5 +34,15 @@ void main() {
   const vec3  wPos      = unproject(vec4(fragCoord.x, fragCoord.y, depth, 1.0));
 
   const float len = length(wPos-camPos);
-  outColor = waterScatter(vec3(1),vec3(0,1,0),len);
+  // The light in the water is that of the water around the camera.
+  const WaterMedium m = waterMediumAt(camPos.xz);
+  const vec3 transmittance = waterTransmittance(m, len);
+#if defined(SCATTERING)
+  const float f     = fresnel(scene.sunDir,vec3(0,1,0),IorWater);
+  const vec3  glint = f * scene.sunColor * (1-exp(-len/20000.0));
+  const vec3  light = scene.sunColor*(max(scene.sunDir.y,0.0)*Fd_Lambert) + scene.ambient + texelFetch(irradiance, ivec2(1,1), 0).rgb;
+  outColor = vec4((glint*transmittance + waterInscatter(m, len, push.depth, (wPos.y-camPos.y)/max(len, 1.0), light))*scene.exposure, 1);
+#else
+  outColor = vec4(transmittance, 1);
+#endif
   }

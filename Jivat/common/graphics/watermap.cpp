@@ -826,6 +826,7 @@ void WaterMap::columns(int32_t x0, int32_t z0, int32_t w, int32_t h, float cellC
           continue;
         o.depth = (level - bed) * 0.01f;
         o.look  = int32_t(sheet.look);
+        o.body  = int32_t(sheet.firstBody + here->body) - 1;
         const auto v = current((float(x0 + x) + 0.5f) * cellCm, (float(z0 + z) + 0.5f) * cellCm);
         o.currentX = v.vx;
         o.currentZ = v.vz;

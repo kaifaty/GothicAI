@@ -103,6 +103,7 @@ class WaterMap final {
       float currentX = 0.f, currentZ = 0.f; // m/s
       float hold     = 0.f;                // 1 in the open part of standing water, which keeps its level
       int32_t look   = -1;                 // of the water at rest here
+      int32_t body   = -1;                 // its index
       };
 
     // Gathers one landscape cell. Obstacles are the solid triangles near this cell's own water.

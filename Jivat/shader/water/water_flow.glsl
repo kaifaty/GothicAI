@@ -13,9 +13,4 @@ void waterDualPhase(vec2 baseUv, vec2 flowVel, float flowSpeed, float flowDistor
   blend = abs(2.0 * p0 - 1.0);
   }
 
-vec3 waterAbsorptionTransmittance(float rayLenCm, vec3 absorption, float depthCm) {
-  const float depth = rayLenCm / max(depthCm, 1.0);
-  return exp(-depth * absorption * 1.25);
-  }
-
 #endif

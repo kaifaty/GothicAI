@@ -267,7 +267,7 @@ void applyRiverFoam(vec3 worldPos, vec3 waveNormal, float camDist, float minLeng
   const float nDotL = max(dot(normalize(nUp + vec3(relief.x, 0.0, relief.y)), scene.sunDir), 0.0);
   const vec3  sun   = scene.sunColor * (nDotL * 0.82 + 0.18) * shadow * Fd_Lambert;
   const vec3  amb   = scene.ambient * 1.15 + NightAmbient * 0.85 * Fd_Lambert;
-  const vec3  albedo = mix(vec3(0.82, 0.88, 0.91), vec3(0.95, 0.97, 0.99), smoothstep(0.35, 0.85, foam));
+  const vec3  albedo = mix(vec3(0.82, 0.88, 0.91), vec3(0.95, 0.97, 0.99), smoothstep(0.35, 0.85, foam)) * waterMedium.foam;
   const vec3  foamLit = albedo * (sun + amb) * scene.exposure;
 
   waterColor = mix(waterColor, foamLit, foamOver(foam, covered));

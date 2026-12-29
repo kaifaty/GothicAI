@@ -15,6 +15,7 @@ Our content reaches the player like this. Player plays original Gothic II: Night
   - `meshes/**/*.clod` stores baked graphs of continuous static GLB without discrete levels. The file is next to the corresponding GLB.
   - `worlds/<МИР>/chunks/*.glb` it replaces a piece of the world with the same name.
   - `worlds/<МИР>/vobs.d/*.json` — layer of objects: adds, removes and shifts objects.
+  - `worlds/<МИР>/water.d/*.json` — absorption, scattering and foam tint of the waters. The copy in git for Khorinis is [bodies.json](../data/content/world/NEWWORLD/water.d/bodies.json).
 
   There is no logic "what to take from the original": everything is in the database, the content is superimposed on top.
 - **The sets are hand-delivered to the machines.** The set is assembled on Mac (`building_set.py compose`, for their desks and cabinets - `scripts/convex-parts.sh content`, for destructible items - `scripts/fracture.sh content`, then `enable`). Collision and fragment cache and `.clod` graphs lie in `meshes/` next to GLB and are carried along with it. `enable` check the existing graphs before replacing the working set. In a personal installation on Ryzen it is transferred by a separate installer ([journal 2026-10-22](own-content.md)).

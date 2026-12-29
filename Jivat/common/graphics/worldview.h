@@ -236,7 +236,9 @@ class WorldView {
       farRivers.setWater(map, looks, rivers);
       solver.setRivers(std::move(rivers));
       water=std::move(map);
+      setWaterOptics();
       }
+    float               cameraDepth() const; // of the camera under the world's water, cm
     // Water shoreline height/proximity map for wet shore band & shore effects (Stage 6 / B8).
     WaterShore&         waterShore()       { return shore; }
     const WaterShore&   waterShore() const { return shore; }
@@ -279,6 +281,7 @@ class WorldView {
     const DrawBuckets&  drawBuckets() const;
 
   private:
+    void setWaterOptics(); // from the content of the world and its water map
     std::pair<Tempest::Vec3, Tempest::Vec3> aabb;
     SceneGlobals  sGlobal;
     VsmSunGrid::Anchor vsmSunAnchor;

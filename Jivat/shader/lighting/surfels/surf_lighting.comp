@@ -34,6 +34,9 @@ layout(binding = 12)        uniform sampler2D textureSm1;
 layout(binding = 13, std430) readonly buffer BVH {
   BVHNode node[];
   } bvhData;
+layout(binding = 14, std430) readonly buffer WaterOptics { uint opticsWords[]; };
+#define WATER_OPTICS_MAP
+#include "water/water_optics.glsl"
 
 struct GBuf {
   vec3  diff;
@@ -152,7 +155,7 @@ vec3 evalLight(vec3 rayOrigin, vec3 rayDirection, GBuf hit) {
   vec3  color   = vec3(0);
 
   if(hit.rayW > 0) {
-    thruput *= waterTransmittance(hit.rayW);
+    thruput *= waterTransmittance(waterMediumAt(rayOrigin.xz), hit.rayW);
     }
 
   if(hit.rayT==TMax) {

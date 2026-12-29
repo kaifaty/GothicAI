@@ -6,6 +6,7 @@
 #include "graphics/riverstate.h"
 #include "graphics/watermap.h"
 #include "graphics/watermaterial.h"
+#include "graphics/wateroptics.h"
 #include "graphics/waterfallstream.h"
 #include "asset/worldmesh.h"
 #include "physics/dynamicworld.h"
@@ -26,6 +27,8 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -699,6 +702,63 @@ void testWaterMap() {
   fs::remove_all(root);
   }
 
+// The colour of water by body and by material, over the world of testWaterBed.
+void testWaterOptics(const WaterMap& map) {
+  const auto bake = [&](std::string_view json, std::vector<std::string>& errors) {
+    std::vector<WaterOptics::Entry> entries;
+    WaterOptics::parse(json, "a.json", entries, errors);
+    return WaterOptics::bake(map, entries, errors);
+    };
+  // red absorption in 1/m and what is there (255 water, 1 bank, 0 land), in a cell of the world
+  const auto at = [](const WaterOptics::Baked& b, int32_t x, int32_t z) {
+    WaterOptics::Header h;
+    std::memcpy(&h, b.bytes.data(), sizeof(h));
+    WaterOptics::Cell c;
+    if(x >= h.x && z >= h.z && x < h.x + h.w && z < h.z + h.h)
+      std::memcpy(&c, b.bytes.data() + sizeof(h) + size_t((z - h.z) * h.w + x - h.x) * sizeof(c), sizeof(c));
+    const uint16_t v = c.medium[0];
+    const float    a = std::ldexp(1.f + float(v & 0x3ffu) / 1024.f, int(v >> 10u) - 15);
+    return std::pair(int(c.foam[3]), a);
+    };
+  require(WaterOptics::half(1.f) == 0x3c00 && WaterOptics::half(0.f) == 0 && WaterOptics::half(65504.f) == 0x7bff && WaterOptics::half(0.99999f) == 0x3c00, "half floats");
+
+  std::vector<std::string> errors;
+  const auto none = bake(R"({"format":1,"waters":[]})", errors);
+  require(errors.empty() && none.waters == 0 && none.bytes.size() == sizeof(WaterOptics::Header), "a world without data has no grid");
+
+  // the water over the fall is brown, that under it is like all others
+  const auto brown = bake(R"({"format":1,"waters":[{"at":[7000,5000,500],"absorption":[1,2,4],"scattering":[0.1,0.1,0.1],"blend_m":16}]})", errors);
+  require(errors.empty() && brown.waters == 1, "a body named by a point");
+  float before = 1.f;
+  for(int32_t x = 15; x < 25; ++x) {
+    const auto [wet, red] = at(brown, x, 1);
+    require(wet == 255 && red <= before + 1e-3f && before - red < 0.25f, "two waters change over without a step");
+    before = red;
+    }
+  require(std::abs(at(brown, 15, 1).second - 1.f) < 1e-3f && std::abs(before - 0.2f) < 1e-3f, "and are themselves away from there");
+  const auto shore = at(brown, 15, 0), bank = at(brown, 15, -WaterOptics::BankCells);
+  require(shore.first == 255 && bank == std::pair(1, shore.second) && at(brown, 15, -WaterOptics::BankCells - 1).first == 0, "the bank has the colour of its water");
+  const auto sharp = bake(R"({"format":1,"waters":[{"at":[7000,5000,500],"absorption":[1,2,4],"blend_m":0},{"at":[9000,4000,500],"blend_m":0}]})", errors);
+  require(errors.empty() && std::abs(at(sharp, 19, 1).second - 1.f) < 1e-3f && std::abs(at(sharp, 20, 1).second - 0.2f) < 1e-3f, "a border without a blend");
+
+  const auto sea = bake(R"({"format":1,"waters":[{"at":[45000,0,5000],"absorption":[0.5,0.5,0.5]},{"texture":"sea.tga","absorption":[3,3,3]}]})", errors);
+  require(errors.empty() && std::abs(at(sea, 110, 12).second - 0.5f) < 1e-3f, "a point is stronger than a material");
+
+  const auto fails = [&](std::string_view json, std::string_view field) {
+    errors.clear();
+    bake(json, errors);
+    require(errors.size() == 1 && errors[0].starts_with("a.json") && errors[0].find(field) != std::string::npos, field.data());
+    };
+  fails(R"({"format":2,"waters":[]})", "format");
+  fails(R"({"format":1})", "waters");
+  fails(R"({"format":1,"waters":[{"texture":"SEA.TGA"},{"texture":"SEA.TGA","absorption":[1,-1,0]}]})", "waters[1].absorption");
+  fails(R"({"format":1,"waters":[{"texture":"SEA.TGA","blend_m":99}]})", "waters[0].blend_m");
+  fails(R"({"format":1,"waters":[{"texture":"SEA.TGA","colour":1}]})", "waters[0].colour");
+  fails(R"({"format":1,"waters":[{"texture":"LAVA.TGA"}]})", "waters[0].texture");
+  fails(R"({"format":1,"waters":[{"at":[-50000,0,0]}]})", "waters[0].at");
+  fails("{", "byte");
+  }
+
 // The bed, the bodies and the shoreline: a lake over a cave with its own pool, a bridge, two pools joined by a fall
 // and a sea that runs off the ground. The ground lies in another cell than the water.
 void testWaterBed() {
@@ -833,6 +893,7 @@ void testWaterBed() {
   require(sheets[sea.sheet].cellCm == WaterBed::CoarseCm && sheets[bodies[lake->body].sheet].cellCm == WaterBed::FineCm, "cell sizes");
   require(std::abs(sea.area - 69000.f) < 1.f && std::abs(sea.openSea - 65000.f) < 1.f && sea.highest == 0.f, "sea areas");
   require(map->stats().bedBlocks < map->stats().bedTiles, "equal tiles of the open sea share a block");
+  testWaterOptics(*map);
 
   namespace fs = std::filesystem;
   const auto root = fs::temp_directory_path()/"gothic_water_bed_unit_test";
