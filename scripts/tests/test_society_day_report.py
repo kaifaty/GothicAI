@@ -240,19 +240,20 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
     monkeypatch.setattr(village, "summarize", lambda path, seed, layout, mode, days: [{"layout": layout}])
     policies = ("closed", "spot", "spot-open", "advance", "advance-open")
     for name, options, expected in (
-        ("default", [], "relay"),
-        ("current", ["--profile", "current"], "relay"),
-        ("inherit", ["--profile", "experimental"], "relay"),
-        ("shelf", ["--profile", "experimental", "--demand-plan", "shelf"], "relay"),
-        ("history", ["--profile", "experimental", "--demand-plan", "history"], "relay"),
+        ("default", [], "daily"),
+        ("current", ["--profile", "current"], "daily"),
+        ("inherit", ["--profile", "experimental"], "daily"),
+        ("shelf", ["--profile", "experimental", "--demand-plan", "shelf"], "daily"),
+        ("history", ["--profile", "experimental", "--demand-plan", "history"], "daily"),
+        *((term, ["--profile", "experimental", "--counter", term], term) for term in ("relay", "daily", "weekly")),
         ("solo", ["--profile", "experimental", "--counter", "solo"], "solo"),
-        ("shift", ["--profile", "experimental", "--field-shift"], "relay"),
-        ("skilled", ["--profile", "experimental", "--field-shift", "--skilled-shift"], "relay"),
-        ("v3", ["--profile", "experimental", "--demand-plan", "shelf", "--export-policy", "closed"], "relay"),
-        ("v2", ["--profile", "experimental", "--delivery", "--demand-plan", "shelf", "--export-policy", "closed"], "relay"),
+        ("shift", ["--profile", "experimental", "--field-shift"], "daily"),
+        ("skilled", ["--profile", "experimental", "--field-shift", "--skilled-shift"], "daily"),
+        ("v3", ["--counter", "relay", "--profile", "experimental", "--demand-plan", "shelf", "--export-policy", "closed"], "relay"),
+        ("v2", ["--counter", "relay", "--profile", "experimental", "--delivery", "--demand-plan", "shelf", "--export-policy", "closed"], "relay"),
         ("v1", ["--profile", "experimental", "--delivery", "--counter", "off", "--demand-plan", "shelf", "--export-policy", "closed"], "off"),
-        ("export", ["--profile", "experimental", "--export-market"], "relay"),
-        *((p, ["--profile", "experimental", "--export-policy", p], "relay") for p in policies),
+        ("export", ["--profile", "experimental", "--counter", "relay", "--export-market"], "relay"),
+        *((p, ["--profile", "experimental", "--export-policy", p], "daily") for p in policies),
         ("reference", ["--profile", "reference"], "off"),
         ("paired", ["--profile", "paired"], "off"),
     ):
@@ -265,7 +266,7 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
             for cmd, row in zip(calls, csv.DictReader(stream), strict=True):
                 counter = expected if cmd[-1].name == "assigned" else "off"
                 assert row.get("counter", "off") == counter
-                inherited = name in ("default", "current", "inherit", "solo", "shelf", "history", "v3", *policies)
+                inherited = name in ("default", "current", "inherit", "solo", "relay", "daily", "weekly", "shelf", "history", "v3", *policies)
                 skilled = name == "skilled" or (inherited and cmd[-1].name == "assigned")
                 assert ("--skilled-shift" in cmd) == skilled
                 assert ("--field-shift" in cmd) == (skilled or name == "shift")

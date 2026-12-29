@@ -3928,6 +3928,53 @@ int main() {
             check(booth.flows[1].shiftPay==6 && ss.gold[1]==opening+6 && !booth.counter.remainder,
                   "one minute the next evening completes the outstanding coin");
           }
+          {
+            auto booth = town;
+            auto& s = booth.s;
+            auto& ss = s.social;
+            auto& c = booth.counter;
+            c.shop = 0;
+            c.point = s.place[0];
+            const auto first = uint32_t(wMage.npcs.size()-1);
+            for(auto i:{first,first-1}) {
+              ss.foodStock[i] = 2;
+              ss.dutyGroupOf[i] = Society::NoDutyGroup;
+              ss.merchantFood.erase(i);
+              s.mode[i] = uint8_t(Society::Mode::Routine);
+              s.state[i] = s.state[0];
+              s.place[i] = c.point;
+              s.flags[i] = 0;
+              }
+            s.now = 8*3600;
+            ss.treasuryGold = 167;
+            Society::detail::planCounter(booth,7,7);
+            check(!c.reserved && c.relief==Society::NoNpc,"no unfunded weekly contract");
+            s.now += Society::DaySeconds;
+            ss.treasuryGold = 168;
+            Society::detail::planCounter(booth,7,7);
+            Society::detail::planCounter(booth,7,7);
+            check(c.relief==first && c.reserved==168 && !ss.treasuryGold,"reserve all seven evenings exactly once");
+            const auto wallet = ss.gold[first];
+            s.now = c.opening+4*3600-61;
+            Society::detail::creditCounter(booth,s.now+50);
+            Society::detail::creditCounter(booth,s.now+50);
+            Society::detail::creditCounter(booth,s.now+61);
+            Society::detail::creditCounter(booth,s.now+61);
+            check(c.lastAttendance==61,"overlapping attendance callbacks cannot duplicate service");
+            check(c.reserved==144 && ss.gold[first]==wallet+1 && ss.treasuryGold==23,
+                  "a partial shift settles once with no fractional debt on exit");
+            s.now = Society::DaySeconds*2+8*3600;
+            Society::detail::planCounter(booth,7,6);
+            check(c.relief==first && c.reserved==144,"the signed term survives a short shift");
+            s.flags[first] |= Society::Absent;
+            s.now = c.opening;
+            Society::detail::creditCounter(booth,s.now+4*3600);
+            check(c.reserved==120 && ss.gold[first]==wallet+1 && ss.treasuryGold==47,"absence earns nothing");
+            s.now = Society::DaySeconds*3+8*3600;
+            Society::detail::planCounter(booth,7,5);
+            check(c.relief==first-1 && c.reserved==120 && ss.treasuryGold==47 && ss.gold[first]==wallet+1,
+                  "release the cancelled term before funding a replacement, preserving earned pay");
+          }
           const auto opening = ledger.treasuryGold;
           const auto price = Society::mealPrice(town,0);
           trade(town,5,0,Action::TradeBuyMeal,0);

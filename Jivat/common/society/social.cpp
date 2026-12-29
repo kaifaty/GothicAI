@@ -1348,7 +1348,8 @@ void runDailyMaintenance(Sim& sim) {
   if(cfg.strictEconomy && sim.exportBudget>0)
     collectExports(sim);
   // Decide once for the district so collection never depends on resident order.
-  const bool replenish = ss.treasuryGold<SocialState::OpeningTreasury;
+  // Moving city funds into a payroll reserve is not expenditure.
+  const bool replenish = ss.treasuryGold+sim.counter.reserved<SocialState::OpeningTreasury;
   for(uint32_t i=0; i<sim.world->npcs.size(); ++i) {
     if(!isHumanActive(sim,i))
       continue;
@@ -1795,6 +1796,9 @@ int32_t peerPrice(const SocialConfig& cfg, uint8_t terms) {
 int jobWage(Sim& sim, uint32_t worker, uint32_t shop, bool observe=false) {
   const auto& ss = sim.s.social;
   const auto& cfg = sim.world->config.social;
+  if(worker==sim.counter.relief && sim.counter.reserved &&
+     sim.s.now<sim.counter.opening+4*3600 && sim.s.now+JobTerm>sim.counter.opening)
+    return -1;
   if(!cfg.harvestContracts || worker>=ss.careers.size() || shop>=ss.careers.size() || !ss.merchantFood.count(shop) ||
      ss.merchantFood.count(worker) || ss.privateJobs.count(worker) || ss.activeTask[worker]!=NoTask ||
      (!sim.fieldShift && ss.goodsStock[worker]>=16) || isOnDutyShift(sim,worker,sim.s.now) ||
@@ -2842,23 +2846,80 @@ namespace detail {
 
 // Integrate the state before each event. Only the rostered evening worker earns a wage.
 // The day runner advances at five-minute marks, including both shift boundaries.
+// The village runner offers the same real evening vacancy to its last two
+// residents. Lock the full award outside the spendable treasury before travel.
+void planCounter(Sim& sim,int term,int daysLeft) {
+  auto& c = sim.counter;
+  auto& ss = sim.s.social;
+  const auto opening = sim.s.now/DaySeconds*DaySeconds+18*3600;
+  if(opening<=c.opening)
+    return;
+  c.opening = opening;
+  const auto incumbent = c.relief;
+  const auto available = [&](uint32_t i) {
+    return isHumanActive(sim,i) && !ss.privateJobs.count(i) && ss.activeTask[i]==NoTask &&
+           !ss.merchantFood.count(i) && ss.dutyGroupOf[i]==NoDutyGroup;
+    };
+  const bool shopOpen = isHumanActive(sim,c.shop) && ss.merchantFood.count(c.shop);
+  if(c.reserved) {
+    if(shopOpen && c.lastAttendance && available(incumbent))
+      return;
+    traceJob(sim,incumbent,c.shop,"counter_cancel",c.reserved*600,c.reserved);
+    ss.treasuryGold += c.reserved;
+    c.reserved = 0;
+    }
+  c.relief = NoNpc;
+  const int budget = std::min(term,daysLeft)*24;
+  if(!shopOpen || ss.treasuryGold<budget)
+    return;
+  const auto first = uint32_t(sim.world->npcs.size()-1);
+  // Retain a clerk who covered at least half the previous shift. Otherwise
+  // approach the substitute first. A complete absence costs one renewal.
+  const auto preferred = incumbent==NoNpc ? first :
+                         c.lastAttendance>=7200 ? incumbent : incumbent==first ? first-1 : first;
+  for(auto i:{preferred,preferred==first ? first-1 : first}) {
+    if(!available(i) || (i==incumbent && !c.lastAttendance) ||
+       (!ss.foodStock[i] && ss.mealFunds(i)<sim.world->config.social.baseMealPrice) ||
+       bestSupplyBid(sim,i,false)>6) {
+      traceJob(sim,i,c.shop,"counter_decline");
+      continue;
+      }
+    c.relief = i;
+    ss.treasuryGold -= budget;
+    c.reserved = budget;
+    traceJob(sim,i,c.shop,incumbent!=NoNpc && incumbent!=i ? "counter_replace" : "counter_sign",
+             budget*600,budget);
+    return;
+    }
+  }
+
 void creditCounter(Sim& sim,Time until) {
   auto& c = sim.counter;
   if(until<=sim.s.now || c.relief==NoNpc)
     return;
   const auto start = sim.s.now/DaySeconds*DaySeconds+18*3600;
   const auto close = start+4*3600;
-  if(sim.s.now<start || sim.s.now>=close)
+  if(sim.s.now<start || sim.s.now>=close || (c.opening && (start!=c.opening || !c.reserved)))
+    return;
+  const auto through = std::min(until,close);
+  if(through<=c.creditedUntil)
     return;
   if(counterClerk(sim)==c.relief)
-    c.seconds += std::min(until,close)-sim.s.now;
+    c.seconds += through-std::max(sim.s.now,c.creditedUntil);
+  c.creditedUntil = through;
   if(until<close)
     return;
   auto& ss = sim.s.social;
   // A short visit still counts toward the next whole coin.
-  const auto earned = c.seconds+c.remainder;
+  auto& carry = c.opening ? c.carry[sim.world->npcs.size()-1-c.relief] : c.remainder;
+  const auto earned = c.seconds+carry;
   const auto wage = int32_t(earned/600);
-  c.remainder = earned%600;
+  carry = earned%600;
+  if(c.opening) {
+    c.lastAttendance = c.seconds;
+    c.reserved -= 24;
+    ss.treasuryGold += 24;
+    }
   if(wage && ss.treasuryGold>=wage) {
     ss.treasuryGold -= wage;
     ss.gold[c.relief] += wage;

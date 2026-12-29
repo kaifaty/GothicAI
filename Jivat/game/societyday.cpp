@@ -12,6 +12,7 @@
 // (the config's `decisions` section): journal v6, marks with source and target.
 // Prints the load, each day's events and simulation time (advance, the policy and act, without writing) and the
 // totals.
+#include "society/core.h"
 #include "society/journal.h"
 #include "society/society.h"
 
@@ -61,11 +62,12 @@ uint16_t addHearths(Society::World& w) {
   return kind;
   }
 
-// The final resident has one home entry. Appending a second entry leaves every
-// other resident's offsets intact and uses ordinary travel to reach the square.
+// The final two residents have one home entry each. Only the contracted
+// worker travels to the square, using the ordinary routine transition.
 constexpr uint32_t ReliefNpc = 29;
+constexpr uint32_t AlternateNpc = ReliefNpc-1;
 
-uint32_t prepareCounter(Society::World& w,const std::string& seller,bool relay) {
+uint32_t prepareCounter(Society::World& w,const std::string& seller,uint32_t firstClerk) {
   using namespace Society;
   auto& n = w.npcs;
   auto& r = w.routines;
@@ -83,32 +85,66 @@ uint32_t prepareCounter(Society::World& w,const std::string& seller,bool relay) 
      r.start[k]!=8*60 || r.end[k]!=18*60 || r.state[k+1]!=idle || r.point[k+1]!=n.startPoint[shop] ||
      r.start[k+1]!=18*60 || r.end[k+1]!=8*60)
     throw std::runtime_error("--counter needs a seller scheduled on the square from 08:00 to 18:00");
-  if(!relay)
-    return shop;
-  if(w.entryCount(ReliefNpc)!=1 || !decides(w,ReliefNpc) || !w.npcNeeds[ReliefNpc] ||
-     r.start.back()!=0 || r.end.back()!=0 || r.state.back()!=idle || r.point.back()!=n.startPoint.back() ||
-     r.point.back()>=w.points.size() || !w.points.name[r.point.back()].starts_with("HOME_"))
-    throw std::runtime_error("--counter relay needs a free final resident with one home entry");
-  r.start.back() = 22*60;
-  r.end.back() = 18*60;
-  r.start.push_back(18*60);
-  r.end.push_back(22*60);
-  r.state.push_back(idle);
-  r.point.push_back(point);
-  r.pointName.push_back(w.points.name[point]);
-  ++w.peopleEntries;
-  ++n.routineBegin.back();
-  // Before the first transition, entryAt wraps to the previous day's home entry.
-  n.timelineMinute.back() = 18*60;
-  n.timelineEntry.back() = 1;
-  n.timelineMinute.push_back(22*60);
-  n.timelineEntry.push_back(0);
-  ++n.timelineBegin.back();
+  for(auto npc=firstClerk; npc<=ReliefNpc; ++npc) {
+    const auto home = n.startPoint[npc];
+    const auto h = n.routineBegin[npc];
+    const auto t = n.timelineBegin[npc];
+    if(w.entryCount(npc)!=1 || !decides(w,npc) || !w.npcNeeds[npc] || n.timelineBegin[npc+1]!=t+1 ||
+       r.start[h]!=0 || r.end[h]!=0 || r.state[h]!=idle || r.point[h]!=home ||
+       home>=w.points.size() || !w.points.name[home].starts_with("HOME_"))
+      throw std::runtime_error("--counter needs free clerks with one home entry each");
+    const auto evening = firstClerk==ReliefNpc ? point : home;
+    r.start[h] = 22*60;
+    r.end[h] = 18*60;
+    r.start.insert(r.start.begin()+h+1,18*60);
+    r.end.insert(r.end.begin()+h+1,22*60);
+    r.state.insert(r.state.begin()+h+1,idle);
+    r.point.insert(r.point.begin()+h+1,evening);
+    r.pointName.insert(r.pointName.begin()+h+1,w.points.name[evening]);
+    ++w.peopleEntries;
+    // Before the first transition, entryAt wraps to the previous day's home entry.
+    n.timelineMinute[t] = 18*60;
+    n.timelineEntry[t] = 1;
+    n.timelineMinute.insert(n.timelineMinute.begin()+t+1,22*60);
+    n.timelineEntry.insert(n.timelineEntry.begin()+t+1,0);
+    for(auto i=npc+1; i<=n.size(); ++i) {
+      ++n.routineBegin[i];
+      ++n.timelineBegin[i];
+      }
+    }
   return shop;
   }
 
 double since(Clock::time_point from) {
   return std::chrono::duration<double>(Clock::now()-from).count();
+  }
+
+// A signed shift gives the permitted routine priority over discretionary
+// activities. Keep the Teacher's choice for urgent needs or unfinished work.
+void honorCounter(const Society::Sim& sim,const Society::DecisionBatch& batch,std::vector<Society::Choice>& choices) {
+  using namespace Society;
+  const auto& c = sim.counter;
+  const auto& w = *sim.world;
+  const auto now = sim.s.now;
+  const auto close = c.opening+4*3600;
+  if(!c.reserved || now<c.opening || now>=close)
+    return;
+  for(size_t row=0; row<batch.size(); ++row) {
+    auto& choice = choices[row];
+    if(choice.npc!=c.relief || choice.option==0)
+      continue;
+    const auto at = row*batch.stride;
+    const auto& routine = batch.menu[at];
+    if(!batch.mask[at] || routine.type!=OptionType::Routine || routine.point!=c.point ||
+       now+routine.travel>=close || sim.s.mode[c.relief]==uint8_t(Mode::Chosen))
+      return;
+    for(size_t k=0; k<needCount(w); ++k)
+      if(w.config.needs.id[k]!="work" && needLevel(sim,c.relief,k)<=w.config.needs.critical[k])
+        return;
+    choice.option = 0;
+    choice.by = Chooser::External;
+    return;
+    }
   }
 
 // Change only the priority of existing allowed choices. Arrival and settlement
@@ -188,7 +224,7 @@ int usage() {
                       "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] "
                       "[--export-market | --export-policy closed|spot|spot-open|advance|advance-open] "
                       "[--field-shift [--skilled-shift] [--shift-pay cash|food|mixed]] "
-                      "[--demand-plan shelf|history] [--civic-seller <npc_key> [--counter solo|relay] [--meal-aid]] "
+                      "[--demand-plan shelf|history] [--civic-seller <npc_key> [--counter solo|relay|daily|weekly] [--meal-aid]] "
                       "[--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
   }
@@ -391,9 +427,14 @@ int main(int argc, char** argv) {
                   !w.config.social.marketExchange || !w.config.social.economicMemory || w.npcs.size()!=30 ||
                   reliefTrial || priceTrial || workTrial || dutyTrial || mealTrip || shock))
       throw std::runtime_error("--pantry requires control or solo, --access, village households, exchange and memory");
-    if(counter && ((*counter!="solo" && *counter!="relay") || !civicSeller || !access || !traceNpc.empty() || reliefTrial))
-      throw std::runtime_error("--counter needs solo or relay, --civic-seller and --access without tracing or relief trial");
-    const auto shopId = counter ? prepareCounter(w,*civicSeller,*counter=="relay") : Society::NoNpc;
+    const bool contracts = counter=="daily" || counter=="weekly";
+    if(counter && ((!contracts && *counter!="solo" && *counter!="relay") ||
+                   !civicSeller || !access || !traceNpc.empty() || reliefTrial))
+      throw std::runtime_error("--counter needs solo, relay, daily or weekly, --civic-seller and --access without tracing or relief trial");
+    if(contracts && (!summaryOnly || w.startMinute!=8*60))
+      throw std::runtime_error("Counter contracts require --summary-only and an 08:00 start");
+    const auto firstClerk = contracts ? AlternateNpc : counter=="relay" ? ReliefNpc : Society::NoNpc;
+    const auto shopId = counter ? prepareCounter(w,*civicSeller,firstClerk) : Society::NoNpc;
     const auto hearthKind = hearth ? addHearths(w) : Society::NoKind;
     auto sim = Society::makeSim(w,config);
     if(exportMarket)
@@ -445,11 +486,11 @@ int main(int argc, char** argv) {
     if(counter) {
       sim.counter.shop = shopId;
       sim.counter.point = w.routines.point[w.npcs.routineBegin[shopId]];
-      if(*counter=="relay") {
-        if(Society::SocialRole(sim.s.social.socialRole[ReliefNpc])!=Society::SocialRole::Citizen)
-          throw std::runtime_error("--counter relay requires an unassigned citizen");
+      for(auto npc=firstClerk; npc<=ReliefNpc; ++npc)
+        if(Society::SocialRole(sim.s.social.socialRole[npc])!=Society::SocialRole::Citizen)
+          throw std::runtime_error("--counter requires unassigned citizens as evening clerks");
+      if(*counter=="relay")
         sim.counter.relief = ReliefNpc;
-        }
       }
     if(mealTrip=="visit")
       sim.mealTrips.resize(w.npcs.size());
@@ -494,6 +535,8 @@ int main(int argc, char** argv) {
         if(policy=="teacher")
           Society::teacher(sim,batch,choices); else
           Society::randomPolicy(sim,batch,choices);
+        if(contracts)
+          honorCounter(sim,batch,choices);
         if(dutyTrial)
           trial.choose(sim,batch,choices,*dutyTrial=="meal");
         if(access)
@@ -504,7 +547,7 @@ int main(int argc, char** argv) {
       if(w.config.social.strictEconomy && (t-w.startTime())%Society::DaySeconds==0) {
         const auto day = (t-w.startTime())/Society::DaySeconds;
         const auto& ss = sim.s.social;
-        int64_t total = ss.treasuryGold+Society::SupplyTotals(ss).escrow;
+        int64_t total = ss.treasuryGold+sim.counter.reserved+Society::SupplyTotals(ss).escrow;
         for(auto balance:ss.gold) {
           if(balance<0)
             throw std::runtime_error("negative gold at day "+std::to_string(day));
@@ -550,6 +593,21 @@ int main(int argc, char** argv) {
       const auto end = Society::Time(days)*Society::DaySeconds;
       for(Society::Time elapsed=0; elapsed<=end; elapsed+=Society::Marks::Period) {
         playTo(w.startTime()+elapsed);
+        // The clerk's standing state supplies no work satisfaction on its own.
+        // Settle actual service at close using the village's two-hour work fill.
+        if(contracts && elapsed%Society::DaySeconds==14*3600 &&
+           sim.counter.relief!=Society::NoNpc && sim.counter.lastAttendance>0)
+          Society::detail::adjustNeedLevel(sim,sim.counter.relief,w.socialIdx.needWork,
+                                           double(sim.counter.lastAttendance)/7200.0);
+        if(contracts && elapsed%Society::DaySeconds==0 && elapsed<end) {
+          Society::detail::planCounter(sim,*counter=="weekly" ? 7 : 1,int((end-elapsed)/Society::DaySeconds));
+          for(auto npc=AlternateNpc; npc<=ReliefNpc; ++npc) {
+            const auto e = w.entryIndex(npc,1);
+            const auto point = npc==sim.counter.relief ? sim.counter.point : w.npcs.startPoint[npc];
+            w.routines.point[e] = point;
+            w.routines.pointName[e] = w.points.name[point];
+            }
+          }
         for(const auto& event:Society::drainEvents(sim)) {
           if(buyer)
             buyer->threshold(sim,event);
