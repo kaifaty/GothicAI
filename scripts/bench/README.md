@@ -4,6 +4,8 @@
 
 [Regional save](regional-save.bench) and [restore](regional-restore.bench) exercise
 a door, an NPC, a relocated pickup and a deleted object in Khorinis and Jharkendar.
+The first run also checks a portal to the farm before saving. Use a graphical
+run for the camera transition, including Vulkan offscreen on Linux.
 Use the same stock base for both runs. In the first working directory the bench
 records the selected entity IDs and expected values outside the slot. Copy those
 files into the second working directory before starting the game.
