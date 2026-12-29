@@ -245,8 +245,8 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
         ("solo", ["--profile", "experimental", "--counter", "solo"], "solo"),
         ("shift", ["--profile", "experimental", "--field-shift"], "relay"),
         ("skilled", ["--profile", "experimental", "--field-shift", "--skilled-shift"], "relay"),
-        ("v2", ["--profile", "experimental", "--delivery"], "relay"),
-        ("v1", ["--profile", "experimental", "--delivery", "--counter", "off"], "off"),
+        ("v2", ["--profile", "experimental", "--delivery", "--demand-plan", "shelf"], "relay"),
+        ("v1", ["--profile", "experimental", "--delivery", "--counter", "off", "--demand-plan", "shelf"], "off"),
         ("export", ["--profile", "experimental", "--export-market"], "relay"),
         ("reference", ["--profile", "reference"], "off"),
         ("paired", ["--profile", "paired"], "off"),
@@ -266,7 +266,11 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
                 assert ("--field-shift" in cmd) == (skilled or name == "shift")
                 if name != "paired":
                     assert row["skilled_shift"] == str(skilled)
-                plan = name if name in ("shelf", "history") else "off"
+                plan = "history" if cmd[-1].name == "free" else "shelf"
+                if name in ("shelf", "v1", "v2", "history"):
+                    plan = "history" if name == "history" else "shelf"
+                if name in ("reference", "paired"):
+                    plan = "off"
                 assert row.get("demand_plan", "off") == plan
                 assert ("--demand-plan" in cmd) == (plan != "off")
                 if plan != "off":

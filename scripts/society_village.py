@@ -140,8 +140,6 @@ def main():
         rules = {"hearth": args.hearth or "cook", "pantry": args.pantry or "solo"}
         for name, value in rules.items():
             options.extend(["--" + name, value])
-        if args.demand_plan:
-            options.extend(["--demand-plan", args.demand_plan])
         if args.export_market:
             options.append("--export-market")
     if not 1 <= args.days <= 365:
@@ -167,6 +165,9 @@ def main():
                     skilled = inherited or args.skilled_shift
                     shift = inherited or args.field_shift
                     labor = ["--field-shift"] if shift else []
+                    plan = (args.demand_plan or ("history" if layout == "free" else "shelf")) if rules else "off"
+                    if plan != "off":
+                        labor.extend(["--demand-plan", plan])
                     if skilled:
                         labor.append("--skilled-shift")
                     if args.shift_pay:
@@ -182,7 +183,7 @@ def main():
                             result.update(profile=args.profile, hearth=rules.get("hearth", "off"),
                                           pantry=rules.get("pantry", "off"), counter=counter, civic_seller=seller,
                                           meal_aid=False, export_market=args.export_market, field_shift=shift,
-                                          skilled_shift=skilled, demand_plan=args.demand_plan or "off",
+                                          skilled_shift=skilled, demand_plan=plan,
                                           shift_pay=args.shift_pay or ("bid" if shift else "delivery"))
                             result.update({k: files["config.json"]["social"][k] for k in (
                                 "market_exchange", "economic_memory", "households", "private_hiring",

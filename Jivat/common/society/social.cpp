@@ -3378,7 +3378,7 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
         auto& stock = ss.merchantFood.at(npc);
         const auto start = std::max({sim.s.now-durationSec,Time(ss.workLastTick[npc]),
                                      ss.nextDailyAt-DaySeconds});
-        if(plan.own && stock<plan.target && stock+2<=cfg.merchantTargetFood &&
+        if(plan.own && stock<plan.target && acceptsLot(sim,npc,false,true) &&
            sim.s.now-start>=harvestSeconds(sim,npc)) {
           plan.own = false;
           plan.made = 2;
