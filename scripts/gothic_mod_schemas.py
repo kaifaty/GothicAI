@@ -20,6 +20,9 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SCHEMAS_DIR = REPO_ROOT / "sdk" / "v4" / "schemas"
 DEFAULT_MAX_ERRORS = 50
+MAX_WATER_BODIES_PER_WORLD = 256
+MAX_WATER_SOURCES_PER_WORLD = 512
+MAX_WATER_SINKS_PER_WORLD = 512
 
 
 @lru_cache(maxsize=512)
@@ -468,6 +471,10 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
         body_ids: set[str] = set()
         bodies = water.get("bodies", [])
         if isinstance(bodies, list):
+            if len(bodies) > MAX_WATER_BODIES_PER_WORLD:
+                errors.append(
+                    f"{label}: {water_path}.bodies: exceeds maximum count ({len(bodies)} > {MAX_WATER_BODIES_PER_WORLD})"
+                )
             for b_idx, body in enumerate(bodies):
                 if not isinstance(body, dict):
                     continue
@@ -580,10 +587,17 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
                                 f"{label}: {b_path}.level: value {level_lvl} must be in [{min_lvl}, {max_lvl}]"
                             )
 
-        for kind_key, singular in (("sources", "source"), ("sinks", "sink")):
+        for kind_key, singular, max_count in (
+            ("sources", "source", MAX_WATER_SOURCES_PER_WORLD),
+            ("sinks", "sink", MAX_WATER_SINKS_PER_WORLD),
+        ):
             ports = water.get(kind_key, [])
             if not isinstance(ports, list):
                 continue
+            if len(ports) > max_count:
+                errors.append(
+                    f"{label}: {water_path}.{kind_key}: exceeds maximum count ({len(ports)} > {max_count})"
+                )
             port_ids: set[str] = set()
             for p_idx, port in enumerate(ports):
                 if not isinstance(port, dict):

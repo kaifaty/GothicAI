@@ -805,6 +805,19 @@ def _duplicate_entry(section: str) -> Callable[[dict[str, Any]], None]:
     return _apply
 
 
+def _exceed_bodies(doc: dict[str, Any]) -> None:
+    base = doc["worlds"][0]["water"]["bodies"][0]
+    doc["worlds"][0]["water"]["bodies"] = [{**base, "id": f"water_test:b{i}"} for i in range(257)]
+
+
+def _exceed_ports(section: str) -> Callable[[dict[str, Any]], None]:
+    def _apply(doc: dict[str, Any]) -> None:
+        base = doc["worlds"][0]["water"][section][0]
+        doc["worlds"][0]["water"][section] = [{**base, "id": f"water_test:p{i}"} for i in range(513)]
+
+    return _apply
+
+
 WATER_ERROR_CASES: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
     ("negative_viscosity", _mutate_body("viscosity", -0.5), "$.worlds[0].water.bodies[0].viscosity"),
     ("negative_recovery_rate", _mutate_body("recovery_rate", -1.0), "$.worlds[0].water.bodies[0].recovery_rate"),
@@ -901,6 +914,9 @@ WATER_ERROR_CASES: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
     ("nan_sink_pos", _mutate_port("sinks", "pos", [0.0, 0.0, float("nan")]), "$.worlds[0].water.sinks[0].pos[2]"),
     ("non_bool_source_persistent", _mutate_port("sources", "persistent", "yes"), "$.worlds[0].water.sources[0].persistent"),
     ("non_bool_sink_persistent", _mutate_port("sinks", "persistent", "yes"), "$.worlds[0].water.sinks[0].persistent"),
+    ("too_many_bodies", _exceed_bodies, "$.worlds[0].water.bodies"),
+    ("too_many_sources", _exceed_ports("sources"), "$.worlds[0].water.sources"),
+    ("too_many_sinks", _exceed_ports("sinks"), "$.worlds[0].water.sinks"),
 ]
 
 

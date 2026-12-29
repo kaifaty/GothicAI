@@ -114,12 +114,16 @@ class WaterVolumes final {
 
     Tempest::Vec3 computeFlowAt(size_t bodyIdx, const Tempest::Vec3& posCm) const;
 
-    std::vector<Body>         bodies_;
-    std::vector<BodyDefaults> bodyDefaults_;
-    std::vector<Port>         sources_;
-    std::vector<Port>         sinks_;
-    std::vector<size_t>       sourceBodyIndices_;
-    std::vector<size_t>       sinkBodyIndices_;
-    uint64_t                  revision_          = 0;
-    uint64_t                  structureRevision_ = 0;
+    std::vector<Body>                bodies_;
+    std::vector<BodyDefaults>        bodyDefaults_;
+    std::vector<Port>                sources_;
+    std::vector<Port>                sinks_;
+    std::vector<size_t>              sourceBodyIndices_;
+    std::vector<size_t>              sinkBodyIndices_;
+    std::vector<std::vector<size_t>> bodySourceIndices_;
+    std::vector<std::vector<size_t>> bodySinkIndices_;
+    std::vector<float>               stepNetRates_;
+    std::vector<uint8_t>             stepPersistentDrivers_;
+    uint64_t                         revision_          = 0;
+    uint64_t                         structureRevision_ = 0;
   };

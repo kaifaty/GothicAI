@@ -280,18 +280,21 @@
       "properties": {
         "bodies": {
           "type": "array",
+          "maxItems": 256,
           "items": {
             "$ref": "#/$defs/water_body"
           }
         },
         "sources": {
           "type": "array",
+          "maxItems": 512,
           "items": {
             "$ref": "#/$defs/water_port"
           }
         },
         "sinks": {
           "type": "array",
+          "maxItems": 512,
           "items": {
             "$ref": "#/$defs/water_port"
           }

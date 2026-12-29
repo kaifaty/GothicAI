@@ -938,6 +938,39 @@ void testValidationErrorsFileAndField() {
     }]
   })", "data/worlds.json", "worlds[0].water.bodies[1].id");
 
+  // Per-world water count caps (bodies <= 256, sources <= 512, sinks <= 512)
+  {
+    std::string bodiesJson = R"({"worlds":[{"id":"wval:w","water":{"bodies":[)";
+    for(int i = 0; i < 257; ++i) {
+      if(i > 0)
+        bodiesJson += ",";
+      bodiesJson += R"({"id":"wval:b)" + std::to_string(i) +
+                    R"(","shape":"box","center":[0,0,0],"half_extents":[10,10,10],"level":0})";
+      }
+    bodiesJson += R"(]}}]})";
+    expectLoadFail("too_many_bodies", bodiesJson, "data/worlds.json", "worlds[0].water.bodies");
+
+    std::string sourcesJson = R"({"worlds":[{"id":"wval:w","water":{"bodies":[{"id":"wval:b","shape":"box","center":[0,0,0],"half_extents":[10,10,10],"level":0}],"sources":[)";
+    for(int i = 0; i < 513; ++i) {
+      if(i > 0)
+        sourcesJson += ",";
+      sourcesJson += R"({"id":"wval:s)" + std::to_string(i) +
+                     R"(","body_id":"wval:b","pos":[0,0,0],"radius":10,"rate":5})";
+      }
+    sourcesJson += R"(]}}]})";
+    expectLoadFail("too_many_sources", sourcesJson, "data/worlds.json", "worlds[0].water.sources");
+
+    std::string sinksJson = R"({"worlds":[{"id":"wval:w","water":{"bodies":[{"id":"wval:b","shape":"box","center":[0,0,0],"half_extents":[10,10,10],"level":0}],"sinks":[)";
+    for(int i = 0; i < 513; ++i) {
+      if(i > 0)
+        sinksJson += ",";
+      sinksJson += R"({"id":"wval:k)" + std::to_string(i) +
+                   R"(","body_id":"wval:b","pos":[0,0,0],"radius":10,"rate":5})";
+      }
+    sinksJson += R"(]}}]})";
+    expectLoadFail("too_many_sinks", sinksJson, "data/worlds.json", "worlds[0].water.sinks");
+  }
+
   // Patch validation immediate error (negative viscosity) reports patch file + field
   {
     modkit::ContentRegistry reg;

@@ -743,7 +743,17 @@ bool applyWorldPath(WorldDef& w, const std::vector<PathSeg>& segs, std::string_v
         }
       return true;
       };
-    auto patchPortList = [&](std::vector<WaterPortDef>& ports) -> bool {
+    auto patchPortList = [&](std::vector<WaterPortDef>& ports, size_t maxCount) -> bool {
+      if(segs.size() == 2) {
+        if(op == "array_add" && ports.size() >= maxCount) {
+          error = std::string(fullPath) + ": exceeds maximum count (" + std::to_string(maxCount) + ")";
+          return false;
+          }
+        if((op == "set" || op == "merge") && val.IsArray() && val.Size() > maxCount) {
+          error = std::string(fullPath) + ": exceeds maximum count (" + std::to_string(maxCount) + ")";
+          return false;
+          }
+        }
       return patchStructVector(
         ports, segs, 2, op, val, fullPath, error,
         [](const rapidjson::Value& obj, WaterPortDef& p, std::string_view fp, std::string& err) {
@@ -784,6 +794,16 @@ bool applyWorldPath(WorldDef& w, const std::vector<PathSeg>& segs, std::string_v
           });
       };
     auto patchBodies = [&](std::vector<WaterBodyDef>& bodies) -> bool {
+      if(segs.size() == 2) {
+        if(op == "array_add" && bodies.size() >= kMaxWaterBodiesPerWorld) {
+          error = std::string(fullPath) + ": exceeds maximum count (" + std::to_string(kMaxWaterBodiesPerWorld) + ")";
+          return false;
+          }
+        if((op == "set" || op == "merge") && val.IsArray() && val.Size() > kMaxWaterBodiesPerWorld) {
+          error = std::string(fullPath) + ": exceeds maximum count (" + std::to_string(kMaxWaterBodiesPerWorld) + ")";
+          return false;
+          }
+        }
       return patchStructVector(
         bodies, segs, 2, op, val, fullPath, error,
         [](const rapidjson::Value& obj, WaterBodyDef& b, std::string_view fp, std::string& err) {
@@ -877,7 +897,12 @@ bool applyWorldPath(WorldDef& w, const std::vector<PathSeg>& segs, std::string_v
       WorldWaterDef next = (op == "merge") ? w.water : WorldWaterDef{};
       if(auto it = val.FindMember("bodies"); it != val.MemberEnd()) {
         if(!it->value.IsArray()) { error = std::string(fullPath) + ".bodies: must be an array"; return false; }
+        if(it->value.Size() > kMaxWaterBodiesPerWorld) {
+          error = std::string(fullPath) + ".bodies: exceeds maximum count (" + std::to_string(kMaxWaterBodiesPerWorld) + ")";
+          return false;
+          }
         next.bodies.clear();
+        next.bodies.reserve(it->value.Size());
         for(rapidjson::SizeType i = 0; i < it->value.Size(); ++i) {
           WaterBodyDef b{};
           if(!detail::parseWaterBodyDef(&it->value[i], b, std::string(fullPath) + ".bodies[" + std::to_string(i) + "]", {}, error))
@@ -887,7 +912,12 @@ bool applyWorldPath(WorldDef& w, const std::vector<PathSeg>& segs, std::string_v
         }
       if(auto it = val.FindMember("sources"); it != val.MemberEnd()) {
         if(!it->value.IsArray()) { error = std::string(fullPath) + ".sources: must be an array"; return false; }
+        if(it->value.Size() > kMaxWaterSourcesPerWorld) {
+          error = std::string(fullPath) + ".sources: exceeds maximum count (" + std::to_string(kMaxWaterSourcesPerWorld) + ")";
+          return false;
+          }
         next.sources.clear();
+        next.sources.reserve(it->value.Size());
         for(rapidjson::SizeType i = 0; i < it->value.Size(); ++i) {
           WaterPortDef p{};
           if(!detail::parseWaterPortDef(&it->value[i], p, std::string(fullPath) + ".sources[" + std::to_string(i) + "]", {}, error))
@@ -897,7 +927,12 @@ bool applyWorldPath(WorldDef& w, const std::vector<PathSeg>& segs, std::string_v
         }
       if(auto it = val.FindMember("sinks"); it != val.MemberEnd()) {
         if(!it->value.IsArray()) { error = std::string(fullPath) + ".sinks: must be an array"; return false; }
+        if(it->value.Size() > kMaxWaterSinksPerWorld) {
+          error = std::string(fullPath) + ".sinks: exceeds maximum count (" + std::to_string(kMaxWaterSinksPerWorld) + ")";
+          return false;
+          }
         next.sinks.clear();
+        next.sinks.reserve(it->value.Size());
         for(rapidjson::SizeType i = 0; i < it->value.Size(); ++i) {
           WaterPortDef p{};
           if(!detail::parseWaterPortDef(&it->value[i], p, std::string(fullPath) + ".sinks[" + std::to_string(i) + "]", {}, error))
@@ -910,8 +945,8 @@ bool applyWorldPath(WorldDef& w, const std::vector<PathSeg>& segs, std::string_v
       }
     if(!segs[1].index.has_value()) {
       if(segs[1].key == "bodies")  return patchBodies(w.water.bodies);
-      if(segs[1].key == "sources") return patchPortList(w.water.sources);
-      if(segs[1].key == "sinks")   return patchPortList(w.water.sinks);
+      if(segs[1].key == "sources") return patchPortList(w.water.sources, kMaxWaterSourcesPerWorld);
+      if(segs[1].key == "sinks")   return patchPortList(w.water.sinks, kMaxWaterSinksPerWorld);
       }
     error = "Unsupported world water patch field '" + std::string(fullPath) + "'";
     return false;

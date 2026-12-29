@@ -133,6 +133,10 @@ void WaterVolumes::clear() {
   sinks_.clear();
   sourceBodyIndices_.clear();
   sinkBodyIndices_.clear();
+  bodySourceIndices_.clear();
+  bodySinkIndices_.clear();
+  stepNetRates_.clear();
+  stepPersistentDrivers_.clear();
   ++structureRevision_;
   ++revision_;
   }
@@ -147,6 +151,11 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
   sinks_   = std::move(sinks);
 
   bodyDefaults_.resize(bodies_.size());
+  bodySourceIndices_.assign(bodies_.size(), {});
+  bodySinkIndices_.assign(bodies_.size(), {});
+  stepNetRates_.assign(bodies_.size(), 0.f);
+  stepPersistentDrivers_.assign(bodies_.size(), uint8_t{0});
+
   std::unordered_map<std::string_view, size_t> idToIndex;
   idToIndex.reserve(bodies_.size());
   for(size_t i = 0; i < bodies_.size(); ++i) {
@@ -169,14 +178,18 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
 
   sourceBodyIndices_.assign(sources_.size(), size_t(-1));
   for(size_t i = 0; i < sources_.size(); ++i) {
-    if(const auto it = idToIndex.find(sources_[i].bodyId); it != idToIndex.end())
+    if(const auto it = idToIndex.find(sources_[i].bodyId); it != idToIndex.end()) {
       sourceBodyIndices_[i] = it->second;
+      bodySourceIndices_[it->second].push_back(i);
+      }
     }
 
   sinkBodyIndices_.assign(sinks_.size(), size_t(-1));
   for(size_t i = 0; i < sinks_.size(); ++i) {
-    if(const auto it = idToIndex.find(sinks_[i].bodyId); it != idToIndex.end())
+    if(const auto it = idToIndex.find(sinks_[i].bodyId); it != idToIndex.end()) {
       sinkBodyIndices_[i] = it->second;
+      bodySinkIndices_[it->second].push_back(i);
+      }
     }
 
   ++structureRevision_;
@@ -187,27 +200,32 @@ void WaterVolumes::step(float dtSec) {
   if(!(dtSec > 0.f) || !std::isfinite(dtSec) || bodies_.empty())
     return;
 
+  std::fill(stepNetRates_.begin(), stepNetRates_.end(), 0.f);
+  std::fill(stepPersistentDrivers_.begin(), stepPersistentDrivers_.end(), uint8_t{0});
+
+  for(size_t i = 0; i < sources_.size(); ++i) {
+    const size_t bodyIdx = sourceBodyIndices_[i];
+    if(bodyIdx >= bodies_.size() || !sources_[i].enabled)
+      continue;
+    stepNetRates_[bodyIdx] += sources_[i].rate;
+    if(sources_[i].persistent && sources_[i].rate > 0.f)
+      stepPersistentDrivers_[bodyIdx] = 1u;
+    }
+
+  for(size_t i = 0; i < sinks_.size(); ++i) {
+    const size_t bodyIdx = sinkBodyIndices_[i];
+    if(bodyIdx >= bodies_.size() || !sinks_[i].enabled)
+      continue;
+    stepNetRates_[bodyIdx] -= sinks_[i].rate;
+    if(sinks_[i].persistent && sinks_[i].rate > 0.f)
+      stepPersistentDrivers_[bodyIdx] = 1u;
+    }
+
   bool changed = false;
   for(size_t bodyIdx = 0; bodyIdx < bodies_.size(); ++bodyIdx) {
     auto& b = bodies_[bodyIdx];
-    float netRate = 0.f;
-    bool  anyPersistentPort = false;
-
-    for(size_t i = 0; i < sources_.size(); ++i) {
-      if(sourceBodyIndices_[i] != bodyIdx || !sources_[i].enabled)
-        continue;
-      netRate += sources_[i].rate;
-      if(sources_[i].persistent && sources_[i].rate > 0.f)
-        anyPersistentPort = true;
-      }
-
-    for(size_t i = 0; i < sinks_.size(); ++i) {
-      if(sinkBodyIndices_[i] != bodyIdx || !sinks_[i].enabled)
-        continue;
-      netRate -= sinks_[i].rate;
-      if(sinks_[i].persistent && sinks_[i].rate > 0.f)
-        anyPersistentPort = true;
-      }
+    const float netRate = stepNetRates_[bodyIdx];
+    const bool  anyPersistentPort = stepPersistentDrivers_[bodyIdx] != 0u;
 
     const float oldLevel      = b.level;
     const bool  oldPersistent = b.persistent;
@@ -236,14 +254,10 @@ void WaterVolumes::step(float dtSec) {
 
 Tempest::Vec3 WaterVolumes::computeFlowAt(size_t bodyIdx, const Tempest::Vec3& posCm) const {
   Tempest::Vec3 accum = bodies_[bodyIdx].flow;
-  for(size_t i = 0; i < sources_.size(); ++i) {
-    if(sourceBodyIndices_[i] == bodyIdx)
-      addPortContribution(sources_[i], false, posCm, accum);
-    }
-  for(size_t i = 0; i < sinks_.size(); ++i) {
-    if(sinkBodyIndices_[i] == bodyIdx)
-      addPortContribution(sinks_[i], true, posCm, accum);
-    }
+  for(const size_t srcIdx : bodySourceIndices_[bodyIdx])
+    addPortContribution(sources_[srcIdx], false, posCm, accum);
+  for(const size_t snkIdx : bodySinkIndices_[bodyIdx])
+    addPortContribution(sinks_[snkIdx], true, posCm, accum);
   return accum;
   }
 

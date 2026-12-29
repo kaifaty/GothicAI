@@ -895,6 +895,12 @@ bool ContentRegistry::loadV2DataDoc(const std::string& modId, const void* docPtr
             return false;
             }
           const auto arr = bIt->value.GetArray();
+          if(arr.Size() > kMaxWaterBodiesPerWorld) {
+            error = detail::formatWaterError(
+                filePath, bodiesPrefix,
+                "exceeds maximum count (" + std::to_string(kMaxWaterBodiesPerWorld) + ")");
+            return false;
+            }
           def.water.bodies.reserve(arr.Size());
           for(rapidjson::SizeType bIdx = 0; bIdx < arr.Size(); ++bIdx) {
             WaterBodyDef body{};
@@ -914,6 +920,15 @@ bool ContentRegistry::loadV2DataDoc(const std::string& modId, const void* docPtr
             return false;
             }
           const auto arr = pIt->value.GetArray();
+          const size_t maxCount = (std::string_view(key) == "sources")
+              ? kMaxWaterSourcesPerWorld
+              : kMaxWaterSinksPerWorld;
+          if(arr.Size() > maxCount) {
+            error = detail::formatWaterError(
+                filePath, portsPrefix,
+                "exceeds maximum count (" + std::to_string(maxCount) + ")");
+            return false;
+            }
           outPorts.reserve(arr.Size());
           for(rapidjson::SizeType pIdx = 0; pIdx < arr.Size(); ++pIdx) {
             WaterPortDef port{};
@@ -2506,6 +2521,12 @@ bool validateWaterPortDef(const WaterPortDef& p, std::string_view fieldPrefix,
 bool validateWorldWaterDef(const WorldWaterDef& w, size_t worldIdx,
                            std::string_view filePath, std::string& error) {
   const std::string wPrefix = "worlds[" + std::to_string(worldIdx) + "].water";
+  if(w.bodies.size() > kMaxWaterBodiesPerWorld) {
+    error = formatWaterError(
+        filePath, wPrefix + ".bodies",
+        "exceeds maximum count (" + std::to_string(kMaxWaterBodiesPerWorld) + ")");
+    return false;
+    }
   std::unordered_set<std::string_view> bodyIds;
   bodyIds.reserve(w.bodies.size());
   for(size_t i = 0; i < w.bodies.size(); ++i) {
@@ -2519,7 +2540,13 @@ bool validateWorldWaterDef(const WorldWaterDef& w, size_t worldIdx,
       }
     }
 
-  auto validatePortList = [&](const std::vector<WaterPortDef>& ports, std::string_view kind) -> bool {
+  auto validatePortList = [&](const std::vector<WaterPortDef>& ports, std::string_view kind, size_t maxCount) -> bool {
+    if(ports.size() > maxCount) {
+      error = formatWaterError(
+          filePath, wPrefix + "." + std::string(kind),
+          "exceeds maximum count (" + std::to_string(maxCount) + ")");
+      return false;
+      }
     std::unordered_set<std::string_view> portIds;
     portIds.reserve(ports.size());
     for(size_t i = 0; i < ports.size(); ++i) {
@@ -2539,7 +2566,8 @@ bool validateWorldWaterDef(const WorldWaterDef& w, size_t worldIdx,
     return true;
     };
 
-  return validatePortList(w.sources, "sources") && validatePortList(w.sinks, "sinks");
+  return validatePortList(w.sources, "sources", kMaxWaterSourcesPerWorld) &&
+         validatePortList(w.sinks, "sinks", kMaxWaterSinksPerWorld);
   }
 
 } // namespace detail
