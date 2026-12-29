@@ -6,14 +6,125 @@
 #include "npcloadprobe.h"
 #include "placementloadprobe.h"
 
+#if defined(__linux__) || defined(__APPLE__)
+#include <sys/resource.h>
+#endif
+
 namespace LoadProbe {
 
+double peakRssMb() {
+#if defined(__linux__)
+  if(FILE* f = std::fopen("/proc/self/status", "r")) {
+    char line[256];
+    while(std::fgets(line, sizeof(line), f) != nullptr) {
+      if(std::strncmp(line, "VmHWM:", 6) == 0) {
+        unsigned long long kb = 0;
+        if(std::sscanf(line + 6, "%llu", &kb) == 1) {
+          std::fclose(f);
+          return static_cast<double>(kb) / 1024.0;
+          }
+        }
+      }
+    std::fclose(f);
+    }
+  rusage usage{};
+  if(::getrusage(RUSAGE_SELF, &usage) == 0 && usage.ru_maxrss > 0)
+    return static_cast<double>(usage.ru_maxrss) / 1024.0;
+  return 0.0;
+#elif defined(__APPLE__)
+  rusage usage{};
+  if(::getrusage(RUSAGE_SELF, &usage) == 0 && usage.ru_maxrss > 0)
+    return static_cast<double>(usage.ru_maxrss) / 1048576.0;
+  return 0.0;
+#else
+  return 0.0;
+#endif
+  }
+
+bool postLoadMallocTrimEnabled() {
+  if(const char* val = std::getenv("JIVAT_MALLOC_TRIM"); val != nullptr && val[0] != '\0')
+    return std::strcmp(val, "0") != 0;
+  if(const char* val = std::getenv("OPENGOTHIC_MALLOC_TRIM"); val != nullptr && val[0] != '\0')
+    return std::strcmp(val, "0") != 0;
+  return true;
+  }
+
+PostLoadTrimSkipReason evaluatePostLoadTrimPolicy(const PostLoadTrimRequest& request, bool glibcPlatform) {
+  if(!request.isLoad)
+    return PostLoadTrimSkipReason::NotWorldLoad;
+  if(!request.succeeded)
+    return PostLoadTrimSkipReason::LoadFailed;
+  if(!request.gameParity)
+    return PostLoadTrimSkipReason::NonParity;
+  if(!postLoadMallocTrimEnabled())
+    return PostLoadTrimSkipReason::DisabledByEnv;
+  if(!glibcPlatform)
+    return PostLoadTrimSkipReason::UnsupportedPlatform;
+  return PostLoadTrimSkipReason::None;
+  }
+
+PostLoadTrimResult reclaimPostLoadMemory(const PostLoadTrimRequest& request) {
+#if defined(__GLIBC__)
+  constexpr bool kIsGlibc = true;
+#else
+  constexpr bool kIsGlibc = false;
+#endif
+  const PostLoadTrimSkipReason skip = evaluatePostLoadTrimPolicy(request, kIsGlibc);
+  if(skip != PostLoadTrimSkipReason::None)
+    return {.trimmed = false, .skipReason = skip};
+
+#if defined(__GLIBC__)
+  double preRss = 0.0;
+  double preFp = 0.0;
+  processMb(preRss, preFp);
+  const double prePeak = peakRssMb();
+
+  const auto started = std::chrono::steady_clock::now();
+  const int rc = ::malloc_trim(0);
+  const double trimMs = std::chrono::duration<double, std::milli>(
+    std::chrono::steady_clock::now() - started).count();
+
+  double postRss = 0.0;
+  double postFp = 0.0;
+  processMb(postRss, postFp);
+  const double postPeak = peakRssMb();
+
+  PostLoadTrimMetrics metrics{};
+  metrics.trimMs    = trimMs;
+  metrics.peakRssMb = std::max(prePeak, postPeak);
+  metrics.preRssMb  = preRss;
+  metrics.postRssMb = postRss;
+#if __GLIBC_PREREQ(2, 33)
+  const struct mallinfo2 mi = ::mallinfo2();
+  metrics.uordblksBytes = static_cast<uint64_t>(mi.uordblks);
+  metrics.hblkhdBytes   = static_cast<uint64_t>(mi.hblkhd);
+#endif
+
+  char line[256];
+  std::snprintf(line, sizeof(line),
+                "malloc_trim after world load: %.3f ms peak_rss_mb=%.3f pre_rss_mb=%.3f "
+                "post_rss_mb=%.3f uordblks_bytes=%llu hblkhd_bytes=%llu",
+                metrics.trimMs, metrics.peakRssMb, metrics.preRssMb, metrics.postRssMb,
+                static_cast<unsigned long long>(metrics.uordblksBytes),
+                static_cast<unsigned long long>(metrics.hblkhdBytes));
+  Tempest::Log::i(line);
+  return {.trimmed = true, .skipReason = PostLoadTrimSkipReason::None, .trimReturn = rc, .metrics = metrics};
+#else
+  return {.trimmed = false, .skipReason = PostLoadTrimSkipReason::UnsupportedPlatform};
+#endif
+  }
+
 static void markMalloc(std::string_view stage, double elapsed) {
-  const auto [inUse,allocated]=mallocBytes();
-  char buf[192];
+  const auto mb = mallocBytes();
+  char buf[256];
   std::snprintf(buf,sizeof(buf),
-                "[loadprobe-malloc] stage=%.*s t_ms=%.1f malloc_in_use_mb=%.3f malloc_allocated_mb=%.3f",
-                int(stage.size()),stage.data(),elapsed,double(inUse)/1048576.0,double(allocated)/1048576.0);
+                "[loadprobe-malloc] stage=%.*s t_ms=%.1f malloc_in_use_mb=%.3f malloc_allocated_mb=%.3f "
+                "uordblks_bytes=%llu hblkhd_bytes=%llu peak_rss_mb=%.3f",
+                static_cast<int>(stage.size()),stage.data(),elapsed,
+                static_cast<double>(mb.inUse)/1048576.0,static_cast<double>(mb.allocated)/1048576.0,
+                static_cast<unsigned long long>(mb.inUse),
+                static_cast<unsigned long long>(mb.mmapBytes),
+                peakRssMb());
   Tempest::Log::i(buf);
   }
 
