@@ -16,6 +16,7 @@
 #include "frameprofile.h"
 #include "commandline.h"
 #include "graphics/crownlight.h"
+#include "graphics/displacement.h"
 #include "graphics/eyeshader.h"
 #include "graphics/foliagetree.h"
 #include "graphics/grass/grassdiag.h"
