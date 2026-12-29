@@ -11,7 +11,7 @@ python3 scripts/society_village.py --runner "$DAY" --out cook --profile experime
 python3 scripts/society_village.py --runner "$DAY" --out solo --profile experimental --hearth control
 ```
 
-- `current` is [v6](#current-v6). Both layouts cook and harvest for themselves. Assigned uses skilled field shifts at the posted bid and adds seller 6 with [daily renewable evening shifts](#renewable-evening-service-3164) for 29 and 28 and no checkout aid. Assigned also sells ready lots at [weekly pickup](#advance-export-orders-3163) with no raw reserve. Free retains delivery contracts and uses [local demand](#local-demand-and-hiring-3162) without a designated seller. Use `--profile experimental --counter solo` for daytime civic sales only, or `--profile experimental --counter relay` for v5, add `--export-policy closed` for v4, add `--demand-plan shelf` for v3, add `--delivery` for v2. For v1 replace `--counter relay` with `--counter off` in the v2 command. By default `experimental` inherits v6. Override only the rule being studied. The two examples keep cooking and solo production respectively. Control switches retain diagnostics. Omitting all overrides must reproduce current simulation files.
+- `current` is [v7](#current-v7). Both layouts cook and harvest for themselves. Assigned uses skilled field shifts at the posted bid and adds seller 6 with [daily renewable evening shifts](#renewable-evening-service-3164) for 29 and 28 with the alternate approached first and no checkout aid. Assigned also sells ready lots at [weekly pickup](#advance-export-orders-3163) with no raw reserve. Free retains delivery contracts and uses [local demand](#local-demand-and-hiring-3162) without a designated seller. Use `--profile experimental --counter solo` for daytime civic sales only, `--profile experimental --counter daily` for v6, or `--profile experimental --counter relay` for v5, add `--export-policy closed` for v4, add `--demand-plan shelf` for v3, add `--delivery` for v2. For v1 replace `--counter relay` with `--counter off` in the v2 command. By default `experimental` inherits v7. Override only the rule being studied. The two examples keep cooking and solo production respectively. Control switches retain diagnostics. Omitting all overrides must reproduce current simulation files.
 - `reference` reproduces the [#3038 contract-credit arm](society-sim.md#annual-transfer-decision-3038) without either switch. For an immutable replay use revision `13de64320e7480f4144eadad97b7efd9692abae1` for both executables. The input test pins the two SHA-256 digests from #3038. Future runner changes must also be compared with the archived outputs since identical inputs alone do not freeze behavior.
 - `--profile paired` preserves [#2773](society-sim.md#paired-village-protocol-2773), including the older three seeds, four modes and CSV schema. Use the raw runner for the separate historical policies below. Other experiments, the game and Khorinis do not inherit these village defaults.
 - `comparison.csv` records the profile, resolved food, seller, counter, aid, pay, demand and export settings at days 7, 30 and the final day. Each `SEED/full/LAYOUT` holds generated inputs and reports. With `--access`, `society-critical.csv` counts world person-seconds per need over the preceding day using five-minute left endpoints for present, living people with needs. Needs can overlap. Do not equate these samples with exact journal crossings.
@@ -1187,3 +1187,149 @@ hours. Accept smaller losses only for explained gains in overall access.
 Separately expect no tenure premium against an immediately available equal
 worker on identical orders. Test whether search, learning and short shifts
 change the answer. Reject any return requiring unsold stock as revenue.
+
+**Two comparisons.** The rolling [counter](#renewable-evening-service-3164)
+has repeat work but no productivity bonus. The six assigned villages still
+had only 13 private paid field hours, all on day one. Free used deliveries.
+Use the counter to measure access and distribution. Use separate controlled
+orders for skill, vacancy cost and premiums. Following the [retail turnover
+study](society-employment.md#what-to-test-from-the-literature), isolate search
+time. The village has neither a recruiting department nor measured search
+fees. The synthetic vacancy length is a sensitivity assumption.
+
+### Controlled field orders
+
+Run `python3 scripts/society_retention.py` from `5bea1e3908de0022c1ab2688397c1069124ad597`.
+Each column starts anew with 50 coins and four one-hour windows. Steady
+requests two lots each time, slump one each time and recovery one, one, two,
+two. A missed sale expires. Stock carries without spoilage and is worth zero
+until sold. Allocate it first. Payment arrives at close. No work if stock
+covers the order. The #3161 contract observed one novice lot or two expert
+lots per hour, worth 12 coins each after tax under #3165 prices. Carry
+fractional work and advance one level per completed hour. An optional
+future lesson costs seven once, with the mentor's lost output outside the
+owner ledger. No charge for prior training.
+
+Each cell gives employer profit / idle minutes out of 240 / paid visits.
+Idle includes both vacancies and unneeded hours. The last number also
+counts visits paying enough for one six-coin meal after one coin of travel.
+It measures purchasing power. Actual food access is measured below.
+
+| Staffing | Steady | Slump | Recovery |
+|---|---|---|---|
+| Renew expert at 9 | 60 / 0 / 4 | 30 / 120 / 2 | 45 / 60 / 3 |
+| Same, guarantee 7 for a half hour when one lot is missing | 60 / 0 / 4 | 20 / 120 / 4 | 40 / 60 / 4 |
+| Immediate equal replacement at 7 | 68 / 0 / 4 | 34 / 120 / 2 | 51 / 60 / 3 |
+| Immediate novice at 7 | 32 / 0 / 4 | 20 / 0 / 4 | 32 / 0 / 4 |
+| Equal replacement after one window | 51 / 60 / 3 | 22 / 120 / 2 | 39 / 60 / 3 |
+| Novice after one window | 15 / 60 / 3 | 15 / 60 / 3 | 15 / 60 / 3 |
+| Same with future training | 8 / 60 / 3 | 8 / 60 / 3 | 8 / 60 / 3 |
+| Pause two windows then search one for an expert | 17 / 180 / 1 | 5 / 180 / 1 | 17 / 180 / 1 |
+
+A complete pause yields zero profit and no wages. Renewal keeps the same
+worker. Each replacement changes the worker once. Retaining the expert
+excludes the immediate novice from 28 coins of potential wages, or 21
+after search. The trained novice produces more partial work but still only
+three whole lots in three hours. In a slump the expert can serve all four
+orders in two visits. Four shorter guarantees save the same time but cost
+ten more coins and two more journeys. In recovery short renewal beats a
+delayed equal replacement by one coin and adds one paid visit.
+
+**Offer bounds.** With equal immediate supply the skill and attendance
+match leaves zero for tenure. Against a one-window search the break-even
+premiums per attended full shift are 4.25, 6 and 4 coins respectively.
+For steady sales, missing the first shift reduces base profit to 51 and
+the ceiling to zero. If the first absence has probability p and subsequent
+attendance is certain, the ceiling is 17(1−p)/(4−p). At a premium of two
+the owner gains only for p below 0.6. A wallet of eight cannot open a
+nine-coin shift, blocking all four receipts from empty stock. The worker
+accepts when wages cover travel, a meal and the available net alternative.
+Nine covers travel of one and a two-coin alternative, but fails with travel
+of two. These are controlled offers, with no automatic tenure premium.
+
+### Annual clerk comparison
+
+At `cde439b9b14d3dc0a651af02b9752b4892132f5a` run the default command
+and a second directory with `--profile experimental --counter rotate`.
+Use the six standard seeds, both layouts, Teacher, strict economy, 30
+residents and 365 days. Only daily offer order changes in `planCounter`.
+A substitute can decline. The incumbent remains eligible after positive
+attendance. Pay, travel, alternatives and treasury rules follow #3164.
+The first offer difference is 28 instead of 29 on day two in five assigned
+worlds and day three in 73. Both offers lock 24 coins for four hours.
+The change follows all paid field work, leaving #3165's access problem intact.
+
+The per-world rows show the new assigned outcomes. See the daily rows in
+[#3164](#renewable-evening-service-3164) for v6 and for both free arms
+(all six free directories matched byte for byte). The same units apply
+below, including the archived #3038 reference and food-equivalent losses.
+
+| World | Arm | Hunger h 7/30/365 | Severe | Poor days | Poor % | Gini | Gross | Loss | Work h | Price | Local lots | Other needs h (sleep/social/water/work/leisure/safety/faith) | Export lots / coins | Jobs done | Retail margin |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| assigned 1 | rotate | 5.33/8.50/398.08 | 0 | 504 | 4.60 | 0.662 | 43761.7 | 11703 | 57758 | 6.46 | 15041 | 233.8/3.3/33.2/7477.3/5.4/0.0/0.0 | 132 / 599 | 2 | 10174 |
+| assigned 41 | rotate | 1.00/73.67/907.50 | 0 | 889 | 8.12 | 0.721 | 42050.2 | 10545 | 58152 | 6.36 | 13828 | 184.2/3.6/25.2/10240.2/6.1/0.0/0.0 | 128 / 600 | 2 | 8346 |
+| assigned 73 | rotate | 0.33/48.50/589.33 | 0 | 899 | 8.21 | 0.702 | 43045.9 | 11454 | 57963 | 6.25 | 13654 | 246.7/5.7/27.7/6254.7/7.5/0.0/0.0 | 130 / 600 | 2 | 8025 |
+| assigned 101 | rotate | 0.67/25.75/605.42 | 0 | 478 | 4.37 | 0.683 | 44334.5 | 11343 | 58448 | 6.14 | 15152 | 153.8/7.1/51.3/7996.2/4.6/0.0/0.0 | 131 / 598 | 2 | 7697 |
+| assigned 102 | rotate | 0.00/1.17/519.33 | 0 | 309 | 2.82 | 0.654 | 42582.6 | 10751 | 57755 | 6.54 | 14621 | 148.0/166.6/34.7/8733.5/4.2/0.0/0.0 | 129 / 599 | 2 | 10158 |
+| assigned 103 | rotate | 0.33/28.08/558.92 | 0 | 523 | 4.78 | 0.678 | 42719.0 | 11112 | 58361 | 6.19 | 14025 | 182.8/13.3/53.3/8811.8/5.5/0.0/0.0 | 129 / 597 | 3 | 5767 |
+
+| Layout | Arm | Hunger h 7/30/365 | Severe | Poor days | Poor % | Gini | Gross | Loss | Work h | Price | Local lots | Other needs h (sleep/social/water/work/leisure/safety/faith) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| assigned | v6 | 3.58/206.83/4367.08 | 0 | 3819 | 5.81 | 0.682 | 257701.1 | 65910 | 349250 | 6.31 | 85576 | 1133.7/137.7/261.9/50398.2/33.5/0.0/0.0 |
+| assigned | rotate | 7.67/185.67/3578.58 | 0 | 3602 | 5.48 | 0.683 | 258493.8 | 66908 | 348436 | 6.33 | 86321 | 1149.3/199.6/225.4/49513.7/33.3/0.0/0.0 |
+| free | v6 | 2.08/205.25/66499.25 | 81 | 34493 | 52.50 | 0.777 | 222851.6 | 56216 | 295323 | 6.55 | 34120 | 32.5/55.8/86.7/82594.8/7.6/0.0/0.0 |
+| free | rotate | 2.08/205.25/66499.25 | 81 | 34493 | 52.50 | 0.777 | 222851.6 | 56216 | 295323 | 6.55 | 34120 | 32.5/55.8/86.7/82594.8/7.6/0.0/0.0 |
+| assigned | reference | 4.1/1282.8/39049.58 | 25 | – | 8.94 | 0.70 | 258184.5 | 68033 | 350580 | 6.20 | 89378 | 1045.3/122.7/215.7/55267.4/15.4/0/0 |
+| free | reference | 2.3/717.2/811012.08 | 180 | – | 65.09 | 0.84 | 157808.8 | 75366 | 301504 | 6.12 | 24263 | 17.9/2376.8/84.7/252572.1/0.6/0/0 |
+
+| Arm | Signed | Repeat signs after day 2 | Declines | Cancels | Replacements | Full / partial / absent / unassigned | Worker changes | Repeat service after day 2 | Staffed / idle h | Treasury pay | Shop 6 sales | Shop 6 margin |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| v6 | 2185 | 2168 | 21 | 0 | 268 | 0 / 2111 / 74 / 5 | 260 | 2096 | 6868.99 / 1891.01 | 41218 | 37384 | 9690 |
+| rotate | 2189 | 2177 | 50 | 0 | 2135 | 0 / 2111 / 78 / 1 | 1986 | 2099 | 6756.52 / 2003.48 | 40546 | 38999 | 9935 |
+
+| Arm | Worker | Counter h | Pay | Paid days | Mean / SD per week | Zero weeks | Days covering one / two meals | Goods and peer receipts plus private and counter pay | Poor days | Hunger h | Gross |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| v6 | 28 | 3904.89 | 23432 | 1188 | 74.87 / 51.27 | 60 | 1168 / 1100 | 32600 | 52 | 60.67 | 5383.8 |
+| v6 | 29 | 2964.10 | 17786 | 921 | 56.89 / 50.31 | 87 | 896 / 835 | 30024 | 56 | 222.67 | 6904.2 |
+| rotate | 28 | 3487.54 | 20929 | 1073 | 67.01 / 15.68 | 0 | 1037 / 979 | 32197 | 0 | 10.83 | 5848.8 |
+| rotate | 29 | 3268.98 | 19617 | 1037 | 62.63 / 15.29 | 0 | 1003 / 915 | 31899 | 8 | 18.25 | 6425.2 |
+
+## Current v7
+
+**Adopt rotation for the assigned public post.** Hunger fell by 788.50
+hours across the six worlds and poverty by 217 person-days. Of 180
+residents, 103 improved, 71 worsened and six tied on hunger. No new severe
+cases or losses of 365 hours appeared. Among the 55 prior net buyers,
+hunger fell from 1,192.08 to 970.83 hours. Counter pay fell by 672 coins
+and coverage by 112.47 hours. Both clerks had paid work in every complete
+week. Their combined poor days fell from 108 to eight. This supports
+spreading earnings. Longer opening hours cannot explain the gain.
+Turnover here counts changes between attending clerks, not dismissals.
+
+The counter still costs more than its shop margin. Margin before public
+pay rose from 9,690 to 9,935. Treasury commitments of 52,536 reconcile to
+40,546 paid and 11,990 released. No unpaid shifts or residual reserves
+remained. Both arms closed with zero private escrow. The 13 private hours
+paid 91 coins in each. Daily stock, transfers, field lots and wage checks
+passed. Free kept 81 severe cases. Assigned losses rose by 998 food
+equivalents and critical social time rose by 61.9 hours.
+
+**Worst loss.** Resident 101/21 worked 48.33 more hours yet sold 162
+lots against 335. Local sale receipts fell from 2,120 to 1,064 and meals bought
+from 125 to 76. Hunger rose from 61.75 to 219.50 hours. On day 214 the
+resident had two coins at close, bought no meal and spent 15.5 hours
+critical versus zero in v6. A ration at close does not establish access
+earlier. Of 396 urgent observations, 371 lacked a quote and 23 showed
+insufficient money. These traces cannot isolate which changed sale caused
+the loss. Check reachable alternatives in #3167.
+
+**Lost pass.** Assigned 103 suffered 227.58 additional hunger hours and 32 poor days.
+The last 30 days reached 29.83 hours against 28.08 in the first 30,
+exceeding the trend limit by 1.75 hours. Poverty remained below 5%.
+Across both layouts the annual count fell from one pass to zero.
+Keep this regression visible for #3131. No threshold changed.
+
+**Replay.** At `b44219fa83f4bf80a245b3143422704d935ad064` the default
+uses rotation. All twelve default years matched the selected arm byte for byte. Seed 101 reproduced explicit current, inherited experimental, rotation and the prior default. Use `--profile experimental --counter daily` to restore v6.
+Weekly service still concentrates access. No automatic private premium
+follows from sharing public hours. See [the decision for #2963](society-employment.md#retention-decision-for-2963).
