@@ -115,3 +115,33 @@ cannot establish a performance delta for this decision.
 
 The independent hybrid is a candidate for new assets only. Its shape
 and topology checks do not authorize replacing existing world geometry.
+
+### Upper shelf layout trial (#3138)
+
+Reject the first layout. In the 640×480 `ledge-fade` frame a vertical
+pair of cracks around x=300–320 meets a horizontal break on both courses
+(around y=165 and 295). The block to their right has the same rounded
+lower corner. The same sequence is visible behind the hero in
+`ledge-far`. Both versions retain this motif. The unchanged grass lip
+separates the two courses.
+
+The test used a private copy of [regional-52](regions.md). In NEWWORLD
+`5_0` it varied the world period from 11.5 to 12.1 m for the full map
+set, keeping the fringe and original UV. The selected source orders were
+166346, 166366, 166367, 166376 on `NW_NATURE_STEIN_02.TGA` and 166245,
+166251–166255, 166721 on `NW_NATURE_STEIN_03.TGA`. The selection required
+centroids above 48 m and excluded the protected lip. It did not establish
+coverage of the visible upper blocks. Use camera hits on the actual
+faces before judging whether a different period can solve the repetition.
+
+All 3,194 triangles matched, with no new open edges or vertex light
+changes. Both copies used 403 indexed cells. The candidate loaded 208
+material records against 206. Registry counts alone cannot establish
+which face covered a pixel. Revert by selecting the control copy.
+
+`scripts/bench/akil-layout.bench` records approach, lateral movement,
+forced L0, low light, the road and independent arch and shoulder controls.
+The final walk checks the retained arch in #3139. The 105-frame control
+covers about 10.4 m. Archive under `~/.local/share/gothic-ai/relief3137/3138/`
+includes the rejected recipe, logs, `akil-regional` and `akil-layout`.
+No installation or performance change was evaluated.
