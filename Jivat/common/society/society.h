@@ -1328,6 +1328,8 @@ struct Cooking {
   };
 
 struct Sim {
+  static constexpr int64_t ExportPurse = 600;
+  int64_t exportBudget=-1; // Village trial: the visiting buyer never replenishes this purse.
   bool fieldShift=false; // Village trial: the shop owns the output of a paid field hour.
   bool matchedPay=false;
   uint8_t shiftRations=0;

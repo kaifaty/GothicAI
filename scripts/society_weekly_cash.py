@@ -33,7 +33,8 @@ def report(folder):
     with (folder / "society-flows.csv").open(newline="") as stream:
         world = [{k: int(r[k]) for k in BALANCES + FLOWS + SECONDS +
                   ("day", "people", "food", "merchant_food", "home_food", "reserve_food", "poor_7d",
-                   "order_locked", "order_paid", "order_refund")} | {"gini": float(r["gini"])}
+                   "order_locked", "order_paid", "order_refund")} | {
+                      "gini": float(r["gini"]), "export_revenue": int(r.get("export_revenue", 0))}
                  for r in csv.DictReader(stream) if r["scope"] == "world"]
 
     with (folder / "society-residents.csv").open(newline="") as stream:
@@ -41,7 +42,9 @@ def report(folder):
         for day, row, (index, group) in zip(range(366), world, groups, strict=True):
             people = [{k: int(v) for k, v in r.items()} for r in group]
             if (index != day or row["day"] != day or row["people"] != 30 or
-                    [r["npc"] for r in people] != list(range(30)) or sum(row[k] for k in BALANCES) != 10900):
+                    [r["npc"] for r in people] != list(range(30)) or
+                    sum(row[k] for k in BALANCES) != 10900 + row["export_revenue"] or
+                    row["export_revenue"] != sum(r.get("export_revenue", 0) for r in people)):
                 raise ValueError(f"{folder}: inconsistent days, population or money on day {day}")
             for key in ("gold", "poor_7d", "critical_person_sec", "work_sec", "forage_sec", *FLOWS):
                 if row[key] != sum(r[key] for r in people):

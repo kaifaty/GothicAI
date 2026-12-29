@@ -353,6 +353,7 @@ struct SocialConfig {
 // Optional per-resident totals for the single-world summary runner. Kept outside
 // State so the journal, checkpoint layout and normal player costs stay unchanged.
 struct SocialFlows {
+  int64_t exportLots=0, exportRevenue=0; // Subsets of goodsSold and goodsRevenue.
   int64_t homeSpoiled=0, agedUnits=0, overflowUnits=0, closedUnits=0, convertedLots=0;
   int64_t lostRawNoAttempt=0, lostRawCapacity=0, lostRawPrice=0, lostRawOther=0;
   int64_t firstTradeAt=0, firstHireAt=0, firstReserveAt=0;

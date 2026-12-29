@@ -3107,6 +3107,26 @@ int main() {
                 f.jobFoodIn==scenario && f.jobFoodIn==jobs.flows[0].jobFoodOut &&
                 f.learned==1 && ledger.careers[5].experience==2,"settle agreed terms once and gain experience");
           }
+        {
+          auto village = Society::makeSim(wMage,cfg);
+          village.flows.resize(wMage.npcs.size());
+          auto& stock = village.s.social;
+          village.exportBudget = 6;
+          stock.goodsStock[5] = stock.foodCargo[5] = 3;
+          stock.foodStock[5] = 2;
+          stock.gold[5] = 0;
+          village.s.now = wMage.startTime()+7*Society::DaySeconds;
+          Society::detail::onSocialEvent(village,0);
+          const auto& sales = village.flows[5];
+          check(!village.exportBudget && stock.gold[5]==6 && sales.exportRevenue==6 && sales.goodsRevenue==6 &&
+                sales.exportLots==1 && sales.goodsSold==1 && !sales.cargoSold && sales.cargoSpoiled==1 &&
+                stock.foodCargo[5]==1 && stock.goodsStock[5]==1 && stock.foodStock[5]==2,
+                "collection pays once for raw surplus before ordinary spoilage");
+          stock.goodsStock[5] = stock.foodCargo[5] = 3;
+          village.s.now += 7*Society::DaySeconds;
+          Society::detail::onSocialEvent(village,0);
+          check(stock.foodCargo[5]==2 && sales.exportLots==1,"an empty outside purse cannot buy another lot");
+        }
         auto replacement = Society::makeSim(wMage,cfg);
         replacement.flows.resize(wMage.npcs.size());
         for(auto shop:{0u,1u})

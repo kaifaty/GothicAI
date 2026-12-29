@@ -1150,6 +1150,35 @@ void reviewSupply(Sim& sim, uint32_t shop, Time deadline) {
   recordFlow(sim,shop,&SocialFlows::orderLocked,2*wage);
   }
 
+// Weekly collection at the producer. Keep one lot before the ordinary spoilage pass.
+void collectExports(Sim& sim) {
+  const auto day = (sim.s.now-sim.world->startTime())/DaySeconds;
+  if(day<=0 || day%7!=0)
+    return;
+  auto& ss = sim.s.social;
+  const auto n = uint32_t(sim.world->npcs.size());
+  for(uint32_t offset=0, bid=6; offset<n && bid>=3 && sim.exportBudget>=bid; ++offset) {
+    const auto i = uint32_t((day/7-1+offset)%n);
+    if(ss.foodCargo[i]<2 || ss.foodStock[i]<2 || !isHumanActive(sim,i) || ss.privateJobs.count(i))
+      continue;
+    const auto* act = chosenActivity(sim.s,i);
+    if(act && !sim.cooking.empty() && act->kind==sim.hearthKind)
+      continue;
+    takeFood(sim,Store::Cargo,i);
+    --ss.foodCargo[i];
+    --ss.goodsStock[i];
+    sim.exportBudget -= bid;
+    ss.gold[i] += int32_t(bid);
+    recordFlow(sim,i,&SocialFlows::goodsSold);
+    recordFlow(sim,i,&SocialFlows::goodsRevenue,bid);
+    recordFlow(sim,i,&SocialFlows::exportLots);
+    recordFlow(sim,i,&SocialFlows::exportRevenue,bid);
+    if(sim.traceMarket)
+      marketEvent(sim,i,"export",NoNpc,1).price = bid;
+    --bid;
+    }
+  }
+
 void runDailyMaintenance(Sim& sim) {
   for(auto* prices:{&sim.directPrices,&sim.shelfPrices})
     for(auto& history:*prices) {
@@ -1165,6 +1194,8 @@ void runDailyMaintenance(Sim& sim) {
     settleHomes(sim);
   if(cfg.strictEconomy && cfg.privateHiring)
     openReplacementShop(sim);
+  if(cfg.strictEconomy && sim.exportBudget>0)
+    collectExports(sim);
   // Decide once for the district so collection never depends on resident order.
   const bool replenish = ss.treasuryGold<SocialState::OpeningTreasury;
   for(uint32_t i=0; i<sim.world->npcs.size(); ++i) {
@@ -2929,7 +2960,7 @@ int32_t bestSupplyBid(const Sim& sim, uint32_t npc, bool tools) {
 
 // Stand-only private hearth. Protect the head of the FIFO across travel and work.
 static int64_t removedCargo(const SocialFlows& f) {
-  return f.cargoSold+f.cargoSpoiled+f.peerSold+f.deposited;
+  return f.cargoSold+f.cargoSpoiled+f.peerSold+f.deposited+f.exportLots;
   }
 
 static bool freeIngredient(const Sim& sim, uint32_t npc) {
