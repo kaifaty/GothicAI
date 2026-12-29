@@ -397,6 +397,17 @@ struct ClothContext {
   void (*updateCamera)(World&,Npc&);
 };
 
+// Loads on a bridge of ice over open water, of which one cell melts (testbench_ice.cpp).
+struct Ice {
+  static constexpr int Width=7, Length=4; // cells
+  int32_t ix=0,iz=0;                      // the first cell
+  float waterY=0,offset=0;
+  std::string waypoint;
+  uintptr_t load=0,control=0;
+  Npc* npc=nullptr;
+  uint64_t sample=0,traceStart=0,traceUntil=0;
+};
+
 struct WaterFilm {
   std::string waterFilm;
   Tempest::Vec3 waterFilmLip;
@@ -1752,6 +1763,8 @@ bool fireHazeCommand(const std::vector<std::string>& a,World& w); // testbench_g
 bool clothGpuCommand(const std::vector<std::string>& a,World& w); // testbench_clothgpu.cpp: GPU XPBD cloth controls
 void tickClothGpu(World& w);
 bool elementalCommand(const std::vector<std::string>& a,World& w); // testbench_elemental.cpp: Stage 3 ElementalField + EnvField controls
+void iceFields(Ice& state,World& world);
+bool iceCommand(Ice& state,Destruction& destruction,CamMode& cam,const std::vector<std::string>& a,World& w,Npc& pl); // testbench_ice.cpp: loads on melting ice
 
 bool waterOwns(Water& state,const DynamicWorld::WaterBodySnapshot& body);
 void waterFields(Water& state,const WaterContext& context,World& world);
@@ -2054,6 +2067,7 @@ struct Bench : OverlayBench, CameraBench {
   ItemWake itemWake;
 
   WaterFilm waterFilm;
+  Ice ice;
   Destruction destruction;
   Character character;
   MonsterCharacter monster;

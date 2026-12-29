@@ -371,6 +371,10 @@ void DynamicWorld::updateIceSlabs() {
         continue;
         }
 
+      // Nor through someone who swims or wades there: it closes when they have left.
+      if(npcList->throughSurface(Tempest::Vec3(cx, waterY, cz), kIceHalfExtentM * 100.f, 35.f))
+        continue;
+
       if(elemental->slabShape == nullptr)
         elemental->slabShape = new JPH::BoxShape(JPH::Vec3(kIceHalfExtentM, kIceHalfHeightM, kIceHalfExtentM));
 

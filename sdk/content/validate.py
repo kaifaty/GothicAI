@@ -68,6 +68,7 @@ def check_resource(root, key, row, paths, locales):
 
 
 def validate(root):
+    """Return the manifest after checking its graph and all declared payloads."""
     root = root.resolve()
     manifest = root / "manifest.json"
     require(not manifest.is_symlink(), "manifest.json", "unexpected symlink")
@@ -119,6 +120,7 @@ def validate(root):
             chain.add(key)
             key = instances[key].get("parent")
         checked.update(chain)
+    return data
 
 
 if __name__ == "__main__":
