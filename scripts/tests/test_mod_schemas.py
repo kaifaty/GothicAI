@@ -979,7 +979,7 @@ def test_world_water_validation_errors_report_file_and_field_path(
 
 
 def test_world_water_overlap_depth_boundaries(tmp_path: Path) -> None:
-    # 16 overlapping bodies pass, and 32 vertically separated bodies pass
+    # 16 overlapping bodies pass, and 256 vertically separated bodies (shared & staggered X/Z) pass quickly
     doc_16 = _make_base_water_world()
     base = doc_16["worlds"][0]["water"]["bodies"][0]
     doc_16["worlds"][0]["water"]["bodies"] = [{**base, "id": f"water_test:ov{i}"} for i in range(16)]
@@ -987,22 +987,41 @@ def test_world_water_overlap_depth_boundaries(tmp_path: Path) -> None:
     doc_16["worlds"][0]["water"]["sinks"] = []
     assert _validate_water_mod(tmp_path / "ov16", doc_16) == []
 
-    doc_32_y = _make_base_water_world()
-    doc_32_y["worlds"][0]["water"]["bodies"] = [
+    doc_256_y = _make_base_water_world()
+    doc_256_y["worlds"][0]["water"]["bodies"] = [
         {
             "id": f"water_test:y{i}",
             "shape": "box",
-            "center": [0, 50 + i * 300, 0],
+            "center": [float(i), 50 + i * 300, float(i)],
             "half_extents": [500, 50, 500],
             "min_level": 0 + i * 300,
             "max_level": 100 + i * 300,
             "level": 50 + i * 300,
         }
-        for i in range(32)
+        for i in range(256)
     ]
-    doc_32_y["worlds"][0]["water"]["sources"] = []
-    doc_32_y["worlds"][0]["water"]["sinks"] = []
-    assert _validate_water_mod(tmp_path / "y32", doc_32_y) == []
+    doc_256_y["worlds"][0]["water"]["sources"] = []
+    doc_256_y["worlds"][0]["water"]["sinks"] = []
+    assert _validate_water_mod(tmp_path / "y256", doc_256_y) == []
+
+    # 16 nested + 1 partial offset at one shared region (17 total) must fail
+    doc_staggered = _make_base_water_world()
+    doc_staggered["worlds"][0]["water"]["bodies"] = [
+        {
+            "id": f"water_test:s{i}",
+            "shape": "box",
+            "center": [float(i * 5), 50.0, float(i * 5)],
+            "half_extents": [500, 50, 500],
+            "min_level": 0.0,
+            "max_level": 100.0,
+            "level": 50.0,
+        }
+        for i in range(17)
+    ]
+    doc_staggered["worlds"][0]["water"]["sources"] = []
+    doc_staggered["worlds"][0]["water"]["sinks"] = []
+    errs = _validate_water_mod(tmp_path / "staggered", doc_staggered)
+    assert errs and any("$.worlds[0].water.bodies[16]" in err for err in errs), errs
 
 
 def test_sluice_gate_demo_validates_with_validate_mod_schemas() -> None:

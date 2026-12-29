@@ -477,6 +477,68 @@ def _extract_vec3(
     return None
 
 
+def _find_water_overlap_excess(
+    overlap_boxes: list[tuple[int, float, float, float, float, float, float]],
+    limit: int,
+) -> int | None:
+    if len(overlap_boxes) <= limit:
+        return None
+    for b_i in overlap_boxes:
+        _, x_min_i, _x_max_i, y_min_i, y_max_i, z_min_i, z_max_i = b_i
+        cand = [
+            b
+            for b in overlap_boxes
+            if b[1] <= x_min_i < b[2]
+            and b[3] < y_max_i
+            and y_min_i < b[4]
+            and b[5] < z_max_i
+            and z_min_i < b[6]
+        ]
+        if len(cand) <= limit:
+            continue
+        z_events: list[tuple[float, int, tuple[int, float, float, float, float, float, float]]] = []
+        for b in cand:
+            z_events.append((b[5], 1, b))
+            z_events.append((b[6], -1, b))
+        z_events.sort(key=lambda item: (item[0], item[1]))
+        active_xz: dict[int, tuple[int, float, float, float, float, float, float]] = {}
+        idx = 0
+        n_ev = len(z_events)
+        while idx < n_ev:
+            z_val = z_events[idx][0]
+            had_enter = False
+            while idx < n_ev and z_events[idx][0] == z_val:
+                _, kind, b = z_events[idx]
+                if kind < 0:
+                    active_xz.pop(b[0], None)
+                else:
+                    active_xz[b[0]] = b
+                    had_enter = True
+                idx += 1
+            if not had_enter or len(active_xz) <= limit:
+                continue
+            y_events: list[tuple[float, int, int]] = []
+            for b in active_xz.values():
+                y_events.append((b[3], 1, b[0]))
+                y_events.append((b[4], -1, b[0]))
+            y_events.sort(key=lambda item: (item[0], item[1]))
+            active_y: set[int] = set()
+            y_idx = 0
+            n_y = len(y_events)
+            while y_idx < n_y:
+                y_val = y_events[y_idx][0]
+                while y_idx < n_y and y_events[y_idx][0] == y_val:
+                    _, y_kind, b_id = y_events[y_idx]
+                    if y_kind < 0:
+                        active_y.discard(b_id)
+                    else:
+                        active_y.add(b_id)
+                    y_idx += 1
+                if len(active_y) > limit:
+                    return max(active_y)
+    return None
+
+
 def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> list[str]:
     if not isinstance(payload, dict):
         return []
@@ -677,33 +739,12 @@ def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> lis
                         if max_lvl >= floor_y and max_x > min_x and max_y > floor_y and max_z > min_z:
                             overlap_boxes.append((b_idx, min_x, max_x, floor_y, max_y, min_z, max_z))
 
-            if len(overlap_boxes) > MAX_WATER_BODY_OVERLAP_DEPTH:
-                reported_overlap = False
-                for box_i in overlap_boxes:
-                    if reported_overlap:
-                        break
-                    x = box_i[1]
-                    active_x = [b for b in overlap_boxes if b[1] <= x < b[2]]
-                    if len(active_x) <= MAX_WATER_BODY_OVERLAP_DEPTH:
-                        continue
-                    for box_a in active_x:
-                        if reported_overlap:
-                            break
-                        z = box_a[5]
-                        active_xz = [b for b in active_x if b[5] <= z < b[6]]
-                        if len(active_xz) <= MAX_WATER_BODY_OVERLAP_DEPTH:
-                            continue
-                        for box_b in active_xz:
-                            y = box_b[3]
-                            overlapping = [b[0] for b in active_xz if b[3] <= y < b[4]]
-                            if len(overlapping) > MAX_WATER_BODY_OVERLAP_DEPTH:
-                                max_body_idx = max(overlapping)
-                                errors.append(
-                                    f"{label}: {water_path}.bodies[{max_body_idx}]: "
-                                    f"exceeds maximum overlapping water-body depth ({MAX_WATER_BODY_OVERLAP_DEPTH})"
-                                )
-                                reported_overlap = True
-                                break
+            max_overlap_idx = _find_water_overlap_excess(overlap_boxes, MAX_WATER_BODY_OVERLAP_DEPTH)
+            if max_overlap_idx is not None:
+                errors.append(
+                    f"{label}: {water_path}.bodies[{max_overlap_idx}]: "
+                    f"exceeds maximum overlapping water-body depth ({MAX_WATER_BODY_OVERLAP_DEPTH})"
+                )
 
         port_counts_by_body: dict[str, int] = {}
         for kind_key, singular, max_count in (

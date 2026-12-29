@@ -2640,39 +2640,105 @@ bool validateWorldWaterDef(const WorldWaterDef& w, size_t worldIdx,
     }
 
   if(overlapBoxes.size() > kMaxWaterBodyOverlapDepth) {
-    std::vector<size_t> activeX;
-    std::vector<size_t> activeXZ;
-    activeX.reserve(overlapBoxes.size());
-    activeXZ.reserve(overlapBoxes.size());
+    struct SweepEvent final {
+      float  coord = 0.f;
+      int    kind  = 0;
+      size_t idx   = 0;
+      };
+    std::vector<size_t>     cand;
+    std::vector<SweepEvent> zEvents;
+    std::vector<SweepEvent> yEvents;
+    std::vector<uint8_t>    inXZ(overlapBoxes.size(), 0);
+    std::vector<uint8_t>    inY(overlapBoxes.size(), 0);
+    cand.reserve(overlapBoxes.size());
+    zEvents.reserve(overlapBoxes.size() * 2);
+    yEvents.reserve(overlapBoxes.size() * 2);
+
+    auto eventLess = [](const SweepEvent& a, const SweepEvent& b) noexcept {
+      if(a.coord != b.coord)
+        return a.coord < b.coord;
+      return a.kind < b.kind;
+      };
+
     for(size_t i = 0; i < overlapBoxes.size(); ++i) {
-      const float x = overlapBoxes[i].minX;
-      activeX.clear();
+      const auto& bi = overlapBoxes[i];
+      const float x  = bi.minX;
+      cand.clear();
       for(size_t j = 0; j < overlapBoxes.size(); ++j) {
-        if(overlapBoxes[j].minX <= x && x < overlapBoxes[j].maxX)
-          activeX.push_back(j);
+        const auto& bj = overlapBoxes[j];
+        if(bj.minX <= x && x < bj.maxX &&
+           bj.minY < bi.maxY && bi.minY < bj.maxY &&
+           bj.minZ < bi.maxZ && bi.minZ < bj.maxZ)
+          cand.push_back(j);
         }
-      if(activeX.size() <= kMaxWaterBodyOverlapDepth)
+      if(cand.size() <= kMaxWaterBodyOverlapDepth)
         continue;
-      for(const size_t a : activeX) {
-        const float z = overlapBoxes[a].minZ;
-        activeXZ.clear();
-        for(const size_t j : activeX) {
-          if(overlapBoxes[j].minZ <= z && z < overlapBoxes[j].maxZ)
-            activeXZ.push_back(j);
+
+      zEvents.clear();
+      for(const size_t j : cand) {
+        zEvents.push_back({overlapBoxes[j].minZ, +1, j});
+        zEvents.push_back({overlapBoxes[j].maxZ, -1, j});
+        inXZ[j] = 0;
+        }
+      std::sort(zEvents.begin(), zEvents.end(), eventLess);
+
+      size_t activeXZCount = 0;
+      size_t zIdx = 0;
+      while(zIdx < zEvents.size()) {
+        const float zVal = zEvents[zIdx].coord;
+        bool hadEnter = false;
+        while(zIdx < zEvents.size() && zEvents[zIdx].coord == zVal) {
+          const auto& ev = zEvents[zIdx++];
+          if(ev.kind < 0) {
+            if(inXZ[ev.idx]) {
+              inXZ[ev.idx] = 0;
+              --activeXZCount;
+              }
+            } else {
+            if(!inXZ[ev.idx]) {
+              inXZ[ev.idx] = 1;
+              ++activeXZCount;
+              }
+            hadEnter = true;
+            }
           }
-        if(activeXZ.size() <= kMaxWaterBodyOverlapDepth)
+        if(!hadEnter || activeXZCount <= kMaxWaterBodyOverlapDepth)
           continue;
-        for(const size_t bIdx : activeXZ) {
-          const float y = overlapBoxes[bIdx].minY;
-          size_t overlapCount = 0;
-          size_t maxBodyIdx   = 0;
-          for(const size_t k : activeXZ) {
-            if(overlapBoxes[k].minY <= y && y < overlapBoxes[k].maxY) {
-              ++overlapCount;
-              maxBodyIdx = std::max(maxBodyIdx, overlapBoxes[k].bodyIdx);
+
+        yEvents.clear();
+        for(const size_t j : cand) {
+          if(inXZ[j]) {
+            yEvents.push_back({overlapBoxes[j].minY, +1, j});
+            yEvents.push_back({overlapBoxes[j].maxY, -1, j});
+            inY[j] = 0;
+            }
+          }
+        std::sort(yEvents.begin(), yEvents.end(), eventLess);
+
+        size_t activeYCount = 0;
+        size_t yIdx = 0;
+        while(yIdx < yEvents.size()) {
+          const float yVal = yEvents[yIdx].coord;
+          while(yIdx < yEvents.size() && yEvents[yIdx].coord == yVal) {
+            const auto& yev = yEvents[yIdx++];
+            if(yev.kind < 0) {
+              if(inY[yev.idx]) {
+                inY[yev.idx] = 0;
+                --activeYCount;
+                }
+              } else {
+              if(!inY[yev.idx]) {
+                inY[yev.idx] = 1;
+                ++activeYCount;
+                }
               }
             }
-          if(overlapCount > kMaxWaterBodyOverlapDepth) {
+          if(activeYCount > kMaxWaterBodyOverlapDepth) {
+            size_t maxBodyIdx = 0;
+            for(const size_t j : cand) {
+              if(inY[j])
+                maxBodyIdx = std::max(maxBodyIdx, overlapBoxes[j].bodyIdx);
+              }
             error = formatWaterError(
                 filePath, wPrefix + ".bodies[" + std::to_string(maxBodyIdx) + "]",
                 "exceeds maximum overlapping water-body depth (" + std::to_string(kMaxWaterBodyOverlapDepth) + ")");
@@ -2680,6 +2746,8 @@ bool validateWorldWaterDef(const WorldWaterDef& w, size_t worldIdx,
             }
           }
         }
+      for(const size_t j : cand)
+        inXZ[j] = 0;
       }
     }
 

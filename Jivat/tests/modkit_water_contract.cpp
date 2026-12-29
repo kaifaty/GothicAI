@@ -1938,7 +1938,7 @@ void testValidationErrorsFileAndField() {
     CHECK(okOverlapReg.freeze(err));
 
     modkit::ContentRegistry okDisjointYReg;
-    CHECK(okDisjointYReg.loadDataJson("wval", buildStackedJson(32, 200.f), err, "data/worlds.json"));
+    CHECK(okDisjointYReg.loadDataJson("wval", buildStackedJson(256, 200.f), err, "data/worlds.json"));
     CHECK(okDisjointYReg.freeze(err));
   }
 
