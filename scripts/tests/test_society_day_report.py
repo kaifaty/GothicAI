@@ -249,6 +249,8 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
         ("solo", ["--profile", "experimental", "--counter", "solo"], "solo"),
         ("shift", ["--profile", "experimental", "--field-shift"], "daily"),
         ("skilled", ["--profile", "experimental", "--field-shift", "--skilled-shift"], "daily"),
+        ("mentor", ["--profile", "experimental", "--mentoring"], "daily"),
+        ("both", ["--profile", "experimental", "--field-shift", "--skilled-shift", "--mentoring"], "daily"),
         ("v3", ["--counter", "relay", "--profile", "experimental", "--demand-plan", "shelf", "--export-policy", "closed"], "relay"),
         ("v2", ["--counter", "relay", "--profile", "experimental", "--delivery", "--demand-plan", "shelf", "--export-policy", "closed"], "relay"),
         ("v1", ["--profile", "experimental", "--delivery", "--counter", "off", "--demand-plan", "shelf", "--export-policy", "closed"], "off"),
@@ -266,8 +268,10 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
             for cmd, row in zip(calls, csv.DictReader(stream), strict=True):
                 counter = expected if cmd[-1].name == "assigned" else "off"
                 assert row.get("counter", "off") == counter
-                inherited = name in ("default", "current", "inherit", "solo", "relay", "daily", "weekly", "shelf", "history", "v3", *policies)
-                skilled = name == "skilled" or (inherited and cmd[-1].name == "assigned")
+                inherited = name in ("default", "current", "inherit", "solo", "relay", "daily", "weekly", "shelf", "history", "v3", "mentor", *policies)
+                skilled = name in ("skilled", "both") or (inherited and cmd[-1].name == "assigned")
+                assert ("--mentoring" in cmd) == (name in ("mentor", "both") and skilled)
+                assert row.get("mentoring") == (str(skilled) if name in ("mentor", "both") else None)
                 assert ("--skilled-shift" in cmd) == skilled
                 assert ("--field-shift" in cmd) == (skilled or name == "shift")
                 if name != "paired":
@@ -302,10 +306,13 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
                     assert cmd[cmd.index("--counter") + 1] == counter
                     assert cmd[cmd.index("--civic-seller") + 1] == "R_00006#0"
 
-    monkeypatch.setattr(sys, "argv", ["village", "--runner", "day", "--out", str(tmp_path / "conflict"),
-                                     "--profile", "experimental", "--export-market", "--export-policy", "closed"])
-    with pytest.raises(SystemExit):
-        village.main()
+    for options in (["--profile", "experimental", "--export-market", "--export-policy", "closed"],
+                    ["--mentoring"], ["--profile", "experimental", "--delivery", "--mentoring"],
+                    ["--profile", "experimental", "--field-shift", "--skilled-shift", "--shift-pay", "food", "--mentoring"],
+                    ["--profile", "experimental", "--field-shift", "--mentoring"]):
+        monkeypatch.setattr(sys, "argv", ["village", "--runner", "day", "--out", str(tmp_path / "conflict"), *options])
+        with pytest.raises(SystemExit):
+            village.main()
 
 
 def test_viability_recovery():

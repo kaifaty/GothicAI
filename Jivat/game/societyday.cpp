@@ -223,7 +223,7 @@ int usage() {
                       "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only "
                       "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] "
                       "[--export-market | --export-policy closed|spot|spot-open|advance|advance-open] "
-                      "[--field-shift [--skilled-shift] [--shift-pay cash|food|mixed]] "
+                      "[--field-shift [--skilled-shift [--mentoring]] [--shift-pay cash|food|mixed]] "
                       "[--demand-plan shelf|history] [--civic-seller <npc_key> [--counter solo|relay|daily|weekly] [--meal-aid]] "
                       "[--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
@@ -244,7 +244,7 @@ int main(int argc, char** argv) {
   std::optional<std::string> shock, dutyTrial, priceTrial, mealTrip;
   bool summaryOnly = false, flows = false, access = false, workTrial = false;
   bool reliefTrial = false;
-  bool fieldShift = false, skilledShift = false, legacyExport = false;
+  bool fieldShift = false, skilledShift = false, mentoring = false, legacyExport = false;
   bool mealAid = false;
   std::optional<std::string> civicSeller, counter, hearth, pantry, shiftPay, demandPlan, exportPolicy;
   unsigned long days = 1;
@@ -299,6 +299,8 @@ int main(int argc, char** argv) {
       fieldShift = true;
     else if(std::strcmp(argv[i],"--skilled-shift")==0 && !skilledShift)
       skilledShift = true;
+    else if(std::strcmp(argv[i],"--mentoring")==0 && !mentoring)
+      mentoring = true;
     else if(std::strcmp(argv[i],"--duty-trial")==0 && hasValue && !dutyTrial)
       dutyTrial = argv[++i];
     else if(std::strcmp(argv[i],"--opening-shock")==0 && hasValue && !shock)
@@ -367,6 +369,8 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--work-trial requires --access, economic_memory, private_hiring and no duty trial");
     if(skilledShift && !fieldShift)
       throw std::runtime_error("--skilled-shift requires --field-shift");
+    if(mentoring && (!skilledShift || (shiftPay && *shiftPay!="cash")))
+      throw std::runtime_error("--mentoring requires --skilled-shift and cash wages");
     if(shiftPay && (!fieldShift || (*shiftPay!="cash" && *shiftPay!="food" && *shiftPay!="mixed") ||
                     w.config.social.baseMealPrice<1 || w.config.social.baseMealPrice>(Society::HireMax-Society::HireBase)/2))
       throw std::runtime_error("--shift-pay requires cash, food or mixed, --field-shift and a representable two-meal wage");
@@ -443,6 +447,7 @@ int main(int argc, char** argv) {
     sim.keepExportLot = exportPolicy!="spot-open" && exportPolicy!="advance-open";
     sim.fieldShift = fieldShift;
     sim.skilledShift = skilledShift;
+    sim.mentoring = mentoring;
     sim.trackDemand = demandPlan.has_value();
     sim.planDemand = demandPlan=="history";
     sim.matchedPay = shiftPay.has_value();

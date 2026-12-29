@@ -1378,6 +1378,7 @@ struct Sim {
   int64_t exportBudget=-1; // Village trial: the visiting buyer never replenishes this purse.
   bool fieldShift=false; // Village trial: the shop owns the output of a paid field hour.
   bool skilledShift=false;
+  bool mentoring=false;
   std::map<std::pair<uint32_t,uint32_t>,uint32_t> fieldWork; // employer and field -> unfinished lot
   bool matchedPay=false;
   uint8_t shiftRations=0;
