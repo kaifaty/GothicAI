@@ -748,7 +748,7 @@ void DynamicWorld::askWater(const Tempest::Vec3& pos) const {
 
 uint32_t DynamicWorld::waterRevision(const Tempest::Vec3& pos) const {
   const uint32_t liveRev = liveWater ? liveWater->revision(pos.x,pos.z) : 0u;
-  const uint64_t volRev  = waterVolumes_.revision();
+  const uint64_t volRev  = waterVolumes_.revisionAt(pos);
   if(volRev == 0)
     return liveRev;
   uint64_t rev = uint64_t(liveRev);

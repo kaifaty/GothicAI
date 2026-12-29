@@ -138,7 +138,8 @@ void applyWaterOverridesTo(WaterVolumes& vols, const WaterOverrideState& state) 
   for(const auto& ov : state.bodies) {
     if(ov.reset) {
       vols.resetBody(ov.id, /*immediate=*/true);
-      continue;
+      if(!ov.hasLevel && !ov.hasViscosity && !ov.hasFlow)
+        continue;
       }
     auto* b = vols.findBody(ov.id);
     if(b == nullptr)
@@ -1292,8 +1293,23 @@ WaterQuerySample RealWorldAdapter::waterAt(float xCm, float yCm, float zCm) cons
   const DynamicWorld* phys = wrld.physic();
   if(phys == nullptr || !std::isfinite(xCm) || !std::isfinite(yCm) || !std::isfinite(zCm))
     return out;
-  const auto vol = phys->waterVolumes().sample(Tempest::Vec3(xCm, yCm, zCm));
+  const Tempest::Vec3 pos(xCm, yCm, zCm);
+  const auto vol = phys->waterVolumes().sample(pos);
+  const auto ray = phys->waterRay(pos, 0.f);
   if(vol.insideHoriz) {
+    if(ray.hasCol && std::isfinite(ray.wdepth) && ray.wdepth > vol.surfaceY + 1e-3f) {
+      out.submerged   = (ray.wdepth >= yCm);
+      out.hasSurfaceY = true;
+      out.surfaceY    = ray.wdepth;
+      out.depth       = out.submerged ? std::max(0.f, ray.wdepth - yCm) : 0.f;
+      if(out.submerged) {
+        const auto vel = phys->waterVelocityAt(pos, ray.wdepth);
+        out.flow       = Vec3f{vel.velocityMs.x * 100.f, vel.velocityMs.y * 100.f, vel.velocityMs.z * 100.f};
+        out.viscosity  = vel.viscosity;
+        }
+      out.bodyId = vol.submerged ? vol.bodyId : std::string{};
+      return out;
+      }
     out.submerged   = vol.submerged;
     out.hasSurfaceY = true;
     out.surfaceY    = vol.surfaceY;
@@ -1303,7 +1319,6 @@ WaterQuerySample RealWorldAdapter::waterAt(float xCm, float yCm, float zCm) cons
     out.bodyId      = vol.bodyId;
     return out;
     }
-  const auto ray = phys->waterRay(Tempest::Vec3(xCm, yCm, zCm), 0.f);
   if(!ray.hasCol || !std::isfinite(ray.wdepth))
     return out;
   out.submerged   = (ray.wdepth >= yCm);
@@ -1311,7 +1326,7 @@ WaterQuerySample RealWorldAdapter::waterAt(float xCm, float yCm, float zCm) cons
   out.surfaceY    = ray.wdepth;
   out.depth       = out.submerged ? std::max(0.f, ray.wdepth - yCm) : 0.f;
   if(out.submerged) {
-    const auto vel = phys->waterVelocityAt(Tempest::Vec3(xCm, yCm, zCm), ray.wdepth);
+    const auto vel = phys->waterVelocityAt(pos, ray.wdepth);
     out.flow       = Vec3f{vel.velocityMs.x * 100.f, vel.velocityMs.y * 100.f, vel.velocityMs.z * 100.f};
     out.viscosity  = vel.viscosity;
     }
@@ -1508,7 +1523,7 @@ bool HeadlessWorldAdapter::setWaterBodyOverrideLocal(std::string_view worldRef, 
   auto& state = waterOverrides_[key];
   for(auto& existing : state.bodies) {
     if(existing.id == ov.id) {
-      existing.reset      = false;
+      existing.reset      = existing.reset && !ov.hasLevel;
       existing.persistent = true;
       if(ov.hasLevel)     { existing.hasLevel = true; existing.level = ov.level; }
       if(ov.hasViscosity) { existing.hasViscosity = true; existing.viscosity = ov.viscosity; }

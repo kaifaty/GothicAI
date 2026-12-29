@@ -398,9 +398,11 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
       float total=0,submerged=0;
       JPH::Vec3 buoyancyCenter=JPH::Vec3::sZero();
       if(hasWater) submergedVolume(body,*shape,surface*.01f,total,submerged,buoyancyCenter);
+      const bool wasWet=target.inWater;
       const bool wet=hasWater && submerged>0.f && total>0.f;
-      const bool entering=target.initialized && !target.inWater && wet;
-      activate=wet && (waveWake || (!target.initialized && !target.preserveSleep && !body.IsActive()));
+      const bool entering=target.initialized && !wasWet && wet;
+      activate=(wet && (waveWake || (!target.initialized && !target.preserveSleep && !body.IsActive()))) ||
+               (!wet && wasWet && !body.IsActive());
       target.preserveSleep=false;
       target.initialized=true;
       target.waterY=surface;
@@ -410,52 +412,54 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
         target.restTime=0;
         if(target.sleepDisabled) body.SetAllowSleeping(true);
         target.sleepDisabled=false;
-        return;
         }
-      if(entering && body.IsActive() && impl->simulationStep>=target.nextSplashStep) {
-        const float speed=body.GetLinearVelocity().Length();
-        const float momentum=speed*(target.rig!=nullptr ? target.rig->mass() : 1.f/body.GetMotionProperties()->GetInverseMass());
-        if(liveWater && momentum>20.f && liveSplashes.size()<64)
-          liveSplashes.push_back({center.x,surface,center.z});
-        if(speed>.2f && momentum>.02f) {
-          PhysicsNoise noise;
-          noise.position={center.x,surface,center.z};
-          noise.surface=asset::MaterialGroup::WATER;
-          noise.impulse=momentum;
-          noise.volume=std::clamp(std::sqrt(momentum)/12.f,.015f,1.f);
-          noise.radius=100.f+1500.f*noise.volume;
-          if(target.wrapper!=nullptr) {
-            if(const auto* aux=target.wrapper->aux.get()) {
-              noise.material=aux->noiseMaterial;
-              noise.what=aux->noiseWhat+" splash";
-              if(aux->noiseCulpritResolver!=nullptr)
-                noise.culprit=aux->noiseCulpritResolver(*target.wrapper,impl->simulationStep);
+      else {
+        if(entering && body.IsActive() && impl->simulationStep>=target.nextSplashStep) {
+          const float speed=body.GetLinearVelocity().Length();
+          const float momentum=speed*(target.rig!=nullptr ? target.rig->mass() : 1.f/body.GetMotionProperties()->GetInverseMass());
+          if(liveWater && momentum>20.f && liveSplashes.size()<64)
+            liveSplashes.push_back({center.x,surface,center.z});
+          if(speed>.2f && momentum>.02f) {
+            PhysicsNoise noise;
+            noise.position={center.x,surface,center.z};
+            noise.surface=asset::MaterialGroup::WATER;
+            noise.impulse=momentum;
+            noise.volume=std::clamp(std::sqrt(momentum)/12.f,.015f,1.f);
+            noise.radius=100.f+1500.f*noise.volume;
+            if(target.wrapper!=nullptr) {
+              if(const auto* aux=target.wrapper->aux.get()) {
+                noise.material=aux->noiseMaterial;
+                noise.what=aux->noiseWhat+" splash";
+                if(aux->noiseCulpritResolver!=nullptr)
+                  noise.culprit=aux->noiseCulpritResolver(*target.wrapper,impl->simulationStep);
+                }
+              else {
+                noise.material=MAT_WOOD;
+                noise.what="item splash";
+                }
+              noise.body=target.wrapper->nativeId();
               }
             else {
-              noise.material=MAT_WOOD;
-              noise.what="item splash";
+              // One splash per connected body, using its total native mass.
+              // Keep water-entry cooldown separate from solid contact noises.
+              for(auto& part:target.rig->buoyancyParts()) part.nextSplashStep=impl->simulationStep+45;
+              noise.material=MAT_LEATHER;
+              noise.what="body splash";
+              noise.body=target.rig->noiseId();
+              noise.culprit=target.rig->noiseCulprit();
               }
-            noise.body=target.wrapper->nativeId();
+            splashes.push_back(std::move(noise));
+            target.nextSplashStep=impl->simulationStep+45;
             }
-          else {
-            // One splash per connected body, using its total native mass.
-            // Keep water-entry cooldown separate from solid contact noises.
-            for(auto& part:target.rig->buoyancyParts()) part.nextSplashStep=impl->simulationStep+45;
-            noise.material=MAT_LEATHER;
-            noise.what="body splash";
-            noise.body=target.rig->noiseId();
-            noise.culprit=target.rig->noiseCulprit();
-            }
-          splashes.push_back(std::move(noise));
-          target.nextSplashStep=impl->simulationStep+45;
           }
-        }
-      // BodyInterface::ApplyBuoyancyImpulse activates on every call. Calling
-      // Body directly lets settled and restored sleeping things stay asleep.
-      if(!body.IsActive() && !activate) return;
-      if(target.restTime<2.f && !target.sleepDisabled) {
-        body.SetAllowSleeping(false);
-        target.sleepDisabled=true;
+        // BodyInterface::ApplyBuoyancyImpulse activates on every call. Calling
+        // Body directly lets settled and restored sleeping things stay asleep.
+        if(body.IsActive() || activate) {
+          if(target.restTime<2.f && !target.sleepDisabled) {
+            body.SetAllowSleeping(false);
+            target.sleepDisabled=true;
+            }
+          }
         }
       }
     if(activate) impl->system.GetBodyInterface().ActivateBody(target.id);

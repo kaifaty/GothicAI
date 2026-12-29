@@ -374,6 +374,50 @@ void testPhysicsWaterVolumes() {
     CHECK(floodedPos.z > dryZ + 80.f);
   }
 
+  // 1d. Draining/resetting a basin wakes a sleeping floating wood box so it drops instead of hovering,
+  //     and waterRevision changes inside the basin while remaining unchanged outside.
+  {
+    DynamicWorld dyn(nullptr, makeFlatFloorMesh(0.f, 2000.f));
+    dyn.setBuoyancyEnabled(true);
+
+    WaterVolumes::Body basin;
+    basin.id           = "phys:drain_basin";
+    basin.shape        = WaterVolumes::Shape::Box;
+    basin.center       = {0.f, 80.f, 0.f};
+    basin.halfExtents  = {400.f, 120.f, 400.f}; // floorY = -40 cm, x/z in [-400, 400]
+    basin.defaultLevel = -20.f;
+    basin.level        = 140.f;
+    basin.minLevel     = -40.f;
+    basin.maxLevel     = 200.f;
+    basin.viscosity    = 1.0f;
+    basin.recoveryRate = 0.f;
+    basin.flow         = {0.f, 0.f, 0.f};
+    basin.persistent   = true;
+    dyn.waterVolumes().setBodiesAndPorts({basin}, {}, {});
+
+    const Tempest::Vec3 insidePos{0.f, 50.f, 0.f};
+    const Tempest::Vec3 outsidePos{1500.f, 50.f, 1500.f};
+    const uint32_t revInBefore  = dyn.waterRevision(insidePos);
+    const uint32_t revOutBefore = dyn.waterRevision(outsidePos);
+
+    const Bounds box = makeWoodBoxBounds(20.f);
+    auto floatCrate = dyn.addDynamicObj(translateCm(0.f, 130.f, 0.f), box, asset::MaterialGroup::WOOD);
+    for(int i = 0; i < 600 && !floatCrate.isSleeping(); ++i)
+      dyn.tick(17);
+    CHECK(floatCrate.isSleeping());
+    CHECK(floatCrate.position().y > 100.f);
+
+    // Drain / reset basin immediately below the dry floor at y = 0 cm.
+    CHECK(dyn.waterVolumes().resetBody("phys:drain_basin", /*immediate=*/true));
+    CHECK(dyn.waterRevision(insidePos) != revInBefore);
+    CHECK(dyn.waterRevision(outsidePos) == revOutBefore);
+
+    for(int i = 0; i < 120; ++i)
+      dyn.tick(17);
+
+    CHECK(floatCrate.position().y < 35.f);
+  }
+
   std::cout << "PASS: physics WaterVolumes (waterRay, ceiling occlusion, flow, viscosity, sleep wake & sweep)\n";
   }
 
@@ -533,6 +577,17 @@ void testSaveLoadAndWorldTransitions(const fs::path& tmpRoot) {
               "default_level": 25.0,
               "min_level": 0.0,
               "max_level": 200.0
+            },
+            {
+              "id": "water_persist:a_reset_then_visc",
+              "shape": "box",
+              "center": [0, 100, 1200],
+              "half_extents": [200, 100, 200],
+              "default_level": 15.0,
+              "min_level": 0.0,
+              "max_level": 200.0,
+              "viscosity": 1.0,
+              "recovery_rate": 20.0
             }
           ],
           "sources": [
@@ -593,6 +648,7 @@ events.on("water_persist:phase_a", function()
     tx:set_water_level("water_persist:a_transient", 95, { persistent = false })
     tx:set_water_level("water_persist:a_persistent", 140, { persistent = true })
     tx:set_water_flow("water_persist:a_persistent", { x = 15, y = 0, z = 120 }, { persistent = true })
+    tx:set_water_level("water_persist:a_reset_then_visc", 165, { persistent = true })
     tx:set_water_source("water_persist:src_a", { enabled = true, rate = 75, persistent = true })
 
     -- Cross-world persistent mutation targeting World B before we ever visit B.
@@ -608,6 +664,9 @@ events.on("water_persist:phase_b", function()
     tx:set_water_level("water_persist:b_transient", 85, { persistent = false })
     -- Cross-world reset tombstone targeting previously visited & parked World A.
     tx:reset_water_body("water_persist:a_reset_target", "WORLD_A.ZEN")
+    -- Reset followed by viscosity override on inactive World A must preserve level reset to default_level.
+    tx:reset_water_body("water_persist:a_reset_then_visc", "WORLD_A.ZEN")
+    tx:set_water_viscosity("water_persist:a_reset_then_visc", 4.5, { persistent = true, world = "WORLD_A.ZEN" })
   end)
   state.set("phase_b_ok", ok)
   if err ~= nil then state.set("phase_b_err", err) end
@@ -644,12 +703,15 @@ end)
     const auto aReset = world.waterBody("water_persist:a_reset_target");
     const auto aTrans = world.waterBody("water_persist:a_transient");
     const auto aPers  = world.waterBody("water_persist:a_persistent");
+    const auto aRtv   = world.waterBody("water_persist:a_reset_then_visc");
     const auto srcA   = world.waterSource("water_persist:src_a");
     CHECK(aReset.has_value() && !aReset->persistent && std::fabs(aReset->level - 10.f) < 1e-3f);
     CHECK(aReset.has_value() && std::fabs(aReset->viscosity - 1.0f) < 1e-3f);
     CHECK(aTrans.has_value() && !aTrans->persistent && std::fabs(aTrans->level - 30.f) < 1e-3f);
     CHECK(aPers.has_value() && aPers->persistent && std::fabs(aPers->level - 140.f) < 1e-3f);
     CHECK(aPers.has_value() && std::fabs(aPers->flow.z - 120.f) < 1e-3f);
+    CHECK(aRtv.has_value() && aRtv->persistent && std::fabs(aRtv->level - 15.f) < 1e-3f &&
+          std::fabs(aRtv->viscosity - 4.5f) < 1e-3f);
     CHECK(srcA.has_value() && srcA->enabled && srcA->persistent && std::fabs(srcA->rate - 75.f) < 1e-3f);
   }
 
@@ -690,9 +752,12 @@ end)
   {
     const auto aReset = world2.waterBody("water_persist:a_reset_target");
     const auto aPers  = world2.waterBody("water_persist:a_persistent");
+    const auto aRtv   = world2.waterBody("water_persist:a_reset_then_visc");
     const auto srcA   = world2.waterSource("water_persist:src_a");
     CHECK(aReset.has_value() && !aReset->persistent && std::fabs(aReset->level - 10.f) < 1e-3f);
     CHECK(aPers.has_value() && aPers->persistent && std::fabs(aPers->level - 140.f) < 1e-3f);
+    CHECK(aRtv.has_value() && aRtv->persistent && std::fabs(aRtv->level - 15.f) < 1e-3f &&
+          std::fabs(aRtv->viscosity - 4.5f) < 1e-3f);
     CHECK(srcA.has_value() && srcA->enabled && srcA->persistent && std::fabs(srcA->rate - 75.f) < 1e-3f);
   }
 
@@ -887,12 +952,12 @@ void testValidationErrorsFileAndField() {
 
     const bool okPatch = reg.applyPatchesJson("wval", R"({
       "patches": [
-        { "domain": "worlds", "target": "wval:w", "op": "set", "field": "water.bodies[wval:b].viscosity", "value": -2.0 }
+        { "domain": "worlds", "target": "wval:w", "op": "set", "field": "water.bodies[0].viscosity", "value": -2.0 }
       ]
     })", warnings, err, "patches/bad_water.json");
     CHECK(!okPatch);
     CHECK(err.find("patches/bad_water.json") != std::string::npos);
-    CHECK(err.find("water.bodies[wval:b].viscosity") != std::string::npos);
+    CHECK(err.find("water.bodies[0].viscosity") != std::string::npos);
   }
 
   // Post-patch freeze invalidation (patch sets min_level > max_level -> freeze fails with file + field path)
@@ -909,7 +974,7 @@ void testValidationErrorsFileAndField() {
 
     CHECK(reg.applyPatchesJson("wval", R"({
       "patches": [
-        { "domain": "worlds", "target": "wval:w", "op": "set", "field": "water.bodies[wval:b].min_level", "value": 100.0 }
+        { "domain": "worlds", "target": "wval:w", "op": "set", "field": "water.bodies[0].min_level", "value": 100.0 }
       ]
     })", warnings, err, "patches/break_bounds.json"));
 

@@ -1312,7 +1312,8 @@ void World::applyWaterOverrides(const modkit::WaterOverrideState& state) {
   for(const auto& ov : state.bodies) {
     if(ov.reset) {
       vols.resetBody(ov.id, /*immediate=*/true);
-      continue;
+      if(!ov.hasLevel && !ov.hasViscosity && !ov.hasFlow)
+        continue;
       }
     auto* b = vols.findBody(ov.id);
     if(b == nullptr)

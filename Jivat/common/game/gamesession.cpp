@@ -902,6 +902,10 @@ bool GameSession::reloadModData(std::string& report) {
     }
   syncModRuleCallbacks();
   if(wrld != nullptr) {
+    syncActiveWorldWaterOverrides();
+    const auto* wdef = modRegistry.findWorldByFile(wrld->name());
+    wrld->hydrateWaterVolumes(wdef != nullptr ? wdef->water : modkit::WorldWaterDef{});
+    applyWaterOverridesForWorld(*wrld);
     wrld->refreshAiStateStatus();
     wrld->syncModBindings();
     modkit::RealWorldAdapter adapter(*wrld);
@@ -1798,7 +1802,7 @@ bool GameSession::setWaterBodyOverride(std::string_view worldRef, const modkit::
   auto& state = waterOverrides[key];
   for(auto& existing : state.bodies) {
     if(existing.id == ov.id) {
-      existing.reset      = false;
+      existing.reset      = existing.reset && !ov.hasLevel;
       existing.persistent = true;
       if(ov.hasLevel)     { existing.hasLevel = true; existing.level = ov.level; }
       if(ov.hasViscosity) { existing.hasViscosity = true; existing.viscosity = ov.viscosity; }

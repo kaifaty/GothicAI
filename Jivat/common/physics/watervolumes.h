@@ -33,6 +33,7 @@ class WaterVolumes final {
       float         recoveryRate = 25.f;
       Tempest::Vec3 flow         = {};
       bool          persistent   = false;
+      uint64_t      revision     = 1;
       };
 
     struct Port final {
@@ -103,6 +104,7 @@ class WaterVolumes final {
 
     bool     empty() const { return bodies_.empty(); }
     uint64_t revision() const { return revision_; }
+    uint64_t revisionAt(const Tempest::Vec3& posCm) const;
 
   private:
     struct BodyDefaults final {
@@ -118,5 +120,6 @@ class WaterVolumes final {
     std::vector<Port>         sinks_;
     std::vector<size_t>       sourceBodyIndices_;
     std::vector<size_t>       sinkBodyIndices_;
-    uint64_t                  revision_ = 0;
+    uint64_t                  revision_          = 0;
+    uint64_t                  structureRevision_ = 0;
   };
