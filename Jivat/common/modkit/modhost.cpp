@@ -202,7 +202,7 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
   pushFn([](lua_State* s) -> int {
     auto* rt = runtimeFromUpvalue(s);
     const auto* w = rt->host->currentWorld;
-    lua_pushnumber(s, w ? double(w->heroId().raw) : 0.0);
+    lua_pushnumber(s, w ? double(w->solePlayerId().raw) : 0.0);
     return 1;
     }, "query.hero_id");
   lua_setfield(L, -2, "hero_id");

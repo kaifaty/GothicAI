@@ -63,6 +63,8 @@ class IWorldAdapter {
     virtual ~IWorldAdapter() = default;
 
     virtual EntityId heroId() const = 0;
+    // Public hero query must not pick a local view when several actors are controlled.
+    virtual EntityId solePlayerId() const { return heroId(); }
     virtual bool     entityExists(EntityId id) const = 0;
 
     virtual size_t   itemCount(EntityId entity, std::string_view canonicalItemId,

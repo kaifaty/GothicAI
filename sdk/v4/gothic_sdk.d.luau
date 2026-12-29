@@ -652,6 +652,7 @@ declare state: {
 }
 
 declare query: {
+  -- Zero unless exactly one actor is controlled. Never use as sender identity.
   hero_id: () -> EntityId,
   item_count: (entity: EntityId, item_id: string) -> number,
   gold: (entity: EntityId) -> number,

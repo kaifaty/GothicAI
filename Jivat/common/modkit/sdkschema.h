@@ -667,6 +667,7 @@ declare state: {
 }
 
 declare query: {
+  -- Zero unless exactly one actor is controlled. Never use as sender identity.
   hero_id: () -> EntityId,
   item_count: (entity: EntityId, item_id: string) -> number,
   gold: (entity: EntityId) -> number,
@@ -887,6 +888,8 @@ Runtime status-effect API (backed by `StatusEffectSystem` and declarative `data/
 Reads/writes persistent scalar mod state saved under `mods/state/<mod_id>.json` in component saves.
 
 ### `query.*`
+`query.hero_id()` returns the sole controlled actor’s entity ID, or 0 if no actor or multiple actors are controlled. It does not identify the sender of a command.
+
 For compatibility with imported Gothic rules, `query.rules().crime.beliar_penalty` exposes the patched `hp_num`, `hp_den`, `min_hp` and `vfx` settings.
 
 Read-only queries: `query.hero_id()`, `query.item_count(entity, item_id)`, `query.gold(entity)`, `query.attr(entity, attr_name)`, `query.item_props(entity, item_uid)`, `query.item_id(entity, item_uid)`, `query.active_weapon(entity)`, `query.quest_status(quest_id)`, `query.reputation(faction_id)`, `query.has_fact(fact_id)`, `query.npc_by_symbol(symbol)`, `query.npc_symbol(entity)`, `query.entity_pos(entity)`, `query.entities_in_radius(x, y, z, radius)`, `query.time_of_day()`, `query.world_id()`, `query.level(entity)`, `query.rules()`, `query.spell(id)`, `query.npc_archetype(id)`, `query.guild(entity)`, `query.is_player(entity)`, `query.is_dead(entity)`, `query.is_unconscious(entity)`, `query.talent(entity, talent_name)`, `query.npc_flag(entity [, flag_name])` (`boolean` for named flag, integer bitmask if omitted), `query.has_transform(entity)`, `query.chapter()`, `query.flag(flag_name)`, `query.knows_dialog([npc_symbol,] dialog_id)`, `query.string(id)`, `query.story_const(name)`, `query.npc_alive(symbol)`.

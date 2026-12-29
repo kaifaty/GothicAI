@@ -539,6 +539,14 @@ void testServerRegions(Gothic& gothic) {
   CHECK(east->target() == second && !east->hasPerc(PERC_ASSESSDAMAGE));
   }
 
+void checkHeroQuery(GameSession& session, modkit::EntityId expected) {
+  modkit::RealWorldAdapter adapter(*session.world());
+  auto& host = session.modHost();
+  host.stateStore().erase("empty_game", "observed_hero");
+  host.emitEvent(adapter, {"empty_game:query_hero", {}});
+  CHECK(host.stateStore().get("empty_game", "observed_hero") == modkit::ItemPropValue(int64_t(expected.raw)));
+  }
+
 void testServerInputs(Gothic& gothic) {
   GameSession session("meadow.zen", gothic.createStandaloneRules(), GameSession::Mode::Server);
   auto* world = session.world();
@@ -549,7 +557,12 @@ void testServerInputs(Gothic& gothic) {
   if(!first || !second)
     return;
   const auto p1 = PlayerId(2), p2 = PlayerId(3);
-  CHECK(world->assignPlayer(p1, *first) && world->assignPlayer(p2, *second));
+  checkHeroQuery(session, {});
+  CHECK(world->assignPlayer(p1, *first));
+  CHECK(first->entityId().valid());
+  checkHeroQuery(session, first->entityId());
+  CHECK(world->assignPlayer(p2, *second));
+  checkHeroQuery(session, {});
   const auto one = session.bindInput(p1), two = session.bindInput(p2);
   CHECK(one && two && one != two);
   CHECK(!session.bindInput(p1));
@@ -585,6 +598,7 @@ void testServerInputs(Gothic& gothic) {
   CHECK(first->rotation() == 85.f && second->rotation() == 93.f);
   CHECK(session.submitInput(two, 92, left));
   CHECK(session.disconnectInput(two));
+  checkHeroQuery(session, first->entityId());
   CHECK(!second->isPlayer() && !world->player(p2) && world->player(p1) == first);
   CHECK(!session.submitInput(two, 92, right));
   for(int i = 0; i < 30; ++i)
@@ -609,6 +623,7 @@ void testServerInputs(Gothic& gothic) {
     session.advanceServer(16, {});
   CHECK(distance(*first, released) < 5.f);
   CHECK(world->releasePlayer(p2));
+  checkHeroQuery(session, {});
   auto detached = session.clearWorld();
   CHECK(detached && !session.disconnectInput(replacement));
   }
@@ -652,6 +667,7 @@ void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpG
   CHECK(session->player() != nullptr);
   CHECK(session->modHost().hasMods());
   CHECK(session->modHost().activeGameId() == "empty_game");
+  checkHeroQuery(*session, session->player()->entityId());
 
   auto* player = session->player();
   const auto startPos = player->position();
@@ -734,6 +750,11 @@ int main(int argc, char** argv) {
     testManifestAndLoadOrder(repoRoot);
     testStandaloneMenu();
     prepareStandalonePackage(repoRoot, tmpDir, "examples/empty_game");
+    std::ofstream(tmpDir / "scripts" / "main.luau", std::ios::app) << R"(
+events.on("empty_game:query_hero", function()
+  state.set("observed_hero", query.hero_id())
+end)
+)";
     testStandaloneSessionAndSave(repoRoot, tmpDir, false);
     prepareStandalonePackage(repoRoot, tmpDir, "fixtures/solar_clock");
     testStandaloneSessionAndSave(repoRoot, tmpDir, true);

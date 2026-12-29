@@ -452,6 +452,8 @@ Full exact signatures are in `sdk/v4/gothic_sdk.d.luau` and `sdk/v4/api.md`.
 - **Statuses & Native UI:** `tx:apply_status(ent, status_id [, opts])`, `tx:remove_status(ent, status_id)`, `tx:dispel_status(ent, tags)`, `tx:show_panel(panel_spec)`, `tx:close_panel()`, `tx:set_hud(hud_spec)`, `tx:remove_hud(hud_id)`, `tx:show_document(doc_spec_or_item_id)`.
 
 ### Read-Only Queries (`query.*`)
+`query.hero_id()` returns the sole controlled actor’s entity ID, or 0 if no actor or multiple actors are controlled. It does not identify the sender of a command.
+
 `hero_id()`, `item_count(e, id)`, `gold(e)`, `attr(e, name)`, `item_props(e, uid)`, `item_id(e, uid)`, `active_weapon(e)`, `quest_status(id)`, `reputation(faction)`, `has_fact(id)`, `npc_by_symbol(sym)`, `npc_symbol(e)`, `npc_alive(sym)`, `entity_pos(e)`, `entities_in_radius(x, y, z, r)`, `time_of_day()`, `world_id()`, `level(e)`, `rules()`, `spell(id)`, `npc_archetype(id)`, `guild(e)`, `is_player(e)`, `is_dead(e)`, `is_unconscious(e)`, `talent(e, name)`, `npc_flag(e [, flag])`, `has_transform(e)`, `chapter()`, `flag(name)`, `story_const(name)`, `knows_dialog([npc,] id)`, `string(id)`.
 
 ### Status Effects (`status.*`), Timers (`timers.*`), State (`state.*`), Bridge (`bridge.*`)
