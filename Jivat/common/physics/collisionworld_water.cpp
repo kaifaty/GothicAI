@@ -450,8 +450,10 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
           } else {
           constexpr float wakePadCm=500.f;
           for(const auto& box : changedBoxes) {
+            const float boxMinY = target.inWater ? std::min(box.minCm.y, target.waterY) : box.minCm.y;
+            const float boxMaxY = target.inWater ? std::max(box.maxCm.y, target.waterY) : box.maxCm.y;
             if(pos.x>=box.minCm.x-wakePadCm && pos.x<=box.maxCm.x+wakePadCm &&
-               pos.y>=box.minCm.y-wakePadCm && pos.y<=box.maxCm.y+wakePadCm &&
+               pos.y>=boxMinY-wakePadCm && pos.y<=boxMaxY+wakePadCm &&
                pos.z>=box.minCm.z-wakePadCm && pos.z<=box.maxCm.z+wakePadCm) {
               waveWake=true;
               break;

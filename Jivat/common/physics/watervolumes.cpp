@@ -315,6 +315,7 @@ void WaterVolumes::clear() {
   bodyBvhNodes_.clear();
   bodyBvhOrder_.clear();
   bodyToBvhNode_.clear();
+  bodyLevelHistory_.clear();
   paddedMinCm_   = {};
   paddedMaxCm_   = {};
   bodyMinCm_     = {};
@@ -343,6 +344,7 @@ void WaterVolumes::setBodiesAndPorts(std::vector<Body> bodies, std::vector<Port>
   bodySinkIndices_.assign(bodies_.size(), {});
   bodyMayFlow_.assign(bodies_.size(), uint8_t{0});
   bodyFlowIndices_.assign(bodies_.size(), BodyFlowIndex{});
+  bodyLevelHistory_.assign(bodies_.size(), BodyLevelHistory{});
   stepNetRates_.assign(bodies_.size(), 0.0);
   stepPersistentDrivers_.assign(bodies_.size(), uint8_t{0});
 
@@ -466,6 +468,8 @@ void WaterVolumes::step(float dtSec) {
     if(b.level != oldLevel || b.persistent != oldPersistent) {
       const uint64_t prevRev = b.revision;
       b.revision = ++revision_;
+      if(b.level != oldLevel)
+        recordBodyLevelChange(bodyIdx, b.revision, oldLevel);
       updateBodyRevision(bodyIdx, prevRev, b.revision);
       anyBvhDirty = true;
       }
@@ -1066,7 +1070,8 @@ void WaterVolumes::collectChangedBoundsSince(uint64_t sinceGlobalRevision, std::
   if(bodies_.empty())
     return;
 
-  auto emitBody = [&](const Body& b) {
+  auto emitBody = [&](size_t bodyIdx, const Body& b) {
+    const float maxSurf = maxSurfaceSince(bodyIdx, sinceGlobalRevision);
     switch(b.shape) {
       case Shape::Box: {
         if(b.halfExtents.x <= 0.f || b.halfExtents.y <= 0.f || b.halfExtents.z <= 0.f)
@@ -1074,7 +1079,7 @@ void WaterVolumes::collectChangedBoundsSince(uint64_t sinceGlobalRevision, std::
         const float floorY = b.center.y - b.halfExtents.y;
         const float topY   = b.center.y + b.halfExtents.y;
         const float minY   = floorY;
-        const float maxY   = std::max(topY, b.level);
+        const float maxY   = std::max(topY, maxSurf);
         out.push_back({
           {b.center.x - b.halfExtents.x, minY, b.center.z - b.halfExtents.z},
           {b.center.x + b.halfExtents.x, maxY, b.center.z + b.halfExtents.z}
@@ -1087,7 +1092,7 @@ void WaterVolumes::collectChangedBoundsSince(uint64_t sinceGlobalRevision, std::
         const float floorY = b.center.y - b.halfHeight;
         const float topY   = b.center.y + b.halfHeight;
         const float minY   = floorY;
-        const float maxY   = std::max(topY, b.level);
+        const float maxY   = std::max(topY, maxSurf);
         out.push_back({
           {b.center.x - b.radius, minY, b.center.z - b.radius},
           {b.center.x + b.radius, maxY, b.center.z + b.radius}
@@ -1116,9 +1121,10 @@ void WaterVolumes::collectChangedBoundsSince(uint64_t sinceGlobalRevision, std::
       if(node.count > 0) {
         const uint32_t end = node.left + node.count;
         for(uint32_t k = node.left; k < end; ++k) {
-          const auto& b = bodies_[bodyBvhOrder_[k]];
+          const size_t bi = size_t(bodyBvhOrder_[k]);
+          const auto& b = bodies_[bi];
           if(b.revision > sinceGlobalRevision)
-            emitBody(b);
+            emitBody(bi, b);
           }
         } else if(sp + 2 <= 64) {
         if(bodyBvhNodes_[node.left].maxRevision > sinceGlobalRevision)
@@ -1130,9 +1136,9 @@ void WaterVolumes::collectChangedBoundsSince(uint64_t sinceGlobalRevision, std::
     return;
     }
 
-  for(const auto& b : bodies_) {
-    if(b.revision > sinceGlobalRevision)
-      emitBody(b);
+  for(size_t i = 0; i < bodies_.size(); ++i) {
+    if(bodies_[i].revision > sinceGlobalRevision)
+      emitBody(i, bodies_[i]);
     }
   }
 
@@ -1172,7 +1178,8 @@ bool WaterVolumes::setBodyLevel(std::string_view id, float level,
   auto* b = findBody(id, ownerTag);
   if(b == nullptr || !std::isfinite(level) || level < b->minLevel || level > b->maxLevel)
     return false;
-  bool changed = (b->level != level);
+  const float oldLevel = b->level;
+  bool changed = (oldLevel != level);
   b->level = level;
   if(persistent.has_value() && b->persistent != *persistent) {
     b->persistent = *persistent;
@@ -1182,6 +1189,8 @@ bool WaterVolumes::setBodyLevel(std::string_view id, float level,
     const size_t idx = size_t(b - bodies_.data());
     const uint64_t prevRev = b->revision;
     b->revision = ++revision_;
+    if(oldLevel != level)
+      recordBodyLevelChange(idx, b->revision, oldLevel);
     updateBodyRevision(idx, prevRev, b->revision);
     refitBvhNodeAndAncestors(idx);
     }
@@ -1341,13 +1350,18 @@ bool WaterVolumes::resetBody(std::string_view id, bool immediate, std::optional<
   b.persistent = false;
   b.viscosity  = def.viscosity;
   b.flow       = def.flow;
+  const float oldLevel = b.level;
+  bool levelChanged = false;
   if(immediate && b.level != b.defaultLevel) {
     b.level = b.defaultLevel;
     changed = true;
+    levelChanged = true;
     }
   if(changed) {
     const uint64_t prevRev = b.revision;
     b.revision = ++revision_;
+    if(levelChanged)
+      recordBodyLevelChange(i, b.revision, oldLevel);
     updateBodyFlowFlag(i);
     updateBodyRevision(i, prevRev, b.revision);
     refitBvhNodeAndAncestors(i);
@@ -1598,6 +1612,41 @@ void WaterVolumes::refitAllBvhNodes() {
     else
       mergeInternalBvhNode(nodeIdx);
     }
+  }
+
+void WaterVolumes::recordBodyLevelChange(size_t bodyIdx, uint64_t nextRev, float oldLevel) {
+  if(bodyIdx >= bodyLevelHistory_.size())
+    return;
+  auto& h = bodyLevelHistory_[bodyIdx];
+  if(h.count == BodyLevelHistory::kCap) {
+    const size_t tail = size_t(h.head);
+    h.oldestRev = std::max(h.oldestRev, h.rev[tail]);
+    h.rev[tail]       = nextRev;
+    h.prevLevel[tail] = oldLevel;
+    h.head            = uint8_t((h.head + 1u) % BodyLevelHistory::kCap);
+    } else {
+    const size_t slot = size_t((h.head + h.count) % BodyLevelHistory::kCap);
+    h.rev[slot]       = nextRev;
+    h.prevLevel[slot] = oldLevel;
+    ++h.count;
+    }
+  }
+
+float WaterVolumes::maxSurfaceSince(size_t bodyIdx, uint64_t sinceGlobalRevision) const {
+  if(bodyIdx >= bodies_.size())
+    return 0.f;
+  float maxSurf = bodies_[bodyIdx].level;
+  if(bodyIdx < bodyLevelHistory_.size()) {
+    const auto& h = bodyLevelHistory_[bodyIdx];
+    if(h.oldestRev > sinceGlobalRevision)
+      return std::max(maxSurf, bodies_[bodyIdx].maxLevel);
+    for(uint8_t k = 0; k < h.count; ++k) {
+      const size_t slot = size_t((h.head + k) % BodyLevelHistory::kCap);
+      if(h.rev[slot] > sinceGlobalRevision)
+        maxSurf = std::max(maxSurf, h.prevLevel[slot]);
+      }
+    }
+  return maxSurf;
   }
 
 void WaterVolumes::mixBodyRevision(size_t bodyIdx, uint64_t bodyRev) {

@@ -185,6 +185,15 @@ class WaterVolumes final {
       bool          hasActive   = false;
       };
 
+    struct BodyLevelHistory final {
+      static constexpr size_t kCap = 8;
+      uint64_t rev[kCap]{};
+      float    prevLevel[kCap]{};
+      uint8_t  head      = 0;
+      uint8_t  count     = 0;
+      uint64_t oldestRev = 0;
+      };
+
     static constexpr size_t kRevGridDimXZ = 16;
     static constexpr size_t kRevGridDimY  = 8;
 
@@ -193,6 +202,8 @@ class WaterVolumes final {
     void          mergeInternalBvhNode(uint32_t nodeIdx);
     void          refitBvhNodeAndAncestors(size_t bodyIdx);
     void          refitAllBvhNodes();
+    void          recordBodyLevelChange(size_t bodyIdx, uint64_t nextRev, float oldLevel);
+    float         maxSurfaceSince(size_t bodyIdx, uint64_t sinceGlobalRevision) const;
     void          mixBodyRevision(size_t bodyIdx, uint64_t bodyRev);
     void          updateBodyRevision(size_t bodyIdx, uint64_t prevRev, uint64_t nextRev);
     void          updateBodyFlowFlag(size_t bodyIdx);
@@ -213,6 +224,7 @@ class WaterVolumes final {
     std::vector<BodyBvhNode>         bodyBvhNodes_;
     std::vector<uint32_t>            bodyBvhOrder_;
     std::vector<uint32_t>            bodyToBvhNode_;
+    std::vector<BodyLevelHistory>    bodyLevelHistory_;
     Tempest::Vec3                    paddedMinCm_   = {};
     Tempest::Vec3                    paddedMaxCm_   = {};
     Tempest::Vec3                    bodyMinCm_     = {};

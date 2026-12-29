@@ -1064,6 +1064,61 @@ void testPhysicsWaterVolumes() {
     CHECK(!onDiagCrate.isSleeping());
   }
 
+  // 1q. PRRT_kwDOVE4YF87KMxbl: high-water drain from above geometric top (e.g., box Y=0..200,
+  //     maxLevel=2000 drained 1800 -> 100 in one update) must wake sleeping floaters near Y=1790.
+  {
+    DynamicWorld dyn(nullptr, makeFlatFloorMesh(0.f, 1000.f));
+    WaterVolumes::Body boxBasin;
+    boxBasin.id           = "phys:tall_drain_box";
+    boxBasin.shape        = WaterVolumes::Shape::Box;
+    boxBasin.center       = {0.f, 100.f, 0.f}; // floor=0, geometric top=200
+    boxBasin.halfExtents  = {200.f, 100.f, 200.f};
+    boxBasin.minLevel     = 0.f;
+    boxBasin.maxLevel     = 2000.f;
+    boxBasin.defaultLevel = 1800.f;
+    boxBasin.level        = 1800.f;
+    boxBasin.persistent   = true;
+
+    WaterVolumes::Body cylBasin;
+    cylBasin.id           = "phys:tall_drain_cyl";
+    cylBasin.shape        = WaterVolumes::Shape::Cylinder;
+    cylBasin.center       = {600.f, 100.f, 0.f}; // floor=0, geometric top=200
+    cylBasin.radius       = 200.f;
+    cylBasin.halfHeight   = 100.f;
+    cylBasin.minLevel     = 0.f;
+    cylBasin.maxLevel     = 2000.f;
+    cylBasin.defaultLevel = 1800.f;
+    cylBasin.level        = 1800.f;
+    cylBasin.persistent   = true;
+
+    dyn.waterVolumes().setBodiesAndPorts({boxBasin, cylBasin}, {}, {});
+
+    const Bounds box = makeWoodBoxBounds(20.f);
+    auto boxFloater = dyn.addDynamicObj(translateCm(0.f, 1790.f, 0.f), box, asset::MaterialGroup::WOOD);
+    auto cylFloater = dyn.addDynamicObj(translateCm(600.f, 1790.f, 0.f), box, asset::MaterialGroup::WOOD);
+    for(int i = 0; i < 600 && (!boxFloater.isSleeping() || !cylFloater.isSleeping()); ++i)
+      dyn.tick(17);
+    CHECK(boxFloater.isSleeping());
+    CHECK(cylFloater.isSleeping());
+
+    const uint64_t preDrainRev = dyn.waterVolumes().revision();
+    CHECK(dyn.waterVolumes().setBodyLevel("phys:tall_drain_box", 100.f, true));
+    CHECK(dyn.waterVolumes().setBodyLevel("phys:tall_drain_cyl", 100.f, true));
+    std::vector<WaterVolumes::ChangedAabb> changed;
+    dyn.waterVolumes().collectChangedBoundsSince(preDrainRev, changed);
+    CHECK(changed.size() == 2);
+    CHECK(changed[0].maxCm.y >= 1800.f - 1e-3f);
+    CHECK(changed[1].maxCm.y >= 1800.f - 1e-3f);
+
+    dyn.tick(17);
+    CHECK(!boxFloater.isSleeping());
+    CHECK(!cylFloater.isSleeping());
+    for(int i = 0; i < 120; ++i)
+      dyn.tick(17);
+    CHECK(boxFloater.position().y < 300.f);
+    CHECK(cylFloater.position().y < 300.f);
+  }
+
   std::cout << "PASS: physics WaterVolumes (waterRay, ceiling occlusion, flow, viscosity, sleep wake & sweep)\n";
   }
 
