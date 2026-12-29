@@ -1168,6 +1168,11 @@ void testSplashes() {
     require(s.count()<=WaterSplash::MostDrops, "a splash has a ceiling");
     require(s.kinds<=s.drops.size(), "and room for its parts");
     }
+  const auto foot = [](float down, float pace) {
+    return of(WaterImpact::ofStep({10.f, 0.f, 20.f}, 5.f, down, {pace, 0.f, 0.f}), 10.f);
+    };
+  require(foot(1.5f, 1.5f).count()>0u && foot(4.6f, 3.7f).count()<barrel.count(), "each step splashes a little");
+  require(foot(4.6f, 3.7f).count()>2u*foot(1.5f, 1.5f).count() && top(foot(4.6f, 3.7f))>top(foot(1.5f, 1.5f)), "a run splashes more than a walk");
   require(of({{}, {0.f, -12.f, 0.f}, 38.f, 80.f}, 300.f, 10u).count()<=10u, "it takes no more than the frame has left");
   require(of({{}, {0.f, -12.f, 0.f}, 38.f, 80.f}, 300.f, 0u).count()==0u, "nor anything from nothing");
   require(of({{}, {0.f, std::numeric_limits<float>::quiet_NaN(), 0.f}, 38.f, 80.f}, 300.f).count()==0u, "a broken speed throws nothing");

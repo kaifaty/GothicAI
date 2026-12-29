@@ -627,6 +627,7 @@ void World::updateLandscape(const Camera& camera) {
     std::vector<LiveWater::Body> wetActors;
     std::vector<WaterActor>      nowNear;
     auto                         impacts = wdynamic->takeWaterImpacts();
+    std::vector<WaterImpact>     steps; // only seen, they push nothing around
     const float sinceLast = float(tickCount()-waterActorsTime)*.001f;
     const auto camOrigin = camera.originLwc();
     const float maxDistSq = RiverFlow::ActorQueryRadiusCm * RiverFlow::ActorQueryRadiusCm;
@@ -650,10 +651,20 @@ void World::updateLandscape(const Camera& camera) {
         speed = (p-was->pos)*(.01f/sinceLast);
       if(speed.length()>25.f)
         speed = {}; // a teleport
-      nowNear.push_back({dst.id,p,speed,wet});
+      auto& now = nowNear.emplace_back(WaterActor{dst.id,p,speed,wet});
       // The water may have caught him within this frame. Physics reports a falling ragdoll.
-      if(wet && was!=waterActors.end() && !was->wet && !npc.hasRagdoll())
+      const bool touch  = wet && was!=waterActors.end() && sinceLast>0.f && !npc.hasRagdoll();
+      if(touch && !was->wet)
         impacts.push_back({{p.x,level,p.z},was->speed.y<speed.y ? was->speed : speed,WaterImpact::ActorRadius,ActorMass});
+      // Who wades splashes with each foot that goes under. In deeper water the feet stay below.
+      if(wet && level-p.y<WadeDepth && !npc.isSwim()) {
+        const std::array feet = {npc.mapBone("BIP01 L FOOT"),npc.mapBone("BIP01 R FOOT")};
+        for(size_t i=0;i<feet.size();++i) {
+          now.sole[i] = feet[i].y-AnkleHeight-level;
+          if(touch && was->sole[i]>0.f && now.sole[i]<=0.f)
+            steps.push_back(WaterImpact::ofStep(feet[i],level,(was->sole[i]-now.sole[i])*(.01f/sinceLast),speed));
+          }
+        }
       // A swimmer moves the water around, a diver far below it does not.
       const float share = npc.isDive() ? 0.f : npc.waterImmersion();
       if(share<=0.f)
@@ -671,6 +682,7 @@ void World::updateLandscape(const Camera& camera) {
       });
     wview->setRiverActors(riverActors.data(), riverActorCount);
     wview->splashWater(impacts);
+    wview->splashWater(steps);
     if(sinceLast>0.f || nowNear.empty()) {
       waterActors     = std::move(nowNear);
       waterActorsTime = tickCount();

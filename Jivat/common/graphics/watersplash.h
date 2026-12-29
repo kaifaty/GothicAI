@@ -8,8 +8,8 @@
 #include <span>
 
 // The drops and the foam that a body throws up where it enters the water. The faster it falls the higher they fly, the
-// wider it is the wider the ring, the more energy it brings the more drops there are. Who wades in leaves a few drops
-// ahead of the feet, a heavy fall also a jet over the place where the water closes again.
+// wider it is the wider the ring, the more energy it brings the more drops there are. Each step in the shallows leaves a few
+// drops ahead of the foot, a heavy fall also a jet over the place where the water closes again.
 namespace WaterSplash {
 
 inline constexpr float    SlowestMs   = 0.5f;  // below it the water only parts
