@@ -1156,9 +1156,15 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"Check queue routes in gq.json ({exc})")
     if parsed.cmd == "island":
         # Leave through the cleanup and take the queued job along.
-        for name in ("SIGTERM", "SIGHUP"):
-            if hasattr(signal, name):
-                signal.signal(getattr(signal, name), lambda *_: sys.exit(76))
+        signals = [getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)]
+
+        def leave(*_):
+            for signum in signals:
+                signal.signal(signum, signal.SIG_IGN)
+            sys.exit(76)
+
+        for signum in signals:
+            signal.signal(signum, leave)
     return parsed.func(parsed)
 
 

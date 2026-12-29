@@ -178,7 +178,11 @@ function Stop-AbandonedEtwSessions {
         $name = $Matches[1]
         $owner = Get-Process -Id ([int]$Matches[2]) -ErrorAction SilentlyContinue
         if ($owner -and $owner.ProcessName -eq 'powershell' -and $owner.Id -ne $PID) { continue }
-        Stop-EtwSession $name | Out-Null
+        try { Stop-EtwSession $name | Out-Null } catch {
+            # 4201: another runner has stopped the session since the query.
+            if ($_.Exception.GetBaseException().NativeErrorCode -ne 4201) { throw }
+            continue
+        }
         [Console]::Error.WriteLine("island: stopped the abandoned ETW session $name")
     }
 }
@@ -771,7 +775,9 @@ try {
     }
 } finally {
     if ($etwStarted) {
-        & logman.exe stop $sessName -ets 2>&1 | Out-Null
+        try { Stop-EtwSession $sessName | Out-Null } catch {
+            [Console]::Error.WriteLine("island: cannot stop the ETW session: $_")
+        }
     }
     if (Test-Path -LiteralPath $etlPath) {
         Remove-Item -LiteralPath $etlPath -Force -ErrorAction SilentlyContinue
