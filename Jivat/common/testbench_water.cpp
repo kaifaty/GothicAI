@@ -509,7 +509,8 @@ void waterDrop(Water& state,World& world,Npc& player,std::string_view what,float
          }))continue;
     uintptr_t id=0;
     if(what=="stone") {
-      const auto symbol=world.rules().findItemInstance("ITMI_STONE");
+      auto symbol=world.rules().findItemInstance("ITMI_STONE");
+      if(!symbol)symbol=world.rules().findItemInstance("ITMI_NUGGET");
       auto matrix=Matrix4x4::mkIdentity();matrix.translate(surface+Vec3(0,height,0));
       auto* item=symbol ? world.addItemDyn(*symbol,matrix,world.npcId(&player)) : nullptr;
       if(!item) {arenaAbort("water drop stone insertion failed");return;}
