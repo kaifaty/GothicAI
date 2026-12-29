@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from .chronicle import Chronicle, Fact
 from .contracts import GOLD, Give
@@ -45,6 +47,90 @@ TELL_SECRET = Tool(
         "additionalProperties": False,
     },
 )
+
+_DEFAULT_CHRONICLE_FACTS = Chronicle.facts
+_DEFAULT_CHRONICLE_ENTRIES_SINCE = Chronicle.entries_since
+_UNSET: Any = object()
+
+
+def _can_index(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and getattr(type(chronicle), "facts", None) is _DEFAULT_CHRONICLE_FACTS
+        and getattr(type(chronicle), "entries_since", None) is _DEFAULT_CHRONICLE_ENTRIES_SINCE
+    )
+
+
+@dataclass
+class _BountyIndex:
+    branch: str | None = None
+    seq: int = 0
+    latest_fight_by_npc: dict[str, Fact] = field(default_factory=dict)
+    revealed_by_npc_secret: dict[tuple[str, str], Fact] = field(default_factory=dict)
+    has_any_secret: bool = False
+    paid_secrets: set[tuple[str, str]] = field(default_factory=set)
+    betrayed_npcs: set[str] = field(default_factory=set)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.latest_fight_by_npc.clear()
+        self.revealed_by_npc_secret.clear()
+        self.has_any_secret = False
+        self.paid_secrets.clear()
+        self.betrayed_npcs.clear()
+
+    def ingest(self, fact: Fact) -> None:
+        kind = fact.get("fact")
+        if not isinstance(kind, str):
+            return
+        if kind == "bounty_fight":
+            npc = fact.get("npc")
+            if isinstance(npc, str):
+                self.latest_fight_by_npc[npc] = fact
+        elif kind == "bounty_secret":
+            self.has_any_secret = True
+            npc = fact.get("npc")
+            secret = fact.get("secret")
+            if isinstance(npc, str) and isinstance(secret, str):
+                self.revealed_by_npc_secret.setdefault((npc, secret), fact)
+        elif kind == "deal":
+            npc = fact.get("npc")
+            secret = fact.get("secret")
+            if isinstance(npc, str) and isinstance(secret, str):
+                self.paid_secrets.add((npc, secret))
+        elif kind == "bounty_betrayal":
+            npc = fact.get("npc")
+            if isinstance(npc, str):
+                self.betrayed_npcs.add(npc)
+
+
+_BOUNTY_INDEX: WeakKeyDictionary[Chronicle, _BountyIndex] = WeakKeyDictionary()
+
+
+def _bounty_index(chronicle: Any) -> _BountyIndex | None:
+    if not _can_index(chronicle):
+        return None
+    idx = _BOUNTY_INDEX.get(chronicle)
+    if idx is None:
+        idx = _BountyIndex()
+        _BOUNTY_INDEX[chronicle] = idx
+    if idx.branch != chronicle.branch:
+        idx.reset(chronicle.branch)
+    branch, head, entries = chronicle.entries_since(idx.seq)
+    if branch != idx.branch or head < idx.seq:
+        idx.reset(branch)
+        branch, head, entries = chronicle.entries_since(0)
+        idx.branch = branch
+    if entries:
+        try:
+            for _, fact in entries:
+                idx.ingest(fact)
+        except BaseException:
+            idx.reset(None)
+            raise
+    idx.seq = head
+    return idx
 
 
 class Bounty:
@@ -111,36 +197,43 @@ class Bounty:
         return None
 
     def revealed(self, npc: str, secret: str) -> Fact | None:
+        npc_upper = npc.upper()
+        if isinstance(secret, str) and (idx := _bounty_index(self.chronicle)) is not None:
+            return idx.revealed_by_npc_secret.get((npc_upper, secret))
         return next((f for f in self.chronicle.facts("bounty_secret")
-                     if f.get("npc") == npc.upper() and f.get("secret") == secret), None)
+                     if f.get("npc") == npc_upper and f.get("secret") == secret), None)
 
     def _fight(self, npc: str) -> Fact | None:
+        npc_upper = npc.upper()
+        if (idx := _bounty_index(self.chronicle)) is not None:
+            return idx.latest_fight_by_npc.get(npc_upper)
         return next((f for f in reversed(self.chronicle.facts("bounty_fight"))
-                     if f.get("npc") == npc.upper()), None)
+                     if f.get("npc") == npc_upper), None)
 
-    def _state(self, npc: str, state: str) -> None:
-        previous = self._fight(npc)
-        if previous is None or previous["state"] != state:
+    def _state(self, npc: str, state: str, *, previous: Fact | None = _UNSET) -> None:
+        prev = self._fight(npc) if previous is _UNSET else previous
+        if prev is None or prev["state"] != state:
             self.chronicle.record({"fact": "bounty_fight", "npc": npc.upper(), "state": state})
 
-    def _hurt(self, npc: str, *, down: bool = False) -> None:
-        fight = self._fight(npc)
+    def _hurt(self, npc: str, *, down: bool = False, fight: Fact | None = _UNSET) -> None:
+        cur = self._fight(npc) if fight is _UNSET else fight
         snap = self.link.snapshots.get(npc.upper())
-        if fight and fight["state"] == "hit" and (
+        if cur and cur["state"] == "hit" and (
             down or (snap and snap.npc.hp < snap.npc.hp_max / 2)
         ):
-            self._state(npc, "lost")
+            self._state(npc, "lost", previous=cur)
 
     def _hit(self, npc: str) -> None:
         if self.tier(npc):
-            if not (fight := self._fight(npc)) or fight["state"] != "lost":
-                self._state(npc, "hit")
+            fight = self._fight(npc)
+            if not fight or fight["state"] != "lost":
+                self._state(npc, "hit", previous=fight)
             self._hurt(npc)
 
     def _calmed(self, npc: str) -> None:
         self._hurt(npc)
         if (fight := self._fight(npc)) and fight["state"] == "lost":
-            self._state(npc, "calm")
+            self._state(npc, "calm", previous=fight)
 
     def _on_message(self, msg: GameMessage) -> None:
         match msg:
@@ -155,13 +248,13 @@ class Bounty:
                     self._hit(msg.npc)
             case Perception(perc="ASSESSDAMAGE") | NpcEvent(kind="attack" | "npc_attack"):
                 if (fight := self._fight(msg.npc)) and fight["state"] in {"hit", "lost"}:
-                    self._state(msg.npc, "ended")
+                    self._state(msg.npc, "ended", previous=fight)
             case Snapshot():
-                if ((fight := self._fight(msg.npc.id)) and fight["state"] == "lost"
-                        and msg.npc.hp == msg.npc.hp_max):
-                    self._state(msg.npc.id, "ended")
+                fight = self._fight(msg.npc.id)
+                if fight and fight["state"] == "lost" and msg.npc.hp == msg.npc.hp_max:
+                    self._state(msg.npc.id, "ended", previous=fight)
                 else:
-                    self._hurt(msg.npc.id)
+                    self._hurt(msg.npc.id, fight=fight)
             case Detached(reason="down"):
                 self._hurt(msg.npc, down=True)
             case NpcRoster():
@@ -213,16 +306,32 @@ class Bounty:
             f"Имя и место не выдавай без tell_secret: продаёшь тайну условием secret в сделке "
             f"не дешевле {tier['minimum_gold']} золотых; либо допрос после поражения герою и calm."
         )
-        if npc.upper() == self.lure_npc and self._friend:
+        npc_upper = npc.upper()
+        if npc_upper == self.lure_npc and self._friend:
             lines.append(f"{self.friend_var}: герой тебе друг; можешь раскрыть тайну через tell_secret.")
-        if (fight := self._fight(npc)) and fight["state"] == "calm":
+        idx = _bounty_index(self.chronicle)
+        fight = idx.latest_fight_by_npc.get(npc_upper) if idx is not None else self._fight(npc)
+        if fight and fight["state"] == "calm":
             lines.append("Ты проиграл герою и прекратил драку: он может допросить тебя через tell_secret.")
         for secret in tier["secrets"]:
-            if self.revealed(npc, secret):
+            is_revealed = (
+                (npc_upper, secret) in idx.revealed_by_npc_secret
+                if idx is not None and isinstance(secret, str)
+                else self.revealed(npc, secret) is not None
+            )
+            if is_revealed:
                 lines.append(f"{secret}: ты уже раскрыл герою эту тайну, можешь говорить о ней.")
-            elif any(f.get("npc") == npc.upper() and f.get("secret") == secret
-                     for f in self.chronicle.facts("deal")):
-                lines.append(f"{secret}: герой оплатил тайну; теперь раскрой её через tell_secret.")
+            else:
+                is_paid = (
+                    (npc_upper, secret) in idx.paid_secrets
+                    if idx is not None and isinstance(secret, str)
+                    else any(
+                        f.get("npc") == npc_upper and f.get("secret") == secret
+                        for f in self.chronicle.facts("deal")
+                    )
+                )
+                if is_paid:
+                    lines.append(f"{secret}: герой оплатил тайну; теперь раскрой её через tell_secret.")
         return "\n".join(lines)
 
     all_tools = (TELL_SECRET,)
@@ -258,11 +367,20 @@ class Bounty:
             return ToolOutcome("Rejected: you do not know that secret about the hunt.", "rejected")
         client = self.data["client"]
         text = client["name"] if secret == "client_name" else client["place_text"]
-        if self.revealed(npc, secret):
+        idx = _bounty_index(self.chronicle)
+        is_revealed = (
+            (npc, secret) in idx.revealed_by_npc_secret
+            if idx is not None and isinstance(secret, str)
+            else self.revealed(npc, secret) is not None
+        )
+        if is_revealed:
             return ToolOutcome(f"Уже раскрыто: {text}.", "accepted")
-        paid = any(f.get("npc") == npc and f.get("secret") == secret
-                   for f in self.chronicle.facts("deal"))
-        fight = self._fight(npc)
+        paid = (
+            (npc, secret) in idx.paid_secrets
+            if idx is not None and isinstance(secret, str)
+            else any(f.get("npc") == npc and f.get("secret") == secret for f in self.chronicle.facts("deal"))
+        )
+        fight = idx.latest_fight_by_npc.get(npc) if idx is not None else self._fight(npc)
         leverage = "paid" if paid else ("beaten" if fight and fight["state"] == "calm" else "")
         try:
             if not leverage and npc == self.lure_npc and await self._bond():
@@ -273,7 +391,13 @@ class Bounty:
                     f"или дружба {self.friend_var} у зазывалы.",
                     "rejected",
                 )
-            if not self.chronicle.facts("bounty_secret") and self.betray_var:
+            idx = _bounty_index(self.chronicle)
+            has_secret = (
+                idx.has_any_secret
+                if idx is not None
+                else bool(self.chronicle.facts("bounty_secret"))
+            )
+            if not has_secret and self.betray_var:
                 # Read the native guard too: an earlier request may have applied but timed out.
                 vars_to_read = [self.betray_var] + ([self.quest_var] if self.quest_var else [])
                 state = await self.link.story_state(vars=vars_to_read)
@@ -293,7 +417,13 @@ class Bounty:
             )
         self.chronicle.record({"fact": "bounty_secret", "npc": npc, "name": conv.persona.name,
                                "secret": secret, "leverage": leverage})
-        if not any(f.get("npc") == npc for f in self.chronicle.facts("bounty_betrayal")):
+        idx = _bounty_index(self.chronicle)
+        already_betrayed = (
+            npc in idx.betrayed_npcs
+            if idx is not None
+            else any(f.get("npc") == npc for f in self.chronicle.facts("bounty_betrayal"))
+        )
+        if not already_betrayed:
             witnesses = self._witnesses(npc)
             self.chronicle.record({
                 "fact": "bounty_betrayal", "id": f"bounty:{npc}", "npc": npc,

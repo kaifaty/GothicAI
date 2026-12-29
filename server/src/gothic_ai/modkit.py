@@ -18,6 +18,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from .chronicle import Chronicle
 from .game import GameError
 from .llm import Tool, ToolCall
 from .protocol import (
@@ -38,7 +39,6 @@ from .protocol import (
 from .turn import ToolOutcome
 
 if TYPE_CHECKING:
-    from .chronicle import Chronicle
     from .dialogue import Conversation, DialogueManager
     from .game import GameLink
     from .journal import Journal
@@ -47,6 +47,16 @@ if TYPE_CHECKING:
 log = logging.getLogger("gothic_ai.modkit")
 
 _MAX_FACTS = 256
+_DEFAULT_CHRONICLE_FACTS = Chronicle.facts
+_DEFAULT_CHRONICLE_ENTRIES_SINCE = Chronicle.entries_since
+
+
+def _can_index(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and getattr(type(chronicle), "facts", None) is _DEFAULT_CHRONICLE_FACTS
+        and getattr(type(chronicle), "entries_since", None) is _DEFAULT_CHRONICLE_ENTRIES_SINCE
+    )
 
 
 class _SafeFormatDict(dict[str, Any]):
@@ -204,6 +214,7 @@ class ModDesk:
         self._used_once: set[tuple[str, str]] = set()
         self._checkpoints: dict[tuple[str, int], _BranchSnapshot] = {}
         self._synced_branch: str | None = None
+        self._synced_seq: int = 0
         self._synced_fact_count: int = 0
 
         raw_tools: Sequence[Mapping[str, Any]] = (
@@ -213,6 +224,22 @@ class ModDesk:
         self.all_tools: tuple[Tool, ...] = tuple(spec.to_tool() for spec in self._tool_specs.values())
         link.listeners.append(self.on_message)
 
+    def _apply_chronicle_fact(self, fact: Mapping[str, Any]) -> None:
+        kind = fact.get("fact")
+        if kind == "mod_tool_once":
+            npc = str(fact.get("npc", "")).upper()
+            tool = str(fact.get("tool", ""))
+            if npc and tool:
+                self._used_once.add((npc, tool))
+        elif kind == "mod_desk_effect":
+            self._replay_persisted_effect(fact)
+
+    def _reset_synced_state(self) -> None:
+        self.quests = copy.deepcopy(self._base_quests)
+        self.factions = copy.deepcopy(self._base_factions)
+        self.facts = list(self._base_facts)
+        self._used_once.clear()
+
     def _sync_from_chronicle(self, *, force: bool = False) -> None:
         """Rehydrate branch-backed ModDesk v2 state from Chronicle/MemoryStore (survives restarts)."""
         if self.chronicle is None:
@@ -220,24 +247,50 @@ class ModDesk:
         branch = self.chronicle.branch
         if branch is None:
             return
-        entries = self.chronicle.facts()
-        if not force and branch == self._synced_branch and len(entries) == self._synced_fact_count:
+        if _can_index(self.chronicle):
+            if force or branch != self._synced_branch:
+                self._synced_branch = branch
+                self._synced_seq = 0
+                self._reset_synced_state()
+            cur_branch, head, entries = self.chronicle.entries_since(self._synced_seq)
+            if cur_branch != self._synced_branch or head < self._synced_seq:
+                self._synced_branch = cur_branch
+                self._synced_seq = 0
+                self._reset_synced_state()
+                cur_branch, head, entries = self.chronicle.entries_since(0)
+                self._synced_branch = cur_branch
+            if entries:
+                try:
+                    for _, fact in entries:
+                        self._apply_chronicle_fact(fact)
+                except BaseException:
+                    self._synced_branch = None
+                    self._synced_seq = 0
+                    self._reset_synced_state()
+                    raise
+            self._synced_seq = head
+            return
+        entries_list = self.chronicle.facts()
+        if not force and branch == self._synced_branch and len(entries_list) == self._synced_fact_count:
             return
         self._synced_branch = branch
-        self._synced_fact_count = len(entries)
-        self.quests = copy.deepcopy(self._base_quests)
-        self.factions = copy.deepcopy(self._base_factions)
-        self.facts = list(self._base_facts)
-        self._used_once.clear()
-        for fact in entries:
-            kind = fact.get("fact")
-            if kind == "mod_tool_once":
-                npc = str(fact.get("npc", "")).upper()
-                tool = str(fact.get("tool", ""))
-                if npc and tool:
-                    self._used_once.add((npc, tool))
-            elif kind == "mod_desk_effect":
-                self._replay_persisted_effect(fact)
+        self._synced_fact_count = len(entries_list)
+        self._reset_synced_state()
+        for fact in entries_list:
+            self._apply_chronicle_fact(fact)
+
+    def _persist_chronicle_fact(self, rec: dict[str, Any]) -> None:
+        if self.chronicle is not None and self.chronicle.branch is not None:
+            if _can_index(self.chronicle):
+                self._sync_from_chronicle()
+                self.chronicle.record(rec)
+                self._sync_from_chronicle()
+                return
+            self._apply_chronicle_fact(rec)
+            self.chronicle.record(rec)
+            self._synced_fact_count = len(self.chronicle.facts())
+            return
+        self._apply_chronicle_fact(rec)
 
     def _replay_persisted_effect(self, rec: Mapping[str, Any]) -> None:
         op = str(rec.get("op", "")).lower()
@@ -292,10 +345,9 @@ class ModDesk:
                 )
 
     def _mark_used_once(self, npc_upper: str, tool_name: str) -> None:
-        self._used_once.add((npc_upper, tool_name))
         if self.chronicle is not None and self.chronicle.branch is not None:
-            self.chronicle.record({"fact": "mod_tool_once", "npc": npc_upper, "tool": tool_name})
-            self._synced_fact_count = len(self.chronicle.facts())
+            self._persist_chronicle_fact({"fact": "mod_tool_once", "npc": npc_upper, "tool": tool_name})
+        self._used_once.add((npc_upper, tool_name))
 
     def on_message(self, msg: GameMessage) -> None:
         match msg:
@@ -351,6 +403,7 @@ class ModDesk:
                     self._used_once.clear()
                 if self.chronicle is not None:
                     self._synced_branch = None
+                    self._synced_seq = 0
                     self._synced_fact_count = 0
                     self._sync_from_chronicle(force=True)
 
@@ -408,9 +461,9 @@ class ModDesk:
         return None
 
     def tools(self, npc: str) -> list[Tool]:
-        self._sync_from_chronicle()
         if not self._tool_specs:
             return []
+        self._sync_from_chronicle()
         npc_upper = npc.upper()
         offered: list[Tool] = []
         for spec in self._tool_specs.values():
@@ -428,10 +481,10 @@ class ModDesk:
         call: ToolCall,
         snap: Snapshot | None,
     ) -> ToolOutcome | None:
-        self._sync_from_chronicle()
         spec = self._tool_specs.get(call.name)
         if spec is None:
             return None
+        self._sync_from_chronicle()
         npc_upper = conv.npc.upper()
         if spec.npcs and npc_upper not in spec.npcs:
             return ToolOutcome("This action is not available to you.", "rejected")
@@ -521,10 +574,7 @@ class ModDesk:
                     "tags": tags,
                     "t": now_t,
                 }
-                self._replay_persisted_effect(rec)
-                if self.chronicle is not None and self.chronicle.branch is not None:
-                    self.chronicle.record(rec)
-                    self._synced_fact_count = len(self.chronicle.facts())
+                self._persist_chronicle_fact(rec)
             elif op == "quest":
                 qid = _render_template(str(eff.get("id", "")), ctx).strip()
                 if not qid:
@@ -543,10 +593,7 @@ class ModDesk:
                     "summary": summary,
                     "entry": entry,
                 }
-                self._replay_persisted_effect(rec)
-                if self.chronicle is not None and self.chronicle.branch is not None:
-                    self.chronicle.record(rec)
-                    self._synced_fact_count = len(self.chronicle.facts())
+                self._persist_chronicle_fact(rec)
             elif op == "reputation":
                 fid = _render_template(str(eff.get("faction", "")), ctx).strip()
                 if not fid:
@@ -560,10 +607,7 @@ class ModDesk:
                     "name": fname,
                     "delta": delta,
                 }
-                self._replay_persisted_effect(rec)
-                if self.chronicle is not None and self.chronicle.branch is not None:
-                    self.chronicle.record(rec)
-                    self._synced_fact_count = len(self.chronicle.facts())
+                self._persist_chronicle_fact(rec)
             elif op == "intent":
                 dialogue.change_intent(
                     conv.npc,
