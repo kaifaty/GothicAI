@@ -129,6 +129,9 @@ void check(GetupRoom& room,World& world,const std::string& name,bool shut) {
   const auto& npc=*room.npc;
   const auto  at =npc.position();
   const bool  lies=npc.hasRagdoll();
+  if(room.released==0) {
+    room.up=room.pelvis;room.up.y=room.floor;
+    }
   bool pass=!npc.isDead() && room.hpLost==0 && room.faints==0;
   if(shut)
     pass=pass && lies;
@@ -147,7 +150,9 @@ void check(GetupRoom& room,World& world,const std::string& name,bool shut) {
     ",\"inside_lying_cm\":"+ragdollNumber(room.insideLying)+",\"inside_part\":"+jsonStr(room.insidePart)+
     ",\"inside_at_ms\":"+std::to_string(room.insideAt)+
     ",\"feet_gap_cm\":["+ragdollNumber(room.feetLow)+","+ragdollNumber(room.feetHigh)+"]"+
-    ",\"body_height_cm\":"+ragdollNumber(npc.bBoxCol()!=nullptr ? npc.bBoxCol()[1].y-npc.bBoxCol()[0].y : 0.f)+",\"head_cm\":"+ragdollNumber(room.head)+",\"walked_cm\":"+ragdollNumber(room.walked)+",\"now_cm\":"+ragdollVector(at)+",\"collides\":"+(npc.hasCollision()?"true":"false")+
+    ",\"body_height_cm\":"+ragdollNumber(npc.bBoxCol()!=nullptr ? npc.bBoxCol()[1].y-npc.bBoxCol()[0].y : 0.f)+
+    ",\"head_cm\":"+ragdollNumber(room.head)+",\"walked_cm\":"+ragdollNumber(room.walked)+
+    ",\"now_cm\":"+ragdollVector(at)+",\"collides\":"+(npc.hasCollision()?"true":"false")+
     ",\"hp_lost\":"+std::to_string(room.hpLost)+",\"faints\":"+std::to_string(room.faints)+",\"pass\":"+(pass?"true":"false"));
   }
 
