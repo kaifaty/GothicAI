@@ -41,6 +41,32 @@ delivers one ordered reliable hello (36 bytes of fields) and one decision (two b
 Refusals distinguish protocol, package set and capacity before world access.
 Transport failure is separate. No game messages are allowed during admission.
 
+### Joining a private game
+
+On a LAN, use the host's reachable IPv4 address and UDP port. The host
+must allow incoming traffic on that port. The invitation must advertise
+the address the guest will actually use. The address alone grants no
+access. Request a fresh invitation for the same participant to reconnect.
+
+For direct Internet play the host needs a reachable public IPv4 endpoint.
+Behind a router, forward the advertised UDP port to the listening computer.
+Double NAT can require forwarding on both routers. Behind carrier-grade NAT
+the player may have no control over the outer mapping. There is no built-in
+relay, hole punching, automatic port forwarding or host migration.
+
+The guest constructor rejects an invalid invitation with `std::invalid_argument`.
+A local client startup failure raises `std::runtime_error`. After startup,
+`Guest::tick` retains its terminal result so the menu can explain the outcome.
+
+| Result | Meaning |
+|---|---|
+| `InvalidInvitation` | The transport reported an invalid or expired invitation. Request a new one. |
+| `WrongProtocol`, `WrongPackages` | Match the game protocol and ordered package set before retrying. |
+| `Full` | The host has no free connection slot. |
+| `DisconnectedByHost` | The host closed this connection. The transport cannot confirm a world save or distinguish removal from shutdown. |
+| `TimedOut` | No response arrived in time. A missed shutdown packet can also cause this result. |
+| `Disconnected` | Another transport failure ended the connection. |
+
 ### Entity snapshots
 
 Use a fresh [Publisher and Replica](../Jivat/network/replication.h) for each admitted
@@ -254,3 +280,5 @@ acknowledged pose replication and synchronized capture from two Island client pr
 M6 (#2797) adds owner reconciliation, buffered remote poses, a motion matrix and two-client capture.
 
 M8 (#2799) checks shared pickup, private replies and trade retries over UDP.
+
+M13a (#2806) distinguishes terminal guest outcomes locally. The two-bit admission decision stays unchanged.
