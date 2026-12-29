@@ -4,6 +4,8 @@ Part of the engine map: platform, layers, AI bridge, native rules of "Crow’s N
 
 [Cooperative NPC speech](../architecture.md#npc-conversation-turns) – `ai_bridge/sessionspeech.*` routes text and voice through the host. Check with the standalone game and Python voice contract.
 
+[Harad’s shared decision](../modding.md#harads-shared-decision) – `mods/examples/forge_trial/scripts/main.luau` handles the shipment, seal and individual rewards. Check with `check-modkit-phase3` and `gothic-modkit-phase3-contract --episode GAME_DIR`.
+
 [Co-op party rules](../../mods/examples/empty_game/README.md#co-op-party-rules) – the standalone package's `scripts/party.luau` handles combat, assistance and sleep in `check-standalone-game`.
 
 [Server saves and reconnect](../architecture.md#rejoining-a-server-world) – `common/game/gamesession.*` restores participant ownership and party membership. Check with `check-standalone-game`.

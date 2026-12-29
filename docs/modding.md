@@ -258,6 +258,48 @@ Examples of references are in [`mods/examples/`](../mods/examples/):
 - [`forge_trial`](../mods/examples/forge_trial/) — native quests, Harad dialogues, faction reputation and `tx:emit_fact` facts for AI-NPC;
 - [`ember_combat`](../mods/examples/ember_combat/) — battle hooks/spells/loot/tultips + full Mod-UI v1.4 (3 tab `Forgemaster Codex`, HUD, 3D preview, settings and hotcake).
 
+### Harad's shared decision
+
+**How it works now.** Forge Trial 1.0.1 offers a shipment assignment
+through the existing Harad dialogue. With no participant events the
+original solo smithing quest remains available. To play the shipment
+alone, bind one participant to a party. The server drives these
+`forge_trial:` events through `GameSession::dispatchModEvent`.
+
+1. After `harad_offer`, send `lead` with Harad as the target. Only
+   the actor who accepted the offer can bind the persistent HERO and
+   party IDs. This replaces the blade turn-in for this playthrough.
+2. Send `plan` at Harad with `{plan = "escort"}` or `{plan = "intercept"}`.
+   Each first proposal goes into that player's private journal. HERO's
+   answer locks the shared quest entry. Anyone joining after that can
+   accompany the group but cannot change the route or collect payment.
+3. HERO targets the wolf (escort) or scavenger (intercept) with `hunt`.
+   The native lethal combat hit by HERO unlocks `loot` on that corpse.
+   One shipment seal goes to HERO. Reconnecting keeps the same actor.
+4. Send `reward` at Harad. HERO must show the seal first. Each proposer
+   can collect 150 gold once. The same transaction records the payment,
+   a personal note and Harad's trust (+10 for agreement, +5 otherwise).
+   Harad's death during the mission fails it and stops further payments.
+5. Send `cross` when HERO leaves the 30 m radius around the original
+   meeting point in the same world. Completion preserves the seal and
+   lets unpaid proposers return to the living smith.
+
+**Checks.** Build `check-modkit-phase3` for the legacy solo trial,
+speaker identity, conflicting proposals and Harad's death. With prepared
+Gothic II data, run `gothic-modkit-phase3-contract --episode GAME_DIR`.
+It runs the same NEWWORLD.ZEN shipment with one, two and four players,
+including one late arrival in the four-player group. Check the eight
+`M11B` rows per run. After save/load expect one seal and 1, 2 and 3
+payments respectively, unchanged on replay.
+
+**Limits.** This is one scripted server episode in the example package.
+The host supplies the encounter, proposals and action timing. Personal
+notes and trust live in package state. There is no new client UI,
+network transport test or general conversion of campaign scripts.
+The scenario advances HERO's position in one-metre steps. The boundary
+is a quest trigger within one loaded world. This does not measure asset
+streaming, locomotion or frame continuity.
+
 ---
 
 ### Component placement in SDK 4
@@ -486,6 +528,8 @@ Any author or community can keep their page in a separate repository: compile a 
 ---
 
 ## Plan and log
+
+- #2805 added the [shipment episode](#harads-shared-decision) to Forge Trial 1.0.1. Schema 2 preserves existing solo state.
 
 2026-12-26 — [#2290](https://github.com/kaifaty/GothicAI/issues/2290). `mod reload --check` [previews a reload](#preview-a-reload). The reload and the preview share one preparation step in `common/modkit/modhost_reload.cpp`. The M6c contract compares each preview with a real reload of a copy.
 
