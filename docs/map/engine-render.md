@@ -1,5 +1,7 @@
 ## Engine rendering, materials and lighting
 
+[Light behind sealed partitions and the aperture control](../../reports/render-features/2026-12-29-gi-leaks/README.md)
+
 [Probe update cost, integration and frame intervals](../../reports/render-features/2026-12-29-gi-cost/README.md)
 
 [GI response to gameplay and changes in sunlight](../../reports/render-features/2026-12-29-gi-response/README.md)
