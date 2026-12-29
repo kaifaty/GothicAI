@@ -1,0 +1,458 @@
+# Whom the sight and an arrow take when two bodies are on the line (#2399). A bandit draws a bow at the hero, his arm
+# stretched ahead of his body; a farmer stands beside him, the middle of his body a little nearer. `aim across` aims at
+# a point where the line meets the bandit first and the farmer behind him, `aim order` writes everybody on the line of
+# the sight and of the arrow with the distance to the zone, whom the order by the middles of the bodies (before #2583)
+# would take and whom the game takes. Then the shot: `arrow hit`, `damage` and `arrow stuck` name one person, the
+# nearest `arrow meets`, and `aim marks` counts one push and one stuck arrow more on that one alone.
+# The bow, then the crossbow: from the game's camera standing, crouched and leaning out, then aimed from the head
+# without the camera; two places of the farmer each. The bandit moves between his shots, so not every place gives a
+# line across both ("no such line"): then the shot goes into the body of the bandit. Last the farmer alone.
+# @timeout 500
+seed 73099
+cheat god
+set time 12 0
+view clean
+goto NW_XARDAS_TOWER_VALLEY_091
+wait 500
+clear 5000
+living on
+equip ItRw_Bow_L_01
+give ItRw_Arrow 100
+give ItRw_Bolt 100
+stats str 100 dex 100 bow 100 cbow 100
+still player
+insert BDT_1003_BANDIT_M
+insert BAU_904_BAUER
+wait 300
+immortal BDT_1003_BANDIT_M on
+immortal BAU_904_BAUER on
+npcaim on second
+tap bow
+wait 1500
+cam game
+
+aimat off
+tap parade
+wait 900
+face 237
+wait 200
+put BDT_1003_BANDIT_M 320 0
+archer BDT_1003_BANDIT_M at player
+label bow-camera-1
+put BAU_904_BAUER 312 6
+aimat BDT_1003_BANDIT_M body mouse
+press action
+wait 1300
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 200
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim marks
+aim order
+shot bow-camera-1
+release action
+wait 1700
+aim marks
+label bow-camera-2
+aimat off
+tap parade
+wait 900
+face 237
+wait 200
+put BAU_904_BAUER 312 8
+aimat BDT_1003_BANDIT_M body mouse
+press action
+wait 1300
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 200
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim marks
+aim order
+shot bow-camera-2
+release action
+wait 1700
+aim marks
+
+aimat off
+tap parade
+wait 900
+face 237
+wait 200
+put BDT_1003_BANDIT_M 320 0
+archer BDT_1003_BANDIT_M at player
+label bow-crouch-1
+put BAU_904_BAUER 312 6
+aimat BDT_1003_BANDIT_M body mouse
+press action
+wait 1300
+tap sneak
+wait 900
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 200
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim marks
+aim order
+shot bow-crouch-1
+release action
+wait 1700
+aim marks
+label bow-crouch-2
+aimat off
+tap parade
+wait 900
+face 237
+wait 200
+put BAU_904_BAUER 312 8
+aimat BDT_1003_BANDIT_M body mouse
+press action
+wait 1300
+tap sneak
+wait 900
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 200
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim marks
+aim order
+shot bow-crouch-2
+release action
+wait 1700
+aim marks
+
+aimat off
+tap parade
+wait 900
+face 237
+wait 200
+put BDT_1003_BANDIT_M 320 0
+archer BDT_1003_BANDIT_M at player
+label bow-lean-1
+put BAU_904_BAUER 312 6
+aimat BDT_1003_BANDIT_M body mouse
+press action
+wait 1300
+press right
+wait 900
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 200
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim marks
+aim order
+shot bow-lean-1
+release action
+wait 1700
+aim marks
+release right
+label bow-lean-2
+aimat off
+tap parade
+wait 900
+face 237
+wait 200
+put BAU_904_BAUER 312 8
+aimat BDT_1003_BANDIT_M body mouse
+press action
+wait 1300
+press right
+wait 900
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 200
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim marks
+aim order
+shot bow-lean-2
+release action
+wait 1700
+aim marks
+release right
+
+aimat off
+tap parade
+wait 900
+face 237
+wait 200
+put BDT_1003_BANDIT_M 320 0
+archer BDT_1003_BANDIT_M at player
+label bow-head-1
+put BAU_904_BAUER 312 6
+aimat BDT_1003_BANDIT_M body raw
+press action
+wait 1300
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 200
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim marks
+aim order
+shot bow-head-1
+release action
+wait 1700
+aim marks
+label bow-head-2
+aimat off
+tap parade
+wait 900
+face 237
+wait 200
+put BAU_904_BAUER 312 8
+aimat BDT_1003_BANDIT_M body raw
+press action
+wait 1300
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 200
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim marks
+aim order
+shot bow-head-2
+release action
+wait 1700
+aim marks
+
+aimat off
+tap parade
+wait 900
+face 237
+wait 200
+tap bow
+wait 1500
+equip ItRw_Crossbow_L_01
+tap bow
+wait 1500
+
+aimat off
+tap parade
+wait 900
+face 237
+wait 200
+put BDT_1003_BANDIT_M 320 0
+archer BDT_1003_BANDIT_M at player
+label crossbow-camera-1
+put BAU_904_BAUER 312 6
+aimat BDT_1003_BANDIT_M body mouse
+press action
+wait 1300
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 200
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim marks
+aim order
+shot crossbow-camera-1
+release action
+wait 1700
+aim marks
+label crossbow-camera-2
+aimat off
+tap parade
+wait 900
+face 237
+wait 200
+put BAU_904_BAUER 312 8
+aimat BDT_1003_BANDIT_M body mouse
+press action
+wait 1300
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 200
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim marks
+aim order
+shot crossbow-camera-2
+release action
+wait 1700
+aim marks
+
+aimat off
+tap parade
+wait 900
+face 237
+wait 200
+put BDT_1003_BANDIT_M 320 0
+archer BDT_1003_BANDIT_M at player
+label crossbow-crouch-1
+put BAU_904_BAUER 312 6
+aimat BDT_1003_BANDIT_M body mouse
+press action
+wait 1300
+tap sneak
+wait 900
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 200
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim marks
+aim order
+shot crossbow-crouch-1
+release action
+wait 1700
+aim marks
+label crossbow-crouch-2
+aimat off
+tap parade
+wait 900
+face 237
+wait 200
+put BAU_904_BAUER 312 8
+aimat BDT_1003_BANDIT_M body mouse
+press action
+wait 1300
+tap sneak
+wait 900
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 200
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim marks
+aim order
+shot crossbow-crouch-2
+release action
+wait 1700
+aim marks
+
+aimat off
+tap parade
+wait 900
+face 237
+wait 200
+put BDT_1003_BANDIT_M 320 0
+archer BDT_1003_BANDIT_M at player
+label crossbow-lean-1
+put BAU_904_BAUER 312 6
+aimat BDT_1003_BANDIT_M body mouse
+press action
+wait 1300
+press right
+wait 900
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 200
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim marks
+aim order
+shot crossbow-lean-1
+release action
+wait 1700
+aim marks
+release right
+label crossbow-lean-2
+aimat off
+tap parade
+wait 900
+face 237
+wait 200
+put BAU_904_BAUER 312 8
+aimat BDT_1003_BANDIT_M body mouse
+press action
+wait 1300
+press right
+wait 900
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 200
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim marks
+aim order
+shot crossbow-lean-2
+release action
+wait 1700
+aim marks
+release right
+
+aimat off
+tap parade
+wait 900
+face 237
+wait 200
+put BDT_1003_BANDIT_M 320 0
+archer BDT_1003_BANDIT_M at player
+label crossbow-head-1
+put BAU_904_BAUER 312 6
+aimat BDT_1003_BANDIT_M body raw
+press action
+wait 1300
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 200
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim marks
+aim order
+shot crossbow-head-1
+release action
+wait 1700
+aim marks
+label crossbow-head-2
+aimat off
+tap parade
+wait 900
+face 237
+wait 200
+put BAU_904_BAUER 312 8
+aimat BDT_1003_BANDIT_M body raw
+press action
+wait 1300
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 200
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim across BDT_1003_BANDIT_M BAU_904_BAUER
+wait 100
+aim marks
+aim order
+shot crossbow-head-2
+release action
+wait 1700
+aim marks
+
+archer off
+aimat off
+tap parade
+wait 900
+face 237
+wait 200
+put BDT_1003_BANDIT_M 900 120
+put BAU_904_BAUER 312 8
+label farmer-alone
+aimat BAU_904_BAUER body mouse
+press action
+wait 1500
+aim marks
+aim order
+shot farmer-alone
+release action
+wait 1700
+aim marks
