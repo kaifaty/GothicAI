@@ -4028,6 +4028,24 @@ int main() {
               s.flags[i] = 0;
               }
             s.now = 8*3600;
+            for(bool rotate:{false,true}) {
+              auto daily = booth;
+              daily.s.social.treasuryGold = 48;
+              Society::detail::planCounter(daily,1,2,rotate);
+              daily.s.now = daily.counter.opening;
+              Society::detail::creditCounter(daily,daily.s.now+4*3600);
+              daily.s.now = Society::DaySeconds+8*3600;
+              if(rotate) {
+                auto fallback = daily;
+                fallback.s.flags[first-1] |= Society::Absent;
+                Society::detail::planCounter(fallback,1,1,true);
+                check(fallback.counter.relief==first,"rotation falls back to the available incumbent");
+                }
+              Society::detail::planCounter(daily,1,1,rotate);
+              check(daily.counter.relief==(rotate ? first-1 : first) && daily.counter.reserved==24 &&
+                    !daily.s.social.treasuryGold && daily.flows[first].shiftPay==24,
+                    "daily rotation changes the next offer without changing funding or earned pay");
+              }
             ss.treasuryGold = 167;
             Society::detail::planCounter(booth,7,7);
             check(!c.reserved && c.relief==Society::NoNpc,"no unfunded weekly contract");

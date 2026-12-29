@@ -1174,3 +1174,16 @@ trial reproducible. Next test arranging a meeting at hire against the same
 orders with a funded second shift. If meetings rise without additional
 sales, demand still limits recovery. Reserve independent worlds and transfer
 for #3131.
+
+## Retention and replacement (#3166)
+
+**Before the run.** Expect offering the daily clerk shift to the substitute
+first to spread earnings but raise turnover and reduce coverage relative
+to v6. More coverage with less hunger would contradict that prediction.
+Keep funding, eligibility, refusal and actual attendance pay fixed. Check
+free for exact parity. Require replay, time, money, food and commitment
+balances. Reject new severe hunger or a resident losing at least 365 hunger
+hours. Accept smaller losses only for explained gains in overall access.
+Separately expect no tenure premium against an immediately available equal
+worker on identical orders. Test whether search, learning and short shifts
+change the answer. Reject any return requiring unsold stock as revenue.

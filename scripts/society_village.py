@@ -111,7 +111,7 @@ def main():
                         default="current", help="paired replays the original three-seed #2773 protocol")
     parser.add_argument("--hearth", choices=("control", "cook"), help="experimental override")
     parser.add_argument("--pantry", choices=("control", "solo"), help="experimental override")
-    parser.add_argument("--counter", choices=("off", "solo", "relay", "daily", "weekly"), help="assigned village counter override")
+    parser.add_argument("--counter", choices=("off", "solo", "relay", "daily", "weekly", "rotate"), help="assigned village counter override")
     parser.add_argument("--demand-plan", choices=("shelf", "history"), help="compare shelf and local demand planning")
     exports = parser.add_mutually_exclusive_group()
     exports.add_argument("--export-market", action="store_true", help="legacy spot buyer with delivery contracts")
