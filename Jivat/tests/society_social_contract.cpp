@@ -3468,6 +3468,12 @@ int main() {
           Society::detail::socialOnNeedFilled(backed,5,crop,3600);
           check(backed.flows[5].jobCoinIn==wage && ledger.merchantFood[0]==reserve+2 &&
                 ledger.supply.at(0).remaining==1,"a single paid shift leaves one wage unspent");
+          auto departed = backed;
+          Society::syncActor(departed,0,{1,true});
+          day(departed,7);
+          check(departed.flows[0].portReturned==wage && departed.flows[0].portLoss==1 &&
+                !departed.portOutstanding && departed.flows[5].jobCoinIn==wage && departed.traders[0].coins==299,
+                "a departed seller releases unused escrow and the trader absorbs only earned wages");
           for(bool late:{false,true}) {
             auto settled = backed;
             day(settled,late ? 8 : 7);

@@ -1430,8 +1430,9 @@ void portVisit(Sim& sim) {
   if(sim.portShop!=NoNpc && sim.s.now>=sim.exportDue) {
     const auto shop = sim.portShop;
     const auto buyer = portBuyer(sim);
-    if(sim.portOutstanding)
-      closeOrder(sim,shop,ss.supply.at(shop),true);
+    // A departed seller has already released unused escrow in cancelJobs.
+    if(auto it=ss.supply.find(shop); sim.portOutstanding && it!=ss.supply.end())
+      closeOrder(sim,shop,it->second,true);
     auto& trader = sim.traders[buyer];
     const auto shelf = ss.merchantFood.find(shop);
     // A missed first lot does not free capacity for an unquoted second.
