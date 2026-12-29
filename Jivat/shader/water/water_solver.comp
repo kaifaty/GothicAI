@@ -31,7 +31,7 @@ const float Dry       = 1e-3;
 // A step stays stable while waves cross less than half a cell: deeper water carries them as if it were this deep.
 const float FlowDepth = 3.06;
 const float MaxSpeed  = 0.5*Cell/Dt;
-const float RimCells  = 16.0; // over these cells the water returns to the map, which holds the rim itself
+const float RimCells  = 16.0; // over these cells the water returns to the steady river or the map, which hold the rim itself
 
 #if defined(FILL)
 
@@ -41,7 +41,7 @@ struct Column { // WaterSolver::Cell
   float currentX, currentZ;
   float hold;
   float look;
-  float now;        // the depth to start with
+  float now;        // the depth of the steady river
   float nowX, nowZ;
   float foam;
   };
@@ -57,6 +57,7 @@ layout(binding = 8, rg16f)   uniform writeonly image2D outVelocityPrev; // group
 layout(binding = 9, r32f)    uniform writeonly image2D outFoam;
 layout(binding = 10, r32f)   uniform writeonly image2D outFoamPrev;
 layout(binding = 11, std430) writeonly buffer Trace { vec2 trace[]; };
+layout(binding = 12, rgba16f) uniform writeonly image2D outSteady;
 
 void main() {
   const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
@@ -71,8 +72,9 @@ void main() {
   imageStore(outVelocityPrev, a, vec4(c.nowX,c.nowZ,0,0));
   imageStore(outBed,      a, vec4(c.bed,0,0,0));
   imageStore(outRest,     a, vec4(c.depth,c.currentX,c.currentZ,c.hold));
-  imageStore(outFoam,     a, vec4(c.foam,0,0,0));
-  imageStore(outFoamPrev, a, vec4(c.foam,0,0,0));
+  imageStore(outSteady,   a, vec4(c.now-c.depth,c.nowX,c.nowZ,c.foam));
+  imageStore(outFoam,     a, vec4(max(c.foam,0.0),0,0,0));
+  imageStore(outFoamPrev, a, vec4(max(c.foam,0.0),0,0,0));
   trace[traceAt(a)] = NeverWet;
   if(max(c.depth, c.now)>Dry)
     wet[groupAt(a)] = push.stepId;
@@ -84,6 +86,7 @@ layout(binding = 0) uniform sampler2D depthMap;
 layout(binding = 1) uniform sampler2D velocityMap;
 layout(binding = 2) uniform sampler2D bedMap;
 layout(binding = 3) uniform sampler2D restMap; // depth, current xz, hold
+layout(binding = 8) uniform sampler2D steadyMap; // depth over the one at rest, velocity xz, foam
 layout(binding = 6, std430) readonly buffer Groups { uint sizeX, sizeY, sizeZ, pad; uint groups[]; };
 #if defined(VELOCITY)
 layout(binding = 4, rg16f) uniform writeonly image2D outVelocity;
@@ -109,7 +112,7 @@ vec2  velocityAt(ivec2 p) {
     return vec2(0);
   return texelFetch(velocityMap, at(p), 0).rg;
   }
-// Share of the way to the map in one step.
+// Share of the way to the steady water in one step.
 float edge(ivec2 p) {
   const ivec2 e = min(p, GridSize-1-p);
   const float s = max(1.0 - float(min(e.x,e.y))/RimCells, 0.0);
@@ -157,11 +160,11 @@ void main() {
   if(max(d0, max(dx,dz)) > Dry) {
     const vec2  t    = transport(0,0);
     const float b0   = bedAt(p);
-    const vec4  rest = texelFetch(restMap, at(p), 0);
-    const float pull  = edge(p);
-    const float haste = rest.w>0.0 ? 1.0 : push.haste;
-    r.x = face(v[id(0,0)].x + 0.5*(t.x + transport(-1,0).x), rest.y, pull, haste, dx, d0, bedAt(p-ex), b0);
-    r.y = face(v[id(0,0)].y + 0.5*(t.y + transport(0,-1).y), rest.z, pull, haste, dz, d0, bedAt(p-ez), b0);
+    const vec2  steady = texelFetch(steadyMap, at(p), 0).yz;
+    const float pull   = edge(p);
+    const float haste  = texelFetch(restMap, at(p), 0).w>0.0 ? 1.0 : push.haste;
+    r.x = face(v[id(0,0)].x + 0.5*(t.x + transport(-1,0).x), steady.x, pull, haste, dx, d0, bedAt(p-ex), b0);
+    r.y = face(v[id(0,0)].y + 0.5*(t.y + transport(0,-1).y), steady.y, pull, haste, dz, d0, bedAt(p-ez), b0);
     }
   if(p.x==0) r.x = 0;
   if(p.y==0) r.y = 0;
@@ -222,7 +225,7 @@ void main() {
     // A river gives its excess away. Water that a steep reach lacks must not be added, it floods the banks below.
     // Only a river without a source in the window gets some, or it would run dry.
     pull = next>rest.x ? push.level : push.feed*clamp((rest.x-next-0.4)/0.4, 0.0, 1.0);
-  const float depth = mix(next, rest.x, max(edge(p), pull));
+  const float depth = mix(mix(next, rest.x, pull), max(rest.x + texelFetch(steadyMap, at(p), 0).x, 0.0), edge(p));
   imageStore(outDepth, at(p), vec4(depth,0,0,0));
   const int group = groupAt(push.origin+p);
   if((depth>Dry || rest.x>Dry) && wet[group]!=push.stepId)

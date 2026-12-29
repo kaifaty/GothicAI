@@ -6,8 +6,8 @@ cadence normal
 overlay off
 ui off
 view full
-goto pos 41600 2530 -17980
-cam at 41500 3290 -17800 41960 2630 -17800
+goto pos 48200 1420 -12400
+cam at 47900 2000 -11700 48400 1350 -12200
 water on
 wait 850
 water checkpoint still
@@ -15,12 +15,15 @@ wait 1600
 water checkpoint passive
 shot passive
 wait 200
-face -155
+face -132
 hold forward 2000
 wait 2050
 water checkpoint upstream
 shot upstream
 wait 200
+goto pos 41600 2530 -17980
+cam at 41500 3290 -17800 41960 2630 -17800
+wait 800
 face 110
 hold forward 4300
 wait 2250

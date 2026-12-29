@@ -25,7 +25,7 @@ class DrawCommands {
     // workgroups of vsm_cull_meshlets.comp: each takes the candidates one after another
     static constexpr uint32_t VsmCullGroups  = 2048;
     static uint32_t vsmPairCap(); // VsmMaxMeshlets, or JIVAT_VSM_PAIRS for a study
-    // Everything but the grid for WaterSolver::drawSurface.
+    // Everything but the grid for WaterSolver::drawSurface and FarRiver::draw.
     static void bindWaterSurface(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene);
     // the sun's virtual shadow map for a forward-lit draw, or the 1x1x1 table that sends it to the cascades
     static void bindSunVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene,
@@ -167,6 +167,7 @@ class DrawCommands {
       L_VsmPageAtlas = 20,
       L_InstancePrev = 21, // the instance buffer after the previous frame (motion vectors, G-buffer pass)
       L_FogOcc     = 22, // the sun's bits along the ray of the fog (fog3d.comp), for the fog of translucent under GI
+      L_FarRiver   = L_FogOcc, // the rivers beyond the solver's window (landscape's water and FarRiver::draw)
       L_FringeMain   = 23, // the fringe's maps without bindless (material_projection.glsl); with it, in the arrays
       L_FringeNormal = 24,
       L_FringeOrm    = 25,

@@ -23,6 +23,7 @@
 #include "forestfield.h"
 #include "worlddecaldata.h"
 #include "watershore.h"
+#include "farriver.h"
 #include "watersolver.h"
 #include "landscapeseamfield.h"
 #include "waterfallstream.h"
@@ -227,10 +228,12 @@ class WorldView {
     void setWaterMap(std::shared_ptr<const WaterMap> map, bool simulated, std::shared_ptr<LiveWater> live,
                      std::shared_ptr<const RiverStateLoad> rivers) {
       flowing=simulated;
+      const auto looks = map!=nullptr ? WaterSolver::looksOf(*map) : nullptr;
       shore.setMap(map);
       riverSys.setMap(map);
-      solver.setMap(map);
+      solver.setMap(map, looks);
       solver.setLive(std::move(live));
+      farRivers.setWater(map, looks, rivers);
       solver.setRivers(std::move(rivers));
       water=std::move(map);
       }
@@ -256,6 +259,9 @@ class WorldView {
     // Shallow water around the camera on the bed of the water map.
     WaterSolver&           waterSolver()       { return solver; }
     const WaterSolver&     waterSolver() const { return solver; }
+    // The rivers beyond the solver's window.
+    FarRiver&              farRiver()          { return farRivers; }
+    const FarRiver&        farRiver() const    { return farRivers; }
     void                   setRiverActors(const RiverFlow::ActorInput* actors, size_t count) {
       riverSys.setActors(actors, count);
       std::array<GrassBend::ActorInput, GrassBend::MaxActors> gActors;
@@ -296,6 +302,7 @@ class WorldView {
     RiverSystem        riverSys;
     bool                                flowing = false;
     WaterSolver        solver;
+    FarRiver           farRivers;
     GrassBendField     grassBend;
     VisualObjects      visuals;
 

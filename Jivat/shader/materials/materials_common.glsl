@@ -58,6 +58,7 @@ const uint L_WaterSurface     = L_FogLut;   // the solver's surface (WATER)
 const uint L_WaterSurfaceFlow = L_FogLutMs; // its slope and velocity (WATER_SURFACE)
 const uint L_WaterSurfaceFoam = L_Normal;   // its foam (WATER_SURFACE)
 const uint L_FogOcc     = 22; // the sun's bits along the ray of the volumetric fog (fog3d.comp), for the fog under GI
+const uint L_FarRiver  = L_FogOcc; // the rivers beyond the solver's window (landscape's WATER and WATER_SURFACE)
 const uint L_WaterfallFluid  = 28; // 1024x1024 GPU-generated curl-advected fluid filament & normal map
 const uint L_WaterfallFoam   = 29; // 1024x1024 GPU-generated lacy spider-web bubble foam & normal map
 const uint L_ClusterPagePool = 30; // Fixed-cap 64 KiB compressed cluster page pool (Nanite Phase 1.3)
@@ -280,9 +281,11 @@ layout(binding = L_EnvField)         uniform sampler2D envFieldMap;
 #endif
 
 #if defined(GL_FRAGMENT_SHADER) && defined(WATER) && !defined(DEPTH_ONLY)
+#if !defined(WATER_SURFACE)
 layout(binding = L_RiverFlow)        uniform sampler2D riverFlowMap;
+#endif
 layout(binding = L_RiverSim)         uniform sampler2D riverSimMap;
-#if defined(WATER_SURFACE)
+#if defined(WATER_SURFACE) && !defined(WATER_FAR)
 layout(binding = L_WaterSurfaceFlow) uniform sampler2D surfaceFlowMap;
 layout(binding = L_WaterSurfaceFoam) uniform sampler2D surfaceFoamMap;
 #endif
@@ -291,15 +294,20 @@ layout(binding = L_WaterSurfaceFoam) uniform sampler2D surfaceFoamMap;
 #if defined(GL_FRAGMENT_SHADER) && defined(FLAT_NORMAL) && defined(WATER) && !defined(OWN_WATER)
 #define UNDER_WATER_SURFACE 1
 #include "water/water_surface.glsl"
+layout(binding = L_FarRiver, std430) readonly buffer FarRiver { uint farWords[]; };
+#include "water/water_far.glsl"
+#if !defined(WATER_FAR)
 layout(binding = L_WaterSurface)     uniform sampler2D surfaceMap;
 
-// The solver's surface over a point: height, the map's height (cm), wave (cm), depth (m).
+// The surface over a point, the solver's or that of a river beyond it: height, the map's height (cm), wave (cm), depth (m).
 vec4 waterSurfaceAt(vec2 worldXZ) {
   const vec2 p = worldXZ - scene.waterSurface.xy;
-  if(scene.waterSurface.w<=0.0 || min(p.x,p.y)<0.0 || max(p.x,p.y)>scene.waterSurface.z)
-    return vec4(NoWater, NoWater, 0.0, 0.0);
-  return texelFetch(surfaceMap, surfaceCell(worldXZ), 0);
+  if(scene.waterSurface.w>0.0 && min(p.x,p.y)>=0.0 && max(p.x,p.y)<=scene.waterSurface.z)
+    return texelFetch(surfaceMap, surfaceCell(worldXZ), 0);
+  const uint tile = farTileAt(worldXZ);
+  return tile==0u ? vec4(NoWater, NoWater, 0.0, 0.0) : farSurface(tile, farCellAt(tile, worldXZ));
   }
+#endif
 #endif
 
 #if defined(VIRTUAL_SHADOW)

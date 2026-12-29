@@ -405,14 +405,31 @@ void mainWater(vec4 t) {
 void main() {
   // The water bends over the lip of a fall and ends there: no curtain hangs between two waters.
   // Nor does a wide quad reach further over the land than the cells do.
+#if defined(WATER_FAR)
+  const vec4 here = farSurface(surfaceTile, farCellAt(surfaceTile, surfacePos.xz));
+#else
   const vec4 here = texelFetch(surfaceMap, surfaceCell(surfacePos.xz), 0);
+#endif
   if(min(surfaceFall.x, surfaceFall.y) > 40.0 || here.x < SurfaceWaterY)
     discard;
   surfaceWave = max(here.z, 0.0);
-  const vec4 flow = texture(surfaceFlowMap, surfacePos.xz/(SurfaceCellCm*float(SurfaceGrid)));
+#if defined(WATER_FAR)
+  surfaceFlow  = farFlow(surfaceTile, surfacePos.xz, surfaceFoam);
+  surfaceKnown = 1.0;
+#else
+  const vec2 uv = surfacePos.xz/(SurfaceCellCm*float(SurfaceGrid));
+  surfaceFlow  = texture(surfaceFlowMap, uv);
+  surfaceFoam  = textureLod(surfaceFoamMap, uv, 0.0).r;
+  surfaceKnown = 1.0;
+  if(farTileAt(surfacePos.xz)==0u) {
+    const vec2 p   = surfacePos.xz - scene.waterSurface.xy;
+    const vec2 rim = min(p, scene.waterSurface.z-p);
+    surfaceKnown = smoothstep(0.0, 800.0, min(rim.x, rim.y)); // no river goes on beyond the window
+    }
+#endif
   shInp.uv     = vec2(0.0);
   shInp.pos    = surfacePos;
-  shInp.normal = normalize(vec3(-flow.x, 1.0, -flow.y));
+  shInp.normal = normalize(vec3(-surfaceFlow.x, 1.0, -surfaceFlow.y));
   mainWater(vec4(1.0));
   }
 #else

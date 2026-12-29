@@ -7,6 +7,9 @@
 #if defined(WATER_SURFACE)
 layout(location = 0) in vec3 surfacePos;
 layout(location = 1) in vec2 surfaceFall;
+#if defined(WATER_FAR)
+layout(location = 2) in flat uint surfaceTile; // its first word
+#endif
 #elif defined(MAT_MOTION) || defined(MAT_CLUSTER_LEVEL)
 layout(location = 0) in flat uint materialRef;
 uint bucketId;

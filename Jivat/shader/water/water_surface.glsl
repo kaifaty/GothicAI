@@ -46,10 +46,4 @@ const uint MaxSprays = 64u;
 
 ivec2 surfaceCell(vec2 worldXZ) { return ivec2(floor(worldXZ/SurfaceCellCm)) & (SurfaceGrid-1); }
 
-// The current of a river that nothing else is known about, from its slope (m/s).
-vec2 riverCurrentOfSlope(vec2 slope) {
-  const float s = length(slope);
-  return s>0.003 ? -slope/s*min(14.0*sqrt(s), 3.0)*smoothstep(0.003, 0.01, s) : vec2(0.0);
-  }
-
 #endif

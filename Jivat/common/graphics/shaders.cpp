@@ -322,6 +322,11 @@ void Shaders::compileWaterAndReflectionShaders() {
     sh = GothicShader::get("water_surface.frag.sprv");
     auto fs = device.shader(sh.data, sh.len);
     waterSurface = device.pipeline(Triangles, state, vs, fs);
+    sh = GothicShader::get("water_far.vert.sprv");
+    vs = device.shader(sh.data, sh.len);
+    sh = GothicShader::get("water_far.frag.sprv");
+    fs = device.shader(sh.data, sh.len);
+    waterFar = device.pipeline(Triangles, state, vs, fs);
     }
   {
     RenderState state;

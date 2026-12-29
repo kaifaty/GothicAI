@@ -619,8 +619,10 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
 
     auto&      solver    = wview.waterSolver();
     const bool useSolver = benchWaterSolver<0 ? wview.simulatesWater() : benchWaterSolver!=0;
-    solver.update(camera.listenerPosition().pos, tickCount,
-                  useSolver && !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr);
+    const bool useWater  = useSolver && !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr;
+    solver.update(camera.listenerPosition().pos, tickCount, useWater);
+    wview.farRiver().update(useWater && benchWaterSolver<2);
+    wview.sceneGlobals().farRiver = &wview.farRiver().buffer();
     if(solver.active())
       wet.activeThisFrame = true;
     // The developer views show the solver alone, the water sheets are hidden.
