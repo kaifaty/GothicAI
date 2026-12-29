@@ -1,0 +1,209 @@
+# A table full of Items without bodies, one of them on the way of an arrow and of a sword (#2403). 8, 9 and 16 Items at the
+# same places, made in four orders: the target first, last and shuffled; then a thin wall in front of the target.
+# `item_table_query` in events.jsonl gives the queries of a blow and whom they give a body, in order (0 is the target),
+# `item_table_check` the target, its velocity, the other Items, the counts and the time of a physics step. Expected: the
+# target alone moves, by one blow of the same direction in every order; behind the wall nothing moves.
+# A new game in NEWWORLD.ZEN.
+# @timeout 400
+seed 73013
+cheat god
+set time 12 0
+movable on
+living on
+overlay off
+view clean
+item-wake setup arrow
+wait 1000
+label arrow
+item-table place 8 0
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 8 1
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 8 2
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 8 3
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 9 0
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 9 1
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 9 2
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 9 3
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 16 0
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 16 1
+wait 300
+shot arrow-before
+wait 100
+item-table strike
+wait 100
+shot arrow-1
+wait 100
+shot arrow-2
+wait 100
+shot arrow-3
+wait 100
+shot arrow-4
+wait 2000
+item-table check
+item-table place 16 2
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 16 3
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 8 1 wall
+wait 300
+item-table strike
+wait 500
+wait 1900
+item-table check
+item-table place 9 1 wall
+wait 300
+item-table strike
+wait 500
+wait 1900
+item-table check
+item-table place 16 1 wall
+wait 300
+shot arrow-wall-before
+wait 100
+item-table strike
+wait 500
+shot arrow-wall-after
+wait 1900
+item-table check
+# The body of a CharacterVirtual wakes the Items near it too: only the blade is meant here.
+npccharacter off
+# The stroke is sampled in quarter speed, the blows are at the ordinary one.
+slowmo 4
+item-wake setup sword
+wait 8000
+slowmo 1
+label sword
+item-table place 8 0
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 8 1
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 8 2
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 8 3
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 9 0
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 9 1
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 9 2
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 9 3
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 16 0
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 16 1
+wait 300
+shot sword-before
+wait 100
+item-table strike
+wait 100
+shot sword-1
+wait 100
+shot sword-2
+wait 100
+shot sword-3
+wait 100
+shot sword-4
+wait 2000
+item-table check
+item-table place 16 2
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 16 3
+wait 300
+item-table strike
+wait 2400
+item-table check
+item-table place 8 1 wall
+wait 300
+item-table strike
+wait 500
+wait 1900
+item-table check
+item-table place 9 1 wall
+wait 300
+item-table strike
+wait 500
+wait 1900
+item-table check
+item-table place 16 1 wall
+wait 300
+shot sword-wall-before
+wait 100
+item-table strike
+wait 500
+shot sword-wall-after
+wait 1900
+item-table check
+npccharacter on
+item-table verdict
