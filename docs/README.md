@@ -111,7 +111,7 @@ Most features are enabled by default. Use `--no-X` to disable a feature. For the
 
 ## Tests and runs
 
-The [tests and runs map](map/tests.md) covers Python tests, engine contracts, e2e scenarios and in-game benchmarks, including the tools used to run them.
+The [tests and runs map](map/tests.md) covers core, CI, PR gates, queues, Modkit and native migration checks, with thematic sub-pages for [animation and IK](map/tests-animation-ik.md), [physics and combat](map/tests-physics.md), [world and performance](map/tests-world-perf.md), [rendering](map/tests-render.md), [foliage and world editing](map/tests-foliage-world.md) and [e2e and society](map/tests-e2e-society.md), including the tools used to run them.
 
 ## Data locations
 
