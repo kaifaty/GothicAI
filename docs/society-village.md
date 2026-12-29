@@ -1051,3 +1051,126 @@ Weekly saved another 76 hunger hours over daily and reduced actual clerk switche
 Assigned 103 passed all annual gates under daily. V5 missed the 5% poverty ceiling at 5.03%. Daily reached 4.48% with 22.83 closing versus 30.75 opening hunger hours, despite more annual hunger than v5. Weekly lost this pass at 5.65% poverty and 72.08 versus 50.42 hours. Eleven selected worlds still fail. No independent transfer claim follows. Before extending the arrangement to private firms under #2645, test whether actual revenue and avoided replacement costs cover the full wage. For #3131 check service funding and non-clerk food access on unseen worlds.
 
 **Replay.** All twelve v6 years matched the selected seed outputs byte for byte. Seed 101 reproduced default, explicit current, inherited experimental, forced v5 and both contract trials. Historical delivery completed a 14-day smoke run, and the legacy export trial with relay reproduced the previous 14 days.
+
+## Field mentoring (#3165)
+
+**Before the run.** Relative to v6 expect few or no matches. A novice needs an
+uninterrupted paid hour alongside a more skilled independent grower. Repeated
+matches after day two would contradict the demand constraint. With identical
+funded hours expect a faster second shift, positive returns only after enough
+extra sales, no recovery for an owner losing the trainee immediately and no
+double harvest by the mentor. Reject broken balances, divergent replays, new
+severe hunger or individual losses of 365 hours. Accept small local losses only
+with better overall access and an explanation of the cost. Compare both layouts
+on the six established seeds. Keep controlled buyers outside the village runs.
+
+**Revision before the second run.** The control recorded 13 paid hours, all
+split across two visits. A single hour-long callback therefore rules out every
+lesson. Keep practice and pay tied to a complete shift but allow the independent
+grower to spend their current field visit on a final demonstration (at least
+15 minutes within the last paid visit). Keep the flat fee. This admits
+staggered half-hour activities. Expect few matches even now because the expert
+must exceed the learner's level after ordinary practice and be at the same
+field. Matches with sustained sales would challenge that prediction.
+
+**Method.** At `9ecc7a97409015e3ddf868a42f52940ed67af9c4` run the default command
+above and repeat with a fresh destination and `--profile experimental --mentoring`.
+Use strict Teacher, 30 adults and the six seeds in both layouts. The second
+command inherits v6, so free retains delivery. To isolate skilled shifts in
+both layouts explicitly add `--field-shift --skilled-shift` to both experimental
+arms. Such a free run would change two conditions relative to v6.
+
+**Standing terms.** A cash shop offers a flat fee equal to the posted wage
+from its free wallet at settlement. Wage escrow stays intact. A learner
+accepts free instruction at nonnegative affinity. An independent expert
+requires reciprocal nonnegative affinity and at least the base meal price.
+Neither needs a friendship. Both must be active. Exclude merchants, duty
+members, relief clerks, task holders and hired workers as tutors. The first
+eligible resident in slot order must still be working at the same field.
+The unsettled visit must begin within the final paid interval. Equal end
+times depend on callback order. No one travels to arrange a lesson.
+
+Credit ordinary work first. A full hour, including interrupted visits, can
+earn one extra practice level only below five and only from a strictly
+better grower. This affects future output. An unfinished shift earns normal
+practice and proportional wages only. Match `mentored` and `mentor_paid`
+by time and shop in the jobs file. They describe the same transfer. The
+teacher's clock advances through the visit so the next state transition
+cannot also harvest those seconds. See `mentorShift` and `creditShift` in
+`social.cpp`, and `setState` in `sim.cpp`.
+
+**Controlled orders, separate from the villages.** The social contract
+compares a level-one worker on the same field for 60 and 45 minutes. Both
+shops post two seven-coin shifts each. The level-four tutor spends the first
+hour teaching or harvesting. The second shift stops early in both arms.
+The buyer requests two or four meals at seven coins with one coin tax each.
+
+| Per retained worker | Practice | With instruction |
+|---|---:|---:|
+| Practice level after hour one | 2 | 3 |
+| Worker pay, coins | 7 + 5 | 7 + 5 |
+| Tutor pay / personal lots | 0 / 2 | 7 / 0 |
+| Delivered lots / portions | 1 / 2 | 2 / 4 |
+| Net shop receipts after tax and wages, two requested | 0 | −7 |
+| Net shop receipts after tax and wages, four requested | 0 | +5 |
+
+The first lot takes 3,600 seconds either way. The next needs 3,150 versus
+2,700 seconds. Retention saves 450 seconds (0.125 hours) for equal output.
+The comparison pays for identical time, so do not add these savings to
+sales. At seven coins per hour the fee equals one labor hour. The single
+saving alone cannot repay it. Both paths eventually hit the same speed cap.
+With sufficient demand the extra lot finishes at minute 105 and the second
+extra portion sold recovers the fee (six coins per portion). With weak
+demand two portions remain unsold and the owner never recovers the fee in
+this trial. On departure after one hour the first shop keeps one lot in
+both arms and loses seven coins relative to practice. Shop two pays five
+coins either way and receives the extra lot with the trained hire. No
+second sale is assumed. The learner earns no premium. The tutor exchanges
+two potential private lots for seven certain coins. The owner's gain alone
+cannot establish a social surplus.
+
+The [training evidence](society-employment.md#what-to-test-from-the-literature)
+motivates counting the instructor's alternative work. The study measured
+managerial help in an agency. The duration, fee and skill increment here
+are hypotheses about farming, without a measured learning curve.
+
+**Village results.** The original full-block run and the revised rule each
+reproduced v6 in all 120 per-world CSV reports. The 12 controls matched
+archived v6. Seed 101 repeated exactly and seed 1 replayed after the CLI
+validation change at `a28601be8aa16186f6ecff533de1459e15c609cd`.
+Use the per-seed daily rows in [#3164](#renewable-evening-service-3164)
+for both arms. Totals below use the same definitions and archived reference.
+Loss includes spoilage. Other needs follow sleep/social/water/work/leisure/safety/faith.
+
+| Layout | Arm | Hunger h 7/30/365 | Severe | Poor days | Poor % | Gini | Gross | Loss | Work h | Price | Local lots | Other needs h (sleep/social/water/work/leisure/safety/faith) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| assigned | v6 and mentoring | 3.58/206.83/4367.08 | 0 | 3819 | 5.81 | 0.682 | 257701.1 | 65910 | 349250 | 6.31 | 85576 | 1133.7/137.7/261.9/50398.2/33.5/0.0/0.0 |
+| free | v6 and mentoring | 2.08/205.25/66499.25 | 81 | 34493 | 52.50 | 0.777 | 222851.6 | 56216 | 295323 | 6.55 | 34120 | 32.5/55.8/86.7/82594.8/7.6/0.0/0.0 |
+| assigned | reference | 4.1/1282.8/39049.58 | 25 | – | 8.94 | 0.70 | 258184.5 | 68033 | 350580 | 6.20 | 89378 | 1045.3/122.7/215.7/55267.4/15.4/0/0 |
+| free | reference | 2.3/717.2/811012.08 | 180 | – | 65.09 | 0.84 | 157808.8 | 75366 | 301504 | 6.12 | 24263 | 17.9/2376.8/84.7/252572.1/0.6/0/0 |
+
+**Why no lessons?** All 13 assigned shifts finished on day one. They used
+46,800 worker seconds and paid 91 coins, with two repeat hires and only one
+repeat at the same shop. No new credit, unpaid fees or stock transfers
+occurred. Cash, stock and escrow checks passed. Both layouts closed with
+zero outstanding order escrow. Assigned counter pay matched receipts at
+41,218 coins. Free paid 26 coins for deliveries. All 360 residents tied
+their own controls. Worst hunger change was zero. No new severe case or
+lost pass occurred. Only assigned 103 passed.
+
+Four shifts already reached level five. Comparing final paid intervals to
+`own_field` visits without requiring the same site gives three timing matches.
+Only one grower had a higher level. In assigned 1 at elapsed second 8,832,
+worker 28 reached level two and grower 13 had level three. A diagnostic
+replay at settlement showed field targets 5 and 9, neutral affinity both
+ways and only three free coins at shop 7 against a fee of seven. Either
+distance or liquidity alone would block instruction. Removing the affinity
+test would not fix this case. No economic divergence followed.
+
+**Decision.** Keep v6. The controlled gain depends on selling the extra
+lot, while the tutor can forgo two. There is no demonstrated gain from
+automatically spending a shop's cash on chance meetings. Keep the matched
+trial reproducible. Next test arranging a meeting at hire against the same
+orders with a funded second shift. If meetings rise without additional
+sales, demand still limits recovery. Reserve independent worlds and transfer
+for #3131.
