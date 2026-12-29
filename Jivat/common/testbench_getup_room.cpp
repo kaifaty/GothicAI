@@ -172,9 +172,9 @@ void getupRoomFields(GetupRoom& room,World& world) {
     room.faints+=down ? 1 : 0;room.down=down;
     }
   // The way the body is shown to take from lying to standing, frame by frame.
-  const auto hips=npc.mapBone("BIP01 PELVIS");
+  const auto hips=npc.mapBone("BIP01 PELVIS"), before=room.hips;
   if(room.released!=0 && room.walkAt==0)
-    if(const float step=(hips-room.hips).length();step>room.jump) {
+    if(const float step=(hips-before).length();step>room.jump) {
       room.jump=step;room.jumpAt=now-room.released;
       }
   room.hips=hips;
@@ -185,7 +185,7 @@ void getupRoomFields(GetupRoom& room,World& world) {
     return;
     }
   if(room.released==0) {
-    room.released=now;room.up=npc.position();room.jump=(hips-room.pelvis).length();
+    room.released=now;room.up=npc.position();room.jump=(hips-before).length();
     room.returned=npc.ragdollQuestReturnCount()!=room.returns;
     }
   const auto in=bodyDepth(room,npc);
