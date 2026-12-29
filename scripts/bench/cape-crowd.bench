@@ -1,0 +1,286 @@
+# Who has a simulated cape when more people ask for one than there are places (#2406): 138 paladins and the hero for 128.
+# `clothgpu stats` after every step writes `cape_wearers` (who asks), `live_capes`, `hero_cape`, `capes_given` (grows when
+# a cape changes hands) into events.jsonl. The hero puts an armor on, changes it, takes it off, walks through the crowd, a
+# half of the crowd is left behind and comes back, some are removed, one is knocked out, then the hero. Expected: with
+# such an armor on, on his feet and out of water the hero always has a cape; never more than 128; `slots` equals
+# `live_capes`; few capes change hands while the camera turns (0-1) and the hero walks (0-4), at the edge of a crowd that moves itself.
+# First the capes of ordinary places. The hero's way out of the water is in cape-water.bench. A new game in NEWWORLD.ZEN.
+# @timeout 600
+seed 73013
+cheat god
+set time 12 0
+overlay off
+ui off
+view full
+goto NW_CITY_UPTOWN_PATH_24_B
+streaming wait
+wait 2500
+label ordinary-nw_city_uptown_path_24_b
+clothgpu stats
+goto NW_CITY_UPTOWN_HUT_06_ENTRY_B
+streaming wait
+wait 2500
+label ordinary-nw_city_uptown_hut_06_entry_b
+clothgpu stats
+goto NW_MONASTERY_CORRIDOR_01
+streaming wait
+wait 2500
+label ordinary-nw_monastery_corridor_01
+clothgpu stats
+goto NW_BIGFARM_HOUSE_01
+streaming wait
+wait 2500
+label ordinary-nw_bigfarm_house_01
+clothgpu stats
+goto NW_CITY_MERCHANT_PATH_09
+streaming wait
+wait 2500
+label ordinary-nw_city_merchant_path_09
+clothgpu stats
+goto pos 41001 3440 -507
+clear 3000
+streaming wait
+wait 1000
+goto pos 40476 3440 -1032
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+goto pos 40826 3440 -1032
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+goto pos 41176 3440 -1032
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+goto pos 41526 3440 -1032
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+goto pos 40476 3440 -682
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+goto pos 40826 3440 -682
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+goto pos 41176 3440 -682
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+goto pos 41526 3440 -682
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+goto pos 40476 3440 -332
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+goto pos 40826 3440 -332
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+goto pos 41176 3440 -332
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+goto pos 41526 3440 -332
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+goto pos 40476 3440 18
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+goto pos 40826 3440 18
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+goto pos 41176 3440 18
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+goto pos 41526 3440 18
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+insert PAL_233_RITTER
+goto pos 41001 3440 -507
+wait 2500
+label crowd
+clothgpu stats
+equip ITAR_PAL_H
+wait 1500
+label hero-puts-on
+clothgpu stats
+equip ITAR_LEATHER_L
+wait 1500
+label hero-other-armor
+clothgpu stats
+equip ITAR_PAL_H
+wait 100
+label hero-back-100ms
+clothgpu stats
+wait 1500
+label hero-back
+clothgpu stats
+unequip ITAR_PAL_H
+wait 1500
+label hero-takes-off
+clothgpu stats
+equip ITAR_PAL_H
+wait 1500
+label hero-again
+clothgpu stats
+cam auto 500 150
+wait 800
+shot crowd
+wait 200
+label camera-before
+clothgpu stats
+cam world 500 150 0
+wait 400
+cam world 500 150 45
+wait 400
+cam world 500 150 90
+wait 400
+cam world 500 150 135
+wait 400
+cam world 500 150 180
+wait 400
+cam world 500 150 225
+wait 400
+cam world 500 150 270
+wait 400
+cam world 500 150 315
+wait 400
+label camera-turned
+clothgpu stats
+cam game
+face pos 41001 5000
+rec walk
+hold forward 3000
+wait 3200
+label walked-out
+clothgpu stats
+face pos 41001 -507
+hold forward 3000
+wait 3200
+stop
+label walked-back
+clothgpu stats
+goto pos 41001 3440 2600
+wait 1500
+label part-out-of-range
+clothgpu stats
+goto pos 41001 3440 -507
+wait 1500
+label back-in-range
+clothgpu stats
+clear 700
+wait 1500
+label near-removed
+clothgpu stats
+down PAL_233_RITTER ko
+wait 500
+label one-knocked-out
+clothgpu stats
+down player ko
+wait 500
+label hero-knocked-out
+clothgpu stats
+wait 3000
+standup player
+wait 3000
+label hero-up
+clothgpu stats

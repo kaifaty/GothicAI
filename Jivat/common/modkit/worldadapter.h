@@ -27,6 +27,7 @@ class RealWorldAdapter final : public IWorldAdapter {
     explicit RealWorldAdapter(World& world) : wrld(world) {}
 
     EntityId heroId() const override;
+    EntityId solePlayerId() const override;
     bool     entityExists(EntityId id) const override;
 
     size_t   itemCount(EntityId entity, std::string_view canonicalItemId,

@@ -40,6 +40,39 @@ Use separate invocations for separate installations. The launcher passes the con
   Gothic II combined packages additionally require their loss report, base inventory and matching videos.
   Author packages return their validated directory. Loading an author game still requires its game adapter.
 
+### Migrate a Gothic II installation
+
+Keep the previous tools, native base, cache, mod versions and a copy of your saves until you have
+loaded a copied save and checked its inventory. In a fresh POSIX shell, set `GAME_ROOT` and
+`TOOLS_ROOT` to the unpacked roots of the matching Linux game and tools archives, `INSTALL` to
+your installation and `NEW_CACHE` to an unused directory. Use absolute paths. Explicitly select
+the shipped AI data so that the import also includes it outside the game directory.
+
+```sh
+set -e
+unset JIVAT_BASE JIVAT_BASE_FINGERPRINT JIVAT_VIDEOS_FINGERPRINT
+export PATH="${TOOLS_ROOT:?}/Jivat/build/jivat:$PATH"
+export GOTHIC_AI_GAMEDATA="${GAME_ROOT:?}/server/src/gothic_ai/gamedata"
+test -s "$GOTHIC_AI_GAMEDATA/characters.json"
+export JIVAT_BASE_CACHE="${NEW_CACHE:?}" JIVAT_BASE_STORE=''
+mkdir "$NEW_CACHE"
+content-convert formats
+content-convert resolve-base "$INSTALL"
+native=$(content-convert resolve "$INSTALL" --game gothic2)
+videos=$(content-convert resolve-videos "$INSTALL")
+printf '%s\n' "$native" "$videos"
+```
+
+Record both paths and their final directory names (fingerprints). Check that all three selections
+return the same paths on a second run before switching
+the game to `JIVAT_BASE="$native"` and `JIVAT_VIDEOS_FINGERPRINT="${videos##*/}"` with that cache.
+Use the combined base only for tools that require the original programs. If import or loading fails,
+stop the game, restore the previous tools, mods and cache settings, unset `JIVAT_BASE_FINGERPRINT`
+and point `JIVAT_BASE` at the previous native directory. Restore the previous video fingerprint or
+set it to an empty string to disable video. Keep the failed import separate for diagnosis.
+
+For recovery without an installation see the [NAS and cache procedure](../reports/engine/2026-12-29-import-migration/README.md#recovery).
+
 ### Provider process contract
 
 Use trusted sibling executables only. On Windows append `.exe`. Progress goes to stderr.
@@ -49,7 +82,7 @@ For example, a Gothic I provider would return
 Use the requested game and kind. A diagnostic result uses `"status":"diagnostic"` and cannot be published.
 The coordinator returns only the selected path on stdout, exits 1 on execution or validation failures and 2 for usage errors.
 
-The Gothic I and III interfaces are tested with synthetic providers. Neither game ships an importer yet.
+The Gothic I and III interfaces are tested with synthetic providers. The standalone Gothic I sample can also be installed beside the coordinator.
 Automatic CLI detection uses the ZenGin edition markers or a root `Gothic3.exe`. Mixed executable markers fail.
 `gothic1-import package DIR STAGE` and `gothic3-import package DIR STAGE` receive an existing empty directory.
 Include `report.json` with the completion fields as a hashed resource. Validated packages are published
@@ -60,6 +93,51 @@ Run `python3 scripts/tests/test_content_package.py /path/to/content-convert` on 
 for Unicode paths, concurrent calls, interrupted imports, incompatible results and ready packages.
 For Gothic II compare a fresh import, repeated selection and a ready package using separate empty caches.
 Check `resolve-videos` independently and exercise `prepare` with the engine tools.
+
+## Gothic I Old Camp sample
+
+[The standalone importer](../converters/gothic1/) reads one linked sample from the Russian Steam
+Classic edition identified in the [source inventory](../reports/engine/2026-12-28-gothic1-sources/README.md).
+It requires CMake 3.21+, C and C++20 compilers. Python 3 is only needed for the offline check.
+Build from a checkout containing `converters/gothic1`, `converters/zengin` and `sdk/content`.
+Use a private, new output directory. Converted content includes original dialogue.
+
+```sh
+set -e
+cmake -S converters/gothic1 -B build/gothic1 -DCMAKE_BUILD_TYPE=Release
+cmake --build build/gothic1 --target gothic1-import
+mkdir "$OUTPUT"
+build/gothic1/gothic1-import package "$INSTALL" "$OUTPUT"
+python3 -I converters/gothic1/check.py "$OUTPUT"
+```
+
+The final command needs only the transferred package, the checker and `sdk/content/validate.py` in
+the same relative layout. It follows the two SDK instances to their templates and checks the links
+and the stock quest outcomes. See the [payload mapping](../sdk/content/mapping.md#the-gothic-i-sample).
+For coordinator use, put the executable beside `content-convert` and `content-validate.py`, unset
+Gothic II base overrides and run `content-convert resolve "$INSTALL" --game gothic1`. Reuse the
+returned directory to bypass conversion. Omit the provider to disable import.
+
+### Verification and limitations
+
+- [Profile selection](../converters/zengin/profile.cpp) must detect Gothic I. The importer checks
+  the two compiled script and dialogue digests and ten stock world, mesh, animation and texture
+  archives. It mounts those archives by folded filename in a new VFS with ZenGin's newer-file
+  precedence. Other archives, loose overrides and mods are outside the sample. Unknown source
+  pairs and changed selected archives fail. This profile does not assume Gothic II class layouts.
+- On Linux the isolated build had no engine sources. Automatic selection, explicit selection and
+  a relocated input produced the same package. A Gothic II installation and a Gothic I tree with
+  the Gothic II animation archive were both rejected. A moved package passed the offline check.
+- The sample contains 56 world triangles, 10 object positions and a 48-triangle item. The actor
+  has one startup placement, four ordered activities and two connected routine destinations.
+  The clip binds 34 tracks to 34 nodes over 50 frames at 25 fps. Texture dimensions and audio
+  names are references only. The package omits texture pixels, speech, animation events and
+  runtime selection of overlays.
+- The script check covers the prior-conversation gate, three responses, 16 direct output calls
+  and 12 combinations of task state, elapsed days and item availability. It extracts direct effects
+  from the stock handlers. It does not execute the game, simulate combat, apply log updates or
+  reproduce every branch. The completion report refers to this sample. Full installation coverage
+  belongs to [#2916](https://github.com/kaifaty/GothicAI/issues/2916).
 
 ## Standalone Gothic II package
 

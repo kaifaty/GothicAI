@@ -45,6 +45,14 @@ def shared_feature_packer() -> Callable:
     return pack_features
 
 
+def _shared_feature_packer_cls():
+    scripts = Path(__file__).resolve().parents[3] / "scripts"
+    if str(scripts) not in sys.path:
+        sys.path.insert(0, str(scripts))
+    import body_trajectory_dataset
+    return getattr(body_trajectory_dataset, "FeaturePacker", None)
+
+
 def shared_policy_mask() -> Callable:
     scripts = Path(__file__).resolve().parents[3] / "scripts"
     if str(scripts) not in sys.path:
@@ -106,7 +114,7 @@ class TorchBackend:
 class ActorState:
     sequence: int = 0
     game_ms: int | None = None
-    fingerprint: str = ""
+    fingerprint: Any = ""
     hidden: Any = None
     response: dict[str, Any] | None = None
     scores: list[float] | None = None
@@ -145,7 +153,12 @@ class PolicyRuntime:
         self.inference_cpu_threads = inference_cpu_threads
         self.normalizer = normalizer if normalizer is not None else backend.normalizer
         self.metadata = getattr(backend, "metadata", {})
-        self.packer = feature_packer or shared_feature_packer()
+        default_packer = shared_feature_packer()
+        self._default_packer = default_packer
+        self.packer = feature_packer or default_packer
+        self._use_compiled_packer = self.packer is default_packer
+        self._compiled_packer: Any = None
+        self._compiled_normalizer: dict[str, Any] | None = None
         self.masker = shared_policy_mask()
         self.checkpoint_sha256 = checkpoint_sha256 or hashlib.sha256(Path(checkpoint).read_bytes()).hexdigest()
         self.normalizer_sha256 = self.metadata.get("normalization_sha256", digest(self.normalizer))
@@ -263,11 +276,22 @@ class PolicyRuntime:
             self.states[identity] = state
             self.active[identity[2]] = identity
             base["hidden_reset"] = True
+        row_sha: str | None = None
         if self.lean:
-            fingerprint = (native_sequence, request.get("source", "periodic_observer"), request.get("memory_only") is True)
+            fingerprint: Any = (
+                native_sequence,
+                request.get("source", "periodic_observer"),
+                request.get("memory_only") is True,
+            )
         else:
-            fingerprint = digest({"observation": row, "source": request.get("source", "periodic_observer"),
-                                  "memory_only": request.get("memory_only") is True})
+            row_sha = digest(row)
+            source = request.get("source", "periodic_observer")
+            source_key = (
+                ("s", source)
+                if type(source) is str
+                else ("j", json.dumps(source, sort_keys=True, separators=(",", ":"), allow_nan=False))
+            )
+            fingerprint = (row_sha, source_key, request.get("memory_only") is True)
         if sequence == state.sequence:
             if fingerprint != state.fingerprint:
                 return fallback("duplicate_payload_changed", True)
@@ -319,7 +343,20 @@ class PolicyRuntime:
         if eligible and not any(model_mask[1:]):
             return fallback("no_available_primitive", True)
         try:
-            features = self.packer(row, self.normalizer, sequence_dt_game_ms=dt)
+            if self._use_compiled_packer and self.packer is self._default_packer:
+                if self._compiled_packer is None or self._compiled_normalizer is not self.normalizer:
+                    packer_cls = _shared_feature_packer_cls()
+                    if packer_cls is not None:
+                        self._compiled_packer = packer_cls(self.normalizer)
+                        self._compiled_normalizer = self.normalizer
+                    else:
+                        self._use_compiled_packer = False
+                if self._compiled_packer is not None:
+                    features = self._compiled_packer.pack(row, sequence_dt_game_ms=dt)
+                else:
+                    features = self.packer(row, self.normalizer, sequence_dt_game_ms=dt)
+            else:
+                features = self.packer(row, self.normalizer, sequence_dt_game_ms=dt)
             if any(not math.isfinite(value) for value in features):
                 return fallback("invalid_features", True)
             self.last_features = features
@@ -339,7 +376,7 @@ class PolicyRuntime:
                         "backend_execution_profile": dict(getattr(self.backend, "execution_profile", {})),
                         "backend_timing": dict(getattr(self.backend, "last_step_timing", {})),
                         "logits": logits, "logits_semantics": "masked_float32_finite_min",
-                        "observation_sha256": None if self.lean else digest(row), "raw_action_mask": mask,
+                        "observation_sha256": None if self.lean else row_sha, "raw_action_mask": mask,
                         "memory_only": memory_only, "selected_action_id": action, "new_decision": bool(eligible and action)}
             state.sequence, state.game_ms, state.fingerprint, state.response = sequence, game_ms, fingerprint, response
             state.observation = row if self.lean else None
@@ -352,7 +389,14 @@ class PolicyRuntime:
             response["error"] = str(error)[:512]
             return response
 
-    def arbitrate(self, row: dict[str, Any], *, stream_seq: int, max_anchor_age_game_ms: int = 67) -> dict[str, Any]:
+    def arbitrate(
+        self,
+        row: dict[str, Any],
+        *,
+        stream_seq: int,
+        max_anchor_age_game_ms: int = 67,
+        _observation_sha256: str | None = None,
+    ) -> dict[str, Any]:
         """Read existing periodic preferences at a current physical command gate.
 
         This method never reads features or advances memory. The current native
@@ -371,8 +415,12 @@ class PolicyRuntime:
                 return {**base, "reason": "no_current_periodic_state"}
             if state.response.get("memory_only") is True:
                 return {**base, "status": "locked", "reason": "memory_only"}
-            fingerprint = ((row.get("observation_seq"), row.get("t_game_ms"), stream_seq) if self.lean else
-                           digest({"observation": row, "stream_seq": stream_seq}))
+            if self.lean:
+                row_sha = None
+                fingerprint: Any = (row.get("observation_seq"), row.get("t_game_ms"), stream_seq)
+            else:
+                row_sha = _observation_sha256 if _observation_sha256 is not None else digest(row)
+                fingerprint = (stream_seq, row_sha)
             if fingerprint == state.arbitration_fingerprint:
                 return {**state.arbitration_response, "status": "cached"}
             base.update(periodic_observation_seq=state.response["observation_seq"], periodic_game_ms=state.game_ms,
@@ -380,8 +428,11 @@ class PolicyRuntime:
             now = row.get("t_game_ms")
             if type(now) is not int or not 0 <= now-state.game_ms <= max_anchor_age_game_ms:
                 return {**base, "reason": "periodic_anchor_too_old"}
-            same_row = (row is state.observation or row == state.observation) if self.lean else \
-                digest(row) == state.response["observation_sha256"]
+            same_row = (
+                (row is state.observation or row == state.observation)
+                if self.lean
+                else row_sha == state.response["observation_sha256"]
+            )
             if row.get("observation_seq") != state.response["observation_seq"] or now != state.game_ms or \
                     row.get("periodic") is not True or not same_row:
                 return {**base, "reason": "periodic_anchor_mismatch"}

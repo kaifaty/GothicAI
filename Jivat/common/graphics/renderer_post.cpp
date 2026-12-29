@@ -1,6 +1,7 @@
 #include "renderer.h"
 #include "resources.h"
 #include "settings.h"
+#include "graphics/waterfalls.h"
 
 #include <Tempest/Log>
 #include <algorithm>

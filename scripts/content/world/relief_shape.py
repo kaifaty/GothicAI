@@ -48,6 +48,7 @@ def build(base, out):
     cell = Path("chunks/4_-1.glb")
     added = split_edges(base / world / cell, target / cell, {edge: point})
     print(cell, "added triangles", added, "midpoint cm", point)
+    return {records[i]["texture"].upper() for i in np.unique(materials[(flags & 3) == 0])}
 
 
 if __name__ == "__main__":

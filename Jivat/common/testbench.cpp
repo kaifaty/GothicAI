@@ -1224,10 +1224,11 @@ std::function<void(const int16_t*,size_t)> TestBench::aiVoiceStem(std::string_vi
 
 bool TestBench::ragdollBodyDrawable(const Npc& npc) {
   const auto& mesh=npc.visual.view;
+  const auto* items=mesh.subData();
   if(bench.monster.monsterCharacterRenderRequest==&npc) {
     std::string parts="[";
     for(size_t i=0;i<mesh.subCount;++i) {
-      const auto& item=mesh.sub[i];if(item.isEmpty())continue;
+      const auto& item=items[i];if(item.isEmpty())continue;
       const auto matrix=item.position();const auto& bounds=item.bounds();const auto& material=item.material();
       auto center=(bounds.bbox[0]+bounds.bbox[1])*.5f;matrix.project(center);
       const auto root=Vec3(matrix.at(3,0),matrix.at(3,1),matrix.at(3,2));
@@ -1248,7 +1249,7 @@ bool TestBench::ragdollBodyDrawable(const Npc& npc) {
   if(bench.destruction.destructionSkinRequest==&npc && mesh.protoMesh()!=nullptr)
     destructionSkinSample(npc,*mesh.protoMesh(),npc.visual,npc.visual.transform(),npc.visual.pose());
   for(size_t i=0;i<mesh.subCount;++i) {
-    const auto& item=mesh.sub[i];
+    const auto& item=items[i];
     if(item.isEmpty()) continue;
     const auto& bounds=item.bounds(); const auto& material=item.material();
     if(item.meshSlice().second>0 && std::isfinite(bounds.rConservative) && bounds.rConservative>0 && material.tex!=nullptr &&

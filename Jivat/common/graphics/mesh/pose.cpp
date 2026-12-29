@@ -273,9 +273,7 @@ void Pose::BoneSlab::copyOriginReplayFrom(const BoneSlab& other) {
   std::copy_n(other.tr,         count, tr);
   }
 
-Pose::Pose() {
-  lay.reserve(4);
-  }
+Pose::Pose() = default;
 
 Pose::~Pose() = default;
 Pose::Pose(const Pose&) = default;

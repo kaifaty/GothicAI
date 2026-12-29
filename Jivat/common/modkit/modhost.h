@@ -219,7 +219,15 @@ class ModHost final {
 
     // Runtime entry points.
     void        tick(IWorldAdapter& world, uint64_t dtMs);
-    void        emitEvent(IWorldAdapter& world, const ModEvent& evt, uint32_t depth = 0);
+    // Built by the server, never decoded from an event payload.
+    struct Participant {
+      uint32_t player, party;
+      EntityId actor, object;
+      std::map<uint32_t,uint32_t> routes; // player -> live input source
+      std::function<void(uint32_t,const ModEvent&)> deliver;
+      };
+    void        emitEvent(IWorldAdapter& world, const ModEvent& evt, uint32_t depth = 0,
+                          const Participant* participant = nullptr);
 
     bool        canCraftRecipe(IWorldAdapter& world, EntityId crafter, EntityId station,
                                std::string_view recipeId, std::string& reason);
@@ -461,6 +469,8 @@ class ModHost final {
       } hubState;
 
     // Active call context (main simulation thread only).
+    const Participant*                        participant    = nullptr;
+    std::string scopeKey(lua_State* s, int index) const;
     IWorldAdapter*                            currentWorld   = nullptr;
     ModRuntime*                               currentMod     = nullptr;
     TxPlan*                                   currentTx      = nullptr;

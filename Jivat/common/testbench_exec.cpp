@@ -285,6 +285,7 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
   else if(c=="firehaze" && fireHazeCommand(a,w)) return;
   else if(c=="clothgpu" && clothGpuCommand(a,w)) return;
   else if(c=="elemental" && elementalCommand(a,w)) return;
+  else if(c=="ice" && iceCommand(bench.ice,bench.destruction,bench.cam,a,w,pl)) return;
   else if(waterCommand(bench.water,waterContext(),a,w,pl,ctrl)) return;
   else if(c=="item-save" && a.size()==2 && a[1]=="initial") {
     arenaAbort("item save initial must be the first scenario command before simulation");
@@ -515,7 +516,7 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
     say(buf + s.animNames());
     }
   else if(c=="cansee" && aimSpotsCommand(bench.hasPrev,line,a,w,pl)) return;
-  else if((c=="hp" || c=="give" || c=="equip" || c=="disarm" || c=="draw" || c=="put" || c=="put-at" || c=="pin" || c=="npcgo") && npcCommandsCommand(npcCommandsContext(),line,a,w,pl,ctrl)) return;
+  else if((c=="hp" || c=="give" || c=="equip" || c=="unequip" || c=="disarm" || c=="draw" || c=="put" || c=="put-at" || c=="pin" || c=="npcgo") && npcCommandsCommand(npcCommandsContext(),line,a,w,pl,ctrl)) return;
   else if(c=="bowstrength" && archeryCommand(archeryContext(),line,a,w,pl,ctrl)) return;
   else if(c=="sfx") {
     // sfx <name>...: the files a sound effect plays (its variants _A1.. too), whether they load

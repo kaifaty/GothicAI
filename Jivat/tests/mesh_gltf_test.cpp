@@ -2784,6 +2784,43 @@ void staticVisualLifetime(Tempest::Device& device) {
           "published Far vobs in a cell without landscape must retain their texture demand");
   update(outside);
   textureWidth(outside,1);
+  {
+  // Compact a queued component cell, then move the displaced owner before publication.
+  const WorldEntities::Model model{"OWN_OPAQUE.3DS"};
+  const WorldEntities::Key keys[]={{"first"},{"middle"},{"last"}};
+  ObjVisual first,middle,last;
+  auto place=[&](ObjVisual& visual,size_t index,float x) {
+    auto pose=Tempest::Matrix4x4::mkIdentity();
+    pose.translate(x,100,100);
+    visual.setComponent(view,keys[index],model,pose,&stream);
+    };
+  place(first,0,100);
+  place(middle,1,200);
+  place(last,2,300);
+  update(near,1000,false);
+  middle=ObjVisual();
+  ObjVisual moved(std::move(last));
+  update(near);
+  require(residency.stats().vobNear==4 && !residency.stats().vobPending &&
+          MeshGltfTest::drawable(first) && MeshGltfTest::drawable(moved) &&
+          close(MeshGltfTest::matrix(first)[3][0],100) && close(MeshGltfTest::matrix(moved)[3][0],300),
+          "compaction and move must preserve both queued component owners");
+  update(outside);
+  require(!MeshGltfTest::drawable(first) && !MeshGltfTest::drawable(moved),
+          "Outside must release both surviving components");
+  place(middle,1,400);
+  update(near,1000,false);
+  update(outside);
+  require(!MeshGltfTest::drawable(middle) && !MeshGltfTest::drawable(moved) && !residency.stats().vobPending,
+          "evicting a queued cell must cancel publication after key reuse");
+  update(near);
+  require(residency.stats().vobNear==5 && !residency.stats().vobNearMissing &&
+          MeshGltfTest::drawable(middle) && MeshGltfTest::drawable(moved) &&
+          close(MeshGltfTest::matrix(middle)[3][0],400) && close(MeshGltfTest::matrix(moved)[3][0],300),
+          "reactivating a removed key must not alias the displaced component");
+  update(outside);
+  }
+  textureWidth(outside,1);
   device.waitIdle();
   unsetenv("JIVAT_TEXTURE_STREAMING");
   unsetenv("JIVAT_TEXTURE_BUDGET_MB");

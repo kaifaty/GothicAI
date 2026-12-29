@@ -17,15 +17,18 @@ class World;
 class FpLock;
 class ScriptFn;
 class SaveGameHeader;
+class SlotPublication;
 
 class Serialize : public SaveArchive {
   public:
-    Serialize(Tempest::ODevice& fout);
-    Serialize(Tempest::IDevice&  fin);
+    Serialize(Tempest::ODevice& fout,SlotPublication* slot=nullptr);
+    Serialize(Tempest::IDevice& fin,std::string_view source={});
     Serialize(Serialize&&)=delete;
     ~Serialize() noexcept(false);
 
     void setContext(World* ctx);
+    SlotPublication* publication=nullptr;
+    const std::string sourceSlot;
 
     template<class ... Arg>
     void write(const Arg& ... a){

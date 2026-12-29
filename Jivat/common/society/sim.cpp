@@ -1422,6 +1422,8 @@ size_t advanceToMenuInPlace(Sim& sim, Time horizon) {
     if(!s.social.foodExpiry.empty()) {
       const auto expiry = std::get<0>(*s.social.foodExpiry.begin());
       if(expiry<=(more ? nextQ : horizon)) {
+        if(sim.counter.relief!=NoNpc)
+          creditCounter(sim,expiry);
         s.now = expiry;
         sim.sameSecCache.clear();
         expireFood(sim);
@@ -1433,6 +1435,8 @@ size_t advanceToMenuInPlace(Sim& sim, Time horizon) {
     const Pending p = popQueue(s);
     if(sim.sameSecCache.at!=-1 && sim.sameSecCache.at!=p.time)
       sim.sameSecCache.clear();
+    if(sim.counter.relief!=NoNpc)
+      creditCounter(sim,p.time);
     s.now = p.time;
     const uint32_t npc = p.npc();
     const auto kind    = p.kind();
@@ -1466,6 +1470,8 @@ size_t advanceToMenuInPlace(Sim& sim, Time horizon) {
       onArrival(sim,npc); else
       onSettle(sim,npc);
     }
+  if(sim.counter.relief!=NoNpc)
+    creditCounter(sim,std::max(s.now,horizon));
   s.now = std::max(s.now,horizon);
   if(sim.sameSecCache.at!=-1 && sim.sameSecCache.at!=s.now)
     sim.sameSecCache.clear();

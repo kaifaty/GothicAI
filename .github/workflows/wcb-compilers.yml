@@ -8,7 +8,11 @@ on:
     paths:
       - ".github/workflows/wcb-compilers.yml"
       - "scripts/content/world/wcb_compilers.py"
-      - "scripts/convert/CMakeLists.txt"
+      - "scripts/convert/**"
+      - "scripts/check_content_tools.py"
+      - "sdk/content/example/**"
+      - "sdk/content/validate.py"
+      - "converters/gothic2/**"
       - "Jivat/cmake/BaseRuntime.cmake"
       - "Jivat/cmake/ClusterLod.cmake"
       - "Jivat/common/worldchunk*"
@@ -74,6 +78,10 @@ jobs:
         run: |
           cmake -S scripts/convert -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target content-convert -- -k 0
+      - name: Check CLI errors and open an author package without an importer
+        run: |
+          "build/$BINARY" --self-test
+          python -I scripts/check_content_tools.py "build/$BINARY"
       - name: Cook and verify the set
         run: |
           python "$TOOL" set set

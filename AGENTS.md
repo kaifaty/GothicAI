@@ -12,6 +12,8 @@ Follow the [architecture](docs/architecture.md). The engine supplies reusable su
 
 ## Tests
 
+For Society Lab behavior and economy changes, use [society-reflection](.agents/skills/society-reflection/SKILL.md) before editing and after each experiment, including passing runs. Record the evidence and decision in the [village log](docs/society-village.md) before the next village change.
+
 - After editing, run `python3 scripts/check.py plan` then `python3 scripts/check.py run` from the root. Selection includes working changes since `origin/main`. CI runs the full tier. Trigger `tests.yml` or the e2e regression suite manually only on request.
 - For changes to game behavior run one relevant [scenario](docs/e2e.md) on an available test machine. For `platform` also run the [standalone island](docs/e2e.md#standalone-island).
 - Plan the run count and any queue time. Get approval before exceeding the budget.

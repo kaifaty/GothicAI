@@ -1,0 +1,23 @@
+# @world NEWWORLD.ZEN
+# Run regional-restore in a fresh process with this slot and its expectation files.
+seed 73028
+cheat god
+set time 12 0
+world-check NEWWORLD.ZEN
+world-data story NEWWORLD.ZEN prepare
+world-data regional-door prepare
+character regional-prepare
+placed-items regional-prepare
+world ADDONWORLD.ZEN
+wait 1500
+world-check ADDONWORLD.ZEN
+world-data regional-door prepare
+character regional-prepare
+placed-items regional-prepare
+modui save 2
+wait 2100
+modui save 2
+wait 2100
+modui save 2
+wait 2100
+stop

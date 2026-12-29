@@ -12,6 +12,9 @@
 //      - Real `Npc::onNoHealth` death triggers `loot.roll` spawning `ItMiSwordraw` (quality=0.85) on corpse.
 //      - Real `evaluateItemTooltip` + `Gothic::onShowModPanel`/`onCloseModPanel` round-trip.
 
+#ifdef INVENTORY_NETWORK
+#include "inventory_network.h"
+#endif
 #include "commandline.h"
 #include "game/gamerules.h"
 #include "game/gamesession.h"
@@ -164,6 +167,186 @@ void testEmberCombatHeadless() {
           "close panel action must close active panel");
 
   std::puts("PASS: Headless Phase 4 ember_combat (damage, combat_hit, spell, loot, tooltip, panel)");
+  }
+
+// One shared chest represented by a stock-holding actor in the headless world.
+// Only the server maps authenticated participants to actors and target handles.
+void testSharedPickupRetry() {
+  const auto dir = repoRoot() / "Jivat/tests/inventory";
+  constexpr auto item = "gothic:itmw_1h_sword_01";
+  std::string err;
+  std::vector<std::string> warnings;
+  auto load = [&](modkit::ModHost& host, modkit::ContentRegistry& reg) {
+    ItemRecord sword{};
+    sword.name = "Sword";
+    require(reg.registerStockItem(item, 1001, sword, err), err);
+    require(host.loadFromDirectory(dir, reg, warnings, err), err);
+    };
+  modkit::ContentRegistry reg;
+  modkit::ModHost host;
+  load(host, reg);
+  modkit::HeadlessWorldAdapter world(reg);
+  const auto chest = world.addActor("SHARED_CHEST");
+  const auto first = world.addActor("FIRST", true);
+  const auto second = world.addActor("SECOND");
+  modkit::ItemInstanceProps props;
+  props.unique = true;
+  props.custom["serial"] = std::string("blade-17");
+  world.giveItem(chest, item, 1, props);
+  world.modifyGold(first, 10);
+  world.modifyGold(second, 50);
+
+  bool locked = false;
+  bool online[] = {true,true};
+  auto serialOf = [&](modkit::EntityId source) -> std::string {
+    for(const auto& stack:world.findActor(source)->inventory) {
+      if(stack.canonicalId!=item || !stack.props || !stack.props->unique)
+        continue;
+      const auto it = stack.props->custom.find("serial");
+      if(it!=stack.props->custom.end() && std::holds_alternative<std::string>(it->second))
+        return std::get<std::string>(it->second);
+      }
+    return {};
+    };
+  auto command = [&](modkit::ModHost& server, uint32_t id, const std::string& request) -> std::string {
+    if(id<1 || id>2 || !online[id-1])
+      return "denied";
+    const auto actor = id==1 ? first : second;
+    const auto peer = id==1 ? second : first;
+    if(request=="self")
+      return std::to_string(world.itemCount(actor,item)) + "/" + std::to_string(world.goldCount(actor)) + "/" + serialOf(actor);
+    // The scenario uses a one-byte sequence and a closed set of operations.
+    if(request.size()<3 || request[0]<'1' || request[0]>'9' || request[1]!='/')
+      return "invalid";
+    const auto action = request.substr(2);
+    const bool container = action=="open" || action=="take";
+    const bool buy = action.size()==5 && action.starts_with("buy:") && action[4]>='1' && action[4]<='9';
+    if(!container && !buy && action!="offer")
+      return "invalid";
+    const auto* a = world.findActor(actor);
+    const auto* target = world.findActor(container ? chest : peer);
+    const auto serial = serialOf(container ? chest : (buy ? peer : actor));
+    const auto dx = a->pose.x-target->pose.x;
+    const auto dy = a->pose.y-target->pose.y;
+    const auto dz = a->pose.z-target->pose.z;
+    server.stateStore().erase("pickup", "reply");
+    server.emitEvent(world, {"pickup:command", {
+      {"participant",int64_t(id)}, {"sequence",int64_t(request[0]-'0')}, {"action",action},
+      {"actor",int64_t(actor.raw)}, {"chest",int64_t(chest.raw)}, {"peer",int64_t(peer.raw)},
+      {"alive",!a->dead && !a->unconscious && !target->dead && !target->unconscious},
+      {"peer_online",online[2-id]}, {"distance2",double(dx*dx+dy*dy+dz*dz)},
+      {"access",a->guild==target->guild}, {"locked",locked}, {"serial",serial}
+      }});
+    const auto reply = server.stateStore().get("pickup", "reply");
+    require(reply.has_value(), "missing inventory receipt for " + request);
+    return std::get<std::string>(*reply);
+    };
+
+  world.findActor(first)->pose.x = 201;
+  require(command(host,1,"6/open")=="far", "out of reach");
+  world.findActor(first)->pose.x = 100;
+  world.findActor(first)->guild = 1;
+  require(command(host,1,"7/open")=="denied", "access check");
+  world.findActor(first)->guild = 0;
+  locked = true;
+  require(command(host,1,"8/open")=="locked", "locked chest");
+  locked = false;
+  require(command(host,1,"9/take")=="closed", "pickup without opening");
+  world.findActor(second)->unconscious = true;
+  require(command(host,2,"7/open")=="inactive", "incapacitated actor");
+  world.findActor(second)->unconscious = false;
+  require(command(host,2,"1/self:1")=="invalid", "foreign inventory selector");
+#ifdef INVENTORY_NETWORK
+  InventoryLink link;
+  auto handle = [&](uint32_t id,const std::string& req) { return command(host,id,req); };
+  auto leave = [&](uint32_t id) {
+    link.disconnect(id);
+    online[id-1] = false;
+    host.emitEvent(world, {"pickup:leave", {{"participant",int64_t(id)},
+                    {"actor",int64_t(id==1 ? first.raw : second.raw)}}});
+    };
+  auto join = [&](uint32_t id) {
+    link.reconnect(id);
+    online[id-1] = true;
+    };
+  auto record = [&](const char* stage, int expectedSeller) {
+    host.stateStore().erase("pickup","seller");
+    host.emitEvent(world, {"pickup:inspect",{}});
+    const auto lease = host.stateStore().get("pickup","seller");
+    require(lease.has_value(), "missing reservation observation");
+    const auto owner = std::get<int64_t>(*lease);
+    const int seller = owner==0 ? 0 : (owner==int64_t(first.raw) ? 1 : 2);
+    require(seller==expectedSeller, "wrong reservation");
+    const auto c = world.itemCount(chest,item), a = world.itemCount(first,item), b = world.itemCount(second,item);
+    const auto x = world.goldCount(first), y = world.goldCount(second);
+    require(c+a+b==1 && x+y==60, "item or gold conservation");
+    const auto& stack = world.findActor(c ? chest : (a ? first : second))->inventory.at(0);
+    require(stack.props && stack.props->unique && stack.props->custom==props.custom, "lost sword identity");
+    std::cout << "M8 " << stage << " " << c << " " << a << " " << b << " " << x << " " << y << " " << seller << std::endl;
+    };
+  using Batch = std::array<std::string,3>;
+  record("start",0);
+  require(link.round({"1/open","1/open","1/open"},handle)==Batch{"opened","opened","denied"}, "shared open");
+  record("open",0);
+  const Batch take{"2/take","2/take","2/take"};
+  require(link.round(take,handle)==Batch{"taken","empty","denied"}, "simultaneous pickup");
+  require(link.round({"self","self","self"},handle)==Batch{"1/10/blade-17","0/50/","denied"}, "pickup balances");
+  record("take",0);
+  require(link.round(take,handle)==Batch{"taken","empty","denied"}, "pickup replay");
+  require(link.round({"2/open","self","self"},handle)==Batch{"conflict","0/50/","denied"}, "sequence conflict");
+  record("repeat",0);
+#else
+  for(uint32_t id:{1u,2u})
+    require(command(host,id,"1/open")=="opened", "shared open");
+  require(command(host,1,"2/take")=="taken" && command(host,2,"2/take")=="empty", "simultaneous pickup");
+#endif
+  require(world.itemCount(chest,item)==0 && world.itemCount(first,item)==1 && world.itemCount(second,item)==0,
+          "only one participant may receive the last item");
+
+  // Restore both ledgers and retry against a restocked chest. Neither result may change.
+  modkit::ContentRegistry restoredRegistry;
+  modkit::ModHost restored;
+  load(restored,restoredRegistry);
+  require(restored.stateStore().deserializeModJson("pickup", host.stateStore().serializeModJson("pickup"), err), err);
+  require(restored.stateStore().deserializeOnceJson(host.stateStore().serializeOnceJson(), err), err);
+  // Reopen on the original world with a fresh sequence. The two old requests must bypass today's state.
+  auto refill = props;
+  refill.custom["serial"] = std::string("blade-18");
+  world.giveItem(chest,item,1,refill);
+  for(uint32_t id:{1u,2u})
+    require(command(restored,id,"5/open")=="opened", "reopen after restore");
+  require(command(restored,2,"2/take")=="empty" && command(restored,1,"2/take")=="taken", "persisted replies");
+  require(world.itemCount(chest,item)==1 && world.itemCount(first,item)==1 && world.itemCount(second,item)==0,
+          "replaying a pickup must not consume the restocked item");
+  require(world.consumeItem(chest,item,1,std::nullopt,std::nullopt), "remove restock");
+#ifdef INVENTORY_NETWORK
+  require(link.round({"3/offer","",""},handle)[0]=="reserved", "reserve sword");
+  record("reserve",1);
+  const auto uid = world.findActor(first)->inventory.at(0).uid;
+  require(world.setItemProps(first,uid,refill), "replace offered sword");
+  require(link.round({"","6/buy:3",""},handle)[1]=="changed", "reservation must bind the exact sword");
+  require(world.setItemProps(first,uid,props), "restore offered sword");
+  leave(1);
+  record("disconnect",0);
+  join(1);
+  require(link.round({"3/offer","3/buy:3",""},handle)==Batch{"reserved","expired",""}, "expired reservation");
+  require(link.round({"4/offer","",""},handle)[0]=="reserved", "reserve after disconnect");
+  world.findActor(second)->pose.x = 400;
+  require(link.round({"","8/buy:4",""},handle)[1]=="far", "check distance again at acceptance");
+  world.findActor(second)->pose.x = 0;
+  require(link.round({"","4/buy:4",""},[&](uint32_t id,const std::string& request) {
+    require(handle(id,request)=="sold", "trade commit");
+    return std::string{};
+    })==Batch{}, "lost trade acknowledgement");
+  record("trade",0);
+  leave(2);
+  join(2);
+  require(link.round({"","4/buy:4",""},handle)[1]=="sold", "lost reply after reconnect");
+  record("reconnect",0);
+  require(link.round({"self","self","self"},handle)==Batch{"0/30/","1/30/blade-17","denied"}, "private balances");
+  record("private",0);
+#endif
+  std::puts("PASS: shared pickup and persisted receipts after lost replies");
   }
 
 void testSyncHookIsolationAndMicrobench() {
@@ -696,6 +879,7 @@ void testLiveWorldPhase4(const char* gameDir) {
 
 int main(int argc, const char** argv) {
   testEmberCombatHeadless();
+  testSharedPickupRetry();
   testSyncHookIsolationAndMicrobench();
   testProtectedPhase4ArgsAndMetamethodResults();
   if(argc == 3 && std::string_view(argv[1]) == "--world") {

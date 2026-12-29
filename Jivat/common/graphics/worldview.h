@@ -27,6 +27,7 @@
 #include "watersolver.h"
 #include "landscapeseamfield.h"
 #include "waterfallstream.h"
+#include "graphics/waterfalls.h"
 #include "riverflow.h"
 #include "graphics/grass/grassauto.h"
 #include "graphics/grass/grassbend.h"

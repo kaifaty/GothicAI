@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-#include "graphics/watermaterial.h"
+#include "graphics/watermaterialswitch.h"
 #include "utils/fileext.h"
 
 // Baked 3D ST-FLIP water velocity fields for Jolt buoyancy and character swimming currents

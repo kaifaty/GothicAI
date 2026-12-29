@@ -1,10 +1,12 @@
 #include "material.h"
+#include "graphics/waterfalls.h"
 #include "graphics/aquaticflora.h"
 #include "graphics/eyeshader.h"
 #include "graphics/foliageauto.h"
 #include "graphics/hearthfire.h"
 #include "graphics/riverflow.h"
 #include "graphics/skinsss.h"
+#include "graphics/watermaterial.h"
 #include "graphics/windowauto.h"
 
 #include "utils/parser.h"

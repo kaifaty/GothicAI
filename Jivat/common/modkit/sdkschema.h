@@ -19,6 +19,8 @@ export type EntityId = number
 export type ItemUid = number
 export type PlacementComponents = { model: string?, collision: string?, mass_kg: number? }
 export type EntityPlacement = { id: string, kind: "entity", world_id: string, pos: { number }, components: PlacementComponents }
+export type StateScope = "world" | "party" | "player" | "object"
+export type ParticipantContext = { player: number, party: number?, actor: EntityId, object: EntityId? }
 export type PropScalar = number | boolean | string
 export type Vec3 = { x: number, y: number, z: number }
 export type EntityPose = { x: number, y: number, z: number, yaw: number }
@@ -250,6 +252,8 @@ export type TxContext = {
   modify_gold: (self: TxContext, entity: EntityId, delta: number) -> boolean,
   add_xp: (self: TxContext, entity: EntityId, amount: number) -> boolean,
   modify_attr: (self: TxContext, entity: EntityId, attr: string, delta: number) -> boolean,
+  set_scoped: (self: TxContext, scope: StateScope, key: string, value: PropScalar) -> (),
+  notify: (self: TxContext, player: number, event: string, value: PropScalar) -> (),
   set_state: (self: TxContext, key: string, value: PropScalar) -> (),
   once: (self: TxContext, key: string, fn: () -> ()) -> boolean,
   emit_event: (self: TxContext, event_name: string, payload: { [string]: PropScalar }?) -> (),
@@ -662,11 +666,14 @@ declare world: {
 }
 
 declare state: {
+  get_scoped: (scope: StateScope, key: string) -> PropScalar?,
   get: (key: string) -> PropScalar?,
   set: (key: string, value: PropScalar) -> (),
 }
 
 declare query: {
+  participant: () -> ParticipantContext?,
+  -- Zero unless exactly one actor is controlled. Never use as sender identity.
   hero_id: () -> EntityId,
   item_count: (entity: EntityId, item_id: string) -> number,
   gold: (entity: EntityId) -> number,
@@ -887,6 +894,27 @@ Runtime status-effect API (backed by `StatusEffectSystem` and declarative `data/
 Reads/writes persistent scalar mod state saved under `mods/state/<mod_id>.json` in component saves.
 
 ### `query.*`
+A server handler can call `query.participant()` for a fresh table with `player`, optional `party`, controlled `actor` and optional target `object`. Ordinary events, including nested broadcasts, return nil. Only the host binds a live input source to the actor, group and authorized target. Ignore identity fields in the payload.
+
+Use `state.get_scoped(scope, key)` and `tx:set_scoped(scope, key, scalar)` inside participant handlers. The only scopes are `world` (shared in the save), `party`, `player` and `object`. Missing values return nil. An unavailable context, absent group or target, or explicit ID in the scope raises an error. Legacy keys remain separate and `tx:once` remains save-wide per package. Old saves start with empty scopes. Older engines do not preserve scoped data when resaving.
+
+`tx:notify(player, event, scalar)` delivers an event with a `value` field to the sender or a connected member of the same party after commit. Other recipients raise an error. This uses the host delivery callback, never the global event bus.
+
+```luau
+events.on("example:activate", function()
+  local c = assert(query.participant())
+  if c.object and not state.get_scoped("object", "used") then
+    assert(world.transaction(function(tx)
+      tx:set_scoped("object", "used", true)
+      tx:set_scoped("player", "discovered", true)
+      tx:notify(c.player, "example:notice", "Discovered")
+    end))
+  end
+end)
+```
+
+`query.hero_id()` returns the sole controlled actor’s entity ID, or 0 if no actor or multiple actors are controlled. It does not identify the sender of a command.
+
 For compatibility with imported Gothic rules, `query.rules().crime.beliar_penalty` exposes the patched `hp_num`, `hp_den`, `min_hp` and `vfx` settings.
 
 Read-only queries: `query.hero_id()`, `query.item_count(entity, item_id)`, `query.gold(entity)`, `query.attr(entity, attr_name)`, `query.item_props(entity, item_uid)`, `query.item_id(entity, item_uid)`, `query.active_weapon(entity)`, `query.quest_status(quest_id)`, `query.reputation(faction_id)`, `query.has_fact(fact_id)`, `query.npc_by_symbol(symbol)`, `query.npc_symbol(entity)`, `query.entity_pos(entity)`, `query.entities_in_radius(x, y, z, radius)`, `query.time_of_day()`, `query.world_id()`, `query.level(entity)`, `query.rules()`, `query.spell(id)`, `query.npc_archetype(id)`, `query.guild(entity)`, `query.is_player(entity)`, `query.is_dead(entity)`, `query.is_unconscious(entity)`, `query.talent(entity, talent_name)`, `query.npc_flag(entity [, flag_name])` (`boolean` for named flag, integer bitmask if omitted), `query.has_transform(entity)`, `query.chapter()`, `query.flag(flag_name)`, `query.knows_dialog([npc_symbol,] dialog_id)`, `query.string(id)`, `query.story_const(name)`, `query.npc_alive(symbol)`.

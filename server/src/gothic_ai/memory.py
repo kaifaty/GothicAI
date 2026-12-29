@@ -61,6 +61,8 @@ _WORDS = re.compile(r"\w+")
 _INF = (1 << 62) - 1
 _VEC_CACHE_MAX = 16_384
 _MATRIX_CACHE_MAX = 256
+_HOT_CACHE_MAX = 16_384
+_MISSING = object()
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS branches (
@@ -84,6 +86,7 @@ CREATE TABLE IF NOT EXISTS events (
     PRIMARY KEY (branch, seq)
 );
 CREATE INDEX IF NOT EXISTS events_by_npc ON events (branch, npc, seq);
+CREATE INDEX IF NOT EXISTS events_by_npc_kind ON events (branch, npc, kind, seq);
 CREATE TABLE IF NOT EXISTS vectors (
     hash  TEXT NOT NULL,
     model TEXT NOT NULL,
@@ -154,6 +157,7 @@ class MemoryStore:
         # who is one person under several script names: talks and sightings are read under all of them and
         # written under the current one; intents and chests stay with the name, they belong to its world
         self.identities = identities or Identities()
+        self._identities_ref = self.identities
         self._offload_io = str(path) != ":memory:"
         if self._offload_io:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -163,7 +167,12 @@ class MemoryStore:
         self._embedding_task: asyncio.Task[None] | None = None
         self._embedding_error_at = float("-inf")
         self._lock = threading.RLock()
+        self._own_tx_depth = 0
         self._lineages: dict[str, tuple[tuple[str, int, int], ...]] = {}
+        self._branch_heads: dict[str, int] = {}
+        self._no_facts_after: dict[str, int] = {}
+        self._has_history: OrderedDict[tuple[str, str], bool] = OrderedDict()
+        self._intents: OrderedDict[tuple[str, str], str | None] = OrderedDict()
         self._vec_cache: OrderedDict[tuple[str, str], np.ndarray] = OrderedDict()
         self._matrix_cache: OrderedDict[tuple[str, str, str], _SearchMatrix] = OrderedDict()
         self._db = sqlite3.connect(
@@ -185,6 +194,80 @@ class MemoryStore:
             self._db.execute("ALTER TABLE branches ADD COLUMN cow INTEGER NOT NULL DEFAULT 0")
         if "cow_seq" not in branch_cols:
             self._db.execute("ALTER TABLE branches ADD COLUMN cow_seq INTEGER NOT NULL DEFAULT 0")
+        self._tracked_changes = self._db.total_changes
+        self._data_version: int | None = self._read_data_version() if self._offload_io else None
+
+    def _read_data_version(self) -> int:
+        row = self._db.execute("PRAGMA data_version").fetchone()
+        return int(row[0]) if row else 0
+
+    def _clear_event_caches(self) -> None:
+        self._lineages.clear()
+        self._branch_heads.clear()
+        self._no_facts_after.clear()
+        self._has_history.clear()
+        self._intents.clear()
+        self._matrix_cache.clear()
+
+    def _invalidate_branch(self, branch: str) -> None:
+        self._lineages.pop(branch, None)
+        self._branch_heads.pop(branch, None)
+        self._no_facts_after.pop(branch, None)
+        for cache in (self._has_history, self._intents, self._matrix_cache):
+            stale = [key for key in cache if key[0] == branch]
+            for key in stale:
+                del cache[key]
+
+    def _external_tx(self) -> bool:
+        return self._db.in_transaction and self._own_tx_depth == 0
+
+    def _sync_db_state(self) -> tuple[int, int | None]:
+        """Detect raw SQL writes, open external transactions, WAL commits, and identities changes."""
+        if self.identities is not self._identities_ref:
+            self._identities_ref = self.identities
+            self._has_history.clear()
+            self._matrix_cache.clear()
+        if self._external_tx():
+            self._clear_event_caches()
+            self._tracked_changes = self._db.total_changes
+            if self._offload_io:
+                self._data_version = self._read_data_version()
+            return self._tracked_changes, self._data_version
+        changed = False
+        cur_changes = self._db.total_changes
+        if cur_changes != self._tracked_changes:
+            self._tracked_changes = cur_changes
+            changed = True
+        if self._offload_io:
+            cur_dv = self._read_data_version()
+            if cur_dv != self._data_version:
+                self._data_version = cur_dv
+                changed = True
+        if changed:
+            self._clear_event_caches()
+        return self._tracked_changes, self._data_version
+
+    def _can_cache(self, changes_before: int, dv_before: int | None) -> bool:
+        """Refuse to populate caches during an external transaction or if a WAL commit raced the read."""
+        if self._external_tx():
+            return False
+        if self._db.total_changes != changes_before:
+            self._tracked_changes = self._db.total_changes
+            self._clear_event_caches()
+            return False
+        if self._offload_io and self._own_tx_depth == 0:
+            cur_dv = self._read_data_version()
+            if cur_dv != dv_before:
+                self._data_version = cur_dv
+                self._clear_event_caches()
+                return False
+        return True
+
+    def _put_hot[K, V](self, cache: OrderedDict[K, V], key: K, value: V) -> None:
+        cache[key] = value
+        cache.move_to_end(key)
+        while len(cache) > _HOT_CACHE_MAX:
+            cache.popitem(last=False)
 
     def close(self) -> None:
         if self._embedding_task is not None:
@@ -229,7 +312,7 @@ class MemoryStore:
                     break
                 cur = parent
             slices = tuple(reversed(slices_rev))
-            if registered:
+            if registered and not self._external_tx():
                 self._lineages[branch] = slices
             return slices
 
@@ -252,10 +335,16 @@ class MemoryStore:
     def ensure_branch(self, branch: str, parent: str | None = None, parent_seq: int = 0) -> int:
         """Create the branch on first sight (copy-on-write from `parent`). Returns its head."""
         with self._lock:
-            if self._db.execute("SELECT 1 FROM branches WHERE id=?", (branch,)).fetchone():
-                return self.head(branch)
+            changes_before, dv_before = self._sync_db_state()
+            if branch in self._lineages or self._db.execute(
+                "SELECT 1 FROM branches WHERE id=?", (branch,)
+            ).fetchone():
+                return self._head_unlocked(branch, changes_before, dv_before)
+            cow_seq = 0
             with self._tx():
-                cow_seq = 0
+                changes_before, dv_before = self._sync_db_state()
+                if self._db.execute("SELECT 1 FROM branches WHERE id=?", (branch,)).fetchone():
+                    return self._head_unlocked(branch, changes_before, dv_before)
                 if parent:
                     if self._known(parent):
                         cow_seq = self._max_seq_up_to(parent, parent_seq)
@@ -268,15 +357,29 @@ class MemoryStore:
                     "VALUES (?,?,?,?,1,?)",
                     (branch, parent, parent_seq, time.time(), cow_seq),
                 )
-                self._lineages.pop(branch, None)
+            self._tracked_changes = self._db.total_changes
+            self._invalidate_branch(branch)
             return cow_seq
 
     async def aensure_branch(self, branch: str, parent: str | None = None, parent_seq: int = 0) -> int:
         """Non-blocking counterpart to `ensure_branch` for async callers."""
         return await asyncio.to_thread(self.ensure_branch, branch, parent, parent_seq)
 
+    def _head_unlocked(
+        self, branch: str, changes_before: int, dv_before: int | None
+    ) -> int:
+        cached = self._branch_heads.get(branch)
+        if cached is not None:
+            return cached
+        seq = self._max_seq_up_to(branch, _INF)
+        if self._can_cache(changes_before, dv_before):
+            self._branch_heads[branch] = seq
+        return seq
+
     def head(self, branch: str) -> int:
-        return self._max_seq_up_to(branch, _INF)
+        with self._lock:
+            changes_before, dv_before = self._sync_db_state()
+            return self._head_unlocked(branch, changes_before, dv_before)
 
     def _insert_message(
         self, branch: str, npc: str, role: Role, content: str, game_time: str | None = None
@@ -350,10 +453,74 @@ class MemoryStore:
                     covered[folded] = max(covered[folded], int(covers or 0))
         return covered
 
+    def has_history(self, branch: str, npc: str) -> bool:
+        """Whether `load(branch, npc)` would return any entries or a non-empty summary."""
+        with self._lock:
+            changes_before, dv_before = self._sync_db_state()
+            names = self.identities.names(npc)
+            key = (branch, "|".join(names))
+            cached = self._has_history.get(key)
+            if cached is not None:
+                self._has_history.move_to_end(key)
+                return cached
+            slices = self._lineage_slices(branch)
+            marks = _marks(names)
+            found_any = False
+            found_summary = False
+            for s_branch, lo, hi in reversed(slices):
+                row = self._db.execute(
+                    "SELECT kind FROM events "
+                    f"WHERE branch=? AND npc IN ({marks}) AND kind IN ('message', 'summary') "
+                    "AND seq>? AND seq<=? LIMIT 1",
+                    (s_branch, *names, lo, hi),
+                ).fetchone()
+                if row is not None:
+                    found_any = True
+                    if row[0] == "summary":
+                        found_summary = True
+                    break
+            if not found_any:
+                result = False
+            else:
+                if not found_summary:
+                    for s_branch, lo, hi in reversed(slices):
+                        if self._db.execute(
+                            "SELECT 1 FROM events "
+                            f"WHERE branch=? AND npc IN ({marks}) AND kind='summary' "
+                            "AND seq>? AND seq<=? LIMIT 1",
+                            (s_branch, *names, lo, hi),
+                        ).fetchone() is not None:
+                            found_summary = True
+                            break
+                if not found_summary:
+                    result = True
+                else:
+                    summary, covered = self._summaries(branch, names)
+                    if summary:
+                        result = True
+                    else:
+                        oldest = min(covered.values())
+                        wanted = " OR ".join("(npc=? AND seq>?)" for _ in names)
+                        result = False
+                        for s_branch, lo, hi in reversed(slices):
+                            if hi <= oldest:
+                                break
+                            if self._db.execute(
+                                "SELECT 1 FROM events "
+                                f"WHERE branch=? AND kind='message' AND seq<=? AND ({wanted}) LIMIT 1",
+                                (s_branch, hi, *(v for n in names for v in (n, max(lo, covered[n])))),
+                            ).fetchone() is not None:
+                                result = True
+                                break
+            if self._can_cache(changes_before, dv_before):
+                self._put_hot(self._has_history, key, result)
+            return result
+
     def load(self, branch: str, npc: str) -> NpcMemory:
         mem = NpcMemory()
-        names = self.identities.names(npc)
         with self._lock:
+            changes_before, dv_before = self._sync_db_state()
+            names = self.identities.names(npc)
             slices = self._lineage_slices(branch)
             mem.summary, covered = self._summaries(branch, names)
             mem.summary_seq = max(covered.values())
@@ -373,26 +540,41 @@ class MemoryStore:
                 collected.extend(rows)
                 remaining -= len(rows)
             mem.entries = [Entry(int(seq), role, content) for seq, role, content in reversed(collected)]
-            mem.intent = self.intent(branch, npc)
+            mem.intent = self._intent_unlocked(branch, npc, changes_before, dv_before)
         return mem
 
     async def aload(self, branch: str, npc: str) -> NpcMemory:
         """Non-blocking counterpart to `load` for async callers."""
         return await asyncio.to_thread(self.load, branch, npc)
 
+    def _intent_unlocked(
+        self, branch: str, npc: str, changes_before: int, dv_before: int | None
+    ) -> str | None:
+        key = (branch, npc)
+        cached = self._intents.get(key, _MISSING)
+        if cached is not _MISSING:
+            self._intents.move_to_end(key)
+            return cached  # type: ignore[return-value]
+        result: str | None = None
+        for s_branch, lo, hi in reversed(self._lineage_slices(branch)):
+            row = self._db.execute(
+                "SELECT content FROM events "
+                "WHERE branch=? AND npc=? AND kind='intent' AND seq>? AND seq<=? "
+                "ORDER BY seq DESC LIMIT 1",
+                (s_branch, npc, lo, hi),
+            ).fetchone()
+            if row:
+                result = row[0]
+                break
+        if self._can_cache(changes_before, dv_before):
+            self._put_hot(self._intents, key, result)
+        return result
+
     def intent(self, branch: str, npc: str) -> str | None:
         """The npc's latest intent (JSON), if it ever had one in this branch."""
         with self._lock:
-            for s_branch, lo, hi in reversed(self._lineage_slices(branch)):
-                row = self._db.execute(
-                    "SELECT content FROM events "
-                    "WHERE branch=? AND npc=? AND kind='intent' AND seq>? AND seq<=? "
-                    "ORDER BY seq DESC LIMIT 1",
-                    (s_branch, npc, lo, hi),
-                ).fetchone()
-                if row:
-                    return row[0]
-            return None
+            changes_before, dv_before = self._sync_db_state()
+            return self._intent_unlocked(branch, npc, changes_before, dv_before)
 
     def queue_embeddings(self, branch: str, npc: str) -> None:
         """Encode an npc's missing lines in the background, including inherited history."""
@@ -424,8 +606,9 @@ class MemoryStore:
             self._embedding_task = None
 
     def _missing_backfill_texts(self, branch: str, npc: str, model: str, dim: int) -> list[str]:
-        names = self.identities.names(npc)
         with self._lock:
+            self._sync_db_state()
+            names = self.identities.names(npc)
             rows: list[tuple[str, str]] = []
             for s_branch, lo, hi in self._lineage_slices(branch):
                 rows.extend(
@@ -495,11 +678,14 @@ class MemoryStore:
 
     def _store_vectors(self, pairs: list[tuple[str, np.ndarray]], model: str) -> dict[str, np.ndarray]:
         encoded = [(key, vec.astype("<f2")) for key, vec in pairs]
-        with self._tx():
-            self._db.executemany(
-                "INSERT OR REPLACE INTO vectors (hash, model, vec) VALUES (?,?,?)",
-                [(key, model, half.tobytes()) for key, half in encoded],
-            )
+        with self._lock:
+            with self._tx():
+                self._sync_db_state()
+                self._db.executemany(
+                    "INSERT OR REPLACE INTO vectors (hash, model, vec) VALUES (?,?,?)",
+                    [(key, model, half.tobytes()) for key, half in encoded],
+                )
+            self._tracked_changes = self._db.total_changes
             cached: dict[str, np.ndarray] = {}
             for key, half in encoded:
                 cached[key] = self._put_vec_cache(model, key, half.astype(np.float32))
@@ -516,8 +702,9 @@ class MemoryStore:
     def _get_matrix(
         self, branch: str, npc: str, model: str, before_seq: int, scan_limit: int, dim: int
     ) -> _SearchMatrix | None:
-        key = (branch, self._person(npc), model)
         with self._lock:
+            self._sync_db_state()
+            key = (branch, self._person(npc), model)
             entry = self._matrix_cache.get(key)
             if (
                 entry is not None
@@ -567,10 +754,11 @@ class MemoryStore:
         )
         cache_key = (branch, self._person(npc), model)
         with self._lock:
-            self._matrix_cache[cache_key] = entry
-            self._matrix_cache.move_to_end(cache_key)
-            while len(self._matrix_cache) > _MATRIX_CACHE_MAX:
-                self._matrix_cache.popitem(last=False)
+            if not self._external_tx():
+                self._matrix_cache[cache_key] = entry
+                self._matrix_cache.move_to_end(cache_key)
+                while len(self._matrix_cache) > _MATRIX_CACHE_MAX:
+                    self._matrix_cache.popitem(last=False)
         return entry
 
     def _invalidate_matrix(self, branch: str, person: str) -> None:
@@ -627,10 +815,11 @@ class MemoryStore:
     def _search_rows(self, branch: str, npc: str, before_seq: int) -> list[tuple]:
         if before_seq <= 0:
             return []
-        names = self.identities.names(npc)
         collected: list[tuple] = []
         remaining = SEARCH_SCAN
         with self._lock:
+            self._sync_db_state()
+            names = self.identities.names(npc)
             for s_branch, lo, hi in reversed(self._lineage_slices(branch)):
                 if remaining <= 0:
                     break
@@ -674,6 +863,7 @@ class MemoryStore:
     def _slice_contents(self, branch: str, kind: str, names: tuple[str, ...] = ()) -> list[str]:
         out: list[str] = []
         with self._lock:
+            self._sync_db_state()
             for s_branch, lo, hi in self._lineage_slices(branch):
                 if not names:
                     rows = self._db.execute(
@@ -713,23 +903,32 @@ class MemoryStore:
 
     def facts(self, branch: str) -> list[str]:
         """The branch's facts, oldest first (inherited ones included)."""
-        return self._slice_contents(branch, "fact")
+        return self._slice_contents(branch, "fact", (PATCHES,))
 
     def facts_since(self, branch: str, seq: int) -> list[tuple[int, str]]:
         """The branch's facts after `seq`, oldest first, with their seq: what a reader that has the facts up
         to `seq` lacks (seqs only grow on a branch, and CoW slices skip already-read ancestors)."""
         out: list[tuple[int, str]] = []
         with self._lock:
+            changes_before, dv_before = self._sync_db_state()
+            if (cached := self._no_facts_after.get(branch)) is not None and seq >= cached:
+                return []
             for s_branch, lo, hi in self._lineage_slices(branch):
                 if hi <= seq:
                     continue
                 lower = max(lo, seq)
                 rows = self._db.execute(
                     "SELECT seq, content FROM events "
-                    "WHERE branch=? AND kind='fact' AND seq>? AND seq<=? ORDER BY seq",
-                    (s_branch, lower, hi),
+                    "WHERE branch=? AND npc=? AND kind='fact' AND seq>? AND seq<=? ORDER BY seq",
+                    (s_branch, PATCHES, lower, hi),
                 ).fetchall()
                 out.extend((int(s), content) for s, content in rows)
+            if self._can_cache(changes_before, dv_before):
+                if out:
+                    self._no_facts_after[branch] = out[-1][0]
+                else:
+                    prev = self._no_facts_after.get(branch)
+                    self._no_facts_after[branch] = seq if prev is None else min(prev, seq)
         return out
 
     async def afacts_since(self, branch: str, seq: int) -> list[tuple[int, str]]:
@@ -740,6 +939,7 @@ class MemoryStore:
         """Achievement and ending facts with original recording times, including inherited history."""
         out: list[tuple[int, float, str]] = []
         with self._lock:
+            self._sync_db_state()
             for s_branch, lo, hi in self._lineage_slices(branch):
                 rows = self._db.execute(
                     "SELECT seq, created, content FROM events "
@@ -761,6 +961,7 @@ class MemoryStore:
         chapter = None
         day = None
         with self._lock:
+            self._sync_db_state()
             for s_branch, lo, hi in reversed(self._lineage_slices(branch)):
                 if lo >= seq:
                     continue
@@ -769,10 +970,10 @@ class MemoryStore:
                     row = self._db.execute(
                         "SELECT CASE WHEN json_extract(content, '$.fact')='chapter' "
                         "THEN json_extract(content, '$.value') ELSE json_extract(content, '$.chapter') END "
-                        "FROM events WHERE branch=? AND kind='fact' AND seq>? AND seq<=? "
+                        "FROM events WHERE branch=? AND npc=? AND kind='fact' AND seq>? AND seq<=? "
                         "AND (json_extract(content, '$.fact')='chapter' "
                         "OR json_extract(content, '$.chapter') IS NOT NULL) ORDER BY seq DESC LIMIT 1",
-                        (s_branch, lo, upper),
+                        (s_branch, PATCHES, lo, upper),
                     ).fetchone()
                     if row is not None and row[0] is not None:
                         chapter = row[0]
@@ -795,11 +996,12 @@ class MemoryStore:
 
     def patches(self, branch: str) -> list[str]:
         """The story graph changes of the branch, oldest first (inherited ones included)."""
-        return self._slice_contents(branch, "patch")
+        return self._slice_contents(branch, "patch", (PATCHES,))
 
     def branches(self) -> list[BranchInfo]:
         # Separate NPC ranges let the events_by_npc index skip '*' facts and patches.
         with self._lock:
+            self._sync_db_state()
             branch_rows = self._db.execute(
                 "SELECT id, parent, parent_seq, created, cow_seq FROM branches ORDER BY created"
             ).fetchall()
@@ -836,13 +1038,23 @@ class MemoryStore:
         covers: int | None,
         game_time: str | None,
     ) -> int:
-        with self._tx():
-            seq = self.head(branch) + 1
-            self._db.execute(
-                "INSERT INTO events (branch, seq, npc, kind, role, content, covers, game_time, created) "
-                "VALUES (?,?,?,?,?,?,?,?,?)",
-                (branch, seq, npc, kind, role, content, covers, game_time, time.time()),
-            )
+        with self._lock:
+            with self._tx():
+                changes_before, dv_before = self._sync_db_state()
+                seq = self._head_unlocked(branch, changes_before, dv_before) + 1
+                self._db.execute(
+                    "INSERT INTO events (branch, seq, npc, kind, role, content, covers, game_time, created) "
+                    "VALUES (?,?,?,?,?,?,?,?,?)",
+                    (branch, seq, npc, kind, role, content, covers, game_time, time.time()),
+                )
+            self._tracked_changes = self._db.total_changes
+            self._branch_heads[branch] = seq
+            if kind == "fact":
+                self._no_facts_after.pop(branch, None)
+            elif kind == "intent":
+                self._put_hot(self._intents, (branch, npc), content)
+            elif kind in ("message", "summary"):
+                self._has_history.pop((branch, self._person(npc)), None)
         return seq
 
     def _known(self, branch: str) -> bool:
@@ -856,27 +1068,33 @@ class MemoryStore:
             )
 
     def _tx(self) -> _Transaction:
-        return _Transaction(self._db, self._lock)
+        return _Transaction(self)
 
 
 class _Transaction:
-    def __init__(self, db: sqlite3.Connection, lock: threading.RLock) -> None:
-        self._db = db
-        self._lock = lock
+    def __init__(self, store: MemoryStore) -> None:
+        self._store = store
 
     def __enter__(self) -> None:
-        self._lock.acquire()
+        self._store._lock.acquire()
         try:
-            self._db.execute("BEGIN IMMEDIATE")
+            self._store._db.execute("BEGIN IMMEDIATE")
+            self._store._own_tx_depth += 1
         except BaseException:
-            self._lock.release()
+            self._store._lock.release()
             raise
 
     def __exit__(self, exc_type, *_exc) -> None:
         try:
-            self._db.execute("ROLLBACK" if exc_type else "COMMIT")
+            self._store._own_tx_depth -= 1
+            if exc_type is not None:
+                self._store._clear_event_caches()
+                self._store._db.execute("ROLLBACK")
+                self._store._tracked_changes = self._store._db.total_changes
+            else:
+                self._store._db.execute("COMMIT")
         finally:
-            self._lock.release()
+            self._store._lock.release()
 
 
 def _rank_recollections(

@@ -24,6 +24,10 @@ include(../../Jivat/cmake/BaseRuntime.cmake)
 include(../../Jivat/cmake/VideoImport.cmake)
 add_subdirectory(../../Jivat/ai_bridge/storygraph storygraph EXCLUDE_FROM_ALL)
 endif()
+if(MSVC)
+  # The game forces mainCRTStartup. Let the console linker select main or wmain for each tool.
+  string(REPLACE "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup" "" CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS}")
+endif()
 add_executable(gothic2-import EXCLUDE_FROM_ALL ../../converters/gothic2/main.cpp
   ../../sdk/content/native/common/game/definitions/nativebasecatalog.cpp)
 target_include_directories(gothic2-import SYSTEM PRIVATE ../../sdk/content/native/lib/rapidjson/include)

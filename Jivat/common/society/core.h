@@ -8,9 +8,12 @@
 namespace Society {
 namespace detail {
 
+void creditCounter(Sim&,Time until);
+void sampleCounter(Sim&);
 void expireFood(Sim&);
 FoodUnit takeFood(Sim&,FoodStore,uint32_t);
 void addFood(Sim&,FoodStore,uint32_t,FoodUnit,int count=1);
+void addPayRation(Sim&,uint32_t worker,FoodUnit);
 void moveFood(Sim&,FoodStore,uint32_t,FoodStore,uint32_t,int count=1,int yield=1);
 void checkTravelerFood(const Sim&,const Traveler&);
 
@@ -193,6 +196,9 @@ struct HouseholdPlan {
   double adjust(const Option& o, bool workOption=false) const;
   };
 HouseholdPlan householdPlan(const Sim& sim, uint32_t npc);
+bool canCook(const Sim&, uint32_t npc, uint32_t point, Time travel);
+void beginCooking(Sim&, uint32_t npc, Time travel);
+void finishCooking(Sim&, uint32_t npc, bool completed);
 int32_t bestSupplyBid(const Sim& sim, uint32_t npc, bool tools);
 double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const double* levels, size_t nNeeds,
                          const double* decay = nullptr);

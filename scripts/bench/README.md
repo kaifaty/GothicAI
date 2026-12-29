@@ -2,6 +2,28 @@
 
 ## How it works now
 
+[Regional save](regional-save.bench) and [restore](regional-restore.bench) exercise
+a door, an NPC, a relocated pickup and a deleted object in Khorinis and Jharkendar.
+Use the same stock base for both runs. In the first working directory the bench
+records the selected entity IDs and expected values outside the slot. Copy those
+files into the second working directory before starting the game.
+
+```sh
+export BENCH_HOST=local
+scripts/bench.sh scripts/bench/regional-save.bench "$A"
+mkdir -p "$B/run"
+cp "$A"/run/regional-*.txt "$B/run/"
+SAVE="$A/run/world-components/save_slot_2.sav" scripts/bench.sh scripts/bench/regional-restore.bench "$B"
+```
+
+Run both commands on the same host with fresh absolute output paths. The bench
+stages the sibling block directory. Check matching door keys and entity IDs in
+`world_data_door`, one surviving pickup UID in `placed_items_regional`, and the
+original NPC with strength increased by seven in `regional_npc`. The two
+`regional_story` events must show one journal entry and one note. The game log
+reports `[bench] slot` milliseconds from save or load request through the
+completion callback, including preview capture on save.
+
 [jharkendar-portal](jharkendar-portal.bench) enters the stock change-level volume behind the temple gate. Run in a window with the paired pass and stock story. Copy the resulting `session-jharkendar.sav` to an isolated slot and start [jharkendar-portal-return](jharkendar-portal-return.bench) with that slot in a new process. Verify both journal entries and a repeat visit. These scenarios bypass the puzzle.
 
 [teleport-streaming](teleport-streaming.bench) exercises a NEWWORLD portal, player AI transfer and seaport rune. `teleport gate physics` and `teleport gate view` hold independent readiness checks. Use `failure` for a failed read or `open` to release. Put the gate first when restoring an in-flight save. `teleport check away` and `teleport check here [waypoint]` assert body, spatial visibility and health. See [stage 8](../../reports/engine/2026-12-18-physics-streaming/stage-8.md) for the save cycle.
@@ -1240,6 +1262,8 @@ game when it is done (`KEEP=1` keeps it open). Anything not listed is passed to 
 | `still <npc\|player> [off]` | hit, it neither stumbles nor flinches: a target that keeps its pose (as its zones were dumped) |
 | `dodge [<npc>] back\|left\|right\|forward\|none [before <attacker> <ms>]` | the melee dodge (`[GAME] melee_dodge`, `Npc::meleeDodge`) that way relative to its facing, now, or as the attacker's next blow comes within `<ms>` of its contact (`Pose::nextMeleeContact`, 8 s at most); `bench.log`: `melee dodge <npc>: <way>, armour <class>, <move> <animation> [(no <missing>)], cost <n>, window <a>-<b> ms` or why there is none, and `... hit by <npc> at <ms> ms of <move> <a>-<b> ms: did not pass` for a blow, arrow or spell inside the window. `melee-dodge.bench`: the four ways by the dodge key, then by the jump key (the default binding; with the strafe and the turn key), one under the bandit's blow, medium and heavy armour; the same file with `MELEE_DODGE=0` checks the flag off (`tap jump` jumps: `anims` logs `bs=8`) |
 | `aimat <npc\|nearest> [head\|body\|limb\|leg] [raw]`, `aimat <x> <y> <z>`, `aimat ahead [dist] [height]`, `aimat off` | the manual aim aims at the middle of that zone of the npc (every frame) or at a point, instead of the mouse; the hero faces it. Over it by the drop of the arrow at full draw, as an archer holds over (`raw`: right at it). `limb` is the middle of all the limbs, which lies inside the trunk; `leg`: the limb capsules below the knees. A last word `mouse`: as the player does, the game's camera turns so that the center of the screen falls on it, the hero turned with the camera, and the shot goes from the center of the screen (the game's own aim: what the camera sees, the lean by where the hero looks) |
+| `aim across <front> <behind>` | with the bow raised: aims at a point where the line of the sight and of the arrow both meet the `front` npc before the `behind` one, whose middle is nearer; says how far behind it is, or `no such line` and leaves the aim as it was. After `aimat ... mouse` it goes on turning the game's camera, otherwise it aims from the head |
+| `aim order`, `aim marks` | `aim order sight\|arrow`: everybody on the line with the zone, its distance and that of the middle of the body, the wall, who is `first`, whom the order `by middles` (before #2583) would take, whom the game has `taken`; then the npc in focus, looked for again on the same poses, and the one the step began with. `aim marks`: pushes and stuck arrows of everybody within 10 m so far. In flight `arrow meets <npc>: <zone> at <cm>, by <npc>` names each one on the step of a precise arrow. `aim-order.bench`: two people on the line, bow and crossbow |
 | `open [dist cm]` | how far it is open around the hero at head height and at the knees every 15 degrees from the facing: where to put a target |
 | `volley <shots> [hold ms] [draw 0..1] [jitter ms]` | shots by hand in a row: press `action`, draw that far (1: full), hold (up to `jitter` longer at random: the sway is a function of time), release, wait for the next arrow; every arrow is in the log (`arrow shot: ..., by <npc>`, `arrow hit <npc>: <zone>, hp a -> b, draw, flew, at, by <npc>` or `arrow missed: ..., by <npc>`). With an NPC aim target, `aim zone ... hero ... target ...` records the aim point and both root positions in cm at each release. `volley phase` notes add press, draw-limit, release and reload-end positions and animation names; `shot pose` records the real projectile release. |
 | *(log)* | the dice of npc shots: `dice shot: by <npc> at <target>`, `arrow dice <victim>: dist <cm> path <cm> talent <%> chance <%> roll <0..99>, hit\|miss, by <npc>`; every blow: `damage <victim>: raw <n> zone <z> k <x> prot <n> net <n> hit 0\|1, hp <n>, precise\|dice\|melee\|spell, by <npc> stun_bonus <x>`; every note also in `events.jsonl` (`kind: note`, with the time) |
@@ -1287,7 +1311,8 @@ game when it is done (`KEEP=1` keeps it open). Anything not listed is passed to 
 | `gi-decay.bench` | how the light of `-gi 1` dies out in the chains of probes: the plank hut and the bandit cave of `gi-clips` (views `hut-night-1`, `cave-night-1`), clips `hut-decay` and `cave-decay` — 1 s of noon, then `set time 22 0` and 14 s of night, the camera still. A jump of the time of day relights the probes from nothing; `JIVAT_GI_JUMP_RESET=0` turns that off, and the clip shows the day's light dying out as after a fire put out. `uv run scripts/gi_compare.py --decay <out>/hut-decay.mp4` prints how many times brighter than its end (night) the brightest and the median cell are 0.5, 1 and 2 s after the change, and when every cell is within 10% of it; cells that flicker at the end by more than 10% (flames) are left out, each cell is the median of 15 frames (sparks). Run it with `JIVAT_GI_JUMP_RESET=0 JIVAT_RT=1 JIVAT_GI=1 TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen` ([step 2b](../../reports/render-features/2026-11-08-rt-revisit/step-2b.md#2b-1revision)) |
 | `facet-shards.bench` | the shadow test on a dense mesh's facets ([report](../../reports/render-features/2026-11-11-facet-shards/README.md)): the hero's own head (`JIVAT_CONTENT` with it) close to the camera under the noon sun of the market and the candle of the harbour house, then the market and the harbour at a low sun and the lamps at night; every view as stills of one camera — `-old` (`vsm study 1` or `2`), `-new`, `-old2`, `-class`, for the sun `-diff`. Run with `JIVAT_LIGHT_FREEZE=1`; `reports/render-features/2026-11-11-facet-shards/tools/pairs.py <out>` counts the changed pixels against the noise of the two old shots |
 | `ssao-behind-camera.bench` | SSAO samples behind the camera ([report](../../reports/engine/2026-11-13-ssao-behind-camera/README.md)): the hero's face in its own shade under the noon sun of the market, close (38 cm), three quarters and at a talk's distance, then the views the fix must not change — the game's camera, the market from afar and near the ground, the harbour house inside; every view as stills of one camera — `-old` (`ssao study 1`), `-new`, `-old2`, and the occlusion alone `-ao-old`, `-ao-new`, `-ao-old2`. With or without `JIVAT_CONTENT` (our head or the original one); `reports/engine/2026-11-13-ssao-behind-camera/tools/pairs.py <out> [<sheets>]` counts the changed pixels against the noise of the two old shots |
-| `give <item> [count]`, `equip <item>` | into the hero's inventory; `equip` puts it on whatever the strength (`ItRw_Bow_L_01`, `ItRw_Arrow`, `ItRw_Crossbow_L_01`, `ItRw_Bolt`, `ItRu_FireBolt`) |
+| `give <item> [count]`, `equip <item>`, `unequip <item>` | into the hero's inventory; `unequip` takes it off and keeps it, `equip` puts it on whatever the strength (`ItRw_Bow_L_01`, `ItRw_Arrow`, `ItRw_Crossbow_L_01`, `ItRw_Bolt`, `ItRu_FireBolt`) |
+| `ice setup <min depth> <max depth>`, `ice freeze`, `ice place <barrel\|crate> <offset>`, `ice melt <cell> <row>`, `ice supports <label>`, `ice look <distance> <height>` | a bridge of 7 x 4 slabs over open water of that depth, cm; `freeze` closes it, `place` puts a wooden load, a person and a control load on cells 1, 3 and 5 of row 1, moved by the offset towards row 2; `melt` is a fire on one cell. `ice_supports` gives the slab and the lowest solid thing of every cell, `ice_trace` the loads and the person for 6 s after a fire ([`ice-load.bench`](ice-load.bench), [`ice-load-shallow.bench`](ice-load-shallow.bench)) |
 | `put <npc\|nearest> <dist> <angle>` | the npc stands there on the ground from the hero (angle from the hero's facing), frozen |
 | `item put <instance> <dist> <angle> [height]` | the item lies in the world by the hero as a thrown one (physics on): `dist` cm away, `angle` from the hero's facing (0 in front, as `put`), dropped from `height` cm (30) over the ground; the log names its effect ([item effects](../../reports/engine/2026-11-19-item-effects/README.md#how-it-works-now)) |
 | `itemfx` | `itemfx alive <n> near <m>` in `bench.log`: the live effects of items (`graphics/itemview`) and how many of them are nearer the camera than the particles' range (`PfxObjects::viewRage`, 40 m); `(itemEffects 0)` when switched off |
@@ -2769,7 +2794,7 @@ window of walking to and fro; `appcadence.csv` supplies complete app-frame inter
 must never be presented as game FPS. Limits are +0.3 ms native physics p95 and 5% mean FPS loss.
 
 `character on|off`, `character route <name>`, `character begin|end`, `character prop <item|mug|barrel|table>`,
-`character prop-checkpoint`, `character ride <dynamic|kinematic|mover>`, `character ride-start`,
+`character prop-checkpoint`, `character prop-push <x> <y> <z> <cm/s>`, `character ride <dynamic|kinematic|mover>`, `character ride-start`,
 `character ride-checkpoint`, `character cleanup`, `character save <label>` and the first-command
 `character initial` are test-only commands. `CHARACTER_VIRTUAL=1` also works with `scripts/e2e.sh`
 for the single requested `SCENARIO=m5b` check, without changing the user's Gothic.ini.

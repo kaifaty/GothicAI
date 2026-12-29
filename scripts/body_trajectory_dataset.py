@@ -152,6 +152,31 @@ def record_time(row: dict[str, Any]) -> int:
     return integer(row.get("t_game_ms"), "t_game_ms")
 
 
+_SELF_FEATURE_KEYS = (
+    "hp_fraction", "weapon_state", "weapon_length_cm", "skill", "skill_talent", "skill_valid",
+    "dead", "unconscious", "down", "in_air", "swim", "dive", "attack_anim", "prehit",
+    "defence_active", "jumpback_active", "def_window", "par_window", "interruptible", "velocity_valid",
+)
+_TARGET_FEATURE_KEYS = (
+    "present", "visible", "current_valid", "yaw_error_rad", "fight_distance_cm", "attack_range_cm",
+    "g_range_cm", "closeup_range_cm", "in_w_range", "in_g_range", "in_closeup", "focus_30",
+    "focus_5", "melee_line_clear", "hp_fraction", "weapon_state", "attack_anim", "prehit",
+    "defence_active", "jumpback_active", "down", "last_known_age_ms",
+)
+_GATE_FEATURE_KEYS = (
+    "fai_wait_remaining_ms", "ani_wait_remaining_ms", "ai_wait_remaining_ms", "output_wait_remaining_ms",
+)
+_HIDDEN_TARGET_KEYS = (
+    "position_world_cm", "relative_position_cm", "linear_velocity_cm_s", "relative_velocity_cm_s",
+    "yaw_error_rad", "fight_distance_cm", "attack_range_cm", "g_range_cm", "closeup_range_cm",
+    "in_w_range", "in_g_range", "in_closeup", "focus_30", "focus_5", "melee_line_clear",
+    "hp", "hp_max", "hp_fraction", "weapon_state", "body_state_raw", "attack_anim", "prehit",
+    "defence_active", "jumpback_active", "down",
+)
+_EMPTY_VECTOR_VALUES: tuple[float, ...] = (0.0,) * 6
+_EMPTY_RAYS_VALUES: tuple[float, ...] = (0.0,) * 64
+
+
 def actor_features(observation: dict[str, Any], *, sequence_dt_game_ms: int | None = None) -> dict[str, float]:
     """A fixed actor-only view, excluding oracle, IDs, pose labels and future events.
 
@@ -174,14 +199,9 @@ def actor_features(observation: dict[str, Any], *, sequence_dt_game_ms: int | No
     own = observation.get("self", {})
     target = observation.get("target", {})
     require(isinstance(own, dict) and isinstance(target, dict), "self/target must be objects")
-    for key in ("hp_fraction", "weapon_state", "weapon_length_cm", "skill", "skill_talent", "skill_valid",
-                "dead", "unconscious", "down", "in_air", "swim", "dive", "attack_anim", "prehit",
-                "defence_active", "jumpback_active", "def_window", "par_window", "interruptible", "velocity_valid"):
+    for key in _SELF_FEATURE_KEYS:
         add("self." + key, own.get(key))
-    for key in ("present", "visible", "current_valid", "yaw_error_rad", "fight_distance_cm", "attack_range_cm",
-                "g_range_cm", "closeup_range_cm", "in_w_range", "in_g_range", "in_closeup", "focus_30",
-                "focus_5", "melee_line_clear", "hp_fraction", "weapon_state", "attack_anim", "prehit",
-                "defence_active", "jumpback_active", "down", "last_known_age_ms"):
+    for key in _TARGET_FEATURE_KEYS:
         add("target." + key, target.get(key))
     for prefix, section, keys in (("self", own, ("linear_velocity_cm_s",)),
                                   ("target", target, ("relative_position_cm", "relative_velocity_cm_s"))):
@@ -192,7 +212,7 @@ def actor_features(observation: dict[str, Any], *, sequence_dt_game_ms: int | No
                 add(f"{prefix}.{key}.{axis}", None if vector is None else vector[axis])
     gates = own.get("gates", {})
     require(isinstance(gates, dict), "self.gates must be object")
-    for key in ("fai_wait_remaining_ms", "ani_wait_remaining_ms", "ai_wait_remaining_ms", "output_wait_remaining_ms"):
+    for key in _GATE_FEATURE_KEYS:
         add("self.gates." + key, gates.get(key))
     # Ownership/admin flags remain in the raw evidence and validation gates.
     # Physical eligibility is meaningful under both native and policy owners.
@@ -214,7 +234,77 @@ def actor_features(observation: dict[str, Any], *, sequence_dt_game_ms: int | No
     return features
 
 
-def validate_observation(observation: dict[str, Any]) -> None:
+_CANONICAL_FEATURE_NAMES: tuple[str, ...] = tuple(
+    actor_features({"self": {}, "target": {}, "local_obstacles": {}})
+)
+
+
+def _extract_actor_values(
+    observation: dict[str, Any], *, dt_value: Any, periodic_goal: bool = False
+) -> list[float]:
+    """Extract the 184 canonical numeric actor features directly into a flat list."""
+    values: list[float] = []
+    append = values.append
+
+    def add(name: str, value: Any) -> None:
+        if value is None:
+            append(0.0)
+            append(0.0)
+        elif type(value) is bool:
+            append(1.0)
+            append(1.0 if value else 0.0)
+        else:
+            append(1.0)
+            append(finite(value, name))
+
+    add("dt_game_ms", dt_value)
+    own = observation.get("self", {})
+    target = observation.get("target", {})
+    require(isinstance(own, dict) and isinstance(target, dict), "self/target must be objects")
+    for key in _SELF_FEATURE_KEYS:
+        add("self." + key, own.get(key))
+    for key in _TARGET_FEATURE_KEYS:
+        add("target." + key, target.get(key))
+    for prefix, section, keys in (("self", own, ("linear_velocity_cm_s",)),
+                                  ("target", target, ("relative_position_cm", "relative_velocity_cm_s"))):
+        for key in keys:
+            vector = section.get(key)
+            if vector is None:
+                values.extend(_EMPTY_VECTOR_VALUES)
+            else:
+                require(isinstance(vector, list) and len(vector) == 3, f"invalid vector {prefix}.{key}")
+                for axis in range(3):
+                    add(f"{prefix}.{key}.{axis}", vector[axis])
+    gates = own.get("gates", {})
+    require(isinstance(gates, dict), "self.gates must be object")
+    for key in _GATE_FEATURE_KEYS:
+        add("self.gates." + key, gates.get(key))
+    add("native_decision_eligible", observation.get("native_decision_eligible"))
+    goal = observation.get("goal", {})
+    require(isinstance(goal, dict), "goal must be object")
+    kind = goal.get("kind")
+    if periodic_goal:
+        add("goal.native_combat", kind in ("combat", "native_combat"))
+        add("goal.native_idle", kind in ("idle", "native_idle"))
+    else:
+        add("goal.native_combat", kind == "native_combat")
+        add("goal.native_idle", kind == "native_idle")
+    add("goal.move_hint", goal.get("move_hint"))
+    obstacles = observation.get("local_obstacles", {})
+    require(isinstance(obstacles, dict), "local_obstacles must be object")
+    rays = obstacles.get("rays", [])
+    require(isinstance(rays, list) and len(rays) in (0, 16), "local obstacle ray count must be 0 or 16")
+    if not rays:
+        values.extend(_EMPTY_RAYS_VALUES)
+    else:
+        for index, ray in enumerate(rays):
+            require(isinstance(ray, dict), "obstacle ray must be object")
+            add(f"ray.{index}.distance_cm", ray.get("distance_cm"))
+            add(f"ray.{index}.hit", ray.get("hit"))
+    return values
+
+
+def _validate_observation_envelope(observation: dict[str, Any]) -> None:
     require(observation.get("schema_version") == 1, "unsupported body observation schema")
     identity(observation)
     integer(observation.get("observation_seq"), "observation_seq", minimum=1)
@@ -238,11 +328,7 @@ def validate_observation(observation: dict[str, Any]) -> None:
     require(not observation["can_decide"] or observation["action_mask_valid"], "eligible observation lacks action mask")
     target = observation.get("target", {})
     if target.get("current_valid") is False:
-        for key in ("position_world_cm", "relative_position_cm", "linear_velocity_cm_s", "relative_velocity_cm_s",
-                    "yaw_error_rad", "fight_distance_cm", "attack_range_cm", "g_range_cm", "closeup_range_cm",
-                    "in_w_range", "in_g_range", "in_closeup", "focus_30", "focus_5", "melee_line_clear",
-                    "hp", "hp_max", "hp_fraction", "weapon_state", "body_state_raw", "attack_anim", "prehit",
-                    "defence_active", "jumpback_active", "down"):
+        for key in _HIDDEN_TARGET_KEYS:
             require(target.get(key) is None, f"hidden target has current feature {key}")
     for key in ("last_seen_game_ms",):
         value = target.get(key)
@@ -254,7 +340,11 @@ def validate_observation(observation: dict[str, Any]) -> None:
     for event in observation.get("events", []):
         require(integer(event.get("source_game_ms"), "event source time") <= now, "future event in observation")
         require(integer(event.get("source_sim_step"), "event source step") <= sim_step, "future event step in observation")
-    actor_features(observation)
+
+
+def validate_observation(observation: dict[str, Any]) -> None:
+    _validate_observation_envelope(observation)
+    _extract_actor_values(observation, dt_value=observation.get("dt_game_ms"), periodic_goal=False)
 
 
 def record_features(record: dict[str, Any]) -> dict[str, float]:
@@ -274,7 +364,7 @@ def periodic_actor_features(observation: dict[str, Any], *, sequence_dt_game_ms:
 
 def canonical_feature_names(feature_version: str = PERIODIC_FEATURE_VERSION) -> list[str]:
     require(feature_version in (FEATURE_VERSION, PERIODIC_FEATURE_VERSION), "unsupported feature packing version")
-    return list(actor_features({"self": {}, "target": {}, "local_obstacles": {}}))
+    return list(_CANONICAL_FEATURE_NAMES)
 
 
 def policy_action_mask(observation: dict[str, Any]) -> list[bool]:
@@ -293,25 +383,83 @@ def policy_action_mask(observation: dict[str, Any]) -> list[bool]:
     return mask
 
 
+class FeaturePacker:
+    """Precompiled stdlib feature packer sharing exact schema and float64 parity with pack_features."""
+
+    def __init__(self, normalizer: dict[str, Any]) -> None:
+        require(isinstance(normalizer, dict), "normalizer must be object")
+        version = normalizer.get("feature_version")
+        require(
+            version in (FEATURE_VERSION, PERIODIC_FEATURE_VERSION),
+            "unsupported feature packing version",
+        )
+        names = _CANONICAL_FEATURE_NAMES
+        raw_names = normalizer.get("feature_names")
+        require(
+            isinstance(raw_names, list)
+            and len(raw_names) == len(names)
+            and tuple(raw_names) == names,
+            "normalizer feature schema mismatch",
+        )
+        means = normalizer["mean"]
+        stds = normalizer["std"]
+        pairs: list[tuple[float, float]] = []
+        for name in names:
+            mean = finite(means[name], "normalizer mean")
+            scale = finite(stds[name], "normalizer std")
+            require(scale > 0, "normalizer std must be positive")
+            pairs.append((mean, scale))
+        self.version: str = version
+        self.periodic: bool = version == PERIODIC_FEATURE_VERSION
+        self._pairs: tuple[tuple[float, float], ...] = tuple(pairs)
+
+    def pack(self, observation: dict[str, Any], *, sequence_dt_game_ms: int) -> list[float]:
+        _validate_observation_envelope(observation)
+        integer(sequence_dt_game_ms, "sequence_dt_game_ms")
+        if self.periodic:
+            require(
+                observation["phase"] == "post_simulation_post_animation"
+                and observation.get("periodic") is True,
+                "model memory accepts periodic snapshots only",
+            )
+        raw = _extract_actor_values(
+            observation, dt_value=sequence_dt_game_ms, periodic_goal=self.periodic
+        )
+        return [
+            finite((value - mean) / scale, "normalized feature")
+            for value, (mean, scale) in zip(raw, self._pairs, strict=True)
+        ]
+
+
 def pack_features(observation: dict[str, Any], normalizer: dict[str, Any], *, sequence_dt_game_ms: int) -> list[float]:
     """Shared stdlib packing for the periodic live runtime and recorded sequences."""
-    validate_observation(observation)
+    _validate_observation_envelope(observation)
     integer(sequence_dt_game_ms, "sequence_dt_game_ms")
     version = normalizer.get("feature_version")
-    names = canonical_feature_names(version)
-    require(normalizer.get("feature_names") == names, "normalizer feature schema mismatch")
-    if version == PERIODIC_FEATURE_VERSION:
+    require(version in (FEATURE_VERSION, PERIODIC_FEATURE_VERSION), "unsupported feature packing version")
+    names = _CANONICAL_FEATURE_NAMES
+    raw_names = normalizer.get("feature_names")
+    require(
+        isinstance(raw_names, list)
+        and len(raw_names) == len(names)
+        and tuple(raw_names) == names,
+        "normalizer feature schema mismatch",
+    )
+    periodic = version == PERIODIC_FEATURE_VERSION
+    if periodic:
         require(observation["phase"] == "post_simulation_post_animation" and observation.get("periodic") is True,
                 "model memory accepts periodic snapshots only")
-        raw = periodic_actor_features(observation, sequence_dt_game_ms=sequence_dt_game_ms)
-    else:
-        raw = actor_features(observation, sequence_dt_game_ms=sequence_dt_game_ms)
-    result = []
-    for name in names:
-        mean = finite(normalizer["mean"][name], "normalizer mean")
-        scale = finite(normalizer["std"][name], "normalizer std")
+    raw = _extract_actor_values(
+        observation, dt_value=sequence_dt_game_ms, periodic_goal=periodic
+    )
+    means = normalizer["mean"]
+    stds = normalizer["std"]
+    result: list[float] = []
+    for value, name in zip(raw, names, strict=True):
+        mean = finite(means[name], "normalizer mean")
+        scale = finite(stds[name], "normalizer std")
         require(scale > 0, "normalizer std must be positive")
-        result.append(finite((raw[name]-mean)/scale, "normalized feature"))
+        result.append(finite((value - mean) / scale, "normalized feature"))
     return result
 
 
@@ -1500,6 +1648,7 @@ class OrderedSequenceLoader:
                 {row["episode_id"] for row in self.report["episodes"] if row["split"] == "train"},
                 "normalizer includes non-train episodes")
         self.split, self.chunk_length, self.burn_in = split, chunk_length, burn_in
+        self._packer = FeaturePacker(self.normalizer)
         self.teacher_registry = self.report.get("teacher_registry")
         if self.teacher_registry is not None:
             require(registry_sha256(self.teacher_registry) == self.report.get("teacher_registry_sha256"), "teacher registry SHA mismatch")
@@ -1547,7 +1696,9 @@ class OrderedSequenceLoader:
                     label = record["bc_label"]
                     decision = decision_by_observation.get((record["entity_id"], record["observation_seq"]))
                     usable = bool(decision and episode.transitions[decision_key(decision)].get("usable_for_bc"))
-                    features = pack_features(observation, self.normalizer, sequence_dt_game_ms=record["sequence_dt_game_ms"])
+                    features = self._packer.pack(
+                        observation, sequence_dt_game_ms=record["sequence_dt_game_ms"]
+                    )
                     mask = decision.get("action_mask") if decision and usable else observation.get("action_mask")
                     if mask is None:
                         mask = observation["availability_mask"]

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camera.h"
+#include <chrono>
 
 #include <Tempest/Window>
 #include <Tempest/CommandBuffer>
@@ -83,6 +84,8 @@ class MainWindow : public Tempest::Window {
     void onVideo(std::string_view fname, bool explicitRequest);
     void onStartLoading();
     void onWorldLoaded();
+    std::chrono::steady_clock::time_point slotStart{};
+    const char* slotOperation=nullptr;
     void onSessionExit();
     void onBenchmarkFinished();
     void setGameImpl(std::unique_ptr<GameSession>&& w);

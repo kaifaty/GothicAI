@@ -543,7 +543,21 @@ void Bullet::onCollide(asset::MaterialGroup matId) {
   }
 
 bool Bullet::meetsPrecise(Npc& npc, const Vec3& from, const Vec3& to, float& distance) const {
-  return &npc!=origin() && &npc!=passedDodger && npc.rayHitZone(from,to,distance)!=HitZones::None;
+  if(&npc==origin() || &npc==passedDodger)
+    return false;
+  const auto z = npc.rayHitZone(from,to,distance);
+  if(z==HitZones::None)
+    return false;
+  if(Bench::isActive()) {
+    const auto who = Bench::who(&npc);
+    const auto by  = Bench::who(origin());
+    char buf[200];
+    std::snprintf(buf,sizeof(buf),"arrow meets %.*s: %.*s at %.1f cm, by %.*s",int(who.size()),who.data(),
+                  int(HitZones::name(z).size()),HitZones::name(z).data(),double(pathLength()+distance),
+                  int(by.size()),by.data());
+    Bench::note(buf);
+    }
+  return true;
   }
 
 bool Bullet::onCollidePrecise(Npc& npc, const Vec3& from, const Vec3& to) {

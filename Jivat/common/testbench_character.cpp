@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fstream>
 #include "game/serialize.h"
+#include "utils/ascii.h"
 #include "world/aiqueue.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 
@@ -1812,6 +1813,53 @@ bool characterCommand(Character& state,const CharacterContext& context,const std
     }
   else if(c=="character" && a.size()==2 && a[1]=="end") characterRouteEnd(state,w,pl);
   else if(c=="character" && a.size()==3 && a[1]=="snapshot") characterSnapshot(w,pl,a[2]);
+  else if(c=="character" && a.size()==2 && (a[1]=="regional-prepare" || a[1]=="regional-check")) {
+    std::string world(w.name());
+    std::transform(world.begin(),world.end(),world.begin(),GothicText::asciiUpper);
+    if(world.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")!=std::string::npos) {
+      arenaAbort("invalid regional NPC world");return true;
+      }
+    const auto path="regional-npc-"+world+".txt";
+    modkit::EntityId actor{};
+    uint32_t symbol=0;
+    int32_t before=0;
+    // Strength does not regenerate between the save and the first restored tick.
+    constexpr int32_t delta=7;
+    if(a[1]=="regional-prepare") {
+      for(uint32_t i=0;i<w.npcCount();++i) {
+        auto* npc=w.npcById(i);
+        if(!npc || npc==&pl || !npc->isHuman() || npc->isDown() || !npc->entityId()) continue;
+        before=npc->attribute(ATR_STRENGTH);
+        if(before<=0 || before>std::numeric_limits<int32_t>::max()-delta) continue;
+        actor=npc->entityId();
+        symbol=npc->instanceSymbol();
+        npc->changeAttribute(ATR_STRENGTH,delta,false);
+        break;
+        }
+      if(!actor) {arenaAbort("missing regional NPC");return true;}
+      std::ofstream out(path);
+      out<<actor.raw<<' '<<symbol<<' '<<before<<'\n';
+      out.close();
+      if(!out) {arenaAbort("cannot write regional NPC expectation");return true;}
+      }
+    else {
+      std::ifstream in(path);
+      if(!(in>>actor.raw>>symbol>>before) || !actor || before<=0 || before>std::numeric_limits<int32_t>::max()-delta) {
+        arenaAbort("invalid regional NPC expectation");return true;
+        }
+      }
+    const auto* npc=w.findNpcByEntityId(actor);
+    size_t matches=0;
+    for(uint32_t i=0;i<w.npcCount();++i)
+      if(auto* candidate=w.npcById(i);candidate && candidate->entityId()==actor) ++matches;
+    if(matches!=1 || !npc || npc==&pl || npc->isDown() || npc->instanceSymbol()!=symbol ||
+       npc->attribute(ATR_STRENGTH)!=before+delta) {
+      arenaAbort("regional NPC identity or strength mismatch");return true;
+      }
+    event("regional_npc","\"world\":"+jsonStr(world)+",\"phase\":"+jsonStr(a[1])+
+          ",\"entity\":"+std::to_string(actor.raw)+",\"instance\":"+std::to_string(symbol)+
+          ",\"before\":"+std::to_string(before)+",\"strength\":"+std::to_string(npc->attribute(ATR_STRENGTH)));
+    }
   else if(c=="character" && a.size()==3 && a[1]=="save") {
     if(a[2].find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")!=std::string::npos) {
       arenaAbort("invalid character save label");return true;
@@ -1829,6 +1877,22 @@ bool characterCommand(Character& state,const CharacterContext& context,const std
     }
   else if(c=="character" && a.size()==3 && a[1]=="prop") prepareCharacterProp(state,context,w,pl,a[2]);
   else if(c=="character" && a.size()==2 && a[1]=="prop-checkpoint") characterPropCheckpoint(state,w,pl);
+  else if(c=="character" && a.size()==6 && a[1]=="prop-push") {
+    // character prop-push <x> <y> <z> <cm/s>: the prop of the stand gets that speed at once
+    const Vec3  direction(num(a,2,0),num(a,3,0),num(a,4,0));
+    const float speed=num(a,5,0)*0.01f;
+    size_t      pushed=0;
+    if(direction.length()>0.f)
+      for(const auto& body:w.physic()->movableVobSnapshot())if(body.id==state.characterPropId) {
+        auto center=(body.localBounds[0]+body.localBounds[1])*.5f;body.transform.project(center);
+        pushed=w.physic()->applyMovableVobImpulse(center,140.f,[&](const Vec3&,float mass) {
+          return std::abs(mass-body.mass)<.001f ? Vec3::normalize(direction)*(speed*mass) : Vec3();
+          },nullptr,&center);
+        break;
+        }
+    event("character_prop_push","\"id\":"+std::to_string(state.characterPropId)+",\"affected\":"+std::to_string(pushed));
+    if(pushed==0)arenaAbort("character prop push found no prop");
+    }
   else if(c=="character" && a.size()==2 && a[1]=="cleanup") {
     if(state.characterItem)w.removeItem(*state.characterItem);
     state.characterItem=nullptr;state.characterProp.reset();state.characterPropId=0;state.characterPropRole.clear();
