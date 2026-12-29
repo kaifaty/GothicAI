@@ -222,7 +222,7 @@ int usage() {
   std::fprintf(stderr,"usage: gothic-society-day --world <export.json> --out <dir> [--days N] [--seed S] [--config <config.json>] "
                       "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only "
                       "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] "
-                      "[--export-market | --export-policy closed|spot|spot-open|advance|advance-open] "
+                      "[--export-market | --export-policy closed|spot|spot-open|advance|advance-open|port|port-stock|port-advance] "
                       "[--field-shift [--skilled-shift [--mentoring]] [--shift-pay cash|food|mixed]] [--local-offers first|single|nearby|compare|counter] "
                       "[--demand-plan shelf|history] [--civic-seller <npc_key> [--counter solo|relay|daily|weekly|rotate] [--meal-aid]] "
                       "[--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
@@ -384,7 +384,8 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--export-market requires delivery contracts");
     const bool exportMarket = exportPolicy && exportPolicy!="closed";
     const bool advance = exportPolicy=="advance" || exportPolicy=="advance-open";
-    if(exportMarket && !advance && exportPolicy!="spot" && exportPolicy!="spot-open")
+    const bool port = exportPolicy=="port" || exportPolicy=="port-stock" || exportPolicy=="port-advance";
+    if(exportMarket && !advance && !port && exportPolicy!="spot" && exportPolicy!="spot-open")
       throw std::runtime_error("unknown --export-policy: "+*exportPolicy);
     if(exportMarket && w.config.social.foodLifetime)
       throw std::runtime_error("exports require undated goods");
@@ -450,6 +451,9 @@ int main(int argc, char** argv) {
     if(exportMarket)
       sim.exportBudget = Society::Sim::ExportPurse;
     sim.advanceExport = advance;
+    sim.portTrade = port;
+    sim.portHiring = port && exportPolicy!="port-stock";
+    sim.portAdvance = exportPolicy=="port-advance";
     sim.keepExportLot = exportPolicy!="spot-open" && exportPolicy!="advance-open";
     sim.fieldShift = fieldShift;
     sim.skilledShift = skilledShift;

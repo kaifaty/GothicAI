@@ -1372,6 +1372,13 @@ struct Sim {
   bool trackDemand=false, planDemand=false;
   std::map<uint32_t,ShopDemand> demand;
   std::vector<DemandDay> demandLog;
+  struct PortTrader {
+    int coins=300, lots=0;
+    };
+  std::array<PortTrader,2> traders{};
+  bool portTrade=false, portHiring=false, portAdvance=false;
+  int portOutstanding=0; // Single visiting buyer's advance, net of returned escrow.
+  uint32_t portShop=NoNpc, nextPortShop=0;
   bool advanceExport=false, keepExportLot=true;
   Time exportDue=0;
   std::map<uint32_t,int> exportOrders; // One lot per producer. Bids encumber the purse until pickup.

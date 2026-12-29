@@ -298,6 +298,11 @@ class FlowReport {
         residents << ',' << sim.flows[i].fieldLots;
       if(sim.exportBudget>=0)
         residents << ',' << sim.flows[i].exportLots << ',' << sim.flows[i].exportRevenue;
+      if(sim.portTrade)
+        residents << ',' << sim.flows[i].portLots;
+      if(sim.portAdvance)
+        residents << ',' << sim.flows[i].portAdvanced << ',' << sim.flows[i].portReturned
+                  << ',' << sim.flows[i].portOffset << ',' << sim.flows[i].portLoss;
       residents << '\n';
       }
     }
@@ -412,6 +417,11 @@ class FlowReport {
         sum.*c.value += sim.flows[i].*c.value;
       sum.ownLots += sim.flows[i].ownLots;
       sum.fieldLots += sim.flows[i].fieldLots;
+      sum.portAdvanced += sim.flows[i].portAdvanced;
+      sum.portReturned += sim.flows[i].portReturned;
+      sum.portOffset += sim.flows[i].portOffset;
+      sum.portLoss += sim.flows[i].portLoss;
+      sum.portLots += sim.flows[i].portLots;
       sum.exportLots += sim.flows[i].exportLots;
       sum.exportRevenue += sim.flows[i].exportRevenue;
       }
@@ -442,9 +452,19 @@ class FlowReport {
     if(sim.fieldShift)
       out << ',' << sum.fieldLots;
     if(sim.exportBudget>=0) {
-      if(world && sum.exportRevenue+sim.exportBudget!=Sim::ExportPurse)
+      if(world && sum.exportRevenue+sim.exportBudget+sum.portLoss+sim.portOutstanding!=Sim::ExportPurse)
         throw std::runtime_error("external balance mismatch at day "+std::to_string(day));
       out << ',' << sum.exportLots << ',' << sum.exportRevenue;
+      if(sim.portTrade) {
+        const auto& [a,b] = sim.traders;
+        if(world && (sum.portAdvanced-sum.portReturned-sum.portOffset!=sum.portLoss+sim.portOutstanding ||
+                     a.coins+b.coins!=sim.exportBudget || a.coins<0 || b.coins<0 ||
+                     a.lots+b.lots!=sum.portLots || sum.portLots!=sum.exportLots))
+          throw std::runtime_error("port balance mismatch at day "+std::to_string(day));
+        out << ',' << sum.portLots;
+        if(sim.portAdvance)
+          out << ',' << sum.portAdvanced << ',' << sum.portReturned << ',' << sum.portOffset << ',' << sum.portLoss;
+        }
       }
     out << ',';
     if(world)
@@ -525,6 +545,10 @@ class FlowReport {
           residents << ",field_lots";
         if(sim.exportBudget>=0)
           residents << ",export_lots,export_revenue";
+        if(sim.portTrade)
+          residents << ",port_lots";
+        if(sim.portAdvance)
+          residents << ",port_advanced,port_returned,port_offset,port_loss";
         residents << '\n';
         market << "elapsed,npc,kind,gold,home_gold,food,home_food,cargo,critical,anchored,shops,closed,"
                   "hostile,remote,no_route,too_far,stocked,price,travel,meal_offers,sale_offers,full,broke,"
@@ -540,6 +564,10 @@ class FlowReport {
         out << ",field_lots";
       if(sim.exportBudget>=0)
         out << ",export_lots,export_revenue";
+      if(sim.portTrade)
+        out << ",port_lots";
+      if(sim.portAdvance)
+        out << ",port_advanced,port_returned,port_offset,port_loss";
       out << ",outside_treasury_delta,home_members,no_gold_with_home,home_gold,home_food,"
              "order_escrow,reserve_food,shortage_at,detected_at,delivered_at,restored_at,"
              "paid_order_at,paid_hire_at,paid_walk_at,paid_recovery_at,"
@@ -640,7 +668,7 @@ class FlowReport {
               throw std::runtime_error("supply order mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
             }
           if(now.gold!=before.gold+f.goldDelta() || now.food!=before.food+f.foodDelta() ||
-             now.cargo!=before.cargo+f.harvested-f.ownLots-f.fieldLots-f.exportLots-f.cooked-f.cargoSold-f.cargoSpoiled-f.peerSold-f.deposited+f.returned || now.cargo>now.goods ||
+             now.cargo!=before.cargo+f.harvested-f.ownLots-f.fieldLots-f.exportLots+f.portLots-f.cooked-f.cargoSold-f.cargoSpoiled-f.peerSold-f.deposited+f.returned || now.cargo>now.goods ||
              now.goods!=before.goods+f.goodsDelta() || now.shop!=before.shop+f.shopDelta())
             throw std::runtime_error("flow mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
           expected += f.treasuryDelta(config.strictEconomy);
