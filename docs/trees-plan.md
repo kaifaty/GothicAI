@@ -438,6 +438,24 @@ In a tight landing recorded 5 470 intervals. The poster process ended with a V
 
 ## Log
 
+### 2026-12-30 · Protect the first two shadow frames after a cut (#3105)
+
+Replaying Q's sector creation and release counts isolated the effect of
+the handoff from the loader's time budget. On the second frame after a
+cut into 16,384 spruces, U differed from a full redraw by over 8/255 in
+at least one channel on 4.53% of pixels. W restores urgent crown updates
+on an explicit camera cut and the next frame. That sample now has zero
+pixels above the threshold at all three forest sizes. A guard based on
+TAA continuity also disabled reuse in fast flight, so W uses the camera
+cut counter. Callers must signal cuts.
+
+On the matched 16,384-spruce flight, changed sun pages per frame went
+from 32.88 in Q to 29.85 in W. On cuts they went from 27.07 to 22.27.
+The previous U timing table below predates this correction. The two
+guarded frames do not guarantee identical lighting later in the shot.
+Check lower sun angles and mixed edits before enabling sector proxies
+outside Forest59.
+
 ### 2026-12-30 · Reuse sun shadows during crown sector handoffs (#3105)
 
 The CPU already marked the sector bounds for gradual refresh. A second

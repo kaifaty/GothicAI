@@ -55,7 +55,10 @@ existing history key so that removing a GPU job, even at the tail of a
 repacked list, no longer forces an immediate redraw. This applies only
 during a tracked spatial update with gradual near-crown caching active.
 A simultaneous wind, fatness or deformation eligibility edit disables
-this shortcut for the frame. Missing pages, hard resets and urgent
+this shortcut for the frame. A camera cut signalled by `Camera::markCut`
+disables it for the first two rendered VSM frames of the new shot. Fast
+flight alone can break TAA history without changing the shadow policy.
+Missing pages, hard resets and urgent
 invalidations still require fresh shadows. The cached silhouette can
 briefly show the previous representation. The default cycle takes 16
 frames and hidden or budget-limited pages can take longer. Use
