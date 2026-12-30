@@ -1785,3 +1785,10 @@ adds no rule, changes no threshold and grants no transfer approval.
 funding in every village. Eleven worlds failed the closing hunger
 trend and the other failed poverty. Keep v9 in the lab and #2644
 blocked. Independent validation remains unopened.
+
+## Closing hunger (#3287)
+
+The [meal access audit](society-access.md) matched the v9 and closed
+replays. In free 73/19 the household paths diverged before the final
+month. Start #3288 with the earlier split and track both partners.
+Keep current unchanged.
