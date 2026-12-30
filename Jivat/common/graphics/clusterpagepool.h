@@ -383,6 +383,7 @@ class ClusterPageLru {
 #include <thread>
 #include <unordered_map>
 
+#include "graphics/clusterpagepoolstats.h"
 #include "graphics/sceneglobals.h"
 #include "graphics/clustershoots.h"
 #include "meshclusterlod.h"
@@ -416,20 +417,7 @@ class ClusterPagePool final {
     static constexpr uint32_t InvalidInstance = ClusterPages::InvalidIndex;
     static constexpr uint32_t FramesInFlight  = 3u;
     using Asset = ClusterPageAsset;
-
-    struct Stats {
-      size_t   poolCapacityBytes = 0;
-      size_t   poolBudgetBytes   = 0;
-      uint32_t residentPages     = 0;
-      uint32_t rootPages         = 0;
-      uint32_t streamingPages    = 0;
-      uint32_t activeInstances   = 0; // in the last prepared frame, like activePageTasks
-      uint32_t activePageTasks   = 0;
-      uint32_t pendingIoRequests = 0;
-      uint64_t totalUploads      = 0;
-      uint64_t totalReloads      = 0;
-      uint64_t totalEvictions    = 0;
-      };
+    using Stats = ClusterPagePoolStats;
 
     // Mirrors PagedInstance in cluster_page_cull.comp (48 bytes, std430).
     struct alignas(16) GpuInstance {

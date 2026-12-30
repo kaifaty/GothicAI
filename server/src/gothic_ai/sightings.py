@@ -72,6 +72,36 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 HERO = "PLAYER"
+
+
+def _can_index(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and getattr(type(chronicle), "facts", None) is Chronicle.facts
+        and getattr(type(chronicle), "entries_since", None) is Chronicle.entries_since
+    )
+
+
+@dataclass
+class _SightingsIndex:
+    branch: str | None = None
+    seq: int = 0
+    caught_roots_by_npc: dict[str, set[frozenset[str]]] = field(default_factory=dict)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.caught_roots_by_npc.clear()
+
+    def ingest(self, fact: Fact) -> None:
+        if fact.get("fact") != "caught" or not fact.get("said"):
+            return
+        npc = fact.get("npc")
+        if isinstance(npc, str):
+            words = frozenset(roots(str(fact.get("title", ""))))
+            self.caught_roots_by_npc.setdefault(npc, set()).add(words)
+
+
 GAP_MIN = 10  # game minutes unseen that end a sighting (about 40 s of real time)
 SAVE_MIN = 15  # a sighting that goes on is written down again this often (game minutes)
 KEEP = 40  # sightings an npc has in mind; the log keeps them all
@@ -727,9 +757,34 @@ class Sightings:
         dialogue.after_speech(conv, job)
         return ToolOutcome("Принято: ты уличил его; ты это запомнишь, люди вокруг услышат.", "accepted")
 
+    def _sync_index(self) -> _SightingsIndex | None:
+        if not _can_index(self.chronicle):
+            return None
+        idx = getattr(self, "_index", None)
+        if idx is None:
+            idx = self._index = _SightingsIndex()
+        if idx.branch != self.chronicle.branch:
+            idx.reset(self.chronicle.branch)
+        branch, head, entries = self.chronicle.entries_since(idx.seq)
+        if branch != idx.branch or head < idx.seq:
+            idx.reset(branch)
+            branch, head, entries = self.chronicle.entries_since(0)
+            idx.branch = branch
+        if entries:
+            try:
+                for _, fact in entries:
+                    idx.ingest(fact)
+            except BaseException:
+                idx.reset(None)
+                raise
+        idx.seq = head
+        return idx
+
     def _caught_before(self, npc: str, said: str) -> bool:
         """Its words were caught as a lie by this npc already, in this branch (a load forgets `_caught`)."""
         words = roots(said)
+        if isinstance(npc, str) and (idx := self._sync_index()) is not None:
+            return frozenset(words) in idx.caught_roots_by_npc.get(npc, ())
         return any(
             f.get("npc") == npc and f.get("said") and roots(str(f.get("title", ""))) == words
             for f in self.chronicle.facts("caught")

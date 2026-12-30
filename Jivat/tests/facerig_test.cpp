@@ -39,6 +39,7 @@
 #include "graphics/mesh/renderrig.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/facerig.h"
+#include "graphics/mesh/lipsynctrack.h"
 #include "graphics/mesh/eyes.h"
 #include "graphics/mesh/listenface.h"
 #include "graphics/mesh/speechbrows.h"

@@ -25,7 +25,7 @@ import math
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Coroutine
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from .bodies import Bodies
@@ -66,6 +66,42 @@ OPEN = ("agreed", "leaving", "going", "away", "there")
 
 State = Literal["agreed", "leaving", "going", "away", "there", "done", "failed"]
 Do = Literal["tell", "give"]
+
+
+def _can_index(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and getattr(type(chronicle), "facts", None) is Chronicle.facts
+        and getattr(type(chronicle), "entries_since", None) is Chronicle.entries_since
+    )
+
+
+def _hashable(value: Any) -> bool:
+    try:
+        hash(value)
+        return True
+    except TypeError:
+        return False
+
+
+@dataclass
+class _ErrandsIndex:
+    branch: str | None = None
+    seq: int = 0
+    goal_failed_by_day: dict[Any, list[Fact]] = field(default_factory=dict)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.goal_failed_by_day.clear()
+
+    def ingest(self, fact: Fact) -> None:
+        if fact.get("fact") != "goal_failed":
+            return
+        day = fact.get("day")
+        if _hashable(day):
+            self.goal_failed_by_day.setdefault(day, []).append(fact)
+
 
 PLAN_TOOL = Tool(
     PLAN,
@@ -729,14 +765,43 @@ class Errands:
         log.info("goal %s failed: %s %s", g.id, g.npc, why)
         self.dialogue.remember(g.npc, g.name, f"The errand failed: {g.what()} — {why}")
 
+    def _sync_index(self) -> _ErrandsIndex | None:
+        if not _can_index(self.chronicle):
+            return None
+        idx = getattr(self, "_index", None)
+        if idx is None:
+            idx = self._index = _ErrandsIndex()
+        if idx.branch != self.chronicle.branch:
+            idx.reset(self.chronicle.branch)
+        branch, head, entries = self.chronicle.entries_since(idx.seq)
+        if branch != idx.branch or head < idx.seq:
+            idx.reset(branch)
+            branch, head, entries = self.chronicle.entries_since(0)
+            idx.branch = branch
+        if entries:
+            try:
+                for _, fact in entries:
+                    idx.ingest(fact)
+            except BaseException:
+                idx.reset(None)
+                raise
+        idx.seq = head
+        return idx
+
     def concerns(self, npc: str) -> list[Concern]:
         """A thing it was to take someone and did not: it may tell the hero so (concerns.py). Until the day is
         over."""
         npc = npc.upper()
         today = self.now // DAY if self.now is not None else None
+        failed = (
+            idx.goal_failed_by_day.get(today, ())
+            if (idx := self._sync_index()) is not None
+            else self.chronicle.facts("goal_failed")
+        )
         out = []
-        for f in self.chronicle.facts("goal_failed"):
-            g = self.goals.get(f.get("goal", ""))
+        for f in failed:
+            goal_id = f.get("goal", "")
+            g = self.goals.get(goal_id) if isinstance(goal_id, str) else None
             if g is None or g.npc != npc or g.do != "give" or f.get("day") != today:
                 continue
             ru = f"the errand failed: {g.what()} — {f.get('why', '')}"

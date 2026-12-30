@@ -1871,6 +1871,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     Npc*                           talkWith        =nullptr;
     uint64_t                       talkUntil       =0;
     Attention&                     ensureAttention();
+    void                           tickFace(uint64_t dt);
     void                           tickAttention();
     std::unique_ptr<Attention>     attentionState;
     std::optional<Tempest::Vec2>    headInput; // transient yaw/pitch for this tick, no AI ownership

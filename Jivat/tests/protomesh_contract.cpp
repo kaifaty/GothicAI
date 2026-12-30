@@ -3,6 +3,7 @@
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/submesh/packedmesh.h"
+#include "graphics/treeboughasset.h"
 #include "physics/physicmeshshape.h"
 #include "resources.h"
 

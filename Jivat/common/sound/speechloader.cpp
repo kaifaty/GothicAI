@@ -1,4 +1,5 @@
 #include "speechloader.h"
+#include "graphics/mesh/lipsynctrack.h"
 
 #include <Tempest/Log>
 
