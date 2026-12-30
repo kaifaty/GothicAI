@@ -415,7 +415,10 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool       isInWater() const;
     bool       isDive() const;
     float      waterImmersion() const; // share of the body under water
+    Tempest::Vec2 bodyWetness() const; // of its clothes: 0..1, up to which height, cm
     float      waterLevel() const;     // of the water over the feet, cm
+    void       touchWater();           // its feet are in the water: the clothes get wet
+    float      wadingDepth() const;    // of the feet under the water, 0 on the dry, casts no ray
     // Passive navigation-dataset readout; no movement or gaze state is changed.
     Tempest::Vec3 navigationGroundNormal() const { return mvAlgo.groundNormal(); }
     bool navigationClimbing() const { return mvAlgo.isClimb(); }
@@ -1868,6 +1871,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     Npc*                           talkWith        =nullptr;
     uint64_t                       talkUntil       =0;
     Attention&                     ensureAttention();
+    void                           tickFace(uint64_t dt);
     void                           tickAttention();
     std::unique_ptr<Attention>     attentionState;
     std::optional<Tempest::Vec2>    headInput; // transient yaw/pitch for this tick, no AI ownership

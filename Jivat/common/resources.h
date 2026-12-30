@@ -29,7 +29,9 @@
 #include <future>
 #include <limits>
 
+#include "graphics/grass/grasslayers.h"
 #include "graphics/material.h"
+#include "graphics/skinwrinkleparams.h"
 #include "graphics/watermaterialparams.h"
 #include "sound/soundfx.h"
 #include "sound/speechloader.h"

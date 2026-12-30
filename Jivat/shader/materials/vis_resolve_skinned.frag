@@ -55,6 +55,7 @@ layout(location = 3) out uint outHistoryOwner;
 #if defined(MATERIAL_MAPS)
 #define GBUFFER 1
 #include "materials/specular_aa.glsl"
+#include "materials/body_wetness.glsl"
 #endif
 
 const uint VIS_ID_SKINNED_BIT = 0x20000000u;
@@ -120,6 +121,7 @@ struct SkinVert {
   vec3 normal;
   vec2 uv;
   vec3 dPrev;
+  float wet; // body_wetness.glsl
   };
 
 SkinVert pullSkinnedVert(const uint skinIdx, const uint vertId) {
@@ -133,6 +135,7 @@ SkinVert pullSkinnedVert(const uint skinIdx, const uint vertId) {
   const vec2 dxy = unpackHalf2x16(w1.z);
   const vec2 dz0 = unpackHalf2x16(w1.w);
   v.dPrev  = vec3(dxy, dz0.x);
+  v.wet    = dz0.y;
   return v;
   }
 
@@ -282,6 +285,7 @@ void main() {
       outNormal = encodeNormal(mappedNormal(normal, dpdx, dpdy, duvdx, duvdy, tangentNormal));
       }
 
+    applyBodyWetness(dot(vec3(v0.wet, v1.wet, v2.wet), weights), (b.flags & BK_SSS) != 0u, outDiffuse.rgb, outOrm);
     if((scene.viewFlags & VF_SPECULAR_AA) != 0u && outOrm.a > 0.5) {
       const float nLen = max(length(normal), 1e-6);
       geoDnDx = dndx / nLen;

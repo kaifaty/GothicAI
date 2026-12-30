@@ -190,7 +190,7 @@ void PackedMesh::Meshlet::flush(std::vector<Vertex>& vertices, std::vector<Verte
                                 const std::vector<asset::Vec3>& vboList,
                                 const std::vector<asset::MeshWedge>& wedgeList,
                                 const std::vector<SkeletalData>* skeletal,
-                                const std::vector<SkinRest>* rest) {
+                                const std::vector<SkinRest>* rest, float soleY) {
   if(indSz==0)
     return;
 
@@ -270,7 +270,7 @@ void PackedMesh::Meshlet::flush(std::vector<Vertex>& vertices, std::vector<Verte
             l[c] = R[0][c]*n[0] + R[1][c]*n[1] + R[2][c]*n[2];
           vx.normalLocal[r] = packOctNormal(l[0],l[1],l[2]);
           }
-        vx.color = 0;
+        vx.color = uint32_t(std::lround(std::clamp((vbo[vert[i].first].y-soleY)*100.f,0.f,65535.f)));
         }
       verticesA[vboSz+i]  = vx;
       }
@@ -756,7 +756,7 @@ PackedMesh::PackedMesh(const asset::StaticMesh& mesh, const ClusterLod::Graph& g
       meshlet.vert[i] = {vertex,vertex};
       }
     std::copy_n(graph.indices.data()+c.indexOffset,meshlet.indSz,meshlet.indexes);
-    meshlet.flush(vertices,verticesA,indices,indices8,nullptr,positions,wedges,nullptr,nullptr);
+    meshlet.flush(vertices,verticesA,indices,indices8,nullptr,positions,wedges,nullptr,nullptr,0.f);
     meshletBounds.push_back({{c.bounds.center[0],c.bounds.center[1],c.bounds.center[2]},c.bounds.radius});
 
     ClusterLevel level;
@@ -1238,6 +1238,10 @@ void PackedMesh::packMeshletsObj(const asset::StaticMesh& mesh, PkgType type,
     maxTri = std::max(maxTri, sm.triangles.size());
   PrimitiveHeap heap;
   heap.reserve(maxTri);
+  float soleY = mesh.positions.empty() ? 0.f : mesh.positions[0].y;
+  if(skeletal!=nullptr)
+    for(const auto& p:mesh.positions)
+      soleY = std::min(soleY,p.y);
   std::vector<bool> used(maxTri);
 
   for(size_t mId=0; mId<mesh.sub_meshes.size(); ++mId) {
@@ -1264,7 +1268,7 @@ void PackedMesh::packMeshletsObj(const asset::StaticMesh& mesh, PkgType type,
       // a sphere for each meshlet flushed, by its index (the shadow pages' test of an object's meshlets)
       if(i.indSz!=0)
         meshletBounds.push_back(i.bounds);
-      i.flush(vertices,verticesA,indices,indices8,vId,mesh.positions,sm.wedges,skeletal,rest);
+      i.flush(vertices,verticesA,indices,indices8,vId,mesh.positions,sm.wedges,skeletal,rest,soleY);
       }
     pack.iboLength = indices.size() - pack.iboOffset;
 

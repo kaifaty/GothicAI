@@ -675,6 +675,15 @@ void World::updateLandscape(const Camera& camera) {
       const bool touch  = wet && was!=waterActors.end() && sinceLast>0.f && !npc.hasRagdoll();
       if(touch && !was->wet)
         impacts.push_back({{p.x,level,p.z},was->speed.y<speed.y ? was->speed : speed,WaterImpact::ActorRadius,ActorMass});
+      // Out of the water it drips off the clothes, less and less.
+      if(const auto soaked = npc.bodyWetness(); !wet && soaked.x>0.3f && sinceLast>0.f) {
+        const float rate = 25.f*(soaked.x-0.3f)*std::min(soaked.y/100.f,1.f); // drops a second
+        const auto  rnd  = [&] { return float(waterDrips()&0xFFFFu)/65536.f; };
+        if(rnd()<rate*sinceLast) {
+          const float a = rnd()*6.2832f;
+          wview->dripWater(p+Tempest::Vec3(std::cos(a)*18.f,10.f+rnd()*std::min(soaked.y,90.f),std::sin(a)*18.f));
+          }
+        }
       // Who wades splashes with each foot that goes under. In deeper water the feet stay below.
       if(wet && level-p.y<WadeDepth && !npc.isSwim()) {
         const std::array feet = {npc.mapBone("BIP01 L FOOT"),npc.mapBone("BIP01 R FOOT")};

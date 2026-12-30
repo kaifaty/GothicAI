@@ -1,5 +1,6 @@
 #include "mdlvisual.h"
 #include "mdlvisual_internal.h"
+#include "graphics/mesh/lipsynctrack.h"
 
 #include "world/objects/npc.h"
 

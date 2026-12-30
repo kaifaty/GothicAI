@@ -2,6 +2,7 @@
 #include "npc_melee.h"
 #include "npc_melee_shadow.h"
 #include "npc_ranged_internal.h"
+#include "graphics/mesh/lipsynctrack.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/anim_coverage.h"
 #include "graphics/effect.h"
@@ -673,6 +674,18 @@ bool Npc::isSwim() const {
 
 bool Npc::isInWater() const {
   return mvAlgo.isInWater();
+  }
+
+Tempest::Vec2 Npc::bodyWetness() const {
+  return visual.wetness();
+  }
+
+void Npc::touchWater() {
+  visual.touchWater(owner.tickCount());
+  }
+
+float Npc::wadingDepth() const {
+  return mvAlgo.wadingDepth();
   }
 
 float Npc::waterImmersion() const {

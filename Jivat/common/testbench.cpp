@@ -7,6 +7,7 @@ extern bool benchTexturesFrozen;
 #include "utils/hotpath.h"
 #include "utils/jsonescape.h"
 #include "testbench_internal.h"
+#include "graphics/clusterpagepool.h"
 #include "ui/gamemenu.h"
 #include "navbench.h"
 #include "navdemos.h"

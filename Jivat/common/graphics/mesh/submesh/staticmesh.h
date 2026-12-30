@@ -13,13 +13,13 @@
 #include "graphics/bounds.h"
 #include "graphics/mesh/texeldensity.h"
 #include "graphics/mesh/submesh/packedmesh.h"
-#include "graphics/treeboughasset.h"
 
 #include "resourcetypes.h"
 
 class LandscapeRange;
 struct ClusterPageAsset;
 namespace MeshLevels { struct Selection; }
+namespace TreeBough { struct Asset; }
 
 // Pages keep their buffers and addresses while individual chunk ranges recycle.
 class LandscapePages final {

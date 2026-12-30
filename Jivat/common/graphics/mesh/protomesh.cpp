@@ -15,6 +15,7 @@
 
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/mesh/skeleton.h"
+#include "graphics/treeboughasset.h"
 #include "physics/physicmeshshape.h"
 
 using namespace Tempest;
