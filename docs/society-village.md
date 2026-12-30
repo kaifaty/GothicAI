@@ -1778,3 +1778,10 @@ control for #3131. Both reduce hunger versus v1 in both layouts.
 Assigned 1 lost its pass on the closing trend. Free still has 36 severe
 cases under v9. Keep the cumulative rules for research. This review
 adds no rule, changes no threshold and grants no transfer approval.
+
+## Transfer review (#3131)
+
+[The frozen v9 replay](society-transfer.md) passed production and
+funding in every village. Eleven worlds failed the closing hunger
+trend and the other failed poverty. Keep v9 in the lab and #2644
+blocked. Independent validation remains unopened.
