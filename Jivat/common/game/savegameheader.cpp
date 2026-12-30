@@ -110,7 +110,6 @@ SaveGameHeader SaveGameHeader::load(Serialize& fin,const NativeBaseCatalog::Prof
   header.regionError=std::move(error);
   if(region.frame) {
     header.addon=region.addon;
-    header.ocean=region.ocean;
     header.world=region.inAddon ? WorldRegions::addon().world :
                  region.other ? WorldRegions::neighbour(*region.frame).world : region.frame->world;
     }

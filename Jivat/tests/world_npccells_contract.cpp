@@ -21,6 +21,7 @@
 #include "physics/dynamicworld.h"
 #include "physics/terrainwindow.h"
 #include "physics/worldcollisionbuild.h"
+#include <fstream>
 #include <thread>
 
 #include <Tempest/MemReader>
@@ -2181,13 +2182,10 @@ int main() {
 
     // Repeat the same route on actual cooked terrain, after all resident cases.
     const auto meadow = tmpGuard.path / "content" / "worlds" / "meadow";
+    std::ofstream(meadow / "world-preparation.json")
+        << R"({"source_crc":0,"physics_streaming":true,"rotations_per_second":{},"landscape":[[0,100]]})";
     cookWorldChunks(meadow);
     CHECK(cookCollisionBundle(meadow).written);
-#if defined(_WIN32)
-    _putenv_s("JIVAT_PHYSICS_STREAMING","1");
-#else
-    setenv("JIVAT_PHYSICS_STREAMING","1",1);
-#endif
     testServerPlayerTiers(gothic, true);
     }
   catch(const std::exception& e) {

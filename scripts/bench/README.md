@@ -369,10 +369,11 @@ See the
 
 Run `scripts/bench.sh streaming-physics-khorinis` or
 `scripts/bench.sh streaming-physics-valley` with the paired regional content.
-Both request physics streaming. A compatible [cooked pair](../../reports/engine/2026-10-seamless-world/README.md#regional-stage-3)
+Both use `world-check <ZEN> streaming` to require a moving physics window. A compatible [cooked pair](../../reports/engine/2026-10-seamless-world/README.md#regional-stage-3)
 under `worlds/oretrail/` activates the neighbouring region automatically.
 For the single-map comparison, select a separate content root with the same
-stock catalogues and no `worlds/oretrail/`. Keep the same build and four
+stock catalogues and no `worlds/oretrail/`. The standalone map must have a verified
+`physics_streaming` hint. Stock OLDWORLD lacks it and requires the pair. Keep the same build and four
 Jolt workers for both runs.
 
 - `foot-khorinis` follows the road from the market towards the port.
