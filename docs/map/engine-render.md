@@ -1,5 +1,7 @@
 ## Engine rendering, materials and lighting
 
+[GI frame cadence and simulation steps](../../reports/render-features/2026-12-30-gi-cadence/README.md)
+
 [Direct sunlight overlap and probe integration](../../reports/render-features/2026-12-30-gi-sun/README.md)
 
 [Probe visibility cost and async queue timing](../../reports/render-features/2026-12-30-gi-wait/README.md)
