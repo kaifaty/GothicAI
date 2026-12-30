@@ -295,8 +295,8 @@ async def _close_harness(h: SimpleNamespace, chron: Any, store: MemoryStore) -> 
 async def test_showrunner_chains_questlog_quests_parity_at_scale_and_fast_path(tmp_path: Path) -> None:
     graph = _graph(tmp_path)
     store_opt, store_ref = MemoryStore(":memory:"), MemoryStore(":memory:")
-    store_opt.identities = Identities({HILDA: [HILDA_ALT]})
-    store_ref.identities = Identities({HILDA: [HILDA_ALT]})
+    store_opt.identities = Identities({"hilda": [HILDA, HILDA_ALT]})
+    store_ref.identities = Identities({"hilda": [HILDA, HILDA_ALT]})
     store_opt.ensure_branch("A")
     store_ref.ensure_branch("A")
     link_opt = _PerfLink()
