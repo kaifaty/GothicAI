@@ -3473,6 +3473,7 @@ int main(int argc, char** argv) {
     if(d5BucketsOnly) {
       drawBuckets32BitO1(device);
       gpuTablePatches(device);
+      drawBucketsIncremental(device);
       std::cout << "{\"test\":\"d5_buckets\",\"passed\":true,\"assertions\":" << assertions << "}\n";
       return 0;
       }

@@ -264,6 +264,24 @@ std::optional<size_t> Device::updateDescriptors(DescriptorArray& dst, const std:
   return dst.impl.handler->update(arr.get(),buf.size(),initialize);
   }
 
+std::optional<size_t> Device::updateDescriptors(DescriptorArray& dst, const std::vector<uint32_t>& slots, const std::vector<const Texture2d*>& tex) {
+  if(!dst.supportsBatchUpdates() || slots.size()!=tex.size())
+    return std::nullopt;
+  Detail::SmallArray<AbstractGraphicsApi::Texture*,32> arr(tex.size());
+  for(size_t i=0; i<tex.size(); ++i)
+    arr[i] = tex[i]!=nullptr ? tex[i]->impl.handler : nullptr;
+  return dst.impl.handler->updateSlots(slots.data(),arr.get(),slots.size());
+  }
+
+std::optional<size_t> Device::updateDescriptors(DescriptorArray& dst, const std::vector<uint32_t>& slots, const std::vector<const StorageBuffer*>& buf) {
+  if(!dst.supportsBatchUpdates() || slots.size()!=buf.size())
+    return std::nullopt;
+  Detail::SmallArray<AbstractGraphicsApi::Buffer*,32> arr(buf.size());
+  for(size_t i=0; i<buf.size(); ++i)
+    arr[i] = buf[i]!=nullptr ? buf[i]->impl.impl.handler : nullptr;
+  return dst.impl.handler->updateSlots(slots.data(),arr.get(),slots.size());
+  }
+
 Swapchain Device::swapchain(SystemApi::Window* w) const {
   return Swapchain(api.createSwapchain(w,impl.dev));
   }

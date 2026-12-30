@@ -654,6 +654,8 @@ namespace Tempest {
         virtual bool supportsBatchUpdates() const { return false; }
         virtual std::optional<size_t> update(Texture* const*, size_t, bool) { return std::nullopt; }
         virtual std::optional<size_t> update(Buffer* const*, size_t, bool) { return std::nullopt; }
+        virtual std::optional<size_t> updateSlots(const uint32_t*, Texture* const*, size_t) { return std::nullopt; }
+        virtual std::optional<size_t> updateSlots(const uint32_t*, Buffer* const*, size_t) { return std::nullopt; }
         };
       struct BarrierDesc {
         const Texture*   texture   = nullptr;

@@ -168,6 +168,9 @@ class Device {
     // current bindings without writing them again. A different size requires a new array.
     std::optional<size_t> updateDescriptors(DescriptorArray& dst, const std::vector<const Texture2d*>& tex, bool initialize = false);
     std::optional<size_t> updateDescriptors(DescriptorArray& dst, const std::vector<const StorageBuffer*>& buf, bool initialize = false);
+    // The same for some slots only, ascending and without repeats: tex[i] or buf[i] goes to slots[i].
+    std::optional<size_t> updateDescriptors(DescriptorArray& dst, const std::vector<uint32_t>& slots, const std::vector<const Texture2d*>& tex);
+    std::optional<size_t> updateDescriptors(DescriptorArray& dst, const std::vector<uint32_t>& slots, const std::vector<const StorageBuffer*>& buf);
 
     Texture2d             texture    (const Pixmap& pm, const bool mips = true);
     // Use the texture after uploadReady() returns true.
