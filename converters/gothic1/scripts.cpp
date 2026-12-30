@@ -139,6 +139,44 @@ class ScriptIndex {
       return key;
       }
 
+    bool plainItem(const Expr& arg, bool equip) const {
+      const Symbol* item=nullptr;
+      if(arg.kind==Expr::Int && arg.name.empty() && arg.value>0)
+        item=script.find_symbol_by_index(uint32_t(arg.value));
+      else if(arg.kind==Expr::Sym || arg.kind==Expr::Inst)
+        item=script.find_symbol_by_name(arg.name);
+      if(!item || rows[item->index()].kind!="item") return false;
+      const auto* parent=script.find_symbol_by_index(item->parent());
+      if(!parent || parent->type()!=Type::CLASS) return false;
+      const auto init=lifter.lift(item->index());
+      if(!init.error.empty() || init.events.empty()) return false;
+      for(const auto& step:init.events) {
+        if(step.kind!=Event::Store || !step.guard.isAlways() || step.target->kind!=Expr::Field ||
+           step.target->args.front()->kind!=Expr::Unknown || step.target->args.front()->text!="no instance" ||
+           (equip && step.target->name.starts_with("ON_")))
+          return false;
+        bool calls=false;
+        ex::walk(step.value,[&](const Expr& e) { calls |= e.kind==Expr::Call || e.kind==Expr::Fn; });
+        if(calls) return false;
+        }
+      return true;
+      }
+
+    // A routine assignment may precede inventory setup. Only cross direct
+    // calls on this NPC with plain item constructors and no equip callbacks.
+    bool inventorySetup(const Event& event, const Expr& actor) const {
+      if(event.kind!=Event::Call || !event.guard.isAlways() || !event.callee->is_external())
+        return false;
+      const auto& args=event.args;
+      const auto& name=event.callee->name();
+      const bool equip=name=="EQUIPITEM";
+      if((!equip && name!="CREATEINVITEMS") || args.size()!=(equip ? 2u : 3u) ||
+         (args[0]->kind!=Expr::Inst && args[0]->kind!=Expr::Sym) || args[0]->name!=actor.name ||
+         (!equip && args[2]->kind!=Expr::Int))
+        return false;
+      return plainItem(*args[1],equip);
+      }
+
     // NPC insertion uses the active routine first, even when its spawn argument
     // names no point. Accept only a direct level startup and a single destination
     // for every time of day. Preserve the original argument in the call record.
@@ -149,7 +187,54 @@ class ScriptIndex {
       if(!npc || rows[npc->index()].kind!="npc") return {};
       const auto init=lifter.lift(npc->index());
       if(!init.error.empty() || init.events.empty()) return {};
-      const auto& last=init.events.back();
+      auto assignment=init.events.rbegin();
+      bool equips=false;
+      while(assignment!=init.events.rend() && inventorySetup(*assignment,actor)) {
+        if(assignment->callee->name()=="EQUIPITEM") {
+          if(equips) return {};
+          equips=true;
+          }
+        ++assignment;
+        }
+      // Replacing existing gear could invoke the old item's unequip callback.
+      if(equips) {
+        const auto* parent=script.find_symbol_by_index(npc->parent());
+        if(!parent) return {};
+        if(parent->type()==Type::PROTOTYPE) {
+          // Classic prototypes can lack the constant flag required by the lifter.
+          // Only accept straight-line setup with optional talent initialization.
+          using Op=daedalus::DaedalusOpcode;
+          auto pc=parent->address();
+          const auto end=code.codeEnd(pc);
+          while(pc<end) {
+            const auto ins=script.instruction_at(pc);
+            if(ins.op==Op::RSR) break;
+            if(ins.op==Op::BE) {
+              const auto* fn=script.find_symbol_by_index(ins.symbol);
+              if(!fn || !fn->is_external() || fn->name()!="NPC_SETTALENTVALUE") return {};
+              }
+            if(ins.op==Op::BL || ins.op==Op::B || ins.op==Op::BZ ||
+               ins.size==0 || ins.size>end-pc) return {};
+            pc+=ins.size;
+            }
+          if(pc>=end) return {};
+          }
+        for(auto it=assignment;it!=init.events.rend();++it) {
+          if(it->kind!=Event::Call) continue;
+          const auto& name=it->callee->name();
+          if(!it->callee->is_external()) return {};
+          if(name=="MDL_SETVISUALBODY") {
+            // The final argument can equip armor before the routine is set.
+            if(it->args.size()!=8) return {};
+            const auto& armor=*it->args.back();
+            if(!(armor.kind==Expr::Int && armor.value<=0) && !plainItem(armor,true)) return {};
+            }
+          else if(name!="MDL_SETVISUAL" && name!="MDL_APPLYOVERLAYMDS" && name!="NPC_SETTALENTSKILL")
+            return {};
+          }
+        }
+      if(assignment==init.events.rend()) return {};
+      const auto& last=*assignment;
       if(last.kind!=Event::Store || !last.guard.isAlways() || last.target->kind!=Expr::Field ||
          last.target->name!="DAILY_ROUTINE" || last.target->args.front()->kind!=Expr::Unknown ||
          last.target->args.front()->text!="no instance" || last.value->kind!=Expr::Int ||

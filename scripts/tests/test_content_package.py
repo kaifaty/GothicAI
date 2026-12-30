@@ -209,6 +209,12 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
         return dict(kind=kind, source="fixture", key=key, links=links, path=path, data=data)
 
     entries = [
+        row("world", "world:CAMP.ZEN"),
+        row("waypoint", "waypoint:CAMP.ZEN/GATE"),
+        row("rule", "script:STARTUP_CAMP", "script:HELPER", "waypoint:CAMP.ZEN/GATE",
+            events=[dict(call="HELPER"), dict(call="WLD_INSERTNPC", routinePoint="waypoint:CAMP.ZEN/GATE")]),
+        row("rule", "script:HELPER", "script:STARTUP_CAMP", events=[dict(call="STARTUP_CAMP")]),
+        row("rule", "script:STARTUP_TEST"), row("routine", "script:RTN_WALK"),
         row("item", "coat", "parent", "weight", prototype="parent"),
         row("script", "parent", "shape", events=[dict(visualField="VISUAL", resource="shape")]),
         row("item", "hat", "parent", "cap", prototype="parent",
@@ -234,6 +240,17 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     assert report["counts"]["model"] == dict(found=2, written=2, reread=1)
     assert {e["source"] for e in report["losses"]} == {"wool", "orphan", "bad", "video"}
 
+    missing = [dict(kind="script_binding", source="script:" + source, reason="unresolved waypoint: POST")
+               for source in ("HELPER", "STARTUP_TEST", "RTN_WALK", "ABSENT")]
+    missing.extend([dict(kind="script_binding", source="script:HELPER", reason="missing resource: BELL.WAV")] * 2)
+    assert audit_module["binding_summary"](rows, missing) == {
+        ".WAV": dict(requests=2, distinct=1),
+        "unknownSource": dict(requests=1, distinct=1),
+        "routine": dict(requests=1, distinct=1),
+        "worldStartup": dict(requests=1, distinct=1),
+        "outsideStartupGraph": dict(requests=1, distinct=1),
+    }
+
     def keys(key):
         return {r["key"] for r in select(rows, key)}
 
@@ -248,6 +265,8 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="duplicate"):
         audit_module["audit"](tmp_path, {})
     for bad, message in (
+        (row("rule", "script:STARTUP_OTHER", "waypoint:CAMP.ZEN/GATE",
+             events=[dict(call="WLD_INSERTNPC", routinePoint="waypoint:CAMP.ZEN/GATE")]), "routine destination"),
         (row("placement", "lamp", "zen:LENSFLARE.ZEN", lensFlare="other", lensFlareIndex=0), "flare"),
         (row("material", "cloth", "cap", fallbackTexture="cap"), "texture fallback"),
         (row("outputLocation", "loc", "cap", script="test.d", line=3, offset=24), "output location"),

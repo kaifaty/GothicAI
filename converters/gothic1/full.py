@@ -64,6 +64,15 @@ def audit(base, files):
             if target not in rows:
                 losses.append(dict(kind="link", source=key, reason="missing " + target))
         data = row["data"]
+        for event in data.get("events", []):
+            if "routinePoint" not in event:
+                continue
+            point = event["routinePoint"]
+            prefix = "script:STARTUP_"
+            if (event.get("call") != "WLD_INSERTNPC" or not key.startswith(prefix)
+                    or point not in row["links"] or point not in rows or rows[point]["kind"] != "waypoint"
+                    or not point.startswith("waypoint:" + key[len(prefix):] + ".ZEN/")):
+                raise ValueError(f"invalid routine destination {key}")
         if "lensFlareIndex" in data:
             index = data["lensFlareIndex"]
             presets = rows["zen:LENSFLARE.ZEN"]["data"]["presets"]
@@ -187,6 +196,46 @@ def inspect(root):
     return rows, report
 
 
+def binding_summary(rows, losses):
+    """Count absent requests, keeping static startup calls separate from runtime reachability."""
+    pending = ["script:STARTUP_" + key[len("world:"):-4] for key, row in rows.items()
+               if row["kind"] == "world" and key.startswith("world:") and key.endswith(".ZEN")]
+    startup = set()
+    while pending:
+        key = pending.pop()
+        if key in startup or key not in rows:
+            continue
+        startup.add(key)
+        for event in rows[key]["data"].get("events", []):
+            if "call" in event:
+                target = "script:" + event["call"].upper()
+                if target in rows[key]["links"]:
+                    pending.append(target)
+
+    groups = {}
+    for loss in losses:
+        if loss["kind"] != "script_binding":
+            continue
+        reason, _, name = loss["reason"].partition(": ")
+        source = loss["source"]
+        if reason == "missing resource":
+            group = Path(name).suffix.upper()
+        elif reason == "unresolved waypoint":
+            if source not in rows:
+                group = "unknownSource"
+            elif rows[source]["kind"] == "routine":
+                group = "routine"
+            elif source in startup:
+                group = "worldStartup"
+            else:
+                group = "outsideStartupGraph"
+        else:
+            continue
+        groups.setdefault(group, []).append(name)
+    return {group: dict(requests=len(names), distinct=len(set(names)))
+            for group, names in sorted(groups.items())}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -207,7 +256,7 @@ def main():
             (root / folder).mkdir()
             subprocess.run([args.tool.resolve(), action, args.install, root / folder],
                            check=True, stdout=sys.stderr)
-        _, report = inspect(root)
+        rows, report = inspect(root)
         with report_path.open("x", encoding="utf-8") as stream:
             json.dump(report, stream, indent=2)
     else:
@@ -221,6 +270,7 @@ def main():
             print(json.dumps(select(rows, args.key)))
             return 0
     print(json.dumps(dict(ready=False, graph=report["graph"], counts=report["counts"],
+                          missingBindings=binding_summary(rows, report["losses"]),
                           losses=Counter(r["kind"] for r in report["losses"]))))
     return 2 if args.command == "import" else 0
 

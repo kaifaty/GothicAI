@@ -224,6 +224,20 @@ The [index mapping](../sdk/content/mapping.md#gothic-i-diagnostic-index) describ
 fallbacks, source locations and non-game inputs. Built-in global effects keep their
 operation names. Particle references require matching particle definitions.
 
+The import and offline check print `missingBindings` with request and distinct-name
+counts per extension and waypoint group. `worldStartup` follows direct calls from
+the imported worlds' startup functions, including guarded calls. Routine requests
+are counted separately. `outsideStartupGraph` does not prove that code is unused.
+An interrupted script pass can leave a loss with an unknown source. The private
+audit retains each occurrence even if the same name is requested several times.
+
+A missing NPC spawn point can link to a single verified destination in the same
+world when every routine entry agrees. The importer also recognizes a literal
+routine assignment followed by simple inventory setup. It rejects uncertain item
+constructors and equipment changes that could run equip or unequip callbacks. The original
+spawn argument stays in the event. The offline check verifies the destination's
+world, type and link.
+
 Copy the output, checker scripts and SDK validator to repeat the last two commands offline.
 Check reads every payload, compares its SHA-256 with the inventory and retries the three
 sample queries. Success means the diagnostics are reproducible. It does not certify completeness.
