@@ -66,6 +66,8 @@ Keep these when updating a library from upstream.
 - `Tempest/Engine/sound/sounddevice.{h,cpp}`: `TEMPEST_AUDIO_LOOPBACK=<rate>` opens an OpenAL loopback
   device instead of the speakers; `SoundDevice::renderLoopback` mixes the next frames of every context
   (the test bench records the game's sound in step with the frames).
+- `Tempest/Engine/sound/soundeffect.{h,cpp}`: `setLooping`, `setCurrentTime` and `setLowPass` (`AL_FILTER_LOWPASS`): the
+  voices of running water and the muffled sound under water (`common/world/watersound.cpp`, `worldsound.cpp`).
 - `Tempest/Engine/sound/sound.{h,cpp}`: `Sound::samples16` gives the decoded samples of a sound (lip sync
   measures the loudness of a voice line, `common/graphics/mesh/lipsync.cpp`).
 - `Tempest/Engine/gapi/vulkan/vdevice.h`, `gapi/directx12/dxdevice.h`: `TextureFormat::RG16F` (added for Metal with

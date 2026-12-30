@@ -320,6 +320,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     const auto live=simulated && water!=nullptr ? std::make_shared<LiveWater>() : nullptr;
     if(live!=nullptr)
       live->setRivers(riverState);
+    wsound.setRivers(riverState);
     if(wview)
       wview->setWaterMap(water,simulated,live,riverState);
     wdynamic->setWaterMap(std::move(water),live);

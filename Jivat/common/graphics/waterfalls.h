@@ -165,6 +165,8 @@ class WaterfallSystem final {
     uint64_t dataVersion  () const;
     // Main-thread snapshot of all plunge impact exclusion circles (xyz: baseCenter cm, w: radius cm).
     std::vector<Tempest::Vec4> plungeCircles();
+    // Main thread too; they change with dataVersion.
+    const std::vector<Waterfalls::Basin>& allBasins() { rebuildBasinsIfNeeded(); return basins; }
 
     // Per-frame update: refreshes active basins, nearest wet spray capsule, lake plunge zones & GPU emitters.
     void update(uint8_t fId, const Tempest::Vec3& camPos, bool enabled);
