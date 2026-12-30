@@ -53,3 +53,28 @@ calls, writes and returns. It does not execute the VM or reconstruct every dynam
 camp, journal, reward and overlay decision. Static quest detection uses named status assignments.
 The catalog is for inspection only. Keep the issue open until missing coverage and dependencies
 are resolved and the full result is verified.
+
+## Full Windows installation
+
+The same standalone sources built with MSVC and read the complete Russian Steam Classic
+installation, including loose files. The offline check reproduced all three projections above.
+The catalog contains 114,055 records. The following counts replace the corresponding rows
+of the Linux pass. Other successful record counts were unchanged.
+
+| Input | Found | Written | Read back |
+| --- | ---: | ---: | ---: |
+| Playable worlds | 5 | 5 | 5 |
+| Auxiliary scenes and presets | 11 | 9 | 9 |
+| Music | 23 | 23 | 23 |
+| Video | 7 | 7 | 7 |
+
+The raw audit groups two failed auxiliary reads under `world` because decoding stopped before
+classification. One camera preset archive carried the save-game flag and one flare archive
+used version zero. All five playable worlds passed. The music reader verified 22 distinct
+payloads for 23 tracks. The video reader compared every decoded plane and PCM sample.
+
+The full pass logged 415 unresolved requests or input failures. This includes the two archive
+failures, 332 script bindings, 55 material textures, ten voice requests, nine world targets,
+two destination levels and five unclassified names. These are occurrences, not necessarily
+distinct missing files. The script count dropped by 112 with the additional inputs.
+The result remains diagnostic and did not update a ready base.
