@@ -117,3 +117,49 @@ waypoints, 23 missing particle effects, 55 textures, ten voice requests, nine wo
 targets and two destination levels. These are source occurrences. The catalog
 remains diagnostic (`ready=false`). Next, trace the two largest groups against
 the selected resource names and per-world point tables before adding any aliases.
+
+## Resource and waypoint requests, 31 December 2026
+
+The 155 script resource requests in the full scan refer to 142 distinct normalized
+names. An independent directory scan read the file tables of all 16 stock VDFs
+and checked loose filenames without relying on the mounted index. None of the
+142 names was present. The launcher also contains an example mod outside the
+stock data directory. It is excluded from the conversion.
+
+| Requested resource | Occurrences | Distinct names |
+| --- | ---: | ---: |
+| WAV sound | 133 | 128 |
+| MRM mesh | 10 | 7 |
+| TGA texture | 10 | 5 |
+| MDS animation script | 1 | 1 |
+| SGT music segment | 1 | 1 |
+
+The comparison also found no matching OGG, 3DS or MSH, compiled texture or MSB
+alternative for the corresponding requests. Similar spelling alone does not
+establish an alias. These counts describe the selected installation. They do
+not establish which requests are used at runtime.
+
+The original 155 waypoint requests included a spawn with an exact destination
+in every entry of its daily routine. The assignment preceded inventory setup.
+The importer now checks the item constructors and possible equipment callbacks
+before following that assignment. The partial Linux scan gained one dependency
+and retained all previous links. The original spawn argument is still visible.
+
+| Remaining waypoint group | Occurrences | Distinct names within group |
+| --- | ---: | ---: |
+| Daily routines | 100 | 37 |
+| Direct call graph from the five world startup functions | 2 | 1 |
+| Outside that graph | 52 | 25 |
+
+Of the 52 outside the graph, 51 belong to a test-level startup helper. Static
+analysis cannot rule out indirect invocation. All unresolved occurrences remain
+in the audit. The two requests in the world startup graph share one absent name.
+
+A negative check on a private copy substituted an item with a script handler
+in the armor argument. The scan kept the spawn unresolved and retained the
+other 16 routine bindings. On the unmodified Windows installation all 17
+bindings passed offline verification. All 119,666 records and the three sample
+queries passed again, with no dangling emitted links. The 415 diagnostics in the
+original full scan fell to 409 in the previous pass and 408 in this one. The
+result remains diagnostic. Trace the repeated startup request against the
+level's point definitions and the spawning NPC's initialization next.
