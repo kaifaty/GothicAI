@@ -29,6 +29,8 @@ class SaveGameHeader final {
     gtime           wrldTime;
     uint64_t        playTime  = 0;
     uint8_t         isGothic2 = 0;
+    bool            ocean     = false;
+    bool            addon     = false; // Derived from the active regional record, not serialized in the header.
 
   private:
     static const char tag[];

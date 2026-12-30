@@ -32,12 +32,12 @@ bool placementFieldPatched(const modkit::ContentRegistry& reg, std::string_view 
 
 const modkit::PlacementDef* findInteractivePlacement(const World& world,
                                                      const WorldEntities::SceneEntry& vob,
-                                                     std::string_view vobName, bool neighbour,
+                                                     std::string_view vobName, bool neighbour, bool addon,
                                                      Tempest::Vec3& shift) {
   std::string_view worldName = world.name();
   if(neighbour) {
     const auto& active=*WorldRegions::find(worldName);
-    const auto& other=WorldRegions::neighbour(active);
+    const auto& other=addon ? world.regionLayout()->addonFrame() : WorldRegions::neighbour(active);
     worldName=other.world;
     shift=other.origin-active.origin;
     }
@@ -79,7 +79,7 @@ Interactive::Interactive(const WorldEntities::SceneEntry* parent, World &world, 
   displayOffset = Tempest::Vec3(0,bbox[1].y-p.y,0);
 
   Tempest::Vec3 shift={};
-  const auto* placement=findInteractivePlacement(world,vob,vobName,fromNeighbour(),shift);
+  const auto* placement=findInteractivePlacement(world,vob,vobName,fromNeighbour(),fromAddon(),shift);
   if(placement != nullptr && !placement->disabled) {
     const auto& reg = world.contentRegistry();
     const bool hasYaw = (placement->yaw != 0.f) || placementFieldPatched(reg, placement->id, "yaw");
@@ -744,7 +744,7 @@ void Interactive::emitTriggerEvent(TriggerEvent::Type type) const {
   if(triggerTarget.empty())
     return;
   // Code masters compare the emitter against their list of regional switches.
-  const TriggerEvent evt(triggerTarget,world.regionalTarget(vobName,fromNeighbour()),use.waitAnim,type);
+  const TriggerEvent evt(triggerTarget,world.regionalTarget(vobName,fromNeighbour(),fromAddon()),use.waitAnim,type);
   world.triggerEvent(evt);
   }
 

@@ -390,6 +390,15 @@ void World::triggerChangeWorld(std::string_view world, std::string_view wayPoint
     s.remove_prefix(s.find_last_of("/\\")+1);
     return s.substr(0,s.find_last_of('.'));
     };
+  if(hasJoinedAddon()) {
+    if(const auto* portal=layout->portal(storyWorld(),world); portal && portal->entry==wayPoint) {
+      if(const auto* to=findPoint(wayPoint,false))
+        teleportPlayer(*to);
+      else
+        Tempest::Log::e("Missing portal waypoint: ",wayPoint);
+      return;
+      }
+    }
   if((hasJoinedPass() && WorldRegions::find(world)) ||
      (!world.empty() && std::ranges::equal(stem(world),stem(wname),{},GothicText::asciiLower,GothicText::asciiLower))) {
     const auto target=portalTarget(WorldRegions::find(world),wayPoint);
@@ -403,11 +412,11 @@ void World::triggerChangeWorld(std::string_view world, std::string_view wayPoint
   }
 
 void World::setMobRoutine(gtime time, std::string_view scheme, int32_t state) {
-  setMobRoutine(time,scheme,state,storyInNeighbour);
+  setMobRoutine(time,scheme,state,inNeighbour(),inAddon());
   }
 
-void World::setMobRoutine(gtime time, std::string_view scheme, int32_t state, bool neighbour) {
-  wobj().setMobRoutine(time,scheme,state,neighbour);
+void World::setMobRoutine(gtime time, std::string_view scheme, int32_t state, bool neighbour, bool addon) {
+  wobj().setMobRoutine(time,scheme,state,neighbour,addon);
   }
 
 void World::marchInteractives(DbgPainter &p) const {
@@ -512,10 +521,13 @@ void World::invalidateMobStateIndex() {
 RegionalSave World::regionalSave() const {
   if(!hasJoinedPass())
     return {};
-  return {WorldRegions::find(wname),passages,storyInNeighbour,visitedNeighbour};
+  return {WorldRegions::find(wname),passages,storyInNeighbour,visitedNeighbour,joinedAddon,storyInAddon,visitedAddon,
+          joinedAddon && layout->hasOcean()};
   }
 
 std::string_view World::storyWorld() const {
+  if(storyInAddon)
+    return WorldRegions::addon().world;
   if(storyInNeighbour)
     return WorldRegions::neighbour(*WorldRegions::find(wname)).world;
   return name();
@@ -525,17 +537,33 @@ std::string_view World::storyWorldAt(const Tempest::Vec3& position) const {
   if(!hasJoinedPass())
     return name();
   const auto& home=*WorldRegions::find(wname);
-  return layout->storyAt(home.toGlobal(position),storyWorld());
+  if(inAddon(position))
+    return WorldRegions::addon().world;
+  const auto global=home.toGlobal(position);
+  // An empty cell between offshore tiles is not a return to the mainland.
+  if(storyInAddon && layout->hasOcean() && !layout->sourceAt(home,global) &&
+     !layout->sourceAt(WorldRegions::neighbour(home),global))
+    return storyWorld();
+  return layout->storyAt(global,storyInAddon ? home.world : storyWorld());
   }
 
-bool World::enterRegion(bool neighbour) {
+bool World::enterRegion(bool neighbour,bool addon) {
+  storyInAddon=addon;
+  if(addon) {
+    storyInNeighbour=false;
+    const bool first=!visitedAddon;
+    visitedAddon=true;
+    return first;
+    }
   const bool first=neighbour && !visitedNeighbour;
   storyInNeighbour=neighbour;
   visitedNeighbour|=neighbour;
   return first;
   }
 
-std::string World::regionalTarget(std::string_view target, bool neighbour) const {
+std::string World::regionalTarget(std::string_view target, bool neighbour, bool addon) const {
+  if(addon && !target.empty())
+    return std::string(WorldRegions::addon().world)+"/"+std::string(target);
   if(neighbour && !target.empty())
     return std::string(WorldRegions::neighbour(*WorldRegions::find(wname)).world)+"/"+std::string(target);
   return std::string(target);

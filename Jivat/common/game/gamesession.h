@@ -197,6 +197,7 @@ class GameSession final {
     std::unique_ptr<Camera>        cam;
     std::unique_ptr<GameRules>     activeRules;
     std::unique_ptr<WorldRegions>  regions;
+    bool legacyAddon = false;
     bool                           triedRegions = false;
 
     std::map<std::string,std::string>        requiredPackages;

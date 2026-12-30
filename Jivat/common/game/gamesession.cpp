@@ -401,6 +401,7 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules,
     throw std::invalid_argument("Server sessions require headless resources");
   const auto hdr=SaveGameHeader::load(fin,customRules ? nullptr : &baseStockProfile());
   hdr.requireCompatible();
+  legacyAddon=hdr.addon && !hdr.ocean;
 
   if(!Resources::isHeadless())
     sound = std::make_unique<Tempest::SoundDevice>();
@@ -416,6 +417,7 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules,
   for(size_t i=0; i<wssSize; ++i) {
     auto& saved=visitedWorlds[i];
     saved.load(fin);
+    legacyAddon|=saved.region.addon && !saved.region.ocean;
     for(size_t j=0; j<i; ++j)
       if(visitedWorlds[j].owns(saved.name) || saved.owns(visitedWorlds[j].name))
         throw std::runtime_error("Duplicate visited world snapshot");
@@ -454,7 +456,7 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules,
     const bool paired=fin.entrySize(("worlds/"+wname+"/regional-vobs").c_str()).has_value();
     setWorld(std::unique_ptr<World>(new World(*this,*activeRules,wname,false,[&](int v){
       Gothic::inst().setLoadingProgress(int(v*0.55));
-      },paired)));
+      },paired,nullptr,hdr.addon)));
     wrld->load(fin);
     applyWaterOverridesForWorld(*wrld);
     if(wrld->hasJoinedPass() && !fin.entrySize(("worlds/"+wname+"/regional-rooms").c_str()))
@@ -973,7 +975,7 @@ const WorldRegions* GameSession::worldRegions() {
   if(!triedRegions) {
     triedRegions=true;
     try {
-      regions=std::make_unique<WorldRegions>(stockRegionalNpcs,stockRegionalRoutes);
+      regions=std::make_unique<WorldRegions>(stockRegionalNpcs,stockRegionalRoutes,legacyAddon);
       }
     catch(const std::runtime_error& e) {
       Log::e("Shared region index unavailable: ",e.what());
@@ -1360,7 +1362,7 @@ bool GameSession::step(uint64_t dt, const std::function<void()>* commands) {
     }
 
   // Only keep one approach resident. Never wait for an abandoned read on a game tick.
-  if(chWorld.zen.empty() && ticks>=nextPortalCheck && wrld->player() && !wrld->teleporting()) {
+  if(!wrld->hasJoinedAddon() && chWorld.zen.empty() && ticks>=nextPortalCheck && wrld->player() && !wrld->teleporting()) {
     nextPortalCheck=ticks+250;
     if(portalBlocked && wrld->nearbyPortal(wrld->player()->position(),200.f).empty())
       portalBlocked=false;
@@ -1489,6 +1491,7 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
     }
 
   const auto* destination=WorldRegions::find(w);
+  const bool toAddon=WorldRegions::isAddon(w);
   const WorldStateStorage& wss = findStorage(w);
   // Update world name for non-empty wss in case we have a mixed-case world name - otherwise wss is empty for already visited world
   if(!wss.isEmpty())
@@ -1499,7 +1502,8 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
     };
 
   const bool portal=bool(prepared);
-  auto ret=std::make_unique<World>(*this,*activeRules,w,wss.isEmpty(),loadProgress,allowPair(w,wss),std::move(prepared));
+  auto ret=std::make_unique<World>(*this,*activeRules,w,wss.isEmpty(),loadProgress,allowPair(w,wss),std::move(prepared),
+                                   wss.isEmpty() ? !isWorldKnown(WorldRegions::addon().world) : wss.region.addon);
   setWorld(std::move(ret));
 
   probeT = LoadProbe::now();
@@ -1520,8 +1524,11 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
 
   probeT = LoadProbe::now();
   bool firstVisit=wss.isEmpty();
-  if(destination && wrld->hasJoinedPass() && !wss.isEmpty())
-    firstVisit=wrld->enterRegion(destination!=WorldRegions::find(wrld->name()));
+  if(wrld->hasJoinedPass() && !wss.isEmpty() && (destination || (toAddon && wrld->hasJoinedAddon()))) {
+    firstVisit=wrld->enterRegion(destination!=WorldRegions::find(wrld->name()),toAddon);
+    if(toAddon && firstVisit)
+      modkit::RpgWorldStartup::enterAddon(*wrld);
+    }
   initScripts(wss.isEmpty(), wayPoint, firstVisit);
   if(LoadProbe::enabled())
     LoadProbe::mark("scripts_startup",LoadProbe::msSince(probeT),
@@ -1739,12 +1746,18 @@ void GameSession::updateStoryRegion() {
   if(next==wrld->storyWorld())
     return;
   const auto pos=WorldRegions::find(wrld->name())->toGlobal(hero->position());
-  auto waypoint=wrld->regionLayout()->entryAt(pos,next,wrld->hasJoinedMine());
+  const bool swimming=hero->isSwim() || hero->isInWater();
+  const auto* portal=swimming ? nullptr : wrld->regionLayout()->portal(wrld->storyWorld(),next);
+  auto waypoint=portal ? std::string_view(portal->entry) : wrld->regionLayout()->entryAt(pos,next,wrld->hasJoinedMine());
+  if(swimming && (wrld->inAddon() || WorldRegions::isAddon(next)))
+    waypoint="OCEAN";
   if(waypoint.empty())
     if(auto* near=wrld->findWayPoint(hero->position()))
       waypoint=near->name;
   leaveStoryWorld(next,waypoint);
-  const bool first=wrld->enterRegion(next!=wrld->name());
+  const bool first=wrld->enterRegion(next!=wrld->name(),WorldRegions::isAddon(next));
+  if(first && wrld->inAddon())
+    modkit::RpgWorldStartup::enterAddon(*wrld);
   enterStoryWorld(first,waypoint);
   wrld->triggerOnStart(first);
   if(LoadProbe::enabled())

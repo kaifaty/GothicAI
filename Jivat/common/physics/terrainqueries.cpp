@@ -80,7 +80,7 @@ std::unique_ptr<DynamicWorld> TerrainQueries::createBench(PhysicsHost& host,cons
   }
 
 void TerrainQueries::startGame(DynamicWorld& scene,const ChunkTable& chunks,bool clothBundle,bool required,std::string& probeInput,
-                               const ChunkTable* neighbour,Tempest::Vec3 shift) {
+                               const ChunkTable* neighbour,Tempest::Vec3 shift,const ChunkTable* second,Tempest::Vec3 secondShift) {
   // Two collision cooks can share a chunk index but use different geometry.
   // Check before changing any ownership in the resident world, also on cache hits.
   const auto open=[](const ChunkTable& table,bool cloth) {
@@ -99,11 +99,15 @@ void TerrainQueries::startGame(DynamicWorld& scene,const ChunkTable& chunks,bool
   std::shared_ptr<CollisionPages> pages;
   try {
     pages=std::make_shared<CollisionPages>(open(chunks,clothBundle));
-    if(neighbour)
-      pages->attach(open(*neighbour,neighbour->source && neighbour->source->catalogue()),{shift.x,shift.y,shift.z});
+    const auto attach=[&](const ChunkTable* table,Tempest::Vec3 offset) {
+      if(table)
+        pages->attach(open(*table,table->source && table->source->catalogue()),{offset.x,offset.y,offset.z});
+      };
+    attach(neighbour,shift);
+    attach(second,secondShift);
     }
   catch(const std::runtime_error& error) {
-    if(required || neighbour)
+    if(required || neighbour || second)
       throw;
     Tempest::Log::i("[physics-stream] keeping resident collision: ",error.what());
     probeInput+=" physics_streaming=0";
@@ -113,6 +117,12 @@ void TerrainQueries::startGame(DynamicWorld& scene,const ChunkTable& chunks,bool
   auto& world=scene.collision();
   auto& q=world.terrain;
   q.reset(new TerrainQueries(world,pages,scene.staticCollisionSplit(),{}));
+  if(neighbour || second) {
+    // The startup bodies only cover the primary region. Item recovery needs the lowest valley.
+    const auto& box=pages->bounds();
+    world.setBBox(JPH::Vec3::sMin(JPH::Vec3::sZero(),CollisionWorld::toMeters({box.min.x,box.min.y,box.min.z})),
+                  CollisionWorld::toMeters({box.max.x,box.max.y,box.max.z}));
+    }
   q->scene=&scene;
   q->bootstrap=true;
   // Sector names can be held by MoveAlgo across the first publication.

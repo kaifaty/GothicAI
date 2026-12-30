@@ -14,7 +14,7 @@ ZoneTrigger::ZoneTrigger(const WorldEntities::SceneEntry* parent, World &world, 
   }
 
 void ZoneTrigger::onIntersect(Npc &n) {
-  if(!isEnabled() || !n.isPlayer() || n.inTransit() || fromNeighbour()!=world.inNeighbour())
+  if(!isEnabled() || !n.isPlayer() || n.inTransit() || fromNeighbour()!=world.inNeighbour() || fromAddon()!=world.inAddon())
     return;
   if(world.hasJoinedPass() && !fromNeighbour() &&
      world.regionLayout()->replacesPortal(levelName,name(),startVobName,world.hasJoinedMine()))

@@ -471,6 +471,25 @@ void run(World& w, Npc& pl, PlayerControl& ctrl) {
     if(bench.time<bench.waitUntil || std::chrono::steady_clock::now()<bench.realWaitUntil || bench.npcCommands.volleyLeft>0 ||
        bench.settleSteps>0)
       return;
+    if(bench.world.swimDeadline) {
+      // Only aim. Forward input and the normal controller drive every step.
+      auto delta=bench.world.swimGoal-pl.position();
+      delta.y=0;
+      const bool arrived=delta.quadLength()<150.f*150.f;
+      const bool swimming=pl.isSwim() && !w.teleporting() && !pl.bodySuspended();
+      if(swimming && !arrived && bench.time<bench.world.swimDeadline) {
+        face(pl,delta);
+        return;
+        }
+      bench.world.swimDeadline=0;
+      const bool pass=arrived && swimming;
+      event("ocean_swim","\"position_cm\":"+ragdollVector(pl.position())+",\"world\":"+jsonStr(w.storyWorld())+
+            ",\"pass\":"+(pass ? "true" : "false"));
+      if(!pass) {
+        arenaAbort("swim route timed out or left the water");
+        return;
+        }
+      }
     if(bench.waitArrive) {
       if(!pl.isAiQueueEmpty() && bench.time<bench.arriveEnd)
         return;

@@ -27,6 +27,7 @@
 #include "loadprobe.h"
 #include "resources.h"
 #include "physics/dynamicworld.h"
+#include "world/entitysimulation.h"
 #include "world/npcsimtier.h"
 #include "world/aiqueue.h"
 #include "world/objects/interactive.h"
@@ -182,7 +183,7 @@ bool checkRegionalNpcs(World& w,std::string_view phase) {
     identity=rules && rules->dialogOwner(uint32_t(diego->instanceSymbol()))==w.rules().findSymbolIndex("PC_THIEF_NW");
     }
   identity=identity && scheduled(diego,phase=="check" ? "LOCATION_02_05" : "NW_CITY_MERCHANT_TRADE_02");
-  const bool pass=trail && mine && identity && clock && count==1766;
+  const bool pass=trail && mine && identity && clock && count==(w.hasJoinedAddon() ? 2267u : 1766u);
   event("regional_npcs","\"phase\":"+jsonStr(phase)+",\"count\":"+std::to_string(count)+
         ",\"hour\":"+std::to_string(hour)+",\"trail\":"+std::to_string(trail)+",\"mine\":"+std::to_string(mine)+
         ",\"identity\":"+std::to_string(identity)+",\"clock\":"+std::to_string(clock)+
@@ -753,6 +754,51 @@ bool worldCommand(const WorldContext& context,const std::string& line,const std:
     context.waitUntil = context.time+1;
     }
   else if(c=="world-check") {
+    if(a.size()==4 && a[1]=="swim" && isNumber(a[2]) && isNumber(a[3])) {
+      state.swimGoal={num(a,2,0),0,num(a,3,0)};
+      state.swimDeadline=context.time+480000;
+      return true;
+      }
+    if((a.size()==3 || (a.size()==4 && (a[3]=="opened" || a[3]=="visited"))) && a[2]=="joined") {
+      if(!w.hasJoinedAddon()) {
+        arenaAbort("expected a joined addon");
+        return true;
+        }
+      const auto global=pl.position()+w.regionOrigin();
+      const auto* owner=WorldRegions::isAddon(a[1]) ? &w.regionLayout()->addonFrame() : WorldRegions::find(a[1]);
+      if(!owner || w.storyWorld()!=owner->world || !w.regionLayout()->sourceAt(*owner,global) ||
+         (owner->toGlobal(owner->toLocal(global))-global).length()>0.03f) {
+        arenaAbort("expected a joined region with a reversible terrain address");
+        return true;
+        }
+      if(a.size()==4) {
+        auto* rules=dynamic_cast<modkit::ModGameRules*>(&w.rules());
+        const auto nw=w.rules().findSymbolIndex("KDW_1400_ADDON_SATURAS_NW");
+        const auto adw=w.rules().findSymbolIndex("KDW_14000_ADDON_SATURAS_ADW");
+        const auto* mage=w.findNpcByInstance(nw);
+        const auto entered=rules ? rules->story().storyFlag("ENTERED_ADDONWORLD") : -1;
+        const auto dialog=rules && mage ? rules->dialogOwner(uint32_t(mage->instanceSymbol())) : size_t(-1);
+        const bool identity=mage && mage==w.findNpcByInstance(adw) && !w.findNpcByInstance(nw,1) &&
+                            !w.findNpcByInstance(adw,1) && dialog==(entered ? adw : nw);
+        uint32_t activations=0;
+        for(const auto& [key,mechanism]:w.components().mechanisms())
+          if(mechanism.signal && mechanism.signal->name=="EVT_ADDON_TROLLPORTAL_TRIGGERSCRIPT_01")
+            activations+=mechanism.receiver.emitCount;
+        const auto arrows=w.rules().findItemInstance("ItRw_Arrow");
+        const auto inventory=arrows ? pl.itemCount(*arrows) : 0;
+        const bool pass=identity && entered==int(a[3]=="visited") && activations==1 && inventory==37;
+        event("portal_story","\"npcs\":"+std::to_string(w.npcCount())+",\"entered\":"+std::to_string(entered)+
+              ",\"identity\":"+std::to_string(identity)+",\"activations\":"+std::to_string(activations)+
+              ",\"arrows\":"+std::to_string(inventory)+",\"pass\":"+(pass ? "true" : "false"));
+        if(!pass) {
+          arenaAbort("expected a single temple activation, Saturas identity, portal visit and inventory");
+          return true;
+          }
+        }
+      event("world_check","\"world\":"+jsonStr(w.storyWorld())+",\"world_frame\":"+jsonStr(w.name())+
+            ",\"local_cm\":"+ragdollVector(owner->toLocal(global))+",\"pass\":true");
+      return true;
+      }
     const bool trail = a.size()==3 && a[2]=="trail";
     const bool mine = a.size()==3 && a[2]=="mine";
     const bool terrain = trail || (a.size()==3 && (a[2]=="both" || a[2]=="local"));

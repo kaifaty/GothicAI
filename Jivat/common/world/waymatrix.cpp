@@ -99,7 +99,7 @@ const WayHeights::Profile& WayMatrix::groundProfile(const Tempest::Vec3& from,co
   throw std::runtime_error(error);
   }
 
-void WayMatrix::buildIndex(const CookedSet* neighbour,Vec3 shift) {
+void WayMatrix::buildIndex(const CookedSet* neighbour,Vec3 shift,const CookedSet* addon,Vec3 addonShift) {
   const auto started = std::chrono::steady_clock::now();
   stats = {};
   std::filesystem::path cacheRoot;
@@ -127,16 +127,20 @@ void WayMatrix::buildIndex(const CookedSet* neighbour,Vec3 shift) {
   auto initial=std::make_unique<WayHeights>(cacheRoot,WayHeights::Key{inputs.baseFingerprint,
       std::filesystem::path(world.name()).stem().string(),inputs.contentFingerprint,
       uint32_t(flags.cloth) | (uint32_t(flags.movableVobs)<<1) | (uint32_t(!collisionMeshEnabled())<<3) |
-      (uint32_t(neighbour!=nullptr)<<4)});
+      (uint32_t(neighbour!=nullptr)<<4) | (uint32_t(addon!=nullptr)<<5)});
   auto& heights=*initial;
   const auto keyed = std::chrono::steady_clock::now();
-  std::vector<ChunkId> adjacent;
+  std::vector<ChunkId> adjacent,island;
   if(terrain) {
     const auto request=[&](const auto& points) {
       for(const auto& point:points)
         if(!heights.cached(point)) {
           terrain->ready(point.position(),point.position());
-          if(neighbour) {
+          if(addon && world.inAddon(point.position())) {
+            const auto local=point.position()-addonShift;
+            island.push_back(ChunkId::fromPosition(local.x,local.z));
+            }
+          else if(neighbour) {
             const auto local=point.position()-shift;
             adjacent.push_back(ChunkId::fromPosition(local.x,local.z));
             }
@@ -159,23 +163,26 @@ void WayMatrix::buildIndex(const CookedSet* neighbour,Vec3 shift) {
     adjustWaypoints(freePoints,heights);
     adjustWaypoints(startPoints,heights);
     };
-  if(adjacent.empty()) {
-    adjust();
-    } else {
+  auto withFloor=[&](const CookedSet* region,const std::vector<ChunkId>& cells,Vec3 offset,auto&& next) {
+    if(cells.empty()) {
+      next();
+      return;
+      }
     // The startup landscape covers only the starting map. Supply the other
     // floor for uncached casts and release it before the first solver step.
     auto& physics=*world.physic();
-    auto pages=CollisionPages::open(*neighbour);
-    auto surface=StaticCollision::fromPages(pages,adjacent,{},physics.staticCollisionSplit());
+    auto pages=CollisionPages::open(*region);
+    auto surface=StaticCollision::fromPages(pages,cells,{},physics.staticCollisionSplit());
     Matrix4x4 transform;
     transform.identity();
-    transform.translate(shift);
+    transform.translate(offset);
     std::unique_ptr<CollisionWorld::CollisionBody> body;
     if(surface.landShape)
       body=physics.collision().addCollisionBody(surface.landShape,transform,0,DynamicWorld::C_Landscape,
                                                false,false,surface.land.get());
-    adjust();
-    }
+    next();
+    };
+  withFloor(neighbour,adjacent,shift,[&]{ withFloor(addon,island,addonShift,adjust); });
   const auto adjusted = std::chrono::steady_clock::now();
   std::sort(indexPoints.begin(),indexPoints.end(),[](const WayPoint* a,const WayPoint* b){
     return a->name<b->name;
