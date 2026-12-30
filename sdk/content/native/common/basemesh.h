@@ -2,6 +2,8 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
+#include <cstdint>
 
 #include "asset/staticmesh.h"
 
@@ -13,7 +15,7 @@
 
 void writeBaseMesh(const asset::StaticMesh& mesh, const std::string& name, const std::filesystem::path& file);
 
-asset::StaticMesh readBaseMesh(const std::filesystem::path& file);
+asset::StaticMesh readBaseMesh(const std::filesystem::path& file, std::vector<uint8_t>* source=nullptr);
 
 // Empty when the fields above are equal bit for bit; otherwise the first difference.
 std::string compareBaseMeshes(const asset::StaticMesh& expected, const asset::StaticMesh& actual);

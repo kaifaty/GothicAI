@@ -1,7 +1,8 @@
 #include "prepare.h"
 #include "worldcook.h"
+#include "resourcecook.h"
+#include "../../common/basestore.h"
 
-#include "basestore.h"
 #include "gothicglb.h"
 #if CONTENT_CONVERT_PACKED_MESH
 #include "graphics/mesh/submesh/packedmesh.h"
@@ -20,7 +21,9 @@ namespace ContentPrepare {
 static void prepareMeshes(const fs::path& base, const std::string& key) {
   if(std::getenv("JIVAT_PACKED_MESHES")) return;
   BaseStore::preparePackedMeshes(key,PackedMesh::verifyCache,
-    [&](const auto& file) { PackedMesh::cookCache(base/"content"/"meshes",file,true); });
+    [&](const auto& file) {
+      PackedMesh::cookCache(base/"content"/"meshes",file,true,BaseStore::cacheRoot()/"resource-cook"/"meshes");
+      });
   }
 #endif
 
@@ -77,7 +80,34 @@ void packMeshes(const fs::path& source,const fs::path& output,bool compress) {
 #endif
   }
 
+void buildMeshes(const fs::path& source,const fs::path& output) {
+#if CONTENT_CONVERT_PACKED_MESH
+  const auto meshes=fs::canonical(source);
+  if(fs::is_symlink(output)) throw std::runtime_error("linked mesh build directory");
+  const auto root=fs::weakly_canonical(fs::absolute(output));
+  const auto relative=root.lexically_relative(meshes);
+  if(!relative.empty() && *relative.begin()!="..")
+    throw std::runtime_error("build directory must be outside the input meshes");
+  const auto cache=root/".resource-cook";
+  if(fs::is_symlink(cache) || fs::is_symlink(cache/".archive.lock") || fs::is_symlink(root/"meshes.gpa"))
+    throw std::runtime_error("linked mesh build output");
+  fs::create_directories(cache);
+  auto lock=BaseStore::exclusiveLock(cache/".archive.lock");
+  const auto next=cache/"next.gpa";
+  if(fs::is_symlink(next)) throw std::runtime_error("linked mesh staging file");
+  if(fs::is_regular_file(next)) fs::remove(next);
+  PackedMesh::cookCache(meshes,next,true,cache,true);
+  PackedMesh::verifyCache(next);
+  fs::rename(next,root/"meshes.gpa");
+#else
+  (void)source;
+  (void)output;
+  throw std::runtime_error("build-meshes requires the engine build of content-convert");
+#endif
+  }
+
 void selfTest(const fs::path& dir) {
+  ResourceCook::selfTest(dir);
 #if CONTENT_CONVERT_PACKED_MESH
   const auto require=[](bool ok,const char* message) {
     if(!ok) throw std::runtime_error(message);
@@ -120,7 +150,10 @@ void selfTest(const fs::path& dir) {
         });
     BaseStore::preparePackedMeshes(key,
       [](const auto& file) { PackedMesh::verifyCache(file); },
-      [&](const auto& file) { ++meshCooks; PackedMesh::cookCache(meshes,file,true); });
+      [&](const auto& file) {
+        ++meshCooks;
+        PackedMesh::cookCache(meshes,file,true,cache/"resource-cook"/"meshes");
+        });
     };
   prepare();
   prepare();
@@ -143,6 +176,9 @@ void selfTest(const fs::path& dir) {
   require(componentCooks==2 && worldCooks==1 && meshCooks==1 && gothicglb::readFile(archive)==components,
           "repair only the damaged component archive");
   const auto packed=BaseStore::packedMeshPath(key);
+  const auto cooked=ResourceCook::open(cache/"resource-cook"/"meshes");
+  require(cooked.records.at("mesh.glb").schema=="GPM1" && !cooked.read("mesh.glb").empty(),
+          "base mesh block missing from resource manifest");
   auto stale=gothicglb::readFile(packed);
   // First record follows its CRC. The 12-byte footer starts with the archive tag.
   require(stale.size()>19 && stale[7]==stale[stale.size()-9],"matching GPM and GPA revisions");

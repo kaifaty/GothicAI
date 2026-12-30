@@ -23,6 +23,7 @@ Status: step 1 (streaming one `NEWWORLD` over pieces 64 m) started 2026-10-30. [
   - [World loading](../Jivat/common/worldbase.cpp) uses the cache for base geometry. A mod supplying a chunk or index keeps its own selection. Placement-only layers can share the cache. Standalone worlds and `resolve-base` keep their existing workflows. `JIVAT_WCB=0` selects source geometry. `JIVAT_PHYSICS_STREAMING=0` disables the moving window. Automatic physics streaming requires the `physics_streaming` hint in `world-preparation.json`, written by the importer for NEWWORLD. Older bases without the hint retain resident physics. Independent object streaming follows the policy below.
 
 <a id="packed-static-models"></a>
+- **Incremental preparation.** [ResourceCook](asset-migration-converter.md#incremental-resource-compilation) reuses verified GPM1 blocks when assembling a new base archive. Mod Kit projects can prepare their own static GLBs with `build-meshes`. Runtime archive selection is unchanged.
 - **Prepared static models.** The launcher's engine build of `content-convert resolve <game directory>` prepares a local meshopt archive at `<base cache>/packed/<base fingerprint>.gpa`. The archive contains static geometry and initial DDS mip chains. It stays outside the immutable base and the shared store. The game opens the matching archive automatically in both resident and streamed paths.
   - Preparation checks the index and scans record checksums and source digests under a lock. Runtime keeps its on-demand payload checks. On first use or verification failure it stages a new archive, compares each decoded pack with the original and validates texture tails before renaming the file. The result path is the only output on stdout. If mesh preparation fails, `resolve` warns and leaves the source assets usable. Explicit `prepare` reports a failure. Local base eviction also removes its derived archive.
   - Bump `packingRevision` when mesh packing, the vertex layout or the archive payload set changes. The same revision marks the GPA footer and each GPM header. A stale footer triggers a rebuild of this archive alone on the next automatic preparation. The base fingerprint and the separate `d4-v1` world cache stay valid. Run `content-convert --self-test` in the engine build to check reuse and replacement. Explicit overrides require manual regeneration.
@@ -259,6 +260,8 @@ Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
 ## Plan and log
+
+2026-12-30 — [Stage 21.1](https://github.com/kaifaty/GothicAI/issues/3299) introduced the offline dependency graph, versioned resource keys and immutable mesh blocks for the converter and Mod Kit.
 
 2026-12-29 — [Stage 20.8](https://github.com/kaifaty/GothicAI/issues/3212) added a portal before the regional save and restore check. The original departure view could query an unloaded cell.
 

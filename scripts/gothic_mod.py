@@ -11,6 +11,7 @@ Commands:
   check-upgrade <save> <mods_dir>       Check updated mods against a save of the previous versions.
   sdk-export <out_dir>                  Export SDK v4 Luau types & Markdown reference.
   build-world <scene.glb> --out <dir>   Build a standalone world package from a Blender/glTF .glb scene.
+  build-meshes <meshes> --out <dir>     Compile static GLBs into a reusable mesh archive.
   pack <mod_dir> <out_zip>              Package a validated mod directory into a deterministic .gmod/.zip archive.
   verify <archive> [--sha256 <hex>]     Validate a .gmod/.zip archive offline and verify optional SHA-256.
   pack-catalog <mods_dir> <out_dir>     Package all mods in a directory and write a catalog.json release index.
@@ -756,6 +757,14 @@ def cmd_pack_catalog(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_build_meshes(args: argparse.Namespace) -> int:
+    converter = shutil.which(args.converter)
+    if not converter:
+        print("Error: provide the engine build of content-convert with --converter", file=sys.stderr)
+        return 1
+    return subprocess.run([converter, "build-meshes", args.meshes, args.out], check=False).returncode
+
+
 def cmd_build_world(args: argparse.Namespace) -> int:
     glb_path = Path(args.scene_glb).resolve()
     if not glb_path.is_file():
@@ -857,6 +866,12 @@ def main(argv: list[str] | None = None) -> int:
     p_sdk = sub.add_parser("sdk-export", help="Export SDK v4 Luau types and docs")
     p_sdk.add_argument("out_dir", help="Destination directory (e.g. sdk/v4)")
     p_sdk.set_defaults(func=cmd_sdk_export)
+
+    p_mesh = sub.add_parser("build-meshes", help="Compile a directory of static GLB models")
+    p_mesh.add_argument("meshes", help="Directory containing static GLBs")
+    p_mesh.add_argument("--out", required=True, help="Build directory outside the source meshes")
+    p_mesh.add_argument("--converter", default="content-convert", help="Engine content-convert executable")
+    p_mesh.set_defaults(func=cmd_build_meshes)
 
     p_bw = sub.add_parser("build-world", help="Build a standalone world package from a Blender/glTF .glb scene")
     p_bw.add_argument("scene_glb", help="Path to input .glb scene")
