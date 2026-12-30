@@ -1820,3 +1820,11 @@ Khorinis is authorized by this result.
 none of the 15 lost lots in free 101 on day 198 along the control
 path. Across the year the change lost the assigned 103 pass and
 introduced nine new severe free cases. Keep v10 voluntary cooking.
+
+## Meals around duty (#3291)
+
+[Two shift meal trials](society-duty-meals.md) raised annual critical
+food hours from 3,363.08 to 4,080.50 before departure or 3,879.50 with
+a carried portion in assigned villages. Carry lost the only pass.
+Keep v10. Critical food measures appetite. The exploratory energy
+balance has no effect on resident behavior.
