@@ -282,6 +282,7 @@ bool ModHost::reloadData(ContentRegistry& registry,
   // Commit staged registry, manifests, and Luau runtimes atomically.
   registry         = std::move(plan.staged);
   activeRegistry   = &registry;
+  invalidateZoneCache();
   orderedManifests = std::move(plan.manifests);
   gameId           = std::move(plan.gameId);
   activeGamePath   = std::move(plan.gamePath);

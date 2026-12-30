@@ -136,7 +136,7 @@ bool parseSpellManaStatusString(std::string_view raw, int32_t& outStatus) {
 void collectMatchingHooks(const ModHost::EffectsHookIndex& index,
                           std::string_view hookName,
                           std::string_view targetId,
-                          std::vector<ModHost::IndexedHookRef>& out) {
+                          ModHost::SmallHookList& out) {
   out.clear();
   if(const auto it = index.byId.find(hookName); it != index.byId.end()) {
     if(const auto tid = it->second.find(targetId); tid != it->second.end()) {
@@ -264,7 +264,7 @@ void ModHost::registerModHook(ModRuntime& mod, lua_State* L) {
 
 void ModHost::collectHooksForKeys(std::string_view hookName,
                                   std::initializer_list<std::string_view> targetKeys,
-                                  std::vector<IndexedHookRef>& out,
+                                  SmallHookList& out,
                                   bool filterCatchAllByOwner,
                                   std::string_view ownerMod) const {
   out.clear();
@@ -339,6 +339,7 @@ bool ModHost::loadModScripts(ModRuntime& mod, const std::filesystem::path& modRo
   if(scripts.empty())
     return true;
 
+  ScopeValue<bool> loadingScope(loadingModScripts, true);
   mod.L = mod.vm.open(config.memoryLimitBytes);
   if(mod.L == nullptr) {
     error = "Failed to allocate lua_State for mod '" + mod.manifest.id + "'";
@@ -678,7 +679,7 @@ bool ModHost::dispatchItemUseEffect(IWorldAdapter& world, const ItemUseHookInput
   if(!hasItemUseEffectHook(in.itemId))
     return false;
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectMatchingHooks(effectsIndex, "item.use_effect", in.itemId, targets);
   if(targets.empty())
     return false;
@@ -724,7 +725,7 @@ bool ModHost::dispatchItemEquip(IWorldAdapter& world, const ItemEquipHookInput& 
   if(!hasMatchingHook(effectsIndex, hookName, in.itemId))
     return false;
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectMatchingHooks(effectsIndex, hookName, in.itemId, targets);
   if(targets.empty())
     return false;
@@ -779,7 +780,7 @@ SpellManaHookResult ModHost::evaluateSpellMana(IWorldAdapter& world, const Spell
   if(!hasSpellManaHook(in.spellCanonicalId))
     return res;
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectMatchingHooks(effectsIndex, "spell.mana", in.spellCanonicalId, targets);
   if(targets.empty())
     return res;
@@ -882,7 +883,7 @@ bool ModHost::dispatchSpellExecute(IWorldAdapter& world, const SpellExecuteHookI
   if(!hasSpellExecuteHook(in.spellCanonicalId))
     return false;
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectMatchingHooks(effectsIndex, "spell.execute", in.spellCanonicalId, targets);
   if(targets.empty())
     return false;
@@ -929,19 +930,11 @@ bool ModHost::dispatchSpellExecute(IWorldAdapter& world, const SpellExecuteHookI
   }
 
 bool ModHost::hasRoutineEnterHookFor(std::string_view stateId) const {
-  if(!hasRoutineEnterHook())
-    return false;
-  std::vector<IndexedHookRef> targets;
-  collectMatchingHooks(effectsIndex, "routine.enter", stateId, targets);
-  return !targets.empty();
+  return hasRoutineEnterHook() && hasMatchingHook(effectsIndex, "routine.enter", stateId);
   }
 
 bool ModHost::hasRoutineExitHookFor(std::string_view stateId) const {
-  if(!hasRoutineExitHook())
-    return false;
-  std::vector<IndexedHookRef> targets;
-  collectMatchingHooks(effectsIndex, "routine.exit", stateId, targets);
-  return !targets.empty();
+  return hasRoutineExitHook() && hasMatchingHook(effectsIndex, "routine.exit", stateId);
   }
 
 RoutineLifecycleHookResult ModHost::evaluateRoutineEnter(IWorldAdapter& world,
@@ -950,7 +943,7 @@ RoutineLifecycleHookResult ModHost::evaluateRoutineEnter(IWorldAdapter& world,
   if(!hasRoutineEnterHook())
     return res;
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectMatchingHooks(effectsIndex, "routine.enter", in.stateId, targets);
   if(targets.empty())
     return res;
@@ -1007,7 +1000,7 @@ RoutineLifecycleHookResult ModHost::evaluateRoutineExit(IWorldAdapter& world,
   if(!hasRoutineExitHook())
     return res;
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectMatchingHooks(effectsIndex, "routine.exit", in.stateId, targets);
   if(targets.empty())
     return res;

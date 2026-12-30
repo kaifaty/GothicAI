@@ -731,6 +731,20 @@ end)
   const auto entered = host.stateStore().get("valoria", "entered");
   CHECK(entered.has_value() && std::get<std::string>(*entered) == "THE_VALLEY_WITH_A_VERY_LONG_FILE_NAME.ZEN");
 
+  // Staying inside an active zone must also remain allocation-free (cached WorldDef* + flat flags).
+  {
+    uint64_t count = 0, bytes = 0;
+    {
+      ScopedAllocCounter allocs(count, bytes);
+      for(int i = 0; i < 100; ++i)
+        host.tick(world, 16);
+    }
+    if(count != 0)
+      std::fprintf(stderr, "inside-zone: %llu allocations, %llu bytes in 100 idle ticks\n",
+                   static_cast<unsigned long long>(count), static_cast<unsigned long long>(bytes));
+    CHECK(count == 0);
+  }
+
   std::cout << "PASS: Idle mod tick does not allocate\n";
   }
 
@@ -980,6 +994,263 @@ end)
   std::cout << "PASS: V2 protected hooks (combat.formula & level.up OOM + malicious __index)\n";
   }
 
+void testModHostDispatchIndexesAndReloadSafety(const std::filesystem::path& tmpRoot) {
+  const auto modsDir = tmpRoot / "dispatch_indexes_reload";
+  std::error_code ec;
+  std::filesystem::remove_all(modsDir, ec);
+
+  // 1. Scriptless data-only mod (`L == nullptr`) defining a world with a zone.
+  writeText(modsDir / "a_dataonly" / "mod.json", R"({
+  "id": "a_dataonly",
+  "version": "1.0.0",
+  "sdk_api": "^4.0",
+  "state_schema": 1,
+  "data": ["data/worlds.json"]
+})");
+  writeText(modsDir / "a_dataonly" / "data" / "worlds.json", R"({
+  "worlds": [
+    {
+      "id": "a_dataonly:arena",
+      "world_file": "ARENA_DISPATCH_TEST.ZEN",
+      "zones": [
+        { "id": "zone_alpha", "name": "Alpha", "shape": "sphere", "center": [500, 0, 500], "radius": 200 }
+      ]
+    }
+  ]
+})");
+
+  // 2. First scripted mod: 5 fanout listeners, re-entrant events.on, zone counters, and routine.enter hook.
+  writeText(modsDir / "b_alpha" / "mod.json",
+            R"({"id":"b_alpha","version":"1.0.0","sdk_api":"^4.0","state_schema":1})");
+  writeText(modsDir / "b_alpha" / "scripts" / "main.luau", R"(
+for i = 1, 5 do
+  local tag = "a" .. tostring(i)
+  events.on("test:fanout", function()
+    log.info(tag)
+  end)
+end
+
+local addedDynamic = false
+events.on("test:reentrant", function(ev)
+  if ev.nested then
+    log.info("r_first_nested")
+    return
+  end
+  log.info("r_first")
+  if not addedDynamic then
+    addedDynamic = true
+    events.on("test:reentrant", function(ev2)
+      if ev2.nested then
+        log.info("r_dynamic_nested")
+      else
+        log.info("r_dynamic")
+      end
+    end)
+    assert(world.transaction(function(tx)
+      tx:emit_event("test:reentrant", { nested = true })
+    end))
+  end
+end)
+
+events.on("test:after_fault", function()
+  log.info("b_alive")
+end)
+
+events.on("modkit:zone_enter", function(ev)
+  local k = "enter_" .. ev.zone_id
+  state.set(k, (state.get(k) or 0) + 1)
+end)
+
+events.on("modkit:zone_exit", function(ev)
+  local k = "exit_" .. ev.zone_id
+  state.set(k, (state.get(k) or 0) + 1)
+end)
+
+hooks.register("routine.enter", "ZS_TEST_STATE", function()
+  return { handled = true }
+end)
+)");
+
+  // 3. Second scripted mod: 5 more fanout listeners (total 10 > SmallHookList::InlineCap=8) + faulting listener.
+  writeText(modsDir / "c_beta" / "mod.json",
+            R"({"id":"c_beta","version":"1.0.0","sdk_api":"^4.0","state_schema":1})");
+  writeText(modsDir / "c_beta" / "scripts" / "main.luau", R"(
+for i = 1, 5 do
+  local tag = "b" .. tostring(i)
+  events.on("test:fanout", function()
+    log.info(tag)
+  end)
+end
+
+events.on("test:fault", function()
+  error("boom")
+end)
+
+events.on("test:after_fault", function()
+  log.info("c_alive")
+end)
+)");
+
+  modkit::ContentRegistry reg;
+  modkit::ModHostConfig cfg;
+  cfg.quarantineFaultLimit = 2;
+  modkit::ModHost host(cfg);
+  std::vector<std::string> warnings;
+  std::string err;
+  CHECK(host.loadFromDirectory(modsDir, reg, warnings, err));
+  if(!err.empty())
+    std::fprintf(stderr, "dispatch test loadFromDirectory err: %s\n", err.c_str());
+
+  CHECK(host.hasEventListener("test:fanout"));
+  CHECK(host.hasEventListener("test:fault"));
+  CHECK(!host.hasEventListener("test:no_such_event"));
+  CHECK(host.hasRoutineEnterHookFor("ZS_TEST_STATE"));
+  CHECK(!host.hasRoutineEnterHookFor("ZS_OTHER_STATE"));
+  CHECK(!host.hasRoutineExitHookFor("ZS_TEST_STATE"));
+
+  modkit::HeadlessWorldAdapter world(reg);
+  world.setWorldId("ARENA_DISPATCH_TEST.ZEN");
+  const auto hero = world.addActor("PC_HERO", true);
+  world.findActor(hero)->pose = {0.f, 0.f, 0.f, 0.f};
+
+  // a) 10-listener SmallHookList spill preserves exact mod load order & registration order.
+  host.clearLogs();
+  host.emitEvent(world, modkit::ModEvent{"test:fanout", {}}, 0);
+  const std::vector<std::string> expectedFanout = {
+    "[info:b_alpha] a1", "[info:b_alpha] a2", "[info:b_alpha] a3", "[info:b_alpha] a4", "[info:b_alpha] a5",
+    "[info:c_beta] b1",  "[info:c_beta] b2",  "[info:c_beta] b3",  "[info:c_beta] b4",  "[info:c_beta] b5",
+    };
+  CHECK(host.logs() == expectedFanout);
+
+  // b) Disabling & re-enabling preserves exact order in eventIndex.
+  CHECK(host.setModEnabled("b_alpha", false));
+  host.clearLogs();
+  host.emitEvent(world, modkit::ModEvent{"test:fanout", {}}, 0);
+  CHECK(host.logs().size() == 5 && host.logs().front() == "[info:c_beta] b1");
+  CHECK(host.setModEnabled("b_alpha", true));
+  host.clearLogs();
+  host.emitEvent(world, modkit::ModEvent{"test:fanout", {}}, 0);
+  CHECK(host.logs() == expectedFanout);
+
+  // c) Re-entrant events.on() during emitEvent: outer snapshot skips new listener, nested & next calls see it.
+  host.clearLogs();
+  host.emitEvent(world, modkit::ModEvent{"test:reentrant", {}}, 0);
+  const std::vector<std::string> expectedReentrant1 = {
+    "[info:b_alpha] r_first",
+    "[info:b_alpha] r_first_nested",
+    "[info:b_alpha] r_dynamic_nested",
+    };
+  CHECK(host.logs() == expectedReentrant1);
+  host.clearLogs();
+  host.emitEvent(world, modkit::ModEvent{"test:reentrant", {}}, 0);
+  const std::vector<std::string> expectedReentrant2 = {
+    "[info:b_alpha] r_first",
+    "[info:b_alpha] r_dynamic",
+    };
+  CHECK(host.logs() == expectedReentrant2);
+
+  // d) Quarantine auto-disables faulting mod without disrupting sibling listeners.
+  host.emitEvent(world, modkit::ModEvent{"test:fault", {}}, 0);
+  CHECK(host.hasEventListener("test:fault"));
+  host.emitEvent(world, modkit::ModEvent{"test:fault", {}}, 0);
+  CHECK(!host.hasEventListener("test:fault"));
+  host.clearLogs();
+  host.emitEvent(world, modkit::ModEvent{"test:after_fault", {}}, 0);
+  CHECK(host.logs().size() == 1 && host.logs()[0] == "[info:b_alpha] b_alive");
+  CHECK(host.setModEnabled("c_beta", true));
+  CHECK(host.hasEventListener("test:fault"));
+
+  // e) Zone enter -> previewReload -> failed reloadScripts -> successful reloadScripts -> reloadData inside zone.
+  CHECK(world.teleportEntity(hero, modkit::Vec3f{500.f, 0.f, 500.f}, {}, std::nullopt));
+  host.tick(world, 16);
+  auto stateInt = [&](std::string_view key) -> int64_t {
+    const auto v = host.stateStore().get("b_alpha", key);
+    return v.has_value() ? std::get<int64_t>(*v) : 0;
+    };
+  CHECK(stateInt("enter_zone_alpha") == 1);
+
+  const uint64_t revBeforePreview = host.bindingsRevision();
+  (void)host.previewReload(reg, modsDir);
+  CHECK(host.bindingsRevision() == revBeforePreview);
+  host.tick(world, 16);
+  CHECK(stateInt("enter_zone_alpha") == 1);
+
+  // Failed reloadScripts keeps live eventIndex & scripts intact.
+  writeText(modsDir / "c_beta" / "scripts" / "main.luau", "this is invalid luau !!!");
+  std::string reloadReport;
+  CHECK(!host.reloadScripts(reloadReport));
+  host.clearLogs();
+  host.emitEvent(world, modkit::ModEvent{"test:fanout", {}}, 0);
+  CHECK(host.logs() == expectedFanout);
+
+  // Successful reloadScripts updates c_beta in place while preserving mod load order & scriptless a_dataonly.
+  writeText(modsDir / "c_beta" / "scripts" / "main.luau", R"(
+events.on("test:fanout", function()
+  log.info("b_reloaded")
+end)
+)");
+  CHECK(host.reloadScripts(reloadReport));
+  host.clearLogs();
+  host.emitEvent(world, modkit::ModEvent{"test:fanout", {}}, 0);
+  CHECK(host.logs().size() == 6);
+  CHECK(host.logs().front() == "[info:b_alpha] a1");
+  CHECK(host.logs().back() == "[info:c_beta] b_reloaded");
+
+  // reloadData replaces ContentRegistry while hero is INSIDE zone_alpha: no dangling WorldDef*, no spurious re-enter.
+  writeText(modsDir / "a_dataonly" / "data" / "worlds.json", R"({
+  "worlds": [
+    {
+      "id": "a_dataonly:arena",
+      "world_file": "ARENA_DISPATCH_TEST.ZEN",
+      "zones": [
+        { "id": "zone_alpha", "name": "Alpha", "shape": "sphere", "center": [500, 0, 500], "radius": 200 },
+        { "id": "zone_beta",  "name": "Beta",  "shape": "sphere", "center": [1200, 0, 500], "radius": 200 }
+      ]
+    }
+  ]
+})");
+  bool requiresFull = false;
+  warnings.clear();
+  CHECK(host.reloadData(reg, modsDir, warnings, reloadReport, &requiresFull));
+  CHECK(!requiresFull);
+  host.tick(world, 16);
+  CHECK(stateInt("enter_zone_alpha") == 1);
+  CHECK(stateInt("exit_zone_alpha") == 0);
+  CHECK(stateInt("enter_zone_beta") == 0);
+
+  // Stepping from zone_alpha into newly added zone_beta triggers exit_zone_alpha & enter_zone_beta.
+  CHECK(world.teleportEntity(hero, modkit::Vec3f{1200.f, 0.f, 500.f}, {}, std::nullopt));
+  host.tick(world, 16);
+  CHECK(stateInt("exit_zone_alpha") == 1);
+  CHECK(stateInt("enter_zone_beta") == 1);
+
+  // f) Zero-alloc steady-state checks for unsubscribed emitEvent, hasEventListener, and routine hook queries.
+  const modkit::ModEvent missEv{"test:unsubscribed_long_event_name_past_sso", {}};
+  int hitCount = 0;
+  uint64_t allocCount = 0, allocBytes = 0;
+  {
+    ScopedAllocCounter allocs(allocCount, allocBytes);
+    for(int i = 0; i < 100; ++i) {
+      host.emitEvent(world, missEv, 0);
+      if(host.hasEventListener("test:unsubscribed_long_event_name_past_sso"))
+        ++hitCount;
+      if(host.hasRoutineEnterHookFor("ZS_TEST_STATE"))
+        ++hitCount;
+      if(host.hasRoutineEnterHookFor("ZS_UNREGISTERED_ROUTINE_STATE_LONG"))
+        ++hitCount;
+      if(host.hasRoutineExitHookFor("ZS_UNREGISTERED_ROUTINE_STATE_LONG"))
+        ++hitCount;
+      }
+  }
+  CHECK(hitCount == 100);
+  if(allocCount != 0)
+    std::fprintf(stderr, "dispatch queries allocated %llu times (%llu bytes)\n",
+                 static_cast<unsigned long long>(allocCount), static_cast<unsigned long long>(allocBytes));
+  CHECK(allocCount == 0);
+
+  std::cout << "PASS: ModHost flat indexes, SmallHookList spill, re-entrant events.on, scriptless mod & reload safety\n";
+  }
+
 } // namespace
 
 int main() {
@@ -994,6 +1265,7 @@ int main() {
     testTickListenerFollowsMod(tmpRoot);
     testBuildWorldAndLiveStandaloneSession(tmpRoot);
     testV2ProtectedHooksAndMetamethods(tmpRoot);
+    testModHostDispatchIndexesAndReloadSafety(tmpRoot);
 
     std::error_code ec;
     std::filesystem::remove_all(tmpRoot, ec);

@@ -8,6 +8,7 @@
 #include "modtransaction.h"
 #include "scriptvm.h"
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -336,13 +337,73 @@ class ModHost final {
     struct ModRuntime;
     struct CallScope;
     struct TimerRecord;
+    struct TransparentStringHash final {
+      using is_transparent = void;
+      size_t operator()(std::string_view sv) const noexcept {
+        return std::hash<std::string_view>{}(sv);
+        }
+      size_t operator()(const std::string& s) const noexcept {
+        return std::hash<std::string_view>{}(s);
+        }
+      size_t operator()(const char* s) const noexcept {
+        return std::hash<std::string_view>{}(s != nullptr ? std::string_view(s) : std::string_view{});
+        }
+      };
+    struct TransparentStringEqual final {
+      using is_transparent = void;
+      bool operator()(std::string_view a, std::string_view b) const noexcept {
+        return a == b;
+        }
+      };
+    template<class V>
+    using StringMap = std::unordered_map<std::string, V, TransparentStringHash, TransparentStringEqual>;
+
     struct IndexedHookRef final {
       ModRuntime* mod   = nullptr;
       int         fnRef = -1;
       };
+    struct SmallHookList final {
+      static constexpr size_t InlineCap = 8;
+
+      void clear() noexcept {
+        inlineCount = 0;
+        heap.clear();
+        }
+      bool empty() const noexcept {
+        return heap.empty() ? (inlineCount == 0) : false;
+        }
+      size_t size() const noexcept {
+        return heap.empty() ? inlineCount : heap.size();
+        }
+      void push_back(const IndexedHookRef& ref) {
+        if(!heap.empty()) {
+          heap.push_back(ref);
+          return;
+          }
+        if(inlineCount < InlineCap) {
+          inlineBuf[inlineCount++] = ref;
+          return;
+          }
+        heap.reserve(InlineCap * 2);
+        heap.assign(inlineBuf.begin(), inlineBuf.end());
+        inlineCount = 0;
+        heap.push_back(ref);
+        }
+      const IndexedHookRef* data() const noexcept {
+        return heap.empty() ? inlineBuf.data() : heap.data();
+        }
+      const IndexedHookRef* begin() const noexcept { return data(); }
+      const IndexedHookRef* end() const noexcept { return data() + size(); }
+      const IndexedHookRef& operator[](size_t i) const noexcept { return data()[i]; }
+
+      private:
+        std::array<IndexedHookRef, InlineCap> inlineBuf{};
+        size_t                                inlineCount = 0;
+        std::vector<IndexedHookRef>           heap;
+      };
     struct EffectsHookIndex final {
-      std::map<std::string, std::map<std::string, std::vector<IndexedHookRef>, std::less<>>, std::less<>> byId;
-      std::map<std::string, std::vector<IndexedHookRef>, std::less<>> catchAll;
+      StringMap<StringMap<std::vector<IndexedHookRef>>> byId;
+      StringMap<std::vector<IndexedHookRef>>            catchAll;
       };
 
   private:
@@ -373,9 +434,11 @@ class ModHost final {
     void registerModHook(ModRuntime& mod, lua_State* L);
     bool loadModScripts(ModRuntime& mod, const std::filesystem::path& modRoot, std::string& error);
     void clearModEffectsHooks(ModRuntime& mod);
+    void clearModEventIndex(ModRuntime& mod);
+    void invalidateZoneCache() noexcept;
     void collectHooksForKeys(std::string_view hookName,
                              std::initializer_list<std::string_view> targetKeys,
-                             std::vector<IndexedHookRef>& out,
+                             SmallHookList& out,
                              bool filterCatchAllByOwner = false,
                              std::string_view ownerMod = {}) const;
     void bindEffectsQueryGlobals(ModRuntime& mod, lua_State* L);
@@ -433,6 +496,7 @@ class ModHost final {
       };
 
     EffectsHookIndex                          effectsIndex;
+    StringMap<std::vector<IndexedHookRef>>    eventIndex;
 
     ModHostConfig                             config;
     ContentRegistry*                          activeRegistry = nullptr;
@@ -453,6 +517,14 @@ class ModHost final {
     uint64_t                                  nextTimerId = 1;
     std::vector<std::string>                  logLines;
     std::set<std::string>                     activeHeroZones;
+    const ContentRegistry*                    cachedZoneRegistry     = nullptr;
+    size_t                                    cachedZoneWorldCount   = 0;
+    uint64_t                                  cachedZoneMobRevision  = 0;
+    uint64_t                                  zoneCacheEpoch         = 0;
+    std::string                               cachedZoneWorldId;
+    const WorldDef*                           cachedZoneWorldDef     = nullptr;
+    std::vector<uint8_t>                      cachedZoneInside;
+    bool                                      cachedZoneDuplicateIds = false;
 
     // Built-in In-Game Mod Hub (`gothic:mod_hub`) view state (non-persistent session state).
     struct ModHubState final {
@@ -475,6 +547,7 @@ class ModHost final {
     ModRuntime*                               currentMod     = nullptr;
     TxPlan*                                   currentTx      = nullptr;
     bool                                      inReadOnlyHook       = false;
+    bool                                      loadingModScripts    = false;
     bool                                      inChapterEnterHook   = false;
     int32_t                                   enteringChapter      = 0;
     bool                                      chapterPresented    = false;

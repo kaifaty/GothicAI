@@ -301,7 +301,7 @@ DialogCanShowHookResult ModHost::evaluateDialogCanShow(IWorldAdapter& world, con
   if(!hasDialogCanShowHook())
     return res;
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectHooksForKeys("dialog.can_show", {in.dialogId, in.npcSymbol}, targets);
   if(targets.empty())
     return res;
@@ -356,7 +356,7 @@ std::vector<ModDialogChoice> ModHost::evaluateDialogChoices(IWorldAdapter& world
   if(!hasDialogChoicesHook())
     return out;
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectHooksForKeys("dialog.choices", {in.dialogId, in.npcSymbol}, targets);
   if(targets.empty())
     return out;
@@ -423,7 +423,7 @@ DialogExecHookResult ModHost::evaluateDialogExec(IWorldAdapter& world, const Dia
   if(!hasDialogExecHook())
     return res;
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectHooksForKeys("dialog.exec", {in.dialogId, in.npcSymbol}, targets);
   if(targets.empty())
     return res;
@@ -483,7 +483,7 @@ ChapterEnterHookResult ModHost::evaluateChapterEnter(IWorldAdapter& world, const
     return res;
 
   const std::string chapterNumKey = std::to_string(in.chapter);
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectHooksForKeys("chapter.enter", {in.chapterId, chapterNumKey}, targets);
   if(targets.empty())
     return res;
@@ -541,7 +541,7 @@ TriggerFireHookResult ModHost::evaluateTriggerFire(IWorldAdapter& world, const T
   if(!hasTriggerFireHook())
     return res;
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectHooksForKeys("trigger.fire", {in.triggerId, in.handler}, targets);
   if(targets.empty())
     return res;
@@ -598,7 +598,7 @@ WorldEnterHookResult ModHost::evaluateWorldEnter(IWorldAdapter& world, const Wor
   if(!hasWorldEnterHook())
     return res;
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectHooksForKeys("world.enter", {in.worldId, in.worldStem}, targets);
   if(targets.empty())
     return res;
@@ -660,7 +660,7 @@ void ModHost::evaluateWorldLeave(IWorldAdapter& world, const WorldLeaveHookInput
   if(!hasWorldLeaveHook())
     return;
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectHooksForKeys("world.leave", {in.worldId, in.worldStem}, targets);
   if(targets.empty())
     return;
@@ -693,7 +693,7 @@ PerceptionAssessHookResult ModHost::evaluatePerceptionAssess(IWorldAdapter& worl
   if(!hasPerceptionAssessHook())
     return res;
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectHooksForKeys("perception.assess", {in.perceptionName, in.npcSymbol}, targets);
   if(targets.empty())
     return res;
@@ -752,7 +752,7 @@ AiStateHookResult ModHost::evaluateAiStateEnter(IWorldAdapter& world, const AiSt
   if(!hasAiStateEnterHook())
     return res;
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectHooksForKeys("ai_state.enter", {in.stateName, in.npcSymbol}, targets);
   if(targets.empty())
     return res;
@@ -808,7 +808,7 @@ void ModHost::evaluateAiStateExit(IWorldAdapter& world, const AiStateHookInput& 
   if(!hasAiStateExitHook())
     return;
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectHooksForKeys("ai_state.exit", {in.stateName, in.npcSymbol}, targets);
   if(targets.empty())
     return;
@@ -839,7 +839,7 @@ CrimeReportHookResult ModHost::evaluateCrimeReport(IWorldAdapter& world, const C
   if(!hasCrimeReportHook())
     return res;
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectHooksForKeys("crime.report", {in.witnessSymbol}, targets);
   if(targets.empty())
     return res;
@@ -899,7 +899,7 @@ CombatDodgeHookResult ModHost::evaluateCombatDodge(IWorldAdapter& world, const C
   if(!hasCombatDodgeHook())
     return res;
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectHooksForKeys("combat.dodge", {in.kind, in.actorSymbol}, targets);
   if(targets.empty())
     return res;
@@ -965,7 +965,7 @@ AiToolCallHookResult ModHost::evaluateAiToolCall(IWorldAdapter& world, const AiT
   if(!hasAiToolCallHook())
     return res;
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectHooksForKeys("ai.tool_call", {in.toolName, in.npcSymbol}, targets);
   if(targets.empty())
     return res;
