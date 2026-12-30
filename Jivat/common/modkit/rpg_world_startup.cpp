@@ -5,7 +5,6 @@
 #include "game/gametime.h"
 #include "modgamerules.h"
 #include "modkit_text.h"
-#include "modtransaction.h"
 #include "rpg_story_programs.h"
 #include "world/objects/npc.h"
 #include "world/startupfloor.h"
@@ -408,10 +407,6 @@ WorldStartupResult RpgWorldStartup::run(World& world, const ContentRegistry& reg
   }
 
 void RpgWorldStartup::enterAddon(World& world) {
-  // Prepared bases export the placements but omit this STARTUP_ADDONWORLD
-  // assignment. Set it at the actual crossing, not during population startup.
-  if(auto* rules=dynamic_cast<ModGameRules*>(&world.rules()))
-    rules->symbolBridge()->setInt("ENTERED_ADDONWORLD",1);
   const auto& addon=world.regionLayout()->addonFrame();
   WorldStartupResult res;
   startRegion(res,world,world.contentRegistry(),addon.world,true,nullptr,{},world.rules().storyChapterValue(),
