@@ -648,6 +648,11 @@ bool Npc::hasAnim(std::string_view scheme) const {
   return visual.hasAnim(scheme);
   }
 
+bool Npc::waitingForAttack(Anim a) {
+  const auto st = weaponState();
+  return visual.waitingForAttack(*this,isMeleeDownStrike(a,st) ? Anim::AttackFinish : a,st);
+  }
+
 bool Npc::hasAnim(Anim a) const {
   auto st  = weaponState();
   auto wlk = walkMode();
@@ -871,6 +876,7 @@ void Npc::updateTransform() {
 
 void Npc::deferAnimation(uint64_t dt) {
   if(actorAnimation.defer(dt)) {
+    visual.pose().releaseSamples();
     owner.noteNpcCellChange(*this);
     owner.noteNpcDeferredAnimation(*this);
     }
@@ -881,6 +887,8 @@ void Npc::deferSocietyAnimation(uint64_t dt) {
   const bool first = !actorAnimation.societyDebt || !wasDeferred;
   const bool queued=actorAnimation.defer(dt);
   actorAnimation.societyDebt = true;
+  if(queued)
+    visual.pose().releaseSamples();
   if(first)
     owner.noteNpcCellChange(*this);
   if(queued)

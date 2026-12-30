@@ -121,6 +121,7 @@ void MdlVisual::setVisual(const Skeleton *v) {
   if(v!=nullptr)
     rebindAttaches(*v);
   solver.setSkeleton(v);
+  prefetchedWeapon = WeaponState::NoWeapon;
   skInst->setSkeleton(v);
   gazeValid = skInst->isGazeValid();
 
@@ -401,6 +402,8 @@ void MdlVisual::setVisualBody(WorldView& owner, MeshObjects::Mesh&& body) {
   }
 
 void MdlVisual::clearVisualBody() {
+  prefetchedWeapon = WeaponState::NoWeapon;
+  skInst->releaseSamples();
   view={};
   refreshBounds();
   bindBodyRig();  // no body, no rig: the effects on its skin let go of the palette

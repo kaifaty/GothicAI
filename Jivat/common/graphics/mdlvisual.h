@@ -238,6 +238,7 @@ class MdlVisual final {
     void                           endBodyPoseBatch(const Npc* npc);
 
     bool                           hasAnim(AnimationSolver::Anim a, WeaponState st, WalkBit wlk) const;
+    bool                           waitingForAttack(const Npc& npc, AnimationSolver::Anim a, WeaponState st);
     bool                           hasAnim(std::string_view scheme) const;
     const Animation::Sequence*     movementSequence(WalkBit mode, WeaponState weapon, const Npc& npc) const;
     const Animation::Sequence*     idleSequence(WalkBit mode, WeaponState weapon, const Npc& npc) const;
@@ -466,6 +467,7 @@ class MdlVisual final {
     float                          rigHold = 0, rigWorld = 0;  // its arms (RenderRig::Hands), eased towards the npc's state
     float                          rigStep = 0;                // seconds of this frame
     WeaponState                    fgtMode = WeaponState::NoWeapon;
+    WeaponState                    prefetchedWeapon = WeaponState::NoWeapon;
     AnimBackendPath                lastAnimPath = AnimBackendPath::LegacyBip01;
     bool                           stringByHand = false; // the bow's string was set by the hand last frame
     bool                           deferBodyPose = false;

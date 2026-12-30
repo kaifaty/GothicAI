@@ -1,4 +1,5 @@
 #include "resources.h"
+#include "graphics/mesh/clipcache.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "loadprobe.h"
 #include "physics/worldcollisionbundle.h"
@@ -310,6 +311,21 @@ void Resources::indexBaseContent() {
   baseZen.files.erase("DIALOGCAMS.ZEN");
   baseModels.load(content,"models");
   indexContentModels();
+  clipCache.reset();
+  try {
+    const auto file=BaseStore::animationPath(baseFingerprint);
+    if(std::filesystem::is_regular_file(file)) {
+      const auto start=std::chrono::steady_clock::now();
+      const auto archive=ClipArchive::open(file,baseFingerprint);
+      clipCache=std::make_shared<ClipCache>(archive);
+      if(LoadProbe::enabled())
+        Log::i("[animation-cache] open_ns=",std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count(),
+               " index_bytes=",archive->indexBytes()," reads=",clipCache->stats().reads);
+      }
+    }
+  catch(const std::exception& e) {
+    Log::e("Animation archive: ",e.what(),", using source");
+    }
   baseFonts.load(content,"fonts");
   if(auto* game=GameBaseContent::inst())
     game->index(root);
@@ -541,6 +557,7 @@ void Resources::setExtraContentDirs(std::vector<std::filesystem::path> dirs) {
     inst->animLibCache.clear();
     inst->xsomaBankCache.clear();
     inst->xsomaSkeletonCache.clear();
+    resetAnimationReads();
     inst->animCache.clear();
     inst->xsomaSidecars.reset();
     inst->indexMeshOverrides();

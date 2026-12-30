@@ -400,6 +400,7 @@ void Pose::save(SaveArchive &fout) {
 
 void Pose::load(SaveArchive &fin, const AnimationSolver& solver) {
   clearRagdollPose();
+  releaseSamples();
   groundIk.reset();
   reactionIk.reset();
   archery.reset();
@@ -481,6 +482,7 @@ void Pose::setUseXsomaSidecars(bool enable) {
   if(useXsomaSidecars==enable)
     return;
   useXsomaSidecars = enable;
+  releaseSamples();
   needToUpdate = true;
   hasEvents = hasNonGroundEvents = hasTransitions = hasPfx = 0;
   for(const auto& l:lay) {
@@ -509,6 +511,7 @@ void Pose::setSkeleton(const Skeleton* sk) {
   if(skeleton==sk && (sk==nullptr || bones.count>=sk->tr.size()))
     return;
   clearRagdollPose();
+  releaseSamples();
   groundIk.reset();
   reactionIk.reset();
   archery.reset();
@@ -641,7 +644,8 @@ bool Pose::animRelative(std::string_view name, float at, size_t from, size_t to,
     return false;
   auto&        d      = *seq->data;
   const size_t idSize = d.nodeIndex.size();
-  if(d.numFrames==0 || idSize==0 || d.samples.size()<size_t(d.numFrames)*idSize)
+  const auto lease = samplesFor(d);
+  if(!lease || d.numFrames==0 || idSize==0 || lease.samples.size()<size_t(d.numFrames)*idSize)
     return false;
   const float  f  = std::clamp(at,0.f,1.f)*float(d.numFrames-1);
   const size_t fa = std::min(size_t(f),size_t(d.numFrames-1));
@@ -650,7 +654,7 @@ bool Pose::animRelative(std::string_view name, float at, size_t from, size_t to,
   auto local = [&](size_t node) {
     for(size_t i=0; i<idSize; ++i)
       if(d.nodeIndex[i]==node)
-        return mkMatrix(mix(d.samples[fa*idSize+i],d.samples[fb*idSize+i],a));
+        return mkMatrix(mix(lease.samples[fa*idSize+i],lease.samples[fb*idSize+i],a));
     return skeleton->nodes[node].tr;
     };
   Tempest::Matrix4x4 m;

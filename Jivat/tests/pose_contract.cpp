@@ -1,6 +1,8 @@
 #include "asset/modeltypes.h"
+#include "animationsound.h"
 #include "game/serialize.h"
 #include "graphics/mesh/animationsolver.h"
+#include "graphics/mesh/clipcache.h"
 #include "graphics/mesh/pose.h"
 #include "graphics/mesh/skeleton.h"
 
@@ -16,10 +18,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <future>
 #include <limits>
 #include <new>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -27,6 +32,15 @@
 #if defined(_WIN32)
 #include <malloc.h>
 #endif
+
+struct PoseClipContract final : AnimationSound {
+  unsigned sounds = 0;
+  void emitSoundEffect(std::string_view, float, bool) override { ++sounds; }
+
+  static auto cache(size_t bytes, ClipCache::Reader read) {
+    return std::shared_ptr<ClipCache>(new ClipCache(nullptr,bytes,std::move(read)));
+    }
+  };
 
 static_assert(std::is_copy_constructible_v<Pose> && std::is_copy_assignable_v<Pose>,
               "Pose must preserve value copy semantics");
@@ -243,6 +257,160 @@ Skeleton makeSkeleton(size_t boneCount, std::string_view name) {
   src.bbox.max = {30.f, 180.f, 30.f};
   src.collision_bbox = src.bbox;
   return Skeleton(src, nullptr, name);
+  }
+
+void testColdPose() {
+  using namespace std::chrono_literals;
+  const Skeleton skeleton = makeSkeleton(3,"POSE_STREAM.MDS");
+  AnimationSolver solver;
+  solver.setSkeleton(&skeleton);
+  ClipCache::Clip clip;
+  clip.frameCount = 6;
+  clip.nodeIndex = {0,1};
+  clip.bytes = 12*sizeof(asset::AnimationSample);
+  auto next = clip;
+  ClipCache::Samples samples(12);
+  for(size_t i=0; i<samples.size(); ++i) {
+    samples[i].rotation.w = 1.f;
+    samples[i].position.x = i%2 ? float(i) : 0.f;
+    }
+  std::promise<void> release;
+  auto gate = release.get_future().share();
+  auto cache = PoseClipContract::cache(2*clip.bytes,[&](const ClipCache::Clip&) {
+    if(gate.wait_for(5s)!=std::future_status::ready)
+      throw std::runtime_error("pose reader timed out");
+    return samples;
+    });
+  auto drain = [&] {
+    const auto deadline = std::chrono::steady_clock::now()+5s;
+    while(cache->stats().pending!=0) {
+      require(std::chrono::steady_clock::now()<deadline,"pose read did not finish");
+      std::this_thread::sleep_for(1ms);
+      }
+    };
+  Animation::Sequence seq, follow;
+  seq.name = "T_STEP";
+  seq.data = std::make_shared<Animation::AnimData>();
+  auto& d = *seq.data;
+  d.numFrames = clip.frameCount;
+  d.lastFrame = d.numFrames-1;
+  d.fpsRate = 10.f;
+  d.nodeIndex = clip.nodeIndex;
+  d.sfx.emplace_back().frame = 1;
+  d.hasMoveTr = true;
+  d.tr = {{0,0,0},{1,0,0},{2,0,0},{3,0,0},{4,0,0}};
+  d.moveTr = {5,0,0};
+  auto eager = seq;
+  eager.data = std::make_shared<Animation::AnimData>(d);
+  eager.data->samples = samples;
+  d.cache = cache;
+  d.clip = &clip;
+  follow.data = std::make_shared<Animation::AnimData>(d);
+  follow.data->clip = &next;
+  seq.nextPtr = &follow;
+  Pose pose, reference;
+  pose.setSkeleton(&skeleton);
+  reference.setSkeleton(&skeleton);
+  pose.setObjectMatrix(Tempest::Matrix4x4::mkIdentity(),false);
+  reference.setObjectMatrix(Tempest::Matrix4x4::mkIdentity(),false);
+  pose.update(0,true);
+  reference.update(0,true);
+  const auto previous = pose.transform()[1];
+  require(pose.startAnim(solver,&seq,0,BS_RUN,Pose::Force,0),"cold layer must start");
+  require(reference.startAnim(solver,&eager,0,BS_RUN,Pose::Force,0),"reference layer must start");
+  PoseClipContract probe;
+  pose.processSfx(probe,250);
+  require(probe.sounds==1 && pose.animMoveSpeed(100,100).x==1.f && cache->stats().pending==0,
+          "logical events and root movement must not require pose reads");
+  pose.update(250,false);
+  require(!pose.pinAttack(seq),"a pending hand trajectory must not open a physical attack window");
+  require(matricesExact(previous,pose.transform()[1]),"pending pose changed before samples arrived");
+  auto moved = Tempest::Matrix4x4::mkIdentity();
+  moved.translate(10.f,0.f,0.f);
+  pose.setObjectMatrix(moved,false);
+  reference.setObjectMatrix(moved,false);
+  pose.processSfx(probe,350);
+  pose.update(350,false);
+  require(probe.sounds==1,"pending pose replayed a sound");
+  require(pose.needsLayerPoseUpdate(),"pending pose lost its retry");
+  require(matricesNear(moved*previous,pose.transform()[1]),"pending layers must follow world movement");
+  release.set_value();
+  drain();
+  require(pose.pinAttack(seq),"a ready hand trajectory must permit a physical attack");
+  pose.update(400,false);
+  reference.update(400,false);
+  drain();
+  pose.update(425,false);
+  reference.update(425,false);
+  require(!matricesNear(moved*previous,reference.transform()[1]) && matricesNear(pose.transform()[1],reference.transform()[1]),
+          "late pose must resume at the current phase");
+  cache->reset();
+  require(cache->stats().residentBytes==2*clip.bytes,"pose and transition must keep their leases");
+  pose.releaseSamples();
+  require(cache->stats().residentBytes==0,"a deferred pose must release all leases");
+
+  // The moving layer occupies the whole budget. A one-frame layer on a
+  // different bone must fall back locally and recover once the mover stops.
+  ClipCache::Clip still;
+  still.frameCount = 1;
+  still.nodeIndex = {2};
+  still.bytes = sizeof(asset::AnimationSample);
+  cache = PoseClipContract::cache(clip.bytes,[&](const ClipCache::Clip& block) {
+    if(&block==&clip)
+      return samples;
+    ClipCache::Samples result(1);
+    result[0].rotation.w = 1.f;
+    result[0].position.x = 50.f;
+    return result;
+    });
+  d.cache = cache;
+  seq.nextPtr = nullptr;
+  d.prefetch();
+  drain();
+  const auto bind = pose.transform()[2];
+  Animation::Sequence prior;
+  prior.name = "S_PRIOR";
+  prior.layer = 1;
+  prior.data = std::make_shared<Animation::AnimData>();
+  prior.data->numFrames = 1;
+  prior.data->nodeIndex = still.nodeIndex;
+  prior.data->samples = {samples[1]};
+  require(pose.startAnim(solver,&prior,0,BS_RUN,Pose::Force,426),"prior layer must start");
+  pose.update(426,false);
+  require(!matricesNear(bind,pose.transform()[2]),"prior layer must drive a second bone");
+  auto upper = prior;
+  upper.name = "S_UPPER";
+  upper.data = std::make_shared<Animation::AnimData>(*prior.data);
+  upper.data->samples.clear();
+  upper.data->cache = cache;
+  upper.data->clip = &still;
+  require(pose.startAnim(solver,&upper,0,BS_RUN,Pose::Force,430),"upper layer must start");
+  drain();
+  require(upper.data->budgetBlocked(),"pinned mover must block the upper layer");
+  pose.update(440,false);
+  const auto hand = pose.transform()[1];
+  pose.update(470,false);
+  require(!matricesNear(hand,pose.transform()[1]) && matricesNear(bind,pose.transform()[2]),
+          "over-budget layer must use bind transforms without freezing the mover");
+  require(pose.stopAnim(seq.name),"mover must stop");
+  pose.update(480,false);
+  drain();
+  pose.update(490,false);
+  drain();
+  pose.update(500,false);
+  pose.update(1300,false);
+  require(!upper.data->budgetBlocked() && !matricesNear(bind,pose.transform()[2]),
+          "one-frame layer must resume when its memory is available");
+  auto oversized = still;
+  oversized.bytes = 2*clip.bytes;
+  auto broken = upper;
+  broken.name = "S_BROKEN";
+  broken.data = std::make_shared<Animation::AnimData>(*upper.data);
+  broken.data->clip = &oversized;
+  require(pose.startAnim(solver,&broken,0,BS_RUN,Pose::Force,1400),"failed layer must start logically");
+  pose.update(1400,false);
+  require(broken.data->failed() && !pose.needsLayerPoseUpdate() && matricesNear(bind,pose.transform()[2]),
+          "failed layer must clear stale tracks and stop retrying");
   }
 
 void testFootprintAndSlabSizing() {
@@ -944,6 +1112,7 @@ void runLazyProceduralIkBenchmarks() {
 } // namespace
 
 int main() {
+  testColdPose();
   testFootprintAndSlabSizing();
   testCopyMoveSemantics();
   testLazyRagdollAndZeroLeak();
