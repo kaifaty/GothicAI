@@ -74,6 +74,35 @@ Inspect the incoming and outgoing switch. Use separate interleaved `run` launche
 for GPU time, frame intervals and board memory. See the [experiment
 log](../../../docs/trees-plan.md#log).
 
+## Wind LOD study
+
+The native scaled probe uses `FOREST_WIND_LOD` with `FOREST_WIND=1`.
+Use 0 for the existing algorithm, 1 for the rig and sector front, 2 for
+cached sun-page updates and 3 for both. The fifth control uses 0 with
+`FOREST_WIND=0`. The probe rejects other LOD values. The selector defaults
+to 0 and does not change player settings.
+
+Projected tree height controls local rotations. Shoots fade from full at
+1200 pixels to inherited motion at 500. Whorls fade from 500 to 200.
+The trunk keeps the normal screen-space rest threshold. The solver uses
+the corresponding view for each pose and keeps all skin indices. This
+saves local rotation and composition work, but still writes the active
+palette each frame. Sector up axes lean with the travelling pressure
+front at the group anchor. Trees within one sector share that response.
+
+For cached moving crowns, multiply the sun refresh period by two or four
+when the smaller of the camera and sun footprints exceeds 0.5 or 1 local
+cm. Keep the 64-frame limit, the fastest overlapping request and the
+existing handling of new or removed casters. Refresh with the actual
+pose. This estimate does not bound motion over the entire interval.
+
+For video, set `FOREST_WIND_MOTION=1` and `FOREST_TAA=1` only in check
+mode. After the ordinary samples the probe emits 61 PNGs per segment
+at two ticks per capture. The 5, 30, 100 and 300 m cameras ramp the
+wind scale from zero to one and back over 120 ticks. The final segment
+uses the normal flight with steady wind settings. Compare the same
+ticks and keep captures out of timing runs.
+
 ## Wind
 
 `FOREST_WIND=1` turns on the game's wind in Jivat, `-ForestWind` plants the swaying spruce in UE. Both clocks advance 33 ms a frame, whatever the frame costs, so a slow frame does not make the crowns jump further.

@@ -438,6 +438,33 @@ In a tight landing recorded 5 470 intervals. The poster process ended with a V
 
 ## Log
 
+### 2026-12-30 · Tree and shadow wind detail (#3056, #2861)
+
+Forest59, package F, RTX 3080 at 2560×1440, adaptive 40 cm sectors,
+constant density. Median flight FPS from three runs per mode.
+
+| Spruces | Original | Tree LOD | Sun LOD | Both | Calm |
+|---:|---:|---:|---:|---:|---:|
+| 1024 | 71.37 | 71.92 | 72.25 | 71.39 | 76.46 |
+| 4096 | 63.87 | 64.08 | 64.56 | 63.25 | 71.19 |
+| 16384 | 33.65 | 33.95 | 34.01 | 33.86 | 36.67 |
+
+Use the replacement 16,384 block. Core clocks fell mid-comparison in
+the original block. The repeated block held 1335–1365 MHz under load.
+The two smaller sizes have a slower third round for all modes. Compare
+within a size. Median incremental VRAM stayed within 1 MiB across modes.
+The sun-only variant gained 1.0–1.2% by median FPS. Its mean VSM time at
+16,384 decreased from 15.03 to 14.68 ms. These differences are small
+relative to run variability. Keep the original algorithm as default.
+
+Separate TAA captures compared a calm-to-gust cycle and the flight.
+At 16,384 trees the combined option changed 9.45% of the 30 m crop
+against control on average, with a threshold of 8/255 in any RGB channel.
+The sun option changed 0.0045%. Temporal sampling cannot rule out
+single-frame defects. One sector still shares a single tilt and the
+HLOD restoration backlog survives abrupt cuts. See the [mode definitions](../scripts/bench/forest59/README.md#wind-lod-study).
+Local results are in `.bench-out/grove/spruce/wind49/report.md`.
+
 2026-12-25 — Added two alternative crown forms per spruce age, applied
 after placement. See the [repeatability and game measurements](forest-architecture.md#разнообразие-еловых-крон-у-nw_farm2-25122026).
 

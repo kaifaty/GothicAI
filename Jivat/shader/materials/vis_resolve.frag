@@ -453,7 +453,7 @@ void main() {
     fatness = obj.fatness;
     if(scene.motionVectors != 0u) {
       prevMat = pullInstanceMatPrev(instanceId);
-      applyWorldWind(prevMat, obj.deformPtr, obj.deformCount, scene.worldWindPrev);
+      applyPreviousWorldWind(prevMat, obj.deformPtr, obj.deformCount, scene.worldWindPrev);
       }
     }
 #else

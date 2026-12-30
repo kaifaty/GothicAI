@@ -116,7 +116,7 @@ void VisualObjects::updateInstance(size_t id, Matrix4x4* pos, bool skipClusterPo
   if(obj.type==DrawCommands::Animated && defCount==0)
     d.deformPtr = obj.wrinkleBits;
   else if(obj.sectorCrown && d.deformCount==0u && gpuWindEnabled())
-    d.deformPtr = packGpuWind(asset::AnimationType::WIND_ALT,0.07f);
+    d.deformPtr = packGpuWind(asset::AnimationType::WIND_ALT,0.07f) | (1u<<24u); // sector anchored at ground level
   else if(canUseGpuWind(obj))
     d.deformPtr = packGpuWind(obj.wind, obj.windIntensity);
   auto* band = tryBandState(obj);

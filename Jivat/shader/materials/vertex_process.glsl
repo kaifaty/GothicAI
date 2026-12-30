@@ -702,7 +702,7 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
     // prev.mat*local' - mat*local = (prev.mat - mat)*local' + mat*(local' - local); v.pos is this frame's local
     mat4x3 prevMat = pullInstanceMatPrev(instanceId);
 #if (MESH_TYPE==T_OBJ)
-    applyWorldWind(prevMat, obj.deformPtr, obj.deformCount, scene.worldWindPrev);
+    applyPreviousWorldWind(prevMat, obj.deformPtr, obj.deformCount, scene.worldWindPrev);
 #endif
     shOut.prevDelta = (prevMat - obj.mat)*vec4(local,1.0) + obj.mat*vec4(local - v.pos,0.0);
 #if (MESH_TYPE==T_OBJ)

@@ -8,8 +8,8 @@
 #include "virtual_shadow/vsm_common.glsl"
 
 // Per active crown, compare exact object state before sun cache lookup.
-// A crown that sways stays cached too when windTurns is set: its pages are redrawn in turns, so a shadow is at most
-// that many frames behind the needles. Otherwise a moving crown is entirely in the dynamic overlay.
+// With windTurns set, swaying crowns refresh cached pages in turns using
+// the current pose. Otherwise they stay in the dynamic overlay.
 layout(local_size_x = 64) in;
 
 struct CrownState {
@@ -59,14 +59,25 @@ void dirtyPages(ivec4 box, int flag) {
     }
   }
 
+// motionLimit in tree_pose.comp gives the local cm inside one main-view
+// pixel and one texel of the finest sun page the crown can touch. Use it
+// to rank fine motion, not as a bound on a whole gust over several frames.
+// A zero budget (including a near-plane crossing) keeps the original rate.
+uint windPeriod(uint rig) {
+  if((treeWindLodFlags() & 2u)==0u)
+    return push.windTurns;
+  const float cm = unpackHalf2x16(poseMeta[rig].w).x;
+  return push.windTurns << (uint(cm>0.5) + uint(cm>1.0));
+  }
+
 // The pages whose turn it is under a swaying crown, in the frame's own window of each mip only: a fine mip covers some
 // tens of metres around the camera, and most crowns of a forest have no page there. A hidden page beyond the window
 // takes its turn once it is back.
-void dirtyTurn(ivec4 box) {
+void dirtyTurn(ivec4 box, uint turns) {
   const int n = VSM_PAGE_TBL_SIZE;
   for(int mip=push.firstMip; mip<VSM_PAGE_MIPS; ++mip) {
-    // The same sway covers half the texels on the next mip, so its pages wait twice as long, up to 64 frames.
-    const uint period = min(push.windTurns<<uint(max(mip-1,0)),64u);
+    // Keep nested page turns so the fastest crown touching a shared page wins.
+    const uint period = min(turns<<uint(max(mip-1,0)),64u);
     const ivec2 first = vsmMipWorldOrigin(mip,scene.vsmPageOrigin)-n/2;
     const ivec2 lo = max(box.xy >> mip,first);
     const ivec2 hi = min(box.zw >> mip,first+n-1);
@@ -156,7 +167,7 @@ void main() {
         // epoch. Marking them here too redrew a page of a thick forest once for every crown above it.
         history[i].box = worldBox(cur,sphere);
         if(sways)
-          dirtyTurn(history[i].box);
+          dirtyTurn(history[i].box,windPeriod(tail.w-1u));
         if(history[i].key.zw==cur.key.zw)
           return;
         }

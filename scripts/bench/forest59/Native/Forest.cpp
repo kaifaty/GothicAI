@@ -105,6 +105,12 @@ int main(int argc,const char** argv) try {
   const bool everyFrame=std::getenv("FOREST_FRAMES")!=nullptr, taa=std::getenv("FOREST_TAA")!=nullptr;
   const char* windEnv=std::getenv("FOREST_WIND");
   const bool wind=windEnv!=nullptr && std::string_view(windEnv)!="0";
+  const char* level=std::getenv("FOREST_WIND_LOD");
+  if(level && (level[0]<'0' || level[0]>'3' || level[1]!=0))
+    throw std::runtime_error("FOREST_WIND_LOD must be 0, 1, 2 or 3");
+  const int windLod=level ? level[0]-'0' : 0;
+  const bool motion=check && std::getenv("FOREST_WIND_MOTION")!=nullptr;
+  std::cout<<"Wind LOD="<<windLod<<" motion="<<motion<<" taa="<<taa<<std::endl;
   std::ifstream in(sceneFile,std::ios::binary);
   std::string bytes((std::istreambuf_iterator<char>(in)),{});
   rapidjson::Document scene;
@@ -162,6 +168,7 @@ int main(int argc,const char** argv) try {
   Resources resources(device, Resources::Audio::Off);
   island::Options options(dir);
   Settings::setI("ENGINE","zWindEnabled",wind ? 1 : 0);
+  Settings::setI("INTERNAL","forestWindLod",windLod);
   Settings::setI("ENGINE","zCloudShadowScale",0); // SSAO
   Settings::setI("RENDERER_D3D","zFogRadial",0); // Sun shafts
   island::Services services;
@@ -565,6 +572,25 @@ int main(int argc,const char** argv) try {
       if(check && moving && (j==5 ? (i==0 || i==40 || i==51 || i==60 || i==80 || (everyFrame && (i==20 || i==39 || i==41 || i==50 || i==52 || i==59 || i==61 || i==100))) : (i==20 || i==21 || i==40 || i==60 || i==65))) shot(label+std::to_string(i));
     }
     if(check) shot(label);
+  }
+  // Do not change the normal diagnostic or timing trajectories. Sample at
+  // 15 Hz from the same 33 ms simulation, including the end of the gust.
+  if(motion) {
+    for(int view:{0,2,3,4,5}) {
+      const bool fly=view==5;
+      const auto& start=fly ? scene["run"][0] : scene["static_views"][view];
+      const std::string label=fly ? "pass" : start["name"].GetString();
+      world.setClothWind(wind,fly ? 1.f : 0.f);
+      for(int i=0;i<64;++i) draw(start,i==0);
+      for(int i=0;i<=120;++i) {
+        if(!fly) {
+          const float t=std::clamp(float(std::min(i,120-i)-12)/32.f,0.f,1.f);
+          world.setClothWind(wind,t*t*(3.f-2.f*t));
+        }
+        draw(fly ? scene["run"][i] : start,false);
+        if(i%2==0) shot("motion-"+label+"-"+std::to_string(i));
+      }
+    }
   }
   device.waitIdle();
   for(auto& fence:fences) fence.wait();
