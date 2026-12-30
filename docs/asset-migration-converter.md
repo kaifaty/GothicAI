@@ -217,6 +217,13 @@ exit is 2 with `ready=false` and an `audit.json`. Errors can leave a partial dir
 in a new one. There is no root package manifest, cache update or change to the sample provider.
 Omit the audit command to disable it.
 
+The Classic reader accepts an idle dialogue camera preset in save layout only under the
+dedicated preset name. It rejects active playback and save archives in the world reader.
+It decodes version-zero lens flares and checks placement references by index and name.
+The [index mapping](../sdk/content/mapping.md#gothic-i-diagnostic-index) describes
+fallbacks, source locations and non-game inputs. Built-in global effects keep their
+operation names. Particle references require matching particle definitions.
+
 Copy the output, checker scripts and SDK validator to repeat the last two commands offline.
 Check reads every payload, compares its SHA-256 with the inventory and retries the three
 sample queries. Success means the diagnostics are reproducible. It does not certify completeness.

@@ -78,3 +78,42 @@ failures, 332 script bindings, 55 material textures, ten voice requests, nine wo
 two destination levels and five unclassified names. These are occurrences, not necessarily
 distinct missing files. The script count dropped by 112 with the additional inputs.
 The result remains diagnostic and did not update a ready base.
+
+## Classic source locations and presets, 31 December 2026
+
+The first location reader recognized 661 of 5,605 calls. It expected the opening
+parenthesis immediately after the function name. Allowing spaces and tabs recovered
+the other 4,944 calls. On Linux an independent comparison matched all 5,605 tuples
+of script path, line number, byte offset and dialogue block, including multiplicity.
+Every target was an output block. A separate six-row scan accepted three literal
+calls and rejected a different function, a variable followed by a quoted comment
+and a string in the wrong argument. It recovered the valid row after the errors.
+
+The partial Linux input lacks the flare archive. The importer now reports all 382
+unbound placement requests in that case, even when the entire archive is absent.
+
+The full Windows scan and offline check reproduced all three sample queries. The
+catalog grew from 114,055 records in the original audit to 114,722 in the first
+location pass and 119,666 after the parser fix. All emitted links resolved.
+
+| Full installation | Found | Written | Read back |
+| --- | ---: | ---: | ---: |
+| Playable worlds | 5 | 5 | 5 |
+| Auxiliary scenes and presets | 11 | 11 | 11 |
+| Dialogue source locations | 5,605 | 5,605 | 5,605 |
+| Splash screen | 1 | 1 | 1 |
+| Ancillary metadata only | 3 | 3 | 3 |
+| Music | 23 | 23 | 23 |
+| Video | 7 | 7 | 7 |
+
+The two recovered archives supplied eight cameras with 16 keys and seven flare
+presets with 13 components. All 382 placement references matched. The scan indexed
+16 routine destinations and five global effect operations. It retained 55 missing
+texture requests alongside verified defaults.
+
+The original 415 diagnostics became 5,353 in the first location pass and 409 after
+the fix. The last count includes 155 missing script resources, 155 unresolved
+waypoints, 23 missing particle effects, 55 textures, ten voice requests, nine world
+targets and two destination levels. These are source occurrences. The catalog
+remains diagnostic (`ready=false`). Next, trace the two largest groups against
+the selected resource names and per-world point tables before adding any aliases.

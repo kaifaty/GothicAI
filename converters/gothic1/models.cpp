@@ -104,15 +104,28 @@ struct Assets {
     for(const auto& part:mesh.sub_meshes) {
       auto id=name+"/"+to_string(refs.size());
       Links links;
+      std::string fallback;
       if(!part.mat.texture.empty()) {
-        auto it=textures.find(stem(part.mat.texture));
-        if(it!=textures.end())
+        auto key=stem(part.mat.texture);
+        if(upper(part.mat.texture).ends_with("-C.TEX"))
+          key.resize(key.size()-2);
+        if(auto it=textures.find(key);it!=textures.end())
           links.push_back("texture:"+it->second);
-        else
-          catalog.loss("materialTexture",id,"missing texture: "+part.mat.texture);
+        else if(catalog.files.find(key+"-C.TEX") || catalog.files.find(key+".TGA"))
+          catalog.loss("materialTexture",id,"unverified selected texture: "+part.mat.texture);
+        else {
+          // Material loads DEFAULT.TGA for a missing nonempty request. Keep
+          // that dependency distinct from the original name and its loss.
+          if(auto def=textures.find("DEFAULT");def!=textures.end()) {
+            links.push_back("texture:"+def->second);
+            fallback=",\"fallbackTexture\":"+jsonString(links.back());
+            }
+          catalog.loss("materialTexture",id,"missing texture: "+part.mat.texture+
+                       (links.empty() ? "" : " (runtime fallback "+links.back()+")"));
+          }
         }
       catalog.add("material","material:"+id,name,path,links,
-                  "{\"name\":"+jsonString(part.mat.name)+",\"texture\":"+jsonString(part.mat.texture)+"}");
+                  "{\"name\":"+jsonString(part.mat.name)+",\"texture\":"+jsonString(part.mat.texture)+fallback+"}");
       refs.push_back("material:"+id);
       }
     }

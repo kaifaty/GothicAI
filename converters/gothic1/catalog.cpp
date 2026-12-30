@@ -2,6 +2,7 @@
 #include "asset/fromzenkit.h"
 #include "baseimport.h"
 #include "profile.h"
+#include "sha256.h"
 #include "programdata.h"
 #include "worldchunksruntime.h"
 
@@ -68,6 +69,56 @@ void looseMesh(Catalog& catalog, const std::string& name) {
     if(!link.empty()) links.insert(std::move(link));
     }
   catalog.add("staticMesh","mesh:"+name,name,path/"world.json",{links.begin(),links.end()});
+  }
+
+// The Russian splash screen is a bottom-up Windows bitmap. The SDK's raw
+// TGA path uses the same BGR order and origin, without BMP row padding.
+void splash(Catalog& catalog, const std::string& name) {
+  auto in=catalog.files.find(name)->open_read();
+  in->seek(0,zenkit::Whence::END);
+  const auto size=in->tell();
+  in->seek(0,zenkit::Whence::BEG);
+  require(size>=54 && in->read_ushort()==0x4d42 && in->read_uint()==size,"invalid BMP file");
+  in->seek(10,zenkit::Whence::BEG);
+  require(in->read_uint()==54 && in->read_uint()==40,"unsupported BMP header");
+  const auto w=in->read_uint(), h=in->read_uint();
+  require(w>0 && h>0 && w<=65535 && h<=65535 && in->read_ushort()==1 &&
+          in->read_ushort()==24 && in->read_uint()==0,"expected uncompressed bottom-up BGR24");
+  const size_t stride=(3*w+3u)&~3u;
+  require(size>=54+stride*h,"truncated BMP");
+  std::vector<uint8_t> tga(18+3ull*w*h);
+  tga[2]=2;
+  tga[12]=uint8_t(w); tga[13]=uint8_t(w>>8);
+  tga[14]=uint8_t(h); tga[15]=uint8_t(h>>8);
+  tga[16]=24;
+  for(size_t y=0;y<h;++y) {
+    in->seek(54+y*stride,zenkit::Whence::BEG);
+    require(in->read(tga.data()+18+3*y*w,3*w)==3*w,"truncated BMP row");
+    }
+  const auto path=catalog.root/"splash.tga";
+  std::ofstream out(path,std::ios::binary);
+  out.write(reinterpret_cast<const char*>(tga.data()),std::streamsize(tga.size()));
+  out.close();
+  require(out.good() && fs::file_size(path)==tga.size(),"cannot write splash");
+  std::vector<uint8_t> copy(tga.size());
+  std::ifstream file(path,std::ios::binary);
+  require(file.read(reinterpret_cast<char*>(copy.data()),std::streamsize(copy.size())) && copy==tga,
+          "splash readback differs");
+  catalog.add("splash","splash:"+name,name,"splash.tga");
+  }
+
+// Keep developer bookkeeping and binary patch metadata out of the playable
+// graph. Record the selected input even when its contents have no game codec.
+void ancillary(Catalog& catalog, const std::string& name, const char* role) {
+  auto in=catalog.files.find(name)->open_read();
+  Sha256 digest;
+  std::array<char,16384> block;
+  while(auto n=in->read(block.data(),block.size()))
+    digest.update(block.data(),n);
+  require(name!="EMPTY" || in->tell()==0,"nonempty placeholder");
+  catalog.add("ancillary","ancillary:"+name,name,{},{},
+              "{\"role\":\""+std::string(role)+"\",\"bytes\":"+std::to_string(in->tell())+
+              ",\"sha256\":\""+digest.finish()+"\"}");
   }
 
 // Inspect selected request names independently of the SDK family indexes.
@@ -155,7 +206,16 @@ void scan(const fs::path& game, const fs::path& root) {
       try { looseMesh(catalog,name); }
       catch(const std::exception& e) { catalog.loss("staticMesh",name,e.what()); }
       }
-    else if(!name.ends_with("-C.TEX") && !supported.contains(fs::path(name).extension().string()))
+    else if(name=="SPLASH.BMP") {
+      try { splash(catalog,name); }
+      catch(const std::exception& e) { catalog.loss("splash",name,e.what()); }
+      }
+    else if(name=="VSSVER.SCC" || name=="EMPTY" || name=="CODE_1C47577B.PATCH") {
+      try { ancillary(catalog,name,name=="EMPTY" ? "placeholder" :
+                                 name=="VSSVER.SCC" ? "source-control" : "executable-patch"); }
+      catch(const std::exception& e) { catalog.loss("ancillary",name,e.what()); }
+      }
+    else if(name!="OUINFO.INF" && !name.ends_with("-C.TEX") && !supported.contains(fs::path(name).extension().string()))
       catalog.loss("unclassified",name,"no reader for selected file");
     }
   run("scripts",scripts);

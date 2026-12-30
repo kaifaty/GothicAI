@@ -7,6 +7,9 @@
 #include "videodata.h"
 
 #include <set>
+#include <regex>
+#include <charconv>
+#include <zenkit/Stream.hh>
 
 namespace Gothic1 {
 namespace {
@@ -107,6 +110,58 @@ void voices(Catalog& catalog, const Names& sounds) {
     }
   }
 
+// OUINFO records point back to source scripts. Only index locations and
+// block identifiers. The localized message comes from the selected library.
+void outputLocations(Catalog& catalog) {
+  const auto* node=catalog.files.find("OUINFO.INF");
+  if(!node) return;
+  auto input=node->open_read();
+  if(input->eof()) catalog.loss("outputLocation","OUINFO.INF","empty output location index");
+  const auto field=[](const std::string& line, std::string_view tag) {
+    require(line.starts_with(tag) && line.ends_with(" }") && line.size()>tag.size()+2,
+            "invalid output location field "+std::string(tag));
+    return line.substr(tag.size(),line.size()-tag.size()-2);
+    };
+  const auto integer=[](const std::string& text) {
+    uint32_t n=0;
+    const auto end=text.data()+text.size();
+    auto result=std::from_chars(text.data(),end,n);
+    require(result.ec==std::errc{} && result.ptr==end,"invalid output location number");
+    return n;
+    };
+  while(!input->eof()) {
+    const auto offset=std::to_string(input->tell());
+    const auto file=input->read_line(true);
+    const auto symbol=input->read_line(true);
+    const auto line=input->read_line(true);
+    const auto position=input->read_line(true);
+    const auto source="OUINFO.INF#"+offset;
+    try {
+      const auto script=field(file,"FILE   { ");
+      const auto call=field(symbol,"SYMBOL { ");
+      // Source formatting survives compilation. Match the call before its
+      // optional trailing comment, which can contain unrelated quoted text.
+      static const std::regex output(
+          R"ou(^\s*AI_Output\s*\(\s*\w+\s*,\s*\w+\s*,\s*"([^"]+)"\s*\))ou",
+          std::regex_constants::icase);
+      std::smatch match;
+      require(std::regex_search(call,match,output),"expected literal output call");
+      const auto target=upper(match[1].str());
+      rapidjson::StringBuffer buf;
+      Writer out(buf);
+      out.StartObject();
+      out.Key("script"); out.String(script.c_str());
+      const auto number=integer(field(line,"LINE   { "));
+      require(number>0,"invalid output location line");
+      out.Key("line"); out.Uint(number);
+      out.Key("offset"); out.Uint(integer(field(position,"FILEPOS{ ")));
+      out.EndObject();
+      catalog.add("outputLocation","location:"+offset,source,{},{"ou:"+target},buf.GetString());
+      }
+    catch(const std::exception& e) { catalog.loss("outputLocation",source,e.what()); }
+    }
+  }
+
 void fonts(Catalog& catalog, const Names& requests) {
   BaseImport::convertFonts(catalog.game,catalog.root/"fonts",false);
   for(const auto& name:requests) {
@@ -189,6 +244,7 @@ void media(Catalog& catalog) {
   catch(const std::exception& e) {
     catalog.loss("ou","outputunits/outputunits.json",e.what());
     }
+  outputLocations(catalog);
   convert("font",requests.fonts,fonts);
   convert("music",requests.tracks,music);
   convert("video",requests.videos,videos);
