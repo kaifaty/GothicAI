@@ -275,8 +275,9 @@ struct NearSyncPush {
   int32_t  depthStep = 0; // VsmSunGrid::View::depthStep
   uint32_t reset     = 0; // the slots were handed out anew this frame
   uint32_t lateLag[TableMips/4] = {}; // Controller::lateLag of every mip, a byte each
+  uint32_t sectorCut = 0;
   };
-static_assert(sizeof(NearSyncPush)==120);
+static_assert(sizeof(NearSyncPush)==124);
 
 // Counters of vsm_cache_retry.comp and the ring of slots that pages out of sight have given back.
 constexpr uint32_t NearBudgetWords = 8 + MaxSunPhysicalPages;

@@ -58,10 +58,20 @@ A simultaneous wind, fatness or deformation eligibility edit disables
 this shortcut for the frame. A camera cut signalled by `Camera::markCut`
 disables it for the first two rendered VSM frames of the new shot. Fast
 flight alone can break TAA history without changing the shadow policy.
-Missing pages, hard resets and urgent
-invalidations still require fresh shadows. The cached silhouette can
-briefly show the previous representation. The default cycle takes 16
-frames and hidden or budget-limited pages can take longer. Use
+On a protected frame with a tracked exchange, no simultaneous crown
+edit and a sun elevation of at least 30 degrees, the near cache can
+admit 512 pages instead of 256. Pair-list backoff takes precedence.
+If the pool is full and fewer than 256 slots remain free, one quarter
+of the current offscreen pages can return their slots for the next
+frame instead of one sixteenth. Lower sun keeps both original rates
+because a shadow page projects onto more than twice its area on level
+ground. BVH traversal keeps up to 640 intersections per instance in
+workgroup memory before falling back to a scan.
+
+Missing pages, hard resets and urgent invalidations still require fresh
+shadows. The cached silhouette can briefly show the previous
+representation. The default cycle takes 16 frames and hidden or
+budget-limited pages can take longer. Use
 `JIVAT_VSM_LATE_TURNS=0` to disable gradual refresh across the cache.
 
 Compare matching `pass` and `cut` tracks. Collect `JIVAT_VSM_STATS=frames`

@@ -469,14 +469,15 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
 
     const bool nearCrowns = sunActive && ClusterPagePool::bvhEnabled() && ClusterPagePool::nearCrownsCached();
     if(sunActive) {
+      const bool handoff = changes.sectorSwitch && !changes.crownEdit &&
+                           syncPush.phase==VsmCache::SyncPush::Mark;
       if(ClusterPagePool::bvhEnabled() && !shaders.vsmCacheCrowns.isEmpty()) {
         if(sunHardReset)
           vsm.crownCount = 0;
         cmd.setDebugMarker("VSM-cache-crowns");
         ClusterPagePool::inst().syncCrownShadows(cmd,scene,wview.visualObjects(),cacheTags,
                                                  vsm.crownHistory,vsm.crownCount,uint32_t(vsm.frameNo),
-                                                 stableView && changes.sectorSwitch && !changes.crownEdit &&
-                                                 syncPush.phase==VsmCache::SyncPush::Mark);
+                                                 stableView && handoff);
         cmd.setDebugMarker("VSM-cache-sync");
         }
       cmd.setBinding(0, nearCrowns ? scene.uboGlobal[SceneGlobals::V_Vsm] : sceneUbo);
@@ -495,6 +496,9 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
       cmd.setPipeline(nearCrowns ? shaders.vsmCacheSyncNear : shaders.vsmCacheSync);
       VsmCache::NearSyncPush nearPush;
       nearPush.frame = uint32_t(vsm.frameNo);
+      // At grazing angles a page covers a long strip of forest. Keep
+      // the normal budget once the ground footprint exceeds twice its area.
+      nearPush.sectorCut = uint32_t(!stableView && handoff && wview.mainLight().dir().y>=0.5f);
       nearPush.lateTurns = VsmCache::lateTurns();
       nearPush.depthStep = depthStep;
       nearPush.reset     = sunHardReset ? 1u : 0u;

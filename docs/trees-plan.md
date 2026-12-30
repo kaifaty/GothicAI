@@ -438,6 +438,44 @@ In a tight landing recorded 5 470 intervals. The poster process ended with a V
 
 ## Log
 
+### 2026-12-30 · Limit the cost of the two protected frames (#3105)
+
+The 256-page near budget left 111 of 367 near pages for a second
+pass on a cut into 4,096 spruces. Z2 admitted all 367. The [sector
+policy](../scripts/bench/forest59/README.md#crown-sectors) keeps the
+two urgent frames, refills the free list faster when slots run short
+and keeps a compact BVH list for up to 640 pages per instance. Raising
+admission alone made static work spike under long shadows. Below
+30 degrees the original admission and release rates apply.
+
+On a 1440p RTX 3080 in Forest59, three interleaved runs per condition
+gave the following P95 frame intervals in ms on the five-cut track.
+The last two columns include four simultaneous crown edits at a sector
+exchange, once in flight and once on the third frame of the close view.
+
+| Spruces | Wind | Q 57° | W 57° | Z2 57° | W 10° | Z2 10° |
+|---:|:---:|---:|---:|---:|---:|---:|
+| 1,024 | off | 24.75 | 19.92 | 22.54 | 36.76 | 43.58 |
+| 1,024 | on | 24.51 | 25.23 | 19.66 | 51.84 | 42.00 |
+| 4,096 | off | 25.64 | 28.66 | 24.34 | 46.28 | 45.81 |
+| 4,096 | on | 26.92 | 25.21 | 21.38 | 51.49 | 43.83 |
+| 16,384 | off | 32.39 | 23.68 | 23.60 | 41.14 | 40.38 |
+| 16,384 | on | 34.84 | 32.62 | 24.65 | 38.31 | 41.74 |
+
+In daylight with wind the new policy beat W in all six paired repeats
+per size across Z and Z2, which take the same path at 57 degrees.
+Without wind the 4,096-spruce improvement held in four of six repeats.
+At 10 degrees the 16,384-spruce wind case regressed in all three Z2
+pairs. Peak board memory above idle changed by at most 8 MiB.
+
+Across 27 matched samples per condition the largest W to Z2 difference
+above 8/255 in any RGB channel covered 0.117% of pixels in daylight
+and 0.0025% under the low sun. Both still differed from a full redraw
+on up to 5.79% of pixels at 5 m in daylight with wind. Keep this as
+a Forest59 candidate. Check repeated cuts with matched streaming
+timing, the transition around 30 degrees and close wind shadows before
+extending sector use to game content.
+
 ### 2026-12-30 · Protect the first two shadow frames after a cut (#3105)
 
 Replaying Q's sector creation and release counts isolated the effect of
