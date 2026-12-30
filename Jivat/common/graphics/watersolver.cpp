@@ -418,6 +418,7 @@ void WaterSolver::moveFoam(Encoder<CommandBuffer>& cmd, const Shaders& shaders, 
   cmd.setBinding(6, scene);
   cmd.setBinding(7, steadyImg, Sampler::nearest());
   cmd.setBinding(8, liveFrames[fId].splashes);
+  cmd.setBinding(9, restImg, Sampler::nearest());
   cmd.setPushData(push);
   cmd.setPipeline(shaders.waterFoam);
   cmd.dispatchIndirect(groups, 0);

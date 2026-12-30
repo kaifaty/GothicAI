@@ -942,6 +942,11 @@ void testRiverState() {
   add(100, 3000, 1400, true, top);
   add(3000, 5000, 400, true, top);
   add(5000, 7900, 1400, true, top);
+  // A spring on a slope that runs over a cliff: no lake feeds it.
+  const auto spring = [](float x, float) { return 6000.f-(x-12000.f)*0.2f; };
+  add(12000, 13500, 600, false, [&](float x, float z) { return spring(x,z)-60.f+0.001f*z*z+std::max(12300.f-x, 0.f); });
+  add(13500, 15000, 600, false, [](float, float) { return 5000.f; });
+  add(12000, 13500, 300, true, spring);
   std::array<WaterMap::Cell,2> cells;
   cells[0].add(mesh[0]);
   cells[1].add(mesh[1]);
@@ -958,6 +963,20 @@ void testRiverState() {
   require(std::abs(middle.rest-level(4012.5f))<2.f && std::abs(middle.over)<60.f, "its level belongs to the map's");
   require(one->water(160, 50, bank) && bank.rest<LiveWater::NoWater, "a bank has no water of the map");
   require(!one->water(4000, 0, middle) && one->cell(4000, 0)==nullptr, "nothing is known far from it");
+
+  WaterMap::Column pool, reach;
+  map->columns(504, 0, 1, 1, 25.f, &pool);
+  map->columns(160, 0, 1, 1, 25.f, &reach);
+  const auto* kept = one->cell(504, 0);
+  const auto* lip  = one->cell(530, 0);
+  require(pool.depth>0.4f && pool.hold==-1.f && reach.hold==0.f, "a spring keeps its water, a river between lakes runs");
+  require(kept!=nullptr && lip!=nullptr, "a spring is a river");
+  std::cout << "spring: " << kept->depth << " of " << pool.depth*1000.f << " mm, " << kept->speedX << " of " << pool.currentX*1000.f
+            << " mm/s, foam " << kept->foam << ", before the cliff " << lip->depth << " mm, " << lip->speedX << " mm/s\n";
+  // Six metres from where it starts the water is not yet as fast as the map has it.
+  require(float(kept->depth)>pool.depth*750.f && float(kept->depth)<pool.depth*1100.f, "it lies on its slope as the map has it");
+  require(float(kept->speedX)>pool.currentX*500.f && float(kept->speedX)<pool.currentX*1100.f, "with the map's current");
+  require(lip->depth>200 && lip->speedX>1000, "and runs over the cliff");
 
   namespace fs = std::filesystem;
   const auto root = fs::temp_directory_path()/"gothic_river_state_unit_test";

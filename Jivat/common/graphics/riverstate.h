@@ -21,7 +21,7 @@ class RiverState final {
     static constexpr int32_t TileSize = 64; // cells along a side
     static constexpr float   CellCm   = 25.f;
     static constexpr float   LevelCm  = 0.25f; // a unit of Cell::level
-    static constexpr uint32_t Version = 1;     // raise it when the equations, WaterSolver::Tuning or the format change
+    static constexpr uint32_t Version = 2;     // raise it when the equations, WaterSolver::Tuning or the format change
     static constexpr int16_t NoMap    = INT16_MIN;
 
     struct Cell {

@@ -15,7 +15,7 @@ layout(push_constant, std430) uniform Push {
   uint  offset; // FILL: the first column
   float drag;   // Manning n squared
   float haste;  // how much steeper than it is a river runs
-  float hold;   // share of the way to the level at rest per step, in standing water
+  float hold;   // share of the way to the level at rest per step, in standing water; in a spring to its current too
   float level;  // the same in a river above that level
   float feed;   // and far below it
   uint  stepId; // of this step; FILL: of the last one
@@ -85,7 +85,7 @@ void main() {
 layout(binding = 0) uniform sampler2D depthMap;
 layout(binding = 1) uniform sampler2D velocityMap;
 layout(binding = 2) uniform sampler2D bedMap;
-layout(binding = 3) uniform sampler2D restMap; // depth, current xz, hold
+layout(binding = 3) uniform sampler2D restMap; // depth, current xz, hold; hold is -1 in a spring, which lies on a slope at rest
 layout(binding = 8) uniform sampler2D steadyMap; // depth over the one at rest, velocity xz, foam
 layout(binding = 6, std430) readonly buffer Groups { uint sizeX, sizeY, sizeZ, pad; uint groups[]; };
 #if defined(VELOCITY)
@@ -137,9 +137,17 @@ vec2 transport(int x, int z) {
   return -(c.x*dx + c.y*dz)*(Dt/Cell);
   }
 
+// How much lower the water at rest stands in this cell than behind it, where that moves nothing: within a spring.
+float leanTo(ivec2 behind, vec4 rest, float bed, float bedBehind) {
+  if(rest.w>=0.0)
+    return 0.0;
+  const vec4 r = texelFetch(restMap, at(behind), 0);
+  return r.w<0.0 ? (bedBehind+r.x) - (bed+rest.x) : 0.0;
+  }
+
 // The face between cell a, behind it, and cell b.
-float face(float speed, float current, float pull, float haste, float depthA, float depthB, float bedA, float bedB) {
-  const float drop  = (bedA+depthA) - (bedB+depthB);
+float face(float speed, float current, float pull, float haste, float lean, float depthA, float depthB, float bedA, float bedB) {
+  const float drop  = (bedA+depthA) - (bedB+depthB) - lean;
   // Deep water carries waves as fast as a step allows without any haste.
   speed += G*Dt/Cell*drop*clamp(FlowDepth/max(max(depthA,depthB),Dry), 1.0, haste);
   const float donor = speed>0 ? depthA : depthB;
@@ -159,12 +167,14 @@ void main() {
   vec2 r = vec2(0);
   if(max(d0, max(dx,dz)) > Dry) {
     const vec2  t    = transport(0,0);
-    const float b0   = bedAt(p);
-    const vec2  steady = texelFetch(steadyMap, at(p), 0).yz;
-    const float pull   = edge(p);
-    const float haste  = texelFetch(restMap, at(p), 0).w>0.0 ? 1.0 : push.haste;
-    r.x = face(v[id(0,0)].x + 0.5*(t.x + transport(-1,0).x), steady.x, pull, haste, dx, d0, bedAt(p-ex), b0);
-    r.y = face(v[id(0,0)].y + 0.5*(t.y + transport(0,-1).y), steady.y, pull, haste, dz, d0, bedAt(p-ez), b0);
+    const float b0 = bedAt(p), bx = bedAt(p-ex), bz = bedAt(p-ez);
+    const vec4  rest   = texelFetch(restMap, at(p), 0);
+    const bool  spring = rest.w<0.0;
+    const vec2  steady = spring ? rest.yz : texelFetch(steadyMap, at(p), 0).yz;
+    const float pull   = spring ? max(edge(p), push.hold) : edge(p);
+    const float haste  = rest.w!=0.0 ? 1.0 : push.haste;
+    r.x = face(v[id(0,0)].x + 0.5*(t.x + transport(-1,0).x), steady.x, pull, haste, leanTo(p-ex,rest,b0,bx), dx, d0, bx, b0);
+    r.y = face(v[id(0,0)].y + 0.5*(t.y + transport(0,-1).y), steady.y, pull, haste, leanTo(p-ez,rest,b0,bz), dz, d0, bz, b0);
     }
   if(p.x==0) r.x = 0;
   if(p.y==0) r.y = 0;
@@ -219,8 +229,8 @@ void main() {
   const vec4  rest = texelFetch(restMap, at(p), 0);
   const float next = max(d - (Dt/Cell)*(r-l+f-n), 0);
   float pull = 0.0; // still ponds keep their water
-  if(rest.w>0.0)
-    pull = rest.w*push.hold;
+  if(rest.w!=0.0)
+    pull = abs(rest.w)*push.hold;
   else if(dot(rest.yz,rest.yz)>0.0025)
     // A river gives its excess away. Water that a steep reach lacks must not be added, it floods the banks below.
     // Only a river without a source in the window gets some, or it would run dry.

@@ -59,7 +59,8 @@ size_t at(int32_t x, int32_t z) { return size_t(z + Halo) * size_t(S) + size_t(x
 struct Work {
   int32_t x = 0, z = 0;
   std::array<Work*, 9> near = {}; // by row, itself in the middle
-  Field bed, rest, hold, river;   // m; depth at rest; 1 in standing water; 1 where the map has a current
+  Field bed, rest, hold, river;   // m; depth at rest; WaterMap::Column::hold; 1 where the map has a current
+  Field springX, springZ;         // m/s, the current of springs
   Field depth[2], vx[2], vz[2], foam[2];
   Field sumDepth, sumX, sumZ, sumFoam, lastDepth;
   Field midX, midZ, addX, addZ, gives; // of a step: speed in the middle, its change by transport, what a cell may give
@@ -143,14 +144,16 @@ void findWater(Work& w, size_t side) {
   w.z0 = std::max(z0 - Halo - 1, 0); w.z1 = std::min(z1 - Halo + 2, N);
   }
 
-// The new speed through a face, from the one before with its transport.
-inline float face(float speed, float haste, float depthA, float depthB, float bedA, float bedB, float drag) {
+// The new speed through a face, from the one before with its transport. lean: the drop of the water at rest that moves
+// nothing, pull: share of the way to the current, both in springs.
+inline float face(float speed, float haste, float depthA, float depthB, float bedA, float bedB, float drag, float lean,
+                  float current, float pull) {
   const float topA = bedA + depthA, topB = bedB + depthB;
-  speed += G * Dt / Cell * (topA - topB) * lower(higher(FlowDepth / higher(higher(depthA, depthB), Dry), 1.f), haste);
+  speed += G * Dt / Cell * (topA - topB - lean) * lower(higher(FlowDepth / higher(higher(depthA, depthB), Dry), 1.f), haste);
   const float donor = speed > 0.f ? depthA : depthB;
   const bool  shut  = (donor <= Dry) | ((depthA <= Dry) & (bedA > topB)) | ((depthB <= Dry) & (bedB > topA));
   speed /= 1.f + Dt * G * drag * (speed > 0.f ? speed : -speed) / pow43(higher(donor, 0.02f));
-  speed = lower(higher(speed, -MaxSpeed), MaxSpeed);
+  speed = lower(higher(speed + (current - speed) * pull, -MaxSpeed), MaxSpeed);
   return shut ? 0.f : speed;
   }
 
@@ -187,13 +190,18 @@ void stepVelocity(Work& w, size_t d, size_t v, const Rates& rates) {
     }
   for(int32_t z = w.z0; z < w.z1; ++z) {
     const float *ux = &w.vx[v][at(0, z)], *uz = &w.vz[v][at(0, z)], *ax = &w.addX[at(0, z)], *az = &w.addZ[at(0, z)];
-    const float *h = &w.depth[d][at(0, z)], *bed = &w.bed[at(0, z)], *hold = &w.hold[at(0, z)];
+    const float *h = &w.depth[d][at(0, z)], *bed = &w.bed[at(0, z)], *hold = &w.hold[at(0, z)], *rst = &w.rest[at(0, z)];
+    const float *cx = &w.springX[at(0, z)], *cz = &w.springZ[at(0, z)];
     float       *nx = &nextX[at(0, z)], *nz = &nextZ[at(0, z)];
     RIVER_ROW
     for(int32_t x = w.x0; x < w.x1; ++x) {
-      const float haste = hold[x] > 0.f ? 1.f : rates.haste;
-      nx[x] = face(ux[x] + 0.5f * (ax[x] + ax[x - 1]), haste, h[x - 1], h[x], bed[x - 1], bed[x], rates.drag);
-      nz[x] = face(uz[x] + 0.5f * (az[x] + az[x - S]), haste, h[x - S], h[x], bed[x - S], bed[x], rates.drag);
+      const float haste = hold[x] != 0.f ? 1.f : rates.haste;
+      const float rest  = bed[x] + rst[x], left = bed[x - 1] + rst[x - 1], back = bed[x - S] + rst[x - S];
+      const float leanX = (hold[x] < 0.f) & (hold[x - 1] < 0.f) ? left - rest : 0.f;
+      const float leanZ = (hold[x] < 0.f) & (hold[x - S] < 0.f) ? back - rest : 0.f;
+      const float pull  = hold[x] < 0.f ? rates.hold : 0.f;
+      nx[x] = face(ux[x] + 0.5f * (ax[x] + ax[x - 1]), haste, h[x - 1], h[x], bed[x - 1], bed[x], rates.drag, leanX, cx[x], pull);
+      nz[x] = face(uz[x] + 0.5f * (az[x] + az[x - S]), haste, h[x - S], h[x], bed[x - S], bed[x], rates.drag, leanZ, cz[x], pull);
       }
     }
   }
@@ -231,7 +239,7 @@ void stepDepth(Work& w, size_t d, size_t v, const Rates& rates) {
       const float now  = higher(h[x] + K * (in - away), 0.f), rest = rst[x], held = hold[x], runsHere = river[x];
       const float feed = rates.feed * lower(higher((rest - now - 0.4f) / 0.4f, 0.f), 1.f);
       const float runs = runsHere > 0.f ? (now > rest ? rates.level : feed) : 0.f;
-      const float pull = held > 0.f ? held * rates.hold : runs;
+      const float pull = held != 0.f ? (held > 0.f ? held : -held) * rates.hold : runs;
       out[x] = now + (rest - now) * pull;
       }
     }
@@ -309,11 +317,12 @@ void stepFoam(Work& w, size_t d, size_t v, size_t f, uint32_t step, float second
         const size_t j  = at(int32_t(std::floor(bx)), int32_t(std::floor(bz)));
         if(depth[j] > Dry) {
           const float before = sample(bx, bz, speedOf);
-          const float loss   = speed * std::max(w.bed[j] + depth[j] - w.bed[i] - depth[i] + (before * before - speed * speed) / 19.62f, 0.f) / Cell;
+          const float lean   = w.hold[i] < 0.f && w.hold[j] < 0.f ? w.bed[j] + w.rest[j] - w.bed[i] - w.rest[i] : 0.f;
+          const float loss   = speed * std::max(w.bed[j] + depth[j] - w.bed[i] - depth[i] - lean + (before * before - speed * speed) / 19.62f, 0.f) / Cell;
           born = 2.6f * smoothstep(0.04f, 0.26f, loss);
           }
         }
-      if(speed > 0.6f && depth[i] > 0.02f) {
+      if(speed > 0.6f && depth[i] > 0.02f && w.hold[i] >= 0.f) {
         const auto beside = [&](float sx, float sz) {
           const size_t j = at(int32_t(std::floor(sx)), int32_t(std::floor(sz)));
           return depth[j] > 0.02f ? speedOf(j) : speed;
@@ -396,7 +405,7 @@ std::shared_ptr<const RiverState> RiverState::solve(const WaterMap& map, uint32_
     w->x = x;
     w->z = z;
     w->bed.fill(WaterMap::Wall);
-    for(auto* f : {&w->rest, &w->hold, &w->river, &w->depth[0], &w->depth[1], &w->vx[0], &w->vx[1], &w->vz[0], &w->vz[1],
+    for(auto* f : {&w->rest, &w->hold, &w->river, &w->springX, &w->springZ, &w->depth[0], &w->depth[1], &w->vx[0], &w->vx[1], &w->vz[0], &w->vz[1],
                    &w->foam[0], &w->foam[1], &w->sumDepth, &w->sumX, &w->sumZ, &w->sumFoam, &w->lastDepth,
                    &w->midX, &w->midZ, &w->addX, &w->addZ, &w->gives})
       f->fill(0.f);
@@ -418,14 +427,19 @@ std::shared_ptr<const RiverState> RiverState::solve(const WaterMap& map, uint32_
         w.bed[i]   = c.bed;
         w.rest[i]  = w.depth[0][i] = c.depth;
         w.hold[i]  = c.hold;
-        w.river[i] = c.hold <= 0.f && c.currentX * c.currentX + c.currentZ * c.currentZ > 0.0025f ? 1.f : 0.f;
+        w.river[i] = c.hold == 0.f && c.currentX * c.currentX + c.currentZ * c.currentZ > 0.0025f ? 1.f : 0.f;
         w.vx[0][i] = c.currentX;
         w.vz[0][i] = c.currentZ;
+        if(c.hold < 0.f) {
+          w.springX[i] = c.currentX;
+          w.springZ[i] = c.currentZ;
+          }
         }
     });
   each([](Work& w) {
     takeHalo(w, &Work::bed);
     takeHalo(w, &Work::rest);
+    takeHalo(w, &Work::hold);
     takeHalo(w, &Work::vx, 0);
     takeHalo(w, &Work::vz, 0);
     });

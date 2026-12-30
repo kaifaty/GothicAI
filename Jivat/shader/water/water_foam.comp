@@ -47,6 +47,7 @@ struct Splash { // WaterSplash::Foam
   float strength;
   };
 layout(binding = 8, std430) readonly buffer Splashes { Splash splashes[]; };
+layout(binding = 9) uniform sampler2D restMap; // x: depth of the water at rest, w: -1 in a spring, which lies on a slope at rest
 
 #include "gerstner_wave.glsl"
 
@@ -143,17 +144,21 @@ void main() {
   const vec2  mid   = vec2(a)+0.5;
 
   // Head lost over the last cell of the way. What falls loses all it had.
+  const vec2 rest = texelFetch(restMap, a, 0).xw;
   float loss = 0.0;
   if(speed>0.1 && here.w>0.02) {
     const vec2  back  = mid - v/speed;
-    const vec4  above = texelFetch(surfaceMap, ivec2(floor(back)) & (SurfaceGrid-1), 0);
+    const ivec2 up    = ivec2(floor(back)) & (SurfaceGrid-1);
+    const vec4  above = texelFetch(surfaceMap, up, 0);
     if(above.x>SurfaceWaterY && above.w>0.0) {
       const float before = length(textureLod(flowMap, mapOf(back), 0.0).zw);
-      loss = speed*max((above.x-here.x)*0.01 + (before*before-speed*speed)/19.62, 0.0)/Cell;
+      const vec2  restUp = texelFetch(restMap, up, 0).xw;
+      const float drop   = rest.y<0.0 && restUp.y<0.0 ? (above.w-restUp.x) - (here.w-rest.x) : (above.x-here.x)*0.01;
+      loss = speed*max(drop + (before*before-speed*speed)/19.62, 0.0)/Cell;
       }
     }
   float born = BirthRate*smoothstep(LossMs.x, LossMs.y, loss);
-  if(speed>RaftMs.x && here.w>0.02) {
+  if(speed>RaftMs.x && here.w>0.02 && rest.y>=0.0) { // a spring runs fast at rest, only what it loses shows
     const vec2  across = vec2(-v.y, v.x)/speed;
     const float rub    = abs(speedAt(mid+across, speed)-speedAt(mid-across, speed))/(2.0*Cell);
     born += RubRate*smoothstep(RubPerSec.x, RubPerSec.y, rub)*smoothstep(0.7, 1.8, speed);
