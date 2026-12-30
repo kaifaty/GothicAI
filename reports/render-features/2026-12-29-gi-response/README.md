@@ -107,3 +107,32 @@ Run `python gap.py > gap.csv` with [gap.py](gap.py) and scan.py next to gap-room
 Y error rises from 22.00% to 24.91%. The two PT means are 0.104098 and 0.104009. The corresponding change in Y error in the wide gap is just +0.0064 points. Within x = 275…474, y = 240…248, all 1800 pixels are darker in C, 1764 by more than 0.0004 linear Y. The row mean loss falls from 0.00530 at the top to 0.00133 at the bottom. Mean loss grows from 0.00273 at moved7 to 0.00303 at moved9. This is a local change that persists after the response has settled.
 
 At 25 cm grid spacing the 167…183 cm opening contains only the row at 175 cm. A neighboring row at 150 or 200 cm can be behind a shelf. A rejected contribution may have crossed a real board. To distinguish that from an overly broad plane, compare the rejected segments against the finite boards at the half-resolution gather before reconstruction. Keep the sealed-wall and aperture controls from [#3367](../2026-12-29-gi-leaks/motion.md) when testing a correction.
+
+## Isolating the 16 cm gap (#3372)
+
+Keep C. At moved9, restoring **only unobstructed** segments rejected by the plane test changes none of the 1,800 gap pixels. Replacing the test with finite room solids gives the same result there. Removing the test entirely recovers A's brightness to within 0.000002 Y, including contributions across solid geometry. At start it makes the same gap darker (0.146337 → 0.144094). A constant boost would miss the direction change.
+
+| Same probe data, moved9 | Narrow Y | Y error | RGB error | Contrast error | Wide Y |
+|---|---:|---:|---:|---:|---:|
+| C, replay | 0.078136 | 24.91% | 25.37% | 23.32% | 0.113968 |
+| Planes off | 0.081161 | 22.00% | 22.37% | 20.35% | 0.113968 |
+| Restore visible | 0.078136 | 24.91% | 25.37% | 23.32% | 0.113968 |
+| Finite solids | 0.078136 | 24.91% | 25.37% | 23.32% | 0.113652 |
+| C, full resolution | 0.078041 | 25.00% | 25.44% | 23.37% | 0.113994 |
+| C, contact AO off | 0.093722 | 9.93% | 10.47% | 8.07% | 0.120563 |
+| C, full resolution and AO off | 0.093608 | 10.04% | 10.56% | 8.12% | 0.120591 |
+| PT mean | 0.104054 | — | — | — | 0.129338 |
+
+Two effects have different origins. The added loss vs A is reproduced by the visibility test. The larger absolute shortfall vs PT already exists with planes disabled. Contact AO accounts for about 60% of the C-to-PT deficit in this view. Bypassing that multiplication also reduces Y error in the wide gap (11.88 → 6.78%), side wall (7.40 → 3.28%) and back wall (2.07 → 2.03%). The AO bypass is a diagnostic upper bound on the recoverable mean here. It cannot explain the residual 9.93% or establish that all contact darkening is redundant.
+
+At 1,200 GI frames after the move, C reaches 0.078728 Y (24.34% error). The no-plane value is 0.081691. The difference persists. This single later sample includes a changing game clock and sampling variance. It does not measure a convergence limit. No frame timings were taken.
+
+**Next experiment.** Check overlap of the 25 cm [contact term](../2026-11-16-contact-ambient/README.md) with geometry already represented by probes. Compare C against a shorter contact radius for static geometry. Preserve contact from actors and props absent from the probe scene. Check both lamp positions, the shelf edges, sealed partitions, the aperture and moving foot/ground contact. Keep the A error bands, response and paired GPU checks before release. Investigate the remaining pre-AO error separately.
+
+### Reproduce the isolation
+
+On `c8fa8ded4` apply the four patches for C above, then [isolate.patch](isolate.patch). This is a room-only game capture build. Use the same red-side setup and deterministic room script through `shot moved9`. Replace everything after that line with `wait 24600`, `shot late`, `wait 300` on separate lines. The lamp now switches off after shot 12. Leave half-resolution GI and contact AO enabled.
+
+At GI frames 332, 794 and 1532 the build draws 16 cleared ambient targets after the queue join, without updating probe history between modes. The low two bits select C (0), no planes (1), restore visible (2), or test all surviving candidates against finite solids (3). The segment runs from the reconstructed point to the probe. The six room slabs and five boards are inset by 0.01 cm per face to ignore grazing contacts. Earlier candidate selection and normal checks still apply. Value 4 bypasses contact AO in the final material pass. Value 8 selects a full-resolution gather. The normal C draw is restored afterwards.
+
+Run `python isolate.py` with [the reader](isolate.py), gap.py and scan.py in the parent of isoC-room-gi and the three previous capture directories. The [192 measurements](isolate.csv) use the same four masks and PT bands as gap.csv. The first 11 frame IDs and clocks matched A and C. All three mode-0 RGB images matched their normal captures exactly. The new moved9 C differs from historical C by 0.0000006 mean gap Y. The last column checks all three error limits vs historical A using the white-side PT pair. For late this is indicative only. Start has no matching PT in this comparison.
