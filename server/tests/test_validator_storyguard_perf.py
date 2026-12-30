@@ -26,7 +26,7 @@ from gothic_ai.validator import (
 HILDA = "BAU_951_HILDA"
 LOBART = "BAU_950_LOBART"
 VINO = "BAU_952_VINO"
-BENNET = "SLD_809_BENNET"
+MALETH = "BAU_954_MALETH"
 
 
 def _set_step(var: str, value: Any) -> dict[str, Any]:
@@ -108,10 +108,10 @@ def _build_parity_graph() -> StoryGraph:
             writes={"MIS_Q3"},
             condition=None,
         ),
-        "DIA_BENNET_VAR": Node(
-            id="DIA_BENNET_VAR",
+        "DIA_MALETH_VAR": Node(
+            id="DIA_MALETH_VAR",
             kind="dialog",
-            npc=BENNET,
+            npc=MALETH,
             description="Set var",
             effects=[{"do": "set", "var": "VAR_CONST", "value": ["int", 3]}],
             writes={"VAR_CONST"},
@@ -128,7 +128,7 @@ def _build_parity_graph() -> StoryGraph:
     variables = {
         "VAR_CONST": Var(
             readers={"DIA_LOBART_END", "DIA_HILDA_END"},
-            writers={"DIA_BENNET_VAR"},
+            writers={"DIA_MALETH_VAR"},
             others=set(),
         ),
         "VAR_DEAD_NONCONST": Var(readers=set(), writers=set(), others=set()),
@@ -157,13 +157,13 @@ def test_story_patch_index_exact_parity_and_isolation() -> None:
             "VAR_BOOL_SET": 0,
             "KAPITEL": 2,
         },
-        npcs={HILDA: "alive", LOBART: "dead", VINO: "alive", BENNET: "alive"},
-        names={HILDA: "Hilda", LOBART: "Lobart", VINO: "Vino", BENNET: "Bennet"},
+        npcs={HILDA: "alive", LOBART: "dead", VINO: "alive", MALETH: "alive"},
+        names={HILDA: "Hilda", LOBART: "Lobart", VINO: "Vino", MALETH: "Maleth"},
         symbols={
             HILDA: "npc",
             LOBART: "npc",
             VINO: "npc",
-            BENNET: "npc",
+            MALETH: "npc",
             "MIS_Q1": "var",
             "MIS_Q2": "var",
             "MIS_Q3": "var",
@@ -279,7 +279,7 @@ def test_story_patch_index_exact_parity_and_isolation() -> None:
     assert story.dead_ends() == ["MIS_OWNERLESS", "MIS_Q3"]
 
     # Late mutation of story.state.npcs (director.py pattern) is respected after dead_ends().
-    story.state.npcs[BENNET] = "dead"
+    story.state.npcs[MALETH] = "dead"
     story._values.clear()
     assert story._written("VAR_CONST", 0) == _legacy_written(story, "VAR_CONST", 0) == frozenset({0, 5, 9})
 
@@ -548,7 +548,7 @@ def test_storyguard_harm_caches_checked_items_and_invalidates(monkeypatch: Any) 
     for _ in range(100):
         assert "сюжетного владельца" in (guard.harm(VINO, target=LOBART, item="ITMI_RELIC") or "")
         assert "сюжетного владельца" in (guard.harm(HILDA, target=VINO, item="ITWR_LETTER") or "")
-        assert guard.harm(VINO, target=BENNET, item="ITMI_RELIC") is None
+        assert guard.harm(VINO, target=MALETH, item="ITMI_RELIC") is None
         assert guard.harm(VINO, target=HILDA, item="ITMI_GOLD") is None
         assert guard.harm(VINO, target=LOBART) is None
     assert calls == 1
@@ -565,41 +565,41 @@ def test_storyguard_harm_caches_checked_items_and_invalidates(monkeypatch: Any) 
     )
     assert "сюжетного владельца" in (guard.harm(LOBART, target=VINO, item="ITMI_CROWN") or "")
     assert calls == 2
-    assert guard.harm(LOBART, target=BENNET, item="ITMI_CROWN") is None
+    assert guard.harm(LOBART, target=MALETH, item="ITMI_CROWN") is None
     assert calls == 2
 
     # Same-size in-place mutation of graph.instances (alias holder) invalidates the cache immediately.
-    graph.instances["HILDA_REF"] = BENNET
-    assert "сюжетного владельца" in (guard.harm(LOBART, target=BENNET, item="ITWR_LETTER") or "")
+    graph.instances["HILDA_REF"] = MALETH
+    assert "сюжетного владельца" in (guard.harm(LOBART, target=MALETH, item="ITWR_LETTER") or "")
     assert guard.harm(HILDA, target=VINO, item="ITWR_LETTER") is None
     assert calls == 3
-    assert guard.harm(LOBART, target=BENNET, item="ITWR_LETTER") is not None
+    assert guard.harm(LOBART, target=MALETH, item="ITWR_LETTER") is not None
     assert calls == 3
 
     # Rebinding graph.instances (same size, different mapping) also invalidates the cache.
     graph.instances = {"HILDA_REF": HILDA}
     assert "сюжетного владельца" in (guard.harm(HILDA, target=VINO, item="ITWR_LETTER") or "")
-    assert guard.harm(LOBART, target=BENNET, item="ITWR_LETTER") is None
+    assert guard.harm(LOBART, target=MALETH, item="ITWR_LETTER") is None
     assert calls == 4
 
     # Same-size in-place replacement of an existing graph.nodes entry invalidates the cache.
     graph.nodes["DIA_VINO_CROWN"] = Node(
         id="DIA_VINO_CROWN",
         kind="dialog",
-        npc=BENNET,
+        npc=MALETH,
         description="",
         effects=[],
         writes=set(),
         condition=["call", "NPC_HASITEMS", ["inst", "SELF"], ["sym", "ITMI_CROWN"]],
     )
-    assert "сюжетного владельца" in (guard.harm(LOBART, target=BENNET, item="ITMI_CROWN") or "")
+    assert "сюжетного владельца" in (guard.harm(LOBART, target=MALETH, item="ITMI_CROWN") or "")
     assert guard.harm(LOBART, target=VINO, item="ITMI_CROWN") is None
     assert calls == 5
 
     # Replacing guard.graph invalidates the cache and serves the new graph.
     empty_graph = StoryGraph(nodes={}, functions={}, instances={}, vars={}, quests={})
     guard.graph = empty_graph
-    assert guard.harm(LOBART, target=BENNET, item="ITMI_CROWN") is None
+    assert guard.harm(LOBART, target=MALETH, item="ITMI_CROWN") is None
     assert calls == 6
 
     # Non-StoryGraph stub falls back conservatively without stale caching.
