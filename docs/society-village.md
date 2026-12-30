@@ -1947,3 +1947,12 @@ Annual critical hunger fell from 3,363 to 3,019 hours in assigned and
 43,247 to 20,687 in free. Assigned 103 lost its trend pass. Free had
 more depleted closes despite fewer days of unmet expenditure. The linked
 report covers losses, access, replays and the field slowdown retest.
+
+## Annual nutrition review (#3330)
+
+Keep [v11](#current-v11) as the research baseline. The [annual audit](society-nutrition.md)
+reproduces v10 at 1/12 and v11 at 0/12. Neither changing measurement
+nor closing exports resolves the failures. Of 138 free residents with
+a week of depletion, only one reached 365 critical food hours. Follow
+earnings in #3292 and local sales in #3293 before the transfer decision
+in #3294. The audit changes no decision, threshold or market rule.
