@@ -14,27 +14,18 @@ using namespace Tempest;
 
 namespace testbench_detail {
 
-namespace {
-
-constexpr float StepHeight = 40.f;  // cm
-constexpr float LidHeight  = 100.f; // cm over the floor: nobody stands under it
-constexpr float Canopy     = 130.f; // cm
-constexpr float Walked     = 100.f; // cm in WalkTime
-constexpr uint64_t WalkTime = 1000; // ms
-
-const char* CrateMesh = "NW_HARBOUR_CRATE_01.3DS";
-
 // A stock crate stretched to a box: `at` is the middle of its bottom, `along` its x axis.
-bool addBox(GetupRoom& room,World& world,const Vec3& at,const Vec3& along,const Vec3& size) {
+bool addBenchBox(std::vector<BenchBox>& boxes,World& world,const Vec3& at,const Vec3& along,const Vec3& size) {
+  const char* CrateMesh="NW_HARBOUR_CRATE_01.3DS";
   const auto* mesh=Resources::loadMesh(CrateMesh);
-  if(mesh==nullptr) {arenaAbort("getup-room: no crate to build of");return false;}
+  if(mesh==nullptr) {arenaAbort("no crate to build a wall of");return false;}
   const auto lo=mesh->bbox()[0], extent=mesh->bbox()[1]-lo, mid=(lo+mesh->bbox()[1])*.5f;
   auto pose=Matrix4x4::mkIdentity();
   pose.translate(at.x,at.y,at.z);
   pose.rotateOY(std::atan2(-along.z,along.x)*180.f/float(M_PI));
   pose.scale(size.x/extent.x,size.y/extent.y,size.z/extent.z);
   pose.translate(-mid.x,-lo.y,-mid.z);
-  GetupRoom::Box box;
+  BenchBox box;
   box.at=at;box.along=along;box.size=size;
   box.mesh=std::make_unique<PhysicMesh>(*mesh,*world.physic(),false,pose);
   WorldEntities::SceneEntry data;
@@ -42,14 +33,14 @@ bool addBox(GetupRoom& room,World& world,const Vec3& at,const Vec3& along,const 
   data.visual=std::make_shared<asset::VisualMesh>();data.visual->type=asset::VisualType::MESH;data.visual->name=CrateMesh;
   box.visual=std::make_unique<ObjVisual>();box.visual->setVisual(data,world,false,false);
   box.visual->setObjMatrix(pose);
-  room.boxes.push_back(std::move(box));
+  boxes.push_back(std::move(box));
   return true;
   }
 
 // How deep a point is in the boxes, cm.
-float depth(const GetupRoom& room,const Vec3& p) {
+float benchBoxDepth(const std::vector<BenchBox>& boxes,const Vec3& p) {
   float ret=0;
-  for(const auto& b:room.boxes) {
+  for(const auto& b:boxes) {
     const Vec3  d=p-b.at, side(-b.along.z,0,b.along.x);
     const float x=b.size.x*.5f-std::abs(Vec3::dotProduct(d,b.along));
     const float z=b.size.z*.5f-std::abs(Vec3::dotProduct(d,side));
@@ -59,10 +50,18 @@ float depth(const GetupRoom& room,const Vec3& p) {
   return ret;
   }
 
+namespace {
+
+constexpr float StepHeight = 40.f;  // cm
+constexpr float LidHeight  = 100.f; // cm over the floor: nobody stands under it
+constexpr float Canopy     = 130.f; // cm
+constexpr float Walked     = 100.f; // cm in WalkTime
+constexpr uint64_t WalkTime = 1000; // ms
+
 struct Depth { float cm=0; const char* part=""; };
 Depth bodyDepth(const GetupRoom& room,const Npc& npc) {
   Depth ret;
-  const auto add=[&](const Vec3& at,const char* part) { if(const float d=depth(room,at);d>ret.cm) ret={d,part}; };
+  const auto add=[&](const Vec3& at,const char* part) { if(const float d=benchBoxDepth(room.boxes,at);d>ret.cm) ret={d,part}; };
   for(const auto* bone:{"BIP01 HEAD","BIP01 SPINE2","BIP01 PELVIS","BIP01 L FOOT","BIP01 R FOOT"})
     add(npc.mapBone(bone),bone);
   if(!npc.hasRagdoll())
@@ -89,11 +88,11 @@ void stand(GetupRoom& room,World& world,Npc& npc,const std::string& place,bool b
   const Vec3  ahead(std::cos(yaw),0,std::sin(yaw)), side(-ahead.z,0,ahead.x);
   const Vec3  way=back ? ahead*-1.f : ahead; // where the person falls
   Vec3        at=npc.position();
-  if(place=="wall" && !addBox(room,world,at+side*75.f-Vec3(0,20,0),ahead,{600,270,60}))
+  if(place=="wall" && !addBenchBox(room.boxes,world,at+side*75.f-Vec3(0,20,0),ahead,{600,270,60}))
     return;
   if(place=="step") {
     // They fall over the edge: 30 cm of the step are left in front of them.
-    if(!addBox(room,world,at-way*120.f-Vec3(0,20,0),ahead,{300,StepHeight+20.f,300}))
+    if(!addBenchBox(room.boxes,world,at-way*120.f-Vec3(0,20,0),ahead,{300,StepHeight+20.f,300}))
       return;
     at.y=floorUnder(world,at+Vec3(0,StepHeight,0));
     npc.setPosition(at);npc.updateTransform();
@@ -111,17 +110,17 @@ void close(GetupRoom& room,World& world) {
   axis=Vec3::normalize(Vec3(axis.x,0,axis.z));
   const Vec3 side(-axis.z,0,axis.x), at(pelvis.x,floorUnder(world,pelvis),pelvis.z);
   if(room.place=="canopy") {
-    addBox(room,world,at+Vec3(0,Canopy,0),axis,{280,10,180});
+    addBenchBox(room.boxes,world,at+Vec3(0,Canopy,0),axis,{280,10,180});
     return;
     }
   constexpr float Long=300.f, Wide=150.f, Thick=10.f;
   for(const float s:{-1.f,1.f})
-    addBox(room,world,at+axis*(s*(Long+Thick)*.5f)-Vec3(0,20,0),side,{Wide+2*Thick,LidHeight+20.f,Thick});
-  addBox(room,world,at+Vec3(0,LidHeight,0),axis,{Long+2*Thick,Thick,Wide+2*Thick});
-  addBox(room,world,at-side*((Wide+Thick)*.5f)-Vec3(0,20,0),axis,{Long,LidHeight+20.f,Thick});
+    addBenchBox(room.boxes,world,at+axis*(s*(Long+Thick)*.5f)-Vec3(0,20,0),side,{Wide+2*Thick,LidHeight+20.f,Thick});
+  addBenchBox(room.boxes,world,at+Vec3(0,LidHeight,0),axis,{Long+2*Thick,Thick,Wide+2*Thick});
+  addBenchBox(room.boxes,world,at-side*((Wide+Thick)*.5f)-Vec3(0,20,0),axis,{Long,LidHeight+20.f,Thick});
   // the last one is the door, they leave through it
   room.way=side;
-  addBox(room,world,at+side*((Wide+Thick)*.5f)-Vec3(0,20,0),axis,{Long,LidHeight+20.f,Thick});
+  addBenchBox(room.boxes,world,at+side*((Wide+Thick)*.5f)-Vec3(0,20,0),axis,{Long,LidHeight+20.f,Thick});
   }
 
 void check(GetupRoom& room,World& world,const std::string& name,bool shut) {
