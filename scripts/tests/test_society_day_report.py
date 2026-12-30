@@ -246,6 +246,8 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
     for name, options, expected in (
         ("default", [], "rotate"),
         ("current", ["--profile", "current"], "rotate"),
+        ("v11", ["--profile", "experimental", "--portion-kcal", "1000"], "rotate"),
+        ("basket", ["--profile", "experimental", "--portion-kcal", "1500", "--satiety-percent", "110", "--product-meals"], "rotate"),
         ("depleted", ["--profile", "experimental", "--depletion-work"], "rotate"),
         ("packed", ["--profile", "experimental", "--pack-meals"], "rotate"),
         ("takeaway", ["--profile", "experimental", "--single-portion"], "rotate"),
@@ -296,6 +298,24 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
                 assert ("--single-portion" in cmd) == (name == "takeaway")
                 assert row.get("pack_meals") == ("True" if name == "packed" else None)
                 assert row.get("single_portion") == ("True" if name == "takeaway" else None)
+                kcal, duration = (1800, 120) if cmd[-1].name == "assigned" else (2000, 150)
+                if name in ("paired", "reference", "v11"):
+                    kcal, duration = 1000, 100
+                if name == "basket":
+                    kcal, duration = 1500, 110
+                products = kcal > 1000 and not ("--shift-pay" in options and options[options.index("--shift-pay")+1] in ("mixed", "food"))
+                assert ("--product-meals" in cmd) == products
+                assert ("--portion-kcal" in cmd) == (kcal != 1000)
+                assert ("--satiety-percent" in cmd) == (duration != 100)
+                if kcal != 1000:
+                    assert cmd[cmd.index("--portion-kcal")+1] == str(kcal)
+                    assert cmd[cmd.index("--satiety-percent")+1] == str(duration)
+                if name not in ("paired", "reference"):
+                    assert row["portion_kcal"] == str(kcal)
+                    assert row["satiety_percent"] == str(duration)
+                    assert row["product_meals"] == str(products)
+                else:
+                    assert not {"portion_kcal", "satiety_percent", "product_meals"}.intersection(row)
                 energy = options[options.index("--energy-plan") + 1] if "--energy-plan" in options else None
                 if energy is None and name not in ("reference", "paired"):
                     energy = "meal" if cmd[-1].name == "assigned" else "load"
@@ -304,7 +324,7 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
                 if energy not in (None, "off"):
                     assert cmd[cmd.index("--energy-plan") + 1] == energy
                 inherited = name.startswith("energy-") or name in (
-                    "depleted", "packed", "takeaway", "default", "current", "early", "v9", "v8", "inherit", "solo", "relay", "daily",
+                    "v11", "basket", "depleted", "packed", "takeaway", "default", "current", "early", "v9", "v8", "inherit", "solo", "relay", "daily",
                     "weekly", "rotate", "shelf", "history", "v3", "mentor", *policies, *offers)
                 skilled = name in ("skilled", "both") or (inherited and cmd[-1].name == "assigned")
                 assert ("--mentoring" in cmd) == (name in ("mentor", "both") and skilled)
@@ -354,6 +374,8 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
 
     for options in (["--profile", "experimental", "--export-market", "--export-policy", "closed"],
                     ["--local-offers", "compare"], ["--meal-plan", "off"], ["--energy-plan", "both"],
+                    ["--portion-kcal", "1500"], ["--product-meals"], ["--profile", "experimental", "--satiety-percent", "120"],
+                    ["--profile", "experimental", "--portion-kcal", "1200", "--satiety-percent", "150"],
                     ["--pack-meals"], ["--single-portion"], ["--profile", "experimental", "--pack-meals", "--single-portion"],
                     ["--profile", "experimental", "--local-offers", "counter", "--field-shift", "--shift-pay", "mixed"],
                     ["--mentoring"], ["--profile", "experimental", "--delivery", "--mentoring"],

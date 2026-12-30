@@ -8,6 +8,7 @@
 namespace Society {
 namespace detail {
 
+int productKcal(const Sim&,int index);
 void planCounter(Sim&,int term,int daysLeft,bool rotate=false);
 void creditCounter(Sim&,Time until);
 void sampleCounter(Sim&);

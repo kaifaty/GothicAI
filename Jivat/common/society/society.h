@@ -1408,6 +1408,11 @@ struct Sim {
   bool depletionWork=false;
   bool planMeals=false, planLoad=false, packMeals=false;
   bool singlePortion=false;
+  bool productMeals=false;
+  int satietyPercent=100;
+  int portionKcal=1000;
+  struct ConsumedProducts { int count=0, kcal=0; };
+  std::vector<ConsumedProducts> consumedProducts;
   bool mentoring=false;
   LocalOffers localOffers=LocalOffers::First;
   struct Renewal {
@@ -1420,6 +1425,7 @@ struct Sim {
   uint8_t shiftRations=0;
   std::map<uint32_t,std::vector<FoodUnit>> shiftEscrow; // worker -> portions held until settlement
   std::map<std::pair<FoodStore,uint32_t>,std::vector<uint32_t>> rationOwners;
+  std::map<std::pair<FoodStore,uint32_t>,std::vector<uint16_t>> rationKcal; // Undated village products in FIFO order.
   bool pantryTrial=false, soloPantry=false;
   uint16_t hearthKind=NoKind;
   std::vector<Cooking> cooking;
@@ -1477,7 +1483,7 @@ Sim      makeSim(const World& world, const SimConfig& config, SharedCaches* shar
 void     reset(Sim& sim, uint64_t seed);
 void     startEnergy(Sim& sim);
 void     updateEnergy(Sim& sim, uint32_t npc);
-void     consumeEnergy(Sim& sim, uint32_t npc, Time worked=1, Time span=1);
+void     consumeEnergy(Sim& sim, uint32_t npc, Time worked=1, Time span=1, int kcal=0);
 // Plays every event up to and including `horizon` and stops there, or earlier at the first second with decisions
 // asked: then `out` holds an encoded row per deciding NPC (in NPC order) and the time stays at that second.
 // Returns the rows.

@@ -219,6 +219,13 @@ class FlowReport {
   int64_t firstFunds = 0, firstStock = 0, firstShelves = 0;
 
   void writeEnergy(Sim& sim, Time day) {
+    for(const auto& [key,items]:sim.rationKcal) {
+      const auto [store,npc] = key;
+      const auto& ss = sim.s.social;
+      const auto count = store==FoodStore::Personal ? ss.foodStock.at(npc) : ss.homes.at(npc).food;
+      if(items.size()!=size_t(count))
+        throw std::runtime_error("product stock mismatch for NPC "+std::to_string(npc)+" at day "+std::to_string(day));
+      }
     for(auto i:people) {
       updateEnergy(sim,i);
       const auto& e = sim.s.energy[i];
@@ -226,7 +233,12 @@ class FlowReport {
         throw std::runtime_error("energy balance mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
       energy << day << ',' << i << ',' << e.reserve << ',' << e.minimum << ',' << e.spent << ',' << e.intake
              << ',' << e.overflow << ',' << e.unmet << ',' << e.last << ',' << e.lastMeal << ',' << e.maxGap
-             << ',' << e.lowSeconds << ',' << int(e.depletion()) << ',' << e.depletionTicks << '\n';
+             << ',' << e.lowSeconds << ',' << int(e.depletion()) << ',' << e.depletionTicks;
+      if(sim.productMeals) {
+        const auto& products = sim.consumedProducts.at(i);
+        energy << ',' << products.count << ',' << products.kcal;
+        }
+      energy << '\n';
       }
     }
 
@@ -593,7 +605,12 @@ class FlowReport {
         startEnergy(sim);
         energy.exceptions(std::ios::failbit | std::ios::badbit);
         energy.open(dir/"society-energy.csv",std::ios::binary);
-        energy << "day,npc,reserve,minimum,spent,intake,overflow,unmet,last,lastMeal,maxGap,lowSeconds,depletion,depletion_ticks\n";
+        energy << "day,npc,reserve,minimum,spent,intake,overflow,unmet,last,lastMeal,maxGap,lowSeconds,depletion,depletion_ticks";
+        if(sim.productMeals) {
+          sim.consumedProducts.resize(w.npcs.size());
+          energy << ",products_eaten,product_kcal";
+          }
+        energy << '\n';
         }
       if(w.config.social.strictEconomy)
         for(const auto& [shop,stock]:s.merchantFood)

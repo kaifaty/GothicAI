@@ -3,7 +3,7 @@
 ## How it works now
 
 In [the village runner](../scripts/society_village.py), use
-`--profile experimental --single-portion`. Omit the override for
+`--profile experimental --single-portion`. See the [v12 retest](society-portion-energy.md). The original runs below use
 [current v11](society-village.md#current-v11). Keep the [two-portion planning
 trial](society-packed-meals.md) separate. See also [portion energy and
 possible products](society-food-variety.md).
@@ -49,8 +49,8 @@ or no overall gain. Compare to historical #3038 critical hours of
 incentive reached 3,641.08 and 20,687.33 respectively.
 
 ```sh
-python3 scripts/society_village.py --runner ./day --out control
-python3 scripts/society_village.py --runner ./day --out spare --profile experimental --single-portion
+python3 scripts/society_village.py --runner ./day --out control --profile experimental --portion-kcal 1000
+python3 scripts/society_village.py --runner ./day --out spare --profile experimental --portion-kcal 1000 --single-portion
 python3 scripts/society_nutrition.py spare spare.csv
 ```
 

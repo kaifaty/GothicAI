@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -4288,6 +4289,23 @@ int main() {
             sale |= o.socialAction==Action::TradeSellGoods;
             }
           check(meal && pack && !sale,"city duty covers retail food only");
+          for(int8_t quantity=1; quantity<=2; ++quantity) {
+            auto buyer = town;
+            buyer.productMeals = true;
+            buyer.singlePortion = true;
+            Society::startEnergy(buyer);
+            auto& ss = buyer.s.social;
+            if(quantity==1)
+              ss.gold[5] = Society::mealPrice(buyer,0);
+            trade(buyer,5,0,Action::TradeBuyFood,0,quantity);
+            check(ss.foodStock[5]==quantity && ss.merchantFood[0]==20-quantity && !buyer.s.energy[5].intake,
+                  "buying a takeaway transfers stock without crediting its energy");
+            for(int i=0; i<quantity; ++i) {
+              const auto item = Society::detail::takeFood(buyer,Society::FoodStore::Personal,5);
+              --ss.foodStock[5];
+              check(item.kcal==(i==0 ? 1300 : 1480),"bread comes first and only the pair adds dry sausage");
+              }
+            }
           {
             auto buyer = town;
             auto& wallet = buyer.s.social.gold[5];
@@ -5510,6 +5528,24 @@ int main() {
       auto resumed = Society::makeSim(wild,cfg);
       resumed.flows.resize(wild.npcs.size());
       Society::deserialize(resumed,saved);
+      {
+        auto probe = resumed;
+        const auto decay = Society::needDecay(probe,5,food);
+        check(probe.portionKcal==1000 && probe.satietyPercent==100 && decay>0,"legacy portions and appetite by default");
+        probe.portionKcal = 1500;
+        probe.satietyPercent = 150;
+        Society::updateEnergy(probe,5);
+        auto& ledger = probe.s.energy[5];
+        ledger.reserve = Energy::Capacity-1000*Energy::Scale;
+        Society::consumeEnergy(probe,5,300,600);
+        check(ledger.intake==750*Energy::Scale && ledger.reserve==Energy::Capacity-250*Energy::Scale &&
+              !ledger.overflow && Society::needDecay(probe,5,food)==decay,
+              "a half gather credits half a larger portion without triggering full satiety");
+        Society::consumeEnergy(probe,5);
+        check(ledger.intake==2250*Energy::Scale && ledger.reserve==Energy::Capacity &&
+              ledger.overflow==1250*Energy::Scale && std::abs(Society::needDecay(probe,5,food)*1.5-decay)<1e-12,
+              "a full portion slows appetite and records only the excess above capacity as overflow");
+      }
       // Same intake over a day, changing only timing, quantity or activity.
       const auto balance = [&](Society::Time mealAt, int portions, bool walking) {
         auto probe = resumed;

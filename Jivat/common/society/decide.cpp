@@ -1535,7 +1535,7 @@ void arrivedChosen(Sim& sim, uint32_t npc) {
       sim.jobObservations.push_back({s.now-sim.world->startTime(),meal.payee,npc,"ration_eaten",0,0,
                                      s.social.gold[meal.payee]});
     --stock;
-    consumeEnergy(sim,npc);
+    consumeEnergy(sim,npc,1,1,meal.kcal);
     if(!sim.flows.empty())
       ++sim.flows[npc].foodEaten;
     s.social.dutyFlags[npc] |= DutyPaidMeal;
