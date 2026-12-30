@@ -20,11 +20,11 @@ one it calls possible may still take luck.
 
 from __future__ import annotations
 
-import copy
 import itertools
 import operator
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -59,6 +59,8 @@ def _clone_patch_value(value: Any) -> Any:
         return [_clone_patch_value(v) for v in value]
     if isinstance(value, tuple):
         return tuple(_clone_patch_value(v) for v in value)
+    if isinstance(value, set):
+        return {_clone_patch_value(v) for v in value}
     return value
 
 
@@ -88,14 +90,15 @@ class WorldState:
         )
 
     def merge(self, other: WorldState) -> WorldState:
-        out = copy.deepcopy(self)
-        out.vars.update(other.vars)
-        out.npcs.update(other.npcs)
-        out.names.update(other.names)
-        out.knows.update(other.knows)
-        out.symbols.update(other.symbols)
-        out.dialog, out.cutscene = other.dialog, other.cutscene
-        return out
+        return WorldState(
+            vars={**self.vars, **other.vars},
+            npcs={**self.npcs, **other.npcs},
+            names={**self.names, **other.names},
+            knows={**self.knows, **other.knows},
+            symbols={**self.symbols, **other.symbols},
+            dialog=other.dialog,
+            cutscene=other.cutscene,
+        )
 
     def alive(self, npc: str) -> bool:
         return self.npcs.get(npc.upper()) == "alive"
@@ -127,7 +130,7 @@ class Patches:
         return out
 
     def then(self, ops: Iterable[dict[str, Any]]) -> Patches:
-        out = copy.deepcopy(self)
+        out = self.clone()
         out._apply_in_place(ops)
         return out
 
@@ -182,6 +185,14 @@ class Patches:
                         self.triggers[id] = dict(op, id=id)
 
 
+@dataclass(slots=True)
+class _PatchIndex:
+    set_by_var: dict[str, list[tuple[str | None, str | None, Any]]] = field(default_factory=dict)
+
+
+_EMPTY_PATCH_INDEX = _PatchIndex()
+
+
 class Story:
     """The story as it stands: the graph, the game's state and the director's changes. Answers what can
     still happen: whether a dialog can be offered, what a condition can come to, which quests in progress
@@ -193,6 +204,8 @@ class Story:
         self.patches = patches or Patches()
         self._open: dict[str, bool] = {}
         self._values: dict[str, Vals] = {}
+        self._patch_index_active = False
+        self._patch_index: _PatchIndex | None = None
 
     def then(self, ops: Iterable[dict[str, Any]]) -> Story:
         """The story with these changes made."""
@@ -202,20 +215,94 @@ class Story:
     def symbols(self) -> dict[str, str]:
         """The names the game knows (state.symbols), with the director's story variables and its triggers'
         counts."""
-        return {**{v: "var" for v in [*self.patches.vars, *self.patches.triggers]}, **self.state.symbols}
+        if not self.patches.vars and not self.patches.triggers:
+            return dict(self.state.symbols)
+        out = dict.fromkeys(self.patches.vars, "var")
+        for v in self.patches.triggers:
+            out[v] = "var"
+        out.update(self.state.symbols)
+        return out
+
+    @contextmanager
+    def _indexed_patches(self) -> Iterator[None]:
+        """Reuse one O(P * S) patch scan across a single read-only dead_ends/validate pass."""
+        if self._patch_index_active:
+            yield
+            return
+        self._patch_index_active = True
+        self._patch_index = None
+        try:
+            yield
+        finally:
+            self._patch_index_active = False
+            self._patch_index = None
+
+    def _scoped_patch_index(self) -> _PatchIndex | None:
+        if not self._patch_index_active:
+            return None
+        if self._patch_index is not None:
+            return self._patch_index
+        patches = self.patches
+        if not patches.nodes and not patches.programs and not patches.triggers:
+            self._patch_index = _EMPTY_PATCH_INDEX
+            return _EMPTY_PATCH_INDEX
+        set_by_var: dict[str, list[tuple[str | None, str | None, Any]]] = {}
+        try:
+            for id in patches.nodes:
+                effects = self.effects_of(id)
+                npc = self.owner(id)
+                for e in effects:
+                    if e.get("do") != "set":
+                        continue
+                    var = str(e.get("var", "")).upper()
+                    set_by_var.setdefault(var, []).append((id, npc, e.get("value")))
+            for id in patches.programs:
+                if ":" in id or id in patches.nodes:
+                    continue
+                effects = self.effects_of(id)
+                npc = self.owner(id)
+                for e in effects:
+                    if e.get("do") != "set":
+                        continue
+                    var = str(e.get("var", "")).upper()
+                    set_by_var.setdefault(var, []).append((id, npc, e.get("value")))
+            for t in patches.triggers.values():
+                for e in programs.effects(t.get("steps")):
+                    if e.get("do") != "set":
+                        continue
+                    var = str(e.get("var", "")).upper()
+                    set_by_var.setdefault(var, []).append((None, None, e.get("value")))
+        except Exception:
+            return None
+        self._patch_index = _PatchIndex(set_by_var=set_by_var)
+        return self._patch_index
 
     # --- quests -------------------------------------------------------------------------------
 
     def running(self) -> list[str]:
+        if len(self.state.vars) < len(self.graph.quests):
+            return sorted(
+                q for q, v in self.state.vars.items() if v == LOG_RUNNING and q in self.graph.quests
+            )
         return sorted(q for q in self.graph.quests if self.state.vars.get(q) == LOG_RUNNING)
 
     def endings(self, quest: str) -> list[str]:
         """Dialogs that may end the quest: the scripts' own and the director's; a dialog with the director's
         program ends it if the program does."""
         quest = quest.upper()
-        out = set()
-        if (q := self.graph.quests.get(quest)) is not None:
-            out = (q.success | q.failed | q.obsolete) - set(self.patches.programs)
+        q = self.graph.quests.get(quest)
+        idx = self._scoped_patch_index()
+        if idx is not None:
+            out = (
+                (q.success | q.failed | q.obsolete) - self.patches.programs.keys()
+                if q is not None
+                else set()
+            )
+            for id, _, raw_val in idx.set_by_var.get(quest, ()):
+                if id is not None and _constant(raw_val) in ENDINGS:
+                    out.add(id)
+            return sorted(out)
+        out = (q.success | q.failed | q.obsolete) - self.patches.programs.keys() if q is not None else set()
         for id in [*self.patches.nodes, *(k for k in self.patches.programs if ":" not in k)]:
             if any(_sets(e, quest) in ENDINGS for e in self.effects_of(id)):
                 out.add(id)
@@ -226,7 +313,8 @@ class Story:
         in its place does; for a dialog of the director, its effects and its program's."""
         id = script_symbol(id)
         if (made := self.patches.nodes.get(id)) is not None:
-            return [*made.get("effects", []), *programs.effects(made.get("program"))]
+            prog = made.get("program")
+            return [*made.get("effects", []), *(programs.effects(prog) if prog else ())]
         if id in self.patches.programs:
             return programs.effects(self.patches.programs[id])
         node = self.graph.nodes.get(id)
@@ -234,7 +322,8 @@ class Story:
 
     def dead_ends(self) -> list[str]:
         """Quests in progress that no dialog can end any more."""
-        return [q for q in self.running() if not any(self.can_offer(n) for n in self.endings(q))]
+        with self._indexed_patches():
+            return [q for q in self.running() if not any(self.can_offer(n) for n in self.endings(q))]
 
     # --- dialogs ------------------------------------------------------------------------------
 
@@ -321,14 +410,35 @@ class Story:
     def _written(self, var: str, now: int) -> Vals:
         info = self.graph.vars.get(var)
         out = {now}
-        writers: list[tuple[str, list[dict[str, Any]]]] = []
         if info is not None:
             if info.others:
                 return None  # scripts outside dialogs write it: anything
             for w in info.writers:
                 node = self.graph.nodes.get(w)
-                if node is not None and w not in self.patches.programs:
-                    writers.append((node.npc, node.effects))
+                if node is None or w in self.patches.programs:
+                    continue
+                if node.npc is not None and self.state.dead(node.npc):
+                    continue
+                for e in node.effects:
+                    if e.get("do") != "set" or str(e.get("var", "")).upper() != var:
+                        continue
+                    v = _constant(e.get("value"))
+                    if v is None:
+                        return None
+                    out.add(v)
+        idx = self._scoped_patch_index()
+        if idx is not None:
+            for id, npc, raw_val in idx.set_by_var.get(var, ()):
+                if id is not None and npc is None:
+                    continue
+                if npc is not None and self.state.dead(npc):
+                    continue
+                v = _constant(raw_val)
+                if v is None:
+                    return None
+                out.add(v)
+            return frozenset(out)
+        writers: list[tuple[str | None, list[dict[str, Any]]]] = []
         for id in [*self.patches.nodes, *(k for k in self.patches.programs if ":" not in k)]:
             if (npc := self.owner(id)) is not None:
                 writers.append((npc, self.effects_of(id)))
@@ -504,30 +614,36 @@ def validate(
     """Why the change can't be made (in the words the director's model reads); empty: it can."""
     errors: list[str] = []
     after = story.then(ops)
-    for op in ops:
-        kind = op.get("op")
-        if kind == "add_node":
-            errors += _check_node(op.get("node") or {}, story, after, rules, caps, repairs)
-        elif kind in ("disable", "enable", "condition", "remove_node"):
-            errors += _check_change(op, story, after.symbols, rules)
-        elif kind == "program":
-            errors += _check_program(op, story, after.symbols, rules)
-        elif kind == "vars":
-            errors += _check_vars(op, story)
-        elif kind == "trigger":
-            errors += _check_trigger(op, story, after.symbols, rules, caps)
-        else:
-            errors.append(f"операция {kind!r} режиссёру недоступна")
-        if book:
-            errors += _check_book_writes(op)
-    if errors:
-        return errors
-    before = set(story.dead_ends())
-    for q in after.dead_ends():
-        if q == repairs:
-            errors.append(f"квест {q} так и остаётся без концовки: ни одна его концовка не может случиться")
-        elif q not in before:
-            errors.append(f"после правки квест {q} остаётся без концовки")
+    after_symbols = after.symbols
+    with after._indexed_patches():
+        for op in ops:
+            kind = op.get("op")
+            if kind == "add_node":
+                errors += _check_node(
+                    op.get("node") or {}, story, after, rules, caps, repairs, symbols=after_symbols
+                )
+            elif kind in ("disable", "enable", "condition", "remove_node"):
+                errors += _check_change(op, story, after_symbols, rules)
+            elif kind == "program":
+                errors += _check_program(op, story, after_symbols, rules)
+            elif kind == "vars":
+                errors += _check_vars(op, story)
+            elif kind == "trigger":
+                errors += _check_trigger(op, story, after_symbols, rules, caps)
+            else:
+                errors.append(f"операция {kind!r} режиссёру недоступна")
+            if book:
+                errors += _check_book_writes(op)
+        if errors:
+            return errors
+        before = set(story.dead_ends())
+        for q in after.dead_ends():
+            if q == repairs:
+                errors.append(
+                    f"квест {q} так и остаётся без концовки: ни одна его концовка не может случиться"
+                )
+            elif q not in before:
+                errors.append(f"после правки квест {q} остаётся без концовки")
     return errors
 
 
@@ -562,11 +678,14 @@ def _check_node(
     rules: Rules,
     caps: Caps | None,
     repairs: str | None = None,
+    *,
+    symbols: dict[str, str] | None = None,
 ) -> list[str]:
     errors = []
     id = script_symbol(str(made.get("id", "")))
     npc = str(made.get("npc", "")).upper()
-    symbols = after.symbols
+    if symbols is None:
+        symbols = after.symbols
     if not id.startswith(DIRECTOR_PREFIX):
         errors.append(f"id диалога режиссёра начинается с {DIRECTOR_PREFIX}: {id}")
     own_repair = (
