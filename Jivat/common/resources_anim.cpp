@@ -791,7 +791,8 @@ void Resources::indexMeshOverrides() {
           const std::string path(value.GetString(),value.GetStringLength());
           const std::filesystem::path relative(path);
           const auto meshFile=(root/relative).lexically_normal();
-          if(!contentGlbPath(path) || !isContainedInRoot(meshFile, meshRootCanon)) {
+          if((!contentGlbPath(path) && !ResourcesInternal::contentPath(path,"JSK")) ||
+             !isContainedInRoot(meshFile, meshRootCanon)) {
             Log::e("meshes: invalid glb path for \"",key,"\"");
             continue;
             }

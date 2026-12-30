@@ -46,6 +46,8 @@
 #include "graphics/mesh/facerig.h"
 #include "graphics/mesh/animretarget.h"
 #include "graphics/mesh/gltfskin.h"
+#include "graphics/mesh/cookedglb.h"
+#include "graphics/mesh/skinarchive.h"
 #include "graphics/mesh/renderrig.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/protomesh.h"
@@ -716,6 +718,40 @@ ProtoMesh* Resources::implLoadMesh(std::string_view name) {
   return ret;
   }
 
+std::unique_ptr<ProtoMesh> Resources::preparedSkin(std::string_view visual,std::string_view mesh,
+                                                   std::string_view hierarchy,const Animation* anim) {
+  if(!skinArchive) return {};
+  const auto id=modelKey(mesh), key=modelKey(hierarchy);
+  // A package can override only one half of the source pair or replace rigid
+  // attachments by name. Keep the existing transactional loader for these cases.
+  if(contentModels.contains(id) || contentModels.contains(key) ||
+     meshOverrides.contains(modelKey(visual.substr(0,visual.find_last_of('.'))))) return {};
+  const auto rigId=key.ends_with(".MDL") ? SkinArchive::binding(key) : key;
+  if(!key.empty() && !skinArchive->contains(rigId)) return {};
+  const bool haveMesh=skinArchive->contains(id);
+  if(!haveMesh && (key.empty() || !baseModelFile(id).empty())) return {};
+
+  std::shared_ptr<const SkinRig::Rig> rig;
+  SkinBlock::Mesh data;
+  try {
+    if(!key.empty()) rig=skinArchive->rig(rigId);
+    if(haveMesh) data=skinArchive->mesh(id,rig.get());
+    }
+  catch(const std::exception& e) {
+    Log::e("Skin archive: ",e.what(),", using source for ",visual);
+    return {};
+    }
+  if(LoadProbe::enabled()) Log::i("[skin-cache] visual=",visual," rig=",rigId," mesh=",id);
+  if(census) {
+    if(!key.empty()) census->replaced(key,"base/models/"+baseModelFile(key).filename().string());
+    if(haveMesh && id!=key) census->replaced(id,"base/models/"+baseModelFile(id).filename().string());
+    }
+  std::unique_ptr<Skeleton> sk;
+  if(rig) sk=std::make_unique<Skeleton>(*rig,anim,visual);
+  if(!haveMesh) return std::make_unique<ProtoMesh>(rig->hierarchy,std::move(sk),visual);
+  return std::make_unique<ProtoMesh>(std::move(data),std::move(sk),visual);
+  }
+
 bool Resources::replaceModelMesh(asset::ModelMesh& model, std::unique_ptr<Skeleton>& skeleton,
                                  std::string_view visual, std::string_view meshFile) {
   LoadProbe::Vobs::Scope probe("mesh_read");
@@ -1027,7 +1063,8 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name, bool co
     if(it==meshOverrides.end())
       return nullptr;
     try {
-      auto loaded = loadGltfSkinnedModel(it->second.file);
+      const auto& file=it->second.file;
+      auto loaded = CookedGlb::matches(file) ? CookedGlb::read(file) : loadGltfSkinnedModel(file);
       if(AnimRetarget::enabled()) {
         ResourcesInternal::applyGltfMeshAnimations(
             loaded, key, it->second.animations, it->second.useDefaultAnimations,
@@ -1060,6 +1097,7 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name, bool co
       mdhName = name;
     FileExt::assignExt(mdhName,"MDH");
 
+    if(auto cooked=preparedSkin(name,mesh,mdhName,anim)) return cooked;
     asset::ModelHierarchy hierarchy {};
     if(loadHierarchyData(mdhName,hierarchy)) {
       // Find a MDH hirarchy file and separate mesh
@@ -1079,6 +1117,7 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name, bool co
 
     // MDL files contain both the hirarchy and mesh, try to find one as a fallback
     FileExt::exchangeExt(mdhName,"MDH","MDL");
+    if(auto cooked=preparedSkin(name,mdhName,mdhName,anim)) return cooked;
     asset::Model model {};
     if(loadModelData(mdhName,model)) {
       std::unique_ptr<Skeleton> sk{new Skeleton(model.hierarchy,anim,name)};
@@ -1091,6 +1130,7 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name, bool co
   if(FileExt::hasExt(name,"MDM") || FileExt::hasExt(name,"ASC")) {
     FileExt::exchangeExt(name,"ASC","MDM");
 
+    if(auto cooked=preparedSkin(name,name,{},nullptr)) return cooked;
     asset::ModelMesh own {};
     if(!loadModelMeshData(name,own))
       return nullptr;
@@ -1102,6 +1142,7 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name, bool co
     }
 
   if(FileExt::hasExt(name,"MDL")) {
+    if(auto cooked=preparedSkin(name,name,name,nullptr)) return cooked;
     asset::Model model {};
     if(!loadModelData(name,model))
       return nullptr;
@@ -1375,6 +1416,7 @@ const ClipArchive::Clip* Resources::animationClip(std::string_view name,std::sha
 
 void Resources::resetAnimationReads() {
   if(inst && inst->clipCache) inst->clipCache->reset();
+  if(inst && inst->skinArchive) inst->skinArchive->reset();
   }
 
 asset::MorphMesh Resources::loadMorphData(std::string_view name) {
