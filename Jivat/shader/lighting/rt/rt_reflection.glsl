@@ -28,13 +28,6 @@ vec2 rtHaltonJitter(uint frame) {
   }
 
 #if defined(RAY_QUERY)
-vec3 pullPosition(uint id, uint vboOffset) {
-  const float x = vbo[nonuniformEXT(id)].vert[vboOffset*9 + 0];
-  const float y = vbo[nonuniformEXT(id)].vert[vboOffset*9 + 1];
-  const float z = vbo[nonuniformEXT(id)].vert[vboOffset*9 + 2];
-  return vec3(x, y, z);
-  }
-
 vec3 rtSkyIrradiance(vec3 n) {
   ivec3 d;
   d.x = n.x>=0 ? 1 : 0;
