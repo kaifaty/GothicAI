@@ -125,7 +125,7 @@ void writeBaseMesh(const asset::StaticMesh& mesh, const std::string& name, const
   writeFile(file,bytes.data(),bytes.size());
   }
 
-asset::StaticMesh readBaseMesh(const std::filesystem::path& file) {
+asset::StaticMesh readBaseMesh(const std::filesystem::path& file, std::vector<uint8_t>* source) {
   auto parsed = parseGlb(file);
   const auto& d = *parsed.data;
   if(d.meshes_count!=1 || d.nodes_count!=1 || d.nodes[0].mesh!=&d.meshes[0])
@@ -213,6 +213,7 @@ asset::StaticMesh readBaseMesh(const std::filesystem::path& file) {
         sm.triangles[t].wedges[c] = uint16_t(w);
         }
     }
+  if(source) *source=std::move(parsed.bytes);
   return out;
   }
 

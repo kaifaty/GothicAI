@@ -8,6 +8,8 @@ Use `kind: "mod"` to extend Gothic II or another game. Use `kind: "game"` for yo
 
 ## How it works now
 
+Use [`gothic-mod build-meshes`](asset-migration-converter.md#incremental-resource-compilation) to compile static GLBs into a checked development archive without installing Gothic. Keep the output outside the mod.
+
 Use `tx:set_chapter` and `query.chapter()` in any game. StoryIR uses `CHAPTER`.
 Transactions, declarative actions, world triggers and imported introductions share
 `ModHost::enterChapter`. A successful change produces one `modkit:chapter_changed`

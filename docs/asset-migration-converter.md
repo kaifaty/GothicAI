@@ -14,6 +14,36 @@ Use `content-convert formats` to inspect the keys. `cmake -DPRINT_BASE_IMPORT=ON
 
 Implementation inputs contribute sorted pairs of basename and file digest. Moving directories while updating the source list preserves the key. Renaming a file conservatively invalidates it. If two files with the same basename exchange roles, bump the profile. Reconfigure after source moves. The fast pointer compares the importer and a metadata snapshot. As before, changes to loose bytes that preserve all observed metadata require a fresh identification. Keep the existing file verification and publication checks.
 
+### Incremental resource compilation
+
+The engine build of `content-convert` uses [ResourceCook](../Jivat/tools/prepare/resourcecook.h) to produce static GPM1 blocks. When a base archive needs rebuilding, `prepare` and `resolve` share the last mesh index under `<base cache>/resource-cook/meshes`. A valid GPA1 still takes the existing fast path. For a project containing standalone static GLBs, run either command from the project root.
+
+```sh
+python3 scripts/gothic_mod.py build-meshes content/meshes --out build/models --converter /path/to/content-convert
+content-convert build-meshes content/meshes build/models
+```
+
+Use a dedicated build directory outside the sources and the distributed mod. The command processes the immediate `.glb` files in name order. Use the supported static glTF subset with embedded geometry and named materials. Converted base meshes use a separate profile with converter-specific metadata. Both paths validate the codec round trip on a miss and verify the assembled archive. The project command publishes `meshes.gpa` after verification and keeps its private cache in `.resource-cook`. Rebuilding still checks sources and assembles the archive, including eligible DDS tails from the sibling textures directory. Only GPM1 conversion is incremental here.
+
+The SDK provides the command and input contract. The tool owns dependency resolution, compilation and the disposable cache. The game opens the existing GPA1 format and never needs the build index. Automatic runtime selection of mod archives and source-free packaging are outside this step. Existing mod overrides still use their source GLBs.
+
+#### Adding another resource type
+
+1. Resolve the project's logical names and assemble `ResourceCook::Input` records. A higher package priority wins. Two definitions at the same priority are an error. The mesh command takes one directory of already selected files and uses the UTF-8 filename as its local ID.
+2. Supply canonical options, tool revision, schema and target profile. List byte-affecting inputs under `dependencies` and late-bound names under `references`. Only dependencies require a local record. They are sorted and evaluated before the consumer. Runtime references may point to other packages.
+3. Call `ResourceCook::build` with a dedicated cache directory and a deterministic converter. For example, a clip compiler can read a previously compiled skeleton through `partial.read("rig")` when `"rig"` is a declared dependency. Include any identity baked into the output in the options. Do not derive bytes from the absolute path, timestamp, priority, undeclared inputs or late-bound references.
+4. The key hashes length-prefixed type, tool, schema, options, profile, source SHA-256 and ordered dependency IDs with their output digests. A change that produces identical dependency bytes need not invalidate its consumers. Bump the tool revision for changed cooking rules and the schema for changed encodings. Incompatible GPA readers also require a new packing revision.
+
+The returned report maps each ID to `hit`, `shared`, `new`, `source`, `dependencies`, `options`, `version`, `profile` or `damaged`. The converter prints per-type counters and rebuild reasons such as `miss_source=1` to stderr. Logical byte totals include aliases. Times cover source reads, lookup and conversion, excluding archive assembly.
+
+#### Cache layout and recovery
+
+`manifest.bin` contains a length-prefixed `resource-cook-1` tag, profile, record count and records sorted by ID. Every number is unsigned little-endian 32-bit. Strings carry a byte count and lists an element count. Records contain ID, type, tool, schema, options, source hash, build key, output digest, size, dependencies and references. The final 64 lowercase hexadecimal characters are the SHA-256 of all preceding bytes. The digest addresses one whole file at `blocks/<digest>` from offset zero. Limits are 64 MiB per index, 256 MiB per source or block, 4096 bytes per string, 100000 records or list entries and 128 dependency levels.
+
+Writers hold the cache lock through validation and atomic replacement of the manifest. A failed build can leave unreferenced blocks, but the prior index stays readable. Snapshots retain their index and read immutable blocks by digest. Old blocks remain available until the cache is cleaned offline with no readers or writers. A corrupt index forces a fresh build. A corrupt referenced block is rejected on read and regenerated at the next build. The cache and the verified runtime archive are separate publication units.
+
+Run `content-convert --self-test` for graph invalidation, relocation, concurrent writers, interrupted publication, malformed data and BaseStore archive repair. For a project, repeat the command above, compare archive bytes and check that the second report shows `converted=0`.
+
 ### Transition and rollback
 
 Use an explicit compatible base or fingerprint for offline reads. Existing v2 data can lack the importer field. An automatic preparation from the originals with this converter needs a matching importer field and may create a new fingerprint on the first run. Use a separate cache for migration, retain the previous base, tools and lock, and compare the [baseline](../reports/engine/2026-12-28-import-baseline/README.md) before publishing. To roll back, reselect the previous tools, cache and pin. Never edit stored digests to make a mismatch pass.
