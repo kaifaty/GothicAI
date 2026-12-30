@@ -1,6 +1,8 @@
 #ifndef TEMPORAL_COMMON_GLSL
 #define TEMPORAL_COMMON_GLSL
 
+#extension GL_EXT_control_flow_attributes : enable
+
 // Shared temporal AA / TAAU math (docs/graphics-plan.md, step 1): FP16 colour types on Metal, YCoCg conversion,
 // 5-tap Keys cubic sampling, Karis variance box clipping, contrast-aware anti-flicker weight cap and accumulation.
 
@@ -21,6 +23,10 @@ const float WeightInit            = 0.05; // the weight of a frame taken as it i
 const float MaskSmooth            = 8.0;  // the reactive mask from 1/MaskSmooth takes one share and empties history weight
 const float AntiFlickerStillSpeed = 0.08; // output px/frame (Taa::AntiFlickerStillSpeed): strict stillness gate for soft clip
 
+const float ApartFloor           = 0.10; // Taa::AntiFlickerApart*: a colour within this share of the luminance is the same one
+const float ApartLo              = 1.0;  // box extents away from which a history is another picture's
+const float ApartHi              = 2.0;
+
 const hfloat H025 = hfloat(0.25);
 const hfloat H05  = hfloat(0.5);
 
@@ -37,8 +43,8 @@ hvec3 ycocg2rgb(hvec3 c) {
   }
 
 // 5 bilinear taps of the 4x4 cubic of Keys with a = -`sharp` (0.5: Catmull-Rom; more: deeper negative lobes);
-// `pos` in texels of `tex`, `centerA` is the alpha of the centre tap.
-hvec3 sampleCubic(sampler2D tex, vec2 pos, vec2 size, float sharp, out float centerA) {
+// `pos` in texels of `tex`, `centerA` is the alpha of the centre tap, `tap` the five colours as read.
+hvec3 sampleCubicTaps(sampler2D tex, vec2 pos, vec2 size, float sharp, out float centerA, out hvec3 tap[5]) {
   const vec2 pos1 = floor(pos - 0.5) + 0.5;
   const vec2 f    = pos - pos1;
   const vec2 g    = 1.0 - f;
@@ -67,16 +73,39 @@ hvec3 sampleCubic(sampler2D tex, vec2 pos, vec2 size, float sharp, out float cen
 
   const vec4 h12 = textureLod(tex, tc12, 0);
   centerA = h12.a;
-  hvec3 c = hvec3(textureLod(tex, vec2(tc12.x, tc0.y ), 0).rgb)*k0
-          + hvec3(textureLod(tex, vec2(tc0.x,  tc12.y), 0).rgb)*k1
-          + hvec3(h12.rgb)*k2
-          + hvec3(textureLod(tex, vec2(tc3.x,  tc12.y), 0).rgb)*k3
-          + hvec3(textureLod(tex, vec2(tc12.x, tc3.y ), 0).rgb)*k4;
+  tap[0] = hvec3(textureLod(tex, vec2(tc12.x, tc0.y ), 0).rgb);
+  tap[1] = hvec3(textureLod(tex, vec2(tc0.x,  tc12.y), 0).rgb);
+  tap[2] = hvec3(h12.rgb);
+  tap[3] = hvec3(textureLod(tex, vec2(tc3.x,  tc12.y), 0).rgb);
+  tap[4] = hvec3(textureLod(tex, vec2(tc12.x, tc3.y ), 0).rgb);
+  const hvec3 c = tap[0]*k0 + tap[1]*k1 + tap[2]*k2 + tap[3]*k3 + tap[4]*k4;
 #if defined(FP16)
   return max(c, hvec3(0));
 #else
   return max(c/ks, hvec3(0));
 #endif
+  }
+
+hvec3 sampleCubic(sampler2D tex, vec2 pos, vec2 size, float sharp, out float centerA) {
+  hvec3 tap[5];
+  return sampleCubicTaps(tex, pos, size, sharp, centerA, tap);
+  }
+
+// How far `p` lies from the box centre, in the box's half extents (Taa::boxDistance).
+float boxDistance(vec3 c, vec3 ext, vec3 p) {
+  const vec3 a = abs(p - c)/max(ext, vec3(ApartFloor*max(c.x, p.x) + 1e-5));
+  return max(a.x, max(a.y, a.z));
+  }
+
+// The anti-flicker holds a history outside of this frame's box where nothing moves, as a needle thinner than a pixel
+// that this frame's samples have missed. Around such a needle the history still has the colours of the box. Where a
+// figure has left the point, or a shadow has come over it, none of the history around it does: 1, no holding.
+float historyApart(hvec3 c, hvec3 ext, hvec3 tap[5]) {
+  float d = BoxFar;
+  [[unroll]]
+  for(int i=0; i<5; ++i)
+    d = min(d, boxDistance(vec3(c), vec3(ext), vec3(rgb2ycocg(tap[i]))));
+  return smoothstep(ApartLo, ApartHi, d);
   }
 
 // From the box centre towards `p` until the box edge (Karis 2014).
