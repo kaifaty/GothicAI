@@ -1,7 +1,6 @@
 #include "npc.h"
 #include "npc_ranged_internal.h"
 
-#include "graphics/mesh/eyeblink.h"
 #include "game/bodycontroller.h"
 #include "game/npckeys.h"
 #include "world/world.h"
@@ -113,12 +112,7 @@ void Npc::stepSocietyWalk(uint64_t dt) {
   tickAnimationTags();
   if(peeStream)
     tickPeeStream();
-  if(aiPolicy<=NpcProcessPolicy::AiNormal || speechLeft()!=0 || visual.needsFarFaceTick(*this,owner.tickCount())) {
-    visual.updateMouth(*this,dt);
-    visual.updateGestures(*this,dt);
-    if(aiPolicy<=NpcProcessPolicy::AiNormal || this==EyeBlink::probeNpc)
-      visual.updateBlink(*this,dt);
-    }
+  tickFace(dt);
   tickAttention();
   if(ranged && !ranged->archAi.idle())
     ranged->archAi.tick(*this,dt);
