@@ -176,7 +176,10 @@ WorldCellManifest readWorldChunkManifest(const std::filesystem::path& dir) {
   m.source.world = jsonToString(member(s,"world"),"world");
   m.source.size  = uint64_t(jsonToInt(member(s,"size"),"size"));
   m.source.crc32 = uint32_t(jsonToInt(member(s,"crc32"),"crc32"));
-  m.chunkSize    = int32_t(jsonToInt(member(doc,"chunk_size_cm"),"chunk_size_cm"));
+  const auto chunkSize=jsonToInt(member(doc,"chunk_size_cm"),"chunk_size_cm");
+  if(chunkSize<=0 || chunkSize>INT32_MAX)
+    fail("chunk_size_cm outside positive 32-bit range");
+  m.chunkSize    = int32_t(chunkSize);
   m.triangles    = uint64_t(jsonToInt(member(doc,"triangles"),"triangles"));
   const auto& c  = member(doc,"chunks");
   if(!c.IsArray())

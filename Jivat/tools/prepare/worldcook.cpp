@@ -366,6 +366,8 @@ int cookRegions(const Options& o) {
     for(const auto& cell:manifest.cells) {
       local.emplace(cell.id.x,cell.id.z);
       for(const auto& mesh:cell.meshes) {
+        if(mesh.role!=ChunkMeshRole::Draw || mesh.level!=0)
+          throw std::runtime_error("cook-regions only supports draw level 0, unsupported mesh "+mesh.file);
         const auto file=chunkGlbPath(dir.world,dir.content,mesh.file);
         if(!fs::is_regular_file(file))
           throw std::runtime_error("missing mesh "+FileUtil::pathToUtf8(file));

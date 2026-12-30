@@ -43,13 +43,13 @@ content-convert cook-regions game/worlds --out cache/worlds
 content-convert cook-regions game/worlds --content mod/worlds --out cache/worlds
 ```
 
-Use a separate output directory outside both inputs. A mod may replace the whole graph with `mod/worlds/regions.json` and individual files such as `mod/worlds/bay/chunks/0_0.glb`. The base supplies the cell manifests and unreferenced data. Replacing either through this overlay is unsupported.
+Use a separate output directory outside both inputs. Run only one writer per output directory. A mod may replace the whole graph with `mod/worlds/regions.json` and individual files such as `mod/worlds/bay/chunks/0_0.glb`. The base supplies the cell manifests and unreferenced data. Replacing either through this overlay is unsupported.
 
 Preparation validates the graph against actual cells, cooks geometry and collision, and verifies each region. It rechecks all inputs and writes only changed files, including affected indexes and collision bundles. On success use the regions listed in the published `cache/worlds/regions.json`. A removed region can leave unused cache files. On failure discard the run and fix the reported input before using the cache. Individual writes can precede a later failure.
 
 ### Limitations
 
-Version 1 checks cell ownership and endpoint coverage. It does not test walkable floor or navigation. Existing single-world preparation and the stock regional pair keep their original inputs and fractional offsets.
+Version 1 accepts only draw level 0 meshes. It derives collision from these meshes and rejects separate collision meshes and additional draw levels. It checks cell ownership and endpoint coverage. It does not test walkable floor or navigation. Existing single-world preparation and the stock regional pair keep their original inputs and fractional offsets.
 
 ## Plan and log
 

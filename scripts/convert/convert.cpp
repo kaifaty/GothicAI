@@ -555,7 +555,8 @@ void testRegionCook(const fs::path& dir) {
 
   auto reject=[&](const std::string& field,const std::string& replacement,std::string_view object) {
     auto invalid=graph;
-    invalid.replace(invalid.find(field),field.size(),replacement);
+    if(!field.empty())
+      invalid.replace(invalid.find(field),field.size(),replacement);
     gothicglb::writeFile(mod/"regions.json",invalid.data(),invalid.size());
     try { WorldCook::run(withMod); }
     catch(const std::runtime_error& e) {
@@ -574,6 +575,22 @@ void testRegionCook(const fs::path& dir) {
   fs::create_directories(worlds/"broken");
   gothicglb::writeFile(worlds/"broken/world.json","{}",2);
   reject("\"isle\"","\"broken\"","demo:isle");
+
+  // An authored collision mesh must never silently fall back to draw geometry.
+  const auto file=worlds/"isle/world.json";
+  const auto bytes=gothicglb::readFile(file);
+  std::string manifest(bytes.begin(),bytes.end());
+  const std::string draw=R"("chunks/0_0.glb")";
+  manifest.replace(manifest.find(draw),draw.size(),
+                   R"({"cell":[0,0],"meshes":[{"file":"chunks/0_0.glb","role":"draw","level":0},)"
+                   R"({"file":"custom.glb","role":"collision"}]})");
+  fs::copy_file(worlds/"isle/chunks/0_0.glb",worlds/"isle/custom.glb");
+  gothicglb::writeFile(file,manifest.data(),manifest.size());
+  reject({},{},"unsupported mesh custom.glb");
+  manifest.assign(bytes.begin(),bytes.end());
+  manifest.replace(manifest.find("6400"),4,"4294973696");
+  gothicglb::writeFile(file,manifest.data(),manifest.size());
+  reject({},{},"chunk_size_cm outside positive 32-bit range");
   }
 
 int selfTest() {
