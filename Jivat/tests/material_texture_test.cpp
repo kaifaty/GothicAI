@@ -3440,7 +3440,8 @@ int main(int argc, char** argv) {
     const bool giHashOnly = argc==2 && std::string_view(argv[1])=="--gi-probe-hash";
     const bool d5BucketsOnly = argc==2 && std::string_view(argv[1])=="--d5-buckets";
     const bool vsmOnly = argc==2 && std::string_view(argv[1])=="--vsm";
-    if(!projectedOnly && !crownOnly && !grassHintOnly && !sidesOnly && !giHashOnly && !d5BucketsOnly && !vsmOnly) {
+    const bool residencyOnly = argc==2 && std::string_view(argv[1])=="--texture-residency";
+    if(!projectedOnly && !crownOnly && !grassHintOnly && !sidesOnly && !giHashOnly && !d5BucketsOnly && !vsmOnly && !residencyOnly) {
       ddsMipTails();
       textureLevelMaths();
       textureFlowMaths();
@@ -3475,6 +3476,13 @@ int main(int argc, char** argv) {
       gpuTablePatches(device);
       drawBucketsIncremental(device);
       std::cout << "{\"test\":\"d5_buckets\",\"passed\":true,\"assertions\":" << assertions << "}\n";
+      return 0;
+      }
+    if(residencyOnly) {
+      textureResidency(device,fixture);
+      textureMipResidency(device,fixture);
+      device.waitIdle();
+      std::cout << "{\"test\":\"texture_residency\",\"passed\":true,\"assertions\":" << assertions << "}\n";
       return 0;
       }
     if(vsmOnly) {
@@ -3516,6 +3524,7 @@ int main(int argc, char** argv) {
     vsmRecords(device);
     drawBuckets32BitO1(device);
     gpuTablePatches(device);
+    drawBucketsIncremental(device);
     lightsBvhRecords(device);
     giProbeHashRecords(device);
     grassRecords(device,fixture);
