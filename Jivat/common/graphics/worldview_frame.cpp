@@ -244,6 +244,7 @@ void WorldView::prepareGlobals(Tempest::Encoder<Tempest::CommandBuffer>& cmd, ui
   sGlobal.prepareGlobals(cmd, fId);
   gLights.prepareGlobals(cmd, fId);
   visuals.prepareGlobals(cmd, fId);
+  landscapeSeams.upload(cmd, fId, sGlobal);
   }
 
 void WorldView::updateFrustrum(const Frustrum fr[]) {

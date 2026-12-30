@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "material.h"
+#include "graphics/gputable.h"
 #include "graphics/meshletspheres.h"
 
 class StaticMesh;
@@ -78,12 +79,12 @@ class DrawBuckets {
 
     const Bucket& operator[](size_t i) { return bucketsCpu[i]; }
 
-    auto ssbo() const -> const Tempest::StorageBuffer& { return bucketsGpu; }
+    auto ssbo() const -> const Tempest::StorageBuffer& { return bucketsGpu.ssbo(); }
     auto buckets() const -> const std::vector<Bucket>&;
     // the spheres of the meshlets of the buckets' static meshes (Bucket::meshletSpheres of scene.glsl)
     auto meshletSpheres() const -> const Tempest::StorageBuffer& { return spheres.ssbo(); }
-    auto treeHiZBounds() const -> const Tempest::StorageBuffer& { return treeHiZBoundsGpu; }
-    auto waterParams() const -> const Tempest::StorageBuffer& { return waterParamsGpu; }
+    auto treeHiZBounds() const -> const Tempest::StorageBuffer& { return treeHiZBoundsGpu.ssbo(); }
+    auto waterParams() const -> const Tempest::StorageBuffer& { return waterParamsGpu.ssbo(); }
     const Tempest::StorageBuffer& primitiveOffsetTable() const { return primitiveOffsets; }
     const Tempest::StorageBuffer& primitiveCountTable() const { return primitiveCounts; }
 
@@ -268,9 +269,9 @@ class DrawBuckets {
     uint64_t                 pubGeneration = 0;
     bool                     cpuDirty = true;
     void                     publishBuckets();
-    Tempest::StorageBuffer   bucketsGpu;
-    Tempest::StorageBuffer   treeHiZBoundsGpu;
-    Tempest::StorageBuffer   waterParamsGpu;
+    GpuTable                 bucketsGpu;
+    GpuTable                 treeHiZBoundsGpu;
+    GpuTable                 waterParamsGpu;
     Tempest::StorageBuffer   primitiveOffsets, primitiveCounts;
     MeshletSpheres           spheres;
     bool                     bucketsDurtyBit = false;

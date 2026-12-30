@@ -3472,6 +3472,7 @@ int main(int argc, char** argv) {
       }
     if(d5BucketsOnly) {
       drawBuckets32BitO1(device);
+      gpuTablePatches(device);
       std::cout << "{\"test\":\"d5_buckets\",\"passed\":true,\"assertions\":" << assertions << "}\n";
       return 0;
       }
@@ -3513,6 +3514,7 @@ int main(int argc, char** argv) {
     grassHintPixels(device,fixture);
     vsmRecords(device);
     drawBuckets32BitO1(device);
+    gpuTablePatches(device);
     lightsBvhRecords(device);
     giProbeHashRecords(device);
     grassRecords(device,fixture);

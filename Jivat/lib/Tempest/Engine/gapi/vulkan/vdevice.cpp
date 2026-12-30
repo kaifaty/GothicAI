@@ -1219,7 +1219,7 @@ std::shared_ptr<VFence> VDevice::findAvailableFence() {
       auto& i = timeline.timepoint[id];
       if(i==nullptr)
         continue;
-      if(i->status!=VK_SUCCESS)
+      if(i->status!=VK_SUCCESS || i->waiters>0)
         continue;
       if(i.use_count()>1 && pass==0)
         continue;
@@ -1255,13 +1255,14 @@ void VDevice::waitAny(uint64_t timeout) {
     return;
   vkAssert(ret);
 
-  // refresh status
-  for(uint32_t id=0; id<MaxFences; ++id) {
-    auto& i = timeline.timepoint[id];
-    if(i==nullptr)
+  refreshFences();
+  }
+
+void VDevice::refreshFences() {
+  for(auto& i:timeline.timepoint) {
+    if(i==nullptr || i->status==VK_SUCCESS)
       continue;
-    auto st = vkGetFenceStatus(device.impl, i->fence);
-    i->setStatus(st);
+    i->setStatus(vkGetFenceStatus(device.impl, i->fence));
     }
   }
 
@@ -1297,11 +1298,15 @@ std::shared_ptr<VFence> VDevice::aquireFence() {
 
   // pool is full - wait on one of the fences and reuse it
   // NOTE: always valid, since GPU is not allowed to wait on CPU
-  waitAny(std::numeric_limits<uint64_t>::max());
-  return findAvailableFence();
+  while(f==nullptr) {
+    waitAny(std::numeric_limits<uint64_t>::max());
+    f = findAvailableFence();
+    }
+  return f;
   }
 
 VkResult VDevice::waitFence(VFence& t, uint64_t timeout) {
+  VkFence fence = VK_NULL_HANDLE;
   {
     std::lock_guard<std::mutex> guard(timeline.sync);
     if(t.fence==VK_NULL_HANDLE || t.status==VK_SUCCESS)
@@ -1313,36 +1318,25 @@ VkResult VDevice::waitFence(VFence& t, uint64_t timeout) {
         return st;
       return VK_NOT_READY;
       }
+    fence = t.fence;
+    ++t.waiters;
   }
 
-  auto tickCount = []() {
-    auto now = std::chrono::steady_clock::now();
-    auto ms = std::chrono::time_point_cast<std::chrono::milliseconds>(now);
-    return uint64_t(ms.time_since_epoch().count())-uint64_t(INT64_MIN);
-    };
+  // Outside of the lock: other threads keep submitting while this one waits for the GPU.
+  static const uint64_t toNano = uint64_t(1000*1000);
+  const uint64_t vkTime = timeout < std::numeric_limits<uint64_t>::max()/toNano ? timeout*toNano  // millis to nano
+                                                                                : std::numeric_limits<uint64_t>::max();
+  const auto ret = vkWaitForFences(device.impl, 1, &fence, VK_TRUE, vkTime);
 
-  auto start = tickCount();
-  while(true) {
-    static const uint64_t toNano = uint64_t(1000*1000);
-    uint64_t vkTime = 0;
-    if(timeout < std::numeric_limits<uint64_t>::max()/toNano) {
-      vkTime = timeout*toNano; // millis to nano convertion
-      } else {
-      vkTime = std::numeric_limits<uint64_t>::max();
-      }
-
-    std::lock_guard<std::mutex> guard(timeline.sync);
-    waitAny(vkTime);
-    if(t.fence==VK_NULL_HANDLE || t.status==VK_SUCCESS)
-      return VK_SUCCESS;
-    if(t.status<0 && t.status!=VK_NOT_READY)
-      return t.status;
-
-    auto now = tickCount();
-    if(now-start > timeout)
-      return VK_NOT_READY;
-    timeout -= (now-start);
-    }
+  std::lock_guard<std::mutex> guard(timeline.sync);
+  --t.waiters;
+  if(ret==VK_TIMEOUT)
+    return VK_NOT_READY;
+  if(ret!=VK_SUCCESS)
+    return ret;
+  // the fences of the earlier submissions too: their resources are free now
+  refreshFences();
+  return t.status;
   }
 
 AbstractGraphicsApi::GpuTime VDevice::lastGpuTime() {

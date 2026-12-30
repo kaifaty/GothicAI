@@ -394,7 +394,9 @@ class VDevice : public AbstractGraphicsApi::Device {
       bool     hostVisible = false;
       };
 
-    static const uint32_t MaxFences = 32;
+    // Every upload submits its own commands: publishing a chunk of the world makes tens of submissions a frame, and
+    // a full pool waits for the GPU. Fences are created on demand.
+    static const uint32_t MaxFences = 256;
     struct Timeline final {
       std::mutex              sync;
       std::shared_ptr<VFence> timepoint[MaxFences];
@@ -439,6 +441,7 @@ class VDevice : public AbstractGraphicsApi::Device {
 
     std::shared_ptr<VFence> findAvailableFence();
     void                    waitAny(uint64_t timeout);
+    void                    refreshFences();
     std::shared_ptr<VFence> aquireFence();
     VkResult                waitFence(VFence& t, uint64_t timeout);
 
