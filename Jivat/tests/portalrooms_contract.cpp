@@ -242,11 +242,15 @@ bool isIndoor(asset::BspTreeType mode, const std::vector<WorldData::Room>& rooms
   }
 } // namespace Baseline
 
+WorldData::Triangle makeTri(const asset::Vec3& a, const asset::Vec3& b, const asset::Vec3& c) {
+  return WorldData::Triangle{{a, b, c}};
+  }
+
 void addQuad(std::vector<WorldData::Triangle>& out,
              const asset::Vec3& p00, const asset::Vec3& p10,
              const asset::Vec3& p11, const asset::Vec3& p01) {
-  out.push_back({{p00, p10, p11}});
-  out.push_back({{p00, p11, p01}});
+  out.push_back(makeTri(p00, p10, p11));
+  out.push_back(makeTri(p00, p11, p01));
   }
 
 // Builds a closed axis-aligned box room with `subdiv x subdiv` quads per face (12 * subdiv^2 triangles).
@@ -344,9 +348,9 @@ void testEdgeAndDegenerateCases() {
     WorldData::Room degen;
     degen.min = {-50.f, -50.f, -50.f};
     degen.max = {50.f, 50.f, 50.f};
-    degen.triangles.push_back({{{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}}});
-    degen.triangles.push_back({{{std::numeric_limits<float>::quiet_NaN(), 0.f, 0.f},
-                                {10.f, 0.f, 0.f}, {0.f, 10.f, 0.f}}});
+    degen.triangles.push_back(makeTri({0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}));
+    degen.triangles.push_back(makeTri({std::numeric_limits<float>::quiet_NaN(), 0.f, 0.f},
+                                      {10.f, 0.f, 0.f}, {0.f, 10.f, 0.f}));
     weird.push_back(degen);
     weird.push_back(makeBoxRoom({200.f, 0.f, 200.f}, {400.f, 200.f, 400.f}, 1)); // single valid box
 
@@ -449,7 +453,7 @@ void testEdgeAndDegenerateCases() {
         // Add 32 triangles with literally identical centroid (0, 0, 0) to stress triBvh degenerate splits.
         for(unsigned t = 0; t < 32; ++t) {
           const float s = 10.f + float(t) * 0.5f;
-          r.triangles.push_back({{{-s, -s, 0.f}, {s, 0.f, -s}, {0.f, s, s}}});
+          r.triangles.push_back(makeTri({-s, -s, 0.f}, {s, 0.f, -s}, {0.f, s, s}));
           }
         }
       sameCenter.push_back(std::move(r));
@@ -504,7 +508,7 @@ void testEdgeAndDegenerateCases() {
     WorldData::Room grazeSheet;
     grazeSheet.min = {-200.f, -200.f, -200.f};
     grazeSheet.max = {1200.f, 1200.f, 1200.f};
-    grazeSheet.triangles.push_back({{{1000.f, 0.f, 400.f}, {1000.f, 1000.f, 400.f}, {1000.f, 0.f, 1000.f}}});
+    grazeSheet.triangles.push_back(makeTri({1000.f, 0.f, 400.f}, {1000.f, 1000.f, 400.f}, {1000.f, 0.f, 1000.f}));
     // Add a subdivided patch (>16 tris total -> triBvh active) that ray 1 hits from grazeOrigin,
     // while ray 2 misses both (so indoor==true iff triBvh preserves the u=-5e-8 hit outside y>=0).
     for(unsigned i = 0; i < 3; ++i) {
