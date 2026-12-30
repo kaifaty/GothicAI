@@ -1813,3 +1813,10 @@ with that experimental profile to try both layouts. Check the
 tests. Assigned 103 passed. Free retains v9 after twelve new severe
 cases in the trial. Neither independent validation nor transfer to
 Khorinis is authorized by this result.
+
+## Cooking before spoilage (#3290)
+
+[Forecasting hunger at completion](society-cooking-time.md) reached
+none of the 15 lost lots in free 101 on day 198 along the control
+path. Across the year the change lost the assigned 103 pass and
+introduced nine new severe free cases. Keep v10 voluntary cooking.
