@@ -94,10 +94,22 @@ void VisualObjects::Item::setAsGhost(bool g) {
     }
   }
 
+// The dense GPU job list can move a surviving tree into another slot
+// during a handoff. If a separate edit can change cache eligibility,
+// keep immediate invalidation for this frame, including the old tail.
+void VisualObjects::Item::markCrownEdit() {
+  const auto& obj = owner->objects[id];
+  if(obj.type!=DrawCommands::Static || obj.pagedInstanceId==uint32_t(-1))
+    return;
+  std::lock_guard<std::recursive_mutex> guard(owner->textureSync);
+  owner->pendingVsm.crownEdit = true;
+  }
+
 void VisualObjects::Item::setFatness(float f) {
   if(owner!=nullptr) {
     if(owner->objects[id].fatness == f)
       return;
+    markCrownEdit();
     owner->objects[id].fatness = f;
     owner->updateInstance(id);
     }
@@ -203,6 +215,7 @@ void VisualObjects::Item::setWind(asset::AnimationType m, float intensity) {
   if(obj.wind==m && obj.windIntensity==intensity)
     return;
 
+  markCrownEdit();
   obj.wind          = m;
   obj.windIntensity = intensity;
 
@@ -304,6 +317,8 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
     return;
   auto& obj = owner->objects[id];
   const auto count = uint32_t(pairs);
+  if((count==0)!=(owner->coldPools.deformCount(obj)==0))
+    markCrownEdit();
   if(count==0) {
     if(owner->coldPools.deformCount(obj)==0) {
       owner->freeDeformState(obj);

@@ -100,6 +100,7 @@ class VisualObjects final {
       uint32_t           bucketId() const;
 
       private:
+      void markCrownEdit();
       friend class VisualObjects;
       VisualObjects* owner = nullptr;
       size_t         id    = 0;
@@ -174,6 +175,7 @@ class VisualObjects final {
     struct VsmChanges {
       uint64_t from = 0, rev = 0;
       bool     full = false, hasBounds = false, sectorSwitch = false;
+      bool     crownEdit = false;
       double   lo[3] = {}, hi[3] = {};
       };
     VsmChanges takeVsmChanges() const;

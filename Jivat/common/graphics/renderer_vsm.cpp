@@ -467,7 +467,8 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
         cmd.setDebugMarker("VSM-cache-crowns");
         ClusterPagePool::inst().syncCrownShadows(cmd,scene,wview.visualObjects(),cacheTags,
                                                  vsm.crownHistory,vsm.crownCount,uint32_t(vsm.frameNo),
-                                                 changes.sectorSwitch && syncPush.phase==VsmCache::SyncPush::Mark);
+                                                 changes.sectorSwitch && !changes.crownEdit &&
+                                                 syncPush.phase==VsmCache::SyncPush::Mark);
         cmd.setDebugMarker("VSM-cache-sync");
         }
       cmd.setBinding(0, nearCrowns ? scene.uboGlobal[SceneGlobals::V_Vsm] : sceneUbo);
