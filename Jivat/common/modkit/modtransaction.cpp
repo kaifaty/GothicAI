@@ -11,6 +11,71 @@
 
 namespace modkit {
 
+namespace {
+
+constexpr float kMaxWaterFlowCmS   = 1.0e5f;
+constexpr float kMaxWaterRateCmS   = 1.0e5f;
+constexpr float kMaxWaterViscosity = 1.0e4f;
+constexpr float kMaxWaterCoordCm   = 1.0e6f;
+
+bool validateWaterOpBounds(const TxWaterOp& op, std::string& error) {
+  if(op.hasLevel) {
+    if(!std::isfinite(op.level)) {
+      error = "set_water_level: level must be finite";
+      return false;
+      }
+    if(std::abs(op.level) > kMaxWaterCoordCm) {
+      error = "set_water_level: level magnitude exceeds max coordinate limit (1000000 cm)";
+      return false;
+      }
+    }
+  if(op.hasFlow) {
+    if(!std::isfinite(op.flow.x) || !std::isfinite(op.flow.y) || !std::isfinite(op.flow.z)) {
+      error = "water flow must be a finite vec3";
+      return false;
+      }
+    if(std::fabs(op.flow.x) > kMaxWaterFlowCmS ||
+       std::fabs(op.flow.y) > kMaxWaterFlowCmS ||
+       std::fabs(op.flow.z) > kMaxWaterFlowCmS) {
+      error = "water flow magnitude exceeds max limit (100000 cm/s)";
+      return false;
+      }
+    }
+  if(op.hasViscosity) {
+    if(!std::isfinite(op.viscosity) || op.viscosity < 0.f) {
+      error = "set_water_viscosity: viscosity must be finite and >= 0";
+      return false;
+      }
+    if(op.viscosity > kMaxWaterViscosity) {
+      error = "set_water_viscosity: viscosity exceeds max limit (10000)";
+      return false;
+      }
+    }
+  if(op.hasRate) {
+    if(!std::isfinite(op.rate) || op.rate < 0.f) {
+      error = "water port rate must be finite and >= 0";
+      return false;
+      }
+    if(op.rate > kMaxWaterRateCmS) {
+      error = "water port rate exceeds max limit (100000 cm/s)";
+      return false;
+      }
+    }
+  if(op.hasRadius) {
+    if(!std::isfinite(op.radius) || op.radius <= 0.f) {
+      error = "water port radius must be finite and > 0";
+      return false;
+      }
+    if(op.radius > kMaxWaterCoordCm) {
+      error = "water port radius exceeds max coordinate limit (1000000 cm)";
+      return false;
+      }
+    }
+  return true;
+  }
+
+} // namespace
+
 void TxPlan::addConsumeItem(EntityId entity, std::string itemId, uint32_t count,
                             std::optional<float> minQuality, std::optional<float> minTemperature) {
   Op op;
@@ -463,6 +528,128 @@ void TxPlan::addKillNpc(EntityId entity) {
   ops.push_back(std::move(op));
   }
 
+void TxPlan::addSetWaterLevel(std::string bodyId, float level,
+                              std::optional<bool> persistent,
+                              std::optional<std::string> world) {
+  TxWaterOp wop;
+  wop.kind          = TxWaterOp::Kind::SetLevel;
+  wop.id            = std::move(bodyId);
+  wop.world         = std::move(world);
+  wop.hasLevel      = true;
+  wop.level         = level;
+  wop.hasPersistent = persistent.has_value();
+  wop.persistent    = persistent.value_or(false);
+  Op op;
+  op.kind  = OpKind::WaterOp;
+  op.count = uint32_t(waterOps.size());
+  waterOps.push_back(std::move(wop));
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSetWaterFlow(std::string bodyId, Vec3f flow,
+                             std::optional<bool> persistent,
+                             std::optional<std::string> world) {
+  TxWaterOp wop;
+  wop.kind          = TxWaterOp::Kind::SetFlow;
+  wop.id            = std::move(bodyId);
+  wop.world         = std::move(world);
+  wop.hasFlow       = true;
+  wop.flow          = flow;
+  wop.hasPersistent = persistent.has_value();
+  wop.persistent    = persistent.value_or(false);
+  Op op;
+  op.kind  = OpKind::WaterOp;
+  op.count = uint32_t(waterOps.size());
+  waterOps.push_back(std::move(wop));
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSetWaterViscosity(std::string bodyId, float viscosity,
+                                  std::optional<bool> persistent,
+                                  std::optional<std::string> world) {
+  TxWaterOp wop;
+  wop.kind          = TxWaterOp::Kind::SetViscosity;
+  wop.id            = std::move(bodyId);
+  wop.world         = std::move(world);
+  wop.hasViscosity  = true;
+  wop.viscosity     = viscosity;
+  wop.hasPersistent = persistent.has_value();
+  wop.persistent    = persistent.value_or(false);
+  Op op;
+  op.kind  = OpKind::WaterOp;
+  op.count = uint32_t(waterOps.size());
+  waterOps.push_back(std::move(wop));
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSetWaterSource(std::string sourceId,
+                               std::optional<bool> enabled,
+                               std::optional<float> rate,
+                               std::optional<Vec3f> flow,
+                               std::optional<float> radius,
+                               std::optional<bool> persistent,
+                               std::optional<std::string> world) {
+  TxWaterOp wop;
+  wop.kind          = TxWaterOp::Kind::SetSource;
+  wop.id            = std::move(sourceId);
+  wop.world         = std::move(world);
+  wop.hasEnabled    = enabled.has_value();
+  wop.enabled       = enabled.value_or(true);
+  wop.hasRate       = rate.has_value();
+  wop.rate          = rate.value_or(0.f);
+  wop.hasFlow       = flow.has_value();
+  wop.flow          = flow.value_or(Vec3f{});
+  wop.hasRadius     = radius.has_value();
+  wop.radius        = radius.value_or(0.f);
+  wop.hasPersistent = persistent.has_value();
+  wop.persistent    = persistent.value_or(false);
+  Op op;
+  op.kind  = OpKind::WaterOp;
+  op.count = uint32_t(waterOps.size());
+  waterOps.push_back(std::move(wop));
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSetWaterSink(std::string sinkId,
+                             std::optional<bool> enabled,
+                             std::optional<float> rate,
+                             std::optional<Vec3f> flow,
+                             std::optional<float> radius,
+                             std::optional<bool> persistent,
+                             std::optional<std::string> world) {
+  TxWaterOp wop;
+  wop.kind          = TxWaterOp::Kind::SetSink;
+  wop.id            = std::move(sinkId);
+  wop.world         = std::move(world);
+  wop.hasEnabled    = enabled.has_value();
+  wop.enabled       = enabled.value_or(true);
+  wop.hasRate       = rate.has_value();
+  wop.rate          = rate.value_or(0.f);
+  wop.hasFlow       = flow.has_value();
+  wop.flow          = flow.value_or(Vec3f{});
+  wop.hasRadius     = radius.has_value();
+  wop.radius        = radius.value_or(0.f);
+  wop.hasPersistent = persistent.has_value();
+  wop.persistent    = persistent.value_or(false);
+  Op op;
+  op.kind  = OpKind::WaterOp;
+  op.count = uint32_t(waterOps.size());
+  waterOps.push_back(std::move(wop));
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addResetWaterBody(std::string bodyId, std::optional<std::string> world) {
+  TxWaterOp wop;
+  wop.kind  = TxWaterOp::Kind::ResetBody;
+  wop.id    = std::move(bodyId);
+  wop.world = std::move(world);
+  Op op;
+  op.kind  = OpKind::WaterOp;
+  op.count = uint32_t(waterOps.size());
+  waterOps.push_back(std::move(wop));
+  ops.push_back(std::move(op));
+  }
+
 bool TxPlan::hasPendingOnceKey(std::string_view key) const {
   for(const auto& op : ops) {
     if(op.kind == OpKind::MarkOnce && op.strA == key)
@@ -909,7 +1096,28 @@ bool TxPlan::validate(const IWorldAdapter& world, const ContentRegistry& registr
           }
         break;
         }
+      case OpKind::WaterOp: {
+        if(op.count >= waterOps.size()) {
+          error = "water op index out of bounds";
+          return false;
+          }
+        if(!validateWaterOpBounds(waterOps[op.count], error) ||
+           !world.validateWaterOp(waterOps[op.count], registry, error))
+          return false;
+        break;
+        }
       }
+    }
+  // Also validate any waterOps appended directly outside addSetWater* helpers.
+  std::vector<bool> seenWater(waterOps.size(), false);
+  for(const auto& op : ops) {
+    if(op.kind == OpKind::WaterOp && op.count < waterOps.size())
+      seenWater[op.count] = true;
+    }
+  for(size_t i = 0; i < waterOps.size(); ++i) {
+    if(!seenWater[i] && (!validateWaterOpBounds(waterOps[i], error) ||
+                         !world.validateWaterOp(waterOps[i], registry, error)))
+      return false;
     }
   return true;
   }
@@ -919,6 +1127,19 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
                     std::string& error, const StoryHooks& storyHooks) const {
   if(!validate(world, registry, state, error))
     return false;
+
+  struct WaterRollbackGuard final {
+    IWorldAdapter&        world;
+    WaterRollbackSnapshot snap;
+    bool                  committed = false;
+    ~WaterRollbackGuard() {
+      if(!committed && snap.valid)
+        world.restoreWaterState(snap);
+      }
+    };
+  WaterRollbackGuard waterGuard{world, !waterOps.empty() ? world.snapshotWaterState() : WaterRollbackSnapshot{}, false};
+
+  std::vector<bool> appliedWater(waterOps.size(), false);
 
   for(const auto& op : ops) {
     switch(op.kind) {
@@ -1228,8 +1449,18 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
       case OpKind::KillNpc:
         world.killNpc(op.entity);
         break;
+      case OpKind::WaterOp:
+        if(op.count >= waterOps.size() || !world.applyWaterOp(waterOps[op.count], registry, error))
+          return false;
+        appliedWater[op.count] = true;
+        break;
       }
     }
+  for(size_t i = 0; i < waterOps.size(); ++i) {
+    if(!appliedWater[i] && !world.applyWaterOp(waterOps[i], registry, error))
+      return false;
+    }
+  waterGuard.committed = true;
   return true;
   }
 

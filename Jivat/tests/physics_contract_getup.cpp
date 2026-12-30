@@ -1,7 +1,11 @@
 #include "physics_contract_common.h"
 
+#include "asset/fromzenkit.h"
+#include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "physics/physicmeshshape.h"
+
+#include <zenkit/ModelHierarchy.hh>
 
 #include <algorithm>
 #include <cmath>
@@ -106,6 +110,50 @@ void testGetupRoom() {
     const auto place = npc.getupPlace({100,100*rise+15,0},Step);
     require(place.room && (place.at-Vec3(100,100*rise,0)).length()<.2f,"a slope is a place to get up");
     }
+
+  // A man of the game moves as a body of 125 cm and is seen 180 cm tall: he does not get up with the head in a canopy, but
+  // where it is low all around he gets up as he walks there.
+  {
+    zenkit::ModelHierarchy hierarchy{};
+    hierarchy.collision_bbox = {{-35,0,-35},{35,125,35}};
+    Skeleton man(asset::fromZenKit(hierarchy),nullptr,"GETUP_ROOM_CONTRACT");
+    for(const float side:{200.f,2000.f}) {
+      DynamicWorld world(nullptr,movableFloor());
+      const auto canopy = shape({side,10,side});
+      auto a = world.addStaticObj(canopy.get(),at(0,135,0));
+      world.tick(17);
+      auto npc = world.addGhostObj(&man);
+      auto place = npc.getupPlace({0,15,0},Step);
+      require(place.room && place.at==Vec3(0,0,0),"the body that moves has room under a canopy at 130 cm");
+      place = npc.getupPlace({0,15,0},Step,180);
+      if(side<1000)
+        require(place.room && place.at.length()>100.f,"with a head at 180 cm he gets up beside the canopy"); else
+        require(place.room && place.at==Vec3(0,0,0),"in a low passage he gets up where he lies");
+      }
+    // On the rise the foot pushes off behind and the head leans out: as much aside as they would go into something.
+    struct Limb { const char* what; std::vector<Box> boxes; std::vector<Vec3> limbs; Vec3 aside; };
+    const std::vector<Limb> rises = {
+      {"on the open floor",        {}, {{80,10,0},{0,165,0}}, {0,0,0}},
+      {"with a foot at a wall",    {{{20,300,600},{80,150,0}}}, {{80,10,0},{-30,10,0}}, {-18,0,0}},
+      {"with a foot at a step",    {{{100,40,600},{120,20,0}}}, {{80,10,0}}, {-18,0,0}},
+      {"with the head at a canopy",{{{200,10,200},{150,135,0}}}, {{47,135,0},{60,10,0}}, {-5,0,0}},
+      {"in a corner",              {{{20,300,600},{80,150,0}},{{600,300,20},{0,150,80}}}, {{80,10,0},{0,10,72}}, {-18,0,-10}},
+      {"between two walls",        {{{20,300,600},{80,150,0}},{{20,300,600},{-80,150,0}}}, {{80,10,0},{-80,10,0}}, {0,0,0}},
+      };
+    for(const auto& c:rises) {
+      DynamicWorld world(nullptr,movableFloor());
+      std::vector<std::unique_ptr<PhysicMeshShape>> shapes;
+      std::vector<DynamicWorld::Item>               boxes;
+      for(const auto& b:c.boxes) {
+        shapes.push_back(shape(b.size));
+        boxes.push_back(world.addStaticObj(shapes.back().get(),at(b.center.x,b.center.y,b.center.z)));
+        }
+      world.tick(17);
+      const auto place = world.addGhostObj(&man).getupAside({0,0,0},c.limbs,Step,180);
+      std::printf("Getting up %-26s %5.1f %5.1f cm aside\n",c.what,double(place.x),double(place.z));
+      require((place-c.aside).length()<1.f,"a person gets up as much aside as the limbs need");
+      }
+  }
 
   // Nothing under the body, and a face too steep to stand on.
   {

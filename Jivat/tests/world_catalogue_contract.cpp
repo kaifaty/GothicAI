@@ -696,6 +696,10 @@ void componentStreaming(const fs::path& root) {
   using Status=Stream::Status;
   const auto dir=root/"session";
   const auto manifest=writeWorldChunks(selectionMesh(),{"SESSION",1,7},dir);
+  const auto packages=root/"packages",mod=packages/"chimes";
+  const auto layer=mod/"content/worlds/SESSION/components.wclayer";
+  fs::create_directories(layer.parent_path());
+  writeText(mod/"mod.json",R"({"id":"chimes","version":"1.0.0","sdk_api":"^4.0"})");
   Placement first,second,other;
   first.key=Key::placed("SESSION","pack","platform");
   WorldEntities::Sound bell;
@@ -712,7 +716,7 @@ void componentStreaming(const fs::path& root) {
   const auto index=Catalogue::open(dir/"entities",manifest);
   {
   const auto fingerprint=BaseImport::sha256File(dir/"entities/index.bin");
-  const auto archive=dir/"entities/components.wca",copy=root/"copy.wca",layer=root/"sound.wca";
+  const auto archive=dir/"entities/components.wca",copy=root/"copy.wca";
   auto rejects=[](const char* reason,auto operation) {
     try { operation(); }
     catch(const std::runtime_error&) { return; }
@@ -950,6 +954,33 @@ void componentStreaming(const fs::path& root) {
   auto drain=[&](Stream& stream) {
     waitComponent([&]{ stream.pump(frame); return !stream.stats().pending && !stream.stats().reading; });
     };
+  {
+  // Discover the sparse override through the package manifest, without applying it by hand.
+  auto session=Simulation::newGame("test",scenes,"SESSION",packages);
+  const auto id=session.placed(other.key);
+  const auto& cat=*session.catalogueFor(other.key);
+  const auto* part=cat.block(Kind::Sound,{1,0});
+  require(part && cat.overridden(Kind::Sound,part->owners.at(0)),
+          "package did not override the remote sound");
+  std::string clip;
+  Stream stream(session,limits,{
+    [&](const Stream::Resource& r,const Instance&) {
+      require(r.entity==id && r.kind==Kind::Sound,"wrong package sound owner");
+      clip=std::get<WorldEntities::Sound>(*r.data).clip;
+      },
+    [](const Stream::Resource&,Simulation*){}
+    });
+  const auto ticket=stream.request(id,Kind::Sound,{Reason::Listener});
+  drain(stream);
+  const auto stats=stream.stats();
+  require(stream.status(ticket)==Status::Resident && clip=="chime" && stats.ioBlocks==1 &&
+          stats.ioReads==1 && stats.ioBytes==part->size && !stats.ioExtraBytes,"wrong package sound or extra reads");
+  stream.cancel(ticket);
+  const auto base=game.catalogueFor(other.key)->read(Kind::Sound,{1,0});
+  require(!stream.stats().bytes && std::get<WorldEntities::Sound>(base.at(0).value)==bell,
+          "package retained sound bytes or modified the base");
+  std::printf("SESSION mod: bell -> chime, one read of %u bytes, all released, base unchanged\n",part->size);
+  }
   {
   // Release the placement page and retire the middle subscriber before the
   // shared sound block can publish. Its replacement has a new owner and pose.

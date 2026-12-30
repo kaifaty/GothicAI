@@ -11,6 +11,7 @@ on:
       - "society-sim/**"
       - "scripts/engine_link_census.py"
       - "scripts/engine_layers.py"
+      - "scripts/society_policy_numpy.py"
       - "mods/fixtures/solar_clock/**"
       - "mods/fixtures/beacon_relay/**"
       - "assets/engine-core/**"
@@ -24,6 +25,7 @@ on:
       - "society-sim/**"
       - "scripts/engine_link_census.py"
       - "scripts/engine_layers.py"
+      - "scripts/society_policy_numpy.py"
       - "mods/fixtures/solar_clock/**"
       - "mods/fixtures/beacon_relay/**"
       - "assets/engine-core/**"
@@ -283,6 +285,7 @@ jobs:
             gothic-society-social-contract \
             gothic-society-queue-contract \
             gothic-society-paths-contract \
+            gothic-society-policy-contract \
             gothic-placeindex-contract \
             gothic-npc-deeds-contract \
             gothic-npc-server-deed-contract \
@@ -333,8 +336,11 @@ jobs:
             gothic-modkit-status-contract \
             gothic-modkit-assets-contract \
             gothic-modkit-patches-contract \
+            gothic-modkit-m6a-contract \
             gothic-modkit-m6c-contract \
             gothic-modkit-upgrade-contract \
+            gothic-modkit-water-contract \
+            gothic-mod-runner \
             gothic-bodyimpact-contract \
             gothic-healing-contract \
             gothic-meleestamina-contract \
@@ -396,6 +402,9 @@ jobs:
           parkour_fixture="Jivat/build/parkour-fixture"
           OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
             uv run --no-project --with numpy python -I scripts/parkour_net.py fixture "$parkour_fixture"
+          society_policy_fixture="Jivat/build/society-policy-fixture"
+          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+            uv run --no-project --with numpy python -I scripts/society_policy_numpy.py fixture "$society_policy_fixture"
           tests=(
             gothic-island-program-test
             gothic-standalone-game-contract
@@ -484,8 +493,10 @@ jobs:
             gothic-modkit-status-contract
             gothic-modkit-assets-contract
             gothic-modkit-patches-contract
+            gothic-modkit-m6a-contract
             gothic-modkit-m6c-contract
             gothic-modkit-upgrade-contract
+            gothic-modkit-water-contract
             gothic-bodyimpact-contract
             gothic-healing-contract
             gothic-meleestamina-contract
@@ -534,6 +545,17 @@ jobs:
             run_contract "$t" || failed=$((failed + 1))
           done
 
+          echo "=== Running gothic-mod-runner --validate-package mods/examples/sluice_gate_demo ==="
+          start=$(date +%s)
+          if "$out/gothic-mod-runner" --validate-package mods/examples/sluice_gate_demo; then
+            elapsed=$(( $(date +%s) - start ))
+            echo "PASS gothic-mod-runner --validate-package mods/examples/sluice_gate_demo (${elapsed}s)"
+          else
+            elapsed=$(( $(date +%s) - start ))
+            echo "FAIL gothic-mod-runner --validate-package mods/examples/sluice_gate_demo (${elapsed}s)" >&2
+            failed=$((failed + 1))
+          fi
+
           # Keep the full benchmark samples. Only serial runs give comparable timings.
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             run_contract gothic-world-npcid-contract > "$RUNNER_TEMP/npcid.log" 2>&1 &
@@ -565,6 +587,16 @@ jobs:
           else
             elapsed=$(( $(date +%s) - start ))
             echo "FAIL gothic-parkour-contract (${elapsed}s)" >&2
+            failed=$((failed + 1))
+          fi
+          echo "=== Running gothic-society-policy-contract --benchmark ==="
+          start=$(date +%s)
+          if "$out/gothic-society-policy-contract" "$society_policy_fixture" --benchmark; then
+            elapsed=$(( $(date +%s) - start ))
+            echo "PASS gothic-society-policy-contract (${elapsed}s)"
+          else
+            elapsed=$(( $(date +%s) - start ))
+            echo "FAIL gothic-society-policy-contract (${elapsed}s)" >&2
             failed=$((failed + 1))
           fi
           # Without --d4 this contract also needs an installed game.
@@ -634,6 +666,13 @@ jobs:
           cmake --build Jivat/build-asan --target gothic-parkour-contract
           echo "=== Running Release-ASan gothic-parkour-contract ==="
           ASAN_OPTIONS=abort_on_error=1 Jivat/build-asan/jivat/gothic-parkour-contract "$parkour_fixture"
+
+      - name: Build society-sim and run Python vector tests
+        run: |
+          venv="$RUNNER_TEMP/society-sim-venv"
+          uv venv --python 3.12 "$venv"
+          uv pip install --python "$venv/bin/python" -e ./society-sim pytest
+          "$venv/bin/python" -m pytest -q society-sim/tests
 
       - name: Show ccache statistics
         id: stats

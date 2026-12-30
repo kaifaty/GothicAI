@@ -29,35 +29,7 @@
             "type": "string"
           },
           "start_point": {
-            "oneOf": [
-              {
-                "type": "array",
-                "items": {
-                  "type": "number"
-                },
-                "minItems": 3,
-                "maxItems": 3
-              },
-              {
-                "type": "object",
-                "required": [
-                  "x",
-                  "y",
-                  "z"
-                ],
-                "properties": {
-                  "x": {
-                    "type": "number"
-                  },
-                  "y": {
-                    "type": "number"
-                  },
-                  "z": {
-                    "type": "number"
-                  }
-                }
-              }
-            ]
+            "$ref": "#/$defs/vec3"
           },
           "navmesh": {
             "type": "string"
@@ -75,66 +47,10 @@
                   "minLength": 1
                 },
                 "pos": {
-                  "oneOf": [
-                    {
-                      "type": "array",
-                      "items": {
-                        "type": "number"
-                      },
-                      "minItems": 3,
-                      "maxItems": 3
-                    },
-                    {
-                      "type": "object",
-                      "required": [
-                        "x",
-                        "y",
-                        "z"
-                      ],
-                      "properties": {
-                        "x": {
-                          "type": "number"
-                        },
-                        "y": {
-                          "type": "number"
-                        },
-                        "z": {
-                          "type": "number"
-                        }
-                      }
-                    }
-                  ]
+                  "$ref": "#/$defs/vec3"
                 },
                 "dir": {
-                  "oneOf": [
-                    {
-                      "type": "array",
-                      "items": {
-                        "type": "number"
-                      },
-                      "minItems": 3,
-                      "maxItems": 3
-                    },
-                    {
-                      "type": "object",
-                      "required": [
-                        "x",
-                        "y",
-                        "z"
-                      ],
-                      "properties": {
-                        "x": {
-                          "type": "number"
-                        },
-                        "y": {
-                          "type": "number"
-                        },
-                        "z": {
-                          "type": "number"
-                        }
-                      }
-                    }
-                  ]
+                  "$ref": "#/$defs/vec3"
                 },
                 "free_point": {
                   "type": "boolean"
@@ -281,9 +197,378 @@
               }
             }
           },
+          "water": {
+            "$ref": "#/$defs/water"
+          },
           "disabled": {
             "type": "boolean"
           }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "vec3": {
+      "oneOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        {
+          "type": "object",
+          "required": [
+            "x",
+            "y",
+            "z"
+          ],
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "z": {
+              "type": "number"
+            }
+          }
+        }
+      ]
+    },
+    "coord_vec3": {
+      "oneOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        {
+          "type": "object",
+          "required": [
+            "x",
+            "y",
+            "z"
+          ],
+          "properties": {
+            "x": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "y": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "z": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            }
+          }
+        }
+      ]
+    },
+    "positive_vec3": {
+      "oneOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        {
+          "type": "object",
+          "required": [
+            "x",
+            "y",
+            "z"
+          ],
+          "properties": {
+            "x": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000
+            },
+            "y": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000
+            },
+            "z": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000
+            }
+          }
+        }
+      ]
+    },
+    "flow_vec3": {
+      "oneOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -100000,
+            "maximum": 100000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        {
+          "type": "object",
+          "required": [
+            "x",
+            "y",
+            "z"
+          ],
+          "properties": {
+            "x": {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            "y": {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            "z": {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            }
+          }
+        }
+      ]
+    },
+    "water": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bodies": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/water_body"
+          }
+        },
+        "sources": {
+          "type": "array",
+          "maxItems": 512,
+          "items": {
+            "$ref": "#/$defs/water_port"
+          }
+        },
+        "sinks": {
+          "type": "array",
+          "maxItems": 512,
+          "items": {
+            "$ref": "#/$defs/water_port"
+          }
+        }
+      }
+    },
+    "water_body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "shape",
+        "center"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "default_level"
+          ]
+        },
+        {
+          "required": [
+            "level"
+          ]
+        }
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[a-zA-Z0-9_.:-]+$"
+        },
+        "shape": {
+          "type": "string",
+          "enum": [
+            "box",
+            "cylinder",
+            "sphere"
+          ]
+        },
+        "center": {
+          "$ref": "#/$defs/coord_vec3"
+        },
+        "half_extents": {
+          "$ref": "#/$defs/positive_vec3"
+        },
+        "radius": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000
+        },
+        "half_height": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000
+        },
+        "default_level": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "level": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "min_level": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "max_level": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "viscosity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "recovery_rate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "flow": {
+          "$ref": "#/$defs/flow_vec3"
+        },
+        "persistent": {
+          "type": "boolean"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "shape"
+            ],
+            "properties": {
+              "shape": {
+                "const": "box"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "half_extents"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "shape"
+            ],
+            "properties": {
+              "shape": {
+                "const": "cylinder"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "radius",
+              "half_height"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "shape"
+            ],
+            "properties": {
+              "shape": {
+                "const": "sphere"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "radius"
+            ]
+          }
+        }
+      ]
+    },
+    "water_port": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "body_id",
+        "pos",
+        "radius",
+        "rate"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[a-zA-Z0-9_.:-]+$"
+        },
+        "body_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "pos": {
+          "$ref": "#/$defs/coord_vec3"
+        },
+        "radius": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000
+        },
+        "rate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "flow": {
+          "$ref": "#/$defs/flow_vec3"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "persistent": {
+          "type": "boolean"
         }
       }
     }

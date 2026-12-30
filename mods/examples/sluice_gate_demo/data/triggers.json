@@ -1,0 +1,14 @@
+{
+  "triggers": [
+    {
+      "id": "sluice_demo:open_sluice_trigger",
+      "handler": "open_sluice_trigger",
+      "once": false
+    },
+    {
+      "id": "sluice_demo:reset_sluice_trigger",
+      "handler": "reset_sluice_trigger",
+      "once": false
+    }
+  ]
+}

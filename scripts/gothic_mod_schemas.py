@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import math
 import re
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -19,6 +20,16 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SCHEMAS_DIR = REPO_ROOT / "sdk" / "v4" / "schemas"
 DEFAULT_MAX_ERRORS = 50
+MAX_WATER_BODIES_PER_WORLD = 256
+MAX_WATER_SOURCES_PER_WORLD = 512
+MAX_WATER_SINKS_PER_WORLD = 512
+MAX_WATER_PORTS_PER_BODY = 32
+MAX_WATER_BODY_OVERLAP_DEPTH = 16
+MAX_WATER_ID_LEN = 256
+MAX_WATER_COORD_CM = 1000000.0
+MAX_WATER_FLOW_CM_S = 100000.0
+MAX_WATER_RATE_CM_S = 100000.0
+MAX_WATER_VISCOSITY = 10000.0
 
 
 @lru_cache(maxsize=512)
@@ -161,17 +172,20 @@ def _validate_node(
             errors.append(f"{label}: {path}: value {val!r} does not match pattern {pattern!r}")
 
     if isinstance(val, (int, float)) and not isinstance(val, bool):
+        if isinstance(val, float) and not math.isfinite(val):
+            errors.append(f"{label}: {path}: value {val} must be finite")
+            return
         minimum = schema.get("minimum")
-        if isinstance(minimum, (int, float)) and val < minimum:
+        if isinstance(minimum, (int, float)) and not isinstance(minimum, bool) and val < minimum:
             errors.append(f"{label}: {path}: value {val} is less than minimum {minimum}")
         maximum = schema.get("maximum")
-        if isinstance(maximum, (int, float)) and val > maximum:
+        if isinstance(maximum, (int, float)) and not isinstance(maximum, bool) and val > maximum:
             errors.append(f"{label}: {path}: value {val} exceeds maximum {maximum}")
         ex_min = schema.get("exclusiveMinimum")
-        if isinstance(ex_min, (int, float)) and val <= ex_min:
+        if isinstance(ex_min, (int, float)) and not isinstance(ex_min, bool) and val <= ex_min:
             errors.append(f"{label}: {path}: value {val} must be > {ex_min}")
         ex_max = schema.get("exclusiveMaximum")
-        if isinstance(ex_max, (int, float)) and val >= ex_max:
+        if isinstance(ex_max, (int, float)) and not isinstance(ex_max, bool) and val >= ex_max:
             errors.append(f"{label}: {path}: value {val} must be < {ex_max}")
 
     if isinstance(val, list):
@@ -388,6 +402,438 @@ def resolve_data_schemas(rel_posix: str, payload: Any, index: dict[str, Any]) ->
     return matched
 
 
+def _is_finite_number(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
+
+
+def _fmt_bound(val: float) -> str:
+    return f"{val:.0f}" if val.is_integer() else f"{val:g}"
+
+
+def _extract_vec3(
+    val: Any,
+    path: str,
+    label: str,
+    errors: list[str],
+    *,
+    positive: bool = False,
+    min_value: float | None = None,
+    max_value: float | None = None,
+) -> tuple[float, float, float] | None:
+    if isinstance(val, list):
+        if len(val) != 3:
+            return None
+        coords: list[float] = []
+        ok = True
+        for idx, comp in enumerate(val):
+            if isinstance(comp, (int, float)) and not isinstance(comp, bool):
+                fval = float(comp)
+                if not math.isfinite(fval):
+                    errors.append(f"{label}: {path}[{idx}]: value {comp} must be finite")
+                    ok = False
+                elif positive and fval <= 0.0:
+                    errors.append(f"{label}: {path}[{idx}]: value {comp} must be > 0")
+                    ok = False
+                elif min_value is not None and fval < min_value:
+                    errors.append(f"{label}: {path}[{idx}]: value {comp} must be >= {_fmt_bound(min_value)}")
+                    ok = False
+                elif max_value is not None and fval > max_value:
+                    errors.append(f"{label}: {path}[{idx}]: value {comp} exceeds maximum {_fmt_bound(max_value)}")
+                    ok = False
+                else:
+                    coords.append(fval)
+            else:
+                ok = False
+        return (coords[0], coords[1], coords[2]) if ok and len(coords) == 3 else None
+
+    if isinstance(val, dict):
+        coords_map: dict[str, float] = {}
+        ok = True
+        for axis in ("x", "y", "z"):
+            if axis not in val:
+                ok = False
+                continue
+            comp = val[axis]
+            if isinstance(comp, (int, float)) and not isinstance(comp, bool):
+                fval = float(comp)
+                if not math.isfinite(fval):
+                    errors.append(f"{label}: {path}.{axis}: value {comp} must be finite")
+                    ok = False
+                elif positive and fval <= 0.0:
+                    errors.append(f"{label}: {path}.{axis}: value {comp} must be > 0")
+                    ok = False
+                elif min_value is not None and fval < min_value:
+                    errors.append(f"{label}: {path}.{axis}: value {comp} must be >= {_fmt_bound(min_value)}")
+                    ok = False
+                elif max_value is not None and fval > max_value:
+                    errors.append(f"{label}: {path}.{axis}: value {comp} exceeds maximum {_fmt_bound(max_value)}")
+                    ok = False
+                else:
+                    coords_map[axis] = fval
+            else:
+                ok = False
+        if ok and len(coords_map) == 3:
+            return (coords_map["x"], coords_map["y"], coords_map["z"])
+    return None
+
+
+def _find_water_overlap_excess(
+    overlap_boxes: list[tuple[int, float, float, float, float, float, float]],
+    limit: int,
+) -> int | None:
+    if len(overlap_boxes) <= limit:
+        return None
+    for b_i in overlap_boxes:
+        _, x_min_i, _x_max_i, y_min_i, y_max_i, z_min_i, z_max_i = b_i
+        cand = [
+            b
+            for b in overlap_boxes
+            if b[1] <= x_min_i < b[2]
+            and b[3] < y_max_i
+            and y_min_i < b[4]
+            and b[5] < z_max_i
+            and z_min_i < b[6]
+        ]
+        if len(cand) <= limit:
+            continue
+        z_events: list[tuple[float, int, tuple[int, float, float, float, float, float, float]]] = []
+        for b in cand:
+            z_events.append((b[5], 1, b))
+            z_events.append((b[6], -1, b))
+        z_events.sort(key=lambda item: (item[0], item[1]))
+        active_xz: dict[int, tuple[int, float, float, float, float, float, float]] = {}
+        idx = 0
+        n_ev = len(z_events)
+        while idx < n_ev:
+            z_val = z_events[idx][0]
+            had_enter = False
+            while idx < n_ev and z_events[idx][0] == z_val:
+                _, kind, b = z_events[idx]
+                if kind < 0:
+                    active_xz.pop(b[0], None)
+                else:
+                    active_xz[b[0]] = b
+                    had_enter = True
+                idx += 1
+            if not had_enter or len(active_xz) <= limit:
+                continue
+            y_events: list[tuple[float, int, int]] = []
+            for b in active_xz.values():
+                y_events.append((b[3], 1, b[0]))
+                y_events.append((b[4], -1, b[0]))
+            y_events.sort(key=lambda item: (item[0], item[1]))
+            active_y: set[int] = set()
+            y_idx = 0
+            n_y = len(y_events)
+            while y_idx < n_y:
+                y_val = y_events[y_idx][0]
+                while y_idx < n_y and y_events[y_idx][0] == y_val:
+                    _, y_kind, b_id = y_events[y_idx]
+                    if y_kind < 0:
+                        active_y.discard(b_id)
+                    else:
+                        active_y.add(b_id)
+                    y_idx += 1
+                if len(active_y) > limit:
+                    return max(active_y)
+    return None
+
+
+def _validate_world_water_semantics(payload: Any, label: str = "<input>") -> list[str]:
+    if not isinstance(payload, dict):
+        return []
+    worlds = payload.get("worlds")
+    if not isinstance(worlds, list):
+        return []
+
+    errors: list[str] = []
+    for w_idx, world in enumerate(worlds):
+        if not isinstance(world, dict) or "water" not in world:
+            continue
+        water = world["water"]
+        if not isinstance(water, dict):
+            continue
+        water_path = f"$.worlds[{w_idx}].water"
+
+        body_ids: set[str] = set()
+        overlap_boxes: list[tuple[int, float, float, float, float, float, float]] = []
+        bodies = water.get("bodies", [])
+        if isinstance(bodies, list):
+            if len(bodies) > MAX_WATER_BODIES_PER_WORLD:
+                errors.append(
+                    f"{label}: {water_path}.bodies: exceeds maximum count ({len(bodies)} > {MAX_WATER_BODIES_PER_WORLD})"
+                )
+            for b_idx, body in enumerate(bodies):
+                if not isinstance(body, dict):
+                    continue
+                b_path = f"{water_path}.bodies[{b_idx}]"
+                bid = body.get("id")
+                if isinstance(bid, str) and bid:
+                    if len(bid) > MAX_WATER_ID_LEN:
+                        errors.append(
+                            f"{label}: {b_path}.id: exceeds maximum length ({len(bid)} > {MAX_WATER_ID_LEN})"
+                        )
+                    if bid in body_ids:
+                        errors.append(f"{label}: {b_path}.id: duplicate water body id '{bid}'")
+                    else:
+                        body_ids.add(bid)
+
+                shape = body.get("shape")
+                center_vec = (
+                    _extract_vec3(
+                        body["center"],
+                        f"{b_path}.center",
+                        label,
+                        errors,
+                        min_value=-MAX_WATER_COORD_CM,
+                        max_value=MAX_WATER_COORD_CM,
+                    )
+                    if "center" in body
+                    else None
+                )
+                half_extents_vec = (
+                    _extract_vec3(
+                        body["half_extents"],
+                        f"{b_path}.half_extents",
+                        label,
+                        errors,
+                        positive=True,
+                        max_value=MAX_WATER_COORD_CM,
+                    )
+                    if "half_extents" in body
+                    else None
+                )
+                if "flow" in body:
+                    _extract_vec3(
+                        body["flow"],
+                        f"{b_path}.flow",
+                        label,
+                        errors,
+                        min_value=-MAX_WATER_FLOW_CM_S,
+                        max_value=MAX_WATER_FLOW_CM_S,
+                    )
+
+                for pos_key in ("radius", "half_height"):
+                    if pos_key in body:
+                        num = body[pos_key]
+                        if isinstance(num, (int, float)) and not isinstance(num, bool):
+                            if not math.isfinite(float(num)):
+                                errors.append(f"{label}: {b_path}.{pos_key}: value {num} must be finite")
+                            elif num <= 0:
+                                errors.append(f"{label}: {b_path}.{pos_key}: value {num} must be > 0")
+                            elif float(num) > MAX_WATER_COORD_CM:
+                                errors.append(
+                                    f"{label}: {b_path}.{pos_key}: value {num} exceeds maximum {_fmt_bound(MAX_WATER_COORD_CM)}"
+                                )
+
+                for nonneg_key, max_bound in (
+                    ("viscosity", MAX_WATER_VISCOSITY),
+                    ("recovery_rate", MAX_WATER_RATE_CM_S),
+                ):
+                    if nonneg_key in body:
+                        num = body[nonneg_key]
+                        if isinstance(num, (int, float)) and not isinstance(num, bool):
+                            if not math.isfinite(float(num)):
+                                errors.append(f"{label}: {b_path}.{nonneg_key}: value {num} must be finite")
+                            elif num < 0:
+                                errors.append(f"{label}: {b_path}.{nonneg_key}: value {num} must be >= 0")
+                            elif float(num) > max_bound:
+                                errors.append(
+                                    f"{label}: {b_path}.{nonneg_key}: value {num} exceeds maximum {_fmt_bound(max_bound)}"
+                                )
+
+                for lvl_key in ("default_level", "level", "min_level", "max_level"):
+                    if lvl_key in body:
+                        num = body[lvl_key]
+                        if isinstance(num, (int, float)) and not isinstance(num, bool):
+                            fnum = float(num)
+                            if not math.isfinite(fnum):
+                                errors.append(f"{label}: {b_path}.{lvl_key}: value {num} must be finite")
+                            elif fnum < -MAX_WATER_COORD_CM:
+                                errors.append(
+                                    f"{label}: {b_path}.{lvl_key}: value {num} must be >= {_fmt_bound(-MAX_WATER_COORD_CM)}"
+                                )
+                            elif fnum > MAX_WATER_COORD_CM:
+                                errors.append(
+                                    f"{label}: {b_path}.{lvl_key}: value {num} exceeds maximum {_fmt_bound(MAX_WATER_COORD_CM)}"
+                                )
+
+                if shape == "box" and "half_extents" not in body:
+                    errors.append(f"{label}: {b_path}.half_extents: required for shape 'box'")
+                elif shape == "cylinder":
+                    if "radius" not in body:
+                        errors.append(f"{label}: {b_path}.radius: required for shape 'cylinder'")
+                    if "half_height" not in body:
+                        errors.append(f"{label}: {b_path}.half_height: required for shape 'cylinder'")
+                elif shape == "sphere" and "radius" not in body:
+                    errors.append(f"{label}: {b_path}.radius: required for shape 'sphere'")
+
+                has_default = "default_level" in body
+                has_level = "level" in body
+                if not has_default and not has_level:
+                    errors.append(
+                        f"{label}: {b_path}.default_level: at least one of 'default_level' or 'level' is required"
+                    )
+
+                vertical_half_span: float | None = None
+                if shape == "box" and half_extents_vec is not None:
+                    vertical_half_span = half_extents_vec[1]
+                elif shape == "cylinder" and _is_finite_number(body.get("half_height")) and body["half_height"] > 0:
+                    vertical_half_span = float(body["half_height"])
+                elif shape == "sphere" and _is_finite_number(body.get("radius")) and body["radius"] > 0:
+                    vertical_half_span = float(body["radius"])
+
+                min_lvl: float | None = None
+                if "min_level" in body:
+                    if _is_finite_number(body["min_level"]):
+                        min_lvl = float(body["min_level"])
+                elif center_vec is not None and vertical_half_span is not None:
+                    min_lvl = center_vec[1] - vertical_half_span
+
+                max_lvl: float | None = None
+                if "max_level" in body:
+                    if _is_finite_number(body["max_level"]):
+                        max_lvl = float(body["max_level"])
+                elif center_vec is not None and vertical_half_span is not None:
+                    max_lvl = center_vec[1] + vertical_half_span
+
+                default_lvl = (
+                    float(body["default_level"])
+                    if _is_finite_number(body.get("default_level"))
+                    else (float(body["level"]) if not has_default and _is_finite_number(body.get("level")) else None)
+                )
+                level_lvl = (
+                    float(body["level"])
+                    if _is_finite_number(body.get("level"))
+                    else (float(body["default_level"]) if not has_level and _is_finite_number(body.get("default_level")) else None)
+                )
+
+                if min_lvl is not None and max_lvl is not None:
+                    if max_lvl < min_lvl:
+                        errors.append(f"{label}: {b_path}.max_level: must be >= min_level ({min_lvl})")
+                    else:
+                        if has_default and default_lvl is not None and (default_lvl < min_lvl or default_lvl > max_lvl):
+                            errors.append(
+                                f"{label}: {b_path}.default_level: value {default_lvl} must be in [{min_lvl}, {max_lvl}]"
+                            )
+                        if has_level and level_lvl is not None and (level_lvl < min_lvl or level_lvl > max_lvl):
+                            errors.append(
+                                f"{label}: {b_path}.level: value {level_lvl} must be in [{min_lvl}, {max_lvl}]"
+                            )
+
+                if center_vec is not None and vertical_half_span is not None and max_lvl is not None:
+                    cx, cy, cz = center_vec
+                    floor_y = cy - vertical_half_span
+                    top_y = cy + vertical_half_span
+                    min_x = max_x = min_z = max_z = None
+                    max_y = top_y if shape == "sphere" else max(top_y, max_lvl)
+                    if shape == "box" and half_extents_vec is not None:
+                        hx, _, hz = half_extents_vec
+                        min_x, max_x = cx - hx, cx + hx
+                        min_z, max_z = cz - hz, cz + hz
+                    elif shape in ("cylinder", "sphere") and _is_finite_number(body.get("radius")) and body["radius"] > 0:
+                        rad = float(body["radius"])
+                        min_x, max_x = cx - rad, cx + rad
+                        min_z, max_z = cz - rad, cz + rad
+                    if min_x is not None and max_x is not None and min_z is not None and max_z is not None:
+                        if max_lvl >= floor_y and max_x > min_x and max_y > floor_y and max_z > min_z:
+                            overlap_boxes.append((b_idx, min_x, max_x, floor_y, max_y, min_z, max_z))
+
+            max_overlap_idx = _find_water_overlap_excess(overlap_boxes, MAX_WATER_BODY_OVERLAP_DEPTH)
+            if max_overlap_idx is not None:
+                errors.append(
+                    f"{label}: {water_path}.bodies[{max_overlap_idx}]: "
+                    f"exceeds maximum overlapping water-body depth ({MAX_WATER_BODY_OVERLAP_DEPTH})"
+                )
+
+        port_counts_by_body: dict[str, int] = {}
+        for kind_key, singular, max_count in (
+            ("sources", "source", MAX_WATER_SOURCES_PER_WORLD),
+            ("sinks", "sink", MAX_WATER_SINKS_PER_WORLD),
+        ):
+            ports = water.get(kind_key, [])
+            if not isinstance(ports, list):
+                continue
+            if len(ports) > max_count:
+                errors.append(
+                    f"{label}: {water_path}.{kind_key}: exceeds maximum count ({len(ports)} > {max_count})"
+                )
+            port_ids: set[str] = set()
+            for p_idx, port in enumerate(ports):
+                if not isinstance(port, dict):
+                    continue
+                p_path = f"{water_path}.{kind_key}[{p_idx}]"
+                pid = port.get("id")
+                if isinstance(pid, str) and pid:
+                    if len(pid) > MAX_WATER_ID_LEN:
+                        errors.append(
+                            f"{label}: {p_path}.id: exceeds maximum length ({len(pid)} > {MAX_WATER_ID_LEN})"
+                        )
+                    if pid in port_ids:
+                        errors.append(f"{label}: {p_path}.id: duplicate water {singular} id '{pid}'")
+                    else:
+                        port_ids.add(pid)
+                body_ref = port.get("body_id")
+                if isinstance(body_ref, str):
+                    if not body_ref:
+                        errors.append(f"{label}: {p_path}.body_id: must not be empty")
+                    elif len(body_ref) > MAX_WATER_ID_LEN:
+                        errors.append(
+                            f"{label}: {p_path}.body_id: exceeds maximum length ({len(body_ref)} > {MAX_WATER_ID_LEN})"
+                        )
+                    elif body_ref not in body_ids:
+                        errors.append(f"{label}: {p_path}.body_id: unknown water body '{body_ref}'")
+                    else:
+                        next_count = port_counts_by_body.get(body_ref, 0) + 1
+                        port_counts_by_body[body_ref] = next_count
+                        if next_count > MAX_WATER_PORTS_PER_BODY:
+                            errors.append(
+                                f"{label}: {p_path}.body_id: water body '{body_ref}' exceeds maximum port count ({next_count} > {MAX_WATER_PORTS_PER_BODY})"
+                            )
+                if "pos" in port:
+                    _extract_vec3(
+                        port["pos"],
+                        f"{p_path}.pos",
+                        label,
+                        errors,
+                        min_value=-MAX_WATER_COORD_CM,
+                        max_value=MAX_WATER_COORD_CM,
+                    )
+                if "flow" in port:
+                    _extract_vec3(
+                        port["flow"],
+                        f"{p_path}.flow",
+                        label,
+                        errors,
+                        min_value=-MAX_WATER_FLOW_CM_S,
+                        max_value=MAX_WATER_FLOW_CM_S,
+                    )
+                if "radius" in port:
+                    r_val = port["radius"]
+                    if isinstance(r_val, (int, float)) and not isinstance(r_val, bool):
+                        if not math.isfinite(float(r_val)):
+                            errors.append(f"{label}: {p_path}.radius: value {r_val} must be finite")
+                        elif r_val <= 0:
+                            errors.append(f"{label}: {p_path}.radius: value {r_val} must be > 0")
+                        elif float(r_val) > MAX_WATER_COORD_CM:
+                            errors.append(
+                                f"{label}: {p_path}.radius: value {r_val} exceeds maximum {_fmt_bound(MAX_WATER_COORD_CM)}"
+                            )
+                if "rate" in port:
+                    rate_val = port["rate"]
+                    if isinstance(rate_val, (int, float)) and not isinstance(rate_val, bool):
+                        if not math.isfinite(float(rate_val)):
+                            errors.append(f"{label}: {p_path}.rate: value {rate_val} must be finite")
+                        elif rate_val < 0:
+                            errors.append(f"{label}: {p_path}.rate: value {rate_val} must be >= 0")
+                        elif float(rate_val) > MAX_WATER_RATE_CM_S:
+                            errors.append(
+                                f"{label}: {p_path}.rate: value {rate_val} exceeds maximum {_fmt_bound(MAX_WATER_RATE_CM_S)}"
+                            )
+
+    return errors
+
+
 def validate_catalog_schema(
     data: Any,
     *,
@@ -437,6 +883,8 @@ def validate_mod_schemas(
                 errors.extend(
                     validate_with_schema_file(payload, srel, label=str(target), schemas_dir=schemas_dir)
                 )
+            if "data/worlds.schema.json" in schema_rels:
+                errors.extend(_validate_world_water_semantics(payload, str(target)))
 
     # 2. Manifest-declared patches/*.json
     patches_list = manifest.get("patches", [])

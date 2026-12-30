@@ -20,16 +20,18 @@ import fnmatch
 import io
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
 import tarfile
 import tempfile
 from collections import Counter, defaultdict
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 SCAN_DIRS = ("common", "game", "ai_bridge", "island", "application")
 EXTS = {".h", ".cpp", ".c", ".mm"}
+EXTS_TUPLE = tuple(EXTS)
 CONTENT_ROOT = "sdk/content/native"
 CONTENT_PREFIX = f"../{CONTENT_ROOT}/"
 INCLUDE_ROOTS = ("common", ".", "ai_bridge", CONTENT_PREFIX + "common", CONTENT_PREFIX + "ai_bridge")
@@ -310,35 +312,118 @@ def cpp_declarations(text: str) -> tuple[list[str], list[tuple[tuple[str, ...], 
     return classes, definitions
 
 
-def foreign_definitions(text: dict[str, str], edges: dict[str, set[str]], layer: dict[str, str]) -> list[dict]:
-    classes: dict[str, set[str]] = defaultdict(set)
-    definitions = {}
+def foreign_definitions(
+    text: dict[str, str],
+    edges: dict[str, set[str]],
+    layer: dict[str, str],
+    *,
+    decl_cache: dict[str, tuple[tuple[str, ...], tuple[tuple[tuple[str, ...], str, str, int], ...]]] | None = None,
+) -> list[dict]:
+    all_nodes = sorted(set(text) | set(edges) | {t for targets in edges.values() for t in targets})
+    idx = {f: i for i, f in enumerate(all_nodes)}
+    class_masks: dict[str, int] = defaultdict(int)
+    definitions: dict[str, list | tuple] = {}
     for file, source in text.items():
-        declared, definitions[file] = cpp_declarations(source)
+        if decl_cache is not None:
+            cached = decl_cache.get(source)
+            if cached is None:
+                raw_declared, raw_defs = cpp_declarations(source)
+                cached = (tuple(raw_declared), tuple(raw_defs))
+                decl_cache[source] = cached
+            declared, defs = cached
+        else:
+            declared, defs = cpp_declarations(source)
+        definitions[file] = defs
         # Forward declarations do not establish ownership of a class.
+        bit = 1 << idx[file]
         for name in declared:
-            classes[name].add(file)
+            class_masks[name] |= bit
+
+    if not any(definitions.values()):
+        return []
+
+    n = len(all_nodes)
+    adj = [[idx[v] for v in edges.get(u, ())] for u in all_nodes]
+    index = [-1] * n
+    lowlink = [0] * n
+    on_stack = [False] * n
+    tarjan_stack: list[int] = []
+    scc_id = [-1] * n
+    sccs: list[list[int]] = []
+    next_index = 0
+    call_stack: list[list[int]] = []
+
+    for start in range(n):
+        if index[start] != -1:
+            continue
+        index[start] = lowlink[start] = next_index
+        next_index += 1
+        tarjan_stack.append(start)
+        on_stack[start] = True
+        call_stack.append([start, 0])
+        while call_stack:
+            frame = call_stack[-1]
+            v = frame[0]
+            pos = frame[1]
+            neighbors = adj[v]
+            if pos < len(neighbors):
+                w = neighbors[pos]
+                frame[1] = pos + 1
+                if index[w] == -1:
+                    index[w] = lowlink[w] = next_index
+                    next_index += 1
+                    tarjan_stack.append(w)
+                    on_stack[w] = True
+                    call_stack.append([w, 0])
+                elif on_stack[w] and index[w] < lowlink[v]:
+                    lowlink[v] = index[w]
+            else:
+                call_stack.pop()
+                if call_stack:
+                    parent = call_stack[-1][0]
+                    if lowlink[v] < lowlink[parent]:
+                        lowlink[parent] = lowlink[v]
+                if lowlink[v] == index[v]:
+                    cid = len(sccs)
+                    comp: list[int] = []
+                    while True:
+                        w = tarjan_stack.pop()
+                        on_stack[w] = False
+                        scc_id[w] = cid
+                        comp.append(w)
+                        if w == v:
+                            break
+                    sccs.append(comp)
+
+    scc_reach = [0] * len(sccs)
+    for cid, comp in enumerate(sccs):
+        mask = 0
+        for w in comp:
+            mask |= 1 << w
+        for w in comp:
+            for v in adj[w]:
+                vcid = scc_id[v]
+                if vcid != cid:
+                    mask |= scc_reach[vcid]
+        scc_reach[cid] = mask
 
     result = []
     for file, members in definitions.items():
         if not members:
             continue
-        visible = {file}
-        queue = [file]
-        while queue:
-            for target in edges.get(queue.pop(), ()):
-                if target not in visible:
-                    visible.add(target)
-                    queue.append(target)
+        visible_mask = scc_reach[scc_id[idx[file]]]
         for scope, owner, member, line in members:
             parts = tuple(owner.lstrip(":").split("::"))
-            prefixes = [()] if owner.startswith("::") else [scope[:n] for n in range(len(scope), -1, -1)]
+            prefixes = [()] if owner.startswith("::") else [scope[:k] for k in range(len(scope), -1, -1)]
             for prefix in prefixes:
                 full = "::".join(prefix + parts)
-                headers = classes.get(full, set()) & visible
-                if not headers:
+                matched = class_masks.get(full, 0) & visible_mask
+                if not matched:
                     continue
-                for header in sorted(headers):
+                while matched:
+                    lsb = matched & -matched
+                    header = all_nodes[lsb.bit_length() - 1]
+                    matched ^= lsb
                     if layer[file] != layer[header] and layer[file] not in ALLOWED[layer[header]]:
                         result.append({"file": file, "line": line, "member": full + "::" + member, "header": header})
                 break
@@ -408,15 +493,62 @@ def standalone_graph(nodes: set[str], compiled: dict[str, str], engine: Path, bu
     return counts
 
 
-def sources(engine: Path) -> list[Path]:
-    out = []
-    for root in (engine, engine.parent / CONTENT_ROOT):
+def _scan_sources(engine: Path) -> tuple[list[Path], bool]:
+    out: list[Path] = []
+    has_symlinks = False
+    sdk_parent = engine.parent
+    cur = sdk_parent
+    for part in PurePosixPath(CONTENT_ROOT).parts:
+        cur = cur / part
+        if cur.is_symlink():
+            has_symlinks = True
+    sdk_root = sdk_parent / CONTENT_ROOT
+    if not has_symlinks:
+        for root in (engine, sdk_root):
+            if root.is_dir():
+                with os.scandir(root) as it:
+                    for entry in it:
+                        if entry.is_symlink():
+                            has_symlinks = True
+                            break
+            if has_symlinks:
+                break
+    for root in (engine, sdk_root):
         for d in SCAN_DIRS:
-            out += [p for p in (root / d).rglob("*") if p.suffix in EXTS and p.is_file()]
-    return sorted(out)
+            scan_root = root / d
+            if scan_root.is_symlink():
+                has_symlinks = True
+            if not scan_root.is_dir():
+                continue
+            dirs: list[str | os.PathLike[str]] = [scan_root]
+            while dirs:
+                with os.scandir(dirs.pop()) as it:
+                    for entry in it:
+                        if entry.is_symlink():
+                            has_symlinks = True
+                        if entry.is_dir(follow_symlinks=False):
+                            dirs.append(entry.path)
+                        elif (
+                            entry.is_file(follow_symlinks=True)
+                            and entry.name.endswith(EXTS_TUPLE)
+                            and PurePosixPath(entry.name).suffix in EXTS
+                        ):
+                            out.append(Path(entry.path))
+    return sorted(out), has_symlinks
 
 
-def census(engine: Path) -> dict:
+def sources(engine: Path) -> list[Path]:
+    return _scan_sources(engine)[0]
+
+
+_DEFAULT_SOURCES = sources
+
+
+def census(
+    engine: Path,
+    *,
+    decl_cache: dict[str, tuple[tuple[str, ...], tuple[tuple[tuple[str, ...], str, str, int], ...]]] | None = None,
+) -> dict:
     """Layers, include edges and violations of the engine tree at `engine` (a Jivat dir)."""
     engine = engine.resolve()
 
@@ -425,22 +557,39 @@ def census(engine: Path) -> dict:
             return path.relative_to(engine).as_posix()
         return CONTENT_PREFIX + path.relative_to(engine.parent / CONTENT_ROOT).as_posix()
 
-    files = sources(engine)
-    known = {rel(p) for p in files}
+    files, has_symlinks = _scan_sources(engine) if sources is _DEFAULT_SOURCES else (sources(engine), True)
+    known_list = [rel(p) for p in files]
+    known = set(known_list)
     layer = {f: layer_of(f) for f in known}
-    text = {rel(p): p.read_text(errors="replace") for p in files}
+    text = {f: p.read_text(errors="replace") for f, p in zip(known_list, files)}
     lines = {f: t.count("\n") for f, t in text.items()}
 
-    def resolve(src: str, name: str) -> str | None:
-        candidates = ((engine / src).parent / name, *(engine / r / name for r in INCLUDE_ROOTS))
-        for c in candidates:
-            try:
-                r = rel(c.resolve())
-            except ValueError:
-                continue
-            if r in known:
-                return r
-        return None
+    if not has_symlinks and os.name == "posix":
+        engine_posix = engine.as_posix()
+        known_abs = {p.as_posix(): f for p, f in zip(files, known_list)}
+        src_dirs = {f: posixpath.dirname(p.as_posix()) for p, f in zip(files, known_list)}
+        root_dirs = tuple(posixpath.normpath(posixpath.join(engine_posix, r)) for r in INCLUDE_ROOTS)
+
+        def resolve(src: str, name: str) -> str | None:
+            for base in (src_dirs[src], *root_dirs):
+                if name.startswith("/"):
+                    cand = posixpath.normpath("/" + name.lstrip("/"))
+                else:
+                    cand = posixpath.normpath(posixpath.join(base, name))
+                if (hit := known_abs.get(cand)) is not None:
+                    return hit
+            return None
+    else:
+        def resolve(src: str, name: str) -> str | None:
+            candidates = ((engine / src).parent / name, *(engine / r / name for r in INCLUDE_ROOTS))
+            for c in candidates:
+                try:
+                    r = rel(c.resolve())
+                except ValueError:
+                    continue
+                if r in known:
+                    return r
+            return None
 
     edges: dict[str, set[str]] = defaultdict(set)
     zenkit: set[str] = set()
@@ -484,7 +633,7 @@ def census(engine: Path) -> dict:
             if layer[t] not in ALLOWED[layer[f]]:
                 violations.append((f, t))
     violations.sort()
-    foreign = foreign_definitions(text, edges, layer)
+    foreign = foreign_definitions(text, edges, layer, decl_cache=decl_cache)
 
     hubs: dict[str, Counter] = defaultdict(Counter)
     offenders: dict[str, Counter] = defaultdict(Counter)
@@ -602,8 +751,9 @@ def check(root: Path, base: str, *, strict: bool = False) -> int:
     merge_base = subprocess.run(["git", "-C", str(root), "merge-base", base, "HEAD"],
                                 capture_output=True, text=True, check=True).stdout.strip()
     with tempfile.TemporaryDirectory() as tmp:
-        before = census(tree_at(root, merge_base, Path(tmp) / "base"))
-        after = census(tree_at(root, "HEAD", Path(tmp) / "head"))
+        decl_cache: dict[str, tuple[tuple[str, ...], tuple[tuple[tuple[str, ...], str, str, int], ...]]] = {}
+        before = census(tree_at(root, merge_base, Path(tmp) / "base"), decl_cache=decl_cache)
+        after = census(tree_at(root, "HEAD", Path(tmp) / "head"), decl_cache=decl_cache)
     old = {tuple(e) for e in before["violation_edges"]}
     new = {tuple(e) for e in after["violation_edges"]}
     added, removed = sorted(new - old), sorted(old - new)

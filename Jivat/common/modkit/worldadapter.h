@@ -3,6 +3,7 @@
 #include "contentregistry.h"
 #include "entityid.h"
 #include "modtransaction.h"
+#include "physics/watervolumes.h"
 #include "world/simeventbus.h"
 #include "world/simscheduler.h"
 #include "world/statuseffects.h"
@@ -15,6 +16,7 @@
 #include <unordered_set>
 #include <vector>
 
+class Serialize;
 class World;
 
 namespace modkit {
@@ -138,6 +140,17 @@ class RealWorldAdapter final : public IWorldAdapter {
     void             setReloadDataHandler(ReloadDataHandler handler) { reloadDataHandler = std::move(handler); }
     bool             reloadModData(std::string& report) override;
 
+    WaterQuerySample              waterAt(float xCm, float yCm, float zCm) const override;
+    std::optional<WaterBodyState> waterBody(std::string_view bodyId) const override;
+    std::optional<WaterPortState> waterSource(std::string_view sourceId) const override;
+    std::optional<WaterPortState> waterSink(std::string_view sinkId) const override;
+    bool                          validateWaterOp(const TxWaterOp& op, const ContentRegistry& registry,
+                                                  std::string& error) const override;
+    bool                          applyWaterOp(const TxWaterOp& op, const ContentRegistry& registry,
+                                               std::string& error) override;
+    WaterRollbackSnapshot         snapshotWaterState() const override;
+    void                          restoreWaterState(const WaterRollbackSnapshot& snapshot) override;
+
   private:
     World&                        wrld;
     IScriptSymbolBridge*          symBridge = nullptr;
@@ -192,8 +205,17 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
 
     EntityId addActor(std::string name, bool isHero = false);
     EntityId addStation(std::string scheme);
-    void     setGameTimeMs(uint64_t ms) noexcept { currentTimeMs = ms; }
-    void     setWorldId(std::string id) { currentWorldId = std::move(id); }
+    void     setGameTimeMs(uint64_t ms) noexcept;
+    void     setWorldId(std::string id);
+    bool     setActiveWorld(std::string_view worldRef);
+    std::string activeWorld() const { return currentWorldId; }
+    void     saveWaterSnapshot(Serialize& fout) const;
+    bool     loadWaterSnapshot(Serialize& fin);
+    WaterVolumes&       waterVolumes() noexcept { return waterVolumes_; }
+    const WaterVolumes& waterVolumes() const noexcept { return waterVolumes_; }
+    const std::map<std::string, WaterOverrideState, std::less<>>& waterOverrides() const noexcept {
+      return waterOverrides_;
+      }
     void     addWaypoint(std::string name, Vec3f pos) { waypoints[std::move(name)] = pos; }
     bool     equipWeapon(EntityId entity, ItemUid uid);
 
@@ -324,6 +346,17 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
       return reloadDataHandler ? reloadDataHandler(report) : false;
       }
 
+    WaterQuerySample              waterAt(float xCm, float yCm, float zCm) const override;
+    std::optional<WaterBodyState> waterBody(std::string_view bodyId) const override;
+    std::optional<WaterPortState> waterSource(std::string_view sourceId) const override;
+    std::optional<WaterPortState> waterSink(std::string_view sinkId) const override;
+    bool                          validateWaterOp(const TxWaterOp& op, const ContentRegistry& registry,
+                                                  std::string& error) const override;
+    bool                          applyWaterOp(const TxWaterOp& op, const ContentRegistry& registry,
+                                               std::string& error) override;
+    WaterRollbackSnapshot         snapshotWaterState() const override;
+    void                          restoreWaterState(const WaterRollbackSnapshot& snapshot) override;
+
     SimEventBus&        simEventBus() noexcept { return simEvents; }
     WorldScheduler&     worldScheduler() noexcept { return simScheduler; }
     StatusEffectSystem& statusEffects() noexcept { return statusSystem; }
@@ -334,6 +367,14 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
   private:
     void initStatusRuntime();
     void forgetActorStatus(const Actor* actor);
+    void hydrateWaterFromDef(const WorldWaterDef& def);
+    void ensureWaterStepScheduled();
+    void syncWaterToCurrentTime() const;
+    static void onWaterStepTask(void* ctx, void* arg0, uint64_t arg1);
+    bool setWaterBodyOverrideLocal(std::string_view worldRef, const WaterBodyOverride& ov);
+    bool setWaterPortOverrideLocal(std::string_view worldRef, const WaterPortOverride& ov);
+    bool resetWaterBodyOverrideLocal(std::string_view worldRef, std::string_view bodyId);
+    bool clearWaterBodyOverrideLocal(std::string_view worldRef, std::string_view bodyId);
 
     const ContentRegistry&               registry;
     IdGenerator                          ids;
@@ -375,6 +416,12 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     SimEventBus::Subscription            modStatusSub{};
     SimEventBus::Subscription            modDamageSub{};
     SimEventBus::Subscription            modLifecycleSub{};
+    mutable WaterVolumes                 waterVolumes_;
+    mutable uint64_t                     lastWaterStepMs_ = 0;
+    WorldScheduler::Handle               waterStepTask_{};
+    std::string                          activeWorldKey_;
+    std::map<std::string, std::pair<std::string, WaterOverrideState>, std::less<>> parkedWorldWater_;
+    std::map<std::string, WaterOverrideState, std::less<>> waterOverrides_;
   };
 
 // Instantiate standalone data/worlds.json interactive mobs (anvils, chests, hearths, signs) into World.

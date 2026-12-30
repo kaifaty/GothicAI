@@ -7,6 +7,25 @@ bool isNpcMoveSkipped(const Tempest::Vec3& displacement) {
   constexpr float eps = 2.f; // Legacy component-wise two centimetre skip.
   return std::abs(displacement.x)<eps && std::abs(displacement.y)<eps && std::abs(displacement.z)<eps;
   }
+
+int computeMoveSubdivisions(const Tempest::Vec3& dp, float stepSz, float height) {
+  static constexpr int kMaxSubdivisions = 256;
+  const double dx    = double(dp.x);
+  const double dy    = double(dp.y);
+  const double dz    = double(dp.z);
+  const double xzSq  = dx * dx + dz * dz;
+  const double r     = double(stepSz);
+  const double halfH = double(height) * 0.5;
+  int count = 1;
+  if((r > 0.0 && xzSq > r * r) || (halfH > 0.0 && dy > halfH)) {
+    const double rawXZ = r > 0.0 ? std::ceil(std::sqrt(xzSq) / r) : 1.0;
+    const double rawY  = halfH > 0.0 ? std::ceil(std::abs(dy) / halfH) : 1.0;
+    const int countXZ  = int(std::clamp(rawXZ, 1.0, double(kMaxSubdivisions)));
+    const int countY   = int(std::clamp(rawY,  1.0, double(kMaxSubdivisions)));
+    count = std::max(countXZ, countY);
+    }
+  return count;
+  }
 }
 
 DynamicWorldTypes::NpcItem::~NpcItem() {
@@ -235,15 +254,11 @@ void DynamicWorld::NpcItem::prefetchMove(const Tempest::Vec3& to, MoveWorldPrefe
     return;
   const auto initial = obj->pos;
   const auto dp = to - initial;
+  if(!std::isfinite(dp.x) || !std::isfinite(dp.y) || !std::isfinite(dp.z))
+    return;
   if(isNpcMoveSkipped(dp))
     return;
-  const float r = obj->stepSz;
-  int count = 1;
-  if((dp.x*dp.x+dp.z*dp.z)>r*r || dp.y>obj->h*0.5f) {
-    const int countXZ = int(std::ceil(std::sqrt(dp.x*dp.x+dp.z*dp.z)/r));
-    const int countY  = int(std::ceil(std::abs(dp.y)/(obj->h*0.5f)));
-    count = std::max(countXZ,countY);
-    }
+  const int count = computeMoveSubdivisions(dp, obj->stepSz, obj->h);
   const float padd = obj->groundOffset();
   const auto centerAt = [&](int i) {
     const auto p = initial + dp*(float(i)/float(count));
@@ -582,18 +597,12 @@ DynamicWorld::MoveCode DynamicWorld::NpcItem::implTryMove(const Tempest::Vec3& t
                                                           bool groupWorldQueries, int* blockedStep, bool stopOnFirstHit,
                                                           const MoveWorldPrefetch* prefetch) {
   const auto initial = pos0; // avoid self-reference
+  const auto dp      = to-initial;
+  if(!std::isfinite(dp.x) || !std::isfinite(dp.y) || !std::isfinite(dp.z))
+    return MC_Fail;
   PhysicsDemand::Query query(owner->demand(),"try-move",initial,to,obj->radius);
 
-  auto r       = obj->stepSz;
-  int  count   = 1;
-  auto dp      = to-initial;
-
-  if((dp.x*dp.x+dp.z*dp.z)>r*r || dp.y>obj->h*0.5f) {
-    const int countXZ = int(std::ceil(std::sqrt(dp.x*dp.x+dp.z*dp.z)/r));
-    const int countY  = int(std::ceil(std::abs(dp.y)/(obj->h*0.5f)));
-
-    count = std::max(countXZ,countY);
-    }
+  const int count = computeMoveSubdivisions(dp, obj->stepSz, obj->h);
 
   const bool usePrefetch = prefetch!=nullptr && prefetch->valid &&
                            prefetch->epoch==owner->geometryEpoch() &&

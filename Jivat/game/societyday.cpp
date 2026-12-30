@@ -222,9 +222,9 @@ int usage() {
   std::fprintf(stderr,"usage: gothic-society-day --world <export.json> --out <dir> [--days N] [--seed S] [--config <config.json>] "
                       "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only "
                       "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] "
-                      "[--export-market | --export-policy closed|spot|spot-open|advance|advance-open] "
-                      "[--field-shift [--skilled-shift [--mentoring]] [--shift-pay cash|food|mixed]] "
-                      "[--demand-plan shelf|history] [--civic-seller <npc_key> [--counter solo|relay|daily|weekly] [--meal-aid]] "
+                      "[--export-market | --export-policy closed|spot|spot-open|advance|advance-open|port|port-stock|port-advance] "
+                      "[--field-shift [--skilled-shift [--mentoring]] [--shift-pay cash|food|mixed]] [--local-offers first|single|nearby|compare|counter] "
+                      "[--demand-plan shelf|history] [--civic-seller <npc_key> [--counter solo|relay|daily|weekly|rotate] [--meal-aid]] "
                       "[--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
   }
@@ -246,7 +246,7 @@ int main(int argc, char** argv) {
   bool reliefTrial = false;
   bool fieldShift = false, skilledShift = false, mentoring = false, legacyExport = false;
   bool mealAid = false;
-  std::optional<std::string> civicSeller, counter, hearth, pantry, shiftPay, demandPlan, exportPolicy;
+  std::optional<std::string> civicSeller, counter, hearth, pantry, shiftPay, demandPlan, exportPolicy, localOffers;
   unsigned long days = 1;
   unsigned long long seed = 0;
   for(int i=1; i<argc; ++i) {
@@ -287,6 +287,8 @@ int main(int argc, char** argv) {
       workTrial = true;
     else if(std::strcmp(argv[i],"--shift-pay")==0 && hasValue && !shiftPay)
       shiftPay = argv[++i];
+    else if(std::strcmp(argv[i],"--local-offers")==0 && hasValue && !localOffers)
+      localOffers = argv[++i];
     else if(std::strcmp(argv[i],"--demand-plan")==0 && hasValue && !demandPlan)
       demandPlan = argv[++i];
     else if(std::strcmp(argv[i],"--export-market")==0 && !exportPolicy) {
@@ -371,6 +373,10 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--skilled-shift requires --field-shift");
     if(mentoring && (!skilledShift || (shiftPay && *shiftPay!="cash")))
       throw std::runtime_error("--mentoring requires --skilled-shift and cash wages");
+    if(localOffers && ((*localOffers!="first" && *localOffers!="single" && *localOffers!="nearby" &&
+                        *localOffers!="compare" && *localOffers!="counter") ||
+                       (shiftPay && *shiftPay!="cash")))
+      throw std::runtime_error("--local-offers requires first, single, nearby, compare or counter and cash wages");
     if(shiftPay && (!fieldShift || (*shiftPay!="cash" && *shiftPay!="food" && *shiftPay!="mixed") ||
                     w.config.social.baseMealPrice<1 || w.config.social.baseMealPrice>(Society::HireMax-Society::HireBase)/2))
       throw std::runtime_error("--shift-pay requires cash, food or mixed, --field-shift and a representable two-meal wage");
@@ -378,17 +384,18 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--export-market requires delivery contracts");
     const bool exportMarket = exportPolicy && exportPolicy!="closed";
     const bool advance = exportPolicy=="advance" || exportPolicy=="advance-open";
-    if(exportMarket && !advance && exportPolicy!="spot" && exportPolicy!="spot-open")
+    const bool port = exportPolicy=="port" || exportPolicy=="port-stock" || exportPolicy=="port-advance";
+    if(exportMarket && !advance && !port && exportPolicy!="spot" && exportPolicy!="spot-open")
       throw std::runtime_error("unknown --export-policy: "+*exportPolicy);
     if(exportMarket && w.config.social.foodLifetime)
       throw std::runtime_error("exports require undated goods");
     if(demandPlan && ((*demandPlan!="shelf" && *demandPlan!="history") || w.config.social.foodLifetime || !w.config.social.strictEconomy))
       throw std::runtime_error("--demand-plan requires shelf or history, strict economy and undated goods");
-    if((fieldShift || exportMarket || demandPlan) && (!access || w.npcs.size()!=30 || w.people!=30 || !w.config.social.marketExchange ||
+    if((fieldShift || exportMarket || demandPlan || localOffers) && (!access || w.npcs.size()!=30 || w.people!=30 || !w.config.social.marketExchange ||
                       !w.config.social.economicMemory || !w.config.social.privateHiring || !w.config.social.harvestContracts ||
                       !w.config.social.supplyOrders || shock || dutyTrial || priceTrial || workTrial || mealTrip ||
                       (civicSeller && !counter) || mealAid || reliefTrial))
-      throw std::runtime_error("Field, export and demand trials require --access, 30 residents, exchange, memory, private hiring, "
+      throw std::runtime_error("Field, export, demand and local offer trials require --access, 30 residents, exchange, memory, private hiring, "
                                "harvest contracts, supply orders and no unrelated trials");
     if(dutyTrial && (!flows || policy!="teacher" || !w.config.social.strictEconomy || shock ||
                      (*dutyTrial!="meal" && *dutyTrial!="handoff")))
@@ -431,10 +438,10 @@ int main(int argc, char** argv) {
                   !w.config.social.marketExchange || !w.config.social.economicMemory || w.npcs.size()!=30 ||
                   reliefTrial || priceTrial || workTrial || dutyTrial || mealTrip || shock))
       throw std::runtime_error("--pantry requires control or solo, --access, village households, exchange and memory");
-    const bool contracts = counter=="daily" || counter=="weekly";
+    const bool contracts = counter=="daily" || counter=="weekly" || counter=="rotate";
     if(counter && ((!contracts && *counter!="solo" && *counter!="relay") ||
                    !civicSeller || !access || !traceNpc.empty() || reliefTrial))
-      throw std::runtime_error("--counter needs solo, relay, daily or weekly, --civic-seller and --access without tracing or relief trial");
+      throw std::runtime_error("--counter needs solo, relay, daily, weekly or rotate, --civic-seller and --access without tracing or relief trial");
     if(contracts && (!summaryOnly || w.startMinute!=8*60))
       throw std::runtime_error("Counter contracts require --summary-only and an 08:00 start");
     const auto firstClerk = contracts ? AlternateNpc : counter=="relay" ? ReliefNpc : Society::NoNpc;
@@ -444,10 +451,21 @@ int main(int argc, char** argv) {
     if(exportMarket)
       sim.exportBudget = Society::Sim::ExportPurse;
     sim.advanceExport = advance;
+    sim.portTrade = port;
+    sim.portHiring = port && exportPolicy!="port-stock";
+    sim.portAdvance = exportPolicy=="port-advance";
     sim.keepExportLot = exportPolicy!="spot-open" && exportPolicy!="advance-open";
     sim.fieldShift = fieldShift;
     sim.skilledShift = skilledShift;
     sim.mentoring = mentoring;
+    if(localOffers=="single")
+      sim.localOffers = Society::LocalOffers::Single;
+    else if(localOffers=="nearby")
+      sim.localOffers = Society::LocalOffers::Nearby;
+    else if(localOffers=="compare")
+      sim.localOffers = Society::LocalOffers::Compare;
+    else if(localOffers=="counter")
+      sim.localOffers = Society::LocalOffers::Counter;
     sim.trackDemand = demandPlan.has_value();
     sim.planDemand = demandPlan=="history";
     sim.matchedPay = shiftPay.has_value();
@@ -605,7 +623,8 @@ int main(int argc, char** argv) {
           Society::detail::adjustNeedLevel(sim,sim.counter.relief,w.socialIdx.needWork,
                                            double(sim.counter.lastAttendance)/7200.0);
         if(contracts && elapsed%Society::DaySeconds==0 && elapsed<end) {
-          Society::detail::planCounter(sim,*counter=="weekly" ? 7 : 1,int((end-elapsed)/Society::DaySeconds));
+          Society::detail::planCounter(sim,*counter=="weekly" ? 7 : 1,int((end-elapsed)/Society::DaySeconds),
+                                       *counter=="rotate");
           for(auto npc=AlternateNpc; npc<=ReliefNpc; ++npc) {
             const auto e = w.entryIndex(npc,1);
             const auto point = npc==sim.counter.relief ? sim.counter.point : w.npcs.startPoint[npc];

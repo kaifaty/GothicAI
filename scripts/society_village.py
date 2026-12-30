@@ -6,6 +6,7 @@ import hashlib
 import subprocess
 from pathlib import Path
 
+from society_weekly_cash import PORT, external_cash
 from society_worldgen import encode, generate
 
 SEEDS = (1, 41, 73)
@@ -67,7 +68,7 @@ def summarize(path, seed, layout, mode, days):
     work = forage = workers = hunger = previous = 0
     for day, row in enumerate(daily):
         coins = sum(int(row[k]) for k in ("gold", "treasury", "home_gold", "order_escrow"))
-        if coins != 10900 + int(row.get("export_revenue", 0)) or int(row["day"]) != day or row["people"] != "30":
+        if coins != 10900 + external_cash(row) or int(row["day"]) != day or row["people"] != "30":
             raise ValueError(f"{path}: invalid balance or population at day {day}")
         if (mode == "no_exchange" and row["first_trade_sec"]) or (mode == "no_hiring" and row["first_hire_sec"]):
             raise ValueError(f"{path}: disabled activity at day {day}")
@@ -93,7 +94,7 @@ def summarize(path, seed, layout, mode, days):
                        critical_hours=round(hunger / 3600, 2), workers_daily=round(workers / day, 2),
                        work_hours=round(work / 3600, 2), forage_share=round(forage / (work + forage), 4)
                        if work + forage else None,
-                       **{k: row[k] for k in ("export_lots", "export_revenue") if k in row},
+                       **{k: row[k] for k in ("export_lots", "export_revenue", *PORT) if k in row},
                        stable_producers=row["stable_producers"] if day >= 14 else None,
                        **{k: row[k] for k in ("repeat_traders", "first_trade_sec",
                                               "first_hire_sec", "first_reserve_sec", "hungry_now",
@@ -111,18 +112,21 @@ def main():
                         default="current", help="paired replays the original three-seed #2773 protocol")
     parser.add_argument("--hearth", choices=("control", "cook"), help="experimental override")
     parser.add_argument("--pantry", choices=("control", "solo"), help="experimental override")
-    parser.add_argument("--counter", choices=("off", "solo", "relay", "daily", "weekly"), help="assigned village counter override")
+    parser.add_argument("--counter", choices=("off", "solo", "relay", "daily", "weekly", "rotate"), help="assigned village counter override")
     parser.add_argument("--demand-plan", choices=("shelf", "history"), help="compare shelf and local demand planning")
     exports = parser.add_mutually_exclusive_group()
     exports.add_argument("--export-market", action="store_true", help="legacy spot buyer with delivery contracts")
-    exports.add_argument("--export-policy", choices=("closed", "spot", "spot-open", "advance", "advance-open"),
-                         help="weekly buyer under the selected labor rules, -open allows selling the last lot")
+    exports.add_argument("--export-policy", choices=("closed", "spot", "spot-open", "advance", "advance-open",
+                                                     "port", "port-stock", "port-advance", "v8"),
+                         help="weekly buyer or port orders with hiring, stock only or advance funding, v8 restores previous markets")
     contracts = parser.add_mutually_exclusive_group()
     contracts.add_argument("--delivery", action="store_true", help="use v2 delivery contracts in both layouts")
     contracts.add_argument("--field-shift", action="store_true", help="pay for field time instead of delivery")
     parser.add_argument("--skilled-shift", action="store_true", help="scale field output with farming practice")
     parser.add_argument("--mentoring", action="store_true", help="allow mentoring on skilled field shifts")
     parser.add_argument("--shift-pay", choices=("cash", "food", "mixed"), help="compare two-meal wages")
+    parser.add_argument("--local-offers", choices=("first", "single", "nearby", "compare", "counter"),
+                        help="compare nearby offers by default, first replays v7, single/compare/counter extend reach")
     args = parser.parse_args()
     if args.export_market and args.field_shift:
         parser.error("--export-market requires delivery contracts")
@@ -132,25 +136,31 @@ def main():
         parser.error("--skilled-shift requires --field-shift")
     if args.profile != "experimental" and (
             args.hearth or args.pantry or args.counter or args.delivery or args.field_shift or args.export_market or
-            args.demand_plan or args.export_policy or args.mentoring):
+            args.demand_plan or args.export_policy or args.mentoring or args.local_offers):
         parser.error("only --profile experimental accepts overrides")
     inherit_shift = not (args.delivery or args.field_shift or args.export_market)
     if args.mentoring and not (inherit_shift or args.skilled_shift):
         parser.error("--mentoring requires inherited or explicit skilled field shifts")
     if args.mentoring and args.shift_pay in ("mixed", "food"):
         parser.error("--mentoring requires cash wages")
+    if args.local_offers and args.shift_pay in ("mixed", "food"):
+        parser.error("--local-offers requires cash wages")
     paired = args.profile == "paired"
     if paired and args.seed is not None and args.seed not in SEEDS:
         parser.error("paired requires seed 1, 41 or 73")
     seeds = SEEDS if paired else VILLAGE_SEEDS
     options = [] if paired else ["--access"]
     rules = {}
+    offers = None
     if args.profile in ("current", "experimental"):
         rules = {"hearth": args.hearth or "cook", "pantry": args.pantry or "solo"}
         for name, value in rules.items():
             options.extend(["--" + name, value])
         if args.export_market:
             options.append("--export-market")
+        if args.shift_pay not in ("mixed", "food"):
+            offers = args.local_offers or "nearby"
+            options.extend(["--local-offers", offers])
     if not 1 <= args.days <= 365:
         parser.error("days must be in 1..365")
     args.out.mkdir(parents=True, exist_ok=False)
@@ -167,7 +177,7 @@ def main():
                     folder.mkdir(parents=True)
                     for name, value in files.items():
                         (folder / name).write_text(encode(value), encoding="utf-8")
-                    counter = (args.counter or "daily") if rules and layout == "assigned" else "off"
+                    counter = (args.counter or "rotate") if rules and layout == "assigned" else "off"
                     # Only the historical export trial forces delivery in both layouts.
                     inherited = bool(rules) and layout == "assigned" and inherit_shift
                     skilled = inherited or args.skilled_shift
@@ -177,8 +187,11 @@ def main():
                     if plan != "off":
                         labor.extend(["--demand-plan", plan])
                     export_policy = "spot" if args.export_market else args.export_policy
-                    if export_policy is None:
-                        export_policy = "spot-open" if rules and layout == "assigned" else "closed"
+                    if export_policy in (None, "v8"):
+                        if rules and layout == "assigned":
+                            export_policy = "spot-open"
+                        else:
+                            export_policy = "port-advance" if rules and export_policy is None else "closed"
                     if rules and not args.export_market:
                         labor.extend(["--export-policy", export_policy])
                     if skilled:
@@ -198,6 +211,10 @@ def main():
                             if rules:
                                 result.setdefault("export_lots", 0)
                                 result.setdefault("export_revenue", 0)
+                                # The default combines two different markets in one CSV.
+                                if args.export_policy is None and not args.export_market:
+                                    for key in PORT:
+                                        result.setdefault(key, 0)
                             result.update(profile=args.profile, hearth=rules.get("hearth", "off"),
                                           pantry=rules.get("pantry", "off"), counter=counter, civic_seller=seller,
                                           meal_aid=False, export_market=export_policy != "closed",
@@ -206,6 +223,8 @@ def main():
                                           shift_pay=args.shift_pay or ("bid" if shift else "delivery"))
                             if args.mentoring:
                                 result["mentoring"] = skilled
+                            if offers:
+                                result["local_offers"] = offers
                             result.update({k: files["config.json"]["social"][k] for k in (
                                 "market_exchange", "economic_memory", "households", "private_hiring",
                                 "harvest_contracts", "supply_orders", "food_reserve")})

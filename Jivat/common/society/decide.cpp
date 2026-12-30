@@ -1171,6 +1171,7 @@ void sizeDecisions(Sim& sim) {
   s.actHandle.resize(n);
   s.recheckHandle.resize(n);
   s.forecastFor.resize(n);
+  s.lastDecisionAt.resize(n,NoSimTime);
   s.routineTarget.resize(n);
   s.routineKind.resize(n);
   s.routineWait.resize(n);
@@ -1192,6 +1193,7 @@ void resetDecisions(Sim& sim) {
   std::fill(s.actHandle.begin(),s.actHandle.end(),0);
   std::fill(s.recheckHandle.begin(),s.recheckHandle.end(),0);
   std::fill(s.forecastFor.begin(),s.forecastFor.end(),NoSimTime);
+  std::fill(s.lastDecisionAt.begin(),s.lastDecisionAt.end(),NoSimTime);
   std::fill(s.routineTarget.begin(),s.routineTarget.end(),NoObject);
   std::fill(s.routineKind.begin(),s.routineKind.end(),NoKind);
   std::fill(s.routineWait.begin(),s.routineWait.end(),0);
@@ -1209,6 +1211,7 @@ void clearDecisionsForSync(Sim& sim, uint32_t npc) {
   cancelActivity(s,npc);
   cancelRecheck(s,npc);
   s.forecastFor[npc] = NoSimTime;
+  s.lastDecisionAt[npc] = NoSimTime;
   if(s.routineWait[npc]) {
     stopWaiting(sim,npc);
     s.routineWait[npc] = 0;
@@ -1648,11 +1651,13 @@ size_t buildBatchInPlace(Sim& sim) {
         stopChosen(sim,npc,FinishReason::Switched);
       applySocialChoice(sim,npc,sole,cause);
       decided(sim,npc);
+      s.lastDecisionAt[npc] = toSimTime(s.now);
       continue;
       }
     emit(sim,EventKind::ActionChosen,npc,uint8_t(Chooser::Routine),NoKind,NoPoint,NoObject);
     routine(sim,npc);
     decided(sim,npc);
+    s.lastDecisionAt[npc] = toSimTime(s.now);
     }
   asked.clear();
   return b.size();
@@ -1737,6 +1742,7 @@ void applyChoices(Sim& sim, std::span<const Choice> choices) {
   for(size_t r=0; r<choices.size(); ++r) {
     apply(r);
     decided(sim,rows.npc[r]);
+    s.lastDecisionAt[rows.npc[r]] = toSimTime(s.now);
     }
   rows.clear();
   if(rows.menu.capacity()>4096*MenuSize)

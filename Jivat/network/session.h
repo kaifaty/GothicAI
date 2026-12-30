@@ -25,7 +25,8 @@ struct Invitation {
   std::array<uint8_t,2048> token;
 };
 
-enum class Admission { Pending, Accepted, WrongProtocol, WrongPackages, Full, Disconnected };
+enum class Admission { Pending, Accepted, WrongProtocol, WrongPackages, Full, Disconnected,
+                       InvalidInvitation, TimedOut, DisconnectedByHost };
 
 // Unreliable, unordered application data. A send replaces the payload waiting
 // for the next tick. Drain receive until false after each tick.

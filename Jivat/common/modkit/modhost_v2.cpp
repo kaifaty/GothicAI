@@ -49,6 +49,158 @@ bool readVec3Table(lua_State* L, int idx, Vec3f& out) {
   return okArr && finite;
   }
 
+bool readVec3TableWater(lua_State* L, int idx, Vec3f& out) {
+  if(!lua_istable(L, idx))
+    return false;
+  const int absIdx = idx < 0 ? (lua_gettop(L) + idx + 1) : idx;
+  lua_rawgetfield(L, absIdx, "x");
+  lua_rawgetfield(L, absIdx, "y");
+  lua_rawgetfield(L, absIdx, "z");
+  const bool okObj = lua_type(L, -3) == LUA_TNUMBER &&
+                     lua_type(L, -2) == LUA_TNUMBER &&
+                     lua_type(L, -1) == LUA_TNUMBER;
+  if(okObj) {
+    out = Vec3f{float(lua_tonumber(L, -3)), float(lua_tonumber(L, -2)), float(lua_tonumber(L, -1))};
+    lua_pop(L, 3);
+    return true;
+    }
+  lua_pop(L, 3);
+  lua_rawgeti(L, absIdx, 1);
+  lua_rawgeti(L, absIdx, 2);
+  lua_rawgeti(L, absIdx, 3);
+  const bool okArr = lua_type(L, -3) == LUA_TNUMBER &&
+                     lua_type(L, -2) == LUA_TNUMBER &&
+                     lua_type(L, -1) == LUA_TNUMBER;
+  if(okArr)
+    out = Vec3f{float(lua_tonumber(L, -3)), float(lua_tonumber(L, -2)), float(lua_tonumber(L, -1))};
+  lua_pop(L, 3);
+  return okArr;
+  }
+
+void pushVec3Table(lua_State* L, const Vec3f& v) {
+  lua_newtable(L);
+  lua_pushnumber(L, double(v.x)); lua_setfield(L, -2, "x");
+  lua_pushnumber(L, double(v.y)); lua_setfield(L, -2, "y");
+  lua_pushnumber(L, double(v.z)); lua_setfield(L, -2, "z");
+  }
+
+const char* waterShapeName(WaterBodyShape shape) noexcept {
+  switch(shape) {
+    case WaterBodyShape::Box:      return "box";
+    case WaterBodyShape::Cylinder: return "cylinder";
+    case WaterBodyShape::Sphere:   return "sphere";
+    }
+  return "box";
+  }
+
+void pushWaterPortState(lua_State* L, const WaterPortState& st) {
+  lua_newtable(L);
+  lua_pushlstring(L, st.id.data(), st.id.size());         lua_setfield(L, -2, "id");
+  lua_pushlstring(L, st.bodyId.data(), st.bodyId.size()); lua_setfield(L, -2, "body_id");
+  pushVec3Table(L, st.pos);                               lua_setfield(L, -2, "pos");
+  lua_pushnumber(L, double(st.radius));                   lua_setfield(L, -2, "radius");
+  lua_pushnumber(L, double(st.rate));                     lua_setfield(L, -2, "rate");
+  pushVec3Table(L, st.flow);                              lua_setfield(L, -2, "flow");
+  lua_pushboolean(L, st.enabled ? 1 : 0);                 lua_setfield(L, -2, "enabled");
+  lua_pushboolean(L, st.persistent ? 1 : 0);              lua_setfield(L, -2, "persistent");
+  }
+
+void parseWaterBodyOpts(lua_State* ls, int idx, std::optional<bool>& persistent,
+                        std::optional<std::string>& world, const char* fnName) {
+  const int t = lua_type(ls, idx);
+  if(t == LUA_TNONE || t == LUA_TNIL)
+    return;
+  if(t == LUA_TBOOLEAN) {
+    persistent = (lua_toboolean(ls, idx) != 0);
+    return;
+    }
+  if(t == LUA_TTABLE) {
+    lua_rawgetfield(ls, idx, "persistent");
+    if(!lua_isnil(ls, -1)) {
+      if(lua_type(ls, -1) != LUA_TBOOLEAN)
+        luaL_error(ls, "%s: opts.persistent must be a boolean", fnName);
+      persistent = (lua_toboolean(ls, -1) != 0);
+      }
+    lua_pop(ls, 1);
+
+    lua_rawgetfield(ls, idx, "world");
+    if(!lua_isnil(ls, -1)) {
+      if(lua_type(ls, -1) != LUA_TSTRING)
+        luaL_error(ls, "%s: opts.world must be a string", fnName);
+      world = std::string(detail::checkedText(ls, -1));
+      }
+    lua_pop(ls, 1);
+    return;
+    }
+  luaL_error(ls, "%s: opts must be a table or boolean", fnName);
+  }
+
+void parseWaterPortOpts(lua_State* ls, int idx,
+                        std::optional<bool>& enabled,
+                        std::optional<float>& rate,
+                        std::optional<Vec3f>& flow,
+                        std::optional<float>& radius,
+                        std::optional<bool>& persistent,
+                        std::optional<std::string>& world,
+                        const char* fnName) {
+  const int t = lua_type(ls, idx);
+  if(t == LUA_TBOOLEAN) {
+    persistent = (lua_toboolean(ls, idx) != 0);
+    return;
+    }
+  if(t != LUA_TTABLE)
+    luaL_error(ls, "%s: opts must be a table or boolean", fnName);
+
+  lua_rawgetfield(ls, idx, "enabled");
+  if(!lua_isnil(ls, -1)) {
+    if(lua_type(ls, -1) != LUA_TBOOLEAN)
+      luaL_error(ls, "%s: opts.enabled must be a boolean", fnName);
+    enabled = (lua_toboolean(ls, -1) != 0);
+    }
+  lua_pop(ls, 1);
+
+  lua_rawgetfield(ls, idx, "rate");
+  if(!lua_isnil(ls, -1)) {
+    if(lua_type(ls, -1) != LUA_TNUMBER)
+      luaL_error(ls, "%s: opts.rate must be a number", fnName);
+    rate = float(lua_tonumber(ls, -1));
+    }
+  lua_pop(ls, 1);
+
+  lua_rawgetfield(ls, idx, "flow");
+  if(!lua_isnil(ls, -1)) {
+    Vec3f v{};
+    if(!readVec3TableWater(ls, -1, v))
+      luaL_error(ls, "%s: opts.flow must be a Vec3", fnName);
+    flow = v;
+    }
+  lua_pop(ls, 1);
+
+  lua_rawgetfield(ls, idx, "radius");
+  if(!lua_isnil(ls, -1)) {
+    if(lua_type(ls, -1) != LUA_TNUMBER)
+      luaL_error(ls, "%s: opts.radius must be a number", fnName);
+    radius = float(lua_tonumber(ls, -1));
+    }
+  lua_pop(ls, 1);
+
+  lua_rawgetfield(ls, idx, "persistent");
+  if(!lua_isnil(ls, -1)) {
+    if(lua_type(ls, -1) != LUA_TBOOLEAN)
+      luaL_error(ls, "%s: opts.persistent must be a boolean", fnName);
+    persistent = (lua_toboolean(ls, -1) != 0);
+    }
+  lua_pop(ls, 1);
+
+  lua_rawgetfield(ls, idx, "world");
+  if(!lua_isnil(ls, -1)) {
+    if(lua_type(ls, -1) != LUA_TSTRING)
+      luaL_error(ls, "%s: opts.world must be a string", fnName);
+    world = std::string(detail::checkedText(ls, -1));
+    }
+  lua_pop(ls, 1);
+  }
+
 bool pointInsideZone(const EntityPose& p, const WorldZoneDef& z) noexcept {
   const float dx = p.x - z.center.x;
   const float dy = p.y - z.center.y;
@@ -272,6 +424,103 @@ void ModHost::bindV2QueryGlobals(ModRuntime& mod, lua_State* L) {
     lua_pushboolean(s, npc->isBoss ? 1 : 0);                      lua_setfield(s, -2, "is_boss");
     return 1;
     });
+
+  // query.water_at(pos | x, y, z) -> WaterSample
+  addQueryFn("water_at", [](lua_State* s) -> int {
+    auto* rt = runtimeFromUpvalue(s);
+    Vec3f pos{};
+    if(lua_istable(s, 1)) {
+      if(!readVec3Table(s, 1, pos))
+        luaL_error(s, "query.water_at expects Vec3 {x,y,z} or (x, y, z)");
+      } else {
+      const double x = luaL_checknumber(s, 1);
+      const double y = luaL_checknumber(s, 2);
+      const double z = luaL_checknumber(s, 3);
+      if(!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+        luaL_error(s, "query.water_at expects finite coordinates");
+      pos = Vec3f{float(x), float(y), float(z)};
+      }
+    const WaterQuerySample sample = (rt != nullptr && rt->host->currentWorld != nullptr)
+                                      ? rt->host->currentWorld->waterAt(pos.x, pos.y, pos.z)
+                                      : WaterQuerySample{};
+    lua_newtable(s);
+    lua_pushboolean(s, sample.submerged ? 1 : 0); lua_setfield(s, -2, "submerged");
+    if(sample.hasSurfaceY) {
+      lua_pushnumber(s, double(sample.surfaceY));
+      lua_setfield(s, -2, "surface_y");
+      }
+    lua_pushnumber(s, double(sample.depth));     lua_setfield(s, -2, "depth");
+    pushVec3Table(s, sample.flow);                lua_setfield(s, -2, "flow");
+    lua_pushnumber(s, double(sample.viscosity)); lua_setfield(s, -2, "viscosity");
+    if(!sample.bodyId.empty()) {
+      lua_pushlstring(s, sample.bodyId.data(), sample.bodyId.size());
+      lua_setfield(s, -2, "body_id");
+      }
+    return 1;
+    });
+
+  // query.water_body(body_id) -> WaterBodyState?
+  addQueryFn("water_body", [](lua_State* s) -> int {
+    auto* rt = runtimeFromUpvalue(s);
+    const auto bodyId = detail::checkedText(s, 1);
+    if(rt == nullptr || rt->host->currentWorld == nullptr) {
+      lua_pushnil(s);
+      return 1;
+      }
+    const auto st = rt->host->currentWorld->waterBody(bodyId);
+    if(!st.has_value()) {
+      lua_pushnil(s);
+      return 1;
+      }
+    lua_newtable(s);
+    lua_pushlstring(s, st->id.data(), st->id.size()); lua_setfield(s, -2, "id");
+    const char* shape = waterShapeName(st->shape);
+    lua_pushstring(s, shape);                         lua_setfield(s, -2, "shape");
+    lua_pushnumber(s, double(st->level));             lua_setfield(s, -2, "level");
+    lua_pushnumber(s, double(st->defaultLevel));      lua_setfield(s, -2, "default_level");
+    lua_pushnumber(s, double(st->minLevel));          lua_setfield(s, -2, "min_level");
+    lua_pushnumber(s, double(st->maxLevel));          lua_setfield(s, -2, "max_level");
+    lua_pushnumber(s, double(st->viscosity));         lua_setfield(s, -2, "viscosity");
+    lua_pushnumber(s, double(st->recoveryRate));      lua_setfield(s, -2, "recovery_rate");
+    pushVec3Table(s, st->flow);                       lua_setfield(s, -2, "flow");
+    lua_pushboolean(s, st->persistent ? 1 : 0);       lua_setfield(s, -2, "persistent");
+    return 1;
+    });
+
+  // query.water_source(source_id) -> WaterPortState?
+  addQueryFn("water_source", [](lua_State* s) -> int {
+    auto* rt = runtimeFromUpvalue(s);
+    const auto sourceId = detail::checkedText(s, 1);
+    if(rt == nullptr || rt->host->currentWorld == nullptr) {
+      lua_pushnil(s);
+      return 1;
+      }
+    const auto st = rt->host->currentWorld->waterSource(sourceId);
+    if(!st.has_value()) {
+      lua_pushnil(s);
+      return 1;
+      }
+    pushWaterPortState(s, *st);
+    return 1;
+    });
+
+  // query.water_sink(sink_id) -> WaterPortState?
+  addQueryFn("water_sink", [](lua_State* s) -> int {
+    auto* rt = runtimeFromUpvalue(s);
+    const auto sinkId = detail::checkedText(s, 1);
+    if(rt == nullptr || rt->host->currentWorld == nullptr) {
+      lua_pushnil(s);
+      return 1;
+      }
+    const auto st = rt->host->currentWorld->waterSink(sinkId);
+    if(!st.has_value()) {
+      lua_pushnil(s);
+      return 1;
+      }
+    pushWaterPortState(s, *st);
+    return 1;
+    });
+
   bindEffectsQueryGlobals(mod, L);
   bindEffectsGlobals(mod, L);
   bindStoryQueryGlobals(mod, L);
@@ -419,6 +668,108 @@ void ModHost::bindV2TxMethods(ModRuntime& mod, lua_State* L) {
     lua_pushboolean(ls, 1);
     return 1;
     });
+
+  // tx:set_water_level(body_id, level, opts?)
+  addTxMethod("set_water_level", [](lua_State* ls) -> int {
+    auto* r = runtimeFromUpvalue(ls);
+    if(r == nullptr || r->host->currentTx == nullptr || r->host->inReadOnlyHook)
+      luaL_error(ls, "tx expired");
+    const auto bodyId = detail::checkedText(ls, 2);
+    const double level = luaL_checknumber(ls, 3);
+    std::optional<bool> persistent;
+    std::optional<std::string> world;
+    parseWaterBodyOpts(ls, 4, persistent, world, "set_water_level");
+    r->host->currentTx->addSetWaterLevel(std::string(bodyId), float(level), persistent, std::move(world));
+    lua_pushboolean(ls, 1);
+    return 1;
+    });
+
+  // tx:set_water_flow(body_id, flow, opts?)
+  addTxMethod("set_water_flow", [](lua_State* ls) -> int {
+    auto* r = runtimeFromUpvalue(ls);
+    if(r == nullptr || r->host->currentTx == nullptr || r->host->inReadOnlyHook)
+      luaL_error(ls, "tx expired");
+    const auto bodyId = detail::checkedText(ls, 2);
+    Vec3f flow{};
+    if(!readVec3TableWater(ls, 3, flow))
+      luaL_error(ls, "set_water_flow expects flow {x,y,z}");
+    std::optional<bool> persistent;
+    std::optional<std::string> world;
+    parseWaterBodyOpts(ls, 4, persistent, world, "set_water_flow");
+    r->host->currentTx->addSetWaterFlow(std::string(bodyId), flow, persistent, std::move(world));
+    lua_pushboolean(ls, 1);
+    return 1;
+    });
+
+  // tx:set_water_viscosity(body_id, viscosity, opts?)
+  addTxMethod("set_water_viscosity", [](lua_State* ls) -> int {
+    auto* r = runtimeFromUpvalue(ls);
+    if(r == nullptr || r->host->currentTx == nullptr || r->host->inReadOnlyHook)
+      luaL_error(ls, "tx expired");
+    const auto bodyId = detail::checkedText(ls, 2);
+    const double viscosity = luaL_checknumber(ls, 3);
+    std::optional<bool> persistent;
+    std::optional<std::string> world;
+    parseWaterBodyOpts(ls, 4, persistent, world, "set_water_viscosity");
+    r->host->currentTx->addSetWaterViscosity(std::string(bodyId), float(viscosity), persistent, std::move(world));
+    lua_pushboolean(ls, 1);
+    return 1;
+    });
+
+  // tx:set_water_source(source_id, opts)
+  addTxMethod("set_water_source", [](lua_State* ls) -> int {
+    auto* r = runtimeFromUpvalue(ls);
+    if(r == nullptr || r->host->currentTx == nullptr || r->host->inReadOnlyHook)
+      luaL_error(ls, "tx expired");
+    const auto sourceId = detail::checkedText(ls, 2);
+    std::optional<bool> enabled;
+    std::optional<float> rate;
+    std::optional<Vec3f> flow;
+    std::optional<float> radius;
+    std::optional<bool> persistent;
+    std::optional<std::string> world;
+    parseWaterPortOpts(ls, 3, enabled, rate, flow, radius, persistent, world, "set_water_source");
+    r->host->currentTx->addSetWaterSource(std::string(sourceId), enabled, rate, flow, radius, persistent, std::move(world));
+    lua_pushboolean(ls, 1);
+    return 1;
+    });
+
+  // tx:set_water_sink(sink_id, opts)
+  addTxMethod("set_water_sink", [](lua_State* ls) -> int {
+    auto* r = runtimeFromUpvalue(ls);
+    if(r == nullptr || r->host->currentTx == nullptr || r->host->inReadOnlyHook)
+      luaL_error(ls, "tx expired");
+    const auto sinkId = detail::checkedText(ls, 2);
+    std::optional<bool> enabled;
+    std::optional<float> rate;
+    std::optional<Vec3f> flow;
+    std::optional<float> radius;
+    std::optional<bool> persistent;
+    std::optional<std::string> world;
+    parseWaterPortOpts(ls, 3, enabled, rate, flow, radius, persistent, world, "set_water_sink");
+    r->host->currentTx->addSetWaterSink(std::string(sinkId), enabled, rate, flow, radius, persistent, std::move(world));
+    lua_pushboolean(ls, 1);
+    return 1;
+    });
+
+  // tx:reset_water_body(body_id, world?)
+  addTxMethod("reset_water_body", [](lua_State* ls) -> int {
+    auto* r = runtimeFromUpvalue(ls);
+    if(r == nullptr || r->host->currentTx == nullptr || r->host->inReadOnlyHook)
+      luaL_error(ls, "tx expired");
+    const auto bodyId = detail::checkedText(ls, 2);
+    std::optional<std::string> world;
+    const int wt = lua_type(ls, 3);
+    if(wt != LUA_TNONE && wt != LUA_TNIL) {
+      if(wt != LUA_TSTRING)
+        luaL_error(ls, "reset_water_body: world must be a string");
+      world = std::string(detail::checkedText(ls, 3));
+      }
+    r->host->currentTx->addResetWaterBody(std::string(bodyId), std::move(world));
+    lua_pushboolean(ls, 1);
+    return 1;
+    });
+
   bindEffectsTxMethods(mod, L);
   bindStoryTxMethods(mod, L);
   }

@@ -78,6 +78,21 @@ class GameSession final {
     bool                                   reloadModData(std::string& report);
     bool                                   previewModReload(std::string& report);
 
+    std::string canonicalWorldKey(std::string_view worldRef) const;
+    const std::map<std::string, modkit::WaterOverrideState, std::less<>>& allWaterOverrides() const noexcept {
+      return waterOverrides;
+      }
+    void setAllWaterOverrides(std::map<std::string, modkit::WaterOverrideState, std::less<>> next) {
+      waterOverrides = std::move(next);
+      }
+    const modkit::WaterOverrideState* findWaterOverrides(std::string_view worldRef) const;
+    bool setWaterBodyOverride(std::string_view worldRef, const modkit::WaterBodyOverride& ov);
+    bool setWaterPortOverride(std::string_view worldRef, const modkit::WaterPortOverride& ov);
+    bool resetWaterBodyOverride(std::string_view worldRef, std::string_view bodyId);
+    bool clearWaterBodyOverride(std::string_view worldRef, std::string_view bodyId);
+    void syncActiveWorldWaterOverrides();
+    void applyWaterOverridesForWorld(World& world) const;
+
     Camera*      tryCamera()    { return cam.get(); }
     Camera&      camera();
 
@@ -201,6 +216,9 @@ class GameSession final {
     gtime                          wrldTime;
 
     std::vector<WorldStateStorage> visitedWorlds;
+    std::map<std::string, modkit::WaterOverrideState, std::less<>> waterOverrides;
+    void saveWaterOverrides(SaveArchive& fout) const;
+    void loadWaterOverrides(SaveArchive& fin);
 
     ChWorld                        chWorld;
     std::future<std::shared_ptr<PreparedWorld>> portalFiles;

@@ -2138,17 +2138,24 @@ int main() {
         Society::upsertRelation(simF,5,6,100,+100,+50,0);
         Society::encode(simF,fb);
         const auto lay = Society::featureLayout(w);
+        const auto colIndex = [](const std::vector<std::string>& cols, const char* name) {
+          const auto it = std::find(cols.begin(),cols.end(),name);
+          check(it!=cols.end(),std::string("missing feature column ")+name);
+          return it!=cols.end() ? size_t(it-cols.begin()) : size_t(0);
+          };
         const size_t C = lay.options.size();
+        const size_t affCol  = colIndex(lay.options,"social.rel.aff");
+        const size_t foodCol = colIndex(lay.own,"social.food_stock");
         bool diff = false;
         for(size_t k=0; k<C; ++k)
           if(fb.options[k]!=fb.options[C+k]) diff = true;
-        const float affPos = fb.options[C-4];
-        const float food2  = fb.own[lay.own.size()-4];
+        const float affPos = fb.options[affCol];
+        const float food2  = fb.own[foodCol];
         Society::upsertRelation(simF,5,6,0,-200,0,0); // aff -> -100
         simF.s.social.foodStock[5] = 0;
         Society::encode(simF,fb);
-        const float affNeg = fb.options[C-4];
-        const float food0  = fb.own[lay.own.size()-4];
+        const float affNeg = fb.options[affCol];
+        const float food0  = fb.own[foodCol];
         check(diff && affPos>0.5f && affNeg<-0.5f && food2>food0,
               "encode() must distinguish RespondAccept vs RespondDecline and encode target affinity & foodStock");
 
@@ -2897,8 +2904,87 @@ int main() {
             check(shift.flows[0].orderPaid==bid && shift.flows[5].jobCoinIn==bid && !shift.flows[5].workPay &&
                   ledger.foodCargo[5]==1 && ledger.goodsStock[5]==1 && ledger.merchantFood.at(0)==2,
                   "a stale delivery cannot spend personal cargo or collect a second payment");
-            // One paid hour, one tool and one personal cargo lot. Only initial farming skill varies.
             const auto hireAtBid = uint8_t(Society::HireBase+bid);
+            {
+            // Identical two-shop order book. Only the visible menu and the retention bid vary.
+            auto jobs = town;
+            jobs.fieldShift = jobs.skilledShift = true;
+            jobs.localOffers = Society::LocalOffers::Counter;
+            policy.farmingSkill[market.npcs.id[5]] = 5;
+            policy.farmingSkill[market.npcs.id[6]] = 1;
+            jobs.s.social.gold[1] = 50;
+            Society::detail::onSocialEvent(jobs,0);
+            // A four-portion shelf would cancel the second slot after one master hour.
+            jobs.planDemand = true;
+            jobs.demand[0].target = jobs.demand[1].target = 8;
+            Society::detail::socialOnPlaceChange(jobs,1,jobs.s.place[1],1);
+            jobs.s.place[1] = 1;
+            actAtShop(jobs,sell,hireAtBid);
+            jobs.s.social.fieldTargets[5] = 4;
+            jobs.s.now += 3600;
+            Society::detail::socialOnNeedFilled(jobs,5,field,3600);
+            const auto quotes = [&](Society::Sim& scene) {
+              auto options = bmb;
+              size_t count = 1;
+              Society::detail::appendSocialOptions(scene,5,options,0,count,1,0,false);
+              std::map<uint32_t,int> wages;
+              for(size_t j=1;j<count;++j) {
+                const auto& o = options.menu[j];
+                if(options.mask[j] && o.socialAction==sell && o.payloadSlot>=Society::HireBase &&
+                   o.payloadSlot<=Society::HireMax)
+                  wages[o.targetNpc] = o.goldDelta;
+                }
+              return wages;
+              };
+            auto first = jobs;
+            first.localOffers = Society::LocalOffers::Single;
+            auto nearby = jobs;
+            nearby.localOffers = Society::LocalOffers::Nearby;
+            auto compare = jobs;
+            compare.localOffers = Society::LocalOffers::Compare;
+            auto busy = jobs;
+            busy.counter.relief = 5;
+            busy.counter.reserved = 24;
+            busy.counter.opening = busy.s.now+3600;
+            check(quotes(busy).empty(),"a funded counter duty rules out overlapping work");
+            const auto single = quotes(first), both = quotes(compare), raised = quotes(jobs);
+            check(single.size()==1 && single.count(0) && quotes(nearby)==both &&
+                  both.size()==2 && both.at(0)==bid && both.at(1)==bid &&
+                  raised.size()==2 && raised.at(0)==bid+1 && raised.at(1)==bid &&
+                  jobs.s.social.gold[0]==50-2*bid && jobs.flows[0].orderLocked==2*bid,
+                  "two reachable shops compete for the same worker without spending on a quote");
+            auto empty = jobs;
+            empty.s.social.gold[0] = 0;
+            actAtShop(empty,sell,uint8_t(hireAtBid+1));
+            check(empty.s.social.privateJobs.empty() && empty.flows[5].jobCoinIn==bid &&
+                  empty.flows[0].orderLocked==2*bid,"a stale premium cannot borrow from wage escrow");
+            auto keep = jobs;
+            actAtShop(keep,sell,uint8_t(hireAtBid+1));
+            keep.s.social.fieldTargets[5] = 4;
+            keep.s.now += 3600;
+            Society::detail::socialOnNeedFilled(keep,5,field,3600);
+            check(keep.flows[5].jobCoinIn==2*bid+1 && keep.flows[0].orderLocked==2*bid+1 &&
+                  keep.flows[0].orderPaid==2*bid+1 && keep.s.social.gold[0]==50-2*bid-1,
+                  "one final-slot supplement is funded and paid once");
+            actAtShop(jobs,sell,hireAtBid,5,1);
+            actAtShop(jobs,sell,hireAtBid,5,0);
+            check(jobs.s.social.privateJobs.size()==1 && jobs.s.social.hiredWorker.count(1) &&
+                  jobs.flows[0].orderLocked==2*bid,"switching preserves the first wage without booking both jobs");
+            jobs.s.now += 600;
+            actAtShop(jobs,sell,hireAtBid,6,0);
+            jobs.s.social.fieldTargets[5] = jobs.s.social.fieldTargets[6] = 4;
+            jobs.s.now += 3000;
+            Society::detail::socialOnNeedFilled(jobs,5,field,3600);
+            jobs.s.now += 600;
+            Society::detail::socialOnNeedFilled(jobs,6,field,3600);
+            check(jobs.flows[5].jobCoinIn==2*bid && jobs.flows[6].jobCoinIn==bid &&
+                  jobs.s.social.careers[5].experience==2 && jobs.s.social.careers[6].experience==1 &&
+                  jobs.s.social.merchantFood[0]==6 && jobs.s.social.merchantFood[1]==4 &&
+                  keep.s.social.merchantFood[0]==8 && jobs.flows[0].orderFilled==1 && jobs.flows[1].orderPaid==bid,
+                  "the old shop hires a replacement and experience follows the departing worker");
+            policy.farmingSkill.erase(market.npcs.id[6]);
+            }
+            // One paid hour, one tool and one personal cargo lot. Only initial farming skill varies.
             for(uint8_t skill:{uint8_t(1),uint8_t(5)}) {
               auto farm = town;
               farm.fieldShift = farm.skilledShift = true;
@@ -3328,6 +3414,110 @@ int main() {
           village.s.now += 7*Society::DaySeconds;
           Society::detail::onSocialEvent(village,0);
           check(stock.foodCargo[5]==2 && sales.exportLots==1,"an empty outside purse cannot buy another lot");
+        }
+        {
+          auto port = wMage;
+          port.config.social.supplyOrders = true;
+          port.config.social.merchantTargetFood = 24;
+          const int reserve = port.config.social.merchantTargetFood/4;
+          auto village = Society::makeSim(port,cfg);
+          village.flows.resize(port.npcs.size());
+          village.portTrade = village.portHiring = true;
+          village.exportBudget = Society::Sim::ExportPurse;
+          auto& stock = village.s.social;
+          stock.merchantFood[0] = stock.merchantFood[1] = reserve+4;
+          stock.gold[0] = 50;
+          const auto day = [&](Society::Sim& town, int d) {
+            town.s.now = port.startTime()+d*Society::DaySeconds;
+            Society::detail::onSocialEvent(town,0);
+            };
+          auto last = village;
+          last.traceMarket = true;
+          last.traders[0].coins = 10;
+          last.exportBudget = 310;
+          day(last,6);
+          last.s.social.merchantFood[0] = reserve;
+          day(last,7);
+          check(std::count_if(last.marketObservations.begin(),last.marketObservations.end(),[](const auto& m) {
+                  return std::string_view(m.kind)=="port_expire";
+                })==1 && last.traders[0].coins==10,"only funded lots can expire on a missed sale");
+          auto hiring = village;
+          hiring.s.social.merchantFood[0] = reserve;
+          const auto wage = Society::goodsPrice(hiring,0);
+          auto unfunded = hiring;
+          unfunded.s.social.gold[0] = 2*wage-1;
+          day(unfunded,6);
+          check(!unfunded.flows[0].orderLocked && unfunded.s.social.gold[0]==2*wage-1,
+                "a future shipment cannot fund missing wages");
+          auto backed = hiring;
+          backed.portAdvance = backed.fieldShift = true;
+          auto& ledger = backed.s.social;
+          ledger.gold[0] = wage-1;
+          day(backed,6);
+          const int advance = wage+1;
+          check(ledger.supply.at(0).remaining==2 && !ledger.gold[0] && backed.flows[0].portAdvanced==advance &&
+                backed.traders[0].coins==300-advance && backed.exportBudget==Society::Sim::ExportPurse-advance,
+                "the port buyer advances only the two-wage shortfall into escrow");
+          auto idle = backed;
+          day(idle,7);
+          check(idle.flows[0].portReturned==advance && !idle.flows[0].portOffset && !idle.flows[0].portLoss &&
+                idle.traders[0].coins==300 && idle.exportBudget==Society::Sim::ExportPurse &&
+                idle.s.social.gold[0]==wage-1 && !idle.s.social.supply.at(0).remaining,
+                "unused escrow returns the advance and the shop's own contribution");
+          Society::detail::socialOnPlaceChange(backed,5,backed.s.place[5],backed.s.place[0]);
+          backed.s.place[5] = backed.s.place[0];
+          backed.s.batch = bmb;
+          backed.s.batch.menu[0].point = backed.s.place[0];
+          backed.s.batch.menu[0].socialAction = Society::SocialAction::TradeSellGoods;
+          backed.s.batch.menu[0].payloadSlot = uint8_t(Society::HireBase+wage);
+          Society::act(backed,{&bmc,1});
+          backed.s.now += 3600;
+          Society::detail::socialOnNeedFilled(backed,5,crop,3600);
+          check(backed.flows[5].jobCoinIn==wage && ledger.merchantFood[0]==reserve+2 &&
+                ledger.supply.at(0).remaining==1,"a single paid shift leaves one wage unspent");
+          auto departed = backed;
+          Society::syncActor(departed,0,{1,true});
+          day(departed,7);
+          check(departed.flows[0].portReturned==wage && departed.flows[0].portLoss==1 &&
+                !departed.portOutstanding && departed.flows[5].jobCoinIn==wage && departed.traders[0].coins==299,
+                "a departed seller releases unused escrow and the trader absorbs only earned wages");
+          for(bool late:{false,true}) {
+            auto settled = backed;
+            day(settled,late ? 8 : 7);
+            const auto& flow = settled.flows[0];
+            const int cost = late ? 1 : 10;
+            check(flow.portReturned==wage && flow.portOffset==int(!late) && flow.portLoss==int(late) &&
+                  settled.s.social.gold[0]==(late ? 0 : 9) && settled.traders[0].coins==300-cost &&
+                  settled.exportBudget==Society::Sim::ExportPurse-cost && !settled.s.social.supply.at(0).remaining,
+                  "refund the buyer first, then offset the spent coin against the sale or charge it as a loss");
+            }
+          day(hiring,6);
+          check(hiring.s.social.supply.at(0).remaining==2 && hiring.flows[0].orderLocked==2*wage &&
+                hiring.s.social.gold[0]==50-2*wage,"a port shortfall locks two wages from the shop wallet");
+          day(village,6);
+          check(village.portShop==0 && stock.gold[0]==50 && !village.flows[0].orderLocked,
+                "a stocked port shop can accept an order without hiring or advance payment");
+          for(int surplus:{1,3,4}) {
+            auto pickup = village;
+            auto& seller = pickup.s.social;
+            seller.merchantFood[0] = reserve+surplus;
+            day(pickup,7);
+            const int lots = surplus/2;
+            const int paid = lots==2 ? 19 : lots*10;
+            check(pickup.portShop==Society::NoNpc && pickup.flows[0].portLots==lots &&
+                  pickup.flows[0].exportRevenue==paid && seller.merchantFood[0]==reserve+surplus-2*lots &&
+                  seller.gold[0]==50+paid && pickup.exportBudget==Society::Sim::ExportPurse-paid &&
+                  pickup.traders[0].coins==300-paid && pickup.traders[0].lots==lots && pickup.traders[1].coins==300,
+                  "the first trader pays only for whole pairs above the local reserve");
+            }
+          day(village,8);
+          check(village.portShop==Society::NoNpc && !village.flows[0].portLots && stock.merchantFood[0]==reserve+4 &&
+                stock.gold[0]==50 && village.exportBudget==Society::Sim::ExportPurse,
+                "missing a pickup releases the order without a late transfer");
+          day(village,13);
+          day(village,14);
+          check(village.traders[0].coins==300 && village.traders[1].lots==2 && village.traders[1].coins==281,
+                "the next week's shipment draws on the second trader's own purse");
         }
         {
           auto village = Society::makeSim(wMage,cfg);
@@ -4028,6 +4218,24 @@ int main() {
               s.flags[i] = 0;
               }
             s.now = 8*3600;
+            for(bool rotate:{false,true}) {
+              auto daily = booth;
+              daily.s.social.treasuryGold = 48;
+              Society::detail::planCounter(daily,1,2,rotate);
+              daily.s.now = daily.counter.opening;
+              Society::detail::creditCounter(daily,daily.s.now+4*3600);
+              daily.s.now = Society::DaySeconds+8*3600;
+              if(rotate) {
+                auto fallback = daily;
+                fallback.s.flags[first-1] |= Society::Absent;
+                Society::detail::planCounter(fallback,1,1,true);
+                check(fallback.counter.relief==first,"rotation falls back to the available incumbent");
+                }
+              Society::detail::planCounter(daily,1,1,rotate);
+              check(daily.counter.relief==(rotate ? first-1 : first) && daily.counter.reserved==24 &&
+                    !daily.s.social.treasuryGold && daily.flows[first].shiftPay==24,
+                    "daily rotation changes the next offer without changing funding or earned pay");
+              }
             ss.treasuryGold = 167;
             Society::detail::planCounter(booth,7,7);
             check(!c.reserved && c.relief==Society::NoNpc,"no unfunded weekly contract");

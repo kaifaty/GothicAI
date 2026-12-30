@@ -1,0 +1,11 @@
+{
+  "placements": [
+    {
+      "id": "sluice_demo:cargo_crate_placement",
+      "world_id": "sluice_demo:sluice_valley",
+      "kind": "item",
+      "archetype_id": "sluice_demo:cargo_crate",
+      "pos": [0, 30, 200]
+    }
+  ]
+}

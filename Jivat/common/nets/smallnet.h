@@ -32,6 +32,15 @@ struct Linear final {
   };
 
 std::vector<float> linear(const float* input, const Linear& layer, bool relu = false);
+void linear(const float* input, float* output, const Linear& layer, bool relu = false);
+void linearBatch(const float* const* inputs, float* const* outputs, size_t count,
+                 const Linear& layer, bool relu = false);
+float dot(const float* left, const float* right, size_t size) noexcept;
+void layerNorm(const float* input, float* output, const float* gamma, const float* beta,
+               size_t size, float eps = 1e-5f) noexcept;
+void minGruStep(const float* input, float* hidden, const Linear& gateZ, const Linear& candH,
+                float* scratch2xH);
+const char* simdBackendName() noexcept;
 float sigmoid(float value);
 // PyTorch GRUCell: reset/update/new, with the hidden new-gate bias inside reset.
 std::vector<float> gruCell(const float* input, const std::vector<float>& hidden,

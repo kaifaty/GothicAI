@@ -1,0 +1,850 @@
+# Somebody falls and gets up in a tight place (#2401): on the open floor, beside a wall, over the edge of a step, under a
+# canopy at 130 cm and shut in a box 100 cm high. Each on the face and on the back. The canopy and the box come when the
+# body rests, the wall and the step stand there before the fall. `getup_room` in events.jsonl gives how they lay, where they
+# stood up, how far aside, how deep in a box they were, the feet and the first steps, the damage and the second faints.
+# Four cases are shot every 100 ms on the rise (`-r00`...). A box opens after 2 s, or after 5 s, when they have got up as
+# they could. `-loaded`: the one who lies is saved and loaded first. The hero does the open floor, the wall and the canopy
+# too. A new game in NEWWORLD.ZEN.
+# @timeout 1200
+seed 24010
+cheat god
+set time 12 0
+release all
+overlay off
+ragdoll on
+living on
+view nopfx
+
+label open-front
+release all
+watch player
+clear 3000
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 500
+clear 3000
+arc SLD_815_SOELDNER 1 400 0
+freeze SLD_815_SOELDNER
+stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
+wait 600
+watch SLD_815_SOELDNER
+cam follow 480 260 300
+getup-room stand open front SLD_815_SOELDNER
+wait 500
+cam hold
+down SLD_815_SOELDNER ko
+getup-room topple
+waitragdoll SLD_815_SOELDNER sleep 12000
+shot open-front-lies
+getup-room rise
+standup SLD_815_SOELDNER
+wait 700
+shot open-front-rises
+waitragdoll SLD_815_SOELDNER getup 12000
+wait 4000
+shot open-front-up
+getup-room walk
+wait 300
+shot open-front-walks
+wait 900
+getup-room check open-front
+
+label wall-front
+release all
+watch player
+clear 3000
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 500
+clear 3000
+arc SLD_815_SOELDNER 1 400 0
+freeze SLD_815_SOELDNER
+stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
+wait 600
+watch SLD_815_SOELDNER
+cam follow 480 260 300
+getup-room stand wall front SLD_815_SOELDNER
+wait 500
+cam hold
+down SLD_815_SOELDNER ko
+getup-room topple
+waitragdoll SLD_815_SOELDNER sleep 12000
+shot wall-front-lies
+getup-room rise
+standup SLD_815_SOELDNER
+shot wall-front-r00
+wait 100
+shot wall-front-r01
+wait 100
+shot wall-front-r02
+wait 100
+shot wall-front-r03
+wait 100
+shot wall-front-r04
+wait 100
+shot wall-front-r05
+wait 100
+shot wall-front-r06
+wait 100
+shot wall-front-r07
+wait 100
+shot wall-front-r08
+wait 100
+shot wall-front-r09
+wait 100
+shot wall-front-r10
+wait 100
+shot wall-front-r11
+wait 100
+shot wall-front-r12
+wait 100
+shot wall-front-r13
+wait 100
+shot wall-front-r14
+wait 100
+shot wall-front-r15
+wait 100
+shot wall-front-r16
+wait 100
+shot wall-front-r17
+wait 100
+shot wall-front-r18
+wait 100
+shot wall-front-r19
+wait 100
+shot wall-front-r20
+wait 100
+shot wall-front-r21
+wait 100
+shot wall-front-r22
+wait 100
+shot wall-front-r23
+wait 100
+shot wall-front-r24
+wait 100
+shot wall-front-r25
+wait 100
+shot wall-front-r26
+wait 100
+shot wall-front-r27
+wait 100
+shot wall-front-r28
+wait 100
+shot wall-front-r29
+wait 100
+shot wall-front-r30
+wait 100
+shot wall-front-r31
+wait 100
+waitragdoll SLD_815_SOELDNER getup 12000
+wait 1500
+shot wall-front-up
+getup-room walk
+wait 300
+shot wall-front-walks
+wait 900
+getup-room check wall-front
+
+label step-front
+release all
+watch player
+clear 3000
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 500
+clear 3000
+arc SLD_815_SOELDNER 1 400 0
+freeze SLD_815_SOELDNER
+stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
+wait 600
+watch SLD_815_SOELDNER
+cam follow 480 260 300
+getup-room stand step front SLD_815_SOELDNER
+wait 500
+cam hold
+down SLD_815_SOELDNER ko
+getup-room topple
+waitragdoll SLD_815_SOELDNER sleep 12000
+shot step-front-lies
+getup-room rise
+standup SLD_815_SOELDNER
+wait 700
+shot step-front-rises
+waitragdoll SLD_815_SOELDNER getup 12000
+wait 4000
+shot step-front-up
+getup-room walk
+wait 300
+shot step-front-walks
+wait 900
+getup-room check step-front
+
+label canopy-front
+release all
+watch player
+clear 3000
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 500
+clear 3000
+arc SLD_815_SOELDNER 1 400 0
+freeze SLD_815_SOELDNER
+stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
+wait 600
+watch SLD_815_SOELDNER
+cam follow 480 260 300
+getup-room stand canopy front SLD_815_SOELDNER
+wait 500
+cam hold
+down SLD_815_SOELDNER ko
+getup-room topple
+waitragdoll SLD_815_SOELDNER sleep 12000
+getup-room close
+wait 200
+shot canopy-front-lies
+getup-room rise
+standup SLD_815_SOELDNER
+shot canopy-front-r00
+wait 100
+shot canopy-front-r01
+wait 100
+shot canopy-front-r02
+wait 100
+shot canopy-front-r03
+wait 100
+shot canopy-front-r04
+wait 100
+shot canopy-front-r05
+wait 100
+shot canopy-front-r06
+wait 100
+shot canopy-front-r07
+wait 100
+shot canopy-front-r08
+wait 100
+shot canopy-front-r09
+wait 100
+shot canopy-front-r10
+wait 100
+shot canopy-front-r11
+wait 100
+shot canopy-front-r12
+wait 100
+shot canopy-front-r13
+wait 100
+shot canopy-front-r14
+wait 100
+shot canopy-front-r15
+wait 100
+shot canopy-front-r16
+wait 100
+shot canopy-front-r17
+wait 100
+shot canopy-front-r18
+wait 100
+shot canopy-front-r19
+wait 100
+shot canopy-front-r20
+wait 100
+shot canopy-front-r21
+wait 100
+shot canopy-front-r22
+wait 100
+shot canopy-front-r23
+wait 100
+shot canopy-front-r24
+wait 100
+shot canopy-front-r25
+wait 100
+shot canopy-front-r26
+wait 100
+shot canopy-front-r27
+wait 100
+shot canopy-front-r28
+wait 100
+shot canopy-front-r29
+wait 100
+shot canopy-front-r30
+wait 100
+shot canopy-front-r31
+wait 100
+waitragdoll SLD_815_SOELDNER getup 12000
+wait 1500
+shot canopy-front-up
+getup-room walk
+wait 300
+shot canopy-front-walks
+wait 900
+getup-room check canopy-front
+
+label shut-front
+release all
+watch player
+clear 3000
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 500
+clear 3000
+arc SLD_815_SOELDNER 1 400 0
+freeze SLD_815_SOELDNER
+stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
+wait 600
+watch SLD_815_SOELDNER
+cam follow 480 260 300
+getup-room stand shut front SLD_815_SOELDNER
+wait 500
+cam hold
+down SLD_815_SOELDNER ko
+getup-room topple
+waitragdoll SLD_815_SOELDNER sleep 12000
+getup-room close
+wait 200
+shot shut-front-lies
+getup-room rise
+standup SLD_815_SOELDNER
+wait 2000
+getup-room lies shut-front-shut
+getup-room open
+wait 700
+shot shut-front-rises
+waitragdoll SLD_815_SOELDNER getup 12000
+wait 4000
+shot shut-front-up
+getup-room walk
+wait 300
+shot shut-front-walks
+wait 900
+getup-room check shut-front
+
+label open-back
+release all
+watch player
+clear 3000
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 500
+clear 3000
+arc SLD_815_SOELDNER 1 400 0
+freeze SLD_815_SOELDNER
+stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
+wait 600
+watch SLD_815_SOELDNER
+cam follow 480 260 300
+getup-room stand open back SLD_815_SOELDNER
+wait 500
+cam hold
+down SLD_815_SOELDNER ko
+getup-room topple
+waitragdoll SLD_815_SOELDNER sleep 12000
+shot open-back-lies
+getup-room rise
+standup SLD_815_SOELDNER
+wait 700
+shot open-back-rises
+waitragdoll SLD_815_SOELDNER getup 12000
+wait 4000
+shot open-back-up
+getup-room walk
+wait 300
+shot open-back-walks
+wait 900
+getup-room check open-back
+
+label wall-back
+release all
+watch player
+clear 3000
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 500
+clear 3000
+arc SLD_815_SOELDNER 1 400 0
+freeze SLD_815_SOELDNER
+stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
+wait 600
+watch SLD_815_SOELDNER
+cam follow 480 260 300
+getup-room stand wall back SLD_815_SOELDNER
+wait 500
+cam hold
+down SLD_815_SOELDNER ko
+getup-room topple
+waitragdoll SLD_815_SOELDNER sleep 12000
+shot wall-back-lies
+getup-room rise
+standup SLD_815_SOELDNER
+wait 700
+shot wall-back-rises
+waitragdoll SLD_815_SOELDNER getup 12000
+wait 4000
+shot wall-back-up
+getup-room walk
+wait 300
+shot wall-back-walks
+wait 900
+getup-room check wall-back
+
+label step-back
+release all
+watch player
+clear 3000
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 500
+clear 3000
+arc SLD_815_SOELDNER 1 400 0
+freeze SLD_815_SOELDNER
+stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
+wait 600
+watch SLD_815_SOELDNER
+cam follow 480 260 300
+getup-room stand step back SLD_815_SOELDNER
+wait 500
+cam hold
+down SLD_815_SOELDNER ko
+getup-room topple
+waitragdoll SLD_815_SOELDNER sleep 12000
+shot step-back-lies
+getup-room rise
+standup SLD_815_SOELDNER
+shot step-back-r00
+wait 100
+shot step-back-r01
+wait 100
+shot step-back-r02
+wait 100
+shot step-back-r03
+wait 100
+shot step-back-r04
+wait 100
+shot step-back-r05
+wait 100
+shot step-back-r06
+wait 100
+shot step-back-r07
+wait 100
+shot step-back-r08
+wait 100
+shot step-back-r09
+wait 100
+shot step-back-r10
+wait 100
+shot step-back-r11
+wait 100
+shot step-back-r12
+wait 100
+shot step-back-r13
+wait 100
+shot step-back-r14
+wait 100
+shot step-back-r15
+wait 100
+shot step-back-r16
+wait 100
+shot step-back-r17
+wait 100
+shot step-back-r18
+wait 100
+shot step-back-r19
+wait 100
+shot step-back-r20
+wait 100
+shot step-back-r21
+wait 100
+shot step-back-r22
+wait 100
+shot step-back-r23
+wait 100
+shot step-back-r24
+wait 100
+shot step-back-r25
+wait 100
+shot step-back-r26
+wait 100
+shot step-back-r27
+wait 100
+shot step-back-r28
+wait 100
+shot step-back-r29
+wait 100
+shot step-back-r30
+wait 100
+shot step-back-r31
+wait 100
+waitragdoll SLD_815_SOELDNER getup 12000
+wait 1500
+shot step-back-up
+getup-room walk
+wait 300
+shot step-back-walks
+wait 900
+getup-room check step-back
+
+label canopy-back
+release all
+watch player
+clear 3000
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 500
+clear 3000
+arc SLD_815_SOELDNER 1 400 0
+freeze SLD_815_SOELDNER
+stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
+wait 600
+watch SLD_815_SOELDNER
+cam follow 480 260 300
+getup-room stand canopy back SLD_815_SOELDNER
+wait 500
+cam hold
+down SLD_815_SOELDNER ko
+getup-room topple
+waitragdoll SLD_815_SOELDNER sleep 12000
+getup-room close
+wait 200
+shot canopy-back-lies
+getup-room rise
+standup SLD_815_SOELDNER
+wait 700
+shot canopy-back-rises
+waitragdoll SLD_815_SOELDNER getup 12000
+wait 4000
+shot canopy-back-up
+getup-room walk
+wait 300
+shot canopy-back-walks
+wait 900
+getup-room check canopy-back
+
+label shut-back
+release all
+watch player
+clear 3000
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 500
+clear 3000
+arc SLD_815_SOELDNER 1 400 0
+freeze SLD_815_SOELDNER
+stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
+wait 600
+watch SLD_815_SOELDNER
+cam follow 480 260 300
+getup-room stand shut back SLD_815_SOELDNER
+wait 500
+cam hold
+down SLD_815_SOELDNER ko
+getup-room topple
+waitragdoll SLD_815_SOELDNER sleep 12000
+getup-room close
+wait 200
+shot shut-back-lies
+getup-room rise
+standup SLD_815_SOELDNER
+wait 2000
+getup-room lies shut-back-shut
+getup-room open
+wait 700
+shot shut-back-rises
+waitragdoll SLD_815_SOELDNER getup 12000
+wait 4000
+shot shut-back-up
+getup-room walk
+wait 300
+shot shut-back-walks
+wait 900
+getup-room check shut-back
+
+label shut-late
+release all
+watch player
+clear 3000
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 500
+clear 3000
+arc SLD_815_SOELDNER 1 400 0
+freeze SLD_815_SOELDNER
+stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
+wait 600
+watch SLD_815_SOELDNER
+cam follow 480 260 300
+getup-room stand shut front SLD_815_SOELDNER
+wait 500
+cam hold
+down SLD_815_SOELDNER ko
+getup-room topple
+waitragdoll SLD_815_SOELDNER sleep 12000
+getup-room close
+wait 200
+shot shut-late-lies
+getup-room rise
+standup SLD_815_SOELDNER
+wait 5000
+shot shut-late-shut
+getup-room open
+wait 700
+shot shut-late-rises
+waitragdoll SLD_815_SOELDNER getup 12000
+wait 4000
+shot shut-late-up
+getup-room walk
+wait 300
+shot shut-late-walks
+wait 900
+getup-room check shut-late
+
+label open-loaded
+release all
+watch player
+clear 3000
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 500
+clear 3000
+arc SLD_815_SOELDNER 1 400 0
+freeze SLD_815_SOELDNER
+stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
+wait 600
+watch SLD_815_SOELDNER
+cam follow 480 260 300
+getup-room stand open front SLD_815_SOELDNER
+wait 500
+cam hold
+down SLD_815_SOELDNER ko
+getup-room topple
+waitragdoll SLD_815_SOELDNER sleep 12000
+ragdoll save watched open-loaded
+ragdoll restore watched open-loaded
+wait 200
+shot open-loaded-lies
+getup-room rise
+standup SLD_815_SOELDNER
+wait 700
+shot open-loaded-rises
+waitragdoll SLD_815_SOELDNER getup 12000
+wait 4000
+shot open-loaded-up
+getup-room walk
+wait 300
+shot open-loaded-walks
+wait 900
+getup-room check open-loaded
+
+label wall-loaded
+release all
+watch player
+clear 3000
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 500
+clear 3000
+arc SLD_815_SOELDNER 1 400 0
+freeze SLD_815_SOELDNER
+stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
+wait 600
+watch SLD_815_SOELDNER
+cam follow 480 260 300
+getup-room stand wall front SLD_815_SOELDNER
+wait 500
+cam hold
+down SLD_815_SOELDNER ko
+getup-room topple
+waitragdoll SLD_815_SOELDNER sleep 12000
+ragdoll save watched wall-loaded
+ragdoll restore watched wall-loaded
+wait 200
+shot wall-loaded-lies
+getup-room rise
+standup SLD_815_SOELDNER
+wait 700
+shot wall-loaded-rises
+waitragdoll SLD_815_SOELDNER getup 12000
+wait 4000
+shot wall-loaded-up
+getup-room walk
+wait 300
+shot wall-loaded-walks
+wait 900
+getup-room check wall-loaded
+
+label canopy-loaded
+release all
+watch player
+clear 3000
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 500
+clear 3000
+arc SLD_815_SOELDNER 1 400 0
+freeze SLD_815_SOELDNER
+stats npc SLD_815_SOELDNER hpmax 100000 hp 100000
+wait 600
+watch SLD_815_SOELDNER
+cam follow 480 260 300
+getup-room stand canopy front SLD_815_SOELDNER
+wait 500
+cam hold
+down SLD_815_SOELDNER ko
+getup-room topple
+waitragdoll SLD_815_SOELDNER sleep 12000
+getup-room close
+wait 200
+ragdoll save watched canopy-loaded
+ragdoll restore watched canopy-loaded
+wait 200
+shot canopy-loaded-lies
+getup-room rise
+standup SLD_815_SOELDNER
+wait 700
+shot canopy-loaded-rises
+waitragdoll SLD_815_SOELDNER getup 12000
+wait 4000
+shot canopy-loaded-up
+getup-room walk
+wait 300
+shot canopy-loaded-walks
+wait 900
+getup-room check canopy-loaded
+
+label hero-open
+release all
+watch player
+clear 3000
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 500
+clear 3000
+wait 600
+watch player
+cam follow 480 260 300
+getup-room stand open front player
+wait 500
+cam hold
+down player ko
+getup-room topple
+waitragdoll player sleep 12000
+shot hero-open-lies
+getup-room rise
+standup player
+wait 700
+shot hero-open-rises
+waitragdoll player getup 12000
+wait 4000
+shot hero-open-up
+getup-room walk
+wait 300
+shot hero-open-walks
+wait 900
+getup-room check hero-open
+
+label hero-wall
+release all
+watch player
+clear 3000
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 500
+clear 3000
+wait 600
+watch player
+cam follow 480 260 300
+getup-room stand wall front player
+wait 500
+cam hold
+down player ko
+getup-room topple
+waitragdoll player sleep 12000
+shot hero-wall-lies
+getup-room rise
+standup player
+shot hero-wall-r00
+wait 100
+shot hero-wall-r01
+wait 100
+shot hero-wall-r02
+wait 100
+shot hero-wall-r03
+wait 100
+shot hero-wall-r04
+wait 100
+shot hero-wall-r05
+wait 100
+shot hero-wall-r06
+wait 100
+shot hero-wall-r07
+wait 100
+shot hero-wall-r08
+wait 100
+shot hero-wall-r09
+wait 100
+shot hero-wall-r10
+wait 100
+shot hero-wall-r11
+wait 100
+shot hero-wall-r12
+wait 100
+shot hero-wall-r13
+wait 100
+shot hero-wall-r14
+wait 100
+shot hero-wall-r15
+wait 100
+shot hero-wall-r16
+wait 100
+shot hero-wall-r17
+wait 100
+shot hero-wall-r18
+wait 100
+shot hero-wall-r19
+wait 100
+shot hero-wall-r20
+wait 100
+shot hero-wall-r21
+wait 100
+shot hero-wall-r22
+wait 100
+shot hero-wall-r23
+wait 100
+shot hero-wall-r24
+wait 100
+shot hero-wall-r25
+wait 100
+shot hero-wall-r26
+wait 100
+shot hero-wall-r27
+wait 100
+shot hero-wall-r28
+wait 100
+shot hero-wall-r29
+wait 100
+shot hero-wall-r30
+wait 100
+shot hero-wall-r31
+wait 100
+waitragdoll player getup 12000
+wait 1500
+shot hero-wall-up
+getup-room walk
+wait 300
+shot hero-wall-walks
+wait 900
+getup-room check hero-wall
+
+label hero-canopy
+release all
+watch player
+clear 3000
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 500
+clear 3000
+wait 600
+watch player
+cam follow 480 260 300
+getup-room stand canopy front player
+wait 500
+cam hold
+down player ko
+getup-room topple
+waitragdoll player sleep 12000
+getup-room close
+wait 200
+shot hero-canopy-lies
+getup-room rise
+standup player
+wait 700
+shot hero-canopy-rises
+waitragdoll player getup 12000
+wait 4000
+shot hero-canopy-up
+getup-room walk
+wait 300
+shot hero-canopy-walks
+wait 900
+getup-room check hero-canopy
+
+getup-room verdict

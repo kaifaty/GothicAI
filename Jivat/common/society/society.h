@@ -773,11 +773,14 @@ struct DecisionBatch {
   void   clear() { npc.clear(); cause.clear(); count.clear(); menu.clear(); mask.clear(); own.clear(); options.clear(); }
   };
 
-constexpr uint32_t FeatureVersion = 1;
+constexpr uint32_t FeatureVersion = 2;
 
 struct FeatureLayout {
   size_t                   stride = MenuSize;
-  std::vector<std::string> own, options; // names in tensor order, including columns from the world's config
+  size_t                   selfDim = 0;    // prefix of own[]: x_self
+  size_t                   ctxDim = 0;     // middle slice of own[]: x_ctx
+  size_t                   personaDim = 0; // suffix of own[]: x_persona (scales.size())
+  std::vector<std::string> own, options;   // selfDim + ctxDim + personaDim == own.size()
   };
 
 FeatureLayout featureLayout(const World& world);
@@ -929,6 +932,7 @@ struct State {
   std::vector<uint8_t>  routineWait;   // 1: doing a kind's state at its entry's point, every place full of the routine's
                                        // users; it takes one as it goes free
   std::vector<SimTime>  forecastFor;   // the start of the anchor entry a forecast decision was asked for, NoSimTime none
+  std::vector<SimTime>  lastDecisionAt;// per-NPC time of the last settled decision, NoSimTime when none yet
   std::vector<uint32_t> asked;         // NPCs with `want`, in the order asked
   DecisionBatch         batch;         // the rows handed out and not answered yet
   uint64_t              decisions = 0;
@@ -1366,10 +1370,19 @@ struct ShopDemand {
     }
   };
 
+enum class LocalOffers { First, Single, Nearby, Compare, Counter };
+
 struct Sim {
   bool trackDemand=false, planDemand=false;
   std::map<uint32_t,ShopDemand> demand;
   std::vector<DemandDay> demandLog;
+  struct PortTrader {
+    int coins=300, lots=0;
+    };
+  std::array<PortTrader,2> traders{};
+  bool portTrade=false, portHiring=false, portAdvance=false;
+  int portOutstanding=0; // Single visiting buyer's advance, net of returned escrow.
+  uint32_t portShop=NoNpc, nextPortShop=0;
   bool advanceExport=false, keepExportLot=true;
   Time exportDue=0;
   std::map<uint32_t,int> exportOrders; // One lot per producer. Bids encumber the purse until pickup.
@@ -1379,6 +1392,12 @@ struct Sim {
   bool fieldShift=false; // Village trial: the shop owns the output of a paid field hour.
   bool skilledShift=false;
   bool mentoring=false;
+  LocalOffers localOffers=LocalOffers::First;
+  struct Renewal {
+    uint32_t worker;
+    bool quoted=false;
+    };
+  std::map<uint32_t,Renewal> renewals; // shop -> successful first hire on the current two-slot order
   std::map<std::pair<uint32_t,uint32_t>,uint32_t> fieldWork; // employer and field -> unfinished lot
   bool matchedPay=false;
   uint8_t shiftRations=0;

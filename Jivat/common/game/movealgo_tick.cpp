@@ -52,6 +52,12 @@ void MoveAlgo::applyWaterFlow(LegacyTickCtx& ctx) {
   const float level = wet ? waterRay(ctx.pos0) : -std::numeric_limits<float>::infinity();
   const float immersed = ctx.state==InWater ? std::clamp(level-ctx.pos0.y,0.f,chest) : chest;
   const auto wFlow = npc.world().physic()->waterVelocityAt(ctx.pos0 + Tempest::Vec3(0, immersed, 0), level);
+  const float visc = std::max(0.f, wFlow.viscosity);
+  if(wet && visc > 1.f) {
+    const float viscSpeedScale = std::max(0.2f, 1.f / (1.f + 0.35f * (visc - 1.f)));
+    ctx.dp.x *= viscSpeedScale;
+    ctx.dp.z *= viscSpeedScale;
+    }
   if(wFlow.velocityMs.quadLength()<=1e-4f)
     return;
 
@@ -142,7 +148,8 @@ MoveAlgo::TickStep MoveAlgo::tryLegacyStationaryFastPath(const LegacyTickCtx& ct
        std::fabs(cache.x-pos1.x)<=eps && std::fabs(cache.y-pos1.y)<=eps && std::fabs(cache.z-pos1.z)<=eps &&
        std::fabs(cacheW.x-pos1.x)<=eps && std::fabs(cacheW.y-pos1.y)<=eps && std::fabs(cacheW.z-pos1.z)<=eps &&
        cache.hasCol && !std::isfinite(cacheW.wdepth) && !canFlyOverWater() &&
-       cacheW.streamedEpoch==npc.world().physic()->streamedGeometryEpoch()) {
+       cacheW.streamedEpoch==npc.world().physic()->streamedGeometryEpoch() &&
+       cacheW.liveRevision==npc.world().physic()->waterRevision(pos1)) {
       const float ground = cache.v.y;
       if(ctx.dp==Tempest::Vec3() && ctx.pos0.y==ground)
         return TickStep::ReturnFalse;

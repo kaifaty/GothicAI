@@ -68,7 +68,7 @@ The owner accepted `regional-52` as a staging baseline with the frame
 budget exceptions and the 24 unresolved original contacts described
 below. No installation or feed change. Keep the twelve [original
 exclusions](staging.md) and retain the original snow for
-`OW_ICEDRAGON_MOUNTAIN_02.TGA` through `_06.TGA` pending #3140.
+`OW_ICEDRAGON_MOUNTAIN_02.TGA` through `_06.TGA` as decided in #3140.
 This leaves 52 new rock keys. The local pre-cook snapshot is
 `~/.local/share/gothic-ai/relief2938/2947/accepted/`. Use the cook
 steps above on a copy before launching it.
@@ -239,3 +239,20 @@ beige. A dark triangular patch remains at its base. The ice control
 shows a much brighter wedge and conspicuous vertical streaks on the
 side face. No large open seam is visible in the paired views. Endpoints
 cannot rule out transient popping. Keep the snow treatment under #3140.
+
+### Artistic review outcome (#3137)
+
+Keep the same regional-52 staging files and material index. The art pass
+did not replace any installed asset. These decisions are specific to
+the sampled sites.
+
+| Site | Retained result and limitation |
+|---|---|
+| [Akil](akil.md#accepted-layout-and-rollback-3138) | Accept the repeated motif at 11.5 m. The [hybrid](rock-budget.md) retains the distant straight edge and has residual support errors. |
+| [Khorinis transitions](khorinis.md) | Keep the 4 cm arch correction, road supports, waterfall and soil contacts. |
+| [Valley of Mines](valley.md) | Keep the five original snow keys. The local correction did not resolve the side view. |
+| [Jharkendar](canyon.md) | Keep the current canyon materials and temple UVs. The alternative added a common fold. |
+
+The [independent rock](rock-budget.md) is an offline reference for new
+content. No bulk migration, additional runtime path or performance claim
+follows from this review.

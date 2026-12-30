@@ -15,6 +15,7 @@ is in `functions`), `["cases", guard, value, ...]` (the first true guard picks t
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -24,6 +25,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import Any
 
 from gothic_ai.gamedata import base, script_symbol
 
@@ -105,13 +107,201 @@ class Var:
     others: set[str]  # other script functions that write it (ZS_DEAD, B_KAPITELWECHSEL...)
 
 
+_MISSING = object()
+_TRACKED_FIELDS = ("nodes", "quests", "vars")
+
+
+class _TrackedDict(dict):
+    """dict subclass that bumps a generation counter on every in-place mutation."""
+
+    __slots__ = ("_version",)
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._version: int = 0
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        super().__setitem__(key, value)
+        self._version += 1
+
+    def __delitem__(self, key: Any) -> None:
+        super().__delitem__(key)
+        self._version += 1
+
+    def pop(self, key: Any, default: Any = _MISSING) -> Any:
+        if default is _MISSING:
+            value = super().pop(key)
+            self._version += 1
+            return value
+        value = super().pop(key, _MISSING)
+        if value is _MISSING:
+            return default
+        self._version += 1
+        return value
+
+    def popitem(self) -> tuple[Any, Any]:
+        item = super().popitem()
+        self._version += 1
+        return item
+
+    def clear(self) -> None:
+        if self:
+            super().clear()
+            self._version += 1
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        try:
+            super().update(*args, **kwargs)
+        finally:
+            self._version += 1
+
+    def setdefault(self, key: Any, default: Any = None) -> Any:
+        existed = key in self
+        value = super().setdefault(key, default)
+        if not existed:
+            self._version += 1
+        return value
+
+    def __ior__(self, other: Any) -> _TrackedDict:
+        try:
+            super().__ior__(other)
+        finally:
+            self._version += 1
+        return self
+
+    def __reduce__(self) -> tuple[type[_TrackedDict], tuple[dict[Any, Any]]]:
+        return (_TrackedDict, (dict(self),))
+
+
 @dataclass
 class StoryGraph:
+    """Story graph with lazy indexed lookups for dialogs, quests, and items.
+
+    ``nodes``, ``quests``, and ``vars`` are wrapped in ``_TrackedDict`` so any dict mutation or
+    attribute reassignment automatically invalidates affected query caches. Mutating an already-indexed
+    ``Node``, ``Quest``, or ``Var`` object in place without re-inserting it or reassigning the
+    container dict is unsupported after querying.
+    """
+
     nodes: dict[str, Node]
     functions: dict[str, dict]
     instances: dict[str, str]  # global instance variable -> npc instance (HILDA -> BAU_951_HILDA)
     vars: dict[str, Var]
     quests: dict[str, Quest]
+
+    def __post_init__(self) -> None:
+        for attr in _TRACKED_FIELDS:
+            val = getattr(self, attr)
+            if type(val) is not _TrackedDict:
+                object.__setattr__(self, attr, _TrackedDict(val))
+        self._init_caches(reset_rebinds=False)
+
+    def _init_caches(self, *, reset_rebinds: bool) -> None:
+        for attr in _TRACKED_FIELDS:
+            rebind_attr = f"_{attr}_rebind"
+            if reset_rebinds or rebind_attr not in self.__dict__:
+                object.__setattr__(self, rebind_attr, 0)
+        object.__setattr__(self, "_dialogs_sig", None)
+        object.__setattr__(self, "_dialogs_by_npc", {})
+        object.__setattr__(self, "_nodes_by_npc_sig", None)
+        object.__setattr__(self, "_nodes_by_npc", {})
+        object.__setattr__(self, "_quests_sig", None)
+        object.__setattr__(self, "_quests_by_npc", {})
+        object.__setattr__(self, "_quests_has_missing_mover", False)
+        object.__setattr__(self, "_node_things_sig", None)
+        object.__setattr__(self, "_node_things_cache", {})
+        object.__setattr__(self, "_things_sig", None)
+        object.__setattr__(self, "_things_cache", None)
+        object.__setattr__(self, "_things_of_sig", None)
+        object.__setattr__(self, "_things_of_cache", {})
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in _TRACKED_FIELDS:
+            if type(value) is not _TrackedDict:
+                value = _TrackedDict(value)
+            object.__setattr__(self, name, value)
+            rebind_attr = f"_{name}_rebind"
+            object.__setattr__(self, rebind_attr, self.__dict__.get(rebind_attr, 0) + 1)
+            return
+        object.__setattr__(self, name, value)
+
+    def __copy__(self) -> StoryGraph:
+        cls = type(self)
+        copied = cls.__new__(cls)
+        object.__setattr__(copied, "nodes", self.nodes)
+        object.__setattr__(copied, "functions", self.functions)
+        object.__setattr__(copied, "instances", self.instances)
+        object.__setattr__(copied, "vars", self.vars)
+        object.__setattr__(copied, "quests", self.quests)
+        copied._init_caches(reset_rebinds=True)
+        return copied
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> StoryGraph:
+        cls = type(self)
+        copied = cls.__new__(cls)
+        memo[id(self)] = copied
+        for attr in ("nodes", "functions", "instances", "vars", "quests"):
+            val = copy.deepcopy(getattr(self, attr), memo)
+            if attr in _TRACKED_FIELDS and type(val) is not _TrackedDict:
+                val = _TrackedDict(val)
+            object.__setattr__(copied, attr, val)
+        copied._init_caches(reset_rebinds=True)
+        return copied
+
+    def __getstate__(self) -> dict[str, Any]:
+        return {
+            "nodes": self.nodes,
+            "functions": self.functions,
+            "instances": self.instances,
+            "vars": self.vars,
+            "quests": self.quests,
+        }
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        for attr in ("nodes", "functions", "instances", "vars", "quests"):
+            val = state[attr]
+            if attr in _TRACKED_FIELDS and type(val) is not _TrackedDict:
+                val = _TrackedDict(val)
+            object.__setattr__(self, attr, val)
+        self._init_caches(reset_rebinds=True)
+
+    def _nodes_sig_now(self) -> tuple[int, int]:
+        return (self._nodes_rebind, self.nodes._version)
+
+    def _quests_sig_now(self) -> tuple[int, int, int, int]:
+        return (self._nodes_rebind, self.nodes._version, self._quests_rebind, self.quests._version)
+
+    def _things_of_sig_now(self) -> tuple[int, int, int, int, int, int]:
+        return (
+            self._nodes_rebind,
+            self.nodes._version,
+            self._quests_rebind,
+            self.quests._version,
+            self._vars_rebind,
+            self.vars._version,
+        )
+
+    def _all_nodes_by_npc(self) -> dict[str, tuple[Node, ...]]:
+        sig = self._nodes_sig_now()
+        if sig != self._nodes_by_npc_sig:
+            buckets: dict[str, list[Node]] = {}
+            for n in self.nodes.values():
+                buckets.setdefault(n.npc, []).append(n)
+            self._nodes_by_npc = {k: tuple(v) for k, v in buckets.items()}
+            self._nodes_by_npc_sig = sig
+        return self._nodes_by_npc
+
+    def _node_things(self, node: Node) -> frozenset[str]:
+        sig = self._nodes_sig_now()
+        if sig != self._node_things_sig:
+            self._node_things_cache.clear()
+            self._node_things_sig = sig
+        key = id(node)
+        cached = self._node_things_cache.get(key)
+        if cached is None:
+            cached = frozenset(_things((node,)))
+            self._node_things_cache[key] = cached
+        return cached
 
     def node(self, id: str) -> Node:
         return self.nodes[script_symbol(id)]
@@ -122,28 +312,77 @@ class StoryGraph:
     def dialogs_of(self, npc: str) -> list[Node]:
         """The npc's dialogs (not choices) in menu order."""
         npc = npc.upper()
-        found = [n for n in self.nodes.values() if n.npc == npc and not n.is_choice]
-        return sorted(found, key=lambda n: (n.nr, n.id))
+        sig = self._nodes_sig_now()
+        if sig != self._dialogs_sig:
+            buckets: dict[str, list[Node]] = {}
+            for n in self.nodes.values():
+                if not n.is_choice:
+                    buckets.setdefault(n.npc, []).append(n)
+            self._dialogs_by_npc = {
+                k: tuple(sorted(v, key=lambda n: (n.nr, n.id))) for k, v in buckets.items()
+            }
+            self._dialogs_sig = sig
+        return list(self._dialogs_by_npc.get(npc, ()))
 
     def quests_of(self, npc: str) -> list[Quest]:
         """Quests the npc's dialogs and their choices move."""
         npc = npc.upper()
-        return [q for q in self.quests.values() if any(self.nodes[m].npc == npc for m in q.movers())]
+        sig = self._quests_sig_now()
+        if sig != self._quests_sig:
+            by_npc: dict[str, list[Quest]] = {}
+            missing_mover = False
+            nodes = self.nodes
+            for q in self.quests.values():
+                seen_npcs: set[str] = set()
+                for m in q.movers():
+                    node = nodes.get(m)
+                    if node is None:
+                        missing_mover = True
+                    elif node.npc not in seen_npcs:
+                        seen_npcs.add(node.npc)
+                        by_npc.setdefault(node.npc, []).append(q)
+            self._quests_by_npc = {k: tuple(v) for k, v in by_npc.items()}
+            self._quests_has_missing_mover = missing_mover
+            self._quests_sig = sig
+        if self._quests_has_missing_mover:
+            return [q for q in self.quests.values() if any(self.nodes[m].npc == npc for m in q.movers())]
+        return list(self._quests_by_npc.get(npc, ()))
 
     def things_of(self, npc: str) -> set[str]:
         """Symbols of the npc's story that look like items (IT…): in its dialogs and their choices, and in
         the dialogs of anyone that move or read the quests its own move or read: Cavalorn's stolen letter
         is named only in Vatras's «У меня для тебя письмо.». Which of them are items, the game knows."""
         npc = npc.upper()
-        own = [n for n in self.nodes.values() if n.npc == npc]
+        sig = self._things_of_sig_now()
+        if sig != self._things_of_sig:
+            self._things_of_cache.clear()
+            self._things_of_sig = sig
+        cached = self._things_of_cache.get(npc)
+        if cached is not None:
+            return set(cached)
+        own = self._all_nodes_by_npc().get(npc, ())
         quests = {v for n in own for v in n.writes | n.reads if v in self.quests}
         ids = {m for v in quests if (var := self.vars.get(v)) for m in var.readers | var.writers}
-        nodes = own + [self.nodes[i] for i in ids if i in self.nodes and self.nodes[i].npc != npc]
-        return _things(nodes)
+        found: set[str] = set()
+        for n in own:
+            found.update(self._node_things(n))
+        for i in ids:
+            if (rel := self.nodes.get(i)) is not None and rel.npc != npc:
+                found.update(self._node_things(rel))
+        frozen = frozenset(found)
+        self._things_of_cache[npc] = frozen
+        return set(frozen)
 
     def things(self) -> set[str]:
         """Item-like symbols (IT…) named by any script dialog or choice, including its conditions."""
-        return _things(self.nodes.values())
+        sig = self._nodes_sig_now()
+        if sig != self._things_sig or self._things_cache is None:
+            found: set[str] = set()
+            for n in self.nodes.values():
+                found.update(self._node_things(n))
+            self._things_cache = frozenset(found)
+            self._things_sig = sig
+        return set(self._things_cache)
 
     def npc(self, instance: str) -> str:
         """Npc instance behind a global instance variable (HILDA -> BAU_951_HILDA); other names unchanged."""

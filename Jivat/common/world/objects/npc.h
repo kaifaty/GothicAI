@@ -1328,6 +1328,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool               updateLyingVisualHeight();
     void               releaseRagdoll(bool blend);
     bool               recoverRagdoll(bool force = false);
+    float              standingHeight() const; // npc_getup.cpp
+    std::vector<Tempest::Vec3> getupLimbs(bool onBack) const;
     bool               createRagdoll(const Tempest::Vec3* overrideVelocityCmS = nullptr);
     bool               attachParkourSkillpacks(const Tempest::Vec3* overrideVelocityCmS = nullptr);
     void               exitParkourToLocomotion(bool blend);

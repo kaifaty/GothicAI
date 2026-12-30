@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import copy
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -576,3 +578,454 @@ def test_engine_supported_variant_representations() -> None:
         "data/factions.schema.json",
         label="factions_m7b.json",
     ) == []
+
+
+def _make_base_water_world() -> dict[str, Any]:
+    return {
+        "worlds": [
+            {
+                "id": "water_test:valley",
+                "world_file": "VALLEY.ZEN",
+                "water": {
+                    "bodies": [
+                        {
+                            "id": "water_test:basin",
+                            "shape": "box",
+                            "center": [0, 100, 0],
+                            "half_extents": [200, 100, 300],
+                            "default_level": 50.0,
+                            "level": 50.0,
+                            "min_level": 0.0,
+                            "max_level": 200.0,
+                            "viscosity": 1.0,
+                            "recovery_rate": 25.0,
+                            "flow": [0, 0, 0],
+                            "persistent": False,
+                        }
+                    ],
+                    "sources": [
+                        {
+                            "id": "water_test:inflow",
+                            "body_id": "water_test:basin",
+                            "pos": [0, 100, -150],
+                            "radius": 120.0,
+                            "rate": 40.0,
+                            "flow": [0, 0, 200],
+                            "enabled": False,
+                        }
+                    ],
+                    "sinks": [
+                        {
+                            "id": "water_test:drain",
+                            "body_id": "water_test:basin",
+                            "pos": [0, 60, 200],
+                            "radius": 100.0,
+                            "rate": 20.0,
+                            "flow": [0, 0, 150],
+                            "enabled": True,
+                        }
+                    ],
+                },
+            }
+        ]
+    }
+
+
+def _validate_water_mod(tmp_path: Path, worlds_doc: dict[str, Any]) -> list[str]:
+    mod_dir = tmp_path / "water_mod"
+    (mod_dir / "data").mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "id": "water_test",
+        "version": "1.0.0",
+        "sdk_api": "^4.0",
+        "data": ["data/worlds.json"],
+    }
+    (mod_dir / "mod.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (mod_dir / "data" / "worlds.json").write_text(json.dumps(worlds_doc), encoding="utf-8")
+    return gothic_mod_schemas.validate_mod_schemas(mod_dir, manifest)
+
+
+def test_world_water_valid_shapes_and_vec3_forms(tmp_path: Path) -> None:
+    doc = {
+        "worlds": [
+            {
+                "id": "water_test:all_shapes",
+                "world_file": "ALL_SHAPES.ZEN",
+                "water": {
+                    "bodies": [
+                        {
+                            "id": "water_test:box_arr",
+                            "shape": "box",
+                            "center": [0, 100, 0],
+                            "half_extents": [250, 100, 400],
+                            "default_level": 40.0,
+                            "level": 60.0,
+                            "min_level": 0.0,
+                            "max_level": 200.0,
+                            "viscosity": 1.0,
+                            "recovery_rate": 20.0,
+                            "flow": [10, 0, 30],
+                            "persistent": False,
+                        },
+                        {
+                            "id": "water_test:box_obj",
+                            "shape": "box",
+                            "center": {"x": 500, "y": 100, "z": 0},
+                            "half_extents": {"x": 150, "y": 80, "z": 250},
+                            "default_level": 80.0,
+                            "flow": {"x": 0, "y": 0, "z": 0},
+                            "persistent": True,
+                        },
+                        {
+                            "id": "water_test:cyl_obj",
+                            "shape": "cylinder",
+                            "center": {"x": -400, "y": 50, "z": 100},
+                            "radius": 180.0,
+                            "half_height": 75.0,
+                            "default_level": 50.0,
+                            "viscosity": 0.0,
+                            "recovery_rate": 0.0,
+                            "flow": {"x": -15, "y": 0, "z": 25},
+                        },
+                        {
+                            "id": "water_test:sphere_arr",
+                            "shape": "sphere",
+                            "center": [0, 200, -500],
+                            "radius": 120.0,
+                            "level": 220.0,
+                        },
+                    ],
+                    "sources": [
+                        {
+                            "id": "water_test:src_arr",
+                            "body_id": "water_test:box_arr",
+                            "pos": [0, 80, -200],
+                            "radius": 150.0,
+                            "rate": 50.0,
+                            "flow": [0, 0, 300],
+                            "enabled": True,
+                            "persistent": True,
+                        },
+                        {
+                            "id": "water_test:src_obj",
+                            "body_id": "water_test:cyl_obj",
+                            "pos": {"x": -400, "y": 40, "z": 100},
+                            "radius": 90.0,
+                            "rate": 0.0,
+                            "flow": {"x": 10, "y": 0, "z": 0},
+                            "enabled": False,
+                            "persistent": False,
+                        },
+                    ],
+                    "sinks": [
+                        {
+                            "id": "water_test:sink_arr",
+                            "body_id": "water_test:box_arr",
+                            "pos": [0, 40, 300],
+                            "radius": 120.0,
+                            "rate": 25.0,
+                            "persistent": False,
+                        },
+                        {
+                            "id": "water_test:sink_obj",
+                            "body_id": "water_test:sphere_arr",
+                            "pos": {"x": 0, "y": 190, "z": -500},
+                            "radius": 60.0,
+                            "rate": 15.0,
+                            "flow": {"x": 0, "y": -10, "z": 0},
+                            "enabled": True,
+                            "persistent": True,
+                        },
+                    ],
+                },
+            }
+        ]
+    }
+    assert gothic_mod_schemas.validate_with_schema_file(doc, "data/worlds.schema.json", label="data/worlds.json") == []
+    assert _validate_water_mod(tmp_path, doc) == []
+
+
+def _mutate_body(field: str, value: Any) -> Callable[[dict[str, Any]], None]:
+    def _apply(doc: dict[str, Any]) -> None:
+        doc["worlds"][0]["water"]["bodies"][0][field] = value
+
+    return _apply
+
+
+def _delete_body_field(field: str) -> Callable[[dict[str, Any]], None]:
+    def _apply(doc: dict[str, Any]) -> None:
+        doc["worlds"][0]["water"]["bodies"][0].pop(field, None)
+
+    return _apply
+
+
+def _make_cylinder_missing(missing_field: str) -> Callable[[dict[str, Any]], None]:
+    def _apply(doc: dict[str, Any]) -> None:
+        body = {
+            "id": "water_test:cyl",
+            "shape": "cylinder",
+            "center": [0, 50, 0],
+            "radius": 100.0,
+            "half_height": 50.0,
+            "default_level": 50.0,
+        }
+        body.pop(missing_field)
+        doc["worlds"][0]["water"]["bodies"] = [body]
+        doc["worlds"][0]["water"]["sources"] = []
+        doc["worlds"][0]["water"]["sinks"] = []
+
+    return _apply
+
+
+def _make_sphere_missing_radius(doc: dict[str, Any]) -> None:
+    doc["worlds"][0]["water"]["bodies"] = [
+        {
+            "id": "water_test:sph",
+            "shape": "sphere",
+            "center": [0, 50, 0],
+            "default_level": 50.0,
+        }
+    ]
+    doc["worlds"][0]["water"]["sources"] = []
+    doc["worlds"][0]["water"]["sinks"] = []
+
+
+def _mutate_port(section: str, field: str, value: Any) -> Callable[[dict[str, Any]], None]:
+    def _apply(doc: dict[str, Any]) -> None:
+        doc["worlds"][0]["water"][section][0][field] = value
+
+    return _apply
+
+
+def _duplicate_entry(section: str) -> Callable[[dict[str, Any]], None]:
+    def _apply(doc: dict[str, Any]) -> None:
+        entries = doc["worlds"][0]["water"][section]
+        entries.append(copy.deepcopy(entries[0]))
+
+    return _apply
+
+
+def _exceed_bodies(doc: dict[str, Any]) -> None:
+    base = doc["worlds"][0]["water"]["bodies"][0]
+    doc["worlds"][0]["water"]["bodies"] = [{**base, "id": f"water_test:b{i}"} for i in range(257)]
+
+
+def _exceed_ports(section: str) -> Callable[[dict[str, Any]], None]:
+    def _apply(doc: dict[str, Any]) -> None:
+        base = doc["worlds"][0]["water"][section][0]
+        doc["worlds"][0]["water"][section] = [{**base, "id": f"water_test:p{i}"} for i in range(513)]
+
+    return _apply
+
+
+def _exceed_ports_per_body(doc: dict[str, Any]) -> None:
+    base = doc["worlds"][0]["water"]["sources"][0]
+    doc["worlds"][0]["water"]["sources"] = [{**base, "id": f"water_test:pb{i}"} for i in range(33)]
+    doc["worlds"][0]["water"]["sinks"] = []
+
+
+def _exceed_overlapping_bodies(doc: dict[str, Any]) -> None:
+    base = doc["worlds"][0]["water"]["bodies"][0]
+    doc["worlds"][0]["water"]["bodies"] = [{**base, "id": f"water_test:ov{i}"} for i in range(17)]
+    doc["worlds"][0]["water"]["sources"] = []
+    doc["worlds"][0]["water"]["sinks"] = []
+
+
+WATER_ERROR_CASES: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
+    ("negative_viscosity", _mutate_body("viscosity", -0.5), "$.worlds[0].water.bodies[0].viscosity"),
+    ("negative_recovery_rate", _mutate_body("recovery_rate", -1.0), "$.worlds[0].water.bodies[0].recovery_rate"),
+    ("negative_source_rate", _mutate_port("sources", "rate", -5.0), "$.worlds[0].water.sources[0].rate"),
+    ("negative_sink_rate", _mutate_port("sinks", "rate", -2.0), "$.worlds[0].water.sinks[0].rate"),
+    (
+        "zero_sphere_radius",
+        lambda d: d["worlds"][0]["water"]["bodies"].__setitem__(
+            0, {"id": "water_test:basin", "shape": "sphere", "center": [0, 50, 0], "radius": 0.0, "level": 50.0}
+        ),
+        "$.worlds[0].water.bodies[0].radius",
+    ),
+    (
+        "negative_cylinder_radius",
+        lambda d: d["worlds"][0]["water"]["bodies"].__setitem__(
+            0,
+            {
+                "id": "water_test:basin",
+                "shape": "cylinder",
+                "center": [0, 50, 0],
+                "radius": -10.0,
+                "half_height": 50.0,
+                "level": 50.0,
+            },
+        ),
+        "$.worlds[0].water.bodies[0].radius",
+    ),
+    (
+        "non_positive_half_height",
+        lambda d: d["worlds"][0]["water"]["bodies"].__setitem__(
+            0,
+            {
+                "id": "water_test:basin",
+                "shape": "cylinder",
+                "center": [0, 50, 0],
+                "radius": 50.0,
+                "half_height": 0.0,
+                "level": 50.0,
+            },
+        ),
+        "$.worlds[0].water.bodies[0].half_height",
+    ),
+    ("zero_source_radius", _mutate_port("sources", "radius", 0.0), "$.worlds[0].water.sources[0].radius"),
+    ("negative_sink_radius", _mutate_port("sinks", "radius", -1.0), "$.worlds[0].water.sinks[0].radius"),
+    ("zero_half_extents_arr", _mutate_body("half_extents", [100, 0, 100]), "$.worlds[0].water.bodies[0].half_extents[1]"),
+    (
+        "negative_half_extents_obj",
+        _mutate_body("half_extents", {"x": 100, "y": -5, "z": 100}),
+        "$.worlds[0].water.bodies[0].half_extents.y",
+    ),
+    (
+        "max_level_below_min_level",
+        lambda d: d["worlds"][0]["water"]["bodies"][0].update({"min_level": 120.0, "max_level": 80.0}),
+        "$.worlds[0].water.bodies[0].max_level",
+    ),
+    ("level_above_max_level", _mutate_body("level", 250.0), "$.worlds[0].water.bodies[0].level"),
+    ("level_below_min_level", _mutate_body("level", -10.0), "$.worlds[0].water.bodies[0].level"),
+    (
+        "level_outside_implicit_bounds",
+        lambda d: (
+            d["worlds"][0]["water"]["bodies"][0].pop("min_level", None),
+            d["worlds"][0]["water"]["bodies"][0].pop("max_level", None),
+            d["worlds"][0]["water"]["bodies"][0].__setitem__("level", 250.0),
+        ),
+        "$.worlds[0].water.bodies[0].level",
+    ),
+    ("default_level_outside_bounds", _mutate_body("default_level", -5.0), "$.worlds[0].water.bodies[0].default_level"),
+    ("box_missing_half_extents", _delete_body_field("half_extents"), "$.worlds[0].water.bodies[0].half_extents"),
+    ("cylinder_missing_radius", _make_cylinder_missing("radius"), "$.worlds[0].water.bodies[0].radius"),
+    ("cylinder_missing_half_height", _make_cylinder_missing("half_height"), "$.worlds[0].water.bodies[0].half_height"),
+    ("sphere_missing_radius", _make_sphere_missing_radius, "$.worlds[0].water.bodies[0].radius"),
+    (
+        "missing_both_levels",
+        lambda d: (
+            d["worlds"][0]["water"]["bodies"][0].pop("level", None),
+            d["worlds"][0]["water"]["bodies"][0].pop("default_level", None),
+        ),
+        "$.worlds[0].water.bodies[0].default_level",
+    ),
+    ("dangling_source_body_id", _mutate_port("sources", "body_id", "water_test:missing"), "$.worlds[0].water.sources[0].body_id"),
+    ("dangling_sink_body_id", _mutate_port("sinks", "body_id", "water_test:missing"), "$.worlds[0].water.sinks[0].body_id"),
+    ("duplicate_body_id", _duplicate_entry("bodies"), "$.worlds[0].water.bodies[1].id"),
+    ("duplicate_source_id", _duplicate_entry("sources"), "$.worlds[0].water.sources[1].id"),
+    ("duplicate_sink_id", _duplicate_entry("sinks"), "$.worlds[0].water.sinks[1].id"),
+    ("nan_body_level", _mutate_body("level", float("nan")), "$.worlds[0].water.bodies[0].level"),
+    ("inf_body_viscosity", _mutate_body("viscosity", float("inf")), "$.worlds[0].water.bodies[0].viscosity"),
+    ("neginf_body_center", _mutate_body("center", [0.0, float("-inf"), 0.0]), "$.worlds[0].water.bodies[0].center[1]"),
+    (
+        "nan_body_flow_obj",
+        _mutate_body("flow", {"x": float("nan"), "y": 0.0, "z": 0.0}),
+        "$.worlds[0].water.bodies[0].flow.x",
+    ),
+    ("inf_source_rate", _mutate_port("sources", "rate", float("inf")), "$.worlds[0].water.sources[0].rate"),
+    ("nan_sink_pos", _mutate_port("sinks", "pos", [0.0, 0.0, float("nan")]), "$.worlds[0].water.sinks[0].pos[2]"),
+    ("non_bool_source_persistent", _mutate_port("sources", "persistent", "yes"), "$.worlds[0].water.sources[0].persistent"),
+    ("non_bool_sink_persistent", _mutate_port("sinks", "persistent", "yes"), "$.worlds[0].water.sinks[0].persistent"),
+    ("excessive_body_flow_arr", _mutate_body("flow", [3e38, 0, 0]), "$.worlds[0].water.bodies[0].flow[0]"),
+    ("excessive_body_flow_obj", _mutate_body("flow", {"x": -3e38, "y": 0, "z": 0}), "$.worlds[0].water.bodies[0].flow.x"),
+    ("excessive_source_flow", _mutate_port("sources", "flow", [3e38, 0, 0]), "$.worlds[0].water.sources[0].flow[0]"),
+    ("excessive_source_rate", _mutate_port("sources", "rate", 100001.0), "$.worlds[0].water.sources[0].rate"),
+    ("excessive_sink_rate", _mutate_port("sinks", "rate", 3e38), "$.worlds[0].water.sinks[0].rate"),
+    ("excessive_recovery_rate", _mutate_body("recovery_rate", 100001.0), "$.worlds[0].water.bodies[0].recovery_rate"),
+    ("excessive_viscosity", _mutate_body("viscosity", 10001.0), "$.worlds[0].water.bodies[0].viscosity"),
+    ("excessive_body_level", _mutate_body("level", 1e9), "$.worlds[0].water.bodies[0].level"),
+    ("excessive_body_max_level", _mutate_body("max_level", 1e9), "$.worlds[0].water.bodies[0].max_level"),
+    ("excessive_body_center_arr", _mutate_body("center", [1e9, 0, 0]), "$.worlds[0].water.bodies[0].center[0]"),
+    (
+        "excessive_body_radius",
+        lambda d: d["worlds"][0]["water"]["bodies"].__setitem__(
+            0,
+            {
+                "id": "water_test:basin",
+                "shape": "sphere",
+                "center": [0, 50, 0],
+                "radius": 1e9,
+                "level": 50.0,
+            },
+        ),
+        "$.worlds[0].water.bodies[0].radius",
+    ),
+    ("excessive_source_radius", _mutate_port("sources", "radius", 1e9), "$.worlds[0].water.sources[0].radius"),
+    ("too_many_bodies", _exceed_bodies, "$.worlds[0].water.bodies"),
+    ("too_many_sources", _exceed_ports("sources"), "$.worlds[0].water.sources"),
+    ("too_many_sinks", _exceed_ports("sinks"), "$.worlds[0].water.sinks"),
+    ("too_many_ports_per_body", _exceed_ports_per_body, "$.worlds[0].water.sources[32].body_id"),
+    ("too_many_overlapping_bodies", _exceed_overlapping_bodies, "$.worlds[0].water.bodies[16]"),
+    ("overlong_body_id", _mutate_body("id", "water_test:" + "a" * 260), "$.worlds[0].water.bodies[0].id"),
+    ("overlong_port_id", _mutate_port("sources", "id", "water_test:" + "p" * 260), "$.worlds[0].water.sources[0].id"),
+]
+
+
+@pytest.mark.parametrize(("case_id", "mutator", "expected_field_path"), WATER_ERROR_CASES)
+def test_world_water_validation_errors_report_file_and_field_path(
+    tmp_path: Path,
+    case_id: str,
+    mutator: Callable[[dict[str, Any]], None],
+    expected_field_path: str,
+) -> None:
+    doc = _make_base_water_world()
+    mutator(doc)
+    errs = _validate_water_mod(tmp_path, doc)
+    assert errs, f"{case_id}: expected validation error"
+    assert any("data/worlds.json" in err and expected_field_path in err for err in errs), (
+        f"{case_id}: expected error with file 'data/worlds.json' and field {expected_field_path!r}, got {errs!r}"
+    )
+
+
+def test_world_water_overlap_depth_boundaries(tmp_path: Path) -> None:
+    # 16 overlapping bodies pass, and 256 vertically separated bodies (shared & staggered X/Z) pass quickly
+    doc_16 = _make_base_water_world()
+    base = doc_16["worlds"][0]["water"]["bodies"][0]
+    doc_16["worlds"][0]["water"]["bodies"] = [{**base, "id": f"water_test:ov{i}"} for i in range(16)]
+    doc_16["worlds"][0]["water"]["sources"] = []
+    doc_16["worlds"][0]["water"]["sinks"] = []
+    assert _validate_water_mod(tmp_path / "ov16", doc_16) == []
+
+    doc_256_y = _make_base_water_world()
+    doc_256_y["worlds"][0]["water"]["bodies"] = [
+        {
+            "id": f"water_test:y{i}",
+            "shape": "box",
+            "center": [float(i), 50 + i * 300, float(i)],
+            "half_extents": [500, 50, 500],
+            "min_level": 0 + i * 300,
+            "max_level": 100 + i * 300,
+            "level": 50 + i * 300,
+        }
+        for i in range(256)
+    ]
+    doc_256_y["worlds"][0]["water"]["sources"] = []
+    doc_256_y["worlds"][0]["water"]["sinks"] = []
+    assert _validate_water_mod(tmp_path / "y256", doc_256_y) == []
+
+    # 16 nested + 1 partial offset at one shared region (17 total) must fail
+    doc_staggered = _make_base_water_world()
+    doc_staggered["worlds"][0]["water"]["bodies"] = [
+        {
+            "id": f"water_test:s{i}",
+            "shape": "box",
+            "center": [float(i * 5), 50.0, float(i * 5)],
+            "half_extents": [500, 50, 500],
+            "min_level": 0.0,
+            "max_level": 100.0,
+            "level": 50.0,
+        }
+        for i in range(17)
+    ]
+    doc_staggered["worlds"][0]["water"]["sources"] = []
+    doc_staggered["worlds"][0]["water"]["sinks"] = []
+    errs = _validate_water_mod(tmp_path / "staggered", doc_staggered)
+    assert errs and any("$.worlds[0].water.bodies[16]" in err for err in errs), errs
+
+
+def test_sluice_gate_demo_validates_with_validate_mod_schemas() -> None:
+    mod_dir = REPO_ROOT / "mods" / "examples" / "sluice_gate_demo"
+    manifest = json.loads((mod_dir / "mod.json").read_text(encoding="utf-8"))
+    assert gothic_mod_schemas.validate_mod_schemas(mod_dir, manifest) == []
+    assert gothic_mod.validate_mod_dir_python(mod_dir) == []

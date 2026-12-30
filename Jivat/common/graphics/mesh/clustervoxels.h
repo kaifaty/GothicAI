@@ -118,6 +118,9 @@ struct BuildResult {
   std::vector<uint16_t>     motionErrors;  // shared by the placement and every coarser sample
   };
 
+// Exact 256-entry sRGB-to-linear lookup table for 8-bit color channels.
+float srgbToLinearU8(uint8_t c);
+
 // 4x2-bit octahedral normal encoding/decoding (8 bits: low 4 = x, high 4 = y).
 uint8_t           encodeOctNormal4x2(const ClusterLod::Point& n);
 ClusterLod::Point decodeOctNormal4x2(uint8_t packed);

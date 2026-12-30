@@ -322,7 +322,7 @@ def test_inspect_real_repo_example_mods_and_manifest_variants(tmp_path: Path) ->
     inv = inspect_mods(examples_dir)
     assert inv.errors == []
     assert set(inv.load_order) == {
-        "ember_smithing", "guild_renown", "faulty_listener", "forge_trial", "ember_combat",
+        "ember_smithing", "guild_renown", "faulty_listener", "forge_trial", "ember_combat", "sluice_demo",
     }
     assert inv.load_order.index("ember_smithing") < inv.load_order.index("forge_trial")
     assert inv.load_order.index("forge_trial") < inv.load_order.index("ember_combat")

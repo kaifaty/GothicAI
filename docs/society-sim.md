@@ -21,7 +21,7 @@ Detailed mechanics, parameters, counters, and thresholds live in dedicated subsy
 | [`society-district-pilot.md`](society-district-pilot.md) | `ResidentDistrict` bodies-free regions, inter-region travel/migrations, S4–S5 `society-sim` & game pilot (`JIVAT_SOCIETY_WORLD`), `JIVAT_SOCIETY_WALK=1..3`, `JIVAT_FAR_IDLE`/`JIVAT_FAR_MONSTER`, persistence (`worlds/<name>/society`), and `Society::Combat` / `JIVAT_FAR_FIGHT` |
 | [`society-core.md`](society-core.md) | `society-core` event rules, `npc-day-parity` parity numbers, seven needs, C3 decision menus/teacher/random policies, CLI usage, `gothic-society-core-contract`, Mac M1 Pro speed baselines, limitations, and `society-world` v3 inputs |
 | [`society-social-economy.md`](society-social-economy.md) | S6-a social core (`RelationSlot`, `BeliefSlot`, `Task`, `DutyGroup`, paired protocol, Journal v8, checkpoints v5–v10), Society Lab 1.5, `strict_economy`, freshness, credit, production/delivery/trade, private hiring, supply orders, households, foraging, `--flows`/`--access` diagnostics, and synthetic worlds |
-| [`society-village.md`](society-village.md) | Society Lab 30-resident villages, [current v6](society-village.md#current-v6) with assigned skilled shifts and free [demand planning](society-village.md#local-demand-and-hiring-3162), [weekly export policies](society-village.md#advance-export-orders-3163), [field mentoring](society-village.md#field-mentoring-3165) |
+| [`society-village.md`](society-village.md) | Society Lab 30-resident villages, [current v9](society-village.md#current-v9), [annual comparison](society-rollup.md) and [nearby jobs](society-village.md#local-employers-3167) with assigned skilled shifts and free [demand planning](society-village.md#local-demand-and-hiring-3162), [visiting port traders](society-village.md#visiting-port-traders), [weekly export policies](society-village.md#advance-export-orders-3163), [field mentoring](society-village.md#field-mentoring-3165) |
 | [`society-employment.md`](society-employment.md) | Research and experiment design for recurring employment and finite port export demand |
 
 ### Summary by subsystem
@@ -36,7 +36,7 @@ Detailed mechanics, parameters, counters, and thresholds live in dedicated subsy
   - Replays `society-world` v1–v3 exports (1,053 NPCs, 370 humans in `NEWWORLD.ZEN`) under engine rules (`Npc::currentRoutine`, `Npc::endTime`, `StartDelay=20`, `NearPointCm=5 m`, travel time `× 14.5`, `SettleDelay=15 s`, `ZS_MM_ALLSCHEDULER`). Against `npc-day-parity` (`day-headless-full`), `ZS_*` matches in 99.76% of marks, position within 10 m in 99.77% (99.79% including self-propelled states), median transition error is 0.37 min (p90 2.17 min), and monsters match in 99.94%.
   - Tracks seven linear needs (`food`, `sleep`, `toilet`, `social`, `work`, `faith`, `leisure`) with character-card multipliers, guild faith weight, ±15% seed noise, and precomputed queue `need_threshold` events (Journal v3).
   - C3 decisions (`teacher` Keramati–Gutkin drive reduction + top-3 softmax, or `random`) evaluate up to 32 masked options within 60 game minutes (`routine` + `use` spots), enforcing reservations and `AboveLow` exit in anchor rows (Journal v6).
-  - `society-sim` (nanobind) exposes `VecSociety.advance` returning zero-copy NumPy arrays over the shared C++ encoder; see [Checks and commands](#launching-the-package-and-policies).
+  - Observation encoder v2 (`encode.cpp`, `FeatureVersion = 2`, checkpoint `VersionV14` preserving `v1..v13`) emits `[x_self | x_ctx | x_persona]` + `X_opt` (`dt_log1p_min`, proposals, contracts, inventories, belief reliability without `BeliefIsLie`, strict privacy/causality and 0-alloc invariants) shared across `VecSociety` (`self_dim`, `ctx_dim`, `persona_dim`) and the `.socnet` v2 (`FiLM-SetPointer + minGRU`) runtime (`SmallNet::SocNet` with `AVX2+FMA`/`SSE2`/`NEON`/scalar SIMD and zero-alloc `Workspace`, wrapped by `SocietyPolicy`, opt-in via `JIVAT_SOCIETY_WEIGHTS`). Live Khorinis `.socnet` v2 training and rollout remain in `#2652`/`#2653`; see [Checks and commands](#launching-the-package-and-policies).
   - Single-thread Mac M1 Pro day speed: 0.7–0.9 ms warm (routine-only), 1.6–2.2 ms warm (needs), 45–222 ms (contract) / 80–114 ms (CLI) with teacher.
 
 - **Social simulation core (S6-a) and Society Lab 1.5 ([`society-social-economy.md`](society-social-economy.md)).**
@@ -46,24 +46,24 @@ Detailed mechanics, parameters, counters, and thresholds live in dedicated subsy
 ### Modules
 
 - **Core library (`society-core`, zero engine includes):** [`Jivat/common/society/README.md`](../Jivat/common/society/README.md) — `society.h`, `core.h`, `world.cpp`, `sim.cpp`, `decide.cpp`, `reach.cpp`, `encode.cpp`, `journal.h`/`journal.cpp`, `social.h`/`social.cpp`, `social_teacher.cpp`, `food.cpp`, `snapshot.cpp`, `combat.h`/`combat.cpp`, `encounters.h`/`encounters.cpp`, `eventqueue.h`, `placeindex.cpp`.
-- **Engine integration & far-sim:** `Jivat/common/world/residentdistrict.{h,cpp}`, `Jivat/common/world/societyprojection.{h,cpp}`, `Jivat/common/world/worldobjects_faridle.cpp`, `Jivat/common/world/worldobjects_societywalk.cpp`, `Jivat/common/world/worldobjects_farfight.cpp`, [`Jivat/common/world/interestcells.h`](../Jivat/common/world/interestcells.h), [`Jivat/common/world/objects/npc_routine.cpp`](../Jivat/common/world/objects/npc_routine.cpp), and [`Jivat/common/nets/smallnet.h`](../Jivat/common/nets/smallnet.h).
-- **CLI, export, diagnostics, Python bindings & tools:** `Jivat/game/societyday.cpp`, `Jivat/game/societyexport.{h,cpp}`, [`Jivat/game/societyflows.h`](../Jivat/game/societyflows.h), [`Jivat/game/societyduration.h`](../Jivat/game/societyduration.h), `society-sim/`, [`data/society/config.json`](../data/society/config.json), [`data/society/social_config.json`](../data/society/social_config.json), [`data/society/protected.json`](../data/society/protected.json), [`scripts/society_parity.py`](../scripts/society_parity.py), [`scripts/society_day_report.py`](../scripts/society_day_report.py), [`scripts/society_needs_report.py`](../scripts/society_needs_report.py), [`scripts/society_worldgen.py`](../scripts/society_worldgen.py), [`scripts/society_policy.py`](../scripts/society_policy.py), [`scripts/society_protected.py`](../scripts/society_protected.py).
+- **Engine integration & far-sim:** `Jivat/common/world/residentdistrict.{h,cpp}`, `Jivat/common/world/societyprojection.{h,cpp}`, `Jivat/common/world/societypolicy.{h,cpp}`, `Jivat/common/world/worldobjects_faridle.cpp`, `Jivat/common/world/worldobjects_societywalk.cpp`, `Jivat/common/world/worldobjects_farfight.cpp`, [`Jivat/common/world/interestcells.h`](../Jivat/common/world/interestcells.h), [`Jivat/common/world/objects/npc_routine.cpp`](../Jivat/common/world/objects/npc_routine.cpp), [`Jivat/common/nets/smallnet.h`](../Jivat/common/nets/smallnet.h), and [`Jivat/common/nets/socnet.h`](../Jivat/common/nets/socnet.h).
+- **CLI, export, diagnostics, Python bindings & tools:** `Jivat/game/societyday.cpp`, `Jivat/game/societyexport.{h,cpp}`, [`Jivat/game/societyflows.h`](../Jivat/game/societyflows.h), [`Jivat/game/societyduration.h`](../Jivat/game/societyduration.h), `society-sim/`, [`data/society/config.json`](../data/society/config.json), [`data/society/social_config.json`](../data/society/social_config.json), [`data/society/protected.json`](../data/society/protected.json), [`scripts/society_parity.py`](../scripts/society_parity.py), [`scripts/society_day_report.py`](../scripts/society_day_report.py), [`scripts/society_needs_report.py`](../scripts/society_needs_report.py), [`scripts/society_worldgen.py`](../scripts/society_worldgen.py), [`scripts/society_policy_numpy.py`](../scripts/society_policy_numpy.py), [`scripts/society_policy.py`](../scripts/society_policy.py), [`scripts/society_protected.py`](../scripts/society_protected.py).
 
 ### How to disable
 
 - **CLI / standalone core:** `--policy routine` (default) disables decisions; omitting `--config` or setting `"needs": []` disables needs; omitting `"social": {"enabled": true}` (off in `data/society/config.json`) disables S6-a social simulation; `social.strict_economy: false` (default) disables strict economy; `social.{economic_memory,private_hiring,supply_orders,food_reserve,households}` default off; `social.direct_trade: false` and `social.consignment: false` disable peer exchange and consignment in strict mode.
-- **Engine & far simulation:** unset `JIVAT_SOCIETY_WORLD`, `JIVAT_SOCIETY_DISTRICT`, and `JIVAT_SOCIETY_PILOT_*` to turn off parallel world simulation, district mode, and opt-in pilots; set `JIVAT_SOCIETY_WALK=0`, `JIVAT_FAR_IDLE=0` (or `JIVAT_FAR_MONSTER=0` for monsters only), and `JIVAT_FAR_FIGHT=0` to disable default-on far walking, idle/monster tracking, and far combat (all three also deactivate under `JIVAT_NPC_SIM_TIER=full`, `JIVAT_STREAMING=0`, or `JIVAT_NPC_SIMPLE_MOVE=0`).
+- **Engine & far simulation:** unset `JIVAT_SOCIETY_WORLD`, `JIVAT_SOCIETY_CONFIG`, `JIVAT_SOCIETY_WEIGHTS` (leaves `.socnet` v2 `SocietyPolicy` disabled and falls back to teacher when `JIVAT_SOCIETY_CONFIG` is set), `JIVAT_SOCIETY_DISTRICT`, and `JIVAT_SOCIETY_PILOT_*` to turn off parallel world simulation, neural policy inference, district mode, and opt-in pilots; set `JIVAT_SOCIETY_WALK=0`, `JIVAT_FAR_IDLE=0` (or `JIVAT_FAR_MONSTER=0` for monsters only), and `JIVAT_FAR_FIGHT=0` to disable default-on far walking, idle/monster tracking, and far combat (all three also deactivate under `JIVAT_NPC_SIM_TIER=full`, `JIVAT_STREAMING=0`, or `JIVAT_NPC_SIMPLE_MOVE=0`).
 
 ### Checks
 
-- **C++ contracts (`Jivat/CMakeLists.txt`, `EXCLUDE_FROM_ALL`):** `gothic-society-export-contract`, `gothic-society-core-contract`, `gothic-society-social-contract`, `gothic-society-paths-contract`, `gothic-placeindex-contract`, `gothic-society-queue-contract`, and `gothic-district-travel-contract`.
-- **Python & package tests:** `scripts/tests/test_society_day_report.py`, `scripts/tests/test_society_parity.py`, `scripts/tests/test_society_protected.py`, and `society-sim/tests`.
-- **CLI & benches:** `scripts/society_parity.py --check`, `scripts/society_day_report.py --check`, [`npc-day-parity.bench`](../scripts/bench/npc-day-parity.bench) ([6c tolerances](../scripts/bench/npc-day-parity.tolerances-6c.json)), [`far-fight.bench`](../scripts/bench/far-fight.bench), [`society-walk-handoff.bench`](../scripts/bench/society-walk-handoff.bench), and [`npcfight-handoff`](../scripts/bench/README.md#native-npc-calibration-duels).
+- **C++ contracts (`Jivat/CMakeLists.txt`, `EXCLUDE_FROM_ALL`):** `gothic-society-export-contract`, `gothic-society-core-contract`, `gothic-society-social-contract`, `gothic-society-policy-contract`, `gothic-society-paths-contract`, `gothic-placeindex-contract`, `gothic-society-queue-contract`, and `gothic-district-travel-contract`.
+- **Python & package tests:** `scripts/tests/test_society_day_report.py`, `scripts/tests/test_society_parity.py`, `scripts/tests/test_society_protected.py`, `scripts/tests/test_society_policy_numpy.py`, `scripts/tests/test_society_policy.py`, and `society-sim/tests`.
+- **CLI & benches:** `scripts/society_parity.py --check`, `scripts/society_day_report.py --check`, `scripts/society_policy_numpy.py fixture`, `gothic-society-policy-contract <fixture> --benchmark`, [`npc-day-parity.bench`](../scripts/bench/npc-day-parity.bench) ([6c tolerances](../scripts/bench/npc-day-parity.tolerances-6c.json)), [`far-fight.bench`](../scripts/bench/far-fight.bench), [`society-walk-handoff.bench`](../scripts/bench/society-walk-handoff.bench), and [`npcfight-handoff`](../scripts/bench/README.md#native-npc-calibration-duels).
 
 ### Limitations
 
 - **Core & C3 decisions:** Draft need/decision rates still miss maximum critical-hour and weekly anchor-adherence targets; 49 needs across 37 humans lack reachable options within 1 h; base S3 menus omit conversations, tasks, and money; teacher `libm` `exp` is host-architecture-specific; hero-triggered plot dialogues (e.g. Lester), ship-deck arrival delays, state-specific exit delays, and mid-window routine switches are not modeled (details in [`society-core.md`](society-core.md#limitations)).
-- **Social & economy:** S6-a relies on the deterministic C++ Social Teacher until `.socnet` v2 `SocPolicy` and `ReactPolicy`; seven-day needs, routine, and personality thresholds remain experimental; `--access` observes only policy-examined candidates; daily 5-minute duration sampling can miss short episodes; world-local gossip and foreign IDs do not transfer across unrelated exports (details in [`society-social-economy.md`](society-social-economy.md#reading-csvs-flows-durations-and-report-limits)).
+- **Social & economy:** S6-a relies on the deterministic C++ Social Teacher by default; the `.socnet` v2 `SocPolicy` runtime and encoder v2 are verified on synthetic/recorded fixtures, while live Khorinis `.socnet` v2 weight training/rollout (`#2652`/`#2653`) and Phase 3 `ReactPolicy` remain pending. Seven-day needs, routine, and personality thresholds remain experimental; `--access` observes only policy-examined candidates; daily 5-minute duration sampling can miss short episodes; world-local gossip and foreign IDs do not transfer across unrelated exports (details in [`society-social-economy.md`](society-social-economy.md#reading-csvs-flows-durations-and-report-limits)).
 
 ### Synthetic worlds
 
@@ -237,14 +237,14 @@ The path counts the limited Dijkstra from the network point. Point cache (`Nearb
 
 ## Observation: one encoder for the test bench and engine
 
-The layout is fixed and written in the `.socnet` header with feature names and version.
+[`encode.cpp`](../Jivat/common/society/encode.cpp) (`Society::FeatureVersion = 2`) emits the fixed layout recorded in `FeatureLayout` (`stride`, `selfDim`, `ctxDim`, `personaDim`, `own`, `options`) and written into `.socnet` v2 headers:
 
-- **My own** (about 40 numbers:)the levels of needs and their speed, nature, time of day (sinus and cosine,)type of current occupation and how much has passed a record of the schedule (anchor or free) and how much it has left, the type of place, wallet and supplies, the number of tasks and the nearest term.
-- **Options** (K × about 30): view, minutes of the way, announcement according to needs, free seats, right of (access own, guilds, general, paid,)price, how much work is left, how many people and acquaintances there are. For `talk`, the connection to this NPC.  `task`: Term, reward, connection to the person who gave.
-- **Mask** variant.
-- **Essences** (v3): beliefs and people around tokens with source, age and strength.
-
-The coder lives in the core on C++. Python receives only ready-made arrays. Ready grade teacher in signs do not put, otherwise the network will learn to copy one number.
+- **`own` (`[x_self | x_ctx | x_persona]`):**
+  - `x_self` (`selfDim`): 13 core scalars (`time.sin`, `time.cos`, `dt_log1p_min = log1p(max(0, (now - lastDecisionAt)/60))`, motion/activity/routine/place), `needCount * 4` need features (`level`, `active` using guest-safe `Guest::needMask`, `decay_per_hour`, `rate_per_hour`), `objectKinds` one-hot, and (`+28` when `social.enabled`) own inventories/state (`gold`, `food_stock`, `goods_stock`, `food_cargo`, `mood`, `safety`, `can_afford_meal`), household pool `Home`, own shop stock/reserve (zero for non-merchants), duty & shift, active contracts (`private_job`, `supply_order`, `consignment_own`, `active_task`), incoming `SocialProposal`, and `last_action.0..2`. `lastDecisionAt` is updated only on settled decisions (`decide.cpp`) and persisted in checkpoint `VersionV14` (preserving `VersionV1..V13` compatibility and `transferV2` offsets).
+  - `x_ctx` (`ctxDim`): `ctx.night`, plus (`+6` when `social.enabled`) `O(1)` local-point counts capped at `MaxCtxScan = 48` (`crowd_near`, `acquaintances_near`, `guards_near`, `merchants_near`, `witnesses_near`) and `ctx.local_threat` from the NPC's own unexpired beliefs.
+  - `x_persona` (`personaDim == scales.size()`): `trait.<scale>` centered on `config.middle`.
+- **`options` (`[n, K, F_opt]`):** 15 base option columns, `needCount` hourly fill rates, `objectKinds` one-hot, plus (`+42` when `social.enabled`) `social.is_social`, 21 `SocialAction` one-hot columns, relational target (`fam`, `aff`, `trust`, `debt`, `pinned_or_house`, `shift_partner`, `target.public_role` guarded on `targetNpc < s.place.size()`), offer/contract/`TradeTerms` disambiguation (`gold_delta`, `food_delta`, `goods_delta`, `term.contract`, `term.trade_flag`, `term.proposal_kind`), `BeliefSlot` reliability (`kind`, `source`, `strength`, `age_days`, `told_count`), and `Task` (`kind`, `urgency`).
+- **Mask, causality, privacy, and zero-alloc invariants:** `mask` (`[n, K]`) enforces legal actions before selection. `encode()` never mutates `lastDecisionAt` or RNG, reads no global summaries (`treasuryGold`, `flows`), no other NPCs' hidden state (`gold`, `foodStock`, `goodsStock`, `merchantFood`, `needLevel`, other beliefs), no `BeliefIsLie` flag, and no future `s.queue` events. After warm-up, `encode()` and `DecisionBatch` reuse perform zero heap allocations. Python receives only ready-made arrays (`VecSociety` exposes `feature_version == 2`, `self_dim`, `ctx_dim`, `persona_dim`); teacher scores are never placed in features.
 
 ## Award for RL (later)
 
@@ -439,7 +439,10 @@ Writes [`common/society/journal.*`](../Jivat/common/society/journal.h). Order of
 
 ### 7. Network file `.socnet`
 
-Title: format, version, order of bytes, SHA checkpoint, feature version with names, layout of options, K, list of tensors. Reading — `SmallNet::TensorFile`. Reconciliation: PyTorch, NumPy and C++ on the same packets, tolerances as `check-bodypolicy`.
+`.socnet` v2 (`format: "gothic-society-net"`, `version: 2`, `architecture: "film-setpointer-mingru"`) stores a bounded JSON header (`feature_version`, `menu_size`, `self_dim`, `ctx_dim`, `persona_dim`, `option_dim`, `model_dim = 64`, `rnn_dim` in `{64, 128}`, `own_feature_names`, `option_feature_names`, `checkpoint_sha256`, `tensors`) followed by little-endian `float32` tensors (`film` when `persona_dim > 0`, `self_in`, `self_hid`, `self_ln`, `mingru_z`, `mingru_h`, `mingru_proj`, `opt_enc`, `pool_q`, `set_fuse`, `opt_key`) read by `SmallNet::TensorFile`.
+
+- **C++ runtime:** [`SmallNet::SocNet`](../Jivat/common/nets/socnet.h) (`platform` layer, zero `society/` includes) evaluates valid masked options over a fixed zero-alloc `Workspace` using [`SmallNet`](../Jivat/common/nets/smallnet.h) SIMD primitives (`AVX2+FMA`, `SSE2`, `NEON`, or scalar fallback; two-pass `1/N` `layerNorm` and `minGruStep`). [`SocietyPolicy`](../Jivat/common/world/societypolicy.h) (`rpg` layer) validates the `FeatureLayout` against `SocNet`, keeps a flat contiguous `hidden` state across `saveState`/`restoreState` (allowing unbounded linear `minGRU` states `|h| <= 1e6`), and applies `DecisionBatch` without hot-path heap allocations.
+- **Parity & latency targets:** PyTorch (`SocActor`) ↔ NumPy (`scripts/society_policy_numpy.py`) ↔ C++ (`SmallNet::SocNet`) parity requires `max |logit_diff| < 1e-5`, `max |hidden_diff| < 1e-5`, and `argmax match >= 99.99%`; headless single-core C++ inference (`gothic-society-policy-contract --benchmark` at `K_valid = 16`) targets `p50 <= 18 µs`.
 
 ### 8. Setting file
 
@@ -509,7 +512,7 @@ Numbers - draft, check the first measurement. Support - the measurements of the 
 
 ## Launching the package and policies
 
-The package is assembled from checkout together with `society-core`. Installation for local launch and contracts:
+The package is assembled from checkout together with `society-core` (`VecSociety` exposes `feature_version == 2`, `self_dim`, `ctx_dim`, `persona_dim`). Installation for local launch and contracts:
 
 ```sh
 uv venv --python 3.12 .bench-out/society-sim-py
@@ -518,17 +521,24 @@ uv pip install -e ./society-sim pytest torch
 python -m pytest -q society-sim/tests
 ```
 
-Two different sets of grains leave separate episodes to check the network. The commands below use the same Python and upload specified in the `WORLD_EXPORT`.
+Pure-NumPy `.socnet` v2 serialization, reference forward pass, and deterministic C++ parity/benchmark fixtures live in [`scripts/society_policy_numpy.py`](../scripts/society_policy_numpy.py) (with zero `torch` imports so CI `scripts` runs `scripts/tests/test_society_policy_numpy.py` independently of `scripts-torch`):
+
+```sh
+python scripts/society_policy_numpy.py fixture .bench-out/society-policy-fixture
+./Jivat/build/jivat/gothic-society-policy-contract .bench-out/society-policy-fixture --benchmark
+```
+
+Two different sets of seeds leave separate episodes to train and check the PyTorch `FiLM-SetPointer + minGRU` (`SocActor`) policy against `.socnet` v2 in [`scripts/society_policy.py`](../scripts/society_policy.py) (verified in CI `scripts-torch` by `scripts/tests/test_society_policy.py`). Live Khorinis `.socnet` v2 weight training and rollout remain in `#2652` and `#2653`:
 
 ```sh
 python scripts/society_policy.py record --world "$WORLD_EXPORT" --config data/society/config.json --seed 0 --episodes 2 --out .bench-out/society-train
 python scripts/society_policy.py record --world "$WORLD_EXPORT" --config data/society/config.json --seed 2 --out .bench-out/society-validation
-python scripts/society_policy.py train --train .bench-out/society-train --validation .bench-out/society-validation --out .bench-out/society-model.pt
+python scripts/society_policy.py train --train .bench-out/society-train --validation .bench-out/society-validation --rnn-dim 64 --out .bench-out/society-model.pt
 python scripts/society_policy.py export .bench-out/society-model.pt --out .bench-out/society-model.socnet
 python scripts/society_policy.py check .bench-out/society-model.pt .bench-out/society-model.socnet --validation .bench-out/society-validation
 ```
 
-Learning reproduces the teacher’s choice with the mask in mind, preserving NPC memory within the episode. Validation indicates the exact match of choice and divergence at nearly equal estimates. To start the game set absolute paths to unloading, configuration and weights.
+Learning reproduces the teacher’s choice with the mask in mind, preserving NPC memory within the episode. Validation checks PyTorch vs exported NumPy `.socnet` v2 logits, hidden states, and argmax agreement (`< 1e-5`, `>= 99.99%`). To run a `.socnet` v2 policy in the engine, set `JIVAT_SOCIETY_WORLD`, `JIVAT_SOCIETY_CONFIG`, and `JIVAT_SOCIETY_WEIGHTS`.
 
 ## Construction arrangements
 
@@ -555,6 +565,8 @@ S2-S5 - code with a "clear ready when". The project routes are written by the pe
 - **The price of the game.** Compare CPU NPC time in the forest and downtown after taking ownership. In the cost to take into account the parallel calculation, awakening and return frames of the group.
 
 ## Plan and log
+
+2026-12-29 — **#2651 Observation Encoder v2 & `FiLM-SetPointer + minGRU` runtime:** bumped `Society::FeatureVersion = 2` (`encode.cpp`, `FeatureLayout::{selfDim,ctxDim,personaDim}`, `[x_self | x_ctx | x_persona]` + `X_opt`, `dt_log1p_min` with `lastDecisionAt` and backward-compatible checkpoint `VersionV14`, proposals/contracts/inventories/belief reliability strictly hiding `BeliefIsLie`, causality/privacy & 0-alloc invariants); added `SmallNet` SIMD (`AVX2+FMA`/`SSE2`/`NEON`/scalar), `layerNorm`, `minGruStep`, `platform`-layer zero-alloc `SmallNet::SocNet`, and `rpg`-layer `SocietyPolicy` (with unbounded linear `minGRU` `|h| <= 1e6` restore check); exposed `self_dim`/`ctx_dim`/`persona_dim` on `VecSociety` and added pure-NumPy `scripts/society_policy_numpy.py` + updated `scripts/society_policy.py` for `.socnet` v2, verified via `gothic-society-policy-contract`, `test_society_policy_numpy.py`, `test_society_policy.py`, and `society-sim/tests`. Live Khorinis `.socnet` v2 weight training and rollout remain in `#2652` and `#2653`.
 
 2026-12-22 — Scheduled NPCs use the time of day to end a row even if their last arrival shifted the next perception poll. See the [day comparison](../reports/engine/2026-12-20-world-components/stage-9.md).
 

@@ -4,9 +4,13 @@ Part of the engine map: platform, layers, AI bridge, native rules of "Crow’s N
 
 [Cooperative NPC speech](../architecture.md#npc-conversation-turns) – `ai_bridge/sessionspeech.*` routes text and voice through the host. Check with the standalone game and Python voice contract.
 
+[Harad’s shared decision](../modding.md#harads-shared-decision) – `mods/examples/forge_trial/scripts/main.luau` handles the shipment, seal and individual rewards. Check with `check-modkit-phase3` and `gothic-modkit-phase3-contract --episode GAME_DIR`.
+
 [Co-op party rules](../../mods/examples/empty_game/README.md#co-op-party-rules) – the standalone package's `scripts/party.luau` handles combat, assistance and sleep in `check-standalone-game`.
 
 [Server saves and reconnect](../architecture.md#rejoining-a-server-world) – `common/game/gamesession.*` restores participant ownership and party membership. Check with `check-standalone-game`.
+
+[Co-op launcher](../network-session.md#launcher-menu) – `launcher/app/src/screens/Coop.svelte`, `launcher/core/src/gothic_launcher/coop.py` and `Jivat/network/coopmain.cpp`, `coopworld.*` own menu actions, direct invitations and server saves.
 
 [Private game sessions](../network-session.md) – `network/session.*` admits invited participants independently of game rules and AI Bridge. `network/replication.*` publishes public poses per viewer. `network/prediction.h` and `network/interpolation.h` retain local inputs and remote poses. Check with `check-network` and `check-replication`.
 
@@ -51,6 +55,7 @@ Unless otherwise stated, the subsystems below are enabled by default.  `JIVAT_*=
 | Subsystem | Location | Disable switch | Document |
 |---|---|---|---|
 | Gothic II import baseline | [Aggregate comparison](../../scripts/content/import_baseline.py) | Manual check | [Selection, measurements and migration checks](../../reports/engine/2026-12-28-import-baseline/README.md), [migration and recovery](../../reports/engine/2026-12-29-import-migration/README.md) |
+| Gothic I coverage audit | [Standalone catalog](../../converters/gothic1/catalog.cpp) | Optional offline tool | [Coverage report](../../reports/engine/2026-12-30-gothic1-coverage/README.md) |
 | Gothic I Old Camp sample | [Standalone importer](../../converters/gothic1/) | Omit the provider | [Build and scope](../asset-migration-converter.md#gothic-i-old-camp-sample) |
 | Gothic I source inventory | ZenGin archives, programs and the Old Camp sample | Manual check | [Reading matrix and contract example](../../reports/engine/2026-12-28-gothic1-sources/README.md) |
 | Standalone Gothic II importer | [C++ project](../../converters/gothic2/CMakeLists.txt), [package command](../../converters/gothic2/package.py), [native SDK](../../sdk/content/native/) | Import the combined base and videos, validate the manifest and inspect the report | [Build and replay](../asset-migration-converter.md#standalone-gothic-ii-package) |

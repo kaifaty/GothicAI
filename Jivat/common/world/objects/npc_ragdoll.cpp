@@ -316,7 +316,7 @@ bool Npc::recoverRagdoll(bool force) {
     return false;
   const bool onBack = ragdoll->onBack();
   const auto pelvis = ragdoll->pelvisTransform();
-  const auto place  = physic.getupPlace({pelvis.at(3,0),pelvis.at(3,1),pelvis.at(3,2)},mvAlgo.stepHeight());
+  const auto place  = physic.getupPlace({pelvis.at(3,0),pelvis.at(3,1),pelvis.at(3,2)},mvAlgo.stepHeight(),standingHeight());
   Vec3       at     = place.at;
   // A timed live get-up must not release the body into a ravine before the
   // usual ten-metre hazard has had time to arm the quest return.
@@ -423,6 +423,8 @@ bool Npc::recoverRagdoll(bool force) {
         angle = 90.f-std::atan2(fx,fz)*180.f/float(M_PI);
       }
     }
+  if(!returnToAnchor && place.floor && place.room)
+    at = physic.getupAside(at,getupLimbs(onBack),mvAlgo.stepHeight(),standingHeight());
   setViewPosition(at);
   physic.setPosition(at);
   auto& objMat = ensureRagdollState().objectMatrix;

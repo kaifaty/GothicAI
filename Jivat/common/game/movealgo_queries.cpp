@@ -408,6 +408,7 @@ bool MoveAlgo::prefetchMoveQueries(uint64_t dt, MovePrefetch& out) const {
   const auto pos1 = pos0 + dp;
   const bool needLand = std::fabs(cache.x-pos1.x)>eps || std::fabs(cache.y-pos1.y)>eps || std::fabs(cache.z-pos1.z)>eps;
   const bool needWater = cacheW.streamedEpoch!=physic->streamedGeometryEpoch() ||
+                         cacheW.liveRevision!=physic->waterRevision(pos1) ||
                          std::fabs(cacheW.x-pos1.x)>eps || std::fabs(cacheW.y-pos1.y)>eps || std::fabs(cacheW.z-pos1.z)>eps;
   if(dp==Tempest::Vec3() && !needLand && !needWater)
     return false;

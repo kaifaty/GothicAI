@@ -1096,7 +1096,7 @@ struct DynamicWorld::BulletsList final {
       const bool precise = i.cb->isPrecise();
       // The ellipsoid of the npc reaches through a thin wall, the bones do not.
       const auto clear   = [&](const Tempest::Vec3&, const Tempest::Vec3& mid) {
-        return !wrld.bulletObstacle(i.isSpell(),i.pos,mid).hasHit;
+        return !wrld.bulletObstacle(i,i.pos,mid).hasHit;
         };
       float proj = 0;
       if(precise ? list.nearTest(npc,i.pos+way,way/-len,len,i.tgRange,proj)

@@ -530,15 +530,20 @@ bool ContentRegistry::registerFaction(FactionDef def, std::string& error) {
   return true;
   }
 
-bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view jsonText, std::string& error) {
+bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view jsonText, std::string& error,
+                                   std::string_view filePath) {
   if(frozen) {
     error = "ContentRegistry is frozen";
+    if(!filePath.empty())
+      error = std::string(filePath) + ": " + error;
     return false;
     }
   rapidjson::Document doc;
   doc.Parse<rapidjson::kParseValidateEncodingFlag>(jsonText.data(), jsonText.size());
   if(doc.HasParseError() || !doc.IsObject()) {
     error = "Invalid data JSON for mod '" + modId + "'";
+    if(!filePath.empty())
+      error = std::string(filePath) + ": " + error;
     return false;
     }
 
@@ -1177,11 +1182,16 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
     if(!mergeGuildRules(cfg, error))
       return false;
     }
-  if(!loadV2DataDoc(modId, &doc, error))
+  auto prefixFileError = [&](bool ok) {
+    if(!ok && !filePath.empty() && !error.empty() && error.rfind(filePath, 0) != 0)
+      error = std::string(filePath) + ": " + error;
+    return ok;
+    };
+  if(!prefixFileError(loadV2DataDoc(modId, &doc, error, filePath)))
     return false;
-  if(!loadDomainsDoc(modId, &doc, error))
+  if(!prefixFileError(loadDomainsDoc(modId, &doc, error)))
     return false;
-  return loadStoryDoc(modId, &doc, error);
+  return prefixFileError(loadStoryDoc(modId, &doc, error));
   }
 
 bool ContentRegistry::freeze(std::string& error) {

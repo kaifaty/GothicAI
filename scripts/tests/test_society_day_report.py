@@ -10,10 +10,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import society_day_report as rpt
 import society_poverty as poverty
+import society_retention as retention
 import society_storage as storage
 import society_worldgen as worldgen
 import society_viability_sweep as sweep
 import society_village as village
+import society_weekly_cash as weekly
 
 
 def _write_v7_journal(path: Path, records: list[tuple[int, int, int, int, int, int, int, int]]) -> None:
@@ -238,24 +240,27 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(village.subprocess, "run", lambda cmd, check: calls.append(cmd))
     monkeypatch.setattr(village, "summarize", lambda path, seed, layout, mode, days: [{"layout": layout}])
-    policies = ("closed", "spot", "spot-open", "advance", "advance-open")
+    policies = ("closed", "spot", "spot-open", "advance", "advance-open", "port", "port-stock", "port-advance")
+    offers = ("first", "single", "nearby", "compare", "counter")
     for name, options, expected in (
-        ("default", [], "daily"),
-        ("current", ["--profile", "current"], "daily"),
-        ("inherit", ["--profile", "experimental"], "daily"),
-        ("shelf", ["--profile", "experimental", "--demand-plan", "shelf"], "daily"),
-        ("history", ["--profile", "experimental", "--demand-plan", "history"], "daily"),
-        *((term, ["--profile", "experimental", "--counter", term], term) for term in ("relay", "daily", "weekly")),
+        ("default", [], "rotate"),
+        ("current", ["--profile", "current"], "rotate"),
+        ("v8", ["--profile", "experimental", "--export-policy", "v8"], "rotate"),
+        ("inherit", ["--profile", "experimental"], "rotate"),
+        ("shelf", ["--profile", "experimental", "--demand-plan", "shelf"], "rotate"),
+        ("history", ["--profile", "experimental", "--demand-plan", "history"], "rotate"),
+        *((term, ["--profile", "experimental", "--counter", term], term) for term in ("relay", "daily", "weekly", "rotate")),
         ("solo", ["--profile", "experimental", "--counter", "solo"], "solo"),
-        ("shift", ["--profile", "experimental", "--field-shift"], "daily"),
-        ("skilled", ["--profile", "experimental", "--field-shift", "--skilled-shift"], "daily"),
-        ("mentor", ["--profile", "experimental", "--mentoring"], "daily"),
-        ("both", ["--profile", "experimental", "--field-shift", "--skilled-shift", "--mentoring"], "daily"),
+        ("shift", ["--profile", "experimental", "--field-shift"], "rotate"),
+        ("skilled", ["--profile", "experimental", "--field-shift", "--skilled-shift"], "rotate"),
+        ("mentor", ["--profile", "experimental", "--mentoring"], "rotate"),
+        *((offer, ["--profile", "experimental", "--local-offers", offer], "rotate") for offer in offers),
+        ("both", ["--profile", "experimental", "--field-shift", "--skilled-shift", "--mentoring"], "rotate"),
         ("v3", ["--counter", "relay", "--profile", "experimental", "--demand-plan", "shelf", "--export-policy", "closed"], "relay"),
         ("v2", ["--counter", "relay", "--profile", "experimental", "--delivery", "--demand-plan", "shelf", "--export-policy", "closed"], "relay"),
         ("v1", ["--profile", "experimental", "--delivery", "--counter", "off", "--demand-plan", "shelf", "--export-policy", "closed"], "off"),
         ("export", ["--profile", "experimental", "--counter", "relay", "--export-market"], "relay"),
-        *((p, ["--profile", "experimental", "--export-policy", p], "daily") for p in policies),
+        *((p, ["--profile", "experimental", "--export-policy", p], "rotate") for p in policies),
         ("reference", ["--profile", "reference"], "off"),
         ("paired", ["--profile", "paired"], "off"),
     ):
@@ -268,7 +273,13 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
             for cmd, row in zip(calls, csv.DictReader(stream), strict=True):
                 counter = expected if cmd[-1].name == "assigned" else "off"
                 assert row.get("counter", "off") == counter
-                inherited = name in ("default", "current", "inherit", "solo", "relay", "daily", "weekly", "shelf", "history", "v3", "mentor", *policies)
+                offer = None if name in ("reference", "paired") else name if name in offers else "nearby"
+                assert ("--local-offers" in cmd) == bool(offer)
+                assert row.get("local_offers") == offer
+                if offer:
+                    assert cmd[cmd.index("--local-offers") + 1] == offer
+                inherited = name in ("default", "current", "v8", "inherit", "solo", "relay", "daily", "weekly", "rotate",
+                                     "shelf", "history", "v3", "mentor", *policies, *offers)
                 skilled = name in ("skilled", "both") or (inherited and cmd[-1].name == "assigned")
                 assert ("--mentoring" in cmd) == (name in ("mentor", "both") and skilled)
                 assert row.get("mentoring") == (str(skilled) if name in ("mentor", "both") else None)
@@ -276,7 +287,9 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
                 assert ("--field-shift" in cmd) == (skilled or name == "shift")
                 if name != "paired":
                     assert row["skilled_shift"] == str(skilled)
-                    policy = "spot-open" if cmd[-1].name == "assigned" else "closed"
+                    policy = "spot-open" if cmd[-1].name == "assigned" else "port-advance"
+                    if name == "v8" and cmd[-1].name == "free":
+                        policy = "closed"
                     if name in policies:
                         policy = name
                     elif name in ("v1", "v2", "v3", "reference"):
@@ -307,12 +320,39 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
                     assert cmd[cmd.index("--civic-seller") + 1] == "R_00006#0"
 
     for options in (["--profile", "experimental", "--export-market", "--export-policy", "closed"],
+                    ["--local-offers", "compare"],
+                    ["--profile", "experimental", "--local-offers", "counter", "--field-shift", "--shift-pay", "mixed"],
                     ["--mentoring"], ["--profile", "experimental", "--delivery", "--mentoring"],
                     ["--profile", "experimental", "--field-shift", "--skilled-shift", "--shift-pay", "food", "--mentoring"],
                     ["--profile", "experimental", "--field-shift", "--mentoring"]):
         monkeypatch.setattr(sys, "argv", ["village", "--runner", "day", "--out", str(tmp_path / "conflict"), *options])
         with pytest.raises(SystemExit):
             village.main()
+
+
+def test_port_cash():
+    assert weekly.external_cash({"export_revenue": "12"}) == 12
+    row = dict(export_revenue=12, port_advanced=10, port_returned=2, port_offset=5, port_loss=3)
+    assert weekly.external_cash(row) == 15
+    assert weekly.net(dict.fromkeys((*weekly.IN, *weekly.OUT), 0) | row | {"goods_revenue": 12}) == 12
+
+
+def test_retention_orders():
+    book = (2, 2, 2, 2)
+    peer = retention.orders(book)
+    keep = retention.orders(book, premium=2)
+    assert peer["profit"] - keep["profit"] == 8
+    assert keep["profit"] > retention.orders(book, search=1)["profit"]
+    assert retention.orders(book, premium=2, wallet=8)["unfunded"] == 4
+    assert retention.orders(book, premium=2, travel=2, outside=2)["refusals"] == 4
+    trained = retention.orders(book, novice=True, train=True, absent=(0,))
+    assert trained["training"] == 7 and trained["wages"] == 21 and trained["made"] == 3
+    assert trained["cash"] == 50 + trained["profit"]
+    for short in (True, False):
+        low = retention.orders((1, 1, 1), short=short, premium=2)
+        assert low["sold"] == 3 and low["stock"] == int(not short)
+        assert low["made"] == low["sold"] + low["stock"]
+        assert low["idle_seconds"] == (5400 if short else 3600)
 
 
 def test_viability_recovery():

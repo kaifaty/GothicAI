@@ -27,6 +27,7 @@ class WaterVelocityField final {
       Tempest::Vec3 velocityMs = {}; // world Gothic axes (m/s)
       float         npcScale   = 0.f;
       float         airDrag    = 0.f;
+      float         viscosity  = 1.f;
       };
 
     struct Volume final {
