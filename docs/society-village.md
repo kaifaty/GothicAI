@@ -1792,3 +1792,9 @@ The [meal access audit](society-access.md) matched the v9 and closed
 replays. In free 73/19 the household paths diverged before the final
 month. Start #3288 with the earlier split and track both partners.
 Keep current unchanged.
+
+## Household support (#3288)
+
+[Earlier deposits](society-household.md) reduced free hunger overall
+but added 591.75 hours for one recipient. Direct delivery repeated
+the loss. Keep v9 and trace the first lost meal in free 101/27.
