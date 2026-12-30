@@ -1,6 +1,8 @@
 #include "dynamicworld_internal.h"
 #include "settings.h"
 #include "terrainqueries.h"
+#include "ocean.h"
+#include "worldchunkmanifest.h"
 
 #include "collisionworld.h"
 #include "graphics/waterfallstream.h"
@@ -27,6 +29,7 @@
 #include <cassert>
 #include <cstddef>
 #include <iterator>
+#include <set>
 #include <unordered_map>
 #include <chrono>
 #include <stdexcept>
@@ -193,6 +196,25 @@ struct DynamicWorld::ItemTrace {
   };
 
 struct DynamicWorld::WorldBodies {
+  // These two small meshes span the gaps between streamed catalogues.
+  // They must survive replacement of the window, including an empty one.
+  struct Ocean {
+    struct Sheet {
+      std::vector<JPH::Vec3> vertices;
+      PhysicVbo mesh{&vertices};
+      std::unique_ptr<CollisionWorld::CollisionBody> body;
+      } surface,bed;
+    std::set<std::pair<int32_t,int32_t>> cells;
+    float top=-std::numeric_limits<float>::infinity();
+
+    bool covers(float x,float z,float minY) const {
+      if(minY>top)
+        return false;
+      const auto cell=ChunkId::fromPosition(x,z);
+      return cells.contains({cell.x,cell.z});
+      }
+    };
+  std::unique_ptr<Ocean> ocean;
   std::vector<JPH::Vec3>                        clothVertices;
   std::unique_ptr<CollisionWorld::CollisionBody> landscape;
   std::unique_ptr<CollisionWorld::CollisionBody> water;
@@ -428,7 +450,8 @@ DynamicWorld::RayWaterResult DynamicWorld::waterRay(const Tempest::Vec3& from, f
 bool DynamicWorld::mayMeetWater(float x, float z, float minY) const {
   const auto* terrain=world->terrainQueries();
   return waterMap==nullptr || waterMap->mayMeet(x,z,minY) || (terrain && terrain->neighbourCovers(x,z)) ||
-         waterVolumes_.mayMeet(x,z,minY);
+         waterVolumes_.mayMeet(x,z,minY) ||
+         (bodies->ocean && bodies->ocean->covers(x,z,minY));
   }
 
 DynamicWorld::RayWaterResult DynamicWorld::implWaterRay(const Tempest::Vec3& from, float stepHeight, uint32_t solidMask) const {
@@ -460,8 +483,9 @@ DynamicWorld::RayWaterResult DynamicWorld::implWaterRay(const Tempest::Vec3& fro
       level = waterMap->above(from.x,from.z,sFrom.y,to.y,backfaces);
     }
   // Only the primary region has a WaterMap. The collision surface includes translated
-  // water too. In overlapping cells keep the first surface reached from below.
-  if(!waterMap || (terrain && terrain->neighbourCovers(from.x,from.z))) {
+  // water and open sea. At the join keep the primary map's live water displacement.
+  if(!waterMap || (terrain && terrain->neighbourCovers(from.x,from.z)) ||
+     (!level && bodies->ocean && bodies->ocean->covers(from.x,from.z,sFrom.y))) {
     const auto hit=world->rayCast(sFrom,to,waterMask,backfaces);
     if(hit.hasHit && (!level || hit.point.y<*level))
       level = hit.point.y;
@@ -512,6 +536,22 @@ DynamicWorld::RayCamResult DynamicWorld::cameraRay(const Tempest::Vec3& from, co
   world->rayCast(from,to,waterMask,false,&hits);
   RayCamResult ret;
   ret.waterCol = int(hits.size());
+  // The camera toggles submersion on odd crossings. The same sea level can
+  // have several faces on a patch edge or where it meets the authored coast.
+  if(bodies->ocean && hits.size()>1) {
+    const auto* sea=bodies->ocean->surface.body.get();
+    for(size_t i=0;i<hits.size();) {
+      bool ocean=hits[i].body==sea;
+      size_t end=i+1;
+      while(end<hits.size() && std::abs(hits[end].point.y-hits[i].point.y)<3.f) {
+        ocean|=hits[end].body==sea;
+        ++end;
+        }
+      if(ocean)
+        ret.waterCol-=int(end-i-1);
+      i=end;
+      }
+    }
   return ret;
   }
 
@@ -739,6 +779,50 @@ void DynamicWorld::setWaterMap(std::shared_ptr<const WaterMap> map, std::shared_
   waterMap   = std::move(map);
   liveWater  = std::move(live);
   world->setRivers(liveWater ? waterMap : nullptr,liveWater);
+  }
+
+void DynamicWorld::setOcean(std::span<const OceanPatch> patches) {
+  if(patches.empty())
+    return;
+  auto ocean=std::make_unique<WorldBodies::Ocean>();
+  for(const auto& p:patches) {
+    const auto lo=ChunkId::fromPosition(p.x0,p.z0);
+    const auto hi=ChunkId::fromPosition(p.x1,p.z1);
+    for(int32_t x=lo.x;x<=hi.x;++x)
+      for(int32_t z=lo.z;z<=hi.z;++z)
+        ocean->cells.emplace(x,z);
+    ocean->top=std::max(ocean->top,p.y);
+    }
+
+  const auto install=[&](WorldBodies::Ocean::Sheet& sheet,bool wet) {
+    std::vector<uint32_t> indices;
+    indices.reserve(patches.size()*(wet ? 12 : 6));
+    sheet.vertices.reserve(patches.size()*4);
+    for(const auto& p:patches) {
+      const auto v=uint32_t(sheet.vertices.size());
+      const float y=wet ? p.y : p.y-OceanPatch::Depth;
+      sheet.vertices.push_back(CollisionWorld::toMeters({p.x0,y,p.z0}));
+      sheet.vertices.push_back(CollisionWorld::toMeters({p.x1,y,p.z0}));
+      sheet.vertices.push_back(CollisionWorld::toMeters({p.x1,y,p.z1}));
+      sheet.vertices.push_back(CollisionWorld::toMeters({p.x0,y,p.z1}));
+      // addIndex reverses winding. The bed faces up, the water must
+      // also answer upward swimming rays and camera rays from below.
+      indices.insert(indices.end(),{v,v+1,v+2,v,v+2,v+3});
+      if(wet)
+        indices.insert(indices.end(),{v,v+2,v+1,v,v+3,v+2});
+      }
+    const auto material=wet ? asset::MaterialGroup::WATER : asset::MaterialGroup::EARTH;
+    sheet.mesh.addIndex(indices,0,indices.size(),material);
+    const auto shape=sheet.mesh.shape();
+    if(!shape)
+      throw std::runtime_error("Invalid ocean collision surface");
+    sheet.body=world->addCollisionBody(shape,Tempest::Matrix4x4::mkIdentity(),wet ? 0.f : materialFriction(material),
+                                      wet ? C_Water : C_Landscape,false,wet,&sheet.mesh);
+    sheet.body->setLabel(wet ? "ocean" : "seabed");
+    };
+  install(ocean->surface,true);
+  install(ocean->bed,false);
+  bodies->ocean=std::move(ocean);
   }
 
 void DynamicWorld::askWater(const Tempest::Vec3& pos) const {

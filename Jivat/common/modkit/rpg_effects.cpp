@@ -869,7 +869,7 @@ const ItemArchetype* ItemEffectRuntime::pickBestHotkeyPotionArch(const Npc& pl, 
   }
 
 int32_t ItemEffectRuntime::openMap(Npc& player, const ContentRegistry& registry, const MapSink& sink) {
-  const std::string worldName = toLowerAscii(player.world().name());
+  const std::string worldName = toLowerAscii(player.world().storyWorld());
   const auto maps = registry.mapPresetItems();
 
   const ItemArchetype* fallbackMatch = nullptr;

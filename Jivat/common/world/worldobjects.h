@@ -353,7 +353,7 @@ class WorldObjects final {
 
     Interactive*   availableMob(const Npc& pl, std::string_view name);
     MobReservations& mobReservations() { return reservations; }
-    void           setMobRoutine(gtime time, std::string_view scheme, int32_t state, bool neighbour);
+    void           setMobRoutine(gtime time, std::string_view scheme, int32_t state, bool neighbour, bool addon=false);
 
     void           sendPassivePerc  (Npc& self, Npc& other, Npc* victim, Item* itm, int32_t perc, std::shared_ptr<HeroDeed> deed = {});
     void           sendImmediatePerc(Npc& self, Npc& other, Npc& victim, Item* itm, int32_t perc);
@@ -876,6 +876,10 @@ class WorldObjects final {
       std::vector<MobRoutine> routines;
       int32_t                 curState = 0;
       bool                    neighbour = false;
+      bool                    addon = false;
+      bool                    matches(const PlacedObject& obj) const {
+        return neighbour==obj.fromNeighbour() && addon==obj.fromAddon();
+        }
       int32_t                 stateByTime(gtime t) const;
       void                    save(Serialize& fout);
       void                    load(Serialize& fin);
@@ -1503,7 +1507,7 @@ class WorldObjects final {
     template<class T>
     bool testObj(T &src, const Npc &pl, const SearchOpt& opt, float& rlen);
 
-    void             setMobState(std::string_view scheme, int32_t st, bool neighbour);
+    void             setMobState(std::string_view scheme, int32_t st, bool neighbour, bool addon=false);
     void             periodicPerceptionProcess(Npc& npc);
     void             passivePerceptionProcess(PerceptionMsg& msg, Npc& npc);
 

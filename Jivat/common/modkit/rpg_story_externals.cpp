@@ -287,11 +287,24 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     if(npc != nullptr && npc != existing)
       rules.fixNpcPosition(*npc, 0.f, 150.f);
     });
-  bindExt("wld_removenpc", [this](int npcInst) {
+  // Stock region cleanup retires a specific variant after the same person has
+  // already moved. Do not remove the actor now serving the new role.
+  const auto removalTarget = [this](uint32_t symbol) -> Npc* {
+    auto* npc = findNpcById(symbol);
+    if(npc && npc->world().hasJoinedAddon() && rules.dialogOwner(uint32_t(npc->instanceSymbol())) != symbol) {
+      const auto* variant = npc->world().contentRegistry().findNpcByRuntimeId(symbol);
+      if(variant)
+        for(const auto& group : npc->world().regionLayout()->npcIdentities())
+          if(group.addon && std::find(group.variants.begin(),group.variants.end(),variant->id)!=group.variants.end())
+            return nullptr;
+      }
+    return npc;
+    };
+  bindExt("wld_removenpc", [this, removalTarget](int npcInst) {
     auto* wrld = activeWorld();
     if(wrld == nullptr || npcInst <= 0)
       return;
-    if(auto* npc = findNpcById(uint32_t(npcInst)))
+    if(auto* npc = removalTarget(uint32_t(npcInst)))
       wrld->removeNpc(*npc);
     });
   bindExt("wld_insertitem", [this](int itemInst, std::string_view wp) {
@@ -475,13 +488,13 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     auto* wrld = activeWorld();
     if(wrld == nullptr || target.empty())
       return;
-    wrld->triggerEvent(TriggerEvent(wrld->regionalTarget(target,wrld->inNeighbour()), "", wrld->tickCount(), TriggerEvent::T_Trigger));
+    wrld->triggerEvent(TriggerEvent(wrld->regionalTarget(target,wrld->inNeighbour(),wrld->inAddon()), "", wrld->tickCount(), TriggerEvent::T_Trigger));
     });
   bindExt("wld_senduntrigger", [this](std::string_view target) {
     auto* wrld = activeWorld();
     if(wrld == nullptr || target.empty())
       return;
-    wrld->triggerEvent(TriggerEvent(wrld->regionalTarget(target,wrld->inNeighbour()), "", wrld->tickCount(), TriggerEvent::T_Untrigger));
+    wrld->triggerEvent(TriggerEvent(wrld->regionalTarget(target,wrld->inNeighbour(),wrld->inAddon()), "", wrld->tickCount(), TriggerEvent::T_Untrigger));
     });
   bindExt("wld_israining", [this]() {
     auto* wrld = activeWorld();
@@ -1347,11 +1360,11 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
         npc->startState(deadFn, {});
       }
     });
-  bindInt("b_removenpc", [this](int npcInst) {
+  bindInt("b_removenpc", [this, removalTarget](int npcInst) {
     auto* wrld = activeWorld();
     if(wrld == nullptr || npcInst <= 0)
       return;
-    if(auto* npc = findNpcById(uint32_t(npcInst)); npc != nullptr && !npc->isDead()) {
+    if(auto* npc = removalTarget(uint32_t(npcInst)); npc != nullptr && !npc->isDead()) {
       if(npc->handle().flags != NpcFlag::NONE)
         npc->mutableHandle().flags = NpcFlag::NONE;
       const auto* totWp = wrld->findPoint("TOT");

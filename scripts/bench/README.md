@@ -26,7 +26,9 @@ original NPC with strength increased by seven in `regional_npc`. The two
 reports `[bench] slot` milliseconds from save or load request through the
 completion callback, including preview capture on save.
 
-[jharkendar-portal](jharkendar-portal.bench) enters the stock change-level volume behind the temple gate. Run in a window with the paired pass and stock story. Copy the resulting `session-jharkendar.sav` to an isolated slot and start [jharkendar-portal-return](jharkendar-portal-return.bench) with that slot in a new process. Verify both journal entries and a repeat visit. These scenarios bypass the puzzle.
+[jharkendar-swim](jharkendar-swim.bench) starts in Khorinis sea with the shared layout. Each `world-check swim X Z` steers the held forward control towards a point in session centimetres and requires an uninterrupted swimming state with the body active. Check for arrival in ADDONWORLD and no teleport or scene change.
+
+[jharkendar-portal](jharkendar-portal.bench) uses the temple plate with its required item, then enters the stock change-level volume. Run in a window with the paired pass and stock story. Copy the resulting `session-jharkendar.sav` to an isolated slot and start [jharkendar-portal-return](jharkendar-portal-return.bench) with that slot in a new process. Verify both journal entries and a repeat visit. The bench supplies the plate item and moves the hero to each trigger. Check that no scene change was logged.
 
 [teleport-streaming](teleport-streaming.bench) exercises a NEWWORLD portal, player AI transfer and seaport rune. `teleport gate physics` and `teleport gate view` hold independent readiness checks. Use `failure` for a failed read or `open` to release. Put the gate first when restoring an in-flight save. `teleport check away` and `teleport check here [waypoint]` assert body, spatial visibility and health. See [stage 8](../../reports/engine/2026-12-18-physics-streaming/stage-8.md) for the save cycle.
 
@@ -526,6 +528,14 @@ and its landscape BLAS is freed) run as a copy named `streaming-flythrough` for 
 1 FPS, and its streaming waits then time out.
 
 ## Plan and log
+
+2026-12-30. [Three-region flight](jharkendar-flight.bench) records a
+continuous shot from the tower to the pirate camp. The held overhead view
+hides a scripted relocation of the player to activate the destination NPCs.
+Above 250 m the overview blends deep water into the background below the
+finite maps and lowers exposure. This backdrop does not extend collision.
+On Windows use a visible normal window and `TEMPEST_WINDOW_SIZE=1440x1080`
+for a 4:3 capture. Without a size override the window remains 800x600.
 
 - 2026-12-26: functional checks use shared Linux dispatch and timing requests take an exclusive Ryzen reservation.
 
@@ -1215,6 +1225,8 @@ game when it is done (`KEEP=1` keeps it open). Anything not listed is passed to 
 | `cam front <dist> <height>`, `cam world <dist> <height> <yaw>`, `cam fixed`, `cam hold`, `cam look <height>`, `cam game` | `fixed` stays where it is and turns after the player; `hold` keeps the frame as it is (a scene the player may fall out of); `game` is the game's camera as the player has it, without the clip of `view clean` |
 | `cam at <x y z> <tx ty tz>` | from a point of the world at another, then held like `cam hold` (a cut: TAA starts over); the hero can stand elsewhere, `goto` him near it first so the world around is loaded |
 | `cam fly <x y z> <tx ty tz> <ms>` | from where `cam at` or the last `cam fly` left the camera, along straight lines to a point and the point it looks at, in that many ms of game time, then held; no cut, so TAA keeps its history and a clip of the way has no jump. Chain several for a path of straight pieces |
+| `cam glide <x y z> <tx ty tz> <ms>` | Smoothly leave a held shot from `cam at` or a completed glide. Ease pitch and yaw and vary the camera distance exponentially. Follow with `wait` for at least the duration of the move. |
+| `cam far <cm>` | Set the far clip before `cam at`. Above 100000 cm the bench suppresses clouds and fog, adjusts near depth to the shot and keeps the frozen pose across player relocation. Use `streaming wait` before recording. Restore with `cam far 0` or `cam game`. See [the three-region flight](jharkendar-flight.bench). |
 | `cam arrow [dist 600] [height 40] [side 1\|-1] [ahead 80]` | from the side of the newest arrow's way (`overlay trail` records it), `ahead` cm in front of it, kept 1.2 m over the ground; from the hero until an arrow flies. The arrow's drop reads only from the side |
 | `slowmo <k>` | the game runs k times slower than the video (1: normal, up to 20): a smaller game step per recorded frame. The game's sound is recorded as silence while slowed, so it stays in step with the picture |
 | `track <npc[,npc...]\|off> [head\|body]` | each recorded frame, where each named npc is on the picture: `events.jsonl` kind `track` with `npc`, `x y` (the head, or the trunk with `body`), `hx hy`, `bx by`, `lx ly` (the head, the trunk, the legs: the limb capsules below the knees) in pixels of the frame, and `w h`. Comma-separated names share the recording; each keeps its own track. For labels that follow the npc in a cut |

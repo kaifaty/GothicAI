@@ -4,22 +4,31 @@ seed 73028
 cheat god
 set time 12 0
 cam game
+give ItRw_Arrow 37
+# Use the temple plate with its required item before entering the gate.
+goto pos 82110 3680 29394
+wait 1500
+streaming wait 60000
+hero-mob TOUCHPLATE
+wait 4800
+hero-mob leave
+wait 800
 goto pos 82642 3695 29223
 wait 1600
 streaming wait 60000
-world-check NEWWORLD.ZEN
+world-check NEWWORLD.ZEN joined opened
 teleport check here EXIT_ADDON
 world-data story NEWWORLD.ZEN prepare
 rec portal novideo
 teleport gate view
 goto pos 82640 3760 29945
 wait 500
-world-check ADDONWORLD.ZEN
+world-check NEWWORLD.ZEN
 teleport check away
 teleport gate open
 wait 1800
 streaming wait 60000
-world-check ADDONWORLD.ZEN
+world-check ADDONWORLD.ZEN joined visited
 teleport check here START_ADDON
 character save jharkendar
 wait 500

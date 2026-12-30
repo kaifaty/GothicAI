@@ -15,6 +15,7 @@ class Camera final {
     Camera();
 
     constexpr static const float minShadowY = -0.025f;
+    static constexpr float DefaultFarClip = 100000.f;
 
     enum Mode {
       Dialog,
@@ -159,6 +160,7 @@ class Camera final {
     float              fovY() const; // degrees, the vertical field of view (the aim narrows it)
     uint32_t           viewportHeight() const { return vpHeight; }
     void               setNearClip(float zNear); // debug (test bench): clips away what is closer to the camera
+    void               setFarClip(float zFar); // test bench overview, zero restores the gameplay range
     float              zFar()  const;
 
   private:
@@ -199,6 +201,7 @@ class Camera final {
 
     Tempest::Matrix4x4    proj;
     float                 nearClip = 10.f;
+    float                 farClip  = DefaultFarClip;
     uint32_t              vpWidth=0;
     uint32_t              vpHeight=0;
     float                 depthNear = 0;

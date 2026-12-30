@@ -585,6 +585,7 @@ void finish() {
   if(auto c = Gothic::inst().camera()) {
     c->setMarvinMode(Camera::M_Normal);
     c->setNearClip(10);
+    c->setFarClip(0);
     }
   say("done");
   if(!keepRunning && !Resources::isHeadless())

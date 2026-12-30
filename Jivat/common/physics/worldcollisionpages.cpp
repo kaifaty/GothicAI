@@ -296,7 +296,7 @@ CollisionPages CollisionPages::openFile(const fs::path& path,const CookedSet& se
   check(length<=tail,"invalid catalogue length");
   const auto start=tail-length;
   CollisionPages out;
-  out.file=path;
+  out.sources.push_back({path});
   out.metadataBytes=length+FooterBytes;
   out.catalogueHash=suffix.hash();
   const auto bytes=readAt(input,start,length);
@@ -355,13 +355,14 @@ CollisionPages CollisionPages::openFile(const fs::path& path,const CookedSet& se
   }
 
 void CollisionPages::attach(CollisionPages other,Point delta) {
-  check(!entries.empty() && !other.entries.empty() && secondary.file.empty() && other.secondary.file.empty(),
-        "expected two single-region catalogues");
+  check(!entries.empty() && !other.entries.empty() && other.sources.size()==1,
+        "expected a single-region catalogue to append");
   check(std::isfinite(delta.x) && std::isfinite(delta.y) && std::isfinite(delta.z),"invalid translation");
   check(other.entries.size()<=UINT32_MAX-entries.size() && other.materials.size()<=UINT32_MAX-materials.size() &&
         other.vertexCount<=UINT32_MAX-vertexCount && other.triangleCount<=UINT32_MAX-triangleCount,
         "combined ID space exhausted");
-  secondary={std::move(other.file),delta,uint32_t(entries.size()),vertexCount,triangleCount,uint32_t(materials.size())};
+  sources.push_back({std::move(other.sources.front().file),delta,uint32_t(entries.size()),vertexCount,
+                     triangleCount,uint32_t(materials.size())});
   // Use translated geometry bounds. A triangle can span several ownership cells.
   for(auto block:other.entries) {
     block.bounds={translated(block.bounds.min,delta),translated(block.bounds.max,delta)};
@@ -428,21 +429,23 @@ CollisionPages::Region CollisionPages::decode(std::span<const uint32_t> selectio
   std::unordered_map<uint32_t,uint32_t> local;
   std::vector<Face> faces;
   uint32_t previous=0;
+  size_t region=0;
   for(const auto id:selection) {
     check(id<entries.size() && (result.bytesRead==0 || previous<id),"invalid block selection");
-    const bool foreign=id>=secondary.firstBlock;
-    if(!input.is_open() || (foreign && previous<secondary.firstBlock)) {
-      input=std::ifstream(foreign ? secondary.file : file,std::ios::binary);
+    // Selections are ordered and may skip a whole region, including the primary.
+    while(region+1<sources.size() && id>=sources[region+1].firstBlock)
+      ++region;
+    const auto& origin=sources[region];
+    if(!input.is_open() || previous<origin.firstBlock) {
+      input=std::ifstream(origin.file,std::ios::binary);
       if(!input)
         throw std::ios_base::failure("collision pages: cannot reopen file");
       }
     previous=id;
-    const auto vertexBase=foreign ? secondary.firstVertex : 0u;
-    const auto faceBase=foreign ? secondary.firstFace : 0u;
-    const auto materialBase=foreign ? secondary.firstMaterial : 0u;
-    const auto vertices=foreign ? vertexCount-vertexBase : std::min(vertexCount,secondary.firstVertex);
-    const auto triangles=foreign ? triangleCount-faceBase : std::min(triangleCount,secondary.firstFace);
-    const auto materialCount=foreign ? materials.size()-materialBase : std::min(materials.size(),size_t(secondary.firstMaterial));
+    const auto* next=region+1<sources.size() ? &sources[region+1] : nullptr;
+    const auto vertices=(next ? next->firstVertex : vertexCount)-origin.firstVertex;
+    const auto triangles=(next ? next->firstFace : triangleCount)-origin.firstFace;
+    const auto materialCount=(next ? next->firstMaterial : materials.size())-origin.firstMaterial;
     const auto& block=entries[id];
     const auto data=readAt(input,block.offset,block.bytes);
     result.bytesRead+=data.size();
@@ -465,9 +468,9 @@ CollisionPages::Region CollisionPages::decode(std::span<const uint32_t> selectio
       v=in.u32();
       auto p=in.point();
       check(v<vertices,"invalid source vertex");
-      v+=vertexBase;
-      if(foreign)
-        p=translated(p,secondary.shift);
+      v+=origin.firstVertex;
+      if(region!=0)
+        p=translated(p,origin.shift);
       const auto [it,inserted]=local.emplace(v,uint32_t(result.vertices.size()));
       if(inserted) {
         result.vertices.push_back(v);
@@ -480,7 +483,7 @@ CollisionPages::Region CollisionPages::decode(std::span<const uint32_t> selectio
       auto& face=faces.emplace_back();
       face.source=in.u32();
       check(face.source<triangles,"invalid source face");
-      face.source+=faceBase;
+      face.source+=origin.firstFace;
       for(auto& v:face.vertex) {
         const auto index=in.u32();
         check(index<nv,"invalid local vertex");
@@ -488,7 +491,7 @@ CollisionPages::Region CollisionPages::decode(std::span<const uint32_t> selectio
         }
       face.material=in.u32();
       check(face.material<materialCount,"invalid face material");
-      face.material+=materialBase;
+      face.material+=origin.firstMaterial;
       }
     }
   // Recover the source order before PK_Physic groups materials and resolves

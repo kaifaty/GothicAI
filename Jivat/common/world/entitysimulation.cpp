@@ -70,10 +70,11 @@ const Catalogue& Simulation::openCatalogue(const std::filesystem::path& director
 
 void Simulation::attachNeighbour(std::string_view world,std::shared_ptr<const Catalogue> catalogue) {
   auto& w=current();
-  if(!w.catalogue || w.neighbour || !catalogue || world.empty() || world==active)
+  if(!w.catalogue || !catalogue || catalogue==w.catalogue || world.empty() || world==active ||
+     world.find('/')!=std::string_view::npos)
     throw std::invalid_argument("invalid neighbouring catalogue");
-  w.neighbourPrefix=std::string(world)+"/";
-  w.neighbour=std::move(catalogue);
+  if(!w.neighbours.emplace(std::string(world),std::move(catalogue)).second)
+    throw std::invalid_argument("duplicate neighbouring catalogue");
   }
 
 void Simulation::bindReceiver(std::string_view name,uint32_t handle) {
@@ -112,8 +113,8 @@ void Simulation::registerSound(const Key& key,const Pose& pose) {
   source.transform.local=pose;
   source.sound=row->sound->enabled;
   source.soundName=row->sound->name;
-  if(catalogue==w.neighbour && !source.soundName.empty())
-    source.soundName=w.neighbourPrefix+source.soundName;
+  if(catalogue!=w.catalogue && !source.soundName.empty())
+    source.soundName=key.path.substr(0,key.path.find('/')+1)+source.soundName;
   }
 
 bool Simulation::activateSound(std::string_view name) {
@@ -342,7 +343,7 @@ void Simulation::importPickup(State& into,const Key& key) {
     source.id={};
     source.parent={};
     source.transform={};
-    into.importedPickups.emplace(key,from.catalogue);
+    into.importedPickups.emplace(key,from.catalogueFor(key));
     into.sources.emplace(key,std::move(source));
     return;
     }
