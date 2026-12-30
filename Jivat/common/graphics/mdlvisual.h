@@ -232,6 +232,8 @@ class MdlVisual final {
     bool                           isStanding() const;
     // how wet its clothes are, 0..1, and up to which height, cm
     Tempest::Vec2                  wetness() const;
+    // it stands in water from now on; the dry ones are not asked every step
+    void                           touchWater(uint64_t tickCount);
     void                           beginBodyPoseBatch();
     void                           endBodyPoseBatch(const Npc* npc);
 

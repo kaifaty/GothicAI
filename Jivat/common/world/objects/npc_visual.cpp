@@ -679,6 +679,10 @@ Tempest::Vec2 Npc::bodyWetness() const {
   return visual.wetness();
   }
 
+void Npc::touchWater() {
+  visual.touchWater(owner.tickCount());
+  }
+
 float Npc::wadingDepth() const {
   return mvAlgo.wadingDepth();
   }

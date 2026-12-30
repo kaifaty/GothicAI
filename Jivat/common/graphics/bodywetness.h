@@ -7,13 +7,14 @@
 // How wet a character's skin, clothes and armour are from the water it stood in (shader/materials/body_wetness.glsl).
 //   - the edge is a height on the body in its rest pose, so it stays there on the bank and in a run
 //   - swimming and diving wet everything, the head too
-//   - a dry character has the word 0 and costs nothing; rain on bodies is WetSurfaces'
+//   - the water starts the state (MoveAlgo::waterRay), a dry character has none and the word 0; rain on bodies is WetSurfaces'
 namespace BodyWetness {
 
 constexpr float SoakSec   = 0.4f;
 constexpr float DrySec    = 60.f;
 constexpr float DrainCmS  = 2.5f;  // the edge comes down to shallower water
 constexpr float WholeBody = 255.f; // cm, over any head
+constexpr float MinDepthCm = 2.f;  // of the feet under the water, from here on they get wet
 
 struct State final {
   float line   = 0; // cm over the soles in the rest pose

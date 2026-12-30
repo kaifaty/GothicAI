@@ -135,13 +135,14 @@ void MdlVisual::setVisual(const Skeleton *v) {
     syncAttaches();
   }
 
-void MdlVisual::updateWetness(const Npc& npc, uint64_t tickCount) {
-  const float depth  = npc.wadingDepth(); // the game's own "in water" begins at the knee
-  const bool inWater = depth>2.f || npc.isSwim() || npc.isDive();
-  if(!wetBody && !inWater)
-    return;
+void MdlVisual::touchWater(uint64_t tickCount) {
   if(!wetBody)
     wetBody = std::make_unique<WetBody>(WetBody{{},tickCount});
+  }
+
+void MdlVisual::updateWetness(const Npc& npc, uint64_t tickCount) {
+  const float depth  = npc.wadingDepth(); // the game's own "in water" begins at the knee
+  const bool inWater = depth>BodyWetness::MinDepthCm || npc.isSwim() || npc.isDive();
   float reached = 0;
   if(npc.isDive())
     reached = BodyWetness::WholeBody;

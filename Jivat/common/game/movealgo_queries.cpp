@@ -1,5 +1,6 @@
 #include "movealgo.h"
 #include "game/gamerules.h"
+#include "graphics/bodywetness.h"
 
 #include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
@@ -248,6 +249,8 @@ float MoveAlgo::waterRay(const Tempest::Vec3& pos) const {
   if(!std::isfinite(cacheW.wdepth))
     return cacheW.wdepth;
   npc.world().physic()->askWater(pos);
+  if(cacheW.wdepth-pos.y>BodyWetness::MinDepthCm)
+    npc.touchWater();
   // Feet on the bottom use the stable shoreline. A passing crest must
   // not toggle the jump key between climbing and diving.
   if(flags!=Swim && flags!=Dive)
