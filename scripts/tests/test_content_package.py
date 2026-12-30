@@ -214,7 +214,10 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
         row("item", "hat", "parent", "cap", prototype="parent",
             events=[dict(visualField="VISUAL", resource="cap")]),
         row("mesh", "cap"), row("mesh", "shape", "fabric"),
-        row("material", "fabric", "wool"), row("texture", "wool", path="absent"),
+        row("zen", "zen:LENSFLARE.ZEN", presets=[{"name": "spark"}]),
+        row("placement", "lamp", "zen:LENSFLARE.ZEN", lensFlare="Spark", lensFlareIndex=0),
+        row("ou", "ou:test"), row("outputLocation", "site", "ou:test", script="test.d", line=3, offset=24),
+        row("material", "fabric", "wool", fallbackTexture="wool"), row("texture", "wool", path="absent"),
         row("constant", "weight"), row("animation", "walk", "rig", "step"), row("model", "rig"),
         row("animationEvent", "step", "walk"),
         row("quest", "delivery", "offer"), row("dialogue", "offer", "giver", "effect"),
@@ -244,3 +247,12 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
         stream.write(json.dumps(entries[0]))
     with pytest.raises(ValueError, match="duplicate"):
         audit_module["audit"](tmp_path, {})
+    for bad, message in (
+        (row("placement", "lamp", "zen:LENSFLARE.ZEN", lensFlare="other", lensFlareIndex=0), "flare"),
+        (row("material", "cloth", "cap", fallbackTexture="cap"), "texture fallback"),
+        (row("outputLocation", "loc", "cap", script="test.d", line=3, offset=24), "output location"),
+    ):
+        sample = [entry for entry in entries if entry.get("key") != bad["key"]]
+        catalog.write_text("".join(json.dumps(r) + "\n" for r in [*sample, bad]))
+        with pytest.raises(ValueError, match=message):
+            audit_module["audit"](tmp_path, {})

@@ -5,9 +5,14 @@
 #include "worldchunksruntime.h"
 #include <zenkit/Archive.hh>
 #include <zenkit/World.hh>
+#include <zenkit/vobs/Camera.hh>
+#include <zenkit/vobs/Light.hh>
 #include <zenkit/vobs/Misc.hh>
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <limits>
 #include <set>
 
 namespace Gothic1 {
@@ -72,30 +77,40 @@ std::string visualLink(Catalog& catalog, const std::string& source, std::string 
 // use the first owner's archive ID, never a process-local address.
 struct Extra {
   std::string data,visual,spot;
-  bool level;
+  bool level,linkedFlare;
   };
 using Extras=std::map<std::string,Extra>;
+using Flares=std::map<std::string,unsigned>;
 
-Extras sceneExtras(zenkit::World& world, const std::string& name) {
+Extras sceneExtras(zenkit::World& world, const std::string& name, Catalog& catalog, const Flares& presets) {
   Extras extras;
   std::map<std::shared_ptr<const zenkit::Object>,uint32_t> controllers;
   const auto visit=[&](auto& self, zenkit::VirtualObject& v) -> void {
-    const auto* flare=dynamic_cast<const zenkit::VLensFlare*>(&v);
+    std::string flare;
+    if(const auto* effect=dynamic_cast<const zenkit::VLensFlare*>(&v)) flare=effect->fx;
+    if(const auto* light=dynamic_cast<const zenkit::VLight*>(&v)) flare=light->lensflare_fx;
     // Reverse the reader's aliasing cast before inspecting the dynamic type.
     const auto ai=std::reinterpret_pointer_cast<const zenkit::Object>(v.ai);
     const auto* camera=dynamic_cast<const zenkit::VisualCamera*>(ai.get());
     const bool namedOnly=!v.visual_name.empty() && (!v.visual || v.visual->name.empty());
     const bool level=dynamic_cast<const zenkit::VLevel*>(&v)!=nullptr;
     const bool spot=dynamic_cast<const zenkit::VSpot*>(&v) || dynamic_cast<const zenkit::VStartPoint*>(&v);
-    if(flare || camera || namedOnly || level || spot) {
+    if(!flare.empty() || camera || namedOnly || level || spot) {
+      const auto key=WorldEntities::Key::placed(name,"base_gothic",std::to_string(v.id));
+      const auto preset=presets.find(upper(flare));
       rapidjson::StringBuffer buf;
       Writer out(buf);
       out.StartObject();
       if(namedOnly) {
         out.Key("visual"); out.String(v.visual_name.c_str());
         }
-      if(flare) {
-        out.Key("lensFlare"); out.String(flare->fx.c_str());
+      if(!flare.empty()) {
+        out.Key("lensFlare"); out.String(flare.c_str());
+        if(preset!=presets.end()) {
+          out.Key("lensFlareIndex"); out.Uint(preset->second);
+          }
+        else if(catalog.files.find("LENSFLARE.ZEN"))
+          catalog.loss("flareBinding",placement(key),"missing flare preset: "+flare);
         }
       if(camera) {
         out.Key("cameraController"); out.StartObject();
@@ -106,8 +121,8 @@ Extras sceneExtras(zenkit::World& world, const std::string& name) {
         v.ai.reset();
         }
       out.EndObject();
-      const auto key=WorldEntities::Key::placed(name,"base_gothic",std::to_string(v.id));
-      extras.emplace(key.path,Extra{buf.GetString(),namedOnly ? v.visual_name : "",spot ? upper(v.vob_name) : "",level});
+      extras.emplace(key.path,Extra{buf.GetString(),namedOnly ? v.visual_name : "",spot ? upper(v.vob_name) : "",
+                                    level,preset!=presets.end()});
       }
     for(const auto& child:v.children) self(self,*child);
     };
@@ -124,6 +139,8 @@ void indexScene(Catalog& catalog, const WorldData::Data& data, const fs::path& p
     if(row->parent!=WorldEntities::NoParent)
       links.push_back(placement(data.scene.at(row->parent)->placement));
     const auto extra=extras.find(row->placement.path);
+    if(extra!=extras.end() && extra->second.linkedFlare)
+      links.push_back("zen:LENSFLARE.ZEN");
     std::string visual=row->visual ? row->visual->name : "";
     if(visual.empty() && extra!=extras.end()) visual=extra->second.visual;
     // Level components name pieces of the baked terrain, not standalone meshes.
@@ -198,7 +215,147 @@ void indexComponents(Catalog& catalog, const WorldEntities::Catalogue& entities,
     }
   }
 
-void convertScene(Catalog& catalog, const WorldChunkSource& source, const std::vector<std::byte>& bytes) {
+// The loose dialogue preset uses the save layout for VOBs, including its
+// keyframes. Only accept idle cameras here. All other save archives stay out
+// of the content reader.
+bool savedCameras(const WorldChunkSource& source, const std::vector<std::byte>& bytes,
+                  WorldData::ZenFile& group) {
+  auto input=zenkit::Read::from(&bytes);
+  auto archive=zenkit::ReadArchive::from(input.get());
+  if(!archive->is_save_game()) return false;
+  require(archive->get_header().format==zenkit::ArchiveFormat::ASCII,"unexpected camera preset format");
+  const auto idle=[](const zenkit::VirtualObject& v) {
+    return !v.ai && !v.rigid_body && v.event_manager && !v.event_manager->active &&
+           !v.event_manager->cleared && v.event_manager->cutscene.expired() &&
+           v.next_on_timer==std::numeric_limits<float>::max();
+    };
+  zenkit::World world{};
+  while(!input->eof()) {
+    zenkit::ArchiveObject object;
+    require(archive->read_object_begin(object) && object.class_name=="zCCSCamera:zCVob",
+            "expected camera preset");
+    auto camera=std::make_shared<zenkit::VCutsceneCamera>();
+    camera->id=object.index;
+    camera->type=zenkit::VirtualObjectType::zCCSCamera;
+    camera->load(*archive,edition);
+    // ZenKit only reads the playback suffix automatically in the Gothic II profile.
+    require(!archive->read_bool() && !archive->read_bool() && !archive->read_bool() &&
+            archive->read_float()==0 && archive->read_object_end(),"unsupported camera playback state");
+    require(idle(*camera) && camera->sleep_mode==1,"unexpected camera state");
+    for(const auto* track:{&camera->trajectory_frames,&camera->target_frames})
+      for(const auto& frame:*track)
+        require(frame && idle(*frame) && frame->sleep_mode==0,"unexpected camera key state");
+    world.world_vobs.push_back(camera);
+    }
+  require(!world.world_vobs.empty(),"empty dialogue preset archive");
+  const auto data=WorldData::fromWorld(world,source,edition);
+  group.source=source;
+  group.kind="cameras";
+  std::map<const asset::VCameraTrajectoryFrame*,uint32_t> indices;
+  const auto track=[&](const auto& frames, int32_t count, std::vector<uint32_t>& keys) {
+    require(count>=0 && size_t(count)==frames.size(),"dialogue camera key count mismatch");
+    for(const auto& frame:frames) {
+      auto [it,added]=indices.emplace(frame.get(),uint32_t(group.cameraKeys.size()));
+      if(added) group.cameraKeys.push_back(frame->key);
+      keys.push_back(it->second);
+      }
+    };
+  for(const auto& root:data.vobs) {
+    const auto& src=dynamic_cast<const asset::VCutsceneCamera&>(*root);
+    auto& camera=group.cameras.emplace_back();
+    camera.name=src.vob_name;
+    camera.position=src.position;
+    camera.rotation=src.rotation;
+    camera.settings=src.settings;
+    track(src.trajectory_frames,src.position_count,camera.positions);
+    track(src.target_frames,src.target_count,camera.targets);
+    }
+  return true;
+  }
+
+// Version zero has a single END header, typed enum labels and an optional
+// rangeMax. Preserve the ordered effects as typed catalog data.
+Flares flares(Catalog& catalog, const WorldChunkSource& source, const std::vector<std::byte>& bytes) {
+  auto input=zenkit::Read::from(&bytes);
+  const auto line=[&] {
+    auto s=input->read_line(true);
+    s.resize(s.find_last_not_of(" \t")+1);
+    return s;
+    };
+  const auto expect=[&](const char* value) {
+    require(line()==value,std::string("expected flare entry ")+value);
+    };
+  const auto field=[](const std::string& entry, std::string_view prefix) {
+    require(entry.starts_with(prefix) && entry.size()>prefix.size(),"invalid flare field "+std::string(prefix));
+    return entry.substr(prefix.size());
+    };
+  const auto parse=[](const std::string& text, auto& value) {
+    const auto end=text.data()+text.size();
+    const auto result=std::from_chars(text.data(),end,value);
+    require(result.ec==std::errc{} && result.ptr==end && std::isfinite(value),"invalid flare number");
+    };
+  rapidjson::StringBuffer buffer;
+  Writer out(buffer);
+  const auto scalar=[&](const char* key,const std::string& entry) {
+    float value;
+    parse(field(entry,std::string(key)+"=float:"),value);
+    out.Key(key); out.Double(value);
+    };
+  for(const auto* header:{"ZenGin Archive","ver 0","ASCII","saveGame 0","objects 0","END","[LensFlareFXList % 0 0]"})
+    expect(header);
+  Flares names;
+  std::set<std::string> textures;
+  out.StartObject();
+  out.Key("presets"); out.StartArray();
+  for(auto entry=line();entry!="[]";entry=line()) {
+    require(entry=="[% zCLensFlareFX 0 0]","expected lens flare effect");
+    auto name=field(line(),"name=string:");
+    require(names.emplace(upper(name),unsigned(names.size())).second,"duplicate lens flare effect");
+    unsigned count;
+    parse(field(line(),"numFlares=int:"),count);
+    out.StartObject();
+    out.Key("name"); out.String(name.c_str());
+    out.Key("flares"); out.StartArray();
+    for(unsigned i=0;i<count;++i) {
+      expect("[% % 0 0]");
+      auto texture=field(line(),"texName=string:");
+      textures.insert(texture);
+      unsigned type;
+      parse(field(line(),"type=enum;FT_CORONA;FT_GLOW;FT_FLARE:"),type);
+      require(type<=2,"unknown flare type");
+      out.StartObject();
+      out.Key("texture"); out.String(texture.c_str());
+      out.Key("type"); out.Uint(type);
+      scalar("size",line());
+      scalar("alpha",line());
+      scalar("rangeMin",line());
+      auto next=line();
+      if(next.starts_with("rangeMax=")) {
+        scalar("rangeMax",next);
+        next=line();
+        }
+      scalar("posScale",next);
+      out.EndObject();
+      expect("[]");
+      }
+    out.EndArray();
+    out.EndObject();
+    expect("[]");
+    }
+  require(input->eof() && !names.empty(),"unexpected lens flare archive length");
+  out.EndArray();
+  out.EndObject();
+  std::vector<std::string> links;
+  for(const auto& texture:textures) {
+    auto link=catalog.textureLink(source.world,texture);
+    if(!link.empty()) links.push_back(std::move(link));
+    }
+  catalog.add("zen","zen:"+source.world,source.world,{},std::move(links),buffer.GetString());
+  return names;
+  }
+
+void convertScene(Catalog& catalog, const WorldChunkSource& source, const std::vector<std::byte>& bytes,
+                  const Flares& presets) {
   const auto& name=source.world;
   auto input=zenkit::Read::from(&bytes);
   require(!zenkit::ReadArchive::from(input.get())->is_save_game(),"save-game archive is not a content .ZEN");
@@ -208,7 +365,7 @@ void convertScene(Catalog& catalog, const WorldChunkSource& source, const std::v
   const bool group=world.world_mesh.vertices.empty();
   const auto path=fs::path(group ? "zen" : "worlds")/fs::path(name).stem();
   const auto dir=catalog.root/path;
-  const auto extras=sceneExtras(world,name);
+  const auto extras=sceneExtras(world,name,catalog,presets);
   const auto data=WorldData::fromWorld(world,source,edition);
   WorldChunkManifest manifest;
   manifest.source=source;
@@ -259,7 +416,12 @@ void worlds(Catalog& catalog) {
   std::set<std::string> names;
   collect(catalog.files.root(),names);
   fs::create_directories(catalog.root/"zen");
-  for(const auto& name:names) {
+  // Resolve by preset name before indexing any placements, even in earlier archives.
+  Flares presets;
+  std::vector<std::string> ordered(names.begin(),names.end());
+  const auto flare=std::find(ordered.begin(),ordered.end(),"LENSFLARE.ZEN");
+  if(flare!=ordered.end()) std::rotate(ordered.begin(),flare,flare+1);
+  for(const auto& name:ordered) {
     try {
       require(name.find_first_of("/\\:")==std::string::npos && !name.starts_with("."),"invalid world name");
       auto input=catalog.files.find(name)->open_read();
@@ -268,12 +430,17 @@ void worlds(Catalog& catalog) {
       input->seek(0,zenkit::Whence::BEG);
       require(input->read(bytes.data(),bytes.size())==bytes.size(),"truncated world");
       const WorldChunkSource source{name,bytes.size(),worldChunkCrc32(bytes.data(),bytes.size())};
+      if(name=="LENSFLARE.ZEN") {
+        presets=flares(catalog,source,bytes);
+        continue;
+        }
       if(name!="LIGHTPRESETS.ZEN" && name!="DIALOGCAMS.ZEN") {
-        convertScene(catalog,source,bytes);
+        convertScene(catalog,source,bytes,presets);
         continue;
         }
       WorldData::ZenFile group;
-      require(WorldData::loadZen(bytes,source,group,edition),"expected a preset archive");
+      if(name!="DIALOGCAMS.ZEN" || !savedCameras(source,bytes,group))
+        require(WorldData::loadZen(bytes,source,group,edition),"expected a preset archive");
       const auto file=fs::path("zen")/(fs::path(name).stem().string()+".json");
       WorldData::writeZen(group,catalog.root/file);
       const auto diff=WorldData::compareZen(group,WorldData::readZen(catalog.root/file));

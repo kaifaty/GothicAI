@@ -63,8 +63,9 @@ struct Row {
 // Values with a specific meaning only in Gothic I are bound at their consuming field or call.
 class ScriptIndex {
   public:
-    ScriptIndex(Catalog& catalog, const Script& script, std::string program)
-      : catalog(catalog), script(script), code(script), lifter(script,code), rows(script.symbols().size()) {
+    ScriptIndex(Catalog& catalog, const Script& script, std::string program,
+                std::set<std::string>& particleKeys)
+      : catalog(catalog), script(script), particles(particleKeys), code(script), lifter(script,code), rows(script.symbols().size()) {
       const auto prefix=program=="GOTHIC.DAT" ? "script:" : "script:"+program+"/";
       std::set<std::string> keys;
       for(const auto& symbol:script.symbols()) {
@@ -72,7 +73,10 @@ class ScriptIndex {
         row.key=prefix+upper(ident(symbol.name()));
         if(symbol.name().empty() || !keys.insert(row.key).second)
           row.key+="#"+std::to_string(symbol.index());
-        row.kind=category(symbol,baseClass(script,symbol));
+        const auto cls=baseClass(script,symbol);
+        row.kind=category(symbol,cls);
+        if(program=="PARTICLEFX.DAT" && row.kind=="effect" && cls=="C_PARTICLEFX")
+          particleKeys.insert(row.key);
         }
       }
 
@@ -98,6 +102,7 @@ class ScriptIndex {
   private:
     Catalog& catalog;
     const Script& script;
+    const std::set<std::string>& particles;
     Bytecode code;
     Lifter lifter;
     std::vector<Row> rows;
@@ -134,6 +139,53 @@ class ScriptIndex {
       return key;
       }
 
+    // NPC insertion uses the active routine first, even when its spawn argument
+    // names no point. Accept only a direct level startup and a single destination
+    // for every time of day. Preserve the original argument in the call record.
+    std::string routinePoint(const Row& row, const Expr& actor) const {
+      if(!row.key.starts_with("script:STARTUP_") || (actor.kind!=Expr::Sym && actor.kind!=Expr::Inst))
+        return {};
+      const auto* npc=script.find_symbol_by_name(actor.name);
+      if(!npc || rows[npc->index()].kind!="npc") return {};
+      const auto init=lifter.lift(npc->index());
+      if(!init.error.empty() || init.events.empty()) return {};
+      const auto& last=init.events.back();
+      if(last.kind!=Event::Store || !last.guard.isAlways() || last.target->kind!=Expr::Field ||
+         last.target->name!="DAILY_ROUTINE" || last.target->args.front()->kind!=Expr::Unknown ||
+         last.target->args.front()->text!="no instance" || last.value->kind!=Expr::Int ||
+         !last.value->name.empty() || last.value->value<=0)
+        return {};
+      const auto* fn=script.find_symbol_by_index(uint32_t(last.value->value));
+      if(!fn || rows[fn->index()].kind!="routine") return {};
+      const auto routine=lifter.lift(fn->index());
+      if(!routine.error.empty() || routine.events.empty()) return {};
+      const auto world=row.key.substr(std::string_view("script:STARTUP_").size())+".ZEN/";
+      std::string key;
+      for(const auto& step:routine.events) {
+        if(step.kind!=Event::Call || !step.guard.isAlways() || !step.callee->name().starts_with("TA_") ||
+           step.callee->is_external() || step.args.size()!=5 || step.args.back()->kind!=Expr::Str)
+          return {};
+        // Check the wrapper really sends the last argument to TA_MIN on SELF.
+        const auto wrapper=lifter.lift(step.callee->index());
+        if(!wrapper.error.empty() || wrapper.events.empty()) return {};
+        const auto& call=wrapper.events.back();
+        if(call.kind!=Event::Call || !call.guard.isAlways() || !call.callee->is_external() ||
+           call.callee->name()!="TA_MIN" || call.args.size()!=7 || call.args.front()->kind!=Expr::Inst ||
+           call.args.front()->name!="SELF" || call.args.back()->kind!=Expr::Param || call.args.back()->index!=4)
+          return {};
+        for(size_t i=0;i+1<wrapper.events.size();++i) {
+          const auto& e=wrapper.events[i];
+          if(e.kind!=Event::Store || e.target->kind!=Expr::Local) return {};
+          }
+        const auto it=catalog.waypointKeys.find(upper(step.args.back()->text));
+        if(it==catalog.waypointKeys.end() || it->second.size()!=1) return {};
+        const auto& candidate=it->second.front();
+        if(!candidate.starts_with("waypoint:"+world) || (!key.empty() && key!=candidate)) return {};
+        key=candidate;
+        }
+      return key;
+      }
+
     void call(Row& row, uint32_t index, const Event& event, Writer& out) {
       const auto& fn=event.callee->name();
       const auto& args=event.args;
@@ -162,9 +214,18 @@ class ScriptIndex {
         auto it=catalog.waypointKeys.find(point);
         if(it!=catalog.waypointKeys.end() && it->second.size()==1)
           row.links.insert(it->second.front());
-        else if(!point.empty())
+        else if(!point.empty()) {
+          if(fn=="WLD_INSERTNPC" && it==catalog.waypointKeys.end() && args.size()==2) {
+            const auto destination=routinePoint(row,*args[0]);
+            if(!destination.empty()) {
+              out.Key("routinePoint"); text(out,destination);
+              row.links.insert(destination);
+              return;
+              }
+            }
           catalog.loss("script_binding",row.key,(it==catalog.waypointKeys.end() ?
                        "unresolved waypoint: " : "ambiguous waypoint: ")+point);
+          }
         }
       }
 
@@ -187,9 +248,27 @@ class ScriptIndex {
           out.Null();
           }
         }
+      if(value.kind==Expr::Str && !value.text.empty() && to.name=="VISNAME_S" &&
+         (cls=="CFX_BASE" || cls=="C_PARTICLEFXEMITKEY")) {
+        // GlobalEffects::create consumes these instructions directly. Other
+        // names use ParticleContent::canonicalName, including non-PFX suffixes.
+        if(cls=="CFX_BASE" && (value.text=="screenblend.scx" || value.text=="earthquake.eqk" ||
+                              value.text=="time.slw" || value.text=="morph.fov")) {
+          out.Key("globalEffect"); text(out,value.text);
+          }
+        else {
+          auto name=upper(value.text);
+          if(name.ends_with(".PFX")) name.resize(name.size()-4);
+          const auto key="script:PARTICLEFX.DAT/"+name;
+          if(particles.contains(key))
+            row.links.insert(key);
+          else
+            catalog.loss("script_binding",row.key,"missing particle effect: "+name);
+          }
+        }
       if(value.kind==Expr::Str && !value.text.empty() &&
          (((cls=="C_MUSICTHEME" || cls=="C_SFX") && to.name=="FILE") ||
-          ((cls=="C_PARTICLEFX" || cls=="CFX_BASE" || cls=="C_PARTICLEFXEMITKEY") && to.name=="VISNAME_S") ||
+          (cls=="C_PARTICLEFX" && to.name=="VISNAME_S") ||
           ((cls=="C_MENU" || cls=="C_MENU_ITEM") && (to.name=="BACKPIC" || to.name=="FONTNAME"))))
         resource(row,value.text);
       if(cls=="C_MENU" && to.name=="ITEMS" && value.kind==Expr::Str && !value.text.empty()) {
@@ -297,16 +376,20 @@ class ScriptIndex {
 
 void scripts(Catalog& catalog) {
   const auto index=ProgramData::readIndex(catalog.root/"programs");
-  for(const auto& source:index.sources) {
-    if(source.program.empty()) continue;
-    const auto path=index.path(source);
-    std::string hash;
-    auto record=ProgramData::readProgram(path,&hash);
-    require(hash==source.recordSha256,"program payload differs from index");
-    decodeScriptText(record,GothicText::Codepage::Windows1251);
-    const auto script=Script::from_program(std::move(record));
-    const auto name=upper(fs::path(source.path).filename().string());
-    ScriptIndex(catalog,script,name).publish(source.path,path.lexically_relative(catalog.root));
+  std::set<std::string> particles;
+  // Resolve typed particles before inspecting consumers in VisualFX.
+  for(bool particlePass:{true,false}) {
+    for(const auto& source:index.sources) {
+      const auto name=upper(fs::path(source.path).filename().string());
+      if(source.program.empty() || (name=="PARTICLEFX.DAT")!=particlePass) continue;
+      const auto path=index.path(source);
+      std::string hash;
+      auto record=ProgramData::readProgram(path,&hash);
+      require(hash==source.recordSha256,"program payload differs from index");
+      decodeScriptText(record,GothicText::Codepage::Windows1251);
+      const auto script=Script::from_program(std::move(record));
+      ScriptIndex(catalog,script,name,particles).publish(source.path,path.lexically_relative(catalog.root));
+      }
     }
   }
 }

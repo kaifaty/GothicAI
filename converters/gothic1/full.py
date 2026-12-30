@@ -63,6 +63,22 @@ def audit(base, files):
         for target in row["links"]:
             if target not in rows:
                 losses.append(dict(kind="link", source=key, reason="missing " + target))
+        data = row["data"]
+        if "lensFlareIndex" in data:
+            index = data["lensFlareIndex"]
+            presets = rows["zen:LENSFLARE.ZEN"]["data"]["presets"]
+            if ("zen:LENSFLARE.ZEN" not in row["links"] or type(index) is not int
+                    or not 0 <= index < len(presets)
+                    or presets[index]["name"].upper() != data["lensFlare"].upper()):
+                raise ValueError(f"invalid flare binding {key}")
+        if "fallbackTexture" in data:
+            fallback = data["fallbackTexture"]
+            if fallback not in row["links"] or rows[fallback]["kind"] != "texture":
+                raise ValueError(f"invalid texture fallback {key}")
+        if row["kind"] == "outputLocation":
+            if (len(row["links"]) != 1 or not row["links"][0].startswith("ou:")
+                    or not data["script"] or data["line"] < 1 or data["offset"] < 0):
+                raise ValueError(f"invalid output location {key}")
         if row["data"].get("missingAudio") and row["data"]["audio"]:
             losses.append(dict(kind="voice", source=key, reason=row["data"]["missingAudio"]))
     counts = {k: dict(found=found[k], written=written[k], reread=read[k]) for k in sorted(found)}
