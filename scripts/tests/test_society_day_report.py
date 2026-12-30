@@ -246,6 +246,8 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
         ("default", [], "rotate"),
         ("current", ["--profile", "current"], "rotate"),
         ("depleted", ["--profile", "experimental", "--depletion-work"], "rotate"),
+        *(("energy-" + mode, ["--profile", "experimental", "--energy-plan", mode], "rotate")
+          for mode in ("off", "meal", "load", "both")),
         ("early", ["--profile", "experimental", "--meal-plan", "early"], "rotate"),
         ("v9", ["--profile", "experimental", "--meal-plan", "off"], "rotate"),
         ("v8", ["--profile", "experimental", "--export-policy", "v8"], "rotate"),
@@ -269,6 +271,8 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
     ):
         calls.clear()
         out = tmp_path / name
+        if name in ("v1", "v2", "v3", "v8", "v9"):
+            options.extend(["--energy-plan", "off"])
         if name in ("v1", "v2", "v3", "v8"):
             options.extend(["--meal-plan", "off"])
         monkeypatch.setattr(sys, "argv", ["village", "--runner", "day", "--seed", "1", "--out", str(out), *options])
@@ -285,8 +289,16 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
                     assert cmd[cmd.index("--local-offers") + 1] == offer
                 assert ("--depletion-work" in cmd) == (name == "depleted")
                 assert row.get("depletion_work") == ("True" if name == "depleted" else None)
-                inherited = name in ("depleted", "default", "current", "early", "v9", "v8", "inherit", "solo", "relay", "daily",
-                                     "weekly", "rotate", "shelf", "history", "v3", "mentor", *policies, *offers)
+                energy = options[options.index("--energy-plan") + 1] if "--energy-plan" in options else None
+                if energy is None and name not in ("reference", "paired"):
+                    energy = "meal" if cmd[-1].name == "assigned" else "load"
+                assert row.get("energy_plan") == energy
+                assert ("--energy-plan" in cmd) == (energy not in (None, "off"))
+                if energy not in (None, "off"):
+                    assert cmd[cmd.index("--energy-plan") + 1] == energy
+                inherited = name.startswith("energy-") or name in (
+                    "depleted", "default", "current", "early", "v9", "v8", "inherit", "solo", "relay", "daily",
+                    "weekly", "rotate", "shelf", "history", "v3", "mentor", *policies, *offers)
                 skilled = name in ("skilled", "both") or (inherited and cmd[-1].name == "assigned")
                 assert ("--mentoring" in cmd) == (name in ("mentor", "both") and skilled)
                 assert row.get("mentoring") == (str(skilled) if name in ("mentor", "both") else None)
@@ -334,7 +346,7 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
                     assert cmd[cmd.index("--civic-seller") + 1] == "R_00006#0"
 
     for options in (["--profile", "experimental", "--export-market", "--export-policy", "closed"],
-                    ["--local-offers", "compare"], ["--meal-plan", "off"],
+                    ["--local-offers", "compare"], ["--meal-plan", "off"], ["--energy-plan", "both"],
                     ["--profile", "experimental", "--local-offers", "counter", "--field-shift", "--shift-pay", "mixed"],
                     ["--mentoring"], ["--profile", "experimental", "--delivery", "--mentoring"],
                     ["--profile", "experimental", "--field-shift", "--skilled-shift", "--shift-pay", "food", "--mentoring"],
