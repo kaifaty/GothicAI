@@ -370,6 +370,7 @@ jobs:
             gothic-scene-contract \
             gothic-interest-cells-contract \
             gothic-worlddata-read-contract \
+            gothic-portalrooms-contract \
             gothic-npc-logical-state-contract \
             gothic-hot-path-contract \
             gothic-package-contract \
@@ -527,6 +528,7 @@ jobs:
             gothic-scene-contract
             gothic-interest-cells-contract
             gothic-worlddata-read-contract
+            gothic-portalrooms-contract
             gothic-npc-logical-state-contract
             gothic-hot-path-contract
             gothic-package-contract
