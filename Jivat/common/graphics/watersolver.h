@@ -185,9 +185,15 @@ class WaterSolver final {
     void askLive  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId);
     void readSpray(uint8_t fId);
     void readFalls(uint8_t fId);
+    struct Landing { // a block and the water that lands within reach of it
+      int32_t  x = 0, z = 0;
+      uint32_t first = 0, count = 0;
+      };
+    static constexpr size_t LandingBlocks = 9; // within reach of one arrival
     void landWater(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId);
     void moveFoam (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId,
                    const Tempest::StorageBuffer& scene, float passed);
+    bool fallsHere() const; // the edge of one is in the window
     bool inWindow (LiveWater::Block b) const;
     void allocate();
     void release();
@@ -247,6 +253,8 @@ class WaterSolver final {
     std::vector<WaterCascade::Fall> falls;
     std::vector<WaterCascade::Arrival> landed;   // since the last step
     Tempest::StorageBuffer          fallList, taken;
+    static constexpr uint32_t TakenFrames = 3;
+    uint32_t takenAge = 0;
     std::array<uint32_t, WaterCascade::MaxFalls> takenBefore = {}; // the GPU's counters go round
     WaterCascade::Volumes           fallen = {};
   };

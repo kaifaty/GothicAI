@@ -16,7 +16,7 @@ void main() {
 #else
 layout(local_size_x = 8, local_size_y = 8) in;
 
-layout(push_constant, std430) uniform Push { uint arrivals; } push;
+struct Block { ivec2 at; uint first, count; }; // WaterSolver::Landing
 
 const int   GridSize = 512;
 const float Cell     = 0.25;
@@ -30,18 +30,19 @@ struct Arrival {
 layout(binding = 0, r32f)   uniform image2D depth;
 layout(binding = 1)         uniform sampler2D bedMap;
 layout(binding = 2)         uniform sampler2D restMap;
-layout(binding = 3, std430) readonly buffer Blocks   { ivec2 blocks[]; };
+layout(binding = 3, std430) readonly buffer Blocks   { Block blocks[]; };
 layout(binding = 4, std430) readonly buffer Arrivals { Arrival list[]; };
 
 void main() {
-  const ivec2 p = blocks[gl_WorkGroupID.x]*8 + ivec2(gl_LocalInvocationID.xy);
+  const Block b = blocks[gl_WorkGroupID.x];
+  const ivec2 p = b.at*8 + ivec2(gl_LocalInvocationID.xy);
   const ivec2 a = p & (GridSize-1);
   const vec2  centre = (vec2(p)+0.5)*Cell;
   const float d      = imageLoad(depth, a).r;
   const float rest   = texelFetch(restMap, a, 0).r;
   const float level  = texelFetch(bedMap, a, 0).r + max(rest, 0.0);
   float change = 0.0;
-  for(uint i=0; i<push.arrivals; ++i) {
+  for(uint i=b.first; i<b.first+b.count; ++i) {
     const vec2  r = (centre - list[i].at)/Radius;
     const float u = dot(r,r);
     if(u>=1.0 || abs(list[i].level-level)>=Sheet)
