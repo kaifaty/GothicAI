@@ -699,11 +699,6 @@ void runGpuVisBufferTests(GpuTestContext& ctx) {
         Displacement::setEnabled(false);
 
         WorldView lsView(packed, "LANDSCAPE_VISBUF.ZEN");
-        require(lsView.hasPagedVisBufferInstances() == lsVisOn,
-                "WorldView::hasPagedVisBufferInstances must reflect landscapeVisBufferEnabled for landscape-only worlds");
-        require(!lsView.hasPagedVisBufferInstances(1u << DrawCommands::Landscape),
-                "hiding DrawCommands::Landscape must filter out paged landscape VisBuffer instances");
-
         services.game.view = &lsView;
         camera.setPosition({0.f, 220.f, 520.f});
         camera.setAngles({22.f, -90.f});
@@ -721,6 +716,11 @@ void runGpuVisBufferTests(GpuTestContext& ctx) {
           }
           device.submit(cmd).wait();
           }
+        // The pool publishes a world's instances to the renderer when it prepares a frame.
+        require(lsView.hasPagedVisBufferInstances() == lsVisOn,
+                "WorldView::hasPagedVisBufferInstances must reflect landscapeVisBufferEnabled for landscape-only worlds");
+        require(!lsView.hasPagedVisBufferInstances(1u << DrawCommands::Landscape),
+                "hiding DrawCommands::Landscape must filter out paged landscape VisBuffer instances");
         auto pix = device.readPixels(frame);
         if(pix.format() != Tempest::TextureFormat::RGBA8)
           pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
