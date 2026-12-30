@@ -1828,3 +1828,11 @@ food hours from 3,363.08 to 4,080.50 before departure or 3,879.50 with
 a carried portion in assigned villages. Carry lost the only pass.
 Keep v10. Critical food measures appetite. The exploratory energy
 balance has no effect on resident behavior.
+
+## Nutrition calibration (#3326)
+
+[Daily replay and activity budgets](../reports/society/2026-12-30-nutrition/README.md)
+reproduced #3291. At a fixed 2,400 kcal/day and 1,000 per portion,
+17 assigned and 39 free residents exhausted the illustrative reserve.
+Seed 103 slot 28 reached zero first in both layouts despite daily
+intake. Trace actual activity in #3327. Keep v10 decisions unchanged.
