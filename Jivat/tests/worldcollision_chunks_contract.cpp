@@ -460,6 +460,94 @@ asset::WorldMesh makeDenseD4World() {
   return m;
   }
 
+// Builds a 3x3-cell (192 m x 192 m) synthetic world spanning x, z in [0, 19200] cm so
+// simplifyDomain() exercises all 3 passes of simplifyTiledPass(), material seams across
+// 64 m and 128 m tile boundaries, disable_collision filtering, open outer borders, and
+// interior non-manifold edges (via a vertical fin reusing exact ground vertices).
+asset::WorldMesh makeMultiPassD4World() {
+  asset::WorldMesh m;
+  auto makeMat = [](const char* name, asset::MaterialGroup grp, bool noCol=false) {
+    asset::Material mat {};
+    mat.name              = name;
+    mat.texture           = "GROUND.TGA";
+    mat.group             = grp;
+    mat.disable_collision = noCol;
+    return mat;
+    };
+  m.materials = {
+    makeMat("MAT_EARTH",   asset::MaterialGroup::EARTH, false),
+    makeMat("MAT_STONE",   asset::MaterialGroup::STONE, false),
+    makeMat("MAT_WATER",   asset::MaterialGroup::WATER, false),
+    makeMat("S:CELLAR",    asset::MaterialGroup::STONE, false),
+    makeMat("MAT_NOCOL",   asset::MaterialGroup::WOOD,  true),
+    };
+  m.features.push_back({{0.f,0.f},0xFFFFFFFFu,{0.f,1.f,0.f}});
+  constexpr int N = 48; // 48x48 quads across 3x3 cells (400 cm per step)
+  constexpr float step = 400.f;
+  m.vertices.reserve(size_t(N+1)*size_t(N+1) + 7u);
+  for(int iz=0; iz<=N; ++iz)
+    for(int ix=0; ix<=N; ++ix) {
+      const float x = float(ix)*step;
+      const float z = float(iz)*step;
+      const bool border = (ix==0 || ix==N || iz==0 || iz==N || ix%16==0 || iz%16==0);
+      const float ripple = border ? 0.f : 1.5f * std::sin(float(ix)*0.9f) * std::cos(float(iz)*0.9f);
+      const float y = (ix<32 ? 0.f : 0.05f*(x - 12800.f)) + ripple;
+      m.vertices.push_back({x,y,z});
+      }
+  auto addTri = [&](uint32_t a, uint32_t b, uint32_t c, uint32_t mat) {
+    m.polygons.vertex_indices.push_back(a);
+    m.polygons.vertex_indices.push_back(b);
+    m.polygons.vertex_indices.push_back(c);
+    m.polygons.feature_indices.push_back(0);
+    m.polygons.feature_indices.push_back(0);
+    m.polygons.feature_indices.push_back(0);
+    m.polygons.material_indices.push_back(mat);
+    m.polygons.lightmap_indices.push_back(-1);
+    m.polygons.flags.push_back({});
+    };
+  for(int iz=0; iz<N; ++iz)
+    for(int ix=0; ix<N; ++ix) {
+      uint32_t mat = 0u; // MAT_EARTH
+      if(ix>=24 && iz<24)
+        mat = 1u; // MAT_STONE
+      else if(ix<24 && iz>=24)
+        mat = 2u; // MAT_WATER
+      else if(ix>=24 && iz>=24)
+        mat = 3u; // S:CELLAR
+      const uint32_t v00 = uint32_t(iz*(N+1)+ix);
+      const uint32_t v10 = uint32_t(iz*(N+1)+ix+1);
+      const uint32_t v01 = uint32_t((iz+1)*(N+1)+ix);
+      const uint32_t v11 = uint32_t((iz+1)*(N+1)+ix+1);
+      addTri(v00,v10,v01,mat);
+      addTri(v10,v11,v01,mat);
+      }
+  // Interior vertical fin inside cell (1,1) along x=8000 (ix=20), z in [8000,8800] (iz=20..22).
+  // Reuses exact ground vertices along x=8000 so base edges share 3 distinct faces.
+  const uint32_t finTopBase = uint32_t(m.vertices.size());
+  for(int iz=20; iz<=22; ++iz) {
+    const uint32_t g = uint32_t(iz*(N+1)+20);
+    const auto& gv = m.vertices[g];
+    m.vertices.push_back({gv.x, gv.y + 200.f, gv.z});
+    }
+  for(uint32_t k=0; k<2u; ++k) {
+    const uint32_t b0 = uint32_t((20u+k)*uint32_t(N+1) + 20u);
+    const uint32_t b1 = uint32_t((21u+k)*uint32_t(N+1) + 20u);
+    const uint32_t t0 = finTopBase + k;
+    const uint32_t t1 = finTopBase + k + 1u;
+    addTri(b0,b1,t0,1u);
+    addTri(b1,t1,t0,1u);
+    }
+  // Non-collidable overhang quad crossing the (6400, 6400) tile junction.
+  const uint32_t base = uint32_t(m.vertices.size());
+  m.vertices.push_back({5000.f,500.f,5000.f});
+  m.vertices.push_back({7800.f,500.f,5000.f});
+  m.vertices.push_back({5000.f,500.f,7800.f});
+  m.vertices.push_back({7800.f,500.f,7800.f});
+  addTri(base+0u,base+1u,base+2u,4u);
+  addTri(base+1u,base+3u,base+2u,4u);
+  return m;
+  }
+
 const CookedSet& sourceSet(const Loaded& loaded) {
   const auto* set=loaded.table.source->cooked().cookedSet();
   require(set!=nullptr,"pages need a verified chunk index");
@@ -1997,6 +2085,139 @@ void d4CollisionContract(const fs::path& root) {
     require(r11.hasHit && r11.sector!=nullptr && std::string(r11.sector)=="S:CELLAR",
             "D4 role=collision: cell 1_1 without collision GLB must fall back to draw mesh (S:CELLAR)");
     std::puts("D4 role=collision GLB (partial + draw fallback) passed");
+  }
+
+  // 6. 3x3 (192 m) multi-pass simplification: 3-pass simplifyTiledPass(), material seams,
+  //    non-manifold fin edges, bit-exact determinism, lockChunkBorders, pages, and 64m/128m seam rays.
+  {
+    const auto mesh3x3 = makeMultiPassD4World();
+    CollisionBuildOptions coarseOpts;
+    coarseOpts.simplify      = true;
+    coarseOpts.targetErrorCm = 5.0f;
+
+    const auto a = buildWorldCollisionMesh(mesh3x3,coarseOpts);
+    const auto b = buildWorldCollisionMesh(mesh3x3,coarseOpts);
+    require(a.outputTriangles < a.inputTriangles/4 && a.maxErrorCm <= 5.0f,
+            "D4 multi-pass: coarse build must reduce triangles >4x within 5 cm error (got "+
+            std::to_string(a.inputTriangles)+" -> "+std::to_string(a.outputTriangles)+
+            ", err="+std::to_string(a.maxErrorCm)+")");
+    require(a.outputTriangles==b.outputTriangles && a.outputVertices==b.outputVertices &&
+            bits(a.maxErrorCm)==bits(b.maxErrorCm),
+            "D4 multi-pass: repeated buildWorldCollisionMesh stats or maxErrorCm differ");
+    const auto directDiff = compareInput(a.mesh,b.mesh);
+    require(directDiff.empty(),"D4 multi-pass: repeated buildWorldCollisionMesh differs: "+directDiff);
+
+    const auto dir3x3 = root/"d4-multipass";
+    const WorldChunkSource src3x3{"D4MULTIPASS.ZEN",54321,0xD4333333u};
+    writeWorldChunks(mesh3x3,src3x3,dir3x3,ChunkId::Size);
+    cookWorldChunks(dir3x3);
+    const auto stats = cookCollisionBundle(dir3x3,{},{},coarseOpts);
+    require(stats.written && stats.outputTriangles < stats.inputTriangles/4 && stats.maxErrorCm <= 5.0f,
+            "D4 multi-pass: cooked collision.wcol must reduce triangles >4x within 5 cm error (got "+
+            std::to_string(stats.inputTriangles)+" -> "+std::to_string(stats.outputTriangles)+
+            ", err="+std::to_string(stats.maxErrorCm)+")");
+    const auto loaded = load(dir3x3,{});
+    require(loaded.input.mesh.has_value() && loaded.input.source==WorldCollisionInput::Source::CollisionBundle,
+            "D4 multi-pass: worldCollisionInput must select CollisionBundle");
+
+    require(loaded.table.triangleChunks.size()==loaded.landscape.polygons.material_indices.size(),
+            "D4 multi-pass: triangleChunks size must match landscape triangle count");
+    CollisionBuildOptions lockedOpts;
+    lockedOpts.simplify         = true;
+    lockedOpts.targetErrorCm    = 5.0f;
+    lockedOpts.lockChunkBorders = true;
+    const auto la = buildWorldCollisionMesh(loaded.landscape,lockedOpts,&loaded.table);
+    const auto lb = buildWorldCollisionMesh(loaded.landscape,lockedOpts,&loaded.table);
+    require(la.outputTriangles < la.inputTriangles/4 && la.maxErrorCm <= 5.0f,
+            "D4 multi-pass locked: coarse build must reduce triangles >4x within 5 cm error (got "+
+            std::to_string(la.inputTriangles)+" -> "+std::to_string(la.outputTriangles)+
+            ", err="+std::to_string(la.maxErrorCm)+")");
+    require(la.outputTriangles==lb.outputTriangles && la.outputVertices==lb.outputVertices &&
+            bits(la.maxErrorCm)==bits(lb.maxErrorCm),
+            "D4 multi-pass locked: repeated buildWorldCollisionMesh stats or maxErrorCm differ");
+    const auto lockedDiff = compareInput(la.mesh,lb.mesh);
+    require(lockedDiff.empty(),"D4 multi-pass locked: repeated buildWorldCollisionMesh differs: "+lockedDiff);
+
+    const auto full = CollisionPages::open(sourceSet(loaded),&stats.sourceSha256).readAll();
+    const auto pageDiff = compareInput(*loaded.input.mesh,full.mesh);
+    require(pageDiff.empty(),"D4 multi-pass: CollisionPages round trip differs: "+pageDiff);
+    const auto pagePacked = comparePacked(*loaded.input.mesh,full.mesh);
+    require(pagePacked.difference.empty(),
+            "D4 multi-pass: CollisionPages PackedMesh PK_Physic differs: "+pagePacked.difference);
+
+    DynamicWorld dwDraw(nullptr,loaded.landscape,&loaded.cloth.original);
+    DynamicWorld dwCoarse(nullptr,*loaded.input.mesh,&loaded.cloth.original);
+    constexpr uint32_t landMask  = 1u<<DynamicWorld::C_Landscape;
+    constexpr uint32_t waterMask = 1u<<DynamicWorld::C_Water;
+    float maxHeightErr = 0.f;
+    size_t checkedRays = 0, landHits = 0, waterHits = 0, sectorHits = 0;
+
+    auto checkRay = [&](float x, float z, uint32_t mask, const char* context) -> bool {
+      const auto d = StaticCollisionProbe::rayCast(dwDraw,{x,2000.f,z},{x,-500.f,z},mask);
+      const auto c = StaticCollisionProbe::rayCast(dwCoarse,{x,2000.f,z},{x,-500.f,z},mask);
+      require(d.hasHit==c.hasHit,
+              std::string("D4 multi-pass (")+context+"): ray hit mismatch at ("+
+              std::to_string(x)+","+std::to_string(z)+")");
+      if(d.hasHit) {
+        const float dy = std::abs(d.point.y - c.point.y);
+        maxHeightErr = std::max(maxHeightErr,dy);
+        require(dy<=5.1f,
+                std::string("D4 multi-pass (")+context+"): ray height error "+
+                std::to_string(dy)+" cm exceeds 5 cm at ("+std::to_string(x)+","+std::to_string(z)+")");
+        require(d.material==c.material,
+                std::string("D4 multi-pass (")+context+"): ray material differs at ("+
+                std::to_string(x)+","+std::to_string(z)+")");
+        const std::string sd = d.sector ? d.sector : "";
+        const std::string sc = c.sector ? c.sector : "";
+        require(sd==sc,
+                std::string("D4 multi-pass (")+context+"): ray sector differs ('"+sd+"' vs '"+sc+"')");
+        ++checkedRays;
+        landHits   += size_t(mask==landMask);
+        waterHits  += size_t(mask==waterMask);
+        sectorHits += size_t(!sd.empty());
+        return true;
+        }
+      return false;
+      };
+
+    for(float x=200.f; x<=19000.f; x+=800.f)
+      for(float z=200.f; z<=19000.f; z+=800.f) {
+        if(std::abs(x-8000.f)<5.f ||
+           std::abs(x-6400.f)<5.f || std::abs(x-12800.f)<5.f ||
+           std::abs(z-6400.f)<5.f || std::abs(z-12800.f)<5.f ||
+           std::abs(x-9600.f)<5.f || std::abs(z-9600.f)<5.f)
+          continue;
+        checkRay(x,z,landMask,"interior-land");
+        checkRay(x,z,waterMask,"interior-water");
+        }
+
+    for(float boundary:{6400.f,12800.f}) {
+      for(float z=400.f; z<=18800.f; z+=800.f) {
+        if(std::abs(z-6400.f)<5.f || std::abs(z-9600.f)<5.f || std::abs(z-12800.f)<5.f)
+          continue;
+        const uint32_t mask = (boundary==6400.f && z>9600.f) ? waterMask : landMask;
+        for(float off:{-0.1f,0.f,0.1f})
+          require(checkRay(boundary+off,z,mask,"x-boundary"),
+                  "D4 multi-pass: seam crack or missing hit on X boundary");
+        }
+      for(float x=400.f; x<=18800.f; x+=800.f) {
+        if(std::abs(x-6400.f)<5.f || std::abs(x-8000.f)<5.f || std::abs(x-9600.f)<5.f || std::abs(x-12800.f)<5.f)
+          continue;
+        const uint32_t mask = (boundary==12800.f && x<9600.f) ? waterMask : landMask;
+        for(float off:{-0.1f,0.f,0.1f})
+          require(checkRay(x,boundary+off,mask,"z-boundary"),
+                  "D4 multi-pass: seam crack or missing hit on Z boundary");
+        }
+      }
+
+    require(checkedRays>=500 && landHits>0 && waterHits>0 && sectorHits>0,
+            "D4 multi-pass: expected >=500 checked rays covering land, water and S:CELLAR");
+    std::printf("D4 multi-pass (3x3, 192 m): %llu -> %llu tris (locked %llu), err<=%.2f cm "
+                "(ray max dy=%.2f cm across %zu rays)\n",
+                static_cast<unsigned long long>(stats.inputTriangles),
+                static_cast<unsigned long long>(stats.outputTriangles),
+                static_cast<unsigned long long>(la.outputTriangles),
+                double(stats.maxErrorCm),double(maxHeightErr),checkedRays);
   }
   }
 
