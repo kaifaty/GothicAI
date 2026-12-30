@@ -1074,6 +1074,28 @@ void testServerPlayerTiers(Gothic& gothic, bool stream) {
     CHECK(world->assignPlayer(PlayerId(2), *first));
     step("restart", 2);
     CHECK(world->physic()->terrainWindow().stats().active > 0);
+
+    // Measure completed server quanta with both disjoint windows already installed.
+    CHECK(world->assignPlayer(PlayerId(3), *second));
+    step("split_again", 4);
+    constexpr size_t warmup = 64;
+    constexpr size_t count = 1001; // Exact p95 and p99 ranks under linear interpolation.
+    std::vector<double> samples(count);
+    using Clock = std::chrono::steady_clock;
+    for(size_t i = 0; i < warmup + count; ++i) {
+      const auto before = world->npcSimTierStats().fullNpcTicks;
+      const auto start = Clock::now();
+      const auto done = session.advanceServer(16, {});
+      const auto elapsed = Clock::now() - start;
+      CHECK(done == 1);
+      CHECK(world->npcSimTierStats().fullNpcTicks - before == 4);
+      if(i >= warmup)
+        samples[i - warmup] = std::chrono::duration<double, std::milli>(elapsed).count();
+      }
+    CHECK(world->physic()->terrainWindow().stats().active == both);
+    std::sort(samples.begin(), samples.end());
+    std::printf("PROBE server_step players=2 streamed=1 warmup=%zu samples=%zu p95_ms=%.6f p99_ms=%.6f max_ms=%.6f\n",
+                warmup, count, samples[(count - 1) * 95 / 100], samples[(count - 1) * 99 / 100], samples.back());
     }
   }
 
