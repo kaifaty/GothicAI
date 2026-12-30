@@ -1956,3 +1956,7 @@ nor closing exports resolves the failures. Of 138 free residents with
 a week of depletion, only one reached 365 critical food hours. Follow
 earnings in #3292 and local sales in #3293 before the transfer decision
 in #3294. The audit changes no decision, threshold or market rule.
+
+## Preparing for duty (#3344)
+
+Use `--profile experimental --pack-meals` for voluntary two-portion purchases before duty. Both [food-to-go trials](society-packed-meals.md) increased critical hunger on guard duty and overall. Keep v11 as current.

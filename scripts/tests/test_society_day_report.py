@@ -247,6 +247,7 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
         ("default", [], "rotate"),
         ("current", ["--profile", "current"], "rotate"),
         ("depleted", ["--profile", "experimental", "--depletion-work"], "rotate"),
+        ("packed", ["--profile", "experimental", "--pack-meals"], "rotate"),
         *(("energy-" + mode, ["--profile", "experimental", "--energy-plan", mode], "rotate")
           for mode in ("off", "meal", "load", "both")),
         ("early", ["--profile", "experimental", "--meal-plan", "early"], "rotate"),
@@ -290,6 +291,8 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
                     assert cmd[cmd.index("--local-offers") + 1] == offer
                 assert ("--depletion-work" in cmd) == (name == "depleted")
                 assert row.get("depletion_work") == ("True" if name == "depleted" else None)
+                assert ("--pack-meals" in cmd) == (name == "packed")
+                assert row.get("pack_meals") == ("True" if name == "packed" else None)
                 energy = options[options.index("--energy-plan") + 1] if "--energy-plan" in options else None
                 if energy is None and name not in ("reference", "paired"):
                     energy = "meal" if cmd[-1].name == "assigned" else "load"
@@ -298,7 +301,7 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
                 if energy not in (None, "off"):
                     assert cmd[cmd.index("--energy-plan") + 1] == energy
                 inherited = name.startswith("energy-") or name in (
-                    "depleted", "default", "current", "early", "v9", "v8", "inherit", "solo", "relay", "daily",
+                    "depleted", "packed", "default", "current", "early", "v9", "v8", "inherit", "solo", "relay", "daily",
                     "weekly", "rotate", "shelf", "history", "v3", "mentor", *policies, *offers)
                 skilled = name in ("skilled", "both") or (inherited and cmd[-1].name == "assigned")
                 assert ("--mentoring" in cmd) == (name in ("mentor", "both") and skilled)
@@ -347,7 +350,7 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
                     assert cmd[cmd.index("--civic-seller") + 1] == "R_00006#0"
 
     for options in (["--profile", "experimental", "--export-market", "--export-policy", "closed"],
-                    ["--local-offers", "compare"], ["--meal-plan", "off"], ["--energy-plan", "both"],
+                    ["--local-offers", "compare"], ["--meal-plan", "off"], ["--energy-plan", "both"], ["--pack-meals"],
                     ["--profile", "experimental", "--local-offers", "counter", "--field-shift", "--shift-pay", "mixed"],
                     ["--mentoring"], ["--profile", "experimental", "--delivery", "--mentoring"],
                     ["--profile", "experimental", "--field-shift", "--skilled-shift", "--shift-pay", "food", "--mentoring"],

@@ -737,7 +737,7 @@ bool forageAvailable(const Sim& sim, uint32_t point) {
 // The menu of one row: the routine, then the options within the travel limit (docs/society-sim.md, «Меню»).
 // Populates `memo` (when needCount <= 8) so buildBatchInPlace can hand precomputed (now, decay, under) to teacherScores.
 void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
-  if(sim.planMeals || sim.planLoad)
+  if(sim.planMeals || sim.planLoad || sim.packMeals)
     updateEnergy(sim,npc);
   memo.forecastRun = -1;
   memo.valid       = false;
@@ -1128,6 +1128,12 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
       if(b.mask[at+j] && !socialAllowsObjectOption(sim,npc,b.menu[at+j]))
         b.mask[at+j] = 0;
     appendSocialOptions(sim,npc,b,at,count,origin,ahead,h!=Hold::Free,memo.valid ? &memo : nullptr);
+    if(sim.packMeals && h==Hold::Free)
+      for(size_t j=1; j<count; ++j) {
+        auto& o = b.menu[at+j];
+        if(b.mask[at+j] && o.socialAction==SocialAction::TradeBuyFood)
+          o.packForShift = canPackForShift(sim,npc,o);
+        }
     }
 
   // The walk back from each option's place to the routine's point (Option::back), as walk() counts the routine's own
