@@ -8,5 +8,18 @@
   {"routine": "requested", "variants": ["base_gothic:sld_806_sylvio", "base_gothic:djg_700_sylvio"]},
   {"routine": "requested", "variants": ["base_gothic:sld_807_bullco", "base_gothic:djg_701_bullco"]},
   {"routine": "requested", "variants": ["base_gothic:sld_804_rod", "base_gothic:djg_702_rod"]},
-  {"routine": "requested", "variants": ["base_gothic:sld_803_cipher", "base_gothic:djg_703_cipher"]}
+  {"routine": "requested", "variants": ["base_gothic:sld_803_cipher", "base_gothic:djg_703_cipher"]},
+  {"addon": true, "routine": "requested", "variants": ["base_gothic:kdw_1400_addon_saturas_nw", "base_gothic:kdw_14000_addon_saturas_adw"]},
+  {"addon": true, "routine": "requested", "variants": ["base_gothic:kdw_1401_addon_cronos_nw", "base_gothic:kdw_14010_addon_cronos_adw"]},
+  {"addon": true, "routine": "requested", "variants": ["base_gothic:kdw_1402_addon_nefarius_nw", "base_gothic:kdw_14020_addon_nefarius_adw"]},
+  {"addon": true, "routine": "requested", "variants": ["base_gothic:kdw_1403_addon_myxir_nw", "base_gothic:kdw_14030_addon_myxir_adw", "base_gothic:kdw_140300_addon_myxir_city"]},
+  {"addon": true, "routine": "requested", "variants": ["base_gothic:kdw_1404_addon_riordian_nw", "base_gothic:kdw_14040_addon_riordian_adw"]},
+  {"addon": true, "routine": "requested", "variants": ["base_gothic:kdw_1405_addon_merdarion_nw", "base_gothic:kdw_14050_addon_merdarion_adw"]},
+  {"addon": true, "routine": "requested", "variants": ["base_gothic:pir_1300_addon_greg_nw", "base_gothic:pir_1320_addon_greg"]},
+  {"addon": true, "routine": "requested", "variants": ["base_gothic:pir_1301_addon_skip_nw", "base_gothic:pir_1355_addon_skip"]},
+  {"addon": true, "routine": "requested", "variants": ["base_gothic:strf_1118_addon_patrick", "base_gothic:strf_1123_addon_patrick_nw"]},
+  {"addon": true, "routine": "requested", "variants": ["base_gothic:strf_1119_addon_monty", "base_gothic:strf_1124_addon_monty_nw"]},
+  {"addon": true, "routine": "requested", "variants": ["base_gothic:strf_1120_addon_tonak", "base_gothic:strf_1125_addon_tonak_nw"]},
+  {"addon": true, "routine": "requested", "variants": ["base_gothic:strf_1121_addon_telbor", "base_gothic:strf_1126_addon_telbor_nw"]},
+  {"addon": true, "routine": "requested", "variants": ["base_gothic:strf_1122_addon_pardos", "base_gothic:strf_1127_addon_pardos_nw"]}
 ]

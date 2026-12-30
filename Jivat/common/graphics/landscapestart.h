@@ -29,7 +29,8 @@ LandscapeStart landscapeStart(const asset::WorldMesh& landscape, const ChunkTabl
 // Decodes landscapeStart's materials in their order and makes the view with its bounds.
 std::unique_ptr<WorldView> streamingWorldView(const asset::WorldMesh& landscape, const ChunkTable& chunks,
                                               std::string_view skyPreset, const ChunkTable* neighbour=nullptr,
-                                              Tempest::Vec3 shift={});
+                                              Tempest::Vec3 shift={}, const ChunkTable* addon=nullptr,
+                                              Tempest::Vec3 addonShift={});
 
 // Packs a single chunk's landscape mesh using its .wcb cluster hierarchy when present, else legacy meshlets.
 std::unique_ptr<PackedMesh> packLandscapeChunkMesh(const WorldChunkMesh& chunk,

@@ -9,8 +9,10 @@
 #include <Tempest/MemReader>
 #include <Tempest/File>
 
+#include <filesystem>
 #include <stdexcept>
 
+#include "resources.h"
 #include "world/world.h"
 #include "serialize.h"
 
@@ -117,7 +119,10 @@ void SlotPublication::collect() const noexcept {
 
 namespace {
 constexpr uint8_t RegionalVersion = 1;
+constexpr uint8_t AddonVersion = 2;
+constexpr uint8_t OceanVersion = 3;
 constexpr size_t RegionalBytes = 4+2*32;
+constexpr size_t AddonBytes = RegionalBytes+2;
 
 std::string reference(Serialize& fin,const std::string& ref) {
   if(fin.entrySize(ref.c_str())!=64 || !fin.setEntry(ref))
@@ -147,11 +152,15 @@ std::string storyEntry(const WorldRegions::Region& frame) {
 void RegionalSave::save(Serialize& fout) const {
   if(!frame)
     return;
+  if((other && !visited) || (inAddon && (other || !visitedAddon)) || (visitedAddon && !addon))
+    throw std::runtime_error("Invalid regional visit state");
   fout.setEntry(storyEntry(*frame));
   // Keep the stage 7 prefix. The two hashes are always in Khorinis, Valley order.
-  fout.write(other,visited,RegionalVersion,pair.mine);
+  fout.write(other,visited,ocean ? OceanVersion : addon ? AddonVersion : RegionalVersion,pair.mine);
   for(auto& digest:pair.indexes)
     fout.writeBytes(digest.data(),digest.size());
+  if(addon)
+    fout.write(inAddon,visitedAddon);
   }
 
 RegionalSave RegionalSave::read(Serialize& fin,const WorldRegions::Region& frame) {
@@ -167,7 +176,9 @@ RegionalSave RegionalSave::read(Serialize& fin,const WorldRegions::Region& frame
     }
   if(!size)
     return {};
-  if((*size!=2 && *size!=RegionalBytes) || !fin.setEntry(path))
+  // Only an explicit three-region record opts in, even if a separate addon snapshot exists.
+  const bool hasAddon=*size==AddonBytes;
+  if((*size!=2 && *size!=RegionalBytes && !hasAddon) || !fin.setEntry(path))
     throw std::runtime_error("Invalid regional save record");
   uint8_t other=0,visited=0;
   fin.read(other,visited);
@@ -176,10 +187,12 @@ RegionalSave RegionalSave::read(Serialize& fin,const WorldRegions::Region& frame
   const auto pair=WorldRegions::installedPassages();
   if(!pair.oreTrail)
     throw std::runtime_error("Regional save requires the cooked ore trail");
-  if(*size==RegionalBytes) {
+  RegionalSave saved{&frame,pair,other!=0,visited!=0};
+  if(*size!=2) {
     uint8_t version=0,mine=0;
     fin.read(version,mine);
-    if(version!=RegionalVersion)
+    saved.ocean=hasAddon && version==OceanVersion;
+    if(!saved.ocean && version!=(hasAddon ? AddonVersion : RegionalVersion))
       throw std::runtime_error("Unsupported regional save version");
     if(mine!=uint8_t(pair.mine))
       throw std::runtime_error("Regional save requires the same mine layout");
@@ -190,7 +203,18 @@ RegionalSave RegionalSave::read(Serialize& fin,const WorldRegions::Region& frame
         throw std::runtime_error("Regional save requires the same terrain catalogues");
       }
     }
-  RegionalSave saved{&frame,pair,other!=0,visited!=0};
+  if(hasAddon) {
+    uint8_t inAddon=0,visitedAddon=0;
+    fin.read(inAddon,visitedAddon);
+    if(inAddon>visitedAddon || visitedAddon>1 || (inAddon && other))
+      throw std::runtime_error("Invalid addon visit state");
+    const auto dir=Resources::worldBaseDir(WorldRegions::addon().world);
+    if(dir.empty() || !std::filesystem::is_regular_file(dir/"world.json"))
+      throw std::runtime_error("Regional save requires the addon world");
+    saved.addon=true;
+    saved.inAddon=inAddon!=0;
+    saved.visitedAddon=visitedAddon!=0;
+    }
   if(snapshot && layout!=saved.layout())
     throw std::runtime_error("Regional save requires the same navigation, NPC and story layout");
   return saved;
@@ -244,12 +268,14 @@ RegionalSave RegionalSave::checkSlot(Serialize& fin) {
     if(!saved.frame)
       continue;
     const auto root="worlds/"+std::string(frame.world);
-    const auto& other=WorldRegions::neighbour(frame);
-    const auto second="worlds/"+std::string(other.world);
+    const auto duplicate=[&](const WorldRegions::Region& region) {
+      const auto path="worlds/"+std::string(region.world);
+      return parkedWorld(fin,path) || fin.entrySize((path+"/world").c_str()) ||
+             fin.entrySize(storyEntry(region).c_str());
+      };
     const bool parked=parkedWorld(fin,root);
     if(parked==fin.entrySize((root+"/world").c_str()).has_value() ||
-       parkedWorld(fin,second) || fin.entrySize((second+"/world").c_str()) ||
-       fin.entrySize(storyEntry(other).c_str()))
+       duplicate(WorldRegions::neighbour(frame)) || (saved.addon && duplicate(WorldRegions::addon())))
       throw std::runtime_error("Regional save must have one world snapshot");
     if(!fin.setEntry("game/session"))
       throw std::runtime_error("Missing saved game session");
@@ -258,7 +284,7 @@ RegionalSave RegionalSave::checkSlot(Serialize& fin) {
     std::string name;
     fin.read(ticks,time,part,name);
     const auto* active=WorldRegions::find(name);
-    if(parked ? active!=nullptr : active!=saved.frame)
+    if(parked ? (active!=nullptr || (saved.addon && WorldRegions::isAddon(name))) : active!=saved.frame)
       throw std::runtime_error("Regional save has the wrong coordinate frame");
     return parked ? RegionalSave{} : saved;
     }
@@ -334,7 +360,9 @@ void WorldStateStorage::restore(World& world) const {
   }
 
 bool WorldStateStorage::owns(std::string_view world) const {
-  return compareName(world) || (region.frame && WorldRegions::find(world)!=nullptr);
+  // An older standalone addon may have been parked under a directory-qualified name.
+  return compareName(world) || (region.frame && WorldRegions::find(world)) ||
+         (WorldRegions::isAddon(world) && (region.addon || WorldRegions::isAddon(name)));
   }
 
 bool WorldStateStorage::compareName(std::string_view n) const {

@@ -76,6 +76,8 @@ class Pose final {
       }
     bool               hasStateFlag(BodyState f) const;
     void               setSkeleton(const Skeleton *sk);
+    void               releaseSamples();
+    bool               pinAttack(const Animation::Sequence& seq);
     void               setUseXsomaSidecars(bool enable);
     bool               usesXsomaSidecars() const { return useXsomaSidecars; }
     void               setXsomaShadowRig(const RenderRig* rig, const Skeleton* xsomaSkel);
@@ -97,7 +99,7 @@ class Pose final {
     void               prepareFootIkCapture();
     void               flushSkeleton();
     void               endSkeletonBatch();
-    bool               update(uint64_t tickCount, bool force);
+    bool               update(uint64_t tickCount, bool force, const AnimationSolver* solver = nullptr);
     bool               needsLayerPoseUpdate() const { return pendingLayerPose || blendingLayerPose; }
     bool               needsPoseUpdate() const { return lastUpdate==0 || needToUpdate || pendingLayerPose || blendingLayerPose; }
     bool               isSettledStatic() const;
@@ -338,6 +340,12 @@ class Pose final {
       uint64_t                   dueStart = 0;  // the start it keeps to at its own speed, without the hold
       uint8_t                    comb     = 0;
       BodyState                  bs       = BS_NONE;
+
+      const Animation::Sequence* sampleSequence() const {
+        if(comb>0 && comb<=seq->comb.size() && seq->comb[comb-1]!=nullptr)
+          return seq->comb[comb-1];
+        return seq;
+        }
       };
 
     struct LayerVec final {
@@ -605,6 +613,13 @@ class Pose final {
     // rootShift from this frame's root; true if it changed
     bool settleRootShift(uint64_t now);
     bool applyHalt(uint64_t now);
+    struct SampleState {
+      bool retry = false;
+      bool fallback = false;
+      };
+    SampleState prepareSamples(const AnimationSolver* solver);
+    const Animation::SampleLease* pinnedSamples(const Animation::AnimData& data) const;
+    Animation::SampleLease samplesFor(const Animation::AnimData& data) const;
 
     const Animation::Sequence* solveNext(const AnimationSolver& solver, const Layer& lay);
 
@@ -664,6 +679,11 @@ class Pose final {
     BodyState                       cachedBodyState = BS_NONE;
     LazyBox<SpeedVec>               speeds; // setAnimSpeed
     LazyBox<LogicalInputVec>        logicalInputQueue;
+    struct SamplePin final {
+      const Animation::AnimData* data;
+      Animation::SampleLease     lease;
+      };
+    LazyBox<std::vector<SamplePin>> samplePins;
 
     float                           headRotX = 0, headRotY = 0;
     RootDriver                      rootNow, rootShown;  // sampled this frame; the one rootShift was made from

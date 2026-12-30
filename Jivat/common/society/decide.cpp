@@ -469,6 +469,7 @@ void release(Sim& sim, uint32_t npc) {
     // One reserved portion. An interruption loses the uncollected fraction.
     const auto span = act->end-act->begin;
     const auto worked = std::min<Time>(span,s.now-act->begin);
+    consumeEnergy(sim,npc,worked,span);
     adjustNeedLevel(sim,npc,findNeedIndex(w,"food"),0.75*double(worked)/span);
     if(!sim.flows.empty()) {
       if(worked==span)
@@ -477,8 +478,10 @@ void release(Sim& sim, uint32_t npc) {
         sim.flows[npc].foragePartialSec += worked;
       }
     }
-  if(act->kind==sim.hearthKind && !sim.cooking.empty())
+  if(act->kind==sim.hearthKind && !sim.cooking.empty()) {
+    updateEnergy(sim,npc);
     finishCooking(sim,npc,act->begin>=0 && s.now-act->begin>=3600 && s.now>=act->end);
+    }
   auto& h = holders(s,OptionType(act->type),act->object,act->point);
   if(h==0)
     throw std::logic_error("society core: a reservation is released twice");
@@ -1524,12 +1527,15 @@ void arrivedChosen(Sim& sim, uint32_t npc) {
       sim.jobObservations.push_back({s.now-sim.world->startTime(),meal.payee,npc,"ration_eaten",0,0,
                                      s.social.gold[meal.payee]});
     --stock;
+    consumeEnergy(sim,npc);
     if(!sim.flows.empty())
       ++sim.flows[npc].foodEaten;
     s.social.dutyFlags[npc] |= DutyPaidMeal;
     if(sim.world->config.social.strictEconomy)
       adjustNeedLevel(sim,npc,findNeedIndex(*sim.world,"food"),0.75);
     }
+  if(act->kind==sim.hearthKind && !sim.cooking.empty())
+    updateEnergy(sim,npc); // the hearth shares its state with ordinary rest
   act->begin = toSimTime(s.now);
   thread_local std::vector<double> levels;
   levelsNow(sim,npc,levels);

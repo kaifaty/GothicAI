@@ -1634,6 +1634,99 @@ builds or games and background CPU peaked at 9.56% or less. Local logs,
 `.bench-out/regions13/`. A denotes standard, B denotes components.
 Accepted runs were KA2/3/5, KB3/4/5, VA3/4/6 and VB2/3/5.
 
+## Shared ocean
+
+A swimmer can leave the original Khorinis sea, cross the open water north
+of the headland and continue into the pirate bay without operating the gate.
+The map's stock ocean faces are at −701.885 and −2124.352 cm. The new
+layout raises the entire addon by 1422.467 cm, keeping local coordinates,
+X/Z tile addresses and the mainland fixed. The same transform applies to
+portal arrivals. The earlier origin below describes the pre-ocean layout.
+
+The stock regional route table supplies rectangular extensions in global
+centimetres. WorldRegions converts them to the session frame once. They
+meet the existing water two centimetres below its nominal surface to
+avoid coplanar faces. WorldView draws water and a bed in sections up to
+64 m wide. DynamicWorld keeps two static meshes across terrain window
+changes. A swimmer therefore retains water and a floor 40 m below it even
+when neither coast has resident terrain. The first sea crossing enters
+the regional story with the OCEAN entry and no portal activation.
+
+Limitations. The open water is finite. The game has no new sailing,
+weather or quest content. The new elevation requires a new three-region
+game. Version 2 saves retain the original vertical frame and portal, and
+two-region saves keep their original scene transitions. Version 3 records
+the ocean layout. Use the same regional content on reload.
+If you pin `JIVAT_BASE`, reimport it before starting a new regional game.
+The package sets `ENTERED_ADDONWORLD` in the generated `world_transitions.luau`
+on first entry. Older pinned packages lack that assignment.
+
+Windows acceptance, 2026-12-30. An initial crossing entered the addon
+twice because a gap between offshore cells was treated as mainland.
+Empty ocean cells now retain the active island story until a mainland
+source is reached. The corrected build passed all six swimming targets
+outbound and six in reverse, with one OCEAN transition per direction
+and no scene change. Reloading the bay save in separate processes
+allowed both the return swim and a landing by the pirate camp fire.
+The portal and its fresh-process return passed independently. These
+are functional checks, not frame-time measurements.
+
+## Shared Jharkendar grid
+
+The origin of ADDONWORLD is (2176, 0, 320) m in the Khorinis frame.
+The stock catalogues contain 403 Khorinis, 429 Valley and 371 Jharkendar
+chunks. At Z +5 cells, X +21 cells leaves 108 shared cells and X +34 leaves
+zero. This counts sparse terrain too, since its collision still matters.
+WorldRegions indexes the complete 64 m cells of both mainland maps,
+including every cell touched by a fractional Valley offset. It only joins
+the third grid when both portal routes exist and no occupied cell overlaps.
+The same origin relative to the session frame supplies the landscape,
+collision, water, placements, waypoints and scripts. There is no land route.
+
+With the joined layout, the two level triggers request an in-world teleport.
+The shared clock and distant population continue while the destination streams.
+Story entry waits for arrival. The regional save records the layout and the
+active and visited regions separately, with room state per source. Old saves
+keep their original layout and the scene-switching path below. Disabling the
+portal routes before starting a new game prevents joining the third grid.
+Restoring a joined save requires matching content.
+
+### Shared-grid validation
+
+On Windows the temple plate used its required ring and fired the portal
+script once. With the destination view held, the character remained out of
+the simulation. A forced preparation failure returned the hero. A separate
+process restored the #2862 Jharkendar slot and travelled back to Khorinis.
+Fresh processes also loaded new slots from all three regions. The walking
+route crossed the ore trail and mine twice in each direction.
+
+One repeat return exposed a camera collision ray into evicted terrain.
+The camera now checks coverage even on scripted resets. Starting from the
+same save, seven consecutive crossings completed in one world. All eight
+checks (load and each arrival) found one activation, 37 arrows and a single
+Saturas with the destination dialogue owner. The population rose from 2267
+to 2268 on the first return and stayed there. The scenario supplies the
+ring, so it does not exercise obtaining it through the quest chain.
+
+### Portal timing
+
+Each Windows pair ran #2862 then the shared grid inside one exclusive
+reservation at 800×600, with the same game data and three round trips per
+process. Times run from triggering travel through a 50 ms script delay,
+streaming readiness and the arrival check. Frame p99 includes the waits
+between crossings. Physics p99 uses only frames with physics work. Memory
+is the Windows peak working set and the median working set and private
+bytes 0.7–1.8 s before exit. These short sessions cannot establish a leak
+or resolve the 120-round Linux RSS investigation in #2843.
+
+The first two pairs exceeded 10% background CPU during play. They are
+diagnostic only. Each cell gives the #2862 value followed by the shared grid.
+
+| Pair | Median crossing (s) | Frame p99 (ms) | Physics p99 (ms) | Peak (MiB) | End (MiB) | End private (MiB) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 3.81 → 1.38 | 16.52 → 12.40 | 0.176 → 0.129 | 1280 → 1268 | 1234 → 1235 | 2598 → 2720 |
+| 2 | 3.93 → 1.46 | 16.71 → 13.19 | 0.176 → 0.131 | 1396 → 1436 | 1339 → 1386 | 2693 → 2849 |
+
 ## Jharkendar portal
 
 Stage 3 uses the original temple triggers. The package associates each direction

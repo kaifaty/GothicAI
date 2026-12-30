@@ -1,4 +1,5 @@
 #include "resources.h"
+#include "graphics/mesh/clipcache.h"
 #include "resources_texturereload_internal.h"
 #include "gamebasecontent.h"
 #include "gameservices.h"
@@ -1360,6 +1361,22 @@ bool Resources::loadAnimationData(std::string_view name, asset::ModelAnimation& 
   return loadModelRecord(name,out,ModelData::readAnimation);
   }
 
+const ClipArchive::Clip* Resources::animationClip(std::string_view name,std::shared_ptr<ClipCache>& cache) {
+  if(!inst->clipCache) return nullptr;
+  const auto key=modelKey(name);
+  if(inst->contentModels.contains(key)) return nullptr;
+  const auto* clip=inst->clipCache->find(key);
+  if(!clip) return nullptr;
+  cache=inst->clipCache;
+  LoadProbe::Requests::add(1,name);
+  if(inst->census) inst->census->replaced(name,"base/models/"+baseModelFile(name).filename().string());
+  return clip;
+  }
+
+void Resources::resetAnimationReads() {
+  if(inst && inst->clipCache) inst->clipCache->reset();
+  }
+
 asset::MorphMesh Resources::loadMorphData(std::string_view name) {
   asset::MorphMesh out;
   if(!loadModelRecord(name,out,ModelData::readMorph)) {
@@ -1640,6 +1657,16 @@ void Resources::probeMemory(std::string_view stage) {
     if(mesh) models+=mesh->probeCpuBytes();
   for(const auto& [name,animation]:inst->animCache)
     if(animation) animations+=animation->probeCpuBytes();
+  if(inst->clipCache) {
+    animations+=inst->clipCache->cpuBytes();
+    const auto s=inst->clipCache->stats();
+    Tempest::Log::i("[animation-cache] stage=",stage," reads=",s.reads," bytes=",s.bytesRead," decodes=",s.decodes,
+                    " hits=",s.hits," misses=",s.misses," failures=",s.failures," cancellations=",s.cancellations,
+                    " evictions=",s.evictions," budget_misses=",s.budgetMisses," pending=",s.pending);
+    Tempest::Log::i("[animation-cache] stage=",stage," peak_bytes=",s.peakBytes," resident_bytes=",s.residentBytes,
+                    " first_pose_ns=",s.firstPoseNs," read_ns=",s.readNs,
+                    " lock_wait_ns=",s.lockWaitNs," max_lock_wait_ns=",s.maxLockWaitNs);
+    }
   for(const auto& [name,bytes]:{std::pair{"model_cpu",models},std::pair{"npc_model_cpu",npcModels},std::pair{"skeleton_cpu",skeletons},std::pair{"animation_cpu",animations}})
     Tempest::Log::i("[loadprobe-owner] stage=",stage," name=",name," bytes=",bytes);
   }

@@ -110,6 +110,10 @@ class BaseStore::Lock {
 #endif
   };
 
+std::shared_ptr<BaseStore::Lock> BaseStore::exclusiveLock(const fs::path& path) {
+  return std::make_shared<Lock>(path);
+  }
+
 std::shared_ptr<BaseStore::Lock> BaseStore::tryExclusiveLock(const fs::path& path) {
   auto lock=std::make_shared<Lock>(path,Lock::TryExclusive);
   return lock->acquired() ? lock : nullptr;
@@ -580,6 +584,7 @@ void prune(const fs::path& cache, const fs::path& current, const std::atomic_boo
           std::error_code ignored;
           const auto fingerprint=older[i].path().filename().string();
           fs::remove(BaseStore::packedMeshPath(fingerprint),ignored);
+          fs::remove(BaseStore::animationPath(fingerprint),ignored);
           fs::remove_all(cache/"worlds"/fingerprint,ignored);
           }
         }
@@ -629,6 +634,16 @@ void checkWorldName(const fs::path& name) {
 
 void BaseStore::preparePackedMeshes(std::string_view fingerprint, const Import& verify, const Import& cook) {
   const auto archive=packedMeshPath(fingerprint);
+  prepareArchive(archive.parent_path(),archive,fingerprint,verify,cook);
+  }
+
+fs::path BaseStore::animationPath(std::string_view fingerprint) {
+  if(!fingerprintName(fingerprint)) throw std::runtime_error("invalid animation base fingerprint");
+  return cacheRoot()/"animations"/(std::string(fingerprint)+".jca");
+  }
+
+void BaseStore::prepareAnimations(std::string_view fingerprint, const Import& verify, const Import& cook) {
+  const auto archive=animationPath(fingerprint);
   prepareArchive(archive.parent_path(),archive,fingerprint,verify,cook);
   }
 

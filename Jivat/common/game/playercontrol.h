@@ -198,6 +198,15 @@ class PlayerControl final {
       };
     std::optional<ChargePress> chargePress;
     bool chargeTapPending = false;
+    struct PendingStrike {
+      World*           world;
+      modkit::EntityId actor;
+      modkit::EntityId target;
+      WeaponState      weapon;
+      FocusAction      action;
+      uint64_t         at;
+      };
+    std::optional<PendingStrike> pendingStrike;
 
     DialogMenu*    dlg = nullptr;
     InventoryMenu* inv = nullptr;

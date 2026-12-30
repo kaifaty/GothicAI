@@ -8,6 +8,7 @@ const float TMax = 500*100;
 struct HitResolve {
   vec4  diff;
   vec3  norm;
+  vec3  geom; // the normal of the triangle itself, either side
   float rayT;
   bool  water;
   };
@@ -33,10 +34,16 @@ void rayQueryProceedAlphaTest(in rayQueryEXT rayQuery, inout Random rng) {
     }
   }
 
-float rayQueryProceedShadow(const vec3 rayOrigin, const vec3 rayDirection, float tMax, inout Random rngState) {
+// The ray starts at the surface: a distance to skip along it would also skip a wall that touches the surface there, and
+// the wall's far side is culled. Off the own triangle to the side the ray leaves on, so that it is not hit again.
+float rayQueryProceedShadow(const vec3 pos, const vec3 geom, const vec3 rayDirection, float tMax, inout Random rngState) {
+  const vec3  a         = abs(pos);
+  const float eps       = max(0.01, max(a.x, max(a.y, a.z))*1e-6); // above the rounding of world coordinates
+  const vec3  rayOrigin = pos + geom*(dot(geom, rayDirection)<0 ? -eps : eps);
+
   // CullBack due to vegetation
   uint  flags = gl_RayFlagsSkipAABBEXT | gl_RayFlagsCullBackFacingTrianglesEXT;
-  float tMin  = 1;
+  float tMin  = 0;
 
   rayQueryEXT rayQuery;
   rayQueryInitializeEXT(rayQuery, topLevelAS, flags, CM_ShadowCaster,
@@ -48,8 +55,8 @@ float rayQueryProceedShadow(const vec3 rayOrigin, const vec3 rayDirection, float
   return 0;
   }
 
-float rayQueryProceedShadow(const vec3 rayOrigin, const vec3 rayDirection, inout Random rngState) {
-  return rayQueryProceedShadow(rayOrigin, rayDirection, TMax, rngState);
+float rayQueryProceedShadow(const vec3 pos, const vec3 geom, const vec3 rayDirection, inout Random rngState) {
+  return rayQueryProceedShadow(pos, geom, rayDirection, TMax, rngState);
   }
 
 HitResolve rayQueryProceedPrimary(const vec3 rayOrigin, const vec3 rayDirection, float mipOverride, uint mask, inout Random rngState) {
@@ -67,6 +74,7 @@ HitResolve rayQueryProceedPrimary(const vec3 rayOrigin, const vec3 rayDirection,
     ret.rayT  = TMax;
     ret.diff  = vec4(0);
     ret.norm  = vec3(0);
+    ret.geom  = vec3(0);
     ret.water = false;
     return ret;
     }
@@ -97,12 +105,17 @@ HitResolve rayQueryProceedPrimary(const vec3 rayOrigin, const vec3 rayDirection,
   if(back && hit.flip)
     norm = -norm;
 
+  const vec3 p0   = pullPosition(id,index.x);
+  const vec3 e1   = matrix*(pullPosition(id,index.y) - p0);
+  const vec3 e2   = matrix*(pullPosition(id,index.z) - p0);
+
   const float mip    = mipOverride>=0 ? mipOverride : rayPathTextureLOD(rayT,rayDirection,norm);
   const vec4  diff   = hit.crown ? crownColor(uv0) : textureLod(sampler2D(textures[nonuniformEXT(id)], smp),uv,mip);
 
   HitResolve ret;
   ret.diff  = diff;
   ret.norm  = norm;
+  ret.geom  = normalize(cross(e1,e2));
   ret.rayT  = face ? -rayT : rayT;
   ret.water = hit.water;
   return ret;

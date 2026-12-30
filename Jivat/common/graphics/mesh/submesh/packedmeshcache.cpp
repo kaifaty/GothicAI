@@ -3,6 +3,10 @@
 #include "basemesh.h"
 #include "gothicglb.h"
 #include "sha256.h"
+#if CONTENT_CONVERT_PACKED_MESH
+#include "gltfmesh.h"
+#include "resourcecook.h"
+#endif
 
 #include <Tempest/MemReader>
 #include <meshoptimizer.h>
@@ -379,10 +383,22 @@ std::vector<uint8_t> encodeTail(Bytes bytes,const Digest& digest) {
   }
 }
 
-void PackedMesh::cookCache(const fs::path& meshes,const fs::path& output,bool compress) {
+static std::vector<fs::path> sortedFiles(const fs::path& folder,std::string_view extension) {
+  std::vector<fs::path> files;
+  for(const auto& item:fs::directory_iterator(folder))
+    if(item.path().extension()==extension && item.is_regular_file())
+      files.push_back(item.path());
+  std::sort(files.begin(),files.end());
+  return files;
+  }
+
+void PackedMesh::cookCache(const fs::path& meshes,const fs::path& output,bool compress,
+                           const fs::path& cookRoot,bool author) {
   Clock::duration read{},pack{},load{};
   size_t count=0,sourceBytes=0,packedBytes=0;
   const bool archive=output.extension()==".gpa";
+  if((!cookRoot.empty() && !archive) || (author && cookRoot.empty()))
+    throw std::runtime_error("resource compilation requires a cook root and a GPA archive");
   std::ofstream out;
   std::vector<Entry> entries;
   struct Expected { fs::path file; std::string source, packed; };
@@ -411,45 +427,92 @@ void PackedMesh::cookCache(const fs::path& meshes,const fs::path& output,bool co
     } else {
     fs::create_directories(output);
     }
-  for(auto& entry:fs::directory_iterator(meshes)) {
-    const auto& path=entry.path();
-    if(path.extension()!=".glb") continue;
-    const auto bytes=gothicglb::readFile(path);
-    const auto hash=fingerprint(bytes);
+  const auto files=sortedFiles(meshes,".glb");
+  if(files.empty()) throw std::runtime_error("no mesh GLBs found");
+  auto collectTextures=[&](const PackedMesh& mesh) {
+    for(const auto& sub:mesh.subMeshes) {
+      auto key=sub.material.texture;
+      for(auto& c:key) c=char(std::toupper(uint8_t(c)));
+      if(key.ends_with(".TGA")) textures.insert(key.substr(0,key.size()-4));
+      }
+    };
+  auto convert=[&](const fs::path& path,Bytes bytes,const std::string& hash) {
     const auto begin=Clock::now();
-    auto source=readBaseMesh(path);
+    std::vector<uint8_t> parsed;
+    auto source=author ? loadGltfMesh(path,&parsed) : readBaseMesh(path,&parsed);
+    if(!std::ranges::equal(parsed,bytes))
+      throw std::runtime_error("mesh changed during preparation: "+path.string());
     const auto decoded=Clock::now();
-    PackedMesh original(source,PK_Visual);
+    PackedMesh original(source,PK_Visual,author);
     const auto packed=Clock::now();
     read+=decoded-begin;
     pack+=packed-decoded;
     auto data=encode(original,hash,compress);
-    expected.push_back({path,hash,fingerprint(encode(original,hash,false))});
-    ++count;
-    sourceBytes+=bytes.size();
     check(data.size()<=maxRecord);
+    auto uncompressed=fingerprint(encode(original,hash,false));
+    if(cookRoot.empty()) {
+      expected.push_back({path,hash,std::move(uncompressed)});
+      if(archive) collectTextures(original);
+      } else {
+      // Check the codec before publishing a reusable block, not just after assembling the archive.
+      auto mesh=decodeCache(data,hash);
+      if(!mesh || fingerprint(encode(*mesh,hash,false))!=uncompressed)
+        throw std::runtime_error("PackedMesh round trip failed: "+path.string());
+      }
+    return data;
+    };
+  ResourceCook::Snapshot snapshot;
+  auto id=[](const fs::path& path) {
+    const auto name=path.filename().u8string();
+    return std::string(name.begin(),name.end());
+    };
+  if(!cookRoot.empty()) {
+    std::vector<ResourceCook::Input> inputs;
+    const auto schema=std::string("GPM")+char(packingRevision>>24);
+    for(const auto& file:files)
+      inputs.push_back({id(file),"mesh","packedmesh-1",schema,compress ? "meshopt" : "raw",file,{},{}});
+    snapshot=ResourceCook::build(cookRoot,author ? "author" : "base",inputs,
+      [&](const auto& input,Bytes bytes,const auto&) {
+        return convert(input.source,bytes,fingerprint(bytes));
+        }).snapshot;
+    }
+  for(const auto& path:files) {
+    std::string hash;
+    std::vector<uint8_t> data;
+    if(!cookRoot.empty()) {
+      const auto name=id(path);
+      const auto& record=snapshot.records.at(name);
+      hash=record.sourceHash;
+      data=snapshot.read(name);
+      sourceBytes+=size_t(fs::file_size(path));
+      expected.push_back({path,hash,record.digest});
+      } else {
+      const auto bytes=gothicglb::readFile(path);
+      hash=fingerprint(bytes);
+      data=convert(path,bytes,hash);
+      sourceBytes+=bytes.size();
+      }
+    ++count;
     if(archive) {
       auto [it,inserted]=unique.emplace(hash,expected.back().packed);
       check(it->second==expected.back().packed);
       if(!inserted) continue;
       writeRecord(hash,data);
-      for(const auto& sub:original.subMeshes) {
-        auto key=sub.material.texture;
-        for(auto& c:key) c=char(std::toupper(uint8_t(c)));
-        if(key.ends_with(".TGA")) textures.insert(key.substr(0,key.size()-4));
+      if(!cookRoot.empty()) {
+        const auto mesh=decodeCache(data,hash);
+        check(mesh!=nullptr);
+        collectTextures(*mesh);
         }
       } else {
       gothicglb::writeFile(output/path.filename().replace_extension(".gpm"),data.data(),data.size());
       }
     packedBytes+=data.size();
     }
-  if(!count) throw std::runtime_error("no base mesh GLBs found");
   if(archive) {
     const auto folder=fs::canonical(meshes).parent_path()/"textures";
     if(fs::is_directory(folder)) {
-      for(const auto& file:fs::directory_iterator(folder)) {
-        const auto& path=file.path();
-        if(path.extension()!=".dds" || !textures.contains(path.stem().string())) continue;
+      for(const auto& path:sortedFiles(folder,".dds")) {
+        if(!textures.contains(path.stem().string())) continue;
         const auto bytes=gothicglb::readFile(path);
         const auto hash=fingerprint(bytes);
         if(!unique.try_emplace(hash).second) continue;
@@ -475,6 +538,12 @@ void PackedMesh::cookCache(const fs::path& meshes,const fs::path& output,bool co
   auto cache=openCache(output);
   for(auto& item:expected) {
     const auto before=Clock::now();
+    if(!cookRoot.empty()) {
+      if(fingerprint(cache->read(item.source))!=item.packed)
+        throw std::runtime_error("PackedMesh archive differs from compiled block: "+item.file.string());
+      load+=Clock::now()-before;
+      continue;
+      }
     auto checkMesh=readCache(*cache,item.file,item.source,nullptr);
     load+=Clock::now()-before;
     if(!checkMesh || fingerprint(encode(*checkMesh,item.source,false))!=item.packed)

@@ -95,5 +95,8 @@ stop
 
 # A spent NPC: a jump back with fists is refused, a step back without a weapon is not (melee_stamina_backstep;
 # the bench stops if not). Last: it changes the bandit's strength and weapon.
+# Give the physical stance a chance to request its clips before the same-tick drain loop.
+melee-shadow bandit fist
+wait 300
 melee-shadow stamina-backstep
 wait 300

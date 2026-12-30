@@ -208,16 +208,24 @@ class Simulation final {
       };
     struct State {
       std::string indexHash, onStart;
-      std::shared_ptr<const Catalogue> catalogue, neighbour;
-      std::string neighbourPrefix;
+      std::shared_ptr<const Catalogue> catalogue;
+      std::map<std::string,std::shared_ptr<const Catalogue>,std::less<>> neighbours;
       std::map<Key,std::shared_ptr<const Catalogue>> importedPickups;
       bool isNeighbour(const Key& key) const {
-        return neighbour && key.path.starts_with(neighbourPrefix);
+        const auto slash=key.path.find('/');
+        return slash!=std::string::npos && neighbours.contains(std::string_view(key.path).substr(0,slash));
         }
       const std::shared_ptr<const Catalogue>& catalogueFor(const Key& key) const {
         if(!importedPickups.empty())
           if(auto i=importedPickups.find(key);i!=importedPickups.end()) return i->second;
-        return isNeighbour(key) ? neighbour : catalogue;
+        if(!neighbours.empty()) {
+          const auto slash=key.path.find('/');
+          if(slash!=std::string::npos) {
+            const auto world=std::string_view(key.path).substr(0,slash);
+            if(auto it=neighbours.find(world);it!=neighbours.end()) return it->second;
+            }
+          }
+        return catalogue;
         }
       std::vector<TriggerBinding> triggers;
       Mechanisms definitions;

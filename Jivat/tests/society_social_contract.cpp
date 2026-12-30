@@ -3004,6 +3004,15 @@ int main() {
               check(ss.careers[5].practice==1800 && !ss.careers[5].experience && !farm.flows[5].jobCoinIn,
                     "overlapping field intervals count once and remain distinct from cash settlement");
               if(skill==1) {
+                auto tired = farm;
+                tired.depletionWork = true;
+                Society::startEnergy(tired);
+                tired.s.energy[5].workLevel = 7;
+                tired.s.now += 1800;
+                Society::detail::socialOnNeedFilled(tired,5,field,1800);
+                check(tired.fieldWork.at({0,4})==189000+122850 && tired.flows[5].jobCoinIn==bid &&
+                      tired.s.social.careers[5].experience==1 && tired.s.social.privateJobs.empty(),
+                      "slower second half preserves the first half, pays and teaches the full shift");
                 auto split = farm;
                 split.s.social.fieldTargets[5] = 3;
                 split.s.now += 1800;
@@ -3689,6 +3698,38 @@ int main() {
           visit.s.place[5] = 4;
           visit.s.place[0] = 1;
           visit.mealTrips[5] = {0,1,6,visit.s.now-60};
+          if(outcome=="paid") {
+            auto early = visit;
+            early.earlyMeal = true;
+            early.counter.shop = 0;
+            early.counter.point = 1;
+            const auto food = wMage.socialIdx.needFood;
+            const auto low = wMage.config.needs.low[food];
+            const auto tripTime = [&](Society::Time now,double level,bool anchored=false) -> Society::Time {
+              early.s.now = now;
+              early.s.needSince[5] = Society::detail::toSimTime(now);
+              early.s.needLevel[5*wMage.config.needs.size()+food] = level;
+              early.mealTrips[5] = {0,1,6,now-60};
+              auto menu = bmb;
+              size_t n = 1;
+              Society::detail::appendSocialOptions(early,5,menu,0,n,4,0,anchored);
+              for(size_t j=1; j<n; ++j) {
+                const auto& o = menu.menu[j];
+                if(menu.mask[j] && o.socialAction==Society::SocialAction::TradeBuyMeal &&
+                   o.targetNpc==0 && o.payloadSlot==1)
+                  return o.travel;
+                }
+              return -1;
+              };
+            const auto walk = tripTime(8*3600,low);
+            check(tripTime(18*3600,low)<0,"a daytime-only counter has no evening trip");
+            early.counter.eveningShift = true;
+            check(walk>0 && tripTime(18*3600,low)==walk &&
+                  tripTime(8*3600-1,low)<0 && tripTime(18*3600-walk,low)<0 && tripTime(22*3600-walk,low)<0,
+                  "a remembered municipal meal requires arrival before the current shift ends");
+            check(tripTime(8*3600,low,true)<0 && tripTime(8*3600,0)<0 && tripTime(8*3600,1)<0,
+                  "only an unanchored buyer with low but noncritical food plans an early trip");
+            }
           auto options = bmb;
           size_t count = 1;
           Society::detail::appendSocialOptions(visit,5,options,0,count,4,0,false);
@@ -4002,6 +4043,26 @@ int main() {
           };
         runTo(farm,farm.s.now+1);
         Society::drainEvents(farm);
+        auto slower = farm;
+        Society::startEnergy(slower);
+        slower.depletionWork = true;
+        slower.s.energy[2].depletionTicks = Society::Energy::MaxTicks;
+        slower.s.energy[2].workLevel = 7;
+        visit(slower);
+        auto restored = Society::makeSim(wMage,cfg);
+        restored.depletionWork = true;
+        Society::deserialize(restored,Society::serialize(slower));
+        check(restored.s.energy.at(2).depletion()==7 && restored.s.energy[2].workLevel==7 &&
+              restored.s.social.fieldProgress.at(2).seconds==1365,
+              "save the reduced field credit and both depletion levels");
+        restored.s.now += 35*60;
+        visit(restored);
+        check(!restored.s.social.foodCargo[2] && restored.s.social.fieldProgress.at(2).seconds==2730,
+              "two slow visits retain progress below a lot");
+        restored.s.now += 35*60;
+        visit(restored);
+        check(restored.s.social.foodCargo[2]==1 && restored.s.social.fieldProgress.empty(),
+              "a third slow visit completes the interrupted lot");
         visit(farm);
         check(!ledger.foodCargo[2],"unfinished work must not create harvest");
         const auto saved = Society::serialize(farm);
@@ -5263,6 +5324,7 @@ int main() {
       wild.exportHash = w.exportHash;
       auto gather = Society::makeSim(wild,cfg);
       gather.flows.resize(wild.npcs.size());
+      Society::startEnergy(gather);
       const auto start = wild.startTime();
       bool fallback = false;
       const auto visit = [&](Society::Sim& town, Society::Time until) {
@@ -5301,6 +5363,9 @@ int main() {
       const auto before = Society::needLevel(gather,5,food);
       gather.s.social.foodCargo[5] = gather.s.social.goodsStock[5] = 1;
       const auto packet = Society::exportTraveler(gather,5,5);
+      using Society::Energy;
+      check(gather.s.energy[5].intake==500*Energy::Scale && gather.s.energy[5].spent==300*205,
+            "half of a ten-minute gather credits half a meal and charges five minutes of field work");
       Society::Traveler arrived;
       Society::deserializeTravelerSocial(arrived,Society::serializeTravelerSocial(packet));
       check(packet.needLevel[food]==before+0.375 && arrived.foodCargo==1,"travel must preserve partial meals and cargo");
@@ -5309,8 +5374,68 @@ int main() {
       auto resumed = Society::makeSim(wild,cfg);
       resumed.flows.resize(wild.npcs.size());
       Society::deserialize(resumed,saved);
+      // Same intake over a day, changing only timing, quantity or activity.
+      const auto balance = [&](Society::Time mealAt, int portions, bool walking) {
+        auto probe = resumed;
+        auto& state = probe.s;
+        state.needState[5] = Society::NoState;
+        state.flags[5] = walking ? Society::NeedMoving : 0;
+        state.now = start+mealAt;
+        for(int i=0; i<portions; ++i)
+          Society::consumeEnergy(probe,5);
+        state.now = start+Society::DaySeconds;
+        Society::updateEnergy(probe,5);
+        return state.energy[5];
+        };
+      auto early = balance(18*3600,1,false);
+      auto late = balance(20*3600,1,false);
+      check(early.reserve==late.reserve && late.minimum<early.minimum &&
+            late.reserve==Energy::Initial-800*Energy::Scale &&
+            balance(20*3600,2,false).reserve==late.reserve+1000*Energy::Scale &&
+            balance(20*3600,1,true).spent==4800*Energy::Scale,
+            "meal timing changes the minimum, quantity and activity change the balance");
+      // Rest costs 1800 kcal/day. Deliver equal portions at each day opening.
+      auto feeding = [&](int days, int portions, int recovery) {
+        auto probe = resumed;
+        auto& state = probe.s;
+        state.needState[5] = Society::NoState;
+        state.flags[5] = 0;
+        state.now = start;
+        for(int day=0; day<days+recovery; ++day) {
+          for(int i=0; i<(day<days ? portions : 3); ++i)
+            Society::consumeEnergy(probe,5);
+          state.now += Society::DaySeconds;
+          Society::updateEnergy(probe,5);
+          }
+        return state.energy[5];
+        };
+      check(feeding(25,2,0).depletionTicks==0 && feeding(10,0,0).depletion()==2 &&
+            feeding(21,1,0).depletionTicks==0 && feeding(22,1,0).depletion()==1,
+            "empty reserve needs sustained exposure despite daily small meals");
+      check(feeding(25,1,0).depletion()==7 && feeding(25,1,1).depletion()==6 &&
+            feeding(25,1,7).depletion()==0 && feeding(25,1,8).depletionTicks==0,
+            "regular replenishment restores capacity gradually");
+      auto kitchen = resumed;
+      kitchen.hearthKind = 0;
+      auto& activity = *Society::chosenActivity(kitchen.s,5);
+      activity.kind = kitchen.hearthKind;
+      activity.begin = Society::NoSimTime;
+      kitchen.s.needState[5] = wild.offDutyState;
+      kitchen.s.now = start+3600;
+      Society::updateEnergy(kitchen,5);
+      activity.begin = Society::detail::toSimTime(kitchen.s.now);
+      kitchen.s.now += 3600;
+      Society::updateEnergy(kitchen,5);
+      check(kitchen.s.energy[5].spent==3600*(60+105),"idle at home and using a hearth have different costs");
+      auto partial = resumed;
+      visit(partial,start+300);
+      Society::updateEnergy(partial,5);
+      check(partial.s.energy.at(5).reserve==Energy::Initial-300*205,
+            "checkpoint preserves the open gathering interval");
       check(resumed.s.social.forageReady[0]==start+3600,"checkpoint must preserve depleted gathering points");
       visit(resumed,start+3600);
+      check(resumed.s.energy[5].intake==1000*Energy::Scale && resumed.s.energy[6].intake==1000*Energy::Scale,
+            "complete gathering credits one meal per resident");
       check(resumed.flows[5].forageEaten==1 && resumed.flows[6].forageEaten==1,
             "the second resident must finish at an alternative source");
       Society::detail::askSocial(resumed,6,Society::CauseFreeEntry);

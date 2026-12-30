@@ -8,6 +8,7 @@
 
 #include <Tempest/Application>
 #include <Tempest/Log>
+#include <cmath>
 
 #include "graphics/mesh/animmath.h"
 #include "game/aimcamera.h"
@@ -86,6 +87,9 @@ void Camera::reset() {
   }
 
 void Camera::reset(const CameraTarget* pl) {
+  // Moving the player to preload the next shot must not cut a held overview.
+  if(camMarvinMod==M_Freeze && farClip>DefaultFarClip)
+    return;
   const auto& def = cameraDef();
   markCut();
 
@@ -100,7 +104,11 @@ void Camera::reset(const CameraTarget* pl) {
                        def.best_azimuth,
                        def.best_rot_z);
 
-  tickThirdPerson(-1.f);
+  // A scripted reset can still target the departure point after its
+  // collision pages have been evicted. Arrival resets the camera again.
+  auto* physics=GameServices::inst().physicsWorld();
+  if(!physics || !physics->movingTerrain() || physics->terrainReady(state.target,state.target))
+    tickThirdPerson(-1.f);
   }
 
 Camera::SaveState Camera::saveState() const {
@@ -166,8 +174,15 @@ void Camera::updateProj() {
   }
 
 float Camera::zFar() const {
-  static float far = 100000.0f;
-  return far;
+  return farClip;
+  }
+
+void Camera::setFarClip(float zFar) {
+  const float distance = std::isfinite(zFar) && zFar>nearClip ? zFar : DefaultFarClip;
+  if(farClip==distance)
+    return;
+  farClip = distance;
+  updateProj();
   }
 
 void Camera::rotateLeft(uint64_t dt) {
@@ -812,6 +827,8 @@ void Camera::tick(uint64_t dt) {
 
   auto prev = origin;
   auto physics = GameServices::inst().physicsWorld();
+  if(camMarvinMod==M_Normal && physics && physics->movingTerrain() && !physics->terrainReady(state.target,state.target))
+    return;
   // A save made while the view is held may retain a follow target in the
   // previous physics window. Cut once instead of sweeping back across it.
   const bool cut=camMarvinMod==M_Normal && physics && physics->movingTerrain() &&
@@ -877,6 +894,8 @@ void Camera::tick(uint64_t dt) {
     auto  pl     = isFree() ? nullptr : GameServices::inst().cameraTarget();
     auto& physic = *physics;
 
+    if(physic.movingTerrain() && (!physic.terrainReady(prev,origin) || !physic.terrainReady(inter.target,origin)))
+      return;
     float surface=0;
     if(physic.waveSurface(origin,surface)) {
       inWater = origin.y<surface;
@@ -995,8 +1014,10 @@ void Camera::tickThirdPerson(float dtF) {
     if(leanLen>1e-3f) {
       float room = 1;
       if(auto physics = GameServices::inst().physicsWorld()) {
-        auto rc = physics->ray(at, at + lean*((leanLen+leanClear)/leanLen));
-        if(rc.hasCol)
+        const auto to=at + lean*((leanLen+leanClear)/leanLen);
+        if(physics->movingTerrain() && !physics->terrainReady(at,to))
+          room=0;
+        else if(auto rc=physics->ray(at,to); rc.hasCol)
           room = std::clamp(((rc.v-at).length()-leanClear)/leanLen, 0.f, 1.f);
         }
       if(room<aimLeanRoom)
@@ -1059,6 +1080,8 @@ float Camera::calcCameraColision(const Tempest::Vec3& target, const Tempest::Vec
   if(physics==nullptr)
     return range;
 
+  if(physics->movingTerrain() && !physics->terrainReady(target,target,range+padding))
+    return 0.f;
   const auto origin = target + dir*range;
 
   Matrix4x4 vinv = projective();
@@ -1118,7 +1141,10 @@ Vec3 Camera::calcCameraColision(const Tempest::Vec3& from, const Tempest::Vec3& 
   const auto  len    = dir.length() + padding;
   const auto  nrm    = Vec3::normalize(dir);
 
-  auto rc = physic.ray(from, from+nrm*len);
+  const auto to=from+nrm*len;
+  if(physic.movingTerrain() && !physic.terrainReady(from,to))
+    return Vec3();
+  auto rc = physic.ray(from,to);
   if(!rc.hasCol)
     return dir;
 

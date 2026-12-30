@@ -77,6 +77,8 @@ bool World::teleportPlayer(const WayPoint& to,bool spell) {
   const auto dir=to.direction();
   transfer.yaw=spell ? hero->rotation() : Npc::angleDir(dir.x,dir.z);
   transfer.phase=Transfer::Travelling;
+  if(!spell && joinedAddon && inAddon(transfer.destination)!=inAddon(transfer.source) && wdynamic->movingTerrain())
+    wdynamic->terrainWindow().prepare(playerAreas(PlayerId::Local,transfer.destination));
   if(spell)
     hero->clearAiQueue();
   detachTraveller();

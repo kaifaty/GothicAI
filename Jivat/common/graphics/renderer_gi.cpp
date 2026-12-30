@@ -860,16 +860,20 @@ void Renderer::drawPathtrace(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Worl
   cmd.setPipeline(shaders.copy);
   cmd.draw(nullptr, 0, 3);
 
-  prepareFogSkyVis(cmd, wview);
-  prepareFog(cmd,wview);
+  if(!prepOverview) {
+    prepareFogSkyVis(cmd, wview);
+    prepareFog(cmd,wview);
+    }
 
   cmd.setFramebuffer({{sceneLinear, Tempest::Discard, Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
   cmd.setDebugMarker("Sky");
   drawSky(cmd,wview);
   drawSunMoon(cmd,wview);
 
-  cmd.setDebugMarker("Fog");
-  drawFog(cmd, wview);
+  if(!prepOverview) {
+    cmd.setDebugMarker("Fog");
+    drawFog(cmd, wview);
+    }
   }
 
 void Renderer::drawRayQueryDbg(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {

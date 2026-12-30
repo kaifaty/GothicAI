@@ -207,7 +207,7 @@ class FlowReport {
       }
     };
 
-  std::ofstream demand, out, residents, market, contracts, freshness, duty, prices, critical;
+  std::ofstream demand, out, residents, market, contracts, freshness, duty, prices, critical, energy;
   DayDurations durations;
   std::vector<Stocks> opening;
   int64_t treasury;
@@ -217,6 +217,18 @@ class FlowReport {
   Time firstSecond = 0;
   bool firstRation = false;
   int64_t firstFunds = 0, firstStock = 0, firstShelves = 0;
+
+  void writeEnergy(Sim& sim, Time day) {
+    for(auto i:people) {
+      updateEnergy(sim,i);
+      const auto& e = sim.s.energy[i];
+      if(Energy::Initial+e.intake+e.unmet!=e.reserve+e.overflow+e.spent)
+        throw std::runtime_error("energy balance mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
+      energy << day << ',' << i << ',' << e.reserve << ',' << e.minimum << ',' << e.spent << ',' << e.intake
+             << ',' << e.overflow << ',' << e.unmet << ',' << e.last << ',' << e.lastMeal << ',' << e.maxGap
+             << ',' << e.lowSeconds << ',' << int(e.depletion()) << ',' << e.depletionTicks << '\n';
+      }
+    }
 
   void writeDuty(Time day) {
     for(size_t g=0; g<durations.posts.size(); ++g) {
@@ -577,6 +589,12 @@ class FlowReport {
       const auto& w = *sim.world;
       const auto& s = sim.s.social;
       sim.flows.resize(w.npcs.size());
+      if(w.config.social.strictEconomy && sim.config.decisions) {
+        startEnergy(sim);
+        energy.exceptions(std::ios::failbit | std::ios::badbit);
+        energy.open(dir/"society-energy.csv",std::ios::binary);
+        energy << "day,npc,reserve,minimum,spent,intake,overflow,unmet,last,lastMeal,maxGap,lowSeconds,depletion,depletion_ticks\n";
+        }
       if(w.config.social.strictEconomy)
         for(const auto& [shop,stock]:s.merchantFood)
           if(stock<2)
@@ -677,6 +695,8 @@ class FlowReport {
           }
         if(expected!=sim.s.social.treasuryGold+sim.counter.reserved)
           throw std::runtime_error("treasury flow mismatch at day "+std::to_string(day));
+        if(energy.is_open())
+          writeEnergy(sim,day);
         if(freshness.is_open())
           writeFreshness(sim,day);
         if(sim.traceMarket)
@@ -711,6 +731,8 @@ class FlowReport {
       else {
         out.close();
         duty.close();
+        if(energy.is_open())
+          energy.close();
         if(freshness.is_open())
           freshness.close();
         if(sim.traceMarket) {

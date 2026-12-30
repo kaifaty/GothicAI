@@ -48,7 +48,8 @@ class WayMatrix final {
 
     const WayPoint& startPoint() const;
     const WayPoint& deadPoint() const;
-    void            buildIndex(const CookedSet* neighbour=nullptr,Tempest::Vec3 shift={});
+    void            buildIndex(const CookedSet* neighbour=nullptr,Tempest::Vec3 shift={},
+                               const CookedSet* addon=nullptr,Tempest::Vec3 addonShift={});
     void            prepareFreePointVisibility();
 
     const WayPoint* findWayPoint(std::string_view name) const;

@@ -405,6 +405,11 @@ void mainWater(vec4 t) {
     const vec3 spec = materialSpecular(n, view, scene.sunDir, vec3(WaterF0), roughness);
     outColor.rgb += spec * scene.sunColor * max(dot(n, scene.sunDir), 0.0) * shadow * scene.exposure * reflMask * (1.0 - flowFoam*0.7);
     }
+  if(scene.overview>0.0) {
+    float shoal = 1.0-smoothstep(0.0,1200.0,max(0.0,shInp.pos.y-bed.y));
+    vec3 aerial = mix(OverviewSea,vec3(0.002,0.025,0.030),shoal);
+    outColor.rgb = mix(outColor.rgb,aerial,scene.overview);
+    }
   outDiffuse.rgb = (shoreOn || wfOn || envIceOn || riverOn || flowFoam>0.001) ? vec3(reflMask, t.gb) : t.rgb;
   outDiffuse.a   = encodeHintBits();
   outNormal      = encodeNormal(surfNormal);

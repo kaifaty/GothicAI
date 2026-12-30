@@ -4,20 +4,27 @@ cheat god
 cam game
 wait 1800
 streaming wait 60000
-world-check ADDONWORLD.ZEN
+world-check ADDONWORLD.ZEN joined visited
 teleport check here START_ADDON
 rec return novideo
 # ADDON_2_NW_CHANGELEVEL
-goto pos 4703 -820 -2188
+goto pos 222303 602 29812
 wait 1800
 streaming wait 60000
-world-check NEWWORLD.ZEN
+world-check NEWWORLD.ZEN joined visited
 teleport check here EXIT_ADDON
 world-data story NEWWORLD.ZEN check
 # Re-enter the previously visited temple.
 goto pos 82640 3760 29945
 wait 1800
 streaming wait 60000
-world-check ADDONWORLD.ZEN
+world-check ADDONWORLD.ZEN joined visited
 teleport check here START_ADDON
+# ADDON_2_NW_CHANGELEVEL
+goto pos 222303 602 29812
+wait 1800
+streaming wait 60000
+world-check NEWWORLD.ZEN joined visited
+teleport check here EXIT_ADDON
+world-data story NEWWORLD.ZEN check
 stop

@@ -109,6 +109,17 @@ std::span<const WorldRegions::Region> WorldRegions::all() {
   return regions;
   }
 
+const WorldRegions::Region& WorldRegions::addon() {
+  // 34 whole 64 m cells east, five north. Check every source cell before joining.
+  static const Region region{"ADDONWORLD.ZEN",{217600.f,0.f,32000.f}};
+  return region;
+  }
+
+bool WorldRegions::isAddon(std::string_view world) {
+  world.remove_prefix(world.find_last_of("/\\")+1);
+  return std::ranges::equal(world,addon().world,{},GothicText::asciiUpper,GothicText::asciiUpper);
+  }
+
 const WorldRegions::Region* WorldRegions::find(std::string_view world) {
   if(auto sep=world.find_last_of("/\\");sep!=std::string_view::npos)
     world.remove_prefix(sep+1);
@@ -147,7 +158,7 @@ static rapidjson::Document regionalData(const char* name,std::string_view defaul
   return data;
   }
 
-WorldRegions::WorldRegions(std::string_view defaults,std::string_view connections) {
+WorldRegions::WorldRegions(std::string_view defaults,std::string_view connections,bool legacyAddon) {
   if(Resources::isStandaloneMode())
     throw std::runtime_error("Shared regions require the Gothic II base");
   const auto links=regionalData("regional-routes.json",connections);
@@ -156,8 +167,35 @@ WorldRegions::WorldRegions(std::string_view defaults,std::string_view connection
     throw std::runtime_error("Invalid regional boundary");
   // Older pass overrides contain only the road geometry and boundary.
   rapidjson::Document stock;
-  if(!links.HasMember("portals"))
+  if(!links.HasMember("portals") || !links.HasMember("ocean"))
     stock.Parse(connections.data(),connections.size());
+  // v2 slots store NPC and object heights in the pre-ocean coordinate frame.
+  const auto& water=links.HasMember("ocean") ? links : stock;
+  if(!legacyAddon && water.IsObject() && water.HasMember("ocean")) {
+    const auto& sea=water["ocean"];
+    if(!sea.IsObject() || !sea.HasMember("level") || !sea["level"].IsNumber() ||
+       !sea.HasMember("addonLevel") || !sea["addonLevel"].IsNumber() ||
+       !sea.HasMember("sheets") || !sea["sheets"].IsArray())
+      throw std::runtime_error("Invalid regional ocean");
+    const auto level=sea["level"].GetFloat();
+    for(const auto& row:sea["sheets"].GetArray()) {
+      if(!row.IsArray() || row.Size()!=4)
+        throw std::runtime_error("Invalid ocean bounds");
+      for(const auto& v:row.GetArray())
+        if(!v.IsInt() || std::abs(v.GetDouble())>500000)
+          throw std::runtime_error("Invalid ocean coordinate");
+      // Slightly tuck the extension below overlapping native water faces.
+      OceanPatch patch{row[0].GetFloat(),row[1].GetFloat(),row[2].GetFloat(),row[3].GetFloat(),level-2.f};
+      if(patch.x0>=patch.x1 || patch.z0>=patch.z1)
+        throw std::runtime_error("Empty ocean sheet");
+      for(const auto& other:ocean)
+        if(other.x0<patch.x1 && other.x1>patch.x0 && other.z0<patch.z1 && other.z1>patch.z0)
+          throw std::runtime_error("Overlapping ocean sheets");
+      ocean.push_back(patch);
+      }
+    if(hasOcean())
+      island.origin.y=level-sea["addonLevel"].GetFloat();
+    }
   const auto& policy=links.HasMember("portals") ? links : stock;
   if(policy.IsObject() && policy.HasMember("portals")) {
     if(!policy["portals"].IsArray()) throw std::runtime_error("Invalid regional portal list");
@@ -211,22 +249,42 @@ WorldRegions::WorldRegions(std::string_view defaults,std::string_view connection
   const auto groups=regionalData("regional-npcs.json",defaults);
   if(!groups.IsArray()) throw std::runtime_error("Expected regional NPC groups");
   std::unordered_set<std::string> seen;
-  for(const auto& group:groups.GetArray()) {
+  const auto addGroup=[&](const rapidjson::Value& group,bool addonOnly) {
     if(!group.IsObject() || !group.HasMember("variants") || !group["variants"].IsArray() ||
        group["variants"].Size()<2 || !group.HasMember("routine") || !group["routine"].IsString())
       throw std::runtime_error("Invalid regional NPC identity group");
+    if(group.HasMember("addon") && !group["addon"].IsBool())
+      throw std::runtime_error("Invalid regional NPC addon flag");
+    const bool addonGroup=group.HasMember("addon") && group["addon"].GetBool();
+    if(addonOnly && !addonGroup) return;
     const std::string_view policy(group["routine"].GetString(),group["routine"].GetStringLength());
     if(policy!="requested" && policy!="keep")
       throw std::runtime_error("Unknown regional routine policy");
     auto& identity=identities.emplace_back();
     identity.requestedRoutine=policy=="requested";
+    identity.addon=addonGroup;
     for(const auto& id:group["variants"].GetArray()) {
       if(!id.IsString() || !id.GetStringLength() || !seen.emplace(id.GetString(),id.GetStringLength()).second)
         throw std::runtime_error("Invalid or duplicate regional NPC variant");
       identity.variants.emplace_back(id.GetString(),id.GetStringLength());
       }
+    };
+  bool hasAddonPolicy=false;
+  for(const auto& group:groups.GetArray()) {
+    addGroup(group,false);
+    hasAddonPolicy|=group.HasMember("addon");
     }
-  for(auto& r:regions) {
+  // Old pass overrides predate the island. Preserve their groups and add
+  // only the missing island identities from the package.
+  if(!hasAddonPolicy) {
+    rapidjson::Document stockGroups;
+    stockGroups.Parse(defaults.data(),defaults.size());
+    if(!stockGroups.IsArray()) throw std::runtime_error("Expected stock regional NPC groups");
+    for(const auto& group:stockGroups.GetArray())
+      addGroup(group,true);
+    }
+
+  const auto indexRegion=[](const Region& r,auto& cells) {
     const auto dir = Resources::worldBaseDir(r.world);
     if(dir.empty())
       throw std::runtime_error("No base for "+std::string(r.world));
@@ -247,10 +305,50 @@ WorldRegions::WorldRegions(std::string_view defaults,std::string_view connection
           const int64_t gz = int64_t(id.z)+offset.z+z;
           if(gx<INT32_MIN || gx>INT32_MAX || gz<INT32_MIN || gz>INT32_MAX)
             throw std::runtime_error("Shared cell out of range for "+std::string(r.world));
-          grid[{int32_t(gx),int32_t(gz)}].push_back({&r,id,i});
+          cells[{int32_t(gx),int32_t(gz)}].push_back({&r,id,i});
           }
       }
+    };
+  for(const auto& r:regions)
+    indexRegion(r,grid);
+
+  if(!portal(regions[0].world,addon().world) || !portal(addon().world,regions[0].world))
+    return;
+  const auto dir=Resources::worldBaseDir(addon().world);
+  if(dir.empty() || !std::filesystem::is_regular_file(dir/"world.json"))
+    return;
+  decltype(grid) extra;
+  try {
+    indexRegion(island,extra);
     }
+  catch(const std::runtime_error& e) {
+    Log::e("Portal region unavailable: ",e.what());
+    return;
+    }
+  for(const auto& cell:extra)
+    if(grid.contains(cell.first))
+      return;
+  grid.merge(extra);
+  addonDisjoint=true;
+  }
+
+bool WorldRegions::overOcean(const Tempest::Vec3& global) const {
+  for(const auto& p:ocean)
+    if(global.x>=p.x0 && global.x<=p.x1 && global.z>=p.z0 && global.z<=p.z1)
+      return true;
+  return false;
+  }
+
+std::vector<OceanPatch> WorldRegions::oceanIn(const Region& frame) const {
+  auto sheets=ocean;
+  for(auto& patch:sheets) {
+    patch.x0-=frame.origin.x;
+    patch.x1-=frame.origin.x;
+    patch.z0-=frame.origin.z;
+    patch.z1-=frame.origin.z;
+    patch.y-=frame.origin.y;
+    }
+  return sheets;
   }
 
 std::string_view WorldRegions::storyAt(Tempest::Vec3 global,std::string_view current) const {
@@ -308,7 +406,16 @@ const WorldRegions::Region& WorldRegions::neighbour(const Region& active) {
   }
 
 asset::WorldMesh WorldRegions::openNeighbour(const Region& active,ChunkTable& table,Tempest::Vec3& shift,PreparedWorld* prepared) const {
-  const auto& other=neighbour(active);
+  return openRegion(active,neighbour(active),table,shift,prepared);
+  }
+
+asset::WorldMesh WorldRegions::openAddon(const Region& active,ChunkTable& table,Tempest::Vec3& shift) const {
+  if(!addonFits()) throw std::runtime_error("Missing or overlapping addon grid");
+  return openRegion(active,island,table,shift,nullptr);
+  }
+
+asset::WorldMesh WorldRegions::openRegion(const Region& active,const Region& other,ChunkTable& table,
+                                         Tempest::Vec3& shift,PreparedWorld* prepared) const {
   const auto dir=Resources::worldBaseDir(other.world);
   const auto manifest=readWorldChunkManifest(dir);
   const auto edits=Resources::worldOverrideDir(other.world);
@@ -317,7 +424,7 @@ asset::WorldMesh WorldRegions::openNeighbour(const Region& active,ChunkTable& ta
     table=std::move(prepared->other->chunks);
     mesh=std::move(prepared->other->mesh);
     } else {
-    const auto overrides=geometryOverride(manifest,edits,true);
+    const auto overrides=geometryOverride(manifest,edits,other.world!=addon().world);
     mesh=startWorldChunks(dir,overrides,manifest,table,true,cookedWorldDir(other.world,dir,overrides),true);
     }
   for(size_t i=0;i<table.entries.size();++i) {
@@ -434,8 +541,23 @@ std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::neighbourO
     const Region& active,WorldData::Data& local,Passages passages,
     const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms,
     WorldData::Data* rooms,PreparedWorld* prepared) const {
+  return regionObjects(active,neighbour(active),local,passages,catalogue,mechanisms,rooms,prepared);
+  }
+
+std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::addonObjects(
+    const Region& active,WorldData::Data& local,const WorldEntities::Catalogue& catalogue,
+    WorldEntities::Mechanisms& mechanisms,WorldData::Data* rooms) const {
+  if(!addonFits()) throw std::runtime_error("Missing or overlapping addon grid");
+  return regionObjects(active,island,local,{},catalogue,mechanisms,rooms,nullptr);
+  }
+
+std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::regionObjects(
+    const Region& active,const Region& other,WorldData::Data& local,Passages passages,
+    const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms,
+    WorldData::Data* rooms,PreparedWorld* prepared) const {
   using namespace WorldEntities;
-  const auto& other=neighbour(active);
+  const bool island=other.world==addon().world;
+  const bool joined=island || passages.oreTrail;
   const auto shift=other.origin-active.origin;
   const auto dir=Resources::worldBaseDir(other.world);
   const auto edits=Resources::worldOverrideDir(other.world);
@@ -454,13 +576,14 @@ std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::neighbourO
   // from player starts, one-shot effects from ambience and external exits.
   auto definitions=readMechanisms(catalogue,manifest);
   std::unordered_set<std::string> selected;
-  if(passages.oreTrail) {
+  if(joined) {
+    const auto* entrance=island ? portal(regions[0].world,other.world) : nullptr;
     for(const auto& block:catalogue.blocks()) {
       if(block.kind!=Kind::Start && block.kind!=Kind::Sound) continue;
       for(const auto& part:catalogue.read(block.kind,block.cell)) {
         const auto& key=catalogue.identities()[part.entity].key;
         if(const auto* point=std::get_if<Start>(&part.value)) {
-          if(point->freePoint) selected.insert(key.path);
+          if(point->freePoint || (entrance && point->name==entrance->entry)) selected.insert(key.path);
           }
         else if(const auto* sound=std::get_if<Sound>(&part.value)) {
           if(!sound->enabled && !sound->name.empty() && sound->alternate.empty() &&
@@ -470,7 +593,7 @@ std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::neighbourO
       }
     for(const auto& [key,record]:definitions)
       if(const auto& signal=record.signal; signal && signal->type==Signal::Level &&
-         !replacesPortal(signal->destination,signal->name,signal->entrance,passages.mine))
+         (island || !replacesPortal(signal->destination,signal->name,signal->entrance,passages.mine)))
         selected.insert(key.path);
     }
   std::unordered_set<uint32_t> ids;
@@ -490,7 +613,7 @@ std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::neighbourO
     if(!name.empty())
       name=std::string(other.world)+"/"+name;
     };
-  if(passages.oreTrail) {
+  if(joined) {
     if(!data.waynet || !local.waynet)
       throw std::runtime_error("Regional navigation requires both waynets");
     auto& net=*local.waynet;
@@ -507,7 +630,7 @@ std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::neighbourO
       net.points.push_back(wp);
       }
     net.edges.insert(net.edges.end(),data.waynet->edges.begin(),data.waynet->edges.end());
-    connectPassages(net,active,passages.mine,routes,names);
+    if(!island) connectPassages(net,active,passages.mine,routes,names);
     Log::i("[region-stream] waypoints=",net.points.size()," edges=",net.edges.size()," mine=",passages.mine);
     }
   decltype(data.scene) objects;
@@ -520,11 +643,17 @@ std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::neighbourO
       throw std::runtime_error(row.placement.path+": invalid regional parent");
     row.parent=row.parent==NoParent ? NoParent : parents[row.parent];
     parents[i]=row.parent;
-    const bool event=passages.oreTrail && (row.role==Role::Emitter || row.role==Role::Camera ||
+    const bool event=joined && (row.role==Role::Emitter || row.role==Role::Camera ||
                      row.role==Role::Damage || row.role==Role::Quake ||
                      (row.role>=Role::Control && row.role<=Role::Script) || selected.contains(row.placement.path));
     if(!regionalObject(row) && !event) continue;
-    if(VobLayer::isAdded(row)) row.handle|=1u;
+    // The old two-region layer handles use the high bit and both parities.
+    // Allocate transient addon handles from the scene order, including layer rows.
+    if(island) {
+      if(i>=AddonId) throw std::runtime_error("Addon scene is too large");
+      row.handle=AddonId|uint32_t(i);
+      }
+    else if(VobLayer::isAdded(row)) row.handle|=1u;
     else if(row.handle<NeighbourId) row.handle|=NeighbourId;
     else throw std::runtime_error("Regional object handle out of range");
     if(row.handle==UINT32_MAX || !ids.insert(row.handle).second)

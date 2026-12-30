@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "animation.h"
@@ -89,7 +90,7 @@ class AimWalk final {
 
     float          cycle() const;                 // ms
     float          rate() const;                  // the cycle's time per real time
-    bool           sample(float at, size_t node, asset::AnimationSample& out) const;
+    bool           sample(std::span<const asset::AnimationSample> samples, float at, size_t node, asset::AnimationSample& out) const;
     float          hipsYaw(const Tempest::Matrix4x4* tr) const;
     float          chestYaw(const Tempest::Matrix4x4* tr) const;
 

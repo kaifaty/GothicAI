@@ -323,6 +323,15 @@ void AnimBlend::reset(size_t numBones) {
   externalClockPending = false;
   }
 
+void AnimBlend::clearSampleReferences() noexcept {
+  // A deferred layer can lose its tracks between drive() and apply(). Preserve
+  // the driver and blend history, but no velocity may use a released key.
+  for(size_t i=0; i<slab.count; ++i) {
+    auto& d = slab.cur[i];
+    d.a = d.b = d.before = d.after = nullptr;
+    }
+  }
+
 void AnimBlend::clear() noexcept {
   slab.clear();
   std::vector<Offset>{}.swap(off);

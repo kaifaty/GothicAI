@@ -112,6 +112,8 @@ def main():
                         default="current", help="paired replays the original three-seed #2773 protocol")
     parser.add_argument("--hearth", choices=("control", "cook"), help="experimental override")
     parser.add_argument("--pantry", choices=("control", "solo"), help="experimental override")
+    parser.add_argument("--depletion-work", action="store_true", help="scale field output by depletion")
+    parser.add_argument("--meal-plan", choices=("off", "early"), help="remember meal trips before critical hunger")
     parser.add_argument("--counter", choices=("off", "solo", "relay", "daily", "weekly", "rotate"), help="assigned village counter override")
     parser.add_argument("--demand-plan", choices=("shelf", "history"), help="compare shelf and local demand planning")
     exports = parser.add_mutually_exclusive_group()
@@ -135,10 +137,12 @@ def main():
     if args.skilled_shift and not args.field_shift:
         parser.error("--skilled-shift requires --field-shift")
     if args.profile != "experimental" and (
-            args.hearth or args.pantry or args.counter or args.delivery or args.field_shift or args.export_market or
-            args.demand_plan or args.export_policy or args.mentoring or args.local_offers):
+            args.hearth or args.pantry or args.meal_plan or args.counter or args.delivery or args.field_shift or args.export_market or
+            args.demand_plan or args.export_policy or args.mentoring or args.local_offers or args.depletion_work):
         parser.error("only --profile experimental accepts overrides")
     inherit_shift = not (args.delivery or args.field_shift or args.export_market)
+    if args.depletion_work and args.field_shift and not args.skilled_shift:
+        parser.error("--depletion-work requires skilled shifts or delivery")
     if args.mentoring and not (inherit_shift or args.skilled_shift):
         parser.error("--mentoring requires inherited or explicit skilled field shifts")
     if args.mentoring and args.shift_pay in ("mixed", "food"):
@@ -150,6 +154,8 @@ def main():
         parser.error("paired requires seed 1, 41 or 73")
     seeds = SEEDS if paired else VILLAGE_SEEDS
     options = [] if paired else ["--access"]
+    if args.depletion_work:
+        options.append("--depletion-work")
     rules = {}
     offers = None
     if args.profile in ("current", "experimental"):
@@ -202,6 +208,9 @@ def main():
                         labor.extend(["--shift-pay", args.shift_pay])
                     seller = "R_00006#0" if counter != "off" else None
                     shop = ["--civic-seller", seller, "--counter", counter] if seller else []
+                    meal_plan = args.meal_plan or ("early" if rules and layout == "assigned" else "off")
+                    if meal_plan == "early":
+                        shop.extend(["--meal-trip", "early"])
                     subprocess.run([args.runner.resolve(), "--world", folder / "world.json", "--config",
                                     folder / "config.json", "--policy", "teacher", "--seed", str(seed),
                                     "--days", str(args.days), "--summary-only", "--flows", *options, *labor, *shop, "--out", folder],
@@ -217,10 +226,12 @@ def main():
                                         result.setdefault(key, 0)
                             result.update(profile=args.profile, hearth=rules.get("hearth", "off"),
                                           pantry=rules.get("pantry", "off"), counter=counter, civic_seller=seller,
-                                          meal_aid=False, export_market=export_policy != "closed",
+                                          meal_aid=False, meal_plan=meal_plan, export_market=export_policy != "closed",
                                           export_policy=export_policy, field_shift=shift,
                                           skilled_shift=skilled, demand_plan=plan,
                                           shift_pay=args.shift_pay or ("bid" if shift else "delivery"))
+                            if args.depletion_work:
+                                result["depletion_work"] = True
                             if args.mentoring:
                                 result["mentoring"] = skilled
                             if offers:

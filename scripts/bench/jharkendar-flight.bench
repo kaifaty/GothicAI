@@ -1,0 +1,26 @@
+# @world NEWWORLD.ZEN
+# Record the three-region layout in one shot. Move the simulation focus
+# to the beach while the observer holds the high view.
+seed 73029
+set time 16 0
+cheat god
+ui off
+overlay off
+release all
+goto pos 31648 4356 -16080
+cam far 600000
+cam at 31000 10600 -20300 30100 6700 -15500
+wait 4000
+streaming wait 60000
+wait 1200
+rec crossing
+wait 1300
+cam glide 104000 213000 -10050 104000 0 -10000 14000
+wait 14100
+goto pos 181881 -500 51827
+wait 2400
+world-check ADDONWORLD.ZEN joined
+cam glide 181945 -335 51940 182175 -423 51615 17500
+wait 20000
+stop
+cam game

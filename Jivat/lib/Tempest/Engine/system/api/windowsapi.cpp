@@ -8,6 +8,8 @@
 #include <Tempest/Window>
 
 #include <atomic>
+#include <cstdio>
+#include <cstdlib>
 #include <unordered_set>
 #include <thread>
 
@@ -199,7 +201,16 @@ SystemApi::Window *WindowsApi::implCreateWindow(Tempest::Window *owner, ShowMode
     ShowWindow(HWND(hwnd),SW_MINIMIZE);
     }
   else if(sm==Normal) {
-    hwnd =  implCreateWindow(owner,800,600);
+    // Match the explicit capture size used by the macOS and X11 backends.
+    hwnd = implCreateWindow(owner,800,600);
+    if(const char* size=std::getenv("TEMPEST_WINDOW_SIZE")) {
+      unsigned w=0, h=0;
+      if(hwnd && std::sscanf(size,"%ux%u",&w,&h)==2 && w>0 && h>0 && w<=16384 && h<=16384) {
+        // A decorated window is clamped to the remote desktop work area.
+        SetWindowLongPtrW(HWND(hwnd),GWL_STYLE,WS_VISIBLE | WS_POPUP);
+        SetWindowPos(HWND(hwnd),nullptr,0,0,int(w),int(h),SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOZORDER);
+        }
+      }
     ShowWindow(HWND(hwnd),SW_NORMAL);
     }
   else {
