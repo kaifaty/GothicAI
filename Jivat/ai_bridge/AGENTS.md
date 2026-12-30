@@ -8,4 +8,4 @@ See the [project map](../../docs/map/engine.md#engine-subsystems) for bridge com
 - **The bridge replies only during a world tick.** During videos and pauses the server receives no reply until the game returns to the world.
 - **Game and protocol text use UTF-8.** Preserve the original characters when exchanging dialogue, names and journal messages.
 - **Protocol changes require three version updates.** [Reserve a number](../../docs/protocol.md#reserving-a-number) first. Update `ProtocolVersion` in `aibridge.cpp`, `PROTOCOL_VERSION` in `server/src/gothic_ai/protocol/core.py` and the heading in `docs/protocol.md`. Edit the message schema in `server/src/gothic_ai/protocol/` as well.
-- **In-game debugging** uses the console command `ai status | attach <npc> | detach | dialogs <npc> | skip <npc> | ptt start|stop|cancel | cue <npc> <gesture> [L|R] | leak <npc> <emotion> <upper|lower>`.
+- **In-game debugging** uses the console command `ai status | attach <npc> | detach | follow <npc> | stop <npc> | dialogs <npc> | skip <npc> | ptt start|stop|cancel | cue <npc> <gesture> [L|R] | leak <npc> <emotion> <upper|lower>`.
