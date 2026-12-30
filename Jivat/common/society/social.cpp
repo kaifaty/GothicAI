@@ -2328,6 +2328,7 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
       updateShelf(sim,target,false);
       recordFlow(sim,npc,&SocialFlows::foodCost,price);
       recordShopSale(sim,target,price);
+      consumeEnergy(sim,npc);
       recordFlow(sim,npc,&SocialFlows::mealsBought);
       if(aid>0 && sim.traceMarket)
         marketEvent(sim,npc,"meal_aid",target,aid);
