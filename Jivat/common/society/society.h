@@ -1405,6 +1405,7 @@ struct Sim {
   bool fieldShift=false; // Village trial: the shop owns the output of a paid field hour.
   bool skilledShift=false;
   bool depletionWork=false;
+  bool planMeals=false, planLoad=false;
   bool mentoring=false;
   LocalOffers localOffers=LocalOffers::First;
   struct Renewal {

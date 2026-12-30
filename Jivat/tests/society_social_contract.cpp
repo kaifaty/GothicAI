@@ -3814,6 +3814,44 @@ int main() {
         check(stock.foodCargo[2]==0 && stock.merchantFood[1]==2,"skip the full shop at a reported stop");
         }
 
+        // A full appetite bar can coexist with a depleted reserve. Score the same offers.
+        {
+        auto town = Society::makeSim(wMage,cfg);
+        Society::startEnergy(town);
+        auto menu = bmb;
+        menu.menu[0] = {};
+        menu.count[0] = 2;
+        menu.mask[1] = 1;
+        auto& meal = menu.menu[1];
+        meal.type = Society::OptionType::Social;
+        meal.socialAction = Society::SocialAction::TradeBuyMeal;
+        meal.targetNpc = 0;
+        meal.goldDelta = -6;
+        town.s.social.gold[5] = 8;
+        auto& energy = town.s.energy[5];
+        energy.reserve = 0;
+        energy.depletionTicks = Society::Energy::MaxTicks;
+        const auto score = [&](bool enabled, size_t index) {
+          town.planMeals = town.planLoad = enabled;
+          std::vector<float> scores(menu.stride);
+          Society::teacherScores(town,menu,scores);
+          return scores[index];
+          };
+        check(score(true,1)>score(false,1),"a depleted resident values an affordable meal even after eating");
+        menu.mask[1] = 0;
+        check(score(true,1)<-1000,"planning cannot unlock an unavailable meal");
+        const uint32_t guard = town.s.social.dutyPhase[3]==0 ? 3 : 4;
+        menu.npc[0] = guard;
+        const auto hours = town.s.social.dutyGroups[town.s.social.dutyGroupOf[guard]].shiftHours;
+        town.s.now = (6+hours)*3600-900;
+        town.s.needSince[guard] = Society::SimTime(town.s.now);
+        auto& appetite = town.s.needLevel[guard*wMage.config.needs.low.size()+wMage.socialIdx.needFood];
+        appetite = 0.3;
+        check(score(true,0)>score(false,0),"adequate reserve supports finishing a short safe shift");
+        appetite = 0.05;
+        check(score(true,0)==score(false,0),"critical hunger must not receive a shift incentive");
+        }
+
         // Compare the same alternatives with different information and obligations.
         {
         auto village = Society::makeSim(wMage,cfg);

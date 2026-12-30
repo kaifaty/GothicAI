@@ -37,8 +37,8 @@ spreading persistent depletion. Use known seeds only. No holdouts or
 Khorinis. Run the same day binary twice with fresh output directories.
 
 ```sh
-python3 scripts/society_village.py --runner "$RUNNER" --out "$CONTROL"
-python3 scripts/society_village.py --runner "$RUNNER" --out "$WORK" --profile experimental --depletion-work
+python3 scripts/society_village.py --runner "$RUNNER" --out "$CONTROL" --profile experimental --energy-plan off
+python3 scripts/society_village.py --runner "$RUNNER" --out "$WORK" --profile experimental --energy-plan off --depletion-work
 ```
 
 The social contract holds idle cost at 1,800 kcal/day from 16,800 kcal.
