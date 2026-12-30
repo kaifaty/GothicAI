@@ -733,6 +733,15 @@ Time harvestSeconds(const Sim& sim, uint32_t worker) {
   return 3600-450*(farming(sim,worker)-1);
   }
 
+// Scale only new output. Charging the difference of cumulative lost seconds
+// makes a split interval identical to a continuous one at the same work level.
+Time productiveSeconds(const Sim& sim, uint32_t worker, Time start, Time seconds) {
+  if(!sim.depletionWork || worker>=sim.s.energy.size())
+    return seconds;
+  const auto level = sim.s.energy[worker].workLevel;
+  return seconds-((start+seconds)*level/20-start*level/20);
+  }
+
 bool workingField(const Sim& sim, uint32_t worker) {
   const auto& w = *sim.world;
   const auto state = sim.s.state[worker];
@@ -911,7 +920,8 @@ void creditShift(Sim& sim, uint32_t worker, Time since) {
     // callbacks and changes of worker cannot retroactively speed up old labor.
     for(Time left=seconds;left>0;) {
       const auto part = std::min(left,FieldHour-career.practice);
-      progress += uint32_t(part*(FieldLot/harvestSeconds(sim,worker)));
+      const auto productive = productiveSeconds(sim,worker,start+seconds-left,part);
+      progress += uint32_t(productive*(FieldLot/harvestSeconds(sim,worker)));
       job.lots = uint16_t(job.lots+progress/FieldLot);
       progress %= FieldLot;
       left -= part;
@@ -3641,7 +3651,9 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
           return;
         const Time needed = harvestSeconds(sim,npc);
         traceJob(sim,npc,job.employer,"work",sim.s.now-start);
-        const Time total = job.worked+sim.s.now-start;
+        const Time total = job.worked+productiveSeconds(sim,npc,start,sim.s.now-start);
+        if(!total)
+          return;
         if(total<needed) {
           job.worked = uint16_t(total);
           job.creditedUntil = sim.s.now;
@@ -3727,9 +3739,9 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
           return;
           }
         const Time perLot = bid>3*cfg.baseFoodPrice/4 ? 1800 : 3600;
-        if(durationSec<perLot) {
-          // A short, otherwise productive field visit can finish one interrupted lot.
-          // The half-hour floor above means two eligible visits always suffice.
+        Time productive = harvest ? productiveSeconds(sim,npc,sim.s.now-durationSec,durationSec) : durationSec;
+        if(productive<perLot) {
+          // Eligibility uses time present. Keep the work already credited at its original pace.
           const auto target = ss.fieldTargets.find(npc);
           const auto point = target==ss.fieldTargets.end() ? sim.s.place[npc] : target->second;
           if(!harvest || point==NoPoint || (sim.s.now-durationSec)/DaySeconds!=sim.s.now/DaySeconds) {
@@ -3738,16 +3750,19 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
             }
           const auto day = toSimTime(sim.s.now/DaySeconds);
           auto& pending = ss.fieldProgress[npc];
-          if(!pending.seconds || pending.day!=day || pending.point!=point) {
-            pending = {point,day,uint16_t(durationSec)};
+          // A stronger bid speeds up this visit only. Store partial lots in ordinary field seconds.
+          const Time prior = pending.day==day && pending.point==point ? pending.seconds : 0;
+          const Time progress = prior+productive*(FieldHour/perLot);
+          if(progress<FieldHour) {
+            pending = {point,day,uint16_t(progress)};
             recordFlow(sim,npc,&SocialFlows::supplySlow);
             return;
             }
-          durationSec += pending.seconds;
+          productive = perLot;
           ss.fieldProgress.erase(npc);
           }
         const int room = std::min(limit-lots,16-int(ss.goodsStock[npc]));
-        const auto made = uint8_t(std::min<Time>(room,durationSec/perLot));
+        const auto made = uint8_t(std::min<Time>(room,productive/perLot));
         if(extra && lots+made>1) {
           sim.exportWorked.insert(npc);
           if(sim.traceMarket)

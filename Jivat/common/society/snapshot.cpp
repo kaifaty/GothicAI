@@ -15,6 +15,7 @@ constexpr std::string_view Magic = "GSOCCKPT";
 constexpr uint32_t VersionV1 = 1;
 constexpr uint32_t VersionV2 = 2;
 constexpr uint32_t Version   = 3;
+constexpr uint32_t VersionV16 = 16; // v15 plus depletion and the current activity rate
 constexpr uint32_t VersionV15 = 15; // v14 plus the strict village energy ledger
 constexpr uint32_t VersionV14 = 14; // decisions mode: v3..v13 layout + lastDecisionAt
 constexpr uint32_t VersionV13 = 13; // v7-v12 strict layout plus FIFO food dates
@@ -844,13 +845,13 @@ void validateConsignments(const State& s, const World& w) {
     }
   }
 
-void validateFieldProgress(const State& s, const World& w, uint32_t npc, const FieldProgress& work) {
+void validateFieldProgress(const State& s, const World& w, uint32_t npc, const FieldProgress& work, bool reduced) {
   require(npc<s.flags.size() && !(s.flags[npc] & (Dead|Absent)) && work.point<w.points.size(),
           "invalid field worker or point");
   if(npc>=w.npcs.size())
     require(s.guests[npc-w.npcs.size()].flags & Guest::Active,"inactive guest field worker");
   require(work.day>=w.startTime()/DaySeconds && work.day<=s.now/DaySeconds &&
-          work.seconds>=1800 && work.seconds<3600,"invalid field work interval");
+          work.seconds>=(reduced ? 1170 : 1800) && work.seconds<3600,"invalid field work interval");
   }
 
 void validateHomes(const State& s, const World& w) {
@@ -1063,7 +1064,7 @@ void validateSocial(const State& s, const World& w) {
 
 namespace {
 template<class Codec, class Ledger>
-void transferEnergy(Codec& io, Ledger& ledger, const World& w, Time now) {
+void transferEnergy(Codec& io, Ledger& ledger, const World& w, Time now, bool depletion) {
   const size_t count = w.npcs.size();
   if constexpr(std::is_same_v<Codec,Reader>) {
     require(count<=io.bytes.size()/(10*sizeof(int64_t)),"truncated energy ledger");
@@ -1081,6 +1082,12 @@ void transferEnergy(Codec& io, Ledger& ledger, const World& w, Time now) {
     io.scalar(e.lastMeal);
     io.scalar(e.maxGap);
     io.scalar(e.lowSeconds);
+    if(depletion) {
+      io.scalar(e.depletionTicks);
+      io.scalar(e.workLevel);
+      require(e.depletionTicks>=0 && e.depletionTicks<=Energy::MaxTicks && e.workLevel<=7,
+              "invalid depletion state");
+      }
     require(e.last>=w.startTime() && e.last<=now &&
             (e.lastMeal==-1 || (e.lastMeal>=w.startTime() && e.lastMeal<=e.last)) &&
             e.maxGap>=0 && e.maxGap<=e.last-w.startTime() &&
@@ -1229,7 +1236,7 @@ std::string serialize(const Sim& sim) {
   const uint32_t baseVersion = dated ? VersionV13 : layout;
   require(s.energy.empty() || (sim.config.decisions && hasSocial && w.config.social.strictEconomy),
           "energy ledger requires strict decisions");
-  const auto decisionVersion = s.energy.empty() ? VersionV14 : VersionV15;
+  const auto decisionVersion = s.energy.empty() ? VersionV14 : VersionV16;
   writer.scalar(sim.config.decisions ? decisionVersion : baseVersion);
   writer.scalar(w.exportHash);
   writer.scalar(w.config.resolvedHash);
@@ -1272,7 +1279,7 @@ std::string serialize(const Sim& sim) {
         writer.scalar(uint8_t(strictVersion));
         writer.scalar(uint32_t(s.social.fieldProgress.size()));
         for(const auto& [npc,work]:s.social.fieldProgress) {
-          validateFieldProgress(s,w,npc,work);
+          validateFieldProgress(s,w,npc,work,!s.energy.empty());
           writer.scalar(npc);
           writer.scalar(work.point);
           writer.scalar(work.day);
@@ -1345,7 +1352,7 @@ std::string serialize(const Sim& sim) {
   if(sim.config.decisions)
     writer.array(s.lastDecisionAt,w.npcs.size()+s.guests.size());
   if(!s.energy.empty())
-    transferEnergy(writer,s.energy,w,s.now);
+    transferEnergy(writer,s.energy,w,s.now,true);
   writer.scalar(detail::fnv1a64(writer.bytes));
   return std::move(writer.bytes);
   }
@@ -1367,7 +1374,7 @@ void deserialize(Sim& sim, std::string_view bytes) {
   reader.scalar(version);
   require(version==VersionV1 || version==VersionV2 || version==Version || version==VersionV4 || version==VersionV5 ||
           version==VersionV6 || version==VersionV7 || version==VersionV8 || version==VersionV9 || version==VersionV10 ||
-          version==VersionV11 || version==VersionV12 || version==VersionV13 || version==VersionV14 || version==VersionV15,
+          version==VersionV11 || version==VersionV12 || version==VersionV13 || version==VersionV14 || version==VersionV15 || version==VersionV16,
           "unsupported version");
   if(version>=VersionV14)
     require(sim.config.decisions,"checkpoint requires decisions mode");
@@ -1470,7 +1477,7 @@ void deserialize(Sim& sim, std::string_view bytes) {
             reader.scalar(work.point);
             reader.scalar(work.day);
             reader.scalar(work.seconds);
-            validateFieldProgress(state,w,npc,work);
+            validateFieldProgress(state,w,npc,work,version==VersionV16);
             require(state.social.fieldProgress.emplace(npc,work).second,"duplicate field worker");
             }
           }
@@ -1573,9 +1580,9 @@ void deserialize(Sim& sim, std::string_view bytes) {
     } else if(sim.config.decisions) {
     state.lastDecisionAt.assign(totalSlots,NoSimTime);
     }
-  if(version==VersionV15) {
+  if(version>=VersionV15) {
     require(!state.social.empty() && w.config.social.strictEconomy,"energy ledger requires strict economy");
-    transferEnergy(reader,state.energy,w,state.now);
+    transferEnergy(reader,state.energy,w,state.now,version==VersionV16);
     }
   require(reader.bytes.empty(),"trailing data");
   validateRawQueue(rawQ,state,w,sim.config.decisions);

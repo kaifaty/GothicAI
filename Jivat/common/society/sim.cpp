@@ -747,7 +747,13 @@ void updateEnergy(Sim& sim, uint32_t npc) {
           w.config.states.fill[size_t(row)*needCount(w)+idx.needWork]>0)
     ratio = state<idx.stateIsFoodProd.size() && idx.stateIsFoodProd[state] ? 41 : 22;
 
-  const auto cost = dt*ratio*5;
+  const Time rate = ratio*5;
+  const auto cost = dt*rate;
+  // Charge whole seconds in chronological order. Ignore the second straddling a
+  // boundary so extra observations cannot change the result.
+  const Time recovery = std::min(dt,std::max<Time>(0,e.reserve-2400*Energy::Scale)/rate);
+  const Time empty = std::max<Time>(0,dt-(e.reserve+rate-1)/rate);
+  e.depletionTicks = std::min(Energy::MaxTicks,std::max<Time>(0,e.depletionTicks-recovery)+4*empty);
   e.spent += cost;
   e.unmet += std::max<int64_t>(0,cost-e.reserve);
   e.reserve = std::max<int64_t>(0,e.reserve-cost);
@@ -1271,6 +1277,10 @@ void setState(Sim& sim, uint32_t npc, uint16_t state, ActivityReason reason, uin
                              : Time(s.stateStart[npc]);
   if(socialEnabled(sim) && prevState!=NoState && !moving(s,npc) && s.now>prevStart)
     socialOnNeedFilled(sim,npc,prevState,s.now-prevStart);
+  if(npc<s.energy.size()) {
+    updateEnergy(sim,npc);
+    s.energy[npc].workLevel = s.energy[npc].depletion();
+    }
   if(socialEnabled(sim))
     s.social.dutyFlags[npc] &= uint8_t(~DutyPaidMeal);
   s.state[npc]      = state;

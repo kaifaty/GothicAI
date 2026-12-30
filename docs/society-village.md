@@ -1866,7 +1866,7 @@ productivity, prices, mortality or the annual criteria.
   production work 4.1, other work 2.2 and idle time 1.2. Neutral
   standing alone cannot establish counter service or cooking.
 - The in-memory snapshot includes the ledger. Binary checkpoints
-  with it use v15, otherwise the prior layout stays unchanged.
+  with it use v16 (v15 loads with zero depletion), otherwise the prior layout stays unchanged.
   Earlier checkpoints lack energy history. Use the same configuration
   on restore. This single-world measurement does not transfer energy
   across regions or persist the day runner's experimental controls.
@@ -1927,3 +1927,10 @@ Before adding fatigue in #3328, separate brief dips from sustained
 unmet demand and test recovery with the same meal times. Check
 actual productive time within long field routines and sensitivity
 to portion energy before inferring a wage shortfall.
+
+## Depletion and recovery (#3328)
+
+Current v10 now records sustained depletion and gradual recovery for every
+resident with an energy ledger. [Paired trials](society-depletion.md)
+show why field speed stays unchanged. Slower work increased hiring but
+cost the only annual pass and introduced 22 severe cases in free villages.
