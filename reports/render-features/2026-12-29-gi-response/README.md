@@ -87,3 +87,23 @@ Use the stability band above. Count GI frames after start for the move and after
 **Jump.** Only r1c7 clears the signal floor in both runs. Its night residual in C at d03 is −0.000385, barely inside the 0.0004 band. The 11 cells selected in either previous jump show no later stable sample in C. Of all 48 cells, only r6c8 settles later (9 → 18 frames), below the signal floor. [#3373](https://github.com/kaifaty/GothicAI/issues/3373) tracks the reduced sensitivity and dark control drift. This does not establish a speedup.
 
 For the last three ambient samples of each series (moved7–9 for the room, excluding its decaying off tail), the largest increase in population coefficient of variation across the measured regions was under 0.02 percentage points. One pair per scenario limits repeatability. Sparse measurements can miss a single-frame regression.
+
+## White-side reference for the 16 cm gap
+
+[Issue #3372](https://github.com/kaifaty/GothicAI/issues/3372). The change in the narrow gap **exceeds the two-point allowance**. The unchanged white-side PT signal is higher than both GI estimates. The darker result in C moves farther from it.
+
+Use the [indirect PT build A](../2026-12-29-gi-leaks/motion.md#repeat-the-comparison) from 5f7fb8d4d7 with the corrected shadow origin at 800×600. Generate the same [shelf room](../2026-12-26-gi-baseline/room.py) with the white lamp position (115,150,135) cm from the start. Keep the red wall. Use GI off, fixed exposure, deterministic stepping and the same camera as room.bench. Insert `toggle pathtrace` before setting the clock. Replace everything after the camera command with two 15000 ms waits, each followed by a shot (white1, white2), then wait 300 ms. The capture patch resets accumulation after each shot. Its first lamp event would move the light after shot six. The two captures accumulated 451 and 450 frames in one process. This tests the final lamp position, not the transition.
+
+Run `python gap.py > gap.csv` with [gap.py](gap.py) and scan.py next to gap-room-pt, respA-room-gi and respC-room-gi. Keep log.txt in all three directories alongside bench.log, in addition to the game.log copies for scan.py. Reuse shot 11 (moved9) of the matched runs above. The PT build predates those GI builds. The PT and RT lighting shader directories did not change between the revisions. The indirect GI target includes contact AO. The comparison does not isolate AO or estimate GI repeat noise.
+
+[Results](gap.csv) use the mean of the two PT region means. Y error is absolute relative error. RGB error sums absolute differences and divides by summed reference RGB. Contrast is region Y divided by back Y, compared by absolute relative error. For each metric the allowance is the greater of two percentage points and the largest change in either GI variant's error when switching between the two PT samples.
+
+| Narrow gap | A | C | PT mean | Increase in error |
+|---|---:|---:|---:|---:|
+| Linear Y | 0.081163 | 0.078135 | 0.104054 | 2.91 pp |
+| RGB error | 22.37% | 25.37% | 0% | 3.00 pp |
+| Contrast | 0.52649 | 0.50684 | 0.66102 | 2.97 pp |
+
+Y error rises from 22.00% to 24.91%. The two PT means are 0.104098 and 0.104009. The corresponding change in Y error in the wide gap is just +0.0064 points. Within x = 275…474, y = 240…248, all 1800 pixels are darker in C, 1764 by more than 0.0004 linear Y. The row mean loss falls from 0.00530 at the top to 0.00133 at the bottom. Mean loss grows from 0.00273 at moved7 to 0.00303 at moved9. This is a local change that persists after the response has settled.
+
+At 25 cm grid spacing the 167…183 cm opening contains only the row at 175 cm. A neighboring row at 150 or 200 cm can be behind a shelf. A rejected contribution may have crossed a real board. To distinguish that from an overly broad plane, compare the rejected segments against the finite boards at the half-resolution gather before reconstruction. Keep the sealed-wall and aperture controls from [#3367](../2026-12-29-gi-leaks/motion.md) when testing a correction.
