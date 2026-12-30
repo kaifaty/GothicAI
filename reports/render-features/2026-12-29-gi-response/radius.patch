@@ -1,0 +1,181 @@
+diff --git a/Jivat/common/graphics/renderer.cpp b/Jivat/common/graphics/renderer.cpp
+index 631c33749..7e97ad51b 100644
+--- a/Jivat/common/graphics/renderer.cpp
++++ b/Jivat/common/graphics/renderer.cpp
+@@ -1075,6 +1075,12 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
+     cmd.setFramebuffer({{sceneLinear, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+     }
+   if(taa.shot && std::getenv("JIVAT_LINEAR_SHOT")!=nullptr) {
++    for(unsigned i=0;i<5;++i) {
++      std::swap(ssao.ssaoBlur, aoVariants[i].ssaoBlur);
++      cmd.setFramebuffer({{aoShots[i], Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++      drawAmbient(cmd,wview);
++      std::swap(ssao.ssaoBlur, aoVariants[i].ssaoBlur);
++      }
+     cmd.setFramebuffer({{linearProbeShot, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+     drawAmbient(cmd, wview);
+     cmd.setFramebuffer({{directShot, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+@@ -1598,6 +1604,10 @@ Tempest::Attachment Renderer::screenshoot(uint8_t frameId, Tempest::Attachment&&
+     linearProbeShot = device.attachment(TextureFormat::RGBA16F, sceneLinear.size());
+   if(std::getenv("JIVAT_LINEAR_SHOT")!=nullptr && directShot.size()!=sceneLinear.size())
+     directShot = device.attachment(TextureFormat::RGBA16F, sceneLinear.size());
++  if(std::getenv("JIVAT_LINEAR_SHOT")!=nullptr)
++    for(auto& target:aoShots)
++      if(target.size()!=sceneLinear.size())
++        target = device.attachment(TextureFormat::RGBA16F, sceneLinear.size());
+   captureLandscapeDepth = landscapeCoverage!=nullptr;
+   draw(img,enc,frameId,*wview,*camera);
+   captureLandscapeDepth = false;
+@@ -1615,6 +1625,11 @@ Tempest::Attachment Renderer::screenshoot(uint8_t frameId, Tempest::Attachment&&
+     out.write(reinterpret_cast<const char*>(frame.data()),frame.dataSize());
+     Log::i("linear: ",file," ",frame.w(),"x",frame.h()," PT frames ",pt.numFrames);
+     if(!settings.pathTraceEnabled) {
++      for(unsigned i=0;i<5;++i) {
++        auto layer = device.readPixels(aoShots[i]);
++        std::ofstream a("ao-"+std::to_string(id)+"-"+std::to_string(i+1)+".rgba16f",std::ios::binary);
++        a.write(reinterpret_cast<const char*>(layer.data()),layer.dataSize());
++        }
+       auto direct = device.readPixels(directShot);
+       std::ofstream d("direct-"+std::to_string(id)+".rgba16f",std::ios::binary);
+       d.write(reinterpret_cast<const char*>(direct.data()),direct.dataSize());
+diff --git a/Jivat/common/graphics/renderer.h b/Jivat/common/graphics/renderer.h
+index af9e0ba1f..b2e3097fd 100644
+--- a/Jivat/common/graphics/renderer.h
++++ b/Jivat/common/graphics/renderer.h
+@@ -534,6 +534,9 @@ class Renderer final {
+       uint32_t                  frame     = 0;     // the cycle of 4 frames picks the samples
+       bool                      valid     = false; // the history holds the last frame of this view
+       } ssao;
++    SSAO aoVariants[5];
++    Tempest::Attachment aoShots[5];
++    uint32_t aoMode = 0;
+
+     struct Cmaa2 {
+       Tempest::StorageImage     workingEdges;
+diff --git a/Jivat/common/graphics/renderer_lighting.cpp b/Jivat/common/graphics/renderer_lighting.cpp
+index f9d23af5b..d68936e43 100644
+--- a/Jivat/common/graphics/renderer_lighting.cpp
++++ b/Jivat/common/graphics/renderer_lighting.cpp
+@@ -154,6 +154,18 @@ void Renderer::drawLights(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
+   }
+
+ void Renderer::prepareSSAO(Encoder<CommandBuffer>& cmd, WorldView& wview) {
++  if(aoMode==0 && std::getenv("JIVAT_LINEAR_SHOT")!=nullptr) {
++    for(auto& variant:aoVariants) {
++      ++aoMode;
++      variant.valid = ssao.valid;
++      variant.cur = ssao.cur;
++      variant.frame = ssao.frame;
++      std::swap(variant, ssao);
++      prepareSSAO(cmd,wview);
++      std::swap(variant, ssao);
++      }
++    aoMode = 0;
++    }
+   // a frame without SSAO breaks the history
+   if(!settings.zCloudShadowScale) {
+     ssao.valid = false;
+@@ -183,7 +195,7 @@ void Renderer::prepareSSAO(Encoder<CommandBuffer>& cmd, WorldView& wview) {
+   push.frame     = ssao.frame;
+   push.reset     = ssao.valid && settings.ssaoHistory ? 0 : 1;
+   push.fullSet   = settings.ssaoHistory ? 0 : 1;
+-  push.flags     = (benchSsaoStudy & 1u) | (contact ? 2u : 0u);
++  push.flags     = (benchSsaoStudy & 1u) | (contact ? 2u : 0u) | (aoMode<<2u);
+
+   auto& device = Resources::device();
+   const auto aoSize = effectResolution();
+diff --git a/Jivat/shader/materials/main_gbuffer.frag b/Jivat/shader/materials/main_gbuffer.frag
+index 871ed97f6..63fb8a8d1 100644
+--- a/Jivat/shader/materials/main_gbuffer.frag
++++ b/Jivat/shader/materials/main_gbuffer.frag
+@@ -560,6 +560,9 @@ void main() {
+   mainGBuffer(t);
+ #endif
+   outMotion = motionResidual();
++#if defined(FLAT_NORMAL)
++  outMotion = vec2(uintBitsToFloat(0x80000000u));
++#endif
+ #if defined(MATERIAL_MAPS) && defined(FLAT_NORMAL)
+   {
+   const uint ground = bucket[bucketId].flags;
+diff --git a/Jivat/shader/materials/vis_resolve.frag b/Jivat/shader/materials/vis_resolve.frag
+index 93079d566..536b8dcde 100644
+--- a/Jivat/shader/materials/vis_resolve.frag
++++ b/Jivat/shader/materials/vis_resolve.frag
+@@ -897,7 +897,7 @@ void main() {
+   const int hintBits = (flatBit ? 2 : 0) | (((bucket[bucketId].extraFlags & BK2_ALPHA_TEST) != 0u) ? 4 : 0);
+   outDiffuse.a   = float(hintBits) / 255.0; // Matches encodeHintBits() (bit 1 = flat landscape, bit 2 = ATEST)
+   outNormal      = encodeNormal(normal);
+-  outMotion      = motion;
++  outMotion      = isLandscape ? vec2(uintBitsToFloat(0x80000000u)) : motion;
+
+ #if defined(MATERIAL_MAPS)
+   const uint bFlagsLight = bucket[bucketId].flags;
+diff --git a/Jivat/shader/ssao/ssao.comp b/Jivat/shader/ssao/ssao.comp
+index 8598351d0..340943b7a 100644
+--- a/Jivat/shader/ssao/ssao.comp
++++ b/Jivat/shader/ssao/ssao.comp
+@@ -90,6 +90,15 @@ float occlusionOf(float h, float m) {
+   return hw+m>0.0 ? hw/(hw+m) : 0.0;
+   }
+
++// Match the top-left full resolution texel used by ssao_depth.comp.
++bool worldSample(vec2 ndc) {
++  ivec2 size = textureSize(depthHalf,0);
++  ivec2 full = textureSize(depthBuf,0);
++  ivec2 p = clamp(ivec2((ndc*0.5+0.5)*vec2(size)),ivec2(0),size-1);
++  p = min(p*((full+size-1)/size),full-1);
++  return all(equal(floatBitsToUint(texelFetch(motion,p,0).xy),uvec2(0x80000000u)));
++  }
++
+ void calcOcclussion(const vec3 pos0, const float f0, uint seed, uint step) {
+   [[loop]]
+   for(uint i0=0; i0<samplesPerStep; ++i0) {
+@@ -117,11 +126,29 @@ void calcOcclussion(const vec3 pos0, const float f0, uint seed, uint step) {
+     float z      = readSampleZ(at1.xy);
+     bool  isHit  = floor(z*32768.0+0.5) < floor(at1.z*32768.0);
+
++    float radius = sphereLen;
++    uint mode = push.flags>>2u;
++    if(shortAo && mode>=1u && mode<=3u && (!isHit || worldSample(at1.xy))) {
++      // Preserve the long sample if blocked by an instance. Otherwise
++      // substitute a shorter world-only sample along the same direction.
++      isHit = false;
++      if(mode!=3u) {
++        radius *= mode==1u ? 0.5 : 0.25;
++        vec3 nearPos = pos0 + v*radius*r;
++        if(nearPos.z*scene.project[2][3] + scene.project[3][3] > 0.0) {
++          at1 = project(nearPos);
++          if(all(lessThanEqual(abs(at1.xy),vec2(1.0)))) {
++            z = readSampleZ(at1.xy);
++            isHit = floor(z*32768.0+0.5) < floor(at1.z*32768.0) && worldSample(at1.xy);
++            }
++          }
++        }
++      }
+     if(isHit) {
+       // distance attenuation
+       vec3  pos2  = unproject(vec3(at1.xy,z));
+       vec3  dp    = (pos2.xyz-pos0);
+-      float distQ = dot(dp,dp)/(sphereLen*sphereLen);
++      float distQ = dot(dp,dp)/(radius*radius);
+       sumH += shortAo ? min(1.0, 2.0/(distQ+1)) : 2.0/(distQ+1);
+       } else {
+       sumM += 1.0;
+@@ -166,6 +193,8 @@ void main() {
+   // is the share of the sky's light the thing takes away
+   shortAo   = (push.flags & 2u)!=0u;
+   sphereLen = shortAo ? sphereLenShort : sphereLenFull;
++  if((push.flags>>2u)==4u)
++    sphereLen *= 0.5;
+   kHit      = shortAo ? 1.0 : kHitFull;
+
+   const ivec2 screenSize = imageSize(result); // half of the depth buffer with halfResAoFog
+@@ -271,6 +300,6 @@ void main() {
+     acc    = mix(hist.xy, cur, 1.0/frames);
+     }
+
+-  imageStore(result,      fragCoord, vec4(1.0 - occlusionOf(acc.x, acc.y)));
++  imageStore(result,      fragCoord, vec4((push.flags>>2u)==5u ? 1.0 : 1.0 - occlusionOf(acc.x, acc.y)));
+   imageStore(historyNext, fragCoord, vec4(acc, linZ, frames));
+   }
