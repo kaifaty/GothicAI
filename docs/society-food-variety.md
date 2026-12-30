@@ -2,17 +2,16 @@
 
 ## How it works now
 
-In [Society Lab](society-village.md#current-v11), one ration is a full
-meal equivalent. [consumeEnergy](../Jivat/common/society/sim.cpp) credits
-1,000 kcal at consumption. A partial gather earns the worked fraction.
-[Buying stock](../Jivat/common/society/social.cpp) moves food. A paid
-meal credits intake immediately, while [carried food](../Jivat/common/society/decide.cpp)
-credits it when eaten. One takeaway in #3345 still represents 1,000 kcal.
-There is no product-specific energy in this calculation.
+[Current v12](society-portion-energy.md) uses whole purchase units.
+A 500 g rye loaf supplies 1,300 kcal and a 400 g dry salami supplies
+1,480 kcal. The same weight of regular salami at 118 kcal per 46 g
+supplies about 1,026 kcal. Package weights are assumptions. Other
+examples include 808 kcal per 200 g cheddar, 620 per litre of whole
+milk and 270 per 250 g quark. Quark and beer remain examples.
 
 Activity changes expenditure. The [calibration examples](../reports/society/2026-12-30-nutrition/README.md)
 cost 2,050 kcal for a guard day and 3,037.5 for a farm day.
-Two full rations leave the first 50 kcal short and the second 1,037.5
+Two v11 rations of 1,000 kcal each leave the first 50 kcal short and the second 1,037.5
 short. These are model scenarios. Appetite, reserve and accumulated
 depletion answer different questions.
 
@@ -26,6 +25,7 @@ establish energy, shelf life or the composition of a historical recipe.
 
 | Product proxy | Serving | kcal per serving | Approx. kcal per 100 g |
 |---|---:|---:|---:|
+| Dry pork and beef salami | 50 g | 185 | 370 |
 | Rye bread | 35 g slice | 91 | 260 |
 | Whole milk, 3.3% fat | 250 mL (258 g) | 155 | 60 |
 | Cheddar | 50 g | 202 | 404 |
@@ -43,7 +43,7 @@ it out of the first emergency meal trial. Thirst remains outside scope.
 
 ## Plan and log
 
-Research only. No product rules, new settings or changes to v11.
+Original v11 proposal. See [#3355](society-portion-energy.md) for the implemented basket.
 Keep #3345 as the control for changing the number of full meals sold.
 
 1. Replay consumption offline with the 996 kcal basket. Hold purchases,

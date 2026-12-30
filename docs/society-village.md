@@ -11,7 +11,7 @@ python3 scripts/society_village.py --runner "$DAY" --out cook --profile experime
 python3 scripts/society_village.py --runner "$DAY" --out solo --profile experimental --hearth control
 ```
 
-- `current` is [v11](#current-v11). Use `--profile experimental --energy-plan off` for [v10](#current-v10). Keep `--energy-plan off` for all earlier experimental replays. Add `--meal-plan off` for v9 and retain `--meal-plan off` for all earlier replays. Both layouts [compare nearby jobs](#local-employers-3167), cook and harvest for themselves. Free adds [port advances](#port-payroll-advances). Use `--profile experimental --export-policy v8` for v8. Add `--local-offers first` for v7. Keep `--export-policy v8` through v5. Include `--local-offers first` when replaying earlier versions. Assigned uses skilled field shifts at the posted bid and adds seller 6 with [daily renewable evening shifts](#renewable-evening-service-3164) for 29 and 28 with the alternate approached first and no checkout aid. Assigned also sells ready lots at [weekly pickup](#advance-export-orders-3163) with no raw reserve. Free retains delivery contracts and uses [local demand](#local-demand-and-hiring-3162) without a designated seller. Use `--profile experimental --counter solo` for daytime civic sales only, `--profile experimental --counter daily` for v6, or `--profile experimental --counter relay` for v5, use `--export-policy closed` instead for v4, add `--demand-plan shelf` for v3, add `--delivery` for v2. For v1 replace `--counter relay` with `--counter off` in the v2 command. By default `experimental` inherits v11. Override only the rule being studied. The two examples keep cooking and solo production respectively. Control switches retain diagnostics. Omitting all overrides must reproduce current simulation files.
+- `current` is [v12](#current-v12). Use `--profile experimental --portion-kcal 1000` for [v11](#current-v11). Include `--portion-kcal 1000` in all older experimental replays. Use `--profile experimental --portion-kcal 1000 --energy-plan off` for [v10](#current-v10). Keep `--energy-plan off` for all earlier experimental replays. Add `--meal-plan off` for v9 and retain `--meal-plan off` for all earlier replays. Both layouts [compare nearby jobs](#local-employers-3167), cook and harvest for themselves. Free adds [port advances](#port-payroll-advances). Use `--profile experimental --export-policy v8` for v8. Add `--local-offers first` for v7. Keep `--export-policy v8` through v5. Include `--local-offers first` when replaying earlier versions. Assigned uses skilled field shifts at the posted bid and adds seller 6 with [daily renewable evening shifts](#renewable-evening-service-3164) for 29 and 28 with the alternate approached first and no checkout aid. Assigned also sells ready lots at [weekly pickup](#advance-export-orders-3163) with no raw reserve. Free retains delivery contracts and uses [local demand](#local-demand-and-hiring-3162) without a designated seller. Use `--profile experimental --counter solo` for daytime civic sales only, `--profile experimental --counter daily` for v6, or `--profile experimental --counter relay` for v5, use `--export-policy closed` instead for v4, add `--demand-plan shelf` for v3, add `--delivery` for v2. For v1 replace `--counter relay` with `--counter off` in the v2 command. By default `experimental` inherits v12. Override only the rule being studied. The two examples keep cooking and solo production respectively. Control switches retain diagnostics. Omitting all overrides must reproduce current simulation files.
 - `reference` reproduces the [#3038 contract-credit arm](society-sim.md#annual-transfer-decision-3038) without either switch. For an immutable replay use revision `13de64320e7480f4144eadad97b7efd9692abae1` for both executables. The input test pins the two SHA-256 digests from #3038. Future runner changes must also be compared with the archived outputs since identical inputs alone do not freeze behavior.
 - `--profile paired` preserves [#2773](society-sim.md#paired-village-protocol-2773), including the older three seeds, four modes and CSV schema. Use the raw runner for the separate historical policies below. Other experiments, the game and Khorinis do not inherit these village defaults.
 - `comparison.csv` records the profile, resolved food, meal plan, seller, counter, aid, pay, demand, local offers and export settings at days 7, 30 and the final day. Each `SEED/full/LAYOUT` holds generated inputs and reports. With `--access`, `society-critical.csv` counts world person-seconds per need over the preceding day using five-minute left endpoints for present, living people with needs. Needs can overlap. Do not equate these samples with exact journal crossings.
@@ -1940,7 +1940,7 @@ cost the only annual pass and introduced 22 severe cases in free villages.
 [Energy planning](society-energy-plan.md) (#3329) adds meal scoring in
 assigned and workload scoring in free to [v10](#current-v10). Check
 `energy_plan` in comparison.csv. To reproduce v10 use
-`--profile experimental --energy-plan off`. Keep the old meal trip
+`--profile experimental --portion-kcal 1000 --energy-plan off`. Keep the old meal trip
 settings. Scoring uses existing actions and ordinary settlement.
 
 Annual critical hunger fell from 3,363 to 3,019 hours in assigned and
@@ -1959,8 +1959,15 @@ in #3294. The audit changes no decision, threshold or market rule.
 
 ## Preparing for duty (#3344)
 
-Use `--profile experimental --pack-meals` for voluntary two-portion purchases before duty. Both [food-to-go trials](society-packed-meals.md) increased critical hunger on guard duty and overall. Keep v11 as current.
+Use `--profile experimental --pack-meals` for voluntary two-portion purchases before duty. Both [food-to-go trials](society-packed-meals.md) increased critical hunger on guard duty and overall. This trial retained v11.
 
 ## Single takeaway portions (#3345)
 
-Use `--profile experimental --single-portion` to test one retail serving when the pair is unavailable. See [market access and menu limits](society-single-portion.md) and [food variety and energy](society-food-variety.md). Current remains v11.
+Use `--profile experimental --single-portion` to test one retail serving when the pair is unavailable. See [market access and menu limits](society-single-portion.md) and [food variety and energy](society-food-variety.md). This trial used v11.
+
+## Current v12
+
+[Purchase energy and annual results](society-portion-energy.md) cover
+#3355 and the #3345 retest. Both layouts use the same loaf, sausage and
+served meal. Ordinary meals and appetite duration use 1,800 kcal and
+120% assigned, 2,000 kcal and 150% free. Single sales remain experimental.

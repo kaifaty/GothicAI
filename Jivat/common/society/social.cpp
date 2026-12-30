@@ -2344,7 +2344,7 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
       updateShelf(sim,target,false);
       recordFlow(sim,npc,&SocialFlows::foodCost,price);
       recordShopSale(sim,target,price);
-      consumeEnergy(sim,npc);
+      consumeEnergy(sim,npc,1,1,detail::productKcal(sim,2));
       recordFlow(sim,npc,&SocialFlows::mealsBought);
       if(aid>0 && sim.traceMarket)
         marketEvent(sim,npc,"meal_aid",target,aid);
@@ -2996,10 +2996,10 @@ void patch(Sim& sim, std::span<const Patch> patches, std::span<PatchResult> resu
         if(!validBalance(p.npc,gold,food) || (!external && !validBalance(p.otherNpc,-gold,-food)))
           continue;
         ss.gold[p.npc] += p.goldDelta;
+        if(!external && food && p.npc!=p.otherNpc)
+          moveFood(sim,Store::Personal,food>0 ? p.otherNpc : p.npc,Store::Personal,food>0 ? p.npc : p.otherNpc,int(std::abs(food)));
         ss.foodStock[p.npc] = uint8_t(ss.foodStock[p.npc]+food);
         if(!external) {
-          if(food && p.npc!=p.otherNpc)
-            moveFood(sim,Store::Personal,food>0 ? p.otherNpc : p.npc,Store::Personal,food>0 ? p.npc : p.otherNpc,int(std::abs(food)));
           ss.gold[p.otherNpc] -= p.goldDelta;
           ss.foodStock[p.otherNpc] = uint8_t(ss.foodStock[p.otherNpc]-food);
           }
@@ -3196,6 +3196,7 @@ void initSocial(Sim& sim) {
   if(w.config.social.strictEconomy)
     ss.forageReady.assign(w.points.size(),0);
   ss.gold.assign(n,0);
+  sim.rationKcal.clear();
   ss.foodStock.assign(n,0);
   ss.goodsStock.assign(n,0);
   ss.foodCargo.assign(n,0);

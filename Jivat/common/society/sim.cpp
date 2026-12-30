@@ -686,7 +686,10 @@ double needDecay(const Sim& sim, uint32_t npc, size_t k) {
     return base*(1.0+w.config.noise*spread);
     }
   const size_t i = size_t(npc)*needCount(w)+k;
-  const double base = w.npcDecay[i];
+  double base = w.npcDecay[i];
+  if(sim.satietyPercent>100 && k==w.socialIdx.needFood && npc<sim.s.energy.size() &&
+     sim.s.energy[npc].intake>=sim.portionKcal*Energy::Scale)
+    base *= 100.0/sim.satietyPercent;
   if(base==0.0 || w.config.noise==0.0)
     return base;
   const double u      = seedUnit(sim.seed,i);
@@ -763,12 +766,36 @@ void updateEnergy(Sim& sim, uint32_t npc) {
     e.lowSeconds += dt;
   }
 
-void consumeEnergy(Sim& sim, uint32_t npc, Time worked, Time span) {
+// Village pack weights and sources are documented in docs/society-food-variety.md.
+int detail::productKcal(const Sim& sim,int index) {
+  if(!sim.productMeals)
+    return 0;
+  constexpr auto rye = [](int grams) { return grams*91/35; };
+  constexpr auto salami = [](int grams) { return grams*185/50; };
+  switch(index) {
+    case 0: return rye(500);
+    case 1: return salami(400);
+    case 2: return rye(250)+salami(150)+202+155; // 50 g cheddar and 250 ml milk
+    default: throw std::invalid_argument("unknown village food product");
+    }
+  }
+
+void consumeEnergy(Sim& sim, uint32_t npc, Time worked, Time span, int kcal) {
   if(npc>=sim.s.energy.size())
     return;
   updateEnergy(sim,npc);
   auto& e = sim.s.energy[npc];
-  const auto amount = 1000*Energy::Scale*worked/span;
+  const auto portion = sim.portionKcal*Energy::Scale;
+  const auto amount = kcal ? kcal*Energy::Scale : portion*worked/span;
+  if(kcal && !sim.consumedProducts.empty()) {
+    auto& products = sim.consumedProducts.at(npc);
+    ++products.count;
+    products.kcal += kcal;
+    }
+  // Close the old needs segment before the first full ration equivalent changes
+  // the decay rate. The meal's usual appetite adjustment opens the slower segment.
+  if(sim.satietyPercent>100 && e.intake<portion && e.intake+amount>=portion)
+    detail::adjustNeedLevel(sim,npc,sim.world->socialIdx.needFood,0.0);
   e.intake += amount;
   e.lastMeal = sim.s.now;
   e.overflow += std::max<int64_t>(0,e.reserve+amount-Energy::Capacity);
