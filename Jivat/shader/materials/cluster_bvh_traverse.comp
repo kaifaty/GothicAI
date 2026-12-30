@@ -26,7 +26,9 @@ const uint STACK_CAP             = 512u;
 const uint STACK_DRAIN_THRESHOLD = 256u;
 const uint LEAF_Q_CAP            = 128u;
 const uint LEAF_Q_FLUSH          = 64u;
-const uint INST_PAGE_CAP         = 128u;
+// Preserve the row mask and compact page slice through dense scrolling
+// frames. Overflow still falls back to the full page list.
+const uint INST_PAGE_CAP         = 384u;
 
 layout(binding = 0, std140) uniform           UboScene        { SceneDesc     scene;            };
 layout(binding = 1, std430) readonly  buffer  Mem             { uint          instanceMem[];    };

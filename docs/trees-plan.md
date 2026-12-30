@@ -438,6 +438,56 @@ In a tight landing recorded 5 470 intervals. The poster process ended with a V
 
 ## Log
 
+### 2026-12-30 · Dense sun page lists in Forest59 (#2861)
+
+A moving camera needs new shadow pages even with wind disabled. In the
+16,384-tree flight with [shadow wind LOD C](../scripts/bench/forest59/README.md#wind-lod-study)
+and the larger list, 350.90 of 488.25 active sun pages per frame were
+reused. Of 130.11 static draws, 97.98 had no matching current cache entry.
+There were no sun epoch changes. Of the 32.13 redraws of existing entries,
+13.12 carried the mandatory dirty bit. This includes caster changes and
+retries. On frames that created or released sector data the mean was
+17.65 mandatory redraws versus 1.06 on other frames. This association
+does not isolate sector changes from camera motion.
+
+Above 128 intersecting pages per instance, BVH traversal used to lose
+the sun row mask and cluster evaluation lost the compact page slice.
+Both could scan the entire list repeatedly. Raising the local limit to
+384 costs 1 KiB of extra workgroup memory. The shared global allocation,
+cache rules, resolution, range and overflow fallback are unchanged.
+The pass timer covers the whole dirty traversal. There is no separate
+counter for how often a node takes the fallback.
+
+Forest59 package F on RTX 3080, Vulkan, 2560×1440, fixed sun, no TAA.
+Three interleaved runs per mode in one exclusive session. Median flight
+FPS, mean VSM times, P95 of frame intervals and median peak board memory
+above the pre-run baseline. A uses the original wind, C changes shadow
+cadence only, Q adds the larger list to A and T adds it to C.
+
+| Spruces | FPS A / C / Q / T | VSM ms A → T | Frame P95 ms A → T | Extra peak MiB A / T |
+|---:|---:|---:|---:|---:|
+| 1024 | 53.73 / 54.09 / 71.27 / 71.38 | 11.02 → 6.49 | 47.67 → 26.92 | 1882 / 1882 |
+| 4096 | 47.71 / 48.89 / 62.34 / 61.28 | 11.84 → 7.18 | 48.85 → 29.10 | 1963 / 1963 |
+| 16384 | 33.83 / 33.42 / 43.72 / 44.07 | 14.77 → 8.05 | 60.09 → 30.18 | 2638 / 2638 |
+
+At 16,384 the dirty pass fell from 8.32 to 1.61 ms. The dynamic overlay
+stayed near 0.67 ms. Even with wind off at 1024, flight FPS rose from
+58.58 to 76.79. At rest there was no consistent gain. At 15 m, results
+changed sign between series. Keep the larger list with the existing wind
+by default. C remains a bench option.
+
+A separate trial aligned update phases and deferred recent wind-only
+refreshes. At 16,384 it reduced draws from 130.11 to 126.80 per frame,
+but raised frame P95 from 30.53 to 31.85 ms. Both P95 and P99 increased
+at all sizes. The extra age buffer and scheduling logic were discarded.
+Separate TAA captures compared a calm-to-gust-to-calm cycle and a flight.
+On full frames sampled every 66 ms, less than 0.0028% of pixels exceeded
+8/255 in any RGB channel at a fixed camera (A vs T). In flight at 16,384
+the mean was 0.0114% and the peak was 0.210% near the forest edge.
+This sampling cannot exclude single-frame artifacts.
+Local measurements and capture details are in
+`.bench-out/grove/spruce/vsm51/report.md`.
+
 ### 2026-12-30 · Tree and shadow wind detail (#3056, #2861)
 
 Forest59, package F, RTX 3080 at 2560×1440, adaptive 40 cm sectors,
