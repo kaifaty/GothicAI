@@ -1927,7 +1927,7 @@ void observeShop(Sim& sim, uint32_t npc, uint32_t shop) {
      detail::moving(sim.s,npc) || !merchantAvailable(sim,npc,shop))
     return;
   const auto point = sim.s.place[shop];
-  if(npc<sim.mealTrips.size() && sim.mealTrips[npc].age<0) {
+  if(shop!=sim.counter.shop && npc<sim.mealTrips.size() && sim.mealTrips[npc].age<0) {
     auto& trip = sim.mealTrips[npc];
     if(ss.merchantFood.at(shop)>0)
       trip = {shop,point,mealPrice(sim,shop),sim.s.now};
@@ -2273,7 +2273,7 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
                         reason==&SocialFlows::failCapacity ? "capacity" : "unavailable";
       if(o.socialAction==SocialAction::TradeBuyMeal && npc<sim.mealTrips.size() && sim.mealTrips[npc].age>=0 &&
          reason==&SocialFlows::failUnavailable) {
-        if(target>=ss.gold.size() || !isHumanActive(sim,target) || isAsleep(sim,target))
+        if(target==sim.counter.shop || target>=ss.gold.size() || !isHumanActive(sim,target) || isAsleep(sim,target))
           why = "closed";
         else if(detail::moving(sim.s,target) || sim.s.place[target]!=o.point)
           why = "moved";
@@ -2298,7 +2298,8 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
   switch(o.socialAction) {
     case SocialAction::TradeBuyMeal: {
       if(!merchantAvailable(sim,npc,target,true) ||
-         (npc<sim.mealTrips.size() && sim.mealTrips[npc].age>=0 && sim.s.place[target]!=o.point))
+         (npc<sim.mealTrips.size() && sim.mealTrips[npc].age>=0 && target!=sim.counter.shop &&
+          sim.s.place[target]!=o.point))
         return rejectTrade(&SocialFlows::failUnavailable);
       const int32_t price = mealPrice(sim,target);
       const int32_t aid = mealAid(sim,npc,target,price);
@@ -4682,6 +4683,14 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
   const bool counterFull = econUsed>=4 || count>=K;
   const auto beforeCounter = count;
   if(c.shop!=NoNpc && npc!=c.shop && merchantAvailable(sim,npc,c.shop,true)) {
+    // A staffed counter advertises its fixed location, even during relief service.
+    if(sim.earlyMeal && npc<sim.mealTrips.size() && sim.mealTrips[npc].age<0) {
+      auto& seen = sim.mealTrips[npc];
+      if(ss.merchantFood.at(c.shop)>0)
+        seen = {c.shop,c.point,mealPrice(sim,c.shop),sim.s.now};
+      else if(seen.seller==c.shop)
+        seen = {};
+      }
     const auto tr = walkTime(c.point);
     if(tr>=0 && ahead+tr<=w.config.decisions.travelLimit && !counterFull)
       retail(c.shop,c.point,tr,ss.merchantFood.at(c.shop),nullptr);
@@ -4693,13 +4702,18 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       seller.quota = cfg.marketExchange && econUsed>=4;
 
   // The buyer can try one remembered location, never the seller's current position.
+  const bool tripTime = sim.earlyMeal ? !anchored && !foodCrit && foodNeed<needCount(w) &&
+                                       curFood<=w.config.needs.low[foodNeed] : foodCrit;
   if(market && npc<sim.mealTrips.size() && cfg.strictEconomy && cfg.economicMemory && cfg.marketExchange &&
-     foodCrit && !ss.hasRation(npc) && !market->mealOffers && econUsed<4 && count<K) {
+     tripTime && !ss.hasRation(npc) && !market->mealOffers && econUsed<4 && count<K) {
     const auto& trip = sim.mealTrips[npc];
     const Time age = sim.s.now-trip.seen;
     if(trip.seller!=NoNpc && trip.age<0 && age>=0 && age<DaySeconds && ss.mealFunds(npc)>=trip.price) {
       const auto tr = walkTime(trip.point);
-      if(tr>0 && ahead+tr<=w.config.decisions.travelLimit) {
+      const auto now = sim.s.now%DaySeconds;
+      const auto arrival = now+ahead+tr;
+      const bool inShift = now>=8*3600 && (now<18*3600 ? arrival<18*3600 : c.eveningShift && arrival<22*3600);
+      if(tr>0 && ahead+tr<=w.config.decisions.travelLimit && (trip.seller!=c.shop || inShift)) {
         Option o;
         o.type         = OptionType::Social;
         o.socialAction = SocialAction::TradeBuyMeal;
