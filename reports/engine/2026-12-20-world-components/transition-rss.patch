@@ -1,0 +1,84 @@
+diff --git a/Jivat/common/loadprobe.cpp b/Jivat/common/loadprobe.cpp
+index f11a92337..f9ef31711 100644
+--- a/Jivat/common/loadprobe.cpp
++++ b/Jivat/common/loadprobe.cpp
+@@ -63,6 +63,8 @@ PostLoadTrimSkipReason evaluatePostLoadTrimPolicy(const PostLoadTrimRequest& req
+   return PostLoadTrimSkipReason::None;
+   }
+ 
++static void markMappings(std::string_view stage);
++
+ PostLoadTrimResult reclaimPostLoadMemory(const PostLoadTrimRequest& request) {
+ #if defined(__GLIBC__)
+   constexpr bool kIsGlibc = true;
+@@ -108,12 +110,61 @@ PostLoadTrimResult reclaimPostLoadMemory(const PostLoadTrimRequest& request) {
+                 static_cast<unsigned long long>(metrics.uordblksBytes),
+                 static_cast<unsigned long long>(metrics.hblkhdBytes));
+   Tempest::Log::i(line);
++  if(enabled())
++    markMappings("trimmed");
+   return {.trimmed = true, .skipReason = PostLoadTrimSkipReason::None, .trimReturn = rc, .metrics = metrics};
+ #else
+   return {.trimmed = false, .skipReason = PostLoadTrimSkipReason::UnsupportedPlatform};
+ #endif
+   }
+ 
++// Diagnostic of #2843: where the resident memory sits, by kind of mapping, and what the arenas of glibc hold free.
++static void markMappings(std::string_view stage) {
++#if defined(__GLIBC__)
++  enum Kind : int { MainHeap, Arena, Stack, AnonOther, File, KindCount };
++  double rss[KindCount]={}, size[KindCount]={};
++  int    cnt[KindCount]={};
++  if(FILE* f = std::fopen("/proc/self/smaps","r")) {
++    char line[512]; Kind k = AnonOther;
++    while(std::fgets(line,sizeof(line),f)!=nullptr) {
++      unsigned long long a=0,b=0,off=0,inode=0; char perm[8]={}, dev[16]={}, path[256]={}; double kb=0;
++      if(std::sscanf(line,"%llx-%llx %7s %llx %15s %llu %255s",&a,&b,perm,&off,dev,&inode,path)>=6) {
++        if(std::strcmp(path,"[heap]")==0)       k=MainHeap;
++        else if(inode!=0)                       k=File;
++        else if(std::strncmp(path,"[stack",6)==0 || (b-a)==8ull*1024*1024) k=Stack;
++        else if((a & 0x3ffffffull)==0 && b-a<=0x4000000ull) k=Arena;
++        else                                    k=AnonOther;
++        ++cnt[k]; size[k]+=double(b-a)/1048576.0;
++        }
++      else if(std::sscanf(line,"Rss: %lf kB",&kb)==1) rss[k]+=kb/1024.0;
++      }
++    std::fclose(f);
++    }
++  char* xml=nullptr; size_t len=0; double fastB=0, restB=0, sysB=0, chunks=0; int arenas=0;
++  if(FILE* m = ::open_memstream(&xml,&len)) {
++    ::malloc_info(0,m); std::fclose(m);
++    // Totals of the process follow the last heap.
++    for(const char* p=xml; (p=std::strstr(p,"<heap nr="))!=nullptr; ++p) ++arenas;
++    if(const char* t=std::strstr(xml,"</heap>\n<total type=")) {
++      double c=0;
++      if(const char* q=std::strstr(t,"type=\"fast\""))  std::sscanf(q,"type=\"fast\" count=\"%lf\" size=\"%lf\"",&c,&fastB);
++      if(const char* q=std::strstr(t,"type=\"rest\""))  std::sscanf(q,"type=\"rest\" count=\"%lf\" size=\"%lf\"",&chunks,&restB);
++      if(const char* q=std::strstr(t,"<system type=\"current\"")) std::sscanf(q,"<system type=\"current\" size=\"%lf\"",&sysB);
++      }
++    std::free(xml);
++    }
++  const auto mb = mallocBytes();
++  char buf[250];
++  std::snprintf(buf,sizeof(buf),"[rssmap] stage=%.*s heap=%.1f arena=%.1f stack=%.1f anon=%.1f file=%.1f used=%.1f mmap=%.1f sys=%.1f free=%.1f chunks=%.0f arenas=%d n=%d/%d/%d/%d",
++                int(stage.size()),stage.data(),rss[MainHeap],rss[Arena],rss[Stack],rss[AnonOther],rss[File],
++                double(mb.inUse)/1048576.0,double(mb.mmapBytes)/1048576.0,sysB/1048576.0,restB/1048576.0,chunks,arenas,
++                cnt[Arena],cnt[Stack],cnt[AnonOther],cnt[File]);
++  Tempest::Log::i(buf);
++#else
++  (void)stage;
++#endif
++  }
++
+ static void markMalloc(std::string_view stage, double elapsed) {
+   const auto mb = mallocBytes();
+   char buf[256];
+@@ -145,6 +196,8 @@ void mark(std::string_view stage, double stageMs, std::string_view extra) {
+                 double(Items::constructorNs.load())/1e6);
+   Tempest::Log::i(itemLine);
+ #if defined(__APPLE__) || defined(__linux__)
++  if(stage=="session_end" || stage=="change_begin" || stage=="change_store_old" || stage=="change_end")
++    markMappings(stage);
+   if(stage=="session_begin" || stage=="change_begin") {
+     double load[3]={};
+     if(::getloadavg(load,3)==3) {
