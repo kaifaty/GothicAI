@@ -83,15 +83,19 @@ void packMeshes(const fs::path& source,const fs::path& output,bool compress) {
 void buildMeshes(const fs::path& source,const fs::path& output) {
 #if CONTENT_CONVERT_PACKED_MESH
   const auto meshes=fs::canonical(source);
+  if(fs::is_symlink(output)) throw std::runtime_error("linked mesh build directory");
   const auto root=fs::weakly_canonical(fs::absolute(output));
   const auto relative=root.lexically_relative(meshes);
   if(!relative.empty() && *relative.begin()!="..")
     throw std::runtime_error("build directory must be outside the input meshes");
   const auto cache=root/".resource-cook";
+  if(fs::is_symlink(cache) || fs::is_symlink(cache/".archive.lock") || fs::is_symlink(root/"meshes.gpa"))
+    throw std::runtime_error("linked mesh build output");
   fs::create_directories(cache);
   auto lock=BaseStore::exclusiveLock(cache/".archive.lock");
   const auto next=cache/"next.gpa";
-  fs::remove(next);
+  if(fs::is_symlink(next)) throw std::runtime_error("linked mesh staging file");
+  if(fs::is_regular_file(next)) fs::remove(next);
   PackedMesh::cookCache(meshes,next,true,cache,true);
   PackedMesh::verifyCache(next);
   fs::rename(next,root/"meshes.gpa");

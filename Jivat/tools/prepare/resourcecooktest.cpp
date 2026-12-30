@@ -73,6 +73,19 @@ void selfTest(const fs::path& temporary) {
     };
   const Ids all={"shared","left","right","standalone"};
   const auto original=check(all);
+#ifndef _WIN32
+  // An existing workspace may contain links left by another build.
+  const auto marker=dir/"marker";
+  gothicglb::writeFile(marker,"unchanged",9);
+  const auto saved=gothicglb::readFile(marker);
+  fs::create_symlink(fs::absolute(marker),root/"manifest.bin.next");
+  check({});
+  require(gothicglb::readFile(marker)==saved,"overwrote a previous staging link");
+  const auto linked=dir/"linked";
+  fs::create_directory(linked);
+  fs::create_directory_symlink(fs::absolute(root/"blocks"),linked/"blocks");
+  reject([&] { build(linked,"desktop",inputs,assemble); },{"linked resource output"});
+#endif
   auto relocated=fixture(dir/"relocated");
   std::reverse(relocated.begin(),relocated.end());
   const auto copy=build(dir/"copy","desktop",relocated,assemble).snapshot;

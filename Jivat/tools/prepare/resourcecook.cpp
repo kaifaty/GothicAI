@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -20,6 +21,10 @@ using Clock=std::chrono::steady_clock;
 
 void check(bool valid) {
   if(!valid) throw std::runtime_error("invalid resource manifest or block");
+  }
+
+void rejectLink(const fs::path& path) {
+  if(fs::is_symlink(path)) throw std::runtime_error("linked resource output: "+path.string());
   }
 
 Bytes readFile(const fs::path& path,size_t limit,bool exact=false) {
@@ -40,16 +45,27 @@ std::string hash(std::span<const uint8_t> bytes) {
   return sha.finish();
   }
 
-// The build lock serializes writers. A reader opens only the last renamed file.
+// The build lock serializes writers. Never reopen a pre-existing staging file.
 void publish(const fs::path& path,std::span<const uint8_t> bytes) {
   auto temp=path;
-  temp+=".next";
-  std::ofstream out;
-  out.exceptions(std::ios::badbit|std::ios::failbit);
-  out.open(temp,std::ios::binary|std::ios::trunc);
-  if(!bytes.empty()) out.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size()));
-  out.close();
-  fs::rename(temp,path);
+  temp+=".next-"+std::to_string(Clock::now().time_since_epoch().count());
+#ifdef _WIN32
+  auto* out=::_wfopen(temp.c_str(),L"wbx");
+#else
+  auto* out=std::fopen(temp.c_str(),"wbx");
+#endif
+  if(!out) throw std::runtime_error("cannot create resource staging file: "+temp.string());
+  const bool written=bytes.empty() || std::fwrite(bytes.data(),1,bytes.size(),out)==bytes.size();
+  const bool closed=std::fclose(out)==0;
+  try {
+    if(!written || !closed) throw std::runtime_error("cannot write resource: "+path.string());
+    fs::rename(temp,path);
+    }
+  catch(...) {
+    std::error_code ignored;
+    fs::remove(temp,ignored);
+    throw;
+    }
   }
 
 struct Writer {
@@ -238,6 +254,7 @@ Snapshot open(const fs::path& root) {
 Bytes Snapshot::read(const std::string& id) const {
   const auto& r=records.at(id);
   check(r.size<=maxBlock);
+  rejectLink(root/"blocks"/r.digest);
   auto bytes=readFile(root/"blocks"/r.digest,size_t(r.size),true);
   if(hash(bytes)!=r.digest)
     throw std::runtime_error("damaged resource block: "+id);
@@ -248,10 +265,14 @@ Report build(const fs::path& root,const std::string& profile,const std::vector<I
              const Convert& convert,const Verify& verify) {
   check(!profile.empty());
   const auto order=ordered(inputs);
+  rejectLink(root);
+  rejectLink(root/"blocks");
+  rejectLink(root/".lock");
   fs::create_directories(root/"blocks");
   auto lock=BaseStore::exclusiveLock(root/".lock");
   Snapshot previous;
   const auto manifest=root/"manifest.bin";
+  rejectLink(manifest);
   if(fs::exists(manifest)) {
     try {
       previous=open(root);
@@ -307,6 +328,7 @@ Report build(const fs::path& root,const std::string& profile,const std::vector<I
       r.size=bytes.size();
       r.digest=hash(bytes);
       const auto block=root/"blocks"/r.digest;
+      rejectLink(block);
       bool same=false;
       if(fs::is_regular_file(block) && fs::file_size(block)==bytes.size())
         same=hash(readFile(block,maxBlock))==r.digest;
