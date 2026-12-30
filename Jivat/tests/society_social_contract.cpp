@@ -3850,6 +3850,32 @@ int main() {
         check(score(true,0)>score(false,0),"adequate reserve supports finishing a short safe shift");
         appetite = 0.05;
         check(score(true,0)==score(false,0),"critical hunger must not receive a shift incentive");
+
+        // A two-portion purchase shares the normal stock trade and its price.
+        town.s.now = Society::DaySeconds+5*3600;
+        town.s.needSince[guard] = Society::SimTime(town.s.now);
+        town.s.social.gold[guard] = 8;
+        town.s.social.foodStock[guard] = 0;
+        meal.socialAction = Society::SocialAction::TradeBuyFood;
+        meal.point = wMage.routines.point[wMage.entryIndex(guard,Society::entryAt(wMage,guard,town.s.now+3600))];
+        meal.foodDelta = 2;
+        menu.mask[1] = 1;
+        const auto pack = [&]() { return Society::detail::canPackForShift(town,guard,meal); };
+        check(!pack(),"do not defer critical hunger for a stock purchase");
+        appetite = 0.45;
+        check(pack(),"a guard can buy a pair before hunger during duty");
+        meal.packForShift = pack();
+        const auto ordinary = score(false,1);
+        town.packMeals = true;
+        check(score(false,1)>ordinary,"a feasible stock offer gains priority");
+        meal.travel = 3590;
+        check(!pack(),"leave time to settle before duty");
+        meal.travel = 0;
+        town.s.social.gold[guard] = 5;
+        check(!pack(),"do not budget a household balance for a personal stock purchase");
+        town.s.social.gold[guard] = 8;
+        town.s.social.foodStock[guard] = 1;
+        check(!pack(),"avoid daily excess spoilage if a ration is already carried");
         }
 
         // Compare the same alternatives with different information and obligations.
