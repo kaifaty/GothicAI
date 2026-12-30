@@ -4,19 +4,178 @@
 #include "world/simscheduler.h"
 #include "world/statuseffects.h"
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <limits>
+#include <new>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
 #include <vector>
+
+#if defined(_WIN32)
+#include <malloc.h>
+#endif
+
+#if defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+#    define GOTHIC_MECHANICS_HAS_ASAN 1
+#  endif
+#endif
+#if !defined(GOTHIC_MECHANICS_HAS_ASAN) && defined(__SANITIZE_ADDRESS__)
+#  define GOTHIC_MECHANICS_HAS_ASAN 1
+#endif
+#if !defined(GOTHIC_MECHANICS_HAS_ASAN)
+#  define GOTHIC_MECHANICS_HAS_ASAN 0
+#endif
 
 namespace {
 
-void require(bool ok, const std::string& msg) {
+constexpr bool kCanCountAllocs = (GOTHIC_MECHANICS_HAS_ASAN == 0);
+
+#if !GOTHIC_MECHANICS_HAS_ASAN
+struct AllocTrackerState final {
+  bool     active = false;
+  uint64_t count  = 0;
+  uint64_t bytes  = 0;
+  };
+
+thread_local AllocTrackerState g_allocTracker{};
+
+void* trackedMallocNoThrow(std::size_t size) noexcept {
+  if(size == 0)
+    size = 1;
+  void* p = std::malloc(size);
+  if(p != nullptr && g_allocTracker.active) {
+    ++g_allocTracker.count;
+    g_allocTracker.bytes += uint64_t(size);
+    }
+  return p;
+  }
+
+void* trackedMalloc(std::size_t size) {
+  void* p = trackedMallocNoThrow(size);
+  if(p == nullptr)
+    throw std::bad_alloc();
+  return p;
+  }
+
+void* trackedAlignedMallocNoThrow(std::size_t size, std::align_val_t al) noexcept {
+  if(size == 0)
+    size = 1;
+  const std::size_t align = std::max(static_cast<std::size_t>(al), sizeof(void*));
+  if(size > std::numeric_limits<std::size_t>::max() - align + 1u)
+    return nullptr;
+  const std::size_t padded = ((size + align - 1u) / align) * align;
+#if defined(_WIN32)
+  void* p = _aligned_malloc(padded, align);
+#else
+  void* p = std::aligned_alloc(align, padded);
+#endif
+  if(p != nullptr && g_allocTracker.active) {
+    ++g_allocTracker.count;
+    g_allocTracker.bytes += uint64_t(size);
+    }
+  return p;
+  }
+
+void* trackedAlignedMalloc(std::size_t size, std::align_val_t al) {
+  void* p = trackedAlignedMallocNoThrow(size, al);
+  if(p == nullptr)
+    throw std::bad_alloc();
+  return p;
+  }
+
+void trackedFree(void* ptr) noexcept { std::free(ptr); }
+
+void trackedAlignedFree(void* ptr) noexcept {
+#if defined(_WIN32)
+  _aligned_free(ptr);
+#else
+  std::free(ptr);
+#endif
+  }
+
+struct ScopedAllocCounter final {
+  uint64_t& outCount;
+  uint64_t& outBytes;
+
+  ScopedAllocCounter(uint64_t& countDst, uint64_t& bytesDst) noexcept
+    : outCount(countDst), outBytes(bytesDst) {
+    g_allocTracker.count = 0;
+    g_allocTracker.bytes = 0;
+    std::atomic_signal_fence(std::memory_order_acq_rel);
+    g_allocTracker.active = true;
+    }
+
+  ~ScopedAllocCounter() noexcept {
+    g_allocTracker.active = false;
+    std::atomic_signal_fence(std::memory_order_acq_rel);
+    outCount = g_allocTracker.count;
+    outBytes = g_allocTracker.bytes;
+    }
+
+  ScopedAllocCounter(const ScopedAllocCounter&)            = delete;
+  ScopedAllocCounter& operator=(const ScopedAllocCounter&) = delete;
+  };
+#else
+struct ScopedAllocCounter final {
+  uint64_t& outCount;
+  uint64_t& outBytes;
+
+  ScopedAllocCounter(uint64_t& countDst, uint64_t& bytesDst) noexcept
+    : outCount(countDst), outBytes(bytesDst) {
+    outCount = 0;
+    outBytes = 0;
+    }
+
+  ~ScopedAllocCounter() noexcept = default;
+  ScopedAllocCounter(const ScopedAllocCounter&)            = delete;
+  ScopedAllocCounter& operator=(const ScopedAllocCounter&) = delete;
+  };
+#endif
+
+} // namespace
+
+#if !GOTHIC_MECHANICS_HAS_ASAN
+void* operator new(std::size_t size) { return trackedMalloc(size); }
+void* operator new[](std::size_t size) { return trackedMalloc(size); }
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept { return trackedMallocNoThrow(size); }
+void* operator new[](std::size_t size, const std::nothrow_t&) noexcept { return trackedMallocNoThrow(size); }
+void* operator new(std::size_t size, std::align_val_t al) { return trackedAlignedMalloc(size, al); }
+void* operator new[](std::size_t size, std::align_val_t al) { return trackedAlignedMalloc(size, al); }
+void* operator new(std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept {
+  return trackedAlignedMallocNoThrow(size, al);
+  }
+void* operator new[](std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept {
+  return trackedAlignedMallocNoThrow(size, al);
+  }
+void operator delete(void* ptr) noexcept { trackedFree(ptr); }
+void operator delete[](void* ptr) noexcept { trackedFree(ptr); }
+void operator delete(void* ptr, std::size_t) noexcept { trackedFree(ptr); }
+void operator delete[](void* ptr, std::size_t) noexcept { trackedFree(ptr); }
+void operator delete(void* ptr, const std::nothrow_t&) noexcept { trackedFree(ptr); }
+void operator delete[](void* ptr, const std::nothrow_t&) noexcept { trackedFree(ptr); }
+void operator delete(void* ptr, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete[](void* ptr, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete(void* ptr, std::size_t, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete[](void* ptr, std::size_t, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { trackedAlignedFree(ptr); }
+void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { trackedAlignedFree(ptr); }
+#endif
+
+namespace {
+
+void require(bool ok, std::string_view msg) {
   if(!ok)
-    throw std::runtime_error("mechanics_contract: " + msg);
+    throw std::runtime_error("mechanics_contract: " + std::string(msg));
   }
 
 bool near(float a, float b, float eps = 1e-4f) {
@@ -444,6 +603,431 @@ void testOffScreenFastForward() {
   require(sys.hasStatus(residentA, "aura") && sys.modifiers(residentA).armorFlat == 12, "permanent aura restored");
   }
 
+void testReentrancySwapRemoveAndOverflow() {
+  // A. Re-entrant remove(): onExpire forgets dense index 0 (swap-removing target) + triggers growth/rehash.
+  {
+    WorldScheduler     sched;
+    SimEventBus        bus;
+    StatusEffectSystem sys(sched, bus);
+
+    Npc* actorA = fakeNpc(1);
+    Npc* actorB = fakeNpc(2);
+    Npc* actorC = fakeNpc(3);
+
+    StatusDef filler;
+    filler.id                  = "filler";
+    filler.tags                = StatusTag::Buff;
+    filler.modifiers.armorFlat = 5;
+    sys.registerDef(filler);
+
+    int       expireCalls = 0;
+    StatusDef shield;
+    shield.id                  = "shield";
+    shield.tags                = StatusTag::Buff | StatusTag::Shield;
+    shield.stackPolicy         = StatusStackPolicy::Independent;
+    shield.modifiers.armorFlat = 10;
+    shield.onExpire            = [&](Npc* tgt, uint16_t) {
+      ++expireCalls;
+      if(expireCalls == 1 && tgt == actorC) {
+        // Force actorC (last dense slot) to swap-remove into slot 0, then grow & rehash table.
+        sys.forget(actorA);
+        for(uintptr_t k = 100; k < 140; ++k)
+          sys.apply(fakeNpc(k), "filler", 10);
+        }
+      };
+    sys.registerDef(shield);
+
+    sys.apply(actorA, "filler", 0);
+    sys.apply(actorB, "filler", 0);
+    sys.apply(actorC, "shield", 0);
+    sys.apply(actorC, "shield", 1);
+    require(sys.modifiers(actorC).armorFlat == 20, "two shields before re-entrant remove");
+
+    require(sys.remove(actorC, "shield", 20), "re-entrant remove must succeed");
+    require(expireCalls == 2, "both independent shield instances must expire");
+    require(!sys.hasStatus(actorC, "shield") && sys.modifiers(actorC).armorFlat == 0,
+            "actorC must be empty after re-entrant remove");
+    require(!sys.hasStatus(actorA, "filler"), "actorA forgotten inside callback");
+    require(sys.hasStatus(actorB, "filler") && sys.modifiers(actorB).armorFlat == 5,
+            "actorB must remain intact after swap-remove + rehash");
+    require(sys.activeActorCount() == 41u, "actorB + 40 filler actors must remain active");
+    for(uintptr_t k = 100; k < 140; ++k)
+      require(sys.modifiers(fakeNpc(k)).armorFlat == 5, "all newly added filler actors intact");
+  }
+
+  // B. Re-entrant apply(): dispelByTag onExpire forces swap-remove + rehash + re-applies incoming status.
+  {
+    WorldScheduler     sched;
+    SimEventBus        bus;
+    StatusEffectSystem sys(sched, bus);
+
+    Npc* actorA = fakeNpc(10);
+    Npc* actorB = fakeNpc(11);
+
+    StatusDef filler;
+    filler.id                  = "filler";
+    filler.modifiers.armorFlat = 3;
+    sys.registerDef(filler);
+
+    StatusDef burn;
+    burn.id          = "burn";
+    burn.tags        = StatusTag::Fire;
+    burn.dispelsTags = StatusTag::Frost;
+    burn.stackPolicy = StatusStackPolicy::Stack;
+    burn.maxStacks   = 3;
+    burn.vfx         = "vfx_burn";
+    uint16_t observedApplyStacks = 0;
+    burn.onApply                 = [&](Npc*, uint16_t st, Npc*) { observedApplyStacks = st; };
+    sys.registerDef(burn);
+
+    StatusDef frost;
+    frost.id       = "frost";
+    frost.tags     = StatusTag::Frost;
+    frost.onExpire = [&](Npc* tgt, uint16_t) {
+      sys.forget(actorB);
+      for(uintptr_t k = 200; k < 240; ++k)
+        sys.apply(fakeNpc(k), "filler", 5);
+      // Re-entrantly apply burn before outer apply() finishes.
+      sys.apply(tgt, "burn", 5);
+      };
+    sys.registerDef(frost);
+
+    // Also test visualSink mutating actors during apply() without invalidating curStacks.
+    bool visualMutated = false;
+    sys.setVisualSink([&](Npc*, Npc*, const StatusDef& def, bool isApply) {
+      if(isApply && def.id == "burn" && !visualMutated) {
+        visualMutated = true;
+        for(uintptr_t k = 240; k < 260; ++k)
+          sys.apply(fakeNpc(k), "filler", 6);
+        }
+      });
+
+    sys.apply(actorB, "filler", 0);
+    sys.apply(actorA, "frost", 0);
+    const auto res = sys.apply(actorA, "burn", 10);
+    require(res == StatusEffectSystem::ApplyResult::Stacked,
+            "outer apply must stack onto burn applied inside dispelByTag callback");
+    require(sys.stacks(actorA, "burn") == 2u && observedApplyStacks == 2u,
+            "re-entrant burn apply must report exact stack count 2");
+    require(!sys.hasStatus(actorB, "filler") && sys.activeActorCount() == 61u,
+            "actorA + 60 filler actors must remain active");
+  }
+
+  // C. Re-entrant handleTick / handleExpire / clear() flagSink.
+  {
+    WorldScheduler     sched;
+    SimEventBus        bus;
+    StatusEffectSystem sys(sched, bus);
+
+    Npc* a1 = fakeNpc(30);
+    Npc* a2 = fakeNpc(31);
+
+    StatusDef followUp;
+    followUp.id                  = "afterburn";
+    followUp.modifiers.armorFlat = 7;
+    sys.registerDef(followUp);
+
+    StatusDef dot;
+    dot.id             = "dot";
+    dot.durationMs     = 200;
+    dot.tickIntervalMs = 100;
+    dot.onTick         = [&](Npc*, uint16_t, Npc*) {
+      sys.forget(a2);
+      for(uintptr_t k = 300; k < 320; ++k)
+        sys.apply(fakeNpc(k), "afterburn", 100);
+      };
+    dot.onExpire = [&](Npc* tgt, uint16_t) {
+      sys.apply(tgt, "afterburn", 200);
+      };
+    sys.registerDef(dot);
+
+    sys.apply(a2, "afterburn", 0);
+    sys.apply(a1, "dot", 0);
+    sched.advanceSim(100);
+    require(!sys.hasStatus(a2, "afterburn") && sys.activeActorCount() == 21u,
+            "re-entrant onTick swap-remove + growth");
+    sched.advanceSim(200);
+    require(!sys.hasStatus(a1, "dot") && sys.hasStatus(a1, "afterburn") &&
+                sys.modifiers(a1).armorFlat == 7,
+            "re-entrant onExpire re-applied afterburn cleanly");
+
+    // clear() must detach state before calling flagSink AND must not clobber flags for
+    // another actor re-applied inside an earlier flagSink(target, false) callback.
+    bool sawEmptyInClear = false;
+    bool reappliedA2     = false;
+    bool a2Flag          = false;
+    sys.apply(a2, "afterburn", 205);
+    a2Flag = true;
+    sys.setFlagSink([&](Npc* tgt, bool hasAny) {
+      if(tgt == a2)
+        a2Flag = hasAny;
+      if(!hasAny && tgt == a1 && !reappliedA2) {
+        sawEmptyInClear = (sys.activeActorCount() == 0u && sys.activeInstanceCount() == 0u);
+        reappliedA2     = true;
+        sys.apply(a2, "afterburn", 210);
+        }
+      });
+    sys.clear();
+    require(sawEmptyInClear && reappliedA2, "clear() must detach state before invoking flagSink");
+    require(a2Flag && sys.hasStatus(a2, "afterburn") && sys.activeActorCount() == 1u,
+            "clear() must not clobber flag to false for actor re-applied inside flagSink");
+    sys.setFlagSink({});
+    sys.clear();
+    require(sys.activeActorCount() == 0u && sched.empty(), "final clear leaves system empty");
+  }
+
+  // C2. modifiers() returns by value (survives dense swap-remove & vector reallocation) AND
+  //     retired StatusDef survives nested pruneDefs() / clear() inside active callbacks.
+  {
+    WorldScheduler     sched;
+    SimEventBus        bus;
+    StatusEffectSystem sys(sched, bus);
+
+    Npc* a1 = fakeNpc(40);
+    Npc* a2 = fakeNpc(41);
+
+    bool expiredFired = false;
+    StatusDef legacyDef;
+    legacyDef.id                  = "retired_burn";
+    legacyDef.tags                = StatusTag::Fire;
+    legacyDef.durationMs          = 100;
+    legacyDef.vfx                 = "vfx_old";
+    legacyDef.modifiers.armorFlat = 19;
+    legacyDef.onExpire            = [&](Npc*, uint16_t) { expiredFired = true; };
+    sys.registerDef(legacyDef);
+
+    StatusDef keepDef;
+    keepDef.id                  = "keep_buff";
+    keepDef.modifiers.armorFlat = 4;
+    sys.registerDef(keepDef);
+
+    sys.apply(a1, "retired_burn", 0);
+    sys.apply(a2, "keep_buff", 0);
+
+    // Value returned by modifiers() (even bound to const auto&) must survive swap-remove + reallocation.
+    const auto& savedMods = sys.modifiers(a1);
+    sys.forget(a2);
+    for(uintptr_t k = 400; k < 440; ++k)
+      sys.apply(fakeNpc(k), "keep_buff", 1);
+    require(savedMods.armorFlat == 19, "modifiers() result must stay valid across dense mutation");
+
+    // Retire retired_burn while active on a1, then trigger nested clear() + pruneDefs() in visualSink
+    // during handleExpire before def->onExpire runs (must defer def erasure until callbackDepth == 0).
+    sys.pruneDefs({"keep_buff"});
+    require(sys.findDef("retired_burn") == nullptr, "retired def hidden from findDef");
+    bool nestedPruned = false;
+    sys.setVisualSink([&](Npc*, Npc*, const StatusDef& def, bool isApply) {
+      if(!isApply && def.id == "retired_burn" && !nestedPruned) {
+        nestedPruned = true;
+        sys.clear();
+        sys.pruneDefs({"keep_buff"});
+        }
+      });
+    sched.advanceSim(100);
+    require(nestedPruned && expiredFired,
+            "retired StatusDef must remain alive for onExpire after nested clear/pruneDefs");
+    require(sys.findDef("retired_burn") == nullptr && sys.activeActorCount() == 0u,
+            "deferred retired def sweep completes cleanly after callback exits");
+  }
+
+  // D. SmallInstanceList >2 inline spill (2->4->8->16) + dispelByTag >8 stack overflow + exact order.
+  {
+    WorldScheduler     sched;
+    SimEventBus        bus;
+    StatusEffectSystem sys(sched, bus);
+
+    for(int i = 0; i < 12; ++i) {
+      StatusDef d;
+      d.id                       = "s_" + std::to_string(i);
+      d.tags                     = (i == 3 || i == 9) ? StatusTag::Buff : StatusTag::Debuff;
+      d.stackPolicy              = StatusStackPolicy::Independent;
+      d.modifiers.armorFlat      = i + 1;
+      d.modifiers.moveSpeedScale = (i == 3 || i == 9) ? 1.0f : 0.99f;
+      sys.registerDef(d);
+      }
+
+    Npc* hero = fakeNpc(500);
+    for(int i = 0; i < 12; ++i)
+      require(sys.apply(hero, "s_" + std::to_string(i), uint64_t(i)) ==
+                  StatusEffectSystem::ApplyResult::Applied,
+              "spill apply");
+    require(sys.activeInstanceCount() == 12u, "12 active instances after inline->heap spill");
+    require(sys.modifiers(hero).armorFlat == 78, "sum(1..12) == 78");
+
+    const auto beforeSnap = sys.snapshotFor(hero, 20);
+    require(beforeSnap.size() == 12u, "snapshotFor captures all 12 spilled instances");
+    for(size_t i = 0; i < 12u; ++i)
+      require(beforeSnap[i].statusId == "s_" + std::to_string(i), "exact insertion order preserved");
+
+    std::vector<std::string> dispelledOrder;
+    const auto               sub = bus.subscribeStatus([&](const SimEventBus::StatusChangedEvent& e) {
+      if(e.kind == SimEventBus::StatusChangeKind::Dispelled)
+        dispelledOrder.push_back(std::string(e.statusId));
+      });
+    const size_t dispelled = sys.dispelByTag(hero, StatusTag::Debuff, 30);
+    bus.unsubscribe(sub);
+    require(dispelled == 10u, "dispelByTag >8 overflow must dispel all 10 debuffs");
+    require(dispelledOrder.size() == 10u && dispelledOrder.front() == "s_0" && dispelledOrder.back() == "s_11",
+            "dispelByTag must preserve exact removal order");
+
+    const auto afterSnap = sys.snapshotFor(hero, 30);
+    require(afterSnap.size() == 2u && afterSnap[0].statusId == "s_3" && afterSnap[1].statusId == "s_9",
+            "remaining 2 buffs must preserve exact order");
+    require(sys.modifiers(hero).armorFlat == 14, "remaining armorFlat == 4 + 10");
+  }
+
+  // E. Backward-shift deletion & dense swap-remove stress across 2,000 actors.
+  {
+    WorldScheduler     sched;
+    SimEventBus        bus;
+    StatusEffectSystem sys(sched, bus);
+
+    for(int t = 0; t < 4; ++t) {
+      StatusDef d;
+      d.id                  = "tag_" + std::to_string(t);
+      d.tags                = 1u << uint32_t(t);
+      d.modifiers.armorFlat = (t + 1) * 3;
+      sys.registerDef(d);
+      }
+
+    constexpr size_t N = 2000;
+    for(size_t i = 0; i < N; ++i) {
+      sys.apply(fakeNpc(1000u + i), "tag_" + std::to_string(i % 4u), 0);
+      }
+    require(sys.activeActorCount() == N && sys.activeInstanceCount() == N, "2000 actors inserted");
+
+    // Delete every even actor (1,000 backward-shift + dense swap-removes).
+    for(size_t i = 0; i < N; i += 2)
+      sys.forget(fakeNpc(1000u + i));
+    require(sys.activeActorCount() == N / 2u, "1000 surviving actors after even forget");
+
+    for(size_t i = 0; i < N; ++i) {
+      Npc* n = fakeNpc(1000u + i);
+      if((i % 2u) == 0u) {
+        require(!sys.hasTag(n, 0xFu) && sys.modifiers(n).armorFlat == 0, "forgotten actor must be absent");
+        } else {
+        const int expectedArmor = int((i % 4u) + 1u) * 3;
+        require(sys.modifiers(n).armorFlat == expectedArmor, "surviving actor modifier must remain exact");
+        }
+      }
+
+    // Re-insert 1,000 new actors and remove all 2,000 in coprime stride order.
+    for(size_t i = 0; i < N / 2u; ++i)
+      sys.apply(fakeNpc(5000u + i), "tag_0", 1);
+    require(sys.activeActorCount() == N, "2000 actors after re-insert");
+
+    constexpr size_t Step = 797; // coprime to 1000
+    for(size_t k = 0; k < N / 2u; ++k) {
+      const size_t idx = (k * Step) % (N / 2u);
+      sys.forget(fakeNpc(1000u + idx * 2u + 1u));
+      sys.forget(fakeNpc(5000u + idx));
+      }
+    require(sys.activeActorCount() == 0u && sys.activeInstanceCount() == 0u,
+            "all 2000 actors cleanly removed with zero leaked buckets");
+  }
+  }
+
+void testSteadyStateZeroAllocLifecycle() {
+  WorldScheduler     sched;
+  SimEventBus        bus;
+  StatusEffectSystem sys(sched, bus);
+
+  StatusDef dot;
+  dot.id                       = "poison";
+  dot.tags                     = StatusTag::Debuff | StatusTag::Poison | StatusTag::DoT;
+  dot.stackPolicy              = StatusStackPolicy::Stack;
+  dot.maxStacks                = 3;
+  dot.durationMs               = 1000;
+  dot.tickIntervalMs           = 250;
+  dot.modifiers.hpTickDelta    = -5;
+  dot.modifiers.moveSpeedScale = 0.9f;
+  sys.registerDef(dot);
+
+  StatusDef chill;
+  chill.id          = "chill";
+  chill.tags        = StatusTag::Debuff | StatusTag::Frost;
+  chill.stackPolicy = StatusStackPolicy::Refresh;
+  chill.durationMs  = 1000;
+  sys.registerDef(chill);
+
+  uint64_t ticks = 0;
+  sys.setTickSink([&](Npc*, int32_t, int32_t, Npc*) { ++ticks; });
+  sys.setFlagSink([](Npc*, bool) {});
+
+  constexpr size_t WaveN = 256;
+  auto runWave = [&](uintptr_t baseId, uint64_t t0) {
+    // 2 concurrent statuses per actor (<= SmallInstanceList::InlineCap = 2) -> 0 steady-state allocs.
+    for(size_t i = 0; i < WaveN; ++i) {
+      Npc* n = fakeNpc(baseId + i);
+      sys.apply(n, "poison", t0);
+      sys.apply(n, "poison", t0 + 1); // Stack (single-probe fast path)
+      sys.apply(n, "chill", t0 + 2);
+      }
+    sched.advanceSim(t0 + 600);
+    for(size_t i = 0; i < WaveN; ++i) {
+      Npc* n = fakeNpc(baseId + i);
+      require(sys.dispelByTag(n, StatusTag::Frost, t0 + 600) == 1u, "steady dispel chill");
+      }
+    sched.advanceSim(t0 + 1200);
+    require(sys.activeActorCount() == 0u && sys.activeInstanceCount() == 0u && sched.empty(),
+            "wave drained cleanly");
+    };
+
+  // Wave 1 warms up dense actor storage, open-addressed buckets, and WorldScheduler slots.
+  runWave(10000u, 0u);
+  const uint64_t ticksAfterWarmup = ticks;
+
+  // Wave 2 on 256 brand-new NPC pointers must perform 0 heap allocations.
+  uint64_t allocs = 0, bytes = 0;
+  {
+    ScopedAllocCounter c(allocs, bytes);
+    runWave(20000u, 5000u);
+  }
+  require(ticks > ticksAfterWarmup, "steady wave fired periodic ticks");
+  std::printf("Steady-state 256-actor status lifecycle (2 statuses/actor, apply+stack+tick+dispel+expire): "
+              "allocs=%llu, bytes=%llu\n",
+              static_cast<unsigned long long>(allocs), static_cast<unsigned long long>(bytes));
+  if constexpr(kCanCountAllocs)
+    require(allocs == 0u && bytes == 0u, "steady-state status lifecycle must be 0-alloc");
+
+  // Also measure exact heap allocations/bytes on fresh 256-actor fill at 1, 2, and 4 concurrent statuses.
+  auto measureHeap = [&](size_t statusesPerActor) -> std::pair<uint64_t, uint64_t> {
+    WorldScheduler     mSched;
+    SimEventBus        mBus;
+    StatusEffectSystem mSys(mSched, mBus);
+    std::vector<std::string> ids;
+    ids.reserve(statusesPerActor);
+    for(size_t k = 0; k < statusesPerActor; ++k) {
+      ids.push_back("m_" + std::to_string(k));
+      StatusDef d;
+      d.id          = ids.back();
+      d.stackPolicy = StatusStackPolicy::Independent;
+      mSys.registerDef(d);
+      }
+    constexpr size_t Count = 256;
+    uint64_t         mAllocs = 0, mBytes = 0;
+    {
+      ScopedAllocCounter c(mAllocs, mBytes);
+      for(size_t i = 0; i < Count; ++i) {
+        Npc* n = fakeNpc(30000u + i);
+        for(size_t k = 0; k < statusesPerActor; ++k)
+          mSys.apply(n, ids[k], 0u);
+        }
+    }
+    return {mAllocs, mBytes / Count};
+    };
+  if constexpr(kCanCountAllocs) {
+    const auto [a1, b1] = measureHeap(1);
+    const auto [a2, b2] = measureHeap(2);
+    const auto [a4, b4] = measureHeap(4);
+    std::printf("StatusEffectSystem cold 256-actor fill: 1-fx=%llu allocs (%llu B/npc), "
+                "2-fx=%llu allocs (%llu B/npc), 4-fx=%llu allocs (%llu B/npc)\n",
+                static_cast<unsigned long long>(a1), static_cast<unsigned long long>(b1),
+                static_cast<unsigned long long>(a2), static_cast<unsigned long long>(b2),
+                static_cast<unsigned long long>(a4), static_cast<unsigned long long>(b4));
+    }
+  }
+
 } // namespace
 
 int main() {
@@ -453,6 +1037,8 @@ int main() {
     testScale100kUnaffectedPlus1kActive();
     testSnapshotAndRestore();
     testOffScreenFastForward();
+    testReentrancySwapRemoveAndOverflow();
+    testSteadyStateZeroAllocLifecycle();
     std::printf("Mechanics contracts passed\n");
     return 0;
     }

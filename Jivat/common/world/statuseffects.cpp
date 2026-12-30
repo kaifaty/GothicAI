@@ -8,6 +8,16 @@
 namespace {
 const StatusModifiers IdentityModifiers{};
 
+size_t hashNpcPtr(const Npc* ptr) noexcept {
+  uint64_t x = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ptr));
+  x ^= x >> 30;
+  x *= 0xbf58476d1ce4e5b9ull;
+  x ^= x >> 27;
+  x *= 0x94d049bb133111ebull;
+  x ^= x >> 31;
+  return static_cast<size_t>(x);
+  }
+
 bool ieqAscii(std::string_view a, std::string_view b) noexcept {
   if(a.size()!=b.size())
     return false;
@@ -110,10 +120,35 @@ bool StatusEffectSystem::registerDef(StatusDef def) {
   return true;
   }
 
+void StatusEffectSystem::sweepRetiredDefs() noexcept {
+  retiredPrunePending = false;
+  for(auto it = defs.begin(); it != defs.end(); ) {
+    if(!it->second.retired) {
+      ++it;
+      continue;
+      }
+    const StatusDef* ptr  = &it->second.def;
+    bool             live = false;
+    for(const auto& state : actors) {
+      for(const auto& inst : state.instances) {
+        if(inst.def == ptr) {
+          live = true;
+          break;
+          }
+        }
+      if(live)
+        break;
+      }
+    if(live)
+      ++it;
+    else
+      it = defs.erase(it);
+    }
+  }
+
 void StatusEffectSystem::pruneDefs(const std::unordered_set<std::string>& keepIds) {
   std::unordered_set<const StatusDef*> liveDefs;
-  for(const auto& [actor, state] : actors) {
-    (void)actor;
+  for(const auto& state : actors) {
     for(const auto& inst : state.instances)
       if(inst.def != nullptr)
         liveDefs.insert(inst.def);
@@ -124,8 +159,10 @@ void StatusEffectSystem::pruneDefs(const std::unordered_set<std::string>& keepId
       ++it;
       continue;
       }
-    if(liveDefs.count(&it->second.def) != 0) {
+    if(callbackDepth > 0u || liveDefs.count(&it->second.def) != 0) {
       it->second.retired = true;
+      if(callbackDepth > 0u)
+        retiredPrunePending = true;
       ++it;
       } else {
       it = defs.erase(it);
@@ -155,6 +192,101 @@ void StatusEffectSystem::dispatchTick(void* ctx, void* arg0, uint64_t arg1) {
 
 void StatusEffectSystem::dispatchExpire(void* ctx, void* arg0, uint64_t arg1) {
   static_cast<StatusEffectSystem*>(ctx)->handleExpire(static_cast<Npc*>(arg0),arg1);
+  }
+
+uint32_t StatusEffectSystem::findActorIndex(const Npc* target) const noexcept {
+  if(target == nullptr || actorBuckets.empty())
+    return InvalidActorIndex;
+  const size_t mask = actorBuckets.size() - 1u;
+  size_t       pos  = hashNpcPtr(target) & mask;
+  for(;;) {
+    const auto& b = actorBuckets[pos];
+    if(b.key == target)
+      return b.denseIdx;
+    if(b.key == nullptr)
+      return InvalidActorIndex;
+    pos = (pos + 1u) & mask;
+    }
+  }
+
+void StatusEffectSystem::rehashActors(size_t minBuckets) {
+  size_t cap = 16u;
+  while(cap < minBuckets) {
+    if(cap > std::numeric_limits<size_t>::max() / 2u)
+      throw std::bad_alloc();
+    cap <<= 1u;
+    }
+  std::vector<ActorBucket> next(cap);
+  const size_t             mask = cap - 1u;
+  for(uint32_t i = 0; i < uint32_t(actors.size()); ++i) {
+    Npc*   key = actors[i].target;
+    size_t pos = hashNpcPtr(key) & mask;
+    while(next[pos].key != nullptr)
+      pos = (pos + 1u) & mask;
+    next[pos] = ActorBucket{key, i};
+    }
+  actorBuckets = std::move(next);
+  }
+
+uint32_t StatusEffectSystem::ensureActorIndex(Npc* target) {
+  const uint32_t existing = findActorIndex(target);
+  if(existing != InvalidActorIndex)
+    return existing;
+  if(actors.size() >= size_t(InvalidActorIndex))
+    throw std::bad_alloc();
+  const bool needGrow =
+      actorBuckets.empty() ||
+      actors.size() >= std::numeric_limits<size_t>::max() / 10u ||
+      actorBuckets.size() > std::numeric_limits<size_t>::max() / 10u ||
+      (actors.size() + 1u) * 10u > actorBuckets.size() * 7u;
+  if(needGrow) {
+    if(!actorBuckets.empty() && actorBuckets.size() > std::numeric_limits<size_t>::max() / 2u)
+      throw std::bad_alloc();
+    const size_t targetCap = actorBuckets.empty() ? 16u : (actorBuckets.size() * 2u);
+    rehashActors(targetCap);
+    }
+  const uint32_t newIdx = uint32_t(actors.size());
+  actors.emplace_back();
+  actors.back().target = target;
+
+  const size_t mask = actorBuckets.size() - 1u;
+  size_t       pos  = hashNpcPtr(target) & mask;
+  while(actorBuckets[pos].key != nullptr)
+    pos = (pos + 1u) & mask;
+  actorBuckets[pos] = ActorBucket{target, newIdx};
+  return newIdx;
+  }
+
+void StatusEffectSystem::eraseActorAt(uint32_t idx) noexcept {
+  Npc* const   removedKey = actors[idx].target;
+  const size_t mask       = actorBuckets.size() - 1u;
+
+  size_t pos = hashNpcPtr(removedKey) & mask;
+  while(actorBuckets[pos].key != removedKey)
+    pos = (pos + 1u) & mask;
+
+  size_t hole = pos;
+  size_t cur  = (hole + 1u) & mask;
+  while(actorBuckets[cur].key != nullptr) {
+    const size_t home = hashNpcPtr(actorBuckets[cur].key) & mask;
+    if(((hole - home) & mask) < ((cur - home) & mask)) {
+      actorBuckets[hole] = actorBuckets[cur];
+      hole = cur;
+      }
+    cur = (cur + 1u) & mask;
+    }
+  actorBuckets[hole] = ActorBucket{};
+
+  const uint32_t lastIdx = uint32_t(actors.size() - 1u);
+  if(idx != lastIdx) {
+    actors[idx] = std::move(actors[lastIdx]);
+    Npc* const movedKey = actors[idx].target;
+    size_t     mpos     = hashNpcPtr(movedKey) & mask;
+    while(actorBuckets[mpos].key != movedKey)
+      mpos = (mpos + 1u) & mask;
+    actorBuckets[mpos].denseIdx = idx;
+    }
+  actors.pop_back();
   }
 
 void StatusEffectSystem::scheduleInstanceTimers(Npc* target, ActiveInstance& inst, uint64_t nowSimMs,
@@ -204,17 +336,22 @@ void StatusEffectSystem::recomputeActor(Npc* target, ActorState& state) {
   state.cached       = agg;
   state.combinedTags = tags;
   state.controlFlags = cFlags;
-  if(flagSink)
-    flagSink(target,!state.instances.empty());
+  const bool hasAny  = !state.instances.empty();
+  if(flagSink) {
+    CallbackGuard guard(*this);
+    flagSink(target,hasAny);
+    }
   }
 
 void StatusEffectSystem::eraseActorIfEmpty(Npc* target) {
-  auto it = actors.find(target);
-  if(it==actors.end() || !it->second.instances.empty())
+  const uint32_t idx = findActorIndex(target);
+  if(idx==InvalidActorIndex || !actors[idx].instances.empty())
     return;
-  actors.erase(it);
-  if(flagSink)
+  eraseActorAt(idx);
+  if(flagSink) {
+    CallbackGuard guard(*this);
     flagSink(target,false);
+    }
   }
 
 StatusEffectSystem::ApplyResult StatusEffectSystem::apply(Npc* target, std::string_view id, uint64_t nowSimMs,
@@ -229,17 +366,23 @@ StatusEffectSystem::ApplyResult StatusEffectSystem::apply(Npc* target, std::stri
   if(isGuildImmune(*def, target, bool(flagSink)))
     return ApplyResult::Blocked;
 
-  if(def->blockedByTags!=0 && hasTag(target,def->blockedByTags))
-    return ApplyResult::Blocked;
-
-  if(def->dispelsTags!=0)
-    dispelByTag(target,def->dispelsTags,nowSimMs);
+  CallbackGuard guard(*this);
+  uint32_t idx = findActorIndex(target);
+  if(idx!=InvalidActorIndex) {
+    if(def->blockedByTags!=0 && (actors[idx].combinedTags & def->blockedByTags)!=0)
+      return ApplyResult::Blocked;
+    if(def->dispelsTags!=0 && (actors[idx].combinedTags & def->dispelsTags)!=0) {
+      dispelByTag(target,def->dispelsTags,nowSimMs);
+      // Callbacks inside dispelByTag may mutate actors (rehash or swap-remove); re-lookup by target.
+      idx = findActorIndex(target);
+      }
+    }
 
   const uint64_t duration  = durationOverrideMs>0 ? durationOverrideMs : def->durationMs;
   const float    magnitude = magnitudeOverride>=0.f ? magnitudeOverride : def->magnitude;
-  auto&          state     = actors[target];
 
-  if(def->stackPolicy!=StatusStackPolicy::Independent) {
+  if(idx!=InvalidActorIndex && def->stackPolicy!=StatusStackPolicy::Independent) {
+    auto& state = actors[idx];
     for(auto& inst:state.instances) {
       if(inst.def!=def)
         continue;
@@ -248,40 +391,47 @@ StatusEffectSystem::ApplyResult StatusEffectSystem::apply(Npc* target, std::stri
           return ApplyResult::Blocked;
         inst.magnitude = magnitude;
         inst.source    = source;
+        const uint16_t curStacks = inst.stacks;
         scheduleInstanceTimers(target,inst,nowSimMs,duration);
         recomputeActor(target,state);
         assignFleeSource(*def,target,source,bool(flagSink));
         if(visualSink && (!def->vfx.empty() || !def->sfx.empty()))
           visualSink(target,source,*def,true);
-        emitStatus(target,source,*def,inst.stacks,SimEventBus::StatusChangeKind::Replaced,nowSimMs);
+        emitStatus(target,source,*def,curStacks,SimEventBus::StatusChangeKind::Replaced,nowSimMs);
         if(def->onApply)
-          def->onApply(target,inst.stacks,source);
+          def->onApply(target,curStacks,source);
         return ApplyResult::Replaced;
         }
       if(def->stackPolicy==StatusStackPolicy::Stack && inst.stacks<def->maxStacks) {
         ++inst.stacks;
         inst.source    = source;
         inst.magnitude = std::max(inst.magnitude,magnitude);
+        const uint16_t curStacks = inst.stacks;
         scheduleInstanceTimers(target,inst,nowSimMs,duration);
         recomputeActor(target,state);
         assignFleeSource(*def,target,source,bool(flagSink));
-        emitStatus(target,source,*def,inst.stacks,SimEventBus::StatusChangeKind::Stacked,nowSimMs);
+        emitStatus(target,source,*def,curStacks,SimEventBus::StatusChangeKind::Stacked,nowSimMs);
         if(def->onApply)
-          def->onApply(target,inst.stacks,source);
+          def->onApply(target,curStacks,source);
         return ApplyResult::Stacked;
         }
       // Refresh (or Stack already at maxStacks)
       inst.source    = source;
       inst.magnitude = std::max(inst.magnitude,magnitude);
+      const uint16_t curStacks = inst.stacks;
       scheduleInstanceTimers(target,inst,nowSimMs,duration);
       recomputeActor(target,state);
       assignFleeSource(*def,target,source,bool(flagSink));
-      emitStatus(target,source,*def,inst.stacks,SimEventBus::StatusChangeKind::Refreshed,nowSimMs);
+      emitStatus(target,source,*def,curStacks,SimEventBus::StatusChangeKind::Refreshed,nowSimMs);
       if(def->onApply)
-        def->onApply(target,inst.stacks,source);
+        def->onApply(target,curStacks,source);
       return ApplyResult::Refreshed;
       }
     }
+
+  if(idx==InvalidActorIndex)
+    idx = ensureActorIndex(target);
+  auto& state = actors[idx];
 
   ActiveInstance inst{};
   inst.instanceId = nextInstanceId++;
@@ -303,29 +453,31 @@ StatusEffectSystem::ApplyResult StatusEffectSystem::apply(Npc* target, std::stri
   }
 
 bool StatusEffectSystem::remove(Npc* target, std::string_view id, uint64_t nowSimMs) {
-  auto it = actors.find(target);
-  if(it==actors.end())
+  uint32_t idx = findActorIndex(target);
+  if(idx==InvalidActorIndex)
     return false;
+  CallbackGuard guard(*this);
   bool removedAny = false;
-  for(size_t i=0; i<it->second.instances.size(); ) {
-    if(it->second.instances[i].def->id==id) {
-      const StatusDef* def    = it->second.instances[i].def;
-      const uint16_t   stacks = it->second.instances[i].stacks;
-      Npc*             source = it->second.instances[i].source;
-      cancelInstanceTimers(it->second.instances[i]);
-      it->second.instances.erase(it->second.instances.begin() + ptrdiff_t(i));
+  for(size_t i=0; i<actors[idx].instances.size(); ) {
+    if(actors[idx].instances[i].def->id==id) {
+      auto&            inst   = actors[idx].instances[i];
+      const StatusDef* def    = inst.def;
+      const uint16_t   stacks = inst.stacks;
+      Npc*             source = inst.source;
+      cancelInstanceTimers(inst);
+      actors[idx].instances.eraseAt(i);
       if(totalInstances>0)
         --totalInstances;
       removedAny = true;
-      recomputeActor(target,it->second);
+      recomputeActor(target,actors[idx]);
       if(visualSink && (!def->vfx.empty() || !def->sfx.empty()))
         visualSink(target,source,*def,false);
       emitStatus(target,source,*def,stacks,SimEventBus::StatusChangeKind::Dispelled,nowSimMs);
       if(def->onExpire)
         def->onExpire(target,stacks);
-      // Callback may have mutated actors map; re-fetch iterator safely.
-      it = actors.find(target);
-      if(it==actors.end())
+      // Callback may have mutated actors (swap-remove or rehash); re-lookup by target safely.
+      idx = findActorIndex(target);
+      if(idx==InvalidActorIndex)
         return true;
       continue;
       }
@@ -338,81 +490,133 @@ bool StatusEffectSystem::remove(Npc* target, std::string_view id, uint64_t nowSi
 size_t StatusEffectSystem::dispelByTag(Npc* target, uint32_t tagMask, uint64_t nowSimMs) {
   if(tagMask==0)
     return 0;
-  auto it = actors.find(target);
-  if(it==actors.end() || (it->second.combinedTags & tagMask)==0)
+  const uint32_t idx = findActorIndex(target);
+  if(idx==InvalidActorIndex || (actors[idx].combinedTags & tagMask)==0)
     return 0;
-  struct Removed {
-    const StatusDef* def = nullptr;
+  CallbackGuard guard(*this);
+  struct Removed final {
+    const StatusDef* def    = nullptr;
     Npc*             source = nullptr;
     uint16_t         stacks = 0;
     };
-  std::vector<Removed> removed;
-  auto& instances = it->second.instances;
-  for(size_t i=0; i<instances.size(); ) {
-    if((instances[i].def->tags & tagMask)!=0) {
-      removed.push_back({instances[i].def,instances[i].source,instances[i].stacks});
-      cancelInstanceTimers(instances[i]);
-      instances.erase(instances.begin() + ptrdiff_t(i));
+  constexpr size_t StackCap = 8;
+  std::array<Removed, StackCap> stackRemoved{};
+  size_t                        stackCount = 0;
+  std::vector<Removed>          heapRemoved;
+
+  auto pushRemoved = [&](const Removed& r) {
+    if(heapRemoved.empty()) {
+      if(stackCount < StackCap) {
+        stackRemoved[stackCount++] = r;
+        } else {
+        heapRemoved.reserve(StackCap * 2u);
+        heapRemoved.insert(heapRemoved.end(), stackRemoved.begin(), stackRemoved.end());
+        heapRemoved.push_back(r);
+        }
+      } else {
+      heapRemoved.push_back(r);
+      }
+    };
+
+  auto&        instances = actors[idx].instances;
+  size_t       write     = 0;
+  const size_t n         = instances.size();
+  for(size_t read = 0; read < n; ++read) {
+    auto& cur = instances[read];
+    if((cur.def->tags & tagMask)!=0) {
+      pushRemoved(Removed{cur.def, cur.source, cur.stacks});
+      cancelInstanceTimers(cur);
       if(totalInstances>0)
         --totalInstances;
       } else {
-      ++i;
+      if(write != read)
+        instances[write] = cur;
+      ++write;
       }
     }
-  if(removed.empty())
+  const size_t removedCount = heapRemoved.empty() ? stackCount : heapRemoved.size();
+  if(removedCount==0)
     return 0;
-  recomputeActor(target,it->second);
+  instances.truncate(write);
+
+  recomputeActor(target,actors[idx]);
   eraseActorIfEmpty(target);
-  for(const auto& r:removed) {
+
+  const Removed* remData = heapRemoved.empty() ? stackRemoved.data() : heapRemoved.data();
+  for(size_t i = 0; i < removedCount; ++i) {
+    const auto& r = remData[i];
     if(visualSink && (!r.def->vfx.empty() || !r.def->sfx.empty()))
       visualSink(target,r.source,*r.def,false);
     emitStatus(target,r.source,*r.def,r.stacks,SimEventBus::StatusChangeKind::Dispelled,nowSimMs);
     if(r.def->onExpire)
       r.def->onExpire(target,r.stacks);
     }
-  return removed.size();
+  return removedCount;
   }
 
 void StatusEffectSystem::forget(Npc* target) {
-  auto it = actors.find(target);
-  if(it==actors.end())
+  const uint32_t idx = findActorIndex(target);
+  if(idx==InvalidActorIndex)
     return;
-  for(auto& inst:it->second.instances) {
+  for(auto& inst:actors[idx].instances) {
     cancelInstanceTimers(inst);
     if(totalInstances>0)
       --totalInstances;
     }
-  actors.erase(it);
-  if(flagSink)
+  eraseActorAt(idx);
+  if(flagSink) {
+    CallbackGuard guard(*this);
     flagSink(target,false);
+    }
   }
 
 void StatusEffectSystem::clear() {
-  for(auto& [target, state]:actors) {
+  for(auto& state:actors) {
     for(auto& inst:state.instances)
       cancelInstanceTimers(inst);
-    if(flagSink)
-      flagSink(target,false);
     }
+  auto oldActors = std::move(actors);
   actors.clear();
-  for(auto it = defs.begin(); it != defs.end(); ) {
-    if(it->second.retired)
-      it = defs.erase(it);
-    else
-      ++it;
-    }
+  actorBuckets.clear();
   totalInstances = 0;
+  if(callbackDepth > 0u) {
+    for(const auto& [key, slot] : defs) {
+      (void)key;
+      if(slot.retired) {
+        retiredPrunePending = true;
+        break;
+        }
+      }
+    } else {
+    for(auto it = defs.begin(); it != defs.end(); ) {
+      if(it->second.retired)
+        it = defs.erase(it);
+      else
+        ++it;
+      }
+    }
+  if(flagSink) {
+    CallbackGuard guard(*this);
+    for(const auto& state:oldActors) {
+      if(!flagSink)
+        break;
+      // Skip clobbering flag to false if an earlier flagSink callback re-applied a status to this actor.
+      if(findActorIndex(state.target) == InvalidActorIndex)
+        flagSink(state.target,false);
+      }
+    }
   }
 
 void StatusEffectSystem::handleTick(Npc* target, uint64_t instanceId) {
-  auto it = actors.find(target);
-  if(it==actors.end())
+  const uint32_t idx = findActorIndex(target);
+  if(idx==InvalidActorIndex)
     return;
+  CallbackGuard guard(*this);
   const StatusDef* def    = nullptr;
   Npc*             source = nullptr;
   uint16_t         stacks = 0;
   uint64_t         firedAt = 0;
-  for(auto& inst:it->second.instances) {
+  for(auto& inst:actors[idx].instances) {
     if(inst.instanceId==instanceId) {
       def     = inst.def;
       source  = inst.source;
@@ -435,10 +639,11 @@ void StatusEffectSystem::handleTick(Npc* target, uint64_t instanceId) {
   }
 
 void StatusEffectSystem::handleExpire(Npc* target, uint64_t instanceId) {
-  auto it = actors.find(target);
-  if(it==actors.end())
+  const uint32_t idx = findActorIndex(target);
+  if(idx==InvalidActorIndex)
     return;
-  auto& instances = it->second.instances;
+  CallbackGuard guard(*this);
+  auto& instances = actors[idx].instances;
   for(size_t i=0; i<instances.size(); ++i) {
     if(instances[i].instanceId!=instanceId)
       continue;
@@ -448,10 +653,10 @@ void StatusEffectSystem::handleExpire(Npc* target, uint64_t instanceId) {
     const uint64_t   atMs   = instances[i].expiresAtMs;
     instances[i].expireHandle = {};
     cancelInstanceTimers(instances[i]);
-    instances.erase(instances.begin() + ptrdiff_t(i));
+    instances.eraseAt(i);
     if(totalInstances>0)
       --totalInstances;
-    recomputeActor(target,it->second);
+    recomputeActor(target,actors[idx]);
     eraseActorIfEmpty(target);
     if(visualSink && (!def->vfx.empty() || !def->sfx.empty()))
       visualSink(target,source,*def,false);
@@ -463,10 +668,10 @@ void StatusEffectSystem::handleExpire(Npc* target, uint64_t instanceId) {
   }
 
 bool StatusEffectSystem::hasStatus(const Npc* target, std::string_view id) const {
-  auto it = actors.find(const_cast<Npc*>(target));
-  if(it==actors.end())
+  const uint32_t idx = findActorIndex(target);
+  if(idx==InvalidActorIndex)
     return false;
-  for(const auto& inst:it->second.instances)
+  for(const auto& inst:actors[idx].instances)
     if(inst.def->id==id)
       return true;
   return false;
@@ -475,13 +680,13 @@ bool StatusEffectSystem::hasStatus(const Npc* target, std::string_view id) const
 bool StatusEffectSystem::hasTag(const Npc* target, uint32_t tagMask) const {
   if(tagMask==0)
     return false;
-  auto it = actors.find(const_cast<Npc*>(target));
-  return it!=actors.end() && (it->second.combinedTags & tagMask)!=0;
+  const uint32_t idx = findActorIndex(target);
+  return idx!=InvalidActorIndex && (actors[idx].combinedTags & tagMask)!=0;
   }
 
 uint32_t StatusEffectSystem::controlFlags(const Npc* target) const noexcept {
-  auto it = actors.find(const_cast<Npc*>(target));
-  return it!=actors.end() ? it->second.controlFlags : 0u;
+  const uint32_t idx = findActorIndex(target);
+  return idx!=InvalidActorIndex ? actors[idx].controlFlags : 0u;
   }
 
 bool StatusEffectSystem::hasControlFlag(const Npc* target, uint32_t mask) const noexcept {
@@ -491,19 +696,19 @@ bool StatusEffectSystem::hasControlFlag(const Npc* target, uint32_t mask) const 
   }
 
 uint16_t StatusEffectSystem::stacks(const Npc* target, std::string_view id) const {
-  auto it = actors.find(const_cast<Npc*>(target));
-  if(it==actors.end())
+  const uint32_t idx = findActorIndex(target);
+  if(idx==InvalidActorIndex)
     return 0;
   uint16_t total = 0;
-  for(const auto& inst:it->second.instances)
+  for(const auto& inst:actors[idx].instances)
     if(inst.def->id==id)
       total = uint16_t(total + inst.stacks);
   return total;
   }
 
-const StatusModifiers& StatusEffectSystem::modifiers(const Npc* target) const noexcept {
-  auto it = actors.find(const_cast<Npc*>(target));
-  return it!=actors.end() ? it->second.cached : IdentityModifiers;
+StatusModifiers StatusEffectSystem::modifiers(const Npc* target) const noexcept {
+  const uint32_t idx = findActorIndex(target);
+  return idx!=InvalidActorIndex ? actors[idx].cached : IdentityModifiers;
   }
 
 std::vector<StatusEffectSystem::SavedInstance> StatusEffectSystem::snapshot(uint64_t nowSimMs) const {
@@ -513,10 +718,10 @@ std::vector<StatusEffectSystem::SavedInstance> StatusEffectSystem::snapshot(uint
     };
   std::vector<Ordered> ordered;
   ordered.reserve(totalInstances);
-  for(const auto& [target, state]:actors) {
+  for(const auto& state:actors) {
     for(const auto& inst:state.instances) {
       SavedInstance s;
-      s.target    = target;
+      s.target    = state.target;
       s.source    = inst.source;
       s.statusId  = inst.def->id;
       s.stacks    = inst.stacks;
@@ -542,11 +747,11 @@ std::vector<StatusEffectSystem::SavedInstance> StatusEffectSystem::snapshotFor(c
   std::vector<SavedInstance> out;
   if(target==nullptr)
     return out;
-  auto it = actors.find(const_cast<Npc*>(target));
-  if(it==actors.end() || it->second.instances.empty())
+  const uint32_t idx = findActorIndex(target);
+  if(idx==InvalidActorIndex || actors[idx].instances.empty())
     return out;
-  out.reserve(it->second.instances.size());
-  for(const auto& inst:it->second.instances) {
+  out.reserve(actors[idx].instances.size());
+  for(const auto& inst:actors[idx].instances) {
     SavedInstance s;
     s.target    = const_cast<Npc*>(target);
     s.source    = inst.source;
@@ -576,7 +781,8 @@ bool StatusEffectSystem::restore(const SavedInstance& rec, uint64_t nowSimMs) {
   inst.source     = rec.source;
   inst.stacks     = std::clamp<uint16_t>(rec.stacks,uint16_t(1),def->maxStacks);
   inst.magnitude  = rec.magnitude;
-  auto& state     = actors[rec.target];
+  const uint32_t idx = ensureActorIndex(rec.target);
+  auto&          state = actors[idx];
   state.instances.push_back(inst);
   ++totalInstances;
   const uint64_t duration = rec.remainingMs>0 ? rec.remainingMs : (def->durationMs>0 ? uint64_t(1) : uint64_t(0));
