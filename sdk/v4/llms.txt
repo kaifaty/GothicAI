@@ -6,6 +6,7 @@
 > - Luau type definitions (for `luau-analyze --defs=...`): `sdk/v4/gothic_sdk.d.luau`
 > - Auto-generated live-runtime API reference: `sdk/v4/api.md`
 > - 51 Draft 2020-12 JSON Schemas (enforced by `gothic-mod validate`): `sdk/v4/schemas/index.json`
+> - Native regional world preparation and three-region example: `sdk/v4/regions.md` (`content-convert cook-regions`)
 > - Reference mods & standalone games: `mods/examples/{ember_smithing,guild_renown,forge_trial,ember_combat,empty_game,ashvale_demo}`
 > - Community catalog registry: `mods/community-catalog.json`
 

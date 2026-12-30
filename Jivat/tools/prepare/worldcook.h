@@ -3,6 +3,7 @@
 // Cooked binary chunks (.wcb, Jivat/common/worldchunkbinary.h), the set's index (chunks.wci,
 // worldchunkindex.h) and its world cloth bundle (cloth.wcl, physics/worldclothbundle.h) from the converter:
 //   cook-world <world dir> [--content <override world dir>] [--out <dir>]
+//   cook-regions <worlds dir> [--content <override worlds dir>] --out <separate dir>
 //   verify-cooked-world <world dir> [--content <dir>] [--out <dir>]
 //   time-world <world dir> [--content <dir>] [--out <dir>]
 // The game's per-cell reader takes a cell from its .wcb beside the GLB (worldchunkcookedsource.h); time-world

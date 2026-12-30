@@ -118,7 +118,7 @@ endif()
 # sources
 file(GLOB_RECURSE JIVAT_SOURCES "common/*.h" "common/*.cpp")
 list(APPEND JIVAT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/content/native/common/game/definitions/nativebasecatalog.cpp")
-foreach(source worldchunksruntime worldchunkbinary worldchunkindex worldchunkcook worldchunkassemble
+foreach(source worldregionlayout worldchunksruntime worldchunkbinary worldchunkindex worldchunkcook worldchunkassemble
                worldchunkcookedsource worldchunkcatalogue worldfartilebundle worldfartilebuild
                physics/worldcloth physics/worldclothbundle physics/worldcollisionmesh physics/worldcollisionbundle
                physics/worldcollisionbuild worldentitiesauthored dmusic/dxmusicsource)
