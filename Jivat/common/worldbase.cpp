@@ -242,14 +242,13 @@ WorldRegions::WorldRegions(std::string_view defaults,std::string_view connection
   const auto groups=regionalData("regional-npcs.json",defaults);
   if(!groups.IsArray()) throw std::runtime_error("Expected regional NPC groups");
   std::unordered_set<std::string> seen;
-  const auto addGroup=[&](const rapidjson::Value& group,bool addonOnly) {
+  for(const auto& group:groups.GetArray()) {
     if(!group.IsObject() || !group.HasMember("variants") || !group["variants"].IsArray() ||
        group["variants"].Size()<2 || !group.HasMember("routine") || !group["routine"].IsString())
       throw std::runtime_error("Invalid regional NPC identity group");
     if(group.HasMember("addon") && !group["addon"].IsBool())
       throw std::runtime_error("Invalid regional NPC addon flag");
     const bool addonGroup=group.HasMember("addon") && group["addon"].GetBool();
-    if(addonOnly && !addonGroup) return;
     const std::string_view policy(group["routine"].GetString(),group["routine"].GetStringLength());
     if(policy!="requested" && policy!="keep")
       throw std::runtime_error("Unknown regional routine policy");
@@ -261,20 +260,6 @@ WorldRegions::WorldRegions(std::string_view defaults,std::string_view connection
         throw std::runtime_error("Invalid or duplicate regional NPC variant");
       identity.variants.emplace_back(id.GetString(),id.GetStringLength());
       }
-    };
-  bool hasAddonPolicy=false;
-  for(const auto& group:groups.GetArray()) {
-    addGroup(group,false);
-    hasAddonPolicy|=group.HasMember("addon");
-    }
-  // Old pass overrides predate the island. Preserve their groups and add
-  // only the missing island identities from the package.
-  if(!hasAddonPolicy) {
-    rapidjson::Document stockGroups;
-    stockGroups.Parse(defaults.data(),defaults.size());
-    if(!stockGroups.IsArray()) throw std::runtime_error("Expected stock regional NPC groups");
-    for(const auto& group:stockGroups.GetArray())
-      addGroup(group,true);
     }
 
   const auto indexRegion=[](const Region& r,auto& cells) {

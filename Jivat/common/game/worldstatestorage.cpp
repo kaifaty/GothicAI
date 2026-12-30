@@ -1,5 +1,6 @@
 #include "worldstatestorage.h"
 #include "slotpublication.h"
+#include "regionalnpcs.h"
 #include "basestore.h"
 #include "gothicglb.h"
 #include <fstream>
@@ -242,6 +243,18 @@ void RegionalSave::checkBlocks(Serialize& fin,bool verify) {
       }
     }
   if(!expected.empty()) throw std::runtime_error("Missing parked world");
+  // Validate active and parked island frames before releasing the running game.
+  // Listing slots must not read the terrain catalogues.
+  if(verify) {
+    for(const auto& frame:WorldRegions::all()) {
+      if(!fin.entrySize(storyEntry(frame).c_str())) continue;
+      const auto saved=read(fin,frame);
+      if(!saved.addon) continue;
+      const WorldRegions layout(stockRegionalNpcs,stockRegionalRoutes);
+      if(!layout.addonFits() || saved.ocean!=layout.hasOcean())
+        throw std::runtime_error("Regional save requires matching portal terrain");
+      }
+    }
   }
 
 RegionalSave RegionalSave::checkSlot(Serialize& fin) {
