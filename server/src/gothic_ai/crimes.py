@@ -95,10 +95,31 @@ def pickpocket_outcome(
     return None
 
 
+_DEFAULT_CHRONICLE_FACTS = Chronicle.facts
+_DEFAULT_CHRONICLE_ENTRIES_SINCE = Chronicle.entries_since
+
+
+def _can_index(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and getattr(type(chronicle), "facts", None) is _DEFAULT_CHRONICLE_FACTS
+        and getattr(type(chronicle), "entries_since", None) is _DEFAULT_CHRONICLE_ENTRIES_SINCE
+    )
+
+
+def _hashable(value: Any) -> bool:
+    try:
+        hash(value)
+        return True
+    except TypeError:
+        return False
+
+
 @dataclass
 class _CrimeIndex:
     branch: str | None = None
     seq: int = 0
+    graph_ref: Any = None
     crimes_first: dict[Any, Fact] = field(default_factory=dict)
     crimes_latest: dict[Any, Fact] = field(default_factory=dict)
     crime_entries_by_id: dict[Any, list[tuple[int, Fact]]] = field(default_factory=dict)
@@ -110,10 +131,20 @@ class _CrimeIndex:
     evidence_by_npc: dict[Any, list[tuple[int, Fact]]] = field(default_factory=dict)
     seen_ids_by_npc: dict[Any, set[Any]] = field(default_factory=dict)
     attitude_applied_by_npc: dict[Any, set[tuple[Any, Any]]] = field(default_factory=dict)
+    chest_thefts_by_owner_chest: dict[tuple[str, str], list[Fact]] = field(default_factory=dict)
+    suspected_by_crime: set[tuple[str, Any, str]] = field(default_factory=set)
+    suspected_body: set[tuple[str, str, str]] = field(default_factory=set)
+    suspected_blood: set[tuple[str, str, str]] = field(default_factory=set)
+    initiatives_by_npc: dict[str, set[str]] = field(default_factory=dict)
+    died_npcs: set[str] = field(default_factory=set)
+    died_monster_npcs: set[str] = field(default_factory=set)
+    violence_kinds_by_victim: dict[str, set[str]] = field(default_factory=dict)
+    restituted_crimes: set[Any] = field(default_factory=set)
 
     def reset(self, branch: str | None) -> None:
         self.branch = branch
         self.seq = 0
+        self.graph_ref = None
         self.crimes_first.clear()
         self.crimes_latest.clear()
         self.crime_entries_by_id.clear()
@@ -125,6 +156,15 @@ class _CrimeIndex:
         self.evidence_by_npc.clear()
         self.seen_ids_by_npc.clear()
         self.attitude_applied_by_npc.clear()
+        self.chest_thefts_by_owner_chest.clear()
+        self.suspected_by_crime.clear()
+        self.suspected_body.clear()
+        self.suspected_blood.clear()
+        self.initiatives_by_npc.clear()
+        self.died_npcs.clear()
+        self.died_monster_npcs.clear()
+        self.violence_kinds_by_victim.clear()
+        self.restituted_crimes.clear()
 
 
 class Crimes:
@@ -173,65 +213,136 @@ class Crimes:
             self.chronicle.on_fact.remove(self._on_fact)
 
     def _sync_index(self) -> _CrimeIndex | None:
-        if not isinstance(self.chronicle, Chronicle):
+        if not _can_index(self.chronicle):
             return None
         idx = getattr(self, "_index", None)
         if idx is None:
             idx = self._index = _CrimeIndex()
-        if idx.branch != self.chronicle.branch:
+        if idx.branch != self.chronicle.branch or idx.graph_ref is not self.graph:
             idx.reset(self.chronicle.branch)
+            idx.graph_ref = self.graph
         branch, head, entries = self.chronicle.entries_since(idx.seq)
         if branch != idx.branch or head < idx.seq:
             idx.reset(branch)
+            idx.graph_ref = self.graph
             branch, head, entries = self.chronicle.entries_since(0)
             idx.branch = branch
-        for seq, f in entries:
-            kind = f.get("fact")
-            if kind == "crime":
-                cid = f.get("id")
-                idx.crimes_first.setdefault(cid, f)
-                idx.crimes_latest[cid] = f
-                idx.crime_entries_by_id.setdefault(cid, []).append((seq, f))
-            elif kind == "crime_side":
-                idx.sides_by_npc_crime.setdefault((f.get("npc"), f.get("crime")), f)
-            elif kind == "forgiven":
-                idx.forgiven_by_npc_crime.add((f.get("npc"), f.get("crime")))
-            elif kind == "silenced":
-                key = (f.get("npc"), f.get("crime"))
-                deal = f.get("deal", "")
-                if f.get("cover"):
-                    idx.cover_silences.setdefault(key, []).append((seq, deal))
-                else:
-                    idx.ordinary_silences.setdefault(key, []).append((seq, deal))
-            elif kind == "deal":
-                npc_raw = f.get("npc")
-                deal = str(f.get("deal", ""))
-                for s_key in f.get("silence", ()):
-                    if isinstance(s_key, str) and s_key.startswith("crime:"):
-                        idx.ordinary_silences.setdefault(
-                            (npc_raw, s_key.removeprefix("crime:")), []
-                        ).append((seq, deal))
-                promise = f.get("cover")
-                if isinstance(promise, dict) and promise.get("crime"):
-                    idx.cover_silences.setdefault((npc_raw, promise["crime"]), []).append((seq, deal))
-            elif kind == "crime_seen":
-                npc_raw = f.get("npc")
-                idx.evidence_by_npc.setdefault(npc_raw, []).append((seq, f))
-                idx.seen_ids_by_npc.setdefault(npc_raw, set()).add(f.get("crime"))
-            elif kind == "rumor":
-                if rumor_subject(f) == "PLAYER" and f.get("crime"):
-                    idx.evidence_by_npc.setdefault(f.get("to"), []).append((seq, f))
-            elif kind == "testimony":
-                idx.testimonies_by_tid.setdefault(f.get("id"), []).append((seq, f))
-                idx.evidence_by_npc.setdefault(f.get("npc"), []).append((seq, f))
-            elif kind == "crime_suspected":
-                idx.evidence_by_npc.setdefault(f.get("npc"), []).append((seq, f))
-            elif kind == "crime_attitude":
-                idx.attitude_applied_by_npc.setdefault(f.get("npc"), set()).add(
-                    (f.get("crime"), f.get("attitude"))
-                )
+        if entries:
+            try:
+                for seq, f in entries:
+                    kind = f.get("fact")
+                    if not isinstance(kind, str):
+                        continue
+                    if kind == "crime":
+                        cid = f.get("id")
+                        if _hashable(cid):
+                            idx.crimes_first.setdefault(cid, f)
+                            idx.crimes_latest[cid] = f
+                            idx.crime_entries_by_id.setdefault(cid, []).append((seq, f))
+                        ckind = f.get("kind")
+                        if ckind == "theft":
+                            victim, chest = f.get("victim"), f.get("chest")
+                            if isinstance(victim, str) and isinstance(chest, str):
+                                idx.chest_thefts_by_owner_chest.setdefault((victim, chest), []).append(f)
+                        elif ckind in ("attack", "murder") and not (
+                            ckind == "murder" and f.get("lawful_fight")
+                        ):
+                            v_raw = f.get("victim")
+                            if isinstance(v_raw, str) and v_raw:
+                                idx.violence_kinds_by_victim.setdefault(self._npc(v_raw), set()).add(ckind)
+                    elif kind == "crime_side":
+                        npc_raw, cid = f.get("npc"), f.get("crime")
+                        if _hashable(npc_raw) and _hashable(cid):
+                            idx.sides_by_npc_crime.setdefault((npc_raw, cid), f)
+                    elif kind == "forgiven":
+                        npc_raw, cid = f.get("npc"), f.get("crime")
+                        if _hashable(npc_raw) and _hashable(cid):
+                            idx.forgiven_by_npc_crime.add((npc_raw, cid))
+                    elif kind == "silenced":
+                        npc_raw, cid = f.get("npc"), f.get("crime")
+                        if _hashable(npc_raw) and _hashable(cid):
+                            key = (npc_raw, cid)
+                            deal = f.get("deal", "")
+                            if f.get("cover"):
+                                idx.cover_silences.setdefault(key, []).append((seq, deal))
+                            else:
+                                idx.ordinary_silences.setdefault(key, []).append((seq, deal))
+                    elif kind == "deal":
+                        npc_raw = f.get("npc")
+                        if _hashable(npc_raw):
+                            deal = str(f.get("deal", ""))
+                            silence = f.get("silence")
+                            if isinstance(silence, (list, tuple, set)):
+                                for s_key in silence:
+                                    if isinstance(s_key, str) and s_key.startswith("crime:"):
+                                        idx.ordinary_silences.setdefault(
+                                            (npc_raw, s_key.removeprefix("crime:")), []
+                                        ).append((seq, deal))
+                            promise = f.get("cover")
+                            if (
+                                isinstance(promise, dict)
+                                and promise.get("crime")
+                                and _hashable(promise["crime"])
+                            ):
+                                idx.cover_silences.setdefault((npc_raw, promise["crime"]), []).append(
+                                    (seq, deal)
+                                )
+                    elif kind == "crime_seen":
+                        npc_raw, cid = f.get("npc"), f.get("crime")
+                        if _hashable(npc_raw):
+                            idx.evidence_by_npc.setdefault(npc_raw, []).append((seq, f))
+                            if _hashable(cid):
+                                idx.seen_ids_by_npc.setdefault(npc_raw, set()).add(cid)
+                    elif kind == "rumor":
+                        to_raw = f.get("to")
+                        if rumor_subject(f) == "PLAYER" and f.get("crime") and _hashable(to_raw):
+                            idx.evidence_by_npc.setdefault(to_raw, []).append((seq, f))
+                    elif kind == "testimony":
+                        tid, npc_raw = f.get("id"), f.get("npc")
+                        if _hashable(tid):
+                            idx.testimonies_by_tid.setdefault(tid, []).append((seq, f))
+                        if _hashable(npc_raw):
+                            idx.evidence_by_npc.setdefault(npc_raw, []).append((seq, f))
+                    elif kind == "crime_suspected":
+                        npc_raw, cid, suspect = f.get("npc"), f.get("crime"), f.get("suspect")
+                        if _hashable(npc_raw):
+                            idx.evidence_by_npc.setdefault(npc_raw, []).append((seq, f))
+                        if isinstance(npc_raw, str) and isinstance(suspect, str):
+                            if _hashable(cid):
+                                idx.suspected_by_crime.add((npc_raw, cid, suspect))
+                            if cid == "murder" and isinstance(f.get("body"), str):
+                                idx.suspected_body.add((npc_raw, f["body"], suspect))
+                            elif cid == "attack" and isinstance(f.get("trace"), str):
+                                idx.suspected_blood.add((npc_raw, f["trace"], suspect))
+                    elif kind == "crime_attitude":
+                        npc_raw, cid, att = f.get("npc"), f.get("crime"), f.get("attitude")
+                        if _hashable(npc_raw) and _hashable(cid) and _hashable(att):
+                            idx.attitude_applied_by_npc.setdefault(npc_raw, set()).add((cid, att))
+                    elif kind == "initiative":
+                        npc_raw, occ = f.get("npc"), f.get("occasion")
+                        if isinstance(npc_raw, str) and isinstance(occ, str):
+                            idx.initiatives_by_npc.setdefault(npc_raw, set()).add(occ)
+                    elif kind == "died":
+                        raw_npc = f.get("npc")
+                        if isinstance(raw_npc, str) and raw_npc:
+                            norm = self._npc(raw_npc)
+                            idx.died_npcs.add(norm)
+                            if f.get("monster") is True:
+                                idx.died_monster_npcs.add(norm)
+                    elif kind == "crime_restitution":
+                        cid = f.get("crime")
+                        if _hashable(cid):
+                            idx.restituted_crimes.add(cid)
+            except BaseException:
+                idx.reset(None)
+                raise
         idx.seq = head
         return idx
+
+    def restituted(self, crime: str) -> bool:
+        if _hashable(crime) and (idx := self._sync_index()) is not None:
+            return crime in idx.restituted_crimes
+        return any(f.get("crime") == crime for f in self.chronicle.facts("crime_restitution"))
 
     def _is_silenced(self, idx: _CrimeIndex, npc: str, crime: str) -> bool:
         key = (npc, crime)
@@ -693,8 +804,14 @@ class Crimes:
         if self.sightings is None:
             return []
         npc = npc.upper()
+        idx = self._sync_index() if isinstance(chest, str) else None
+        crimes_iter = (
+            tuple(idx.chest_thefts_by_owner_chest.get((npc, chest), ()))
+            if idx is not None
+            else self.facts()
+        )
         out = []
-        for crime in self.facts():
+        for crime in crimes_iter:
             if (
                 crime.get("kind") != "theft"
                 or crime.get("chest") != chest
@@ -716,10 +833,14 @@ class Crimes:
                     or place.id not in s.place_ids
                 ):
                     continue
-                if any(
-                    f.get("npc") == npc and f.get("crime") == crime["id"] and f.get("suspect") == s.who
-                    for f in self.chronicle.facts("crime_suspected")
-                ):
+                if idx is not None and _hashable(crime["id"]) and isinstance(s.who, str):
+                    already = (npc, crime["id"], s.who) in idx.suspected_by_crime
+                else:
+                    already = any(
+                        f.get("npc") == npc and f.get("crime") == crime["id"] and f.get("suspect") == s.who
+                        for f in self.chronicle.facts("crime_suspected")
+                    )
+                if already:
                     continue
                 fact = {
                     "fact": "crime_suspected",
@@ -730,6 +851,8 @@ class Crimes:
                     "sighting": s.record(),
                 }
                 self.chronicle.record(fact)
+                if idx is not None:
+                    idx = self._sync_index()
                 out.append(fact)
         return out
 
@@ -739,15 +862,20 @@ class Crimes:
         if self.sightings is None:
             return []
         npc, body = npc.upper(), body.upper()
+        idx = self._sync_index()
         out = []
         for s in self.sightings.present(npc, place, died, SUSPECT_MIN, skip={body}):
             if s.who not in HERO:
                 continue  # people and creatures are NpcCrimes.suspect_body's, in their own namespace
-            if any(
-                f.get("npc") == npc and f.get("crime") == "murder" and f.get("body") == body
-                and f.get("suspect") == s.who
-                for f in self.chronicle.facts("crime_suspected")
-            ):
+            if idx is not None and isinstance(s.who, str):
+                already = (npc, body, s.who) in idx.suspected_body
+            else:
+                already = any(
+                    f.get("npc") == npc and f.get("crime") == "murder" and f.get("body") == body
+                    and f.get("suspect") == s.who
+                    for f in self.chronicle.facts("crime_suspected")
+                )
+            if already:
                 continue
             fact = {
                 "fact": "crime_suspected",
@@ -761,6 +889,8 @@ class Crimes:
                 "sighting": s.record(),
             }
             self.chronicle.record(fact)
+            if idx is not None:
+                idx = self._sync_index()
             out.append(fact)
         return out
 
@@ -771,15 +901,20 @@ class Crimes:
         if self.sightings is None:
             return []
         npc = npc.upper()
+        idx = self._sync_index() if isinstance(trace, str) else None
         out = []
         for s in self.sightings.present(npc, place, at, SUSPECT_MIN):
             if s.who not in HERO:
                 continue
-            if any(
-                f.get("npc") == npc and f.get("crime") == "attack" and f.get("trace") == trace
-                and f.get("suspect") == s.who
-                for f in self.chronicle.facts("crime_suspected")
-            ):
+            if idx is not None and isinstance(s.who, str):
+                already = (npc, trace, s.who) in idx.suspected_blood
+            else:
+                already = any(
+                    f.get("npc") == npc and f.get("crime") == "attack" and f.get("trace") == trace
+                    and f.get("suspect") == s.who
+                    for f in self.chronicle.facts("crime_suspected")
+                )
+            if already:
                 continue
             fact = {
                 "fact": "crime_suspected",
@@ -792,19 +927,25 @@ class Crimes:
                 "sighting": s.record(),
             }
             self.chronicle.record(fact)
+            if idx is not None:
+                idx = self._sync_index()
             out.append(fact)
         return out
 
     def concerns(self, npc: str) -> list[Concern]:
         from .concerns import Concern
 
-        raised = {
-            f.get("occasion") for f in self.chronicle.facts("initiative") if f.get("npc") == npc.upper()
-        }
+        npc_upper = npc.upper()
+        idx = self._sync_index()
+        raised: set[Any] | tuple[Any, ...] = (
+            idx.initiatives_by_npc.get(npc_upper, ())
+            if idx is not None
+            else {f.get("occasion") for f in self.chronicle.facts("initiative") if f.get("npc") == npc_upper}
+        )
         return [
             Concern(
                 f"crime_suspected:{k.crime['id']}",
-                npc.upper(),
+                npc_upper,
                 1,
                 "ask the hero about missing property; you suspect him, without proof",
                 f"something went missing from your chest and you suspect the hero: {self.describe(k.crime)}",
@@ -943,24 +1084,37 @@ class Crimes:
                     return self._noncrime(deed.id)
                 owner, guild, npctype = ownership
                 if deed.owner:
-                    deaths = [
-                        fact for fact in self.chronicle.facts("died")
-                        if self._npc(fact.get("npc", "")) == owner
-                    ]
-                    violence = {
-                        fact.get("kind") for fact in self.facts()
-                        if self._npc(fact.get("victim", "")) == owner
-                        and not (fact.get("kind") == "murder" and fact.get("lawful_fight"))
-                    }
-                    if (
-                        deed.owner_npc_guild > 16
-                        or any(fact.get("monster") is True for fact in deaths)
-                        or (deaths and "murder" not in violence)
-                        or (
-                            not violence.intersection({"attack", "murder"})
-                            and self.sides.fought_hero_group(owner, deed)
+                    idx = self._sync_index()
+                    if idx is not None:
+                        has_deaths = owner in idx.died_npcs
+                        monster_death = owner in idx.died_monster_npcs
+                        violence: set[str] | tuple[str, ...] = idx.violence_kinds_by_victim.get(owner, ())
+                        exempt = (
+                            deed.owner_npc_guild > 16
+                            or monster_death
+                            or (has_deaths and "murder" not in violence)
+                            or (not violence and self.sides.fought_hero_group(owner, deed))
                         )
-                    ):
+                    else:
+                        deaths = [
+                            fact for fact in self.chronicle.facts("died")
+                            if self._npc(fact.get("npc", "")) == owner
+                        ]
+                        violence_set = {
+                            fact.get("kind") for fact in self.facts()
+                            if self._npc(fact.get("victim", "")) == owner
+                            and not (fact.get("kind") == "murder" and fact.get("lawful_fight"))
+                        }
+                        exempt = (
+                            deed.owner_npc_guild > 16
+                            or any(fact.get("monster") is True for fact in deaths)
+                            or (bool(deaths) and "murder" not in violence_set)
+                            or (
+                                not violence_set.intersection({"attack", "murder"})
+                                and self.sides.fought_hero_group(owner, deed)
+                            )
+                        )
+                    if exempt:
                         return self._noncrime(deed.id)
                 victim = owner
                 community = self.community(guild, npctype, npc=owner)

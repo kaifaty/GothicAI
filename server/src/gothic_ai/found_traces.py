@@ -41,10 +41,11 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
-from .chronicle import Fact
+from .chronicle import Chronicle, Fact
 from .crimes import SUSPECT_MIN
 from .journal import Journal
 from .protocol import GameMessage, Loading, NpcView, Session, Trace
@@ -62,6 +63,83 @@ HERO = "PLAYER"
 SUSPICIONS = ("crime_suspected", "npc_crime_suspected")
 JUDGED = "trace_judged"
 PRESENT_MIN = 5  # it saw the victim alive there until this many game minutes before the death: it was there
+
+_DEFAULT_CHRONICLE_FACTS = Chronicle.facts
+_DEFAULT_CHRONICLE_ENTRIES_SINCE = Chronicle.entries_since
+
+
+def _can_index(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and getattr(type(chronicle), "facts", None) is _DEFAULT_CHRONICLE_FACTS
+        and getattr(type(chronicle), "entries_since", None) is _DEFAULT_CHRONICLE_ENTRIES_SINCE
+    )
+
+
+@dataclass
+class _FoundTracesIndex:
+    branch: str | None = None
+    seq: int = 0
+    judged: set[tuple[str, str]] = field(default_factory=set)
+    crime_suspicions: dict[tuple[str, str], list[Fact]] = field(default_factory=dict)
+    npc_crime_suspicions: dict[tuple[str, str], list[Fact]] = field(default_factory=dict)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.judged.clear()
+        self.crime_suspicions.clear()
+        self.npc_crime_suspicions.clear()
+
+    def ingest(self, fact: Fact) -> None:
+        kind = fact.get("fact")
+        if not isinstance(kind, str):
+            return
+        if kind == JUDGED:
+            npc = fact.get("npc")
+            trace = fact.get("trace")
+            if isinstance(npc, str) and isinstance(trace, str):
+                self.judged.add((npc, trace))
+        elif kind == "crime_suspected":
+            crime = fact.get("crime")
+            npc = fact.get("npc")
+            trace = fact.get("trace")
+            if crime in ("murder", "attack") and isinstance(npc, str) and isinstance(trace, str):
+                self.crime_suspicions.setdefault((npc, trace), []).append(fact)
+        elif kind == "npc_crime_suspected":
+            crime = fact.get("crime")
+            npc = fact.get("npc")
+            trace = fact.get("trace")
+            if crime in ("murder", "attack") and isinstance(npc, str) and isinstance(trace, str):
+                self.npc_crime_suspicions.setdefault((npc, trace), []).append(fact)
+
+
+_FOUND_TRACES_INDEX: WeakKeyDictionary[Chronicle, _FoundTracesIndex] = WeakKeyDictionary()
+
+
+def _found_traces_index(chronicle: Any) -> _FoundTracesIndex | None:
+    if not _can_index(chronicle):
+        return None
+    idx = _FOUND_TRACES_INDEX.get(chronicle)
+    if idx is None:
+        idx = _FoundTracesIndex()
+        _FOUND_TRACES_INDEX[chronicle] = idx
+    if idx.branch != chronicle.branch:
+        idx.reset(chronicle.branch)
+    branch, head, entries = chronicle.entries_since(idx.seq)
+    if branch != idx.branch or head < idx.seq:
+        idx.reset(branch)
+        branch, head, entries = chronicle.entries_since(0)
+        idx.branch = branch
+    if entries:
+        try:
+            for _, fact in entries:
+                idx.ingest(fact)
+        except BaseException:
+            idx.reset(None)
+            raise
+    idx.seq = head
+    return idx
 
 
 @dataclass(frozen=True)
@@ -215,6 +293,12 @@ class FoundTraces:
         return suspicions
 
     def _decided(self, npc: str, trace: str) -> bool:
+        if (
+            isinstance(npc, str)
+            and isinstance(trace, str)
+            and (idx := _found_traces_index(self.chronicle)) is not None
+        ):
+            return (npc, trace) in idx.judged
         return any(f.get("npc") == npc and f.get("trace") == trace for f in self.chronicle.facts(JUDGED))
 
     def _find(self, npc: str, s: Sighting) -> Found:
@@ -295,6 +379,9 @@ class FoundTraces:
     def suspicions(self, npc: str, trace: str) -> list[Fact]:
         """Its suspicions for the find of this trace, the hero's and the people's."""
         npc = npc.upper()
+        if isinstance(trace, str) and (idx := _found_traces_index(self.chronicle)) is not None:
+            key = (npc, trace)
+            return [*idx.crime_suspicions.get(key, ()), *idx.npc_crime_suspicions.get(key, ())]
         return [
             f
             for kind in SUSPICIONS
