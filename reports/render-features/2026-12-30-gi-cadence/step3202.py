@@ -8,8 +8,9 @@ from perf_report import percentile
 def report(prefix,runs):
     with open(prefix+'-step.csv','w',newline='') as stream:
         w=csv.writer(stream,lineterminator='\n')
-        w.writerow('run view n skipped below5 mismatch transitions skip_begin_correlation p95_skipped prev_skip_p95 tick0 tick1 fence0 fence1 begin0 begin1 present0 present1 end0 end1'.split())
+        w.writerow('run view n skipped below_threshold mismatch transitions skip_begin_correlation p95_skipped prev_skip_p95 tick0 tick1 fence0 fence1 begin0 begin1 present0 present1 end0 end1'.split())
         for run in runs:
+            threshold = 4 if run.startswith('d3202-') else 5
             with (Path(run)/'frameprofile.csv').open() as source:
                 groups={}
                 for r in csv.DictReader(source):
@@ -31,7 +32,7 @@ def report(prefix,runs):
                 x=[delta('begin_ns',i) for i in ids]
                 lo=percentile(x,.95)
                 tail=[i for i in ids if delta('begin_ns',i)>=lo]
-                vals=[len(ids),sum(skip[i] for i in ids),sum(g<5 for g in gaps.values()),sum((g<5)!=bool(skip[i]) for i,g in gaps.items()),
+                vals=[len(ids),sum(skip[i] for i in ids),sum(g<threshold for g in gaps.values()),sum((g<threshold)!=bool(skip[i]) for i,g in gaps.items()),
                       sum(skip[i]!=skip[i-1] for i in ids),correlation(skip[1:-1],x) if len(set(skip[1:-1]))>1 else '',
                       mean(skip[i] for i in tail),mean(skip[i-1] for i in tail)]
                 for k in ('tick_ns','fence_poll_ns','begin_ns','present_first_ns','present_last_ns'):
