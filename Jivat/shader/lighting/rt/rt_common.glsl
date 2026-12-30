@@ -54,6 +54,13 @@ vec2 pullTexcoord(uint id, uint vboOffset) {
   return vec2(u,v);
   }
 
+vec3 pullPosition(uint id, uint vboOffset) {
+  const float x = vbo[nonuniformEXT(id)].vert[vboOffset*9 + 0];
+  const float y = vbo[nonuniformEXT(id)].vert[vboOffset*9 + 1];
+  const float z = vbo[nonuniformEXT(id)].vert[vboOffset*9 + 2];
+  return vec3(x, y, z);
+  }
+
 vec3 pullNormal(uint id, uint vboOffset) {
   float x = vbo[nonuniformEXT(id)].vert[vboOffset*9 + 3];
   float y = vbo[nonuniformEXT(id)].vert[vboOffset*9 + 4];

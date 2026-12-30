@@ -93,7 +93,7 @@ float sampleDirectLight(vec3 norm, vec3 rayOrigin, vec3 rayDirection) {
     return 1;
 #else
     Random rngState = Random(0);
-    float shadow = rayQueryProceedShadow(rayOrigin, rayDirection, rngState);
+    float shadow = rayQueryProceedShadow(rayOrigin, norm, rayDirection, rngState);
     return (lamb * shadow);
 #endif
     }
