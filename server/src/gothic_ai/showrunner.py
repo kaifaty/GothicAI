@@ -22,7 +22,7 @@ from .casting import Casting
 from .chains import ChainAuthor
 from .challenges import KINDS as CHALLENGE_KINDS
 from .challenges import line_people
-from .chronicle import Fact
+from .chronicle import Chronicle, Fact
 from .crime_law import CrimeLaw
 from .crimes import Crimes
 from .game import GameError
@@ -48,6 +48,60 @@ MAX_PLACES = 6
 RECENT_DEEDS = 10
 CLOSED = {"done", "failed", "obsolete", "closed"}
 OUTCOMES = {"line", "line_none", "line_skipped", "line_failed", "line_rejected"}
+
+
+def _can_index(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and getattr(type(chronicle), "facts", None) is Chronicle.facts
+        and getattr(type(chronicle), "entries_since", None) is Chronicle.entries_since
+    )
+
+
+def _hashable(value: Any) -> bool:
+    try:
+        hash(value)
+        return True
+    except TypeError:
+        return False
+
+
+@dataclass
+class _ShowrunnerIndex:
+    branch: str | None = None
+    seq: int = 0
+    lines: list[Fact] = field(default_factory=list)
+    line_attempts: list[Fact] = field(default_factory=list)
+    line_failed: list[Fact] = field(default_factory=list)
+    outcomes: list[Fact] = field(default_factory=list)
+    murder_victims: set[Any] = field(default_factory=set)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.lines.clear()
+        self.line_attempts.clear()
+        self.line_failed.clear()
+        self.outcomes.clear()
+        self.murder_victims.clear()
+
+    def ingest(self, fact: Fact) -> None:
+        kind = fact.get("fact")
+        if not isinstance(kind, str):
+            return
+        if kind == "line":
+            self.lines.append(fact)
+            self.line_attempts.append(fact)
+        elif kind == "line_failed":
+            self.line_failed.append(fact)
+            self.line_attempts.append(fact)
+        if kind in OUTCOMES:
+            self.outcomes.append(fact)
+        elif kind == "crime" and fact.get("kind") == "murder":
+            victim = fact.get("victim")
+            if _hashable(victim):
+                self.murder_victims.add(victim)
+
 
 INSTRUCTIONS = """\
 Ты — режиссёр-автор Gothic II. По поводу из сводки реши, нужна ли сейчас новая линия сюжета.
@@ -398,16 +452,53 @@ class Showrunner:
             if self._work is not None:
                 self._work.cancel()
 
+    def _sync_index(self) -> _ShowrunnerIndex | None:
+        if not _can_index(self.chronicle):
+            return None
+        idx = getattr(self, "_index", None)
+        if idx is None:
+            idx = self._index = _ShowrunnerIndex()
+        if idx.branch != self.chronicle.branch:
+            idx.reset(self.chronicle.branch)
+        branch, head, entries = self.chronicle.entries_since(idx.seq)
+        if branch != idx.branch or head < idx.seq:
+            idx.reset(branch)
+            branch, head, entries = self.chronicle.entries_since(0)
+            idx.branch = branch
+        if entries:
+            try:
+                for _, fact in entries:
+                    idx.ingest(fact)
+            except BaseException:
+                idx.reset(None)
+                raise
+        idx.seq = head
+        return idx
+
     @property
     def lines(self) -> list[Fact]:
+        if (idx := self._sync_index()) is not None:
+            return list(idx.lines)
         return self.chronicle.facts("line")
+
+    def _has_line_failed(self, occasion: Fact) -> bool:
+        facts = (
+            idx.line_failed
+            if (idx := self._sync_index()) is not None
+            else self.chronicle.facts("line_failed")
+        )
+        return any(f.get("occasion") == occasion for f in facts)
 
     def is_open(self, line: Fact) -> bool:
         return any(self.book.progress(q).state not in CLOSED for q in line.get("quests", []))
 
     def budget(self, chapter: int, at: Fact) -> Budget:
         # A failed builder may already have cast people or booked quests. Count those receipts too.
-        attempts = [f for f in self.chronicle.facts() if f.get("fact") in {"line", "line_failed"}]
+        attempts = (
+            list(idx.line_attempts)
+            if (idx := self._sync_index()) is not None
+            else [f for f in self.chronicle.facts() if f.get("fact") in {"line", "line_failed"}]
+        )
         lines = [f for f in attempts if f.get("fact") == "line" or f.get("quests")]
         opened = [f for f in lines if self.is_open(f)]
         chapter_lines = [f for f in lines if f.get("chapter") == chapter]
@@ -551,6 +642,21 @@ class Showrunner:
                 f"выдают или закрывают (не могут быть заказчиками ответа): {', '.join(sorted(people))}; "
                 "известный герою журнал: " + json.dumps(self._told(var), ensure_ascii=False)
             )
+        murder_victims: set[Any] | None = None
+        if self.crimes is not None:
+            if (
+                isinstance(self.crimes, Crimes)
+                and getattr(type(self.crimes), "facts", None) is Crimes.facts
+                and self.crimes.chronicle is self.chronicle
+                and (idx := self._sync_index()) is not None
+            ):
+                murder_victims = idx.murder_victims
+            else:
+                murder_victims = {
+                    c.get("victim")
+                    for c in self.crimes.facts()
+                    if c.get("kind") == "murder" and _hashable(c.get("victim"))
+                }
         deeds = [
             f
             for f in facts
@@ -563,11 +669,9 @@ class Showrunner:
                 f.get("fact") == "died"
                 and f.get("killer") == "PLAYER"
                 and not (
-                    self.crimes is not None
-                    and any(
-                        c.get("kind") == "murder" and c.get("victim") == f.get("npc")
-                        for c in self.crimes.facts()
-                    )
+                    murder_victims is not None
+                    and _hashable(f.get("npc"))
+                    and f.get("npc") in murder_victims
                 )
             )
         ][-RECENT_DEEDS:]
@@ -954,7 +1058,7 @@ class Showrunner:
                 if (
                     occasion is not None
                     and generation == self._generation
-                    and not any(f.get("occasion") == occasion for f in self.chronicle.facts("line_failed"))
+                    and not self._has_line_failed(occasion)
                 ):
                     self._record("line_failed", occasion, why=[self._unexpected(error)])
                 # A failure with no queued occasion can happen before handoff. Avoid spinning while
@@ -1017,10 +1121,15 @@ class Showrunner:
     async def _decide(self, occasion: Fact, *, wait_budget: bool = False) -> Fact | None:
         # A failed or refused occasion is used, too. Explicitly re-submitting it never replays a write.
         members = occasion_members(occasion)
+        outcomes_iter = (
+            reversed(idx.outcomes)
+            if (idx := self._sync_index()) is not None
+            else reversed(self.chronicle.facts())
+        )
         used = next(
             (
                 f
-                for f in reversed(self.chronicle.facts())
+                for f in outcomes_iter
                 if f.get("fact") in OUTCOMES
                 and f.get("occasion") is not None
                 and any(o in members for o in occasion_members(f["occasion"]))
