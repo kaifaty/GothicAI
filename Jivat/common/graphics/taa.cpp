@@ -178,6 +178,18 @@ float Taa::temporalWeightCap(float wBase, float wBoost, float contrast, float cL
   return wSt + (moveWeight - wSt)*m;
   }
 
+float Taa::boxDistance(const Tempest::Vec3& c, const Tempest::Vec3& ext, const Tempest::Vec3& p) {
+  const float floor = AntiFlickerApartFloor*std::max(c.x, p.x) + 1e-5f;
+  return std::max({std::abs(p.x - c.x)/std::max(ext.x, floor),
+                   std::abs(p.y - c.y)/std::max(ext.y, floor),
+                   std::abs(p.z - c.z)/std::max(ext.z, floor)});
+  }
+
+float Taa::historyApart(float distance) {
+  const float u = std::clamp((distance - AntiFlickerApartLo)/(AntiFlickerApartHi - AntiFlickerApartLo), 0.f, 1.f);
+  return u*u*(3.f - 2.f*u);
+  }
+
 float Taa::temporalClipTrust(float clipTrust, float wBase, float wCap) {
   if(clipTrust<=0.f)
     return 0.f;

@@ -52,6 +52,13 @@ namespace Taa {
   constexpr float    AntiFlickerBoxDecay    = 0.78f;
   constexpr float    AntiFlickerStaticClip  = 0.50f;
   constexpr float    AntiFlickerStaticDecay = 0.50f;
+  // A needle that this frame's samples have missed leaves the colours of its background, which the history around the
+  // pixel and the kept box have too. A figure that has left the point or a shadow that has come over it leaves none of
+  // them: from AntiFlickerApartLo box extents away the holding fades, at AntiFlickerApartHi there is none
+  // (reports/render-features/2026-12-30-taa-trails). A colour within AntiFlickerApartFloor of the luminance is the same
+  constexpr float    AntiFlickerApartFloor  = 0.20f;
+  constexpr float    AntiFlickerApartLo     = 1.0f;
+  constexpr float    AntiFlickerApartHi     = 2.0f;
   struct UpscaleShare {
     float share  = 0; // of the new frame
     float weight = 0; // the history's alpha after this frame
@@ -70,6 +77,10 @@ namespace Taa {
   // Effective history weight cap from local contrast and pixel motion speed
   float              temporalWeightCap(float wBase, float wBoost, float contrast, float cLo, float cHi,
                                        float move, float moveWeight);
+  // How far colour `p` lies from the box centre `c`, in its half extents `ext` (YCoCg)
+  float              boxDistance(const Tempest::Vec3& c, const Tempest::Vec3& ext, const Tempest::Vec3& p);
+  // The share of the anti-flicker's holding that a history `distance` box extents away loses
+  float              historyApart(float distance);
   // Effective clip trust scaled with the boosted cap so a genuine box clip still drops history weight below 1
   float              temporalClipTrust(float clipTrust, float wBase, float wCap);
   // In motion the history is read between its pixels every frame, and each reading softens it; a pixel far from

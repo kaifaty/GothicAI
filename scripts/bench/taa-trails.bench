@@ -1,0 +1,92 @@
+# What the temporal history leaves behind: a runner and a blade cross a standing camera, a runner stops, the camera
+# jerks 40 degrees aside and back. Record the same moments without a history, with TAA and with TAAU:
+#   JIVAT_TAA=0 | JIVAT_TAA=1 | JIVAT_TAA=1 JIVAT_RENDER_SCALE=0.667 JIVAT_UPSCALE=taau
+# and measure with reports/render-features/2026-12-30-taa-trails/metrics.py. A bench step is 1/30 s.
+# @timeout 900
+seed 73013
+cheat god
+blink off
+deterministic on
+set time 12 0
+overlay off
+ui off
+view full
+cam lift off
+# 1. The hero runs across the market, dark clothes over bright cobbles.
+goto NW_CITY_MERCHANT_TRADE_04
+clear 6000
+watch player
+walkmode run
+cam look 120
+cam world 600 170 0
+streaming wait
+wait 3000
+cam hold
+walkto NW_CITY_MERCHANT_PATH_09
+wait 300
+rec run
+wait 4000
+stop
+wait 300
+# 2. He runs into the picture and stops there.
+cam cut
+goto NW_CITY_MERCHANT_TRADE_04
+cam look 120
+cam world 600 170 0
+wait 8000
+cam hold
+rec halt
+hold forward 700
+wait 2500
+stop
+wait 300
+# 3. The blade crosses the background, the body stays.
+cam cut
+goto NW_CITY_MERCHANT_TRADE_04
+equip ItMw_1h_SLD_Sword
+cam look 130
+cam world 330 60 90
+wait 5000
+tap weapon
+wait 2500
+cam hold
+rec blade
+press action
+wait 200
+tap left
+wait 900
+tap right
+wait 900
+tap forward
+wait 1200
+release action
+wait 1000
+stop
+wait 300
+# 4. A jerk of the camera in the town, the hero with the sword near it, and back.
+rec turn-town
+wait 500
+cloth camera-turn 40 400
+wait 600
+cloth camera-turn -40 400
+wait 1500
+stop
+wait 300
+# 5. The same in the forest: thin branches against the sky.
+cam cut
+tap weapon
+wait 1500
+goto NW_FOREST_PATH_16
+clear 6000
+cam look 150
+cam world 500 230 0
+wait 8000
+cam hold
+rec turn-forest
+wait 500
+cloth camera-turn 40 400
+wait 600
+cloth camera-turn -40 400
+wait 1500
+stop
+wait 300
