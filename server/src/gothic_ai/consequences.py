@@ -54,6 +54,65 @@ Key = tuple[str, str]  # node, part
 Token = tuple[int, int, str | None, str | None]
 
 
+def _can_index(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and getattr(type(chronicle), "facts", None) is Chronicle.facts
+        and getattr(type(chronicle), "entries_since", None) is Chronicle.entries_since
+    )
+
+
+@dataclass
+class _ConsequencesIndex:
+    branch: str | None = None
+    seq: int = 0
+    found_by_npc: dict[str, set[str]] = field(default_factory=dict)
+    amended_by_about: dict[str, set[str]] = field(default_factory=dict)
+    reopened_by_npc: dict[str, set[str]] = field(default_factory=dict)
+    made_good_by_npc: dict[str, set[str]] = field(default_factory=dict)
+    amends_facts: list[Fact] = field(default_factory=list)
+    found_out_npcs: set[str] = field(default_factory=set)
+    latest_name_by_npc: dict[str, str] = field(default_factory=dict)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.found_by_npc.clear()
+        self.amended_by_about.clear()
+        self.reopened_by_npc.clear()
+        self.made_good_by_npc.clear()
+        self.amends_facts.clear()
+        self.found_out_npcs.clear()
+        self.latest_name_by_npc.clear()
+
+    def ingest(self, fact: Fact) -> None:
+        kind = fact.get("fact")
+        if not isinstance(kind, str):
+            return
+        if kind == "found_out":
+            raw_npc = fact.get("npc")
+            npc = script_symbol(str(raw_npc or ""))
+            q = script_symbol(str(fact.get("quest") or ""))
+            if q:
+                self.found_by_npc.setdefault(npc, set()).add(q)
+            if raw_npc and npc:
+                self.found_out_npcs.add(npc)
+            self.latest_name_by_npc[npc] = str(fact.get("name") or npc)
+        elif kind == "amends":
+            self.amends_facts.append(fact)
+            about = script_symbol(str(fact.get("about") or ""))
+            q = script_symbol(str(fact.get("quest") or ""))
+            self.amended_by_about.setdefault(about, set()).add(q)
+        elif kind == "quest_reopened":
+            npc = script_symbol(str(fact.get("npc") or ""))
+            q = script_symbol(str(fact.get("quest") or ""))
+            self.reopened_by_npc.setdefault(npc, set()).add(q)
+        elif kind == "lie_made_good":
+            npc = script_symbol(str(fact.get("npc") or ""))
+            q = script_symbol(str(fact.get("quest") or ""))
+            self.made_good_by_npc.setdefault(npc, set()).add(q)
+
+
 def rewrite(steps: list[Step], quests: set[str], halve: bool) -> tuple[list[Step], list[str]] | None:
     """The giver's program as it runs after the lie: each quest of `quests` it reads is still running; with
     `halve`, the gold it gives the hero is half (at least 1). None if nothing changes; else the steps and what
@@ -225,6 +284,29 @@ class LieConsequences:
         if self._valid(token):
             self._spawn(self._reconcile(token))
 
+    def _sync_index(self) -> _ConsequencesIndex | None:
+        if not _can_index(self.chronicle):
+            return None
+        idx = getattr(self, "_index", None)
+        if idx is None:
+            idx = self._index = _ConsequencesIndex()
+        if idx.branch != self.chronicle.branch:
+            idx.reset(self.chronicle.branch)
+        branch, head, entries = self.chronicle.entries_since(idx.seq)
+        if branch != idx.branch or head < idx.seq:
+            idx.reset(branch)
+            branch, head, entries = self.chronicle.entries_since(0)
+            idx.branch = branch
+        if entries:
+            try:
+                for _, fact in entries:
+                    idx.ingest(fact)
+            except BaseException:
+                idx.reset(None)
+                raise
+        idx.seq = head
+        return idx
+
     async def _reconcile(self, token: Token) -> None:
         if not self._valid(token):
             return
@@ -237,7 +319,12 @@ class LieConsequences:
                 return
         updated: set[str] = set()
         reopened: set[tuple[str, str]] = set()
-        for fact in self.chronicle.facts("amends"):
+        amends_facts = (
+            tuple(idx.amends_facts)
+            if (idx := self._sync_index()) is not None
+            else self.chronicle.facts("amends")
+        )
+        for fact in amends_facts:
             if not self._valid(token):
                 return
             about = script_symbol(str(fact.get("about") or ""))
@@ -249,13 +336,17 @@ class LieConsequences:
                 await self._second_chance(about, quest, token=token)
                 updated.add(about)
                 reopened.add((about, quest))
-        npcs = sorted(
-            {
-                script_symbol(str(f.get("npc") or ""))
-                for f in self.chronicle.facts("found_out")
-                if f.get("npc")
-            }
-            - {""}
+        npcs = (
+            sorted(idx.found_out_npcs)
+            if (idx := self._sync_index()) is not None
+            else sorted(
+                {
+                    script_symbol(str(f.get("npc") or ""))
+                    for f in self.chronicle.facts("found_out")
+                    if f.get("npc")
+                }
+                - {""}
+            )
         )
         for npc in npcs:
             if not self._valid(token):
@@ -327,6 +418,13 @@ class LieConsequences:
 
     def lies(self, npc: str) -> Lies:
         npc = script_symbol(npc)
+        if (idx := self._sync_index()) is not None:
+            return Lies(
+                found=set(idx.found_by_npc.get(npc, ())),
+                amended=set(idx.amended_by_about.get(npc, ())),
+                reopened=set(idx.reopened_by_npc.get(npc, ())),
+                made_good=set(idx.made_good_by_npc.get(npc, ())),
+            )
         out = Lies()
         for f in self.chronicle.facts():
             q = script_symbol(str(f.get("quest") or ""))
@@ -594,6 +692,8 @@ class LieConsequences:
 
     def _name(self, npc: str) -> str:
         npc = script_symbol(npc)
+        if (idx := self._sync_index()) is not None:
+            return idx.latest_name_by_npc.get(npc, npc)
         found = [
             f
             for f in self.chronicle.facts("found_out")
