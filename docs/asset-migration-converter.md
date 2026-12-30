@@ -46,6 +46,8 @@ Run `content-convert --self-test` for graph invalidation, relocation, concurrent
 
 ### Animation pose archives
 
+The [pose codec comparison](../reports/engine/2026-12-30-animation-codecs/README.md) explains why the runtime keeps decoded float32 poses in JCA1. Compact keys reduce storage but cost more CPU during playback. The offline experiment adds no dependency to the converter or player.
+
 The engine converter prepares `<base cache>/animations/<fingerprint>.jca` alongside the mesh archive. Run `content-convert resolve <game>` to prepare a missing archive. Run `content-convert prepare <full base>` to verify every block and repair damaged data. [ClipCook](../Jivat/tools/prepare/clipcook.cpp) keys each MAN record on its JSON and the digest of its binary sibling. The offline cache under `resource-cook/animations` can reuse unchanged records across bases.
 
 JCA1 keeps the existing seven float32 values per sample. Blocks are contiguous in MAN key order. The trailing index stores the base fingerprint, sorted keys, names, layers, frame counts, frame rates, node indices, root positions and a SHA-256 per block. Each block contains exactly one sample per frame and indexed node. The footer stores the index length, its SHA-256 and the tag `JCA1`. The reader bounds the index to 64 MiB, each pose block to 256 MiB and the library to 100,000 clips. Opening a generation reads the footer and index. The model script still supplies transitions, aliases and events, so the logical clock and root travel can run without pose reads. Clips with no bones retain their timing.
