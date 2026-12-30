@@ -19,14 +19,24 @@ fs::path binary(fs::path file) {
   return file.replace_extension(".bin");
   }
 
+std::string options(const std::string& id,const fs::path& file) {
+  const auto hash=BaseImport::sha256File(binary(file));
+  // JMP1 binds the resource ID. ResourceCook otherwise shares identical inputs across aliases.
+  return id.ends_with(".MMB") ? hash+id : hash;
+  }
+
 std::vector<ResourceCook::Input> inputs(const fs::path& dir) {
   const auto files=ModelInputs::catalog(dir);
   std::vector<ResourceCook::Input> list;
   for(const auto& [id,file]:files) {
-    if(!id.ends_with(".MDH") && !id.ends_with(".MDM") && !id.ends_with(".MDL")) continue;
+    if(!id.ends_with(".MDH") && !id.ends_with(".MDM") && !id.ends_with(".MDL") && !id.ends_with(".MMB")) continue;
     if(fs::file_size(binary(file))>SkinArchive::MaxBlock)
       throw std::runtime_error("oversized skin source: "+id);
-    const auto hash=BaseImport::sha256File(binary(file));
+    const auto hash=options(id,file);
+    if(id.ends_with(".MMB")) {
+      list.push_back({id,"morph","packed-morph-meshopt-1","JMP1",hash,file,{},{}});
+      continue;
+      }
     if(!id.ends_with(".MDM"))
       list.push_back({id.ends_with(".MDL") ? id+".rig" : id,"rig","hierarchy-1","JSR1",hash,file,{},{}});
     if(!id.ends_with(".MDH")) {
@@ -42,7 +52,10 @@ std::vector<ResourceCook::Input> inputs(const fs::path& dir) {
 ResourceCook::Bytes convert(const ResourceCook::Input& input,std::span<const uint8_t> json,
                             const ResourceCook::Snapshot& snapshot) try {
   ResourceCook::Bytes result;
-  if(input.type=="rig") {
+  if(input.type=="morph") {
+    result=MorphBlock::encode(ModelData::readMorph(input.source),input.id);
+    }
+  else if(input.type=="rig") {
     result=SkinRig::encode(input.id.ends_with(".MDH") ? ModelData::readHierarchy(input.source) :
                                                        ModelData::readModel(input.source).hierarchy);
     }
@@ -54,7 +67,7 @@ ResourceCook::Bytes convert(const ResourceCook::Input& input,std::span<const uin
       result=SkinBlock::encode(mesh,rig.fingerprint,rig.bind.size());
       }
     }
-  if(BaseImport::sha256File(binary(input.source))!=input.options ||
+  if(options(input.id,input.source)!=input.options ||
      !std::ranges::equal(gothicglb::readFile(input.source),json))
     throw std::runtime_error("source changed during preparation");
   return result;
@@ -107,7 +120,8 @@ void selfTest(const fs::path& dir) {
   const auto base=dir/"skin-base";
   const auto models=base/"content"/"models";
   fs::create_directories(models);
-  const std::string files=R"({"format":"gothic-models","version":1,"files":{"H.MDH":"h.json","H.MDM":"m.json"}})";
+  const std::string files=R"({"format":"gothic-models","version":1,"files":{
+    "H.MDH":"h.json","H.MDM":"m.json","A.MMB":"a.json","B.MMB":"a.json"}})";
   gothicglb::writeFile(models/"models.json",files.data(),files.size());
   asset::ModelHierarchy hierarchy{};
   auto& node=hierarchy.nodes.emplace_back();
@@ -116,6 +130,22 @@ void selfTest(const fs::path& dir) {
   for(unsigned i=0;i<4;++i) node.transform[i][i]=1.f;
   ModelData::writeHierarchy(hierarchy,models/"h.json");
   ModelData::writeMesh({},models/"m.json");
+  asset::MorphMesh source{};
+  source.name="OBJECT";
+  source.mesh.positions={{0,0,0},{1,0,0},{0,1,0}};
+  source.mesh.bbox.max={1,1,0};
+  source.morph_positions=source.mesh.positions;
+  auto& sub=source.mesh.sub_meshes.emplace_back();
+  sub.wedges={{{0,0,1},{0,0},0},{{0,0,1},{1,0},1},{{0,0,1},{0,1},2}};
+  sub.triangles.push_back({{0,1,2}});
+  auto& channel=source.animations.emplace_back();
+  channel.name="MOVE";
+  channel.frame_count=2;
+  channel.speed=0.01f;
+  channel.duration=200;
+  channel.vertices={1};
+  channel.samples={{0,0,0},{0,0,1}};
+  ModelData::writeMorph(source,models/"a.json");
   const auto key=BaseImport::sha256("skin fixture");
   const auto file=BaseStore::skinPath(key);
   prepare(base,key);
@@ -126,6 +156,12 @@ void selfTest(const fs::path& dir) {
     if(rig.expired() || rig.lock()!=archive.rig("H.MDH") ||
        archive.mesh("H.MDM",nullptr).rig!=rig.lock()->fingerprint)
       throw std::runtime_error("skin archive rig binding failed");
+    for(auto id:{"A.MMB","B.MMB"}) {
+      const auto data=archive.morph(id);
+      if(data.channels.size()!=1 || data.channels[0].name!="MOVE" ||
+         data.samples.size()!=2 || data.samples[1].z!=1.f || std::ranges::count(data.indices,0)!=1)
+        throw std::runtime_error("morph archive channel binding failed");
+      }
     archive.reset();
     if(!rig.expired()) throw std::runtime_error("retained skin rig");
   }

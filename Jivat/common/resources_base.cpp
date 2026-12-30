@@ -561,6 +561,10 @@ void Resources::setExtraContentDirs(std::vector<std::filesystem::path> dirs) {
       storage.push_back(std::move(d));
     }
   if(inst!=nullptr) {
+    std::lock_guard guard(inst->sync);
+    // Full layer reload runs after the old session has released its visuals.
+    // The same MMB name can now resolve to a different head or package.
+    std::erase_if(inst->aniMeshCache,[](const auto& entry) { return entry.first.ends_with(".MMB"); });
     inst->speech.clear();
     inst->meshOverrides.clear();
     inst->characterHeads.clear();

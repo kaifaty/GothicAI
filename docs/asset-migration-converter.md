@@ -62,9 +62,9 @@ Check with `content-convert --self-test`, the animation, skeleton and pose contr
 
 ### Prepared skeletons and skins
 
-The engine build of `content-convert resolve <game>` creates `skins/<base fingerprint>.jsa` in the base cache. Direct launches can omit this derivative. Run `content-convert prepare <full base>` to verify every payload and rebuild a damaged archive. The converter stages and checks the replacement before switching generations. A running reader keeps its file open. A missing or damaged native record falls back to the source loader. Indexed package overrides and rigid GLB replacements still take precedence.
+The engine build of `content-convert resolve <game>` creates `skins/<base fingerprint>.jsa2` in the base cache. Direct launches can omit this derivative. Run `content-convert prepare <full base>` to verify every payload and rebuild a damaged archive. The converter stages and checks the replacement before switching generations. A running reader keeps its file open. A missing or damaged native record falls back to the source loader. Indexed package overrides and rigid GLB replacements still take precedence.
 
-[SkinCook](../Jivat/tools/prepare/skincook.cpp) uses the model catalog and keys each record on the JSON, its binary sibling and the format revision. The compiler splits MDL into a rig and a dependent mesh. A same-name MDH supplies the dependency for MDM when present. Its digest participates in the mesh key. JSA1 stores contiguous blocks and a trailing index with the base fingerprint, keys, sizes and SHA-256 digests. The footer stores the index digest, length and magic. The index is limited to 16 MiB and read once. Each block is checked on demand.
+[SkinCook](../Jivat/tools/prepare/skincook.cpp) uses the model catalog and keys each record on the JSON, its binary sibling and the format revision. The compiler splits MDL into a rig and a dependent mesh. A same-name MDH supplies the dependency for MDM when present. Its digest participates in the mesh key. JSA2 stores contiguous blocks and a trailing index with the base fingerprint, keys, sizes and SHA-256 digests. The footer stores the index digest, length and magic. The index is limited to 16 MiB and read once. Each block is checked on demand.
 
 * JSR1 preserves the original node order used by JCA1, names including equipment sockets, parent indices, local transforms, root offset, bounds, bind and inverse bind matrices and detected roles. The ordered hierarchy and local pose determine the compatibility fingerprint. A MAN track uses original indices within its base. It has no separate rig signature.
 * SKB1 stores draw ranges, material references, texel densities, meshlets, both index streams, skin weights, local positions, source vertex IDs, bounds and named rigid attachments. It uses little-endian 32-bit floats and the current packed vertex layout. Bump the compiler schema and archive revision when changing this layout. No device handle crosses the file boundary.
@@ -73,6 +73,32 @@ The engine build of `content-convert resolve <game>` creates `skins/<base finger
 For an authored skinned GLB, run `content-convert build-skin hero.glb hero.jsk`. Set the existing `glb` field of the `HERO` entry in `meshes/meshes.json` to `hero.jsk`. Keep the logical visual name `HERO.GLB`. JSK1 contains the rig, mesh and embedded float32 clips with one SHA-256. It opens without the GLB and with no attribute conversion or skin packing. Rebuild it explicitly after editing the source. Point the entry back to the GLB for authoring. Remove the override and reload content to restore the base selection. JSK1 covers one skinned model up to 512 MiB. It does not replace static meshes, head morphs or external animation libraries.
 
 `Resources` shares a published prototype by visual name. Characters own their poses, equipment and mutable draw buffers. A world reset releases decoded rig tables. The ordinary resource cache retains published prototypes until a content reset. Use `JIVAT_LOADPROBE=1` to check `[skin-cache]` selections. Run `content-convert --self-test`, `gothic-protomesh-contract`, `gothic-gltf-skin-test` and the UNIX `gothic-mesh-gltf-test`. Compare the side views of the weapon hand in `melee-parry` and check armour changes.
+
+### Prepared morphs
+
+[SkinCook](../Jivat/tools/prepare/skincook.cpp) also compiles each base MMB into a [JMP1 block](../Jivat/common/graphics/mesh/morphblock.cpp) in JSA2. The archive has a separate filename so old tools can use the original JSA1 cache. Rebuild with the same converter as the game. A direct launch without JSA2 uses the catalog. An indexed package override takes priority and uses the source path. No new runtime switch is needed.
+
+Keep a model's geometry and channels together. Vertex numbers refer to the original positions before packing. Every wedge on a material or UV seam inherits that position's delta. Changing the topology, material layout, vertex order or channel samples requires rebuilding the block. The topology digest covers the canonical MMB identifier and packed geometry, including the source mapping. A channel carries its name, layer, frame counts, timing, fades, movement bounds and strengths for speech. Supply one delta per listed source position per frame. A missing optional channel contributes no displacement. A model without channels needs no morph buffers. Use the existing names and layers for speech, blinking and bow animations.
+
+The reader checks the digest, dimensions, finite bounds and signed sample indices before upload. A dense row of int32 indices per channel addresses float4 deltas in frame order. The converter uses meshoptimizer to store the float4 stream losslessly. The reader decodes it directly into the upload array. A value of -1 leaves that vertex unchanged. MMS and MMB refer to the same prototype. The prototype owns the two GPU buffers and immutable channel metadata. The visual owns the current phase, weights, speech input and skeletal pose. Replacing a head binds the new model's tables. World reset cancels outstanding reads before publication. A cancelled request can retry. Published prototypes remain in the resource cache across world changes. A full package reload drops cached MMB prototypes once the previous session has ended. A data-only reload keeps live models. Temporary CPU arrays expire after upload. Generated cloth and package models can still build their own mappings.
+
+Run `content-convert --self-test` and `gothic-protomesh-contract`. With `JIVAT_LOADPROBE=1`, check `[morph-cache]` for the expected identifier, channel count and upload sizes. Compare a spoken line, blink, rest and bow draw with a source run.
+
+#### Morph storage decision (#3305)
+
+The Gothic II catalog at base `c946f567302f` contains 61 MMB records with 255 source channels and 26 extra bow channels. The following figures cover the morph payloads only. The index and other kinds of models are excluded.
+
+| Representation | Payload bytes | First sweep peak heap bytes | Allocations on a repeat sweep |
+| --- | ---: | ---: | ---: |
+| Source JSON and binary | 4,057,101 | 3,733,856 | 958,108 |
+| Prepared with raw float4 | 5,697,482 | 4,018,224 | 3,407 |
+| Prepared with lossless float4 | 2,755,014 | 2,658,368 | 3,407 |
+
+The CPU probe read each model and constructed a headless prototype, kept all 61 alive, then released them. It counted usable sizes of C++ allocations on that thread, excluding the open archive, device and driver. File requests dropped from 122 to 61 per sweep. The first read of one small model can still cost more memory. For example, HUM_HEAD_BALD peaked at 196,816 bytes versus 171,904 from source. The morph buffers for the entire corpus hold 4,659,808 bytes, excluding driver overhead. The 60 animated models each need two uploads.
+
+Keep dense indices. Aligned sparse pairs of uint32 slot and int32 sample, including 8-byte channel ranges and 16-byte row alignment, took 309,536 bytes versus 364,800 dense. They saved 55,264 bytes but required filling and scattering into the same dense GPU layout. In a CPU microbenchmark (13 batches of 40 copies), median expansion took 15.03 µs for all models versus 3.87 µs for a direct copy. The shader and mixing cost stay independent of the disk codec.
+
+The probe compared 1,532,672 displacements against the source mapping, including meshlet padding. It covered neutral, individual and combined layers, transitions and extreme weights. The maximum error was zero against a 0.0001 cm tolerance for all positions including lips, eyelids and seams. To check motion, record `DIA_Addon_Xardas_Hello_14_00` on Xardas with audio loopback at 48 kHz, trigger `R_EYESBLINK` after the line and fire two arrows with `ItRw_Bow_L_01`. Compare the speech clock and mouth inputs at 30 Hz, allow at most one frame of timing difference and check the return to rest.
 
 ### Transition and rollback
 

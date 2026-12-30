@@ -1,11 +1,13 @@
 #include "asset/modeltypes.h"
 #include "asset/staticmesh.h"
+#include "graphics/mesh/morphblock.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/skinblock.h"
 #include "graphics/mesh/skinrig.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/treeboughasset.h"
+#include "graphics/visualobjectslayout.h"
 #include "physics/physicmeshshape.h"
 #include "resources.h"
 
@@ -929,6 +931,8 @@ size_t computeExpectedProbeCpuBytes(const ProtoMesh& pm) {
                  pm.pos.capacity() * sizeof(pm.pos[0]) +
                  pm.points.capacity() * sizeof(pm.points[0]) +
                  pm.skinVertexData().capacity() * sizeof(pm.skinVertexData()[0]);
+  for(const auto& channel : pm.morph)
+    bytes += channel.name.size() + channel.strength.capacity() * sizeof(float);
   for(const auto& skin : pm.skined)
     bytes += skin.sub.capacity() * sizeof(skin.sub[0]) + skin.rigFingerprint.size();
   for(const auto& part : pm.attach)
@@ -1246,6 +1250,107 @@ void testRemapAndVertIdIndexParity() {
 // ============================================================================
 // Section 3: ProtoMesh Constructor & Helper Parity vs Baseline Oracle
 // ============================================================================
+
+void testPreparedMorph() {
+  constexpr std::string_view id = "HEAD.MMB";
+  asset::MorphMesh source;
+  source.mesh = makeStaticMesh(16, 2, true);
+  // Both layers affect source vertex zero, split at a UV seam and across materials.
+  source.animations.push_back(makeMorphAnim("M_MOUTH", 2, {0, 3, 0}, 0, 200.f));
+  source.animations.push_back(makeMorphAnim("R_EYESBLINK", 2, {7, 0}, 2, 0.f, 0.02f));
+  source.animations[0].samples = {{}, {}, {}, {4,0,0}, {1,0,0}, {2,0,0}};
+  source.animations[1].samples = {{}, {}, {0,1,0}, {0,3,0}};
+  source.animations[1].layer = 2;
+  auto bytes = MorphBlock::encode(source, id);
+  auto data = MorphBlock::decode(bytes, id);
+  const PackedMesh original(source.mesh, PackedMesh::PK_VisualMorph);
+  require(data.mesh.verticesId == original.verticesId && data.mesh.indices == original.indices,
+          "prepared morph topology");
+  require(std::count(original.verticesId.begin(), original.verticesId.end(), 0u) >= 4, "missing seam copies");
+  require(data.channels.size() == 2 && data.indices.size() == 2 * original.verticesId.size(),
+          "prepared morph table sizes");
+  size_t offset = 0;
+  for(size_t i = 0; i < source.animations.size(); ++i) {
+    const auto& a = source.animations[i];
+    auto expected = baselineMkAnimation(a);
+    expected.index = i * original.verticesId.size();
+    const auto& p = source.mesh.positions[0];
+    expected.peakAt = Tempest::Vec3(p.x, p.y, p.z);
+    expected.peakMove = i == 0 ? Tempest::Vec3(4,0,0) : Tempest::Vec3(0,3,0);
+    checkMorphEqual(data.channels[i], expected, "prepared morph timeline, strength and bounds");
+    std::vector<int32_t> indices;
+    std::vector<Tempest::Vec4> samples;
+    baselineRemap(a, original.verticesId, indices, samples, offset);
+    for(size_t j = 0; j < indices.size(); ++j)
+      require(data.indices.at(expected.index + j) == indices[j], "prepared morph index and seam parity");
+    for(size_t j = 0; j < samples.size(); ++j)
+      require(vec4BitsEqual(data.samples.at(offset + j), samples[j]), "prepared morph sample parity");
+    offset += samples.size();
+    }
+  require(data.samples.size() == offset, "unexpected trailing morph samples");
+
+  // Mirror morphOffset in vertex_process.glsl with independent per-instance layer weights.
+  const auto displacement = [&](size_t vertex, const VisualObjectsLayout::MorphState& state) {
+    Tempest::Vec4 sum;
+    for(const auto& layer : state.morphAnim) {
+      if(layer.intensity == 0.f)
+        continue;
+      const auto& channel = data.channels.at(layer.id);
+      const int32_t base = data.indices.at(channel.index + vertex);
+      if(base < 0)
+        continue;
+      const auto& a = data.samples.at(size_t(base) + layer.frame0 * channel.samplesPerFrame);
+      const auto& b = data.samples.at(size_t(base) + layer.frame1 * channel.samplesPerFrame);
+      const auto unorm = [](float x) { return float(uint16_t(x * 65535.f)) / 65535.f; };
+      const float t = unorm(layer.alpha);
+      sum += (a * (1.f - t) + b * t) * unorm(layer.intensity);
+      }
+    return sum;
+    };
+  VisualObjectsLayout::MorphState neutral{}, speaking{};
+  speaking.morphAnim[0] = {0,0,0,0,1,1.f,1.f,true};
+  const size_t seam = size_t(std::find(original.verticesId.begin(), original.verticesId.end(), 0u) -
+                             original.verticesId.begin());
+  require(displacement(seam, speaking) == Tempest::Vec4(4,0,0,0), "mouth at full weight");
+  speaking.morphAnim[1] = {1,0,0,0,1,0.5f,0.5f,true};
+  const float half = 32767.f / 65535.f;
+  for(size_t v = 0; v < original.verticesId.size(); ++v) {
+    const auto src = original.verticesId[v];
+    const float mouth = src == 0 ? 4.f : src == 3 ? 1.f : 0.f;
+    const float blink = src == 0 ? 3.f : src == 7 ? 1.f : 0.f;
+    require(displacement(v, neutral) == Tempest::Vec4{}, "neutral instance changed");
+    require(displacement(v, speaking) == Tempest::Vec4(mouth, blink * half * half, 0, 0),
+            "mixed mouth and eyelid displacement");
+    }
+  speaking.morphAnim[0].intensity = speaking.morphAnim[1].intensity = 0.f;
+  require(displacement(seam, speaking) == Tempest::Vec4{}, "back to neutral");
+  {
+    ProtoMesh published(std::move(data), id);
+    require(published.attach.at(0).morph.anim == &published.morph, "prepared morph owner");
+  }
+  ProtoMesh reloaded(MorphBlock::decode(bytes, id), id);
+  require(reloaded.morph.size() == 2 && reloaded.attach.at(0).morph.index == &reloaded.morphIndex &&
+          reloaded.attach.at(0).morph.samples == &reloaded.morphSamples, "prepared morph after reload");
+  const auto reject = [&](std::string_view name, const char* message) {
+    try { MorphBlock::decode(bytes, name); }
+    catch(const std::runtime_error&) { return; }
+    require(false, message);
+    };
+  reject("OTHER.MMB", "morph for a different head");
+  bytes.at(12) ^= 1; // JMP1 sample count
+  reject(id, "sample count inconsistent with channels");
+  bytes.at(12) ^= 1;
+  bytes.at(16) ^= 1; // JMP1 topology digest
+  reject(id, "wrong topology with matching counts");
+  bytes.at(16) ^= 1;
+  const uint8_t last = bytes.back();
+  bytes.pop_back();
+  reject(id, "truncated morph block");
+  bytes.push_back(last);
+  const int32_t bad = INT32_MAX;
+  std::memcpy(bytes.data() + bytes.size() - sizeof(bad), &bad, sizeof(bad));
+  reject(id, "out-of-range morph index");
+  }
 
 void testPreparedModel() {
   auto spec = buildSyntheticRig(12, 4, 2, false);
@@ -2063,6 +2168,7 @@ int main() {
 
   testRemapAndVertIdIndexParity();
   testConstructorAndHelperParity();
+  testPreparedMorph();
   testPreparedModel();
   testScopedAllocInvariants();
   runMicrobenchmarks();
