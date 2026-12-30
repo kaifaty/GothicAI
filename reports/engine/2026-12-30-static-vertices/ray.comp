@@ -1,0 +1,40 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x=8, local_size_y=8) in;
+layout(push_constant) uniform Push { mat4 view; mat4 sun; } pc;
+layout(constant_id=0) const uint stride=9u;
+layout(binding=0) uniform accelerationStructureEXT scene;
+layout(std430,binding=1) readonly buffer Vbo { uint v[]; };
+layout(std430,binding=2) readonly buffer Ibo { uint indices[]; };
+layout(binding=3,rgba8) writeonly uniform image2D target;
+#include "vertex.glsl"
+
+void main() {
+  ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+  ivec2 size = imageSize(target);
+  if(any(greaterThanEqual(pixel,size))) return;
+  vec2 xy = (vec2(pixel)+0.5)*2.0/vec2(size)-1.0;
+  mat4 unproject = inverse(pc.view);
+  vec4 a = unproject*vec4(xy,0,1);
+  vec4 b = unproject*vec4(xy,1,1);
+  vec3 start = a.xyz/a.w;
+  vec3 delta = b.xyz/b.w-start;
+  rayQueryEXT q;
+  rayQueryInitializeEXT(q,scene,gl_RayFlagsOpaqueEXT,0xff,start,0.0,normalize(delta),length(delta));
+  while(rayQueryProceedEXT(q)) {}
+  vec4 result = vec4(.06,.08,.12,1);
+  if(rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionTriangleEXT) {
+    uint base = 3u*rayQueryGetIntersectionPrimitiveIndexEXT(q,true);
+    Vertex x = pull(indices[base]);
+    Vertex y = pull(indices[base+1u]);
+    Vertex z = pull(indices[base+2u]);
+    vec2 uv = rayQueryGetIntersectionBarycentricsEXT(q,true);
+    vec3 w = vec3(1.0-uv.x-uv.y,uv);
+    result = shade(x.normal*w.x+y.normal*w.y+z.normal*w.z,
+                   x.uv*w.x+y.uv*w.y+z.uv*w.z,
+                   x.color*w.x+y.color*w.y+z.color*w.z,1.0);
+  }
+  imageStore(target,pixel,result);
+}

@@ -16,6 +16,8 @@ Implementation inputs contribute sorted pairs of basename and file digest. Movin
 
 ### Incremental resource compilation
 
+Static GPM1 keeps the 36-byte vertex for both raster and ray access. The [28-byte layout comparison](../reports/engine/2026-12-30-static-vertices/README.md) records the storage savings, image tolerances and remaining GPU checks. It requires no changes to authoring or published archives.
+
 The engine build of `content-convert` uses [ResourceCook](../Jivat/tools/prepare/resourcecook.h) to produce static GPM1 blocks. When a base archive needs rebuilding, `prepare` and `resolve` share the last mesh index under `<base cache>/resource-cook/meshes`. A valid GPA1 still takes the existing fast path. For a project containing standalone static GLBs, run either command from the project root.
 
 ```sh

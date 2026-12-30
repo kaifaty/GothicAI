@@ -669,6 +669,8 @@ Inside ZenKit VM and classes of scripts no one except themselves, so after trans
 
 ## Plan and log
 
+2026-12-30 — #3304 compared [static vertex layouts](../reports/engine/2026-12-30-static-vertices/README.md). GPM1 retains its 36-byte stride pending dedicated GPU measurements.
+
 2026-12-30 — #3303 added [JSA1 and JSK1](asset-migration-converter.md#prepared-skeletons-and-skins) for base models and authored skins.
 
 2026-12-28 — #2912 routes [launcher preparation](asset-migration-converter.md#launcher-import) through separate import processes and validates ready packages.
