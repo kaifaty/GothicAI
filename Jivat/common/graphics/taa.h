@@ -56,7 +56,7 @@ namespace Taa {
   // pixel and the kept box have too. A figure that has left the point or a shadow that has come over it leaves none of
   // them: from AntiFlickerApartLo box extents away the holding fades, at AntiFlickerApartHi there is none
   // (reports/render-features/2026-12-30-taa-trails). A colour within AntiFlickerApartFloor of the luminance is the same
-  constexpr float    AntiFlickerApartFloor  = 0.10f;
+  constexpr float    AntiFlickerApartFloor  = 0.20f;
   constexpr float    AntiFlickerApartLo     = 1.0f;
   constexpr float    AntiFlickerApartHi     = 2.0f;
   struct UpscaleShare {

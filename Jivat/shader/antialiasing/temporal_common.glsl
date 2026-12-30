@@ -23,7 +23,7 @@ const float WeightInit            = 0.05; // the weight of a frame taken as it i
 const float MaskSmooth            = 8.0;  // the reactive mask from 1/MaskSmooth takes one share and empties history weight
 const float AntiFlickerStillSpeed = 0.08; // output px/frame (Taa::AntiFlickerStillSpeed): strict stillness gate for soft clip
 
-const float ApartFloor           = 0.10; // Taa::AntiFlickerApart*: a colour within this share of the luminance is the same one
+const float ApartFloor           = 0.20; // Taa::AntiFlickerApart*: a colour within this share of the luminance is the same one
 const float ApartLo              = 1.0;  // box extents away from which a history is another picture's
 const float ApartHi              = 2.0;
 
