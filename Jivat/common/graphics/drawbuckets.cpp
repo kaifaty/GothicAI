@@ -450,8 +450,13 @@ void DrawBuckets::updateBindlessArrays(bool updateBuffers, uint8_t fId) {
     }
   FrameProfile::Scope timing(FrameProfile::Zone::BindlessRebuild);
 
-  for(auto& slots:textureSlots)
-    slots.clear();
+  // A new size recreates the arrays and every cached descriptor set with them, so they double and never shrink:
+  // the number of textures goes up and down with the chunks around the hero.
+  std::array<size_t,std::tuple_size_v<decltype(textureSlots)>> capacity;
+  for(size_t i=0;i<textureSlots.size();++i) {
+    capacity[i]=textureSlots[i].size();
+    textureSlots[i].clear();
+    }
   auto& tex=textureSlots[0];
   auto& normal=textureSlots[1];
   auto& orm=textureSlots[2];
@@ -483,10 +488,10 @@ void DrawBuckets::updateBindlessArrays(bool updateBuffers, uint8_t fId) {
     }
 
   // avoid shader linking stutter in vulkan
-  tex     .resize(roundup(tex.size()));
-  normal  .resize(roundup(normal.size()));
-  orm     .resize(roundup(orm.size()));
-  waterVat.resize(roundup(waterVat.size()));
+  for(size_t i=0;i<textureSlots.size();++i) {
+    auto& slots=textureSlots[i];
+    slots.resize(slots.size()<=capacity[i] ? capacity[i] : std::bit_ceil(roundup(slots.size())));
+    }
 
   textureUsers.clear();
   for(uint8_t array=0;array<textureSlots.size();++array)
