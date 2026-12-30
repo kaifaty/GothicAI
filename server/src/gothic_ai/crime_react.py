@@ -485,7 +485,7 @@ class CrimeReact:
             or crime.get("count", 0) <= 0
             or watcher in self._reclaiming
             or (generation, crime["id"]) in self._restitution_started
-            or any(f.get("crime") == crime["id"] for f in self.crimes.chronicle.facts("crime_restitution"))
+            or self.crimes.restituted(crime["id"])
         ):
             return
         self._reclaiming.add(watcher)
