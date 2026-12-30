@@ -85,14 +85,39 @@ catch(const std::exception& e) {
   throw std::runtime_error(id+": "+e.what());
   }
 
+MorphBlock::Data SkinArchive::morph(const std::string& id) {
+  const auto request=generation.load();
+  const auto checkRequest=[&] {
+    if(request!=generation.load()) throw Cancelled{};
+    };
+  try {
+    std::vector<uint8_t> bytes;
+    {
+      std::lock_guard lock(sync);
+      checkRequest();
+      bytes=read(id);
+    }
+    checkRequest();
+    auto result=MorphBlock::decode(bytes,id);
+    checkRequest();
+    return result;
+    }
+  catch(const std::exception& e) {
+    checkRequest(); // Cancellation takes precedence over fallback to the source.
+    throw std::runtime_error(id+": "+e.what());
+    }
+  }
+
 void SkinArchive::verify() {
   for(const auto& [id,entry]:index) {
     if(id.ends_with(".MDH") || id.ends_with(".MDL.rig")) rig(id);
+    else if(id.ends_with(".MMB")) morph(id);
     else mesh(id,nullptr);
     }
   }
 
 void SkinArchive::reset() {
+  ++generation; // Invalidate in-flight reads before waiting for the stream.
   std::lock_guard lock(sync);
   rigs.clear();
   }

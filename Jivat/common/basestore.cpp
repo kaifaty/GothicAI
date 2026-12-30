@@ -650,7 +650,7 @@ void BaseStore::prepareAnimations(std::string_view fingerprint, const Import& ve
 
 fs::path BaseStore::skinPath(std::string_view fingerprint) {
   if(!fingerprintName(fingerprint)) throw std::runtime_error("invalid skin base fingerprint");
-  return cacheRoot()/"skins"/(std::string(fingerprint)+".jsa");
+  return cacheRoot()/"skins"/(std::string(fingerprint)+".jsa2");
   }
 
 void BaseStore::prepareSkins(std::string_view fingerprint, const Import& verify, const Import& cook) {

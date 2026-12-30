@@ -23,6 +23,7 @@ class PhysicMeshShape;
 struct GltfHeadMesh;
 struct FaceProfile;
 namespace SkinBlock { struct Mesh; }
+namespace MorphBlock { struct Data; Data prepare(asset::MorphMesh source); }
 
 class ProtoMesh {
   public:
@@ -33,6 +34,7 @@ class ProtoMesh {
     // collision=false: a mesh that is only drawn (strands of a head): no hull, no physic shape, no hit points
     ProtoMesh(PackedMesh&&  pm, std::string_view fname, bool collision = true, const PackedMesh* visual = nullptr);
     ProtoMesh(PackedMesh&&  pm, const std::vector<asset::MorphAnimation>& aniList, std::string_view fname);
+    ProtoMesh(MorphBlock::Data&& data, std::string_view fname);
     ProtoMesh(const asset::ModelHierarchy& hierarchy, const asset::ModelMesh& lib, std::unique_ptr<Skeleton>&& sk, std::string_view fname, bool explicitAlphaTest = false);
     ProtoMesh(const asset::ModelHierarchy& lib, std::unique_ptr<Skeleton>&& sk, std::string_view fname);
     ProtoMesh(const asset::ModelMesh& lib, std::unique_ptr<Skeleton>&& sk, std::string_view fname, bool explicitAlphaTest = false);
@@ -127,6 +129,8 @@ class ProtoMesh {
 
   private:
     friend struct ProtoMeshContractAccess;
+    friend MorphBlock::Data MorphBlock::prepare(asset::MorphMesh source);
+    void bindMorph();
 
     struct VertIdIndex {
       explicit VertIdIndex(const std::vector<uint32_t>& vertId);
@@ -164,5 +168,5 @@ class ProtoMesh {
                                          std::vector<Tempest::Vec4>& samples,
                                          size_t idOffset);
 
-    Morph                          mkAnimation(const asset::MorphAnimation& a);
+    static Morph                   mkAnimation(const asset::MorphAnimation& a);
   };

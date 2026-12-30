@@ -15,6 +15,7 @@ namespace {
 using P = PackedMesh;
 using Vec3 = Tempest::Vec3;
 using Span = std::span<const uint8_t>;
+enum class Kind { Skin, Attachment, Morph };
 
 // SKB1: rig, skin and attachment counts, then skins and named attachments in
 // source order. Meshlet count determines every GPU stream length. Bump the
@@ -100,12 +101,13 @@ void validate(const P& mesh, size_t sources, size_t palette) {
     finite(v.uv);
     finite(v.pos);
     }
+  for(auto id:mesh.verticesId)
+    check(id==UINT32_MAX || id<sources,"invalid source vertex");
   for(size_t i=0;i<mesh.verticesA.size();++i) {
     auto& v = mesh.verticesA[i];
     finite(v.norm);
     finite(v.uv);
     const bool padding = mesh.verticesId[i]==UINT32_MAX;
-    check(padding || mesh.verticesId[i]<sources,"invalid skin source vertex");
     float sum = 0;
     for(size_t j=0;j<4;++j) {
       finite(v.pos[j]);
@@ -218,7 +220,7 @@ struct Reader {
     std::memcpy(dst.data(),bytes.data(),bytes.size());
     }
 
-  P mesh(bool skin, size_t palette) {
+  P mesh(Kind kind, size_t palette) {
     P m;
     const size_t sources = get<uint32_t>();
     const size_t count = get<uint32_t>();
@@ -226,13 +228,14 @@ struct Reader {
     check(sources<=maxEntries && count<=maxEntries && materials<=maxEntries,"oversized skin stream");
     m.mBbox[0] = get<Vec3>();
     m.mBbox[1] = get<Vec3>();
-    if(skin) {
+    if(kind==Kind::Skin)
       stream(m.verticesA,count*P::MaxVert);
+    if(kind!=Kind::Attachment)
       stream(m.verticesId,count*P::MaxVert);
-      } else {
+    else
       check(sources==0,"unexpected attachment mapping");
+    if(kind!=Kind::Skin)
       stream(m.vertices,count*P::MaxVert);
-      }
     stream(m.indices,count*P::MaxInd);
     stream(m.indices8,count*P::MaxPrim*4);
     stream(m.meshletBounds,count);
@@ -300,12 +303,36 @@ Mesh decode(Span bytes, std::string_view expectedRig, size_t palette) {
   const size_t attachments = r.get<uint32_t>();
   check(palette<=MaxSkeletalNodes && skins<=maxParts && attachments<=maxParts,"invalid skin block dimensions");
   for(size_t i=0;i<skins;++i)
-    mesh.skins.push_back(r.mesh(true,palette));
+    mesh.skins.push_back(r.mesh(Kind::Skin,palette));
   for(size_t i=0;i<attachments;++i) {
     auto name = r.name();
-    mesh.attachments.emplace_back(std::move(name),r.mesh(false,palette));
+    mesh.attachments.emplace_back(std::move(name),r.mesh(Kind::Attachment,palette));
     }
   check(r.data.empty(),"trailing skin block data");
+  return mesh;
+  }
+
+PackedMesh packMorph(const asset::StaticMesh& source) {
+  validateSource(source);
+  return P(source,P::PK_VisualMorph);
+  }
+
+Bytes encodeMorph(size_t sourceVertices, const PackedMesh& packed) {
+  const size_t count = packed.meshletBounds.size();
+  check(count<=maxEntries && sourceVertices<=maxEntries && packed.subMeshes.size()<=maxEntries &&
+        packed.verticesA.empty() && packed.vertices.size()==count*P::MaxVert &&
+        packed.verticesId.size()==packed.vertices.size() && packed.indices.size()==count*P::MaxInd &&
+        packed.indices8.size()==count*P::MaxPrim*4,"invalid morph geometry streams");
+  Writer w;
+  w.mesh(packed,sourceVertices,0);
+  return std::move(w.out);
+  }
+
+PackedMesh decodeMorph(Span bytes) {
+  check(bytes.size()<=maxBytes,"oversized morph geometry");
+  Reader r{bytes};
+  auto mesh = r.mesh(Kind::Morph,0);
+  check(r.data.empty(),"trailing morph geometry data");
   return mesh;
   }
 }
