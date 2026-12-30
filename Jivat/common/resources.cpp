@@ -946,8 +946,6 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name, bool co
     FileExt::exchangeExt(name,"MMS","MMB");
 
     const auto id=modelKey(name);
-    using Clock=std::chrono::steady_clock;
-    const auto start=LoadProbe::enabled() ? Clock::now() : Clock::time_point{};
     std::optional<MorphBlock::Data> packet;
     if(skinArchive && skinArchive->contains(id) && !contentModels.contains(id)) {
       try {
@@ -959,20 +957,16 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name, bool co
         Log::e("Morph archive: ",e.what(),", using source for ",name);
         }
       }
-    const bool preparedMorph=packet.has_value();
     if(!packet) {
       auto source=loadMorphData(name);
       if(source.mesh.sub_meshes.empty()) return nullptr;
       packet.emplace(MorphBlock::prepare(std::move(source)));
+      } else if(LoadProbe::enabled()) {
+      Log::i("[morph-cache] visual=",id," channels=",packet->channels.size(),
+             " index_bytes=",packet->indices.size()*sizeof(int32_t),
+             " sample_bytes=",packet->samples.size()*sizeof(Vec4));
       }
-    auto mesh=std::make_unique<ProtoMesh>(std::move(*packet),name);
-    if(LoadProbe::enabled()) {
-      const auto us=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-start).count();
-      Log::i("[morph-cache] visual=",id," path=",preparedMorph ? "archive" : "source",
-             " channels=",mesh->morph.size()," index_bytes=",mesh->morphIndex.byteSize(),
-             " sample_bytes=",mesh->morphSamples.byteSize()," publish_us=",us);
-      }
-    return mesh;
+    return std::make_unique<ProtoMesh>(std::move(*packet),name);
     }
 
   if(FileExt::hasExt(name,"GLB")) {
