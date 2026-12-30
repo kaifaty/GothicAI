@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import society_day_report as rpt
+import society_nutrition as nutrition
 import society_poverty as poverty
 import society_retention as retention
 import society_storage as storage
@@ -400,6 +401,21 @@ def test_viability_recovery():
     days[31].update(harvested=1, cooked=1)
     result = sweep.score(days, 1, 31)
     assert result["gross"] == result["ready"] == 23*30 + 1
+
+    # Six deficient days do not establish chronic exposure. A positive close
+    # interrupts recovery even after cumulative expenditure has stopped growing.
+    rows = [Counter(unmet=min(i, 6), depletion=int(1 <= i <= 7 or i == 14)) for i in range(22)]
+    assert nutrition.exposure(rows[:21])["recovery_days"] is None
+    result = nutrition.exposure(rows)
+    assert result["prolonged"] and not result["chronic"] and result["recovery_days"] == 20
+    for i in range(7, len(rows)):
+        rows[i]["unmet"] += 1
+    assert nutrition.exposure(rows)["chronic"]
+    rows = [Counter(critical_person_sec=3600) for _ in range(366)]
+    rows[1]["critical_person_sec"] -= 300
+    assert not nutrition.exposure(rows)["severe"]
+    rows[1]["critical_person_sec"] += 300
+    assert nutrition.exposure(rows)["severe"]
 
 
 def test_critical_percentile_across_midnight():
