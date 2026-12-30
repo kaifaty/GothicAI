@@ -3,13 +3,20 @@
 #include "world/simeventbus.h"
 #include "world/simscheduler.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
+#include <memory>
+#include <new>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 class Npc;
@@ -137,8 +144,8 @@ class StatusEffectSystem final {
     bool     hasTag(const Npc* target, uint32_t tagMask) const;
     uint32_t controlFlags(const Npc* target) const noexcept;
     bool     hasControlFlag(const Npc* target, uint32_t mask) const noexcept;
-    uint16_t stacks(const Npc* target, std::string_view id) const;
-    const StatusModifiers& modifiers(const Npc* target) const noexcept;
+    uint16_t        stacks(const Npc* target, std::string_view id) const;
+    StatusModifiers modifiers(const Npc* target) const noexcept;
 
     size_t   activeActorCount()    const noexcept { return actors.size(); }
     size_t   activeInstanceCount() const noexcept { return totalInstances; }
@@ -166,27 +173,134 @@ class StatusEffectSystem final {
                                                      uint64_t elapsedMs, uint64_t nowSimMs);
 
   private:
+    static constexpr uint32_t InvalidActorIndex = std::numeric_limits<uint32_t>::max();
+
     struct ActiveInstance final {
       uint64_t               instanceId   = 0;
       const StatusDef*       def          = nullptr;
       Npc*                   source       = nullptr;
-      uint16_t               stacks       = 1;
-      float                  magnitude    = 1.f;
       uint64_t               expiresAtMs  = 0;
       uint64_t               nextTickAtMs = 0;
       WorldScheduler::Handle expireHandle{};
       WorldScheduler::Handle tickHandle{};
+      float                  magnitude    = 1.f;
+      uint16_t               stacks       = 1;
+      };
+    static_assert(std::is_trivially_copyable_v<ActiveInstance>,
+                  "ActiveInstance must remain trivially copyable for SmallInstanceList");
+
+    // Inline small-buffer container for per-actor status instances: 0 heap allocations
+    // for <= 2 concurrent statuses per actor, geometric heap spill beyond InlineCap.
+    class SmallInstanceList final {
+      public:
+        static constexpr uint32_t InlineCap = 2;
+
+        SmallInstanceList() noexcept = default;
+        SmallInstanceList(const SmallInstanceList&)            = delete;
+        SmallInstanceList& operator=(const SmallInstanceList&) = delete;
+
+        SmallInstanceList(SmallInstanceList&& other) noexcept
+          : heapBuf(std::move(other.heapBuf)), count(other.count), cap(other.cap) {
+          if(!heapBuf && count > 0)
+            std::copy_n(other.inlineBuf.data(), count, inlineBuf.data());
+          other.count = 0;
+          other.cap   = InlineCap;
+          }
+
+        SmallInstanceList& operator=(SmallInstanceList&& other) noexcept {
+          if(this == &other)
+            return *this;
+          heapBuf = std::move(other.heapBuf);
+          count   = other.count;
+          cap     = other.cap;
+          if(!heapBuf && count > 0)
+            std::copy_n(other.inlineBuf.data(), count, inlineBuf.data());
+          other.count = 0;
+          other.cap   = InlineCap;
+          return *this;
+          }
+
+        ~SmallInstanceList() = default;
+
+        ActiveInstance*       data() noexcept        { return heapBuf ? heapBuf.get() : inlineBuf.data(); }
+        const ActiveInstance* data() const noexcept  { return heapBuf ? heapBuf.get() : inlineBuf.data(); }
+        ActiveInstance*       begin() noexcept       { return data(); }
+        ActiveInstance*       end() noexcept         { return data() + count; }
+        const ActiveInstance* begin() const noexcept { return data(); }
+        const ActiveInstance* end() const noexcept   { return data() + count; }
+
+        size_t size()  const noexcept { return size_t(count); }
+        bool   empty() const noexcept { return count == 0; }
+
+        ActiveInstance&       operator[](size_t i) noexcept       { return data()[i]; }
+        const ActiveInstance& operator[](size_t i) const noexcept { return data()[i]; }
+        ActiveInstance&       back() noexcept                     { return data()[count - 1u]; }
+        const ActiveInstance& back() const noexcept               { return data()[count - 1u]; }
+
+        void push_back(const ActiveInstance& inst) {
+          if(count == cap) {
+            if(cap > std::numeric_limits<uint32_t>::max() / 2u)
+              throw std::bad_alloc();
+            const uint32_t newCap = cap * 2u;
+            auto next = std::make_unique<ActiveInstance[]>(newCap);
+            std::copy_n(data(), count, next.get());
+            heapBuf = std::move(next);
+            cap     = newCap;
+            }
+          data()[count++] = inst;
+          }
+
+        void eraseAt(size_t i) noexcept {
+          ActiveInstance* d = data();
+          for(size_t k = i + 1u; k < size_t(count); ++k)
+            d[k - 1u] = d[k];
+          --count;
+          }
+
+        void truncate(size_t newCount) noexcept {
+          if(newCount < size_t(count))
+            count = uint32_t(newCount);
+          }
+
+      private:
+        std::array<ActiveInstance, InlineCap> inlineBuf{};
+        std::unique_ptr<ActiveInstance[]>     heapBuf;
+        uint32_t                              count = 0;
+        uint32_t                              cap   = InlineCap;
       };
 
     struct ActorState final {
-      std::vector<ActiveInstance> instances;
-      StatusModifiers             cached{};
-      uint32_t                    combinedTags = 0;
-      uint32_t                    controlFlags = 0;
+      Npc*              target       = nullptr;
+      SmallInstanceList instances;
+      StatusModifiers   cached{};
+      uint32_t          combinedTags = 0;
+      uint32_t          controlFlags = 0;
+      };
+
+    struct ActorBucket final {
+      Npc*     key      = nullptr;
+      uint32_t denseIdx = InvalidActorIndex;
+      };
+
+    struct CallbackGuard final {
+      StatusEffectSystem& sys;
+      explicit CallbackGuard(StatusEffectSystem& s) noexcept : sys(s) { ++sys.callbackDepth; }
+      ~CallbackGuard() noexcept {
+        --sys.callbackDepth;
+        if(sys.callbackDepth == 0u && sys.retiredPrunePending)
+          sys.sweepRetiredDefs();
+        }
+      CallbackGuard(const CallbackGuard&)            = delete;
+      CallbackGuard& operator=(const CallbackGuard&) = delete;
       };
 
     static void dispatchTick(void* ctx, void* arg0, uint64_t arg1);
     static void dispatchExpire(void* ctx, void* arg0, uint64_t arg1);
+    uint32_t    findActorIndex(const Npc* target) const noexcept;
+    void        rehashActors(size_t minBuckets);
+    uint32_t    ensureActorIndex(Npc* target);
+    void        eraseActorAt(uint32_t idx) noexcept;
+    void        sweepRetiredDefs() noexcept;
     void scheduleInstanceTimers(Npc* target, ActiveInstance& inst, uint64_t nowSimMs,
                                 uint64_t durationMs, uint64_t firstTickDelayMs = 0);
     void cancelInstanceTimers(ActiveInstance& inst);
@@ -221,7 +335,11 @@ class StatusEffectSystem final {
 
     // Stable pointer storage for registered defs via node-based unordered_map with transparent lookup.
     std::unordered_map<std::string, DefSlot, TransparentStringHash, TransparentStringEqual> defs;
-    std::unordered_map<Npc*, ActorState>       actors;
-    uint64_t                                   nextInstanceId = 1;
-    size_t                                     totalInstances = 0;
+    // Dense active-actor storage indexed by open-addressed linear-probing table (backward-shift delete).
+    std::vector<ActorState>  actors;
+    std::vector<ActorBucket> actorBuckets;
+    uint64_t                 nextInstanceId      = 1;
+    size_t                   totalInstances      = 0;
+    uint32_t                 callbackDepth       = 0;
+    bool                     retiredPrunePending = false;
   };
