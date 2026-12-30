@@ -13,6 +13,12 @@ Start from the latest accepted `current` in the [village log](../../../docs/soci
 
 Before running, name the expected benefit, who should gain, what local losses would be tolerable and what would block adoption. Compare totals with outcomes by seed and resident, including new severe cases and the worst loss. Investigate any lost annual pass and report the failing criterion and its magnitude. A lost pass alone does not veto adoption.
 
+## Nutrition and work
+
+For annual villages run [the nutrition audit](../../../docs/society-nutrition.md) on each matched arm. Keep #3038 gates unchanged. Cross 365 accumulated critical food hours with seven consecutive depleted closes, including both mismatches. Separately count seven consecutive increases in cumulative unmet expenditure. Record the longest intake gap, elapsed days from first depletion to a week clear, unresolved cases and relapse at year end. A daily close is not an interval. An unmet increment is not a permanent state. Treat energy parameters as game assumptions.
+
+Separate measurement, choice and work speed. Use the same market settings for behavioral controls, then compare closed trade separately. Trace the first acute and uncovered days, shifts, both partners, receipts versus wages, offers, settlement and actual intake. A portable portion must come from an existing stock or paid trade. Distinguish menu observations from unique shifts and check displaced hunger, spoilage and counter coverage. Recheck the named residents from #3330 when investigating #3292 or #3293.
+
 ## After every experiment
 
 For Khorinis, trace CSV fields through [the audit](../../../scripts/society_khorinis_audit.py) and journal statistics through [the day report](../../../scripts/society_day_report.py). Distinguish direct observations, published summaries and fresh replays. A world hash alone does not establish the binary revision.

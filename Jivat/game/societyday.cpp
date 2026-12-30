@@ -223,7 +223,8 @@ int usage() {
                       "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only "
                       "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] "
                       "[--export-market | --export-policy closed|spot|spot-open|advance|advance-open|port|port-stock|port-advance] "
-                      "[--depletion-work] [--field-shift [--skilled-shift [--mentoring]] [--shift-pay cash|food|mixed]] [--local-offers first|single|nearby|compare|counter] "
+                      "[--energy-plan meal|load|both] [--depletion-work] [--pack-meals] "
+                      "[--field-shift [--skilled-shift [--mentoring]] [--shift-pay cash|food|mixed]] [--local-offers first|single|nearby|compare|counter] "
                       "[--demand-plan shelf|history] [--civic-seller <npc_key> [--counter solo|relay|daily|weekly|rotate] [--meal-aid]] "
                       "[--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit|early] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
@@ -241,11 +242,11 @@ void write(std::ofstream& out, std::string& bytes) {
 int main(int argc, char** argv) {
   std::filesystem::path world, outDir, configPath;
   std::string policy = "routine", traceNpc;
-  std::optional<std::string> shock, dutyTrial, priceTrial, mealTrip;
+  std::optional<std::string> shock, dutyTrial, priceTrial, mealTrip, energyPlan;
   bool summaryOnly = false, flows = false, access = false, workTrial = false;
   bool reliefTrial = false;
   bool depletionWork = false, fieldShift = false, skilledShift = false, mentoring = false, legacyExport = false;
-  bool mealAid = false;
+  bool mealAid = false, packMeals = false;
   std::optional<std::string> civicSeller, counter, hearth, pantry, shiftPay, demandPlan, exportPolicy, localOffers;
   unsigned long days = 1;
   unsigned long long seed = 0;
@@ -301,6 +302,10 @@ int main(int argc, char** argv) {
       fieldShift = true;
     else if(std::strcmp(argv[i],"--depletion-work")==0 && !depletionWork)
       depletionWork = true;
+    else if(std::strcmp(argv[i],"--pack-meals")==0 && !packMeals)
+      packMeals = true;
+    else if(std::strcmp(argv[i],"--energy-plan")==0 && hasValue && !energyPlan)
+      energyPlan = argv[++i];
     else if(std::strcmp(argv[i],"--skilled-shift")==0 && !skilledShift)
       skilledShift = true;
     else if(std::strcmp(argv[i],"--mentoring")==0 && !mentoring)
@@ -377,6 +382,10 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--work-trial requires --access, economic_memory, private_hiring and no duty trial");
     if(depletionWork && (!access || (fieldShift && !skilledShift)))
       throw std::runtime_error("--depletion-work requires --access and delivery or skilled shifts");
+    if(packMeals && (!access || w.config.social.foodLifetime))
+      throw std::runtime_error("--pack-meals requires --access and daily food losses");
+    if(energyPlan && (!access || (*energyPlan!="meal" && *energyPlan!="load" && *energyPlan!="both")))
+      throw std::runtime_error("--energy-plan requires meal, load or both and --access");
     if(skilledShift && !fieldShift)
       throw std::runtime_error("--skilled-shift requires --field-shift");
     if(mentoring && (!skilledShift || (shiftPay && *shiftPay!="cash")))
@@ -466,6 +475,9 @@ int main(int argc, char** argv) {
     sim.fieldShift = fieldShift;
     sim.skilledShift = skilledShift;
     sim.depletionWork = depletionWork;
+    sim.packMeals = packMeals;
+    sim.planMeals = energyPlan=="meal" || energyPlan=="both";
+    sim.planLoad = energyPlan=="load" || energyPlan=="both";
     sim.mentoring = mentoring;
     if(localOffers=="single")
       sim.localOffers = Society::LocalOffers::Single;

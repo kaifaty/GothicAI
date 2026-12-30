@@ -201,6 +201,7 @@ bool canCook(const Sim&, uint32_t npc, uint32_t point, Time travel);
 void beginCooking(Sim&, uint32_t npc, Time travel);
 void finishCooking(Sim&, uint32_t npc, bool completed);
 int32_t bestSupplyBid(const Sim& sim, uint32_t npc, bool tools);
+bool   canPackForShift(Sim& sim, uint32_t npc, const Option& o);
 double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const double* levels, size_t nNeeds,
                          const double* decay = nullptr);
 inline bool consumesMealStock(std::string_view id) {

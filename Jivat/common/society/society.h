@@ -755,6 +755,7 @@ struct Option {
   uint8_t      payloadSlot  = 0;        // belief slot or task index
   int16_t      goldDelta    = 0;        // expected gold change for deciding NPC
   int8_t       foodDelta    = 0;        // expected foodStock change for deciding NPC
+  bool         packForShift = false;    // eligible stock trip before the next known duty
   };
 
 constexpr Time FarBack = std::numeric_limits<Time>::max();
@@ -1405,6 +1406,7 @@ struct Sim {
   bool fieldShift=false; // Village trial: the shop owns the output of a paid field hour.
   bool skilledShift=false;
   bool depletionWork=false;
+  bool planMeals=false, planLoad=false, packMeals=false;
   bool mentoring=false;
   LocalOffers localOffers=LocalOffers::First;
   struct Renewal {
