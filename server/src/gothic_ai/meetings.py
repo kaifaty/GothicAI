@@ -29,7 +29,7 @@ import logging
 import math
 import uuid
 from collections.abc import Callable, Coroutine
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from .bodies import Bodies
@@ -76,6 +76,42 @@ WALK_S = 600.0  # the walk there at most, real seconds
 OPEN = ("agreed", "going", "there")
 
 State = Literal["agreed", "going", "there", "kept", "missed", "failed", "no_show"]
+
+
+def _can_index(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and getattr(type(chronicle), "facts", None) is Chronicle.facts
+        and getattr(type(chronicle), "entries_since", None) is Chronicle.entries_since
+    )
+
+
+def _hashable(value: Any) -> bool:
+    try:
+        hash(value)
+        return True
+    except TypeError:
+        return False
+
+
+@dataclass
+class _MeetingsIndex:
+    branch: str | None = None
+    seq: int = 0
+    initiatives_by_npc: dict[str, set[Any]] = field(default_factory=dict)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.initiatives_by_npc.clear()
+
+    def ingest(self, fact: Fact) -> None:
+        if fact.get("fact") != "initiative":
+            return
+        npc = fact.get("npc")
+        occ = fact.get("occasion")
+        if isinstance(npc, str) and _hashable(occ):
+            self.initiatives_by_npc.setdefault(npc, set()).add(occ)
 
 
 def clock(minute: int) -> str:
@@ -305,10 +341,37 @@ class Meetings:
     ) -> ToolOutcome | None:
         return None
 
+    def _sync_index(self) -> _MeetingsIndex | None:
+        if not _can_index(self.chronicle):
+            return None
+        idx = getattr(self, "_index", None)
+        if idx is None:
+            idx = self._index = _MeetingsIndex()
+        if idx.branch != self.chronicle.branch:
+            idx.reset(self.chronicle.branch)
+        branch, head, entries = self.chronicle.entries_since(idx.seq)
+        if branch != idx.branch or head < idx.seq:
+            idx.reset(branch)
+            branch, head, entries = self.chronicle.entries_since(0)
+            idx.branch = branch
+        if entries:
+            try:
+                for _, fact in entries:
+                    idx.ingest(fact)
+            except BaseException:
+                idx.reset(None)
+                raise
+        idx.seq = head
+        return idx
+
     def concerns(self, npc: str) -> list[Concern]:
         """A meeting he did not come to, not told him of yet: it may come up to him about it (concerns.py)."""
         npc = npc.upper()
-        spoken = {f.get("occasion") for f in self.chronicle.facts("initiative") if f.get("npc") == npc}
+        spoken: set[Any] | tuple[Any, ...] = (
+            idx.initiatives_by_npc.get(npc, ())
+            if (idx := self._sync_index()) is not None
+            else {f.get("occasion") for f in self.chronicle.facts("initiative") if f.get("npc") == npc}
+        )
         out = []
         for m in self.meetings.values():
             key = f"meet_missed:{m.id}"
