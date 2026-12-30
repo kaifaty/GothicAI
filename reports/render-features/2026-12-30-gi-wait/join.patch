@@ -1,0 +1,28 @@
+diff --git a/Jivat/common/graphics/renderer.cpp b/Jivat/common/graphics/renderer.cpp
+index 1e43b1480..3fb2d8588 100644
+--- a/Jivat/common/graphics/renderer.cpp
++++ b/Jivat/common/graphics/renderer.cpp
+@@ -1039,7 +1039,6 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
+   if(useAsyncCompute) {
+     frameGraph.recordPass("FogAndClouds", ResGBuffer | ResSky | ResDepth | ResShadows, ResClouds, QueueKind::Graphics);
+     cmd.setFramebuffer({});
+-    cmd.joinAsyncCompute();
+     } else {
+     frameGraph.recordPass("LightingPrep", ResGBuffer | ResSky | ResDepth | ResShadows, ResClouds | ResGI, QueueKind::AsyncCompute);
+     }
+@@ -1056,7 +1055,14 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
+   if(sunActive) {
+     cmd.setFramebuffer({{sceneLinear, Tempest::Discard, Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+     drawShadowResolve(cmd, wview, useGrassMask, GrassContact::None);
+-    } else {
++    }
++  // Direct sunlight only needs the shadows and the G-buffer. Wait at the first SSAO/GI consumer.
++  if(useAsyncCompute) {
++    cmd.joinAsyncCompute();
++    if(sunActive)
++      cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++    }
++  if(!sunActive) {
+     cmd.setFramebuffer({{sceneLinear, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+     }
+   if(taa.shot && std::getenv("JIVAT_LINEAR_SHOT")!=nullptr) {
