@@ -174,6 +174,7 @@ void VisualObjects::Item::updateCrownSector(std::vector<Item>& crowns, std::span
       pending.hi[k] = pending.hasBounds ? std::max(pending.hi[k],pos[k]+radius) : pos[k]+radius;
       }
     pending.hasBounds = true;
+    pending.sectorSwitch = true;
     }
   pending.rev = expected;
   }

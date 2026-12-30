@@ -12,6 +12,11 @@
 // the current pose. Otherwise they stay in the dynamic overlay.
 layout(local_size_x = 64) in;
 
+// The dense job list can be repacked after removal. Keep membership
+// with each saved box, independently of the current occupant of its slot.
+const uint SectorMember = 1u << 23u; // GpuInstance.flags
+const uint SectorKey    = 1u << 30u; // unused high bit of the bucket index
+
 struct CrownState {
   uvec4 a, b, c; // twelve matrix words
   uvec4 key;     // asset + 1 (0 = absent), bucket, 64-bit residency frame
@@ -29,6 +34,7 @@ layout(push_constant, std430) uniform UboPush {
   int firstMip; // finer levels are drawn every frame
   uint windTurns; // frames to redraw every page of mips 0 and 1 under a swaying crown, a power of two. 0: no caching in the wind
   uint frame;
+  uint sectorSwitch; // tracked exchange with a sector proxy, covered by the cache mark pass
   } push;
 layout(binding = 0, std140) uniform UboScene { SceneDesc scene; };
 layout(binding = 1, std430) readonly buffer InstanceMem { uvec4 objects[]; };
@@ -135,6 +141,9 @@ void main() {
   if(i>=max(push.count,push.previousCount))
     return;
   const bool had = i<push.previousCount && history[i].key.x!=0u;
+  const bool handoff = push.sectorSwitch!=0u && push.windTurns!=0u;
+  const bool oldMember = had && (history[i].key.y & SectorKey)!=0u;
+  int removed = handoff && oldMember ? VSM_CROWN_LATE : VSM_CROWN_DIRTY;
   if(i<push.count) {
     const uvec4 job = jobs[i];
     // GpuInstance = 3 uvec4, flags and rigPoseRef are its final two words.
@@ -143,9 +152,16 @@ void main() {
     bool sways;
     const bool rest = atRest(job,inst,tail,sways);
     instances[3u*job.x+2u].z = rest ? tail.z|VsmRestedCrown : tail.z & ~VsmRestedCrown;
+    // A live object that stopped qualifying for the static cache must
+    // lose its old shadow immediately, even during a sector exchange.
+    if(!rest && (tail.z & 1u)!=0u)
+      removed = VSM_CROWN_DIRTY;
     if(rest) {
       CrownState cur;
       cur.key = uvec4(inst.x+1u,inst.z|(sways ? 0x80000000u : 0u),job.zw);
+      const bool member = (tail.z & SectorMember)!=0u;
+      if(member)
+        cur.key.y |= SectorKey;
       cur.a = objects[4u*inst.y];
       cur.b = objects[4u*inst.y+1u];
       cur.c = objects[4u*inst.y+2u];
@@ -154,7 +170,11 @@ void main() {
       uint sphere = job.y;
       if((objects[4u*inst.y+3u].z & GpuWindMask)==GpuWindTag)
         sphere = (sphere & 65535u) + uint(abs(int(sphere) >> 16));
-      int flag = VSM_CROWN_DIRTY;
+      // A tracked exchange always leaves one caster. Keep the existing
+      // page until its normal turn, including for a relocated history
+      // slot. Untracked edits and changes of material still force a draw.
+      int flag = handoff && member && (!had || history[i].key.xy==cur.key.xy)
+                 ? VSM_CROWN_LATE : VSM_CROWN_DIRTY;
       if(had && history[i].key.xy==cur.key.xy &&
          history[i].a==cur.a && history[i].b==cur.b && history[i].c==cur.c) {
         // Only the levels at hand have changed. The old picture will do until the page's turn.
@@ -180,6 +200,6 @@ void main() {
       }
     }
   if(had)
-    dirtyPages(history[i].box,VSM_CROWN_DIRTY);
+    dirtyPages(history[i].box,removed);
   history[i].key = uvec4(0u);
   }

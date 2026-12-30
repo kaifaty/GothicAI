@@ -443,7 +443,7 @@ class ClusterPagePool final {
       uint32_t groupOffset     = 0;
       uint32_t pageCount       = 0;
       uint32_t rootPageCount   = 0;
-      uint32_t flags           = 0; // bit0=active, bit1=landscape, bit2=shadowOnly, bit3=visBufferEligible, bit4=dynamic, bit5=offlineWindBounds, bit6=merged, bit7=hasVoxels, bits8..13=shoot slot + 1, bit14=skinned crown, bit15=at rest (GPU only), bits16..22=sector crossfade
+      uint32_t flags           = 0; // bit0=active, bit1=landscape, bit2=shadowOnly, bit3=visBufferEligible, bit4=dynamic, bit5=offlineWindBounds, bit6=merged, bit7=hasVoxels, bits8..13=shoot slot + 1, bit14=skinned crown, bit15=at rest (GPU only), bits16..22=sector crossfade, bit23=individual sector member
       uint32_t rigPoseRef      = 0; // 0=none, else 1 + rigJobIdx
       };
     static_assert(sizeof(GpuInstance) == 48);
@@ -578,7 +578,7 @@ class ClusterPagePool final {
                          const Tempest::StorageBuffer& instancePrev, bool continuous);
     void syncCrownShadows(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene,
                           const VisualObjects& owner, const Tempest::StorageBuffer& cacheTags,
-                          Tempest::StorageBuffer& history, uint32_t& previousCount, uint32_t frame);
+                          Tempest::StorageBuffer& history, uint32_t& previousCount, uint32_t frame, bool sectorSwitch);
     void cullView(const void* ownerTag,
                   Tempest::Encoder<Tempest::CommandBuffer>& cmd,
                   const SceneGlobals& scene,

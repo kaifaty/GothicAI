@@ -173,7 +173,7 @@ class VisualObjects final {
     // Changes since the last sun cache update. Water alone advances rev without adding bounds.
     struct VsmChanges {
       uint64_t from = 0, rev = 0;
-      bool     full = false, hasBounds = false;
+      bool     full = false, hasBounds = false, sectorSwitch = false;
       double   lo[3] = {}, hi[3] = {};
       };
     VsmChanges takeVsmChanges() const;

@@ -942,7 +942,9 @@ void ClusterPagePool::setCrownFade(uint32_t id, uint8_t amount, bool coarse) {
   auto& flags = instancesCpu_[id].flags;
   // Only overlapping representations need a mask. Both endpoints draw normally.
   const uint32_t mask = amount>0 && amount<64 ? uint32_t(amount) | (coarse ? 64u : 0u) : 0u;
-  const uint32_t next = (flags & ~(127u<<16u)) | (mask<<16u);
+  // Membership survives both fade endpoints and hidden prefetch.
+  const uint32_t member = coarse ? 0u : (1u<<23u);
+  const uint32_t next = (flags & ~(255u<<16u)) | (mask<<16u) | member;
   if(flags!=next) {
     flags = next;
     instancesDirty_ = true;
@@ -2028,7 +2030,7 @@ void ClusterPagePool::updateTreePoses(Encoder<CommandBuffer>& cmd,
 
 void ClusterPagePool::syncCrownShadows(Encoder<CommandBuffer>& cmd, const SceneGlobals& scene,
                                        const VisualObjects& owner, const StorageBuffer& cacheTags,
-                                       StorageBuffer& history, uint32_t& previousCount, uint32_t frame) {
+                                       StorageBuffer& history, uint32_t& previousCount, uint32_t frame, bool sectorSwitch) {
   std::lock_guard<std::mutex> lk(mutex_);
   if(crownJobsOwner_!=&owner) {
     struct Job { uint32_t inst, sphere, frameLo, frameHi; };
@@ -2104,10 +2106,10 @@ void ClusterPagePool::syncCrownShadows(Encoder<CommandBuffer>& cmd, const SceneG
   const struct {
     uint32_t count, previous, visible;
     int32_t  firstMip;
-    uint32_t windTurns, frame;
+    uint32_t windTurns, frame, sectorSwitch;
     } push = {
     crownJobCount_,previousCount,uint32_t(visible),nearCrownsCached() ? 0 : 2,
-    nearCrownsCached() ? windTurns() : 0u,frame
+    nearCrownsCached() ? windTurns() : 0u,frame,uint32_t(sectorSwitch && visible)
     };
   cmd.setBinding(0,scene.uboGlobal[SceneGlobals::V_Vsm]);
   cmd.setBinding(1,mem.isEmpty() ? dummySsbo_ : mem);
