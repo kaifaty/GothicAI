@@ -153,7 +153,7 @@ Date: 2026-12-08. Branch: `feat/nanite-phase6-3-rtgi`.
 | `perf-trees` `view-5` | `0,289 → 0,126 мс` (**`−56,4 %`**) | `1,689 → 1,414 мс` (`−16,3 %`) | `1,668 → 1,001 мс` (**`GI-Trace −40,7 %`**) | `17,697 → 16,984 мс` (**`−0,713 мс`, `−4,0 %`**; GI **`−1,104 мс`**) |
 
 - **Deterministic parity `TAA=0` (`highpoly-shots-det.bench`, `view-1-closeup`):** **`MAE = 0,228/255`** (`<= 0,3/255`), 99- `4/255` percentile, without artifacts on geometry/folio.
-- **Convergence of day by night (`JIVAT_GI_JUMP_RESET=0`):**  `60 FPS` contract (`dt = 16,67 мс`, `relitPeriod = 8u`, `0,133 с` cycle) is in the `<= 1,1 с`; in `30 FPS`-recording of the test bench (`dt = 33 мс`, `p63-gi-decay-shots`) hut and cave fade to night equilibrium for `~1,9–2,0 с` (adopted by the user in favor of protection against drawdowns on the ground `<43 FPS`).
+- **Convergence of day by night (`JIVAT_GI_JUMP_RESET=0`):**  `60 FPS` contract (`dt = 16,67 мс`, `relitPeriod = 8u`, `0,133 с` cycle) is in the `<= 1,1 с`; in `30 FPS`-recording of the test bench (`dt = 33 мс`, `p63-gi-decay-shots`) hut and cave fade to night equilibrium for `~1,9–2,0 с` (adopted by the user in favor of protection against drawdowns on the ground `<43 FPS`). The `60 FPS` contract of this date stopped at 20:10, before the sunset, and could not see GI; since 2026-12-30 it goes over the sunset ([log](../../../docs/render-opt-phase6-plan.md#log), [#3148](https://github.com/kaifaty/GothicAI/issues/3148)).
 
 ![Parity Stage 6.3](p63-rtgi-parity.jpg)
 

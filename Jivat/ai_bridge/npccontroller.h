@@ -15,6 +15,8 @@
 #include "game/scripttypes.h"
 #include "modkit/entityid.h"
 
+#include "followway.h"
+
 class Npc;
 class World;
 class WayPoint;
@@ -95,10 +97,7 @@ class NpcController final {
       size_t          target   = 0;
       bool            toPlayer = false;
       uint64_t        until    = 0;
-      uint64_t        nextStep = 0;
-      Tempest::Vec3   movedFrom;          // where it last was a step away from: stuck if it stays there
-      uint64_t        movedAt  = 0;
-      bool            byWay    = false;   // going round by the waynet, a straight walk having got stuck
+      FollowWay       way;
       };
 
     struct Controlled final {

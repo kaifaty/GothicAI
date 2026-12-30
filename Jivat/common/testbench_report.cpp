@@ -541,6 +541,7 @@ void finish() {
   bench.movables.movableFixtures.clear();
   bench.itemTable=ItemTable();
   bench.getupRoom=GetupRoom();
+  bench.followCheck=FollowCheck();
   bench.itemWake.itemWakeTable.reset();bench.itemWake.itemWakeTableVisual.reset();
   if(ragdollPerf) {
     std::FILE* perf=std::fopen((outDir+"/ragdoll-performance.csv").c_str(),"w");

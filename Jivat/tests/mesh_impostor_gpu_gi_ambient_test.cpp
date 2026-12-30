@@ -7,6 +7,7 @@
 #include "resources.h"
 #include "settings.h"
 #include "shader.h"
+#include "graphics/clusterpagepool.h"
 #include "graphics/drawbuckets.h"
 #include "graphics/giambienthalfres.h"
 #include "graphics/material.h"
@@ -170,6 +171,9 @@ void runGpuGiAmbientTests(GpuTestContext& ctx) {
           enc.setBinding(3, dBuckets.ssbo());
           enc.setBinding(4, dBkt->iboBuffer());
           enc.setBinding(5, dBkt->vboBuffer());
+          enc.setBinding(28, Resources::fallbackBlack(), Tempest::Sampler::nearest()); // L_PlantSurface
+          enc.setBinding(29, Resources::fallbackBlack(), Tempest::Sampler::nearest()); // L_PlantFlow
+          enc.setBinding(30, ClusterPagePool::inst().poolSsbo());                      // L_ClusterPagePool
           const uint32_t push[2] = {0u, 1u};
           enc.setPushData(push);
           enc.setPipeline(psoDepth);

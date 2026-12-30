@@ -1149,6 +1149,8 @@ Server console: `triggers`.  Marvin: `ai status` Console Shows Triggers.
 ai status
 ai attach <npc>
 ai detach [npc]
+ai follow <npc>    # goes with the hero as by the order of the server; attach first
+ai stop <npc>
 ai dialogs <npc>
 ai skip <npc>      # its important dialogs count as told: it does not stop the hero
 ```

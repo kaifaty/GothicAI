@@ -725,6 +725,7 @@ bool TestBench::tick(uint64_t dt, PlayerControl& ctrl) {
   itemWakeFields(*world);
   itemTableFields(bench.itemTable,*world);
   getupRoomFields(bench.getupRoom,*world);
+  followCheckFields(bench.followCheck,*world,*player);
   longFrameFields(bench.longFrame,bench.itemWake,bench.gameFrames.size(),*world,*player);
   savedItemSample(*world);
   waterFilmTick(waterFilmContext(),*world);

@@ -35,6 +35,8 @@ Battle body — [plan-by-plan](npc-body-control-plan.md).
 
 ## Plan and log
 
+2026-12-30, #2419. A companion waits for people in a door, goes round a passage that stays closed and stops with a reason where there is no way. Before, it stood at a taken door for good and ran back and forth at a shut one. Walking along the points where it had seen the hero did not help at a closed door and was not kept ([report](../reports/npc-agent/2026-12-30-follow-door/README.md)).
+
 2026-11-28, #1102. The action key releases NPC before processing `PERC_ASSESSTALK`. Terms and options of dialogue determine game scripts.
 
 2026-11-10, clip of gestures and lies in the game. Debugging `serve --debug-leak [upper|lower]` makes a breakthrough true for shooting: each `[felt:…]` breaks through without known deception and lot, the probability formula is untouched. Demonstration of `face_cues_demo` (2, `off`): Wine with four specified lines with booth tags `face-cues-clip.bench`. [Details](npc-agent-dialogue.md#face-gestures-and-feeling-when-lying-v61).
@@ -667,6 +669,21 @@ Implemented on 2026-10-13. The dialogue model takes 3–5 seconds to respond, an
 4. **Memory.** The order is written in memory of NPC ("The hero ordered "you to" stop! – stop. You obeyed.’’,")failure, too. We don’t ask the model for an answer: she will learn about the order on the next turn. Witnesses, other than the performers, are written as usual.
 5. **The new order replaces the previous one**: bridge interrupts current operation. Only the weapon does not change the state: the waiting NPC pulls out the sword and continues to wait.
 6. **Bridge:** while NPC follows the hero, the "to arms" is performed immediately, not after the current step to the hero.
+
+### The way after the hero
+
+[followway.cpp](../Jivat/ai_bridge/followway.cpp) leads a companion while it follows. The bridge decides it alone, the server only orders `follow` and `stop`.
+
+- **Straight** at the hero while that brings the companion nearer. Out of sight for 0.5 s, or for 2 s within 4 m, it takes the road network if the way there is at most twice the straight distance or 10 m.
+- **Stuck** means less than 75 cm in 2 s, or 3 s without coming nearer to the next point. The people on the next 3 m of the passage, or else the passage itself, then count as closed, and the way is looked for past them. People also count after 4 s within 2.5 m, because they throw it about.
+- **Somebody in the way.** The companion waits up to 6 s for them to go, then goes round. A way round that is at most 10 m longer is taken at once.
+- **No way at all.** It stays where it is and keeps the order. It goes on when a passage within 15 m is open again or the hero has moved 10 m. A solid passage out of sight is tried again after 60 s, one where nothing was found after 10 s.
+
+`ai status` shows the reason: `goes round`, `somebody is in the way` or `no way: the passage is shut`. `game.log` holds each change.
+
+**Off:** the logic has no switch of its own, `GOTHIC_AI=0` turns off the bridge. **Check:** [`follow-door.bench`](../scripts/bench/follow-door.bench), results in the [report](../reports/npc-agent/2026-12-30-follow-door/README.md).
+
+**Limitations.** A closed passage is found by running into it, so the companion may go round to a second closed door first. At a shut door it slides a few meters along the wall before it stops. The server does not learn the reason. Walks by order (`go_to_waypoint`) keep their old handling.
 
 ### Companions in combat and the “go there” command
 

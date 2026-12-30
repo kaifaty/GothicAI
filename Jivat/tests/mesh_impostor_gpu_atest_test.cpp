@@ -1,8 +1,10 @@
 #include "mesh_impostor_test_common.h"
 
 #include "camera.h"
+#include "gameservices.h"
 #include "platform_services.h"
 #include "resources.h"
+#include "settings.h"
 #include "graphics/clusterpagepool.h"
 #include "graphics/displacement.h"
 #include "graphics/material.h"
@@ -10,6 +12,7 @@
 #include "graphics/mesh/submesh/staticmesh.h"
 #include "graphics/meshobjects.h"
 #include "graphics/renderer.h"
+#include "graphics/shaders.h"
 #include "graphics/visbuffer.h"
 #include "graphics/visualobjects.h"
 #include "graphics/worldview.h"
@@ -434,6 +437,13 @@ void runGpuAtestTests(GpuTestContext& ctx) {
       ::usleep(40000);
 
       // 6.1a: Pre-texture occluder reject parity (earlyReject=true vs false) under both swPx=0 and swPx=64.
+      // GI traces other rays every frame, so even two runs with the same settings differ by 1/255: the raster paths are
+      // compared without it.
+      const bool giActive =
+        (::Settings::options().doGi == GiMethod::Probes && Shaders::isGi1Supported()) ||
+        (::Settings::options().doGi == GiMethod::IrrC   && Shaders::isGi2Supported());
+      if(giActive)
+        GameServices::inst().toggleGi();
       const auto er1HwOn  = renderStage61At("OWN_ATEST_1S.3DS", true, true,  false,  0.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
       const auto er1HwOff = renderStage61At("OWN_ATEST_1S.3DS", true, false, false,  0.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
       const auto er1SwOn  = renderStage61At("OWN_ATEST_1S.3DS", true, true,  false, 64.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
@@ -442,6 +452,8 @@ void runGpuAtestTests(GpuTestContext& ctx) {
       const auto er2HwOff = renderStage61At("OWN_ATEST_2S.3DS", true, false, false,  0.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
       const auto er2SwOn  = renderStage61At("OWN_ATEST_2S.3DS", true, true,  false, 64.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
       const auto er2SwOff = renderStage61At("OWN_ATEST_2S.3DS", true, false, false, 64.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      if(giActive)
+        GameServices::inst().toggleGi();
 
       int maxEr1Hw = 0, maxEr1Sw = 0, maxEr2Hw = 0, maxEr2Sw = 0;
       const double maeEr1Hw = imageMae(er1HwOn, er1HwOff, 0, 0, 256, 256, maxEr1Hw);

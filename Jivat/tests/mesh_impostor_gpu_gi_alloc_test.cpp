@@ -17,6 +17,7 @@
 #include <Tempest/CommandBuffer>
 #include <Tempest/Device>
 #include <Tempest/Fence>
+#include <Tempest/Log>
 #include <Tempest/Matrix4x4>
 #include <Tempest/Pixmap>
 #include <Tempest/StorageBuffer>
@@ -31,6 +32,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -649,7 +651,7 @@ void runGpuGiAllocTests(GpuTestContext& ctx) {
         std::cout << "GPU Stage 6.3b compaction + ordered + zero-probe indirect dispatch: OK\n";
       }
 
-      // 4. Full Renderer::draw() RT-GI parity, teleport warmup, and 60 FPS day->night convergence when doRtScene is active.
+      // 4. Full Renderer::draw() RT-GI parity, teleport warmup, and 60 FPS convergence over the sunset when doRtScene is active.
       if(Shaders::options().doRtScene && ::Settings::options().doGi != GiMethod::IrrC) {
         const int savedTaa  = ::Settings::getI("INTERNAL", "taa");
         const int savedSsao = ::Settings::getI("ENGINE",   "zCloudShadowScale");
@@ -685,15 +687,6 @@ void runGpuGiAllocTests(GpuTestContext& ctx) {
           if(pix.format() != Tempest::TextureFormat::RGBA8)
             pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
           return pix;
-          };
-
-        auto meanLuma = [](const Tempest::Pixmap& p) -> double {
-          const auto* d = reinterpret_cast<const uint8_t*>(p.data());
-          double sum = 0.0;
-          const size_t n = size_t(p.w()) * p.h();
-          for(size_t i = 0u; i < n; ++i)
-            sum += 0.2126 * double(d[i * 4u + 0u]) + 0.7152 * double(d[i * 4u + 1u]) + 0.0722 * double(d[i * 4u + 2u]);
-          return sum / double(std::max<size_t>(n, 1u));
           };
 
         // 4a. Steady-camera parity (Stage 6.3 ON vs legacy OFF, MAE <= 0.3/255).
@@ -739,36 +732,73 @@ void runGpuGiAllocTests(GpuTestContext& ctx) {
         std::cout << "GPU Stage 6.3 teleport warmup parity: mae=" << jumpMae << " (max=" << maxJumpDiff << ")\n";
         require(jumpMae <= 0.3, "Stage 6.3 teleport warmup frame 1 must match full-res stride=1 within 0.3/255 MAE");
 
-        // 4c. 60 FPS (dt = 16.67 ms) sunset->night convergence without lightReset (step < 10 min, <= 1.1 s = 66 frames).
+        // 4c. The sun sets (Sky::updateLight: 21:33) in steps below giDayJump, so the probes are not lit anew: at 60 FPS
+        // their light must follow within 10% by 1.1 s = 66 frames.
         GiOpt::setAllocStrideOverride(2u);
         GiOpt::setActiveDispatchOverride(true);
         GiOpt::setStableRelitOverride(true);
         camera.setPosition({0.f, 100.f, 400.f});
-        constexpr int64_t NightTimeMs = 20 * 3600 * 1000 + 10 * 60 * 1000;
-        services.game.time = NightTimeMs;
-        renderer.onWorldChanged();
-        renderer.resetTemporal();
-        for(int i = 0; i < 72; ++i)
-          (void)renderRtStep((i % 3 == 0) ? 16u : 17u);
-        const double steadyNightLuma = meanLuma(renderRtStep(17u));
+        constexpr int64_t MinuteMs = 60 * 1000;
+        constexpr int64_t NightMs  = (21 * 60 + 43) * MinuteMs;
+        constexpr int64_t DayMs    = NightMs - 18 * MinuteMs;
 
-        services.game.time = 19 * 3600 * 1000 + 52 * 60 * 1000; // before sunset (18 min before NightTimeMs)
-        renderer.onWorldChanged();
-        renderer.resetTemporal();
-        for(int i = 0; i < 24; ++i)
-          (void)renderRtStep((i % 3 == 0) ? 16u : 17u);
-        // Step two gradual 9-minute increments (< giDayJump = 10 min) to reach NightTimeMs without lightReset,
-        // then step 66 frames (1.1 s at 60 FPS).
-        services.game.time += 9 * 60 * 1000;
+        // The sky fills most of the frame and follows the clock at once, so only the prop in the centre is measured.
+        auto propLuma = [&](const Tempest::Pixmap& p) -> double {
+          const auto* d = reinterpret_cast<const uint8_t*>(p.data());
+          double sum = 0.0;
+          for(uint32_t y = 80u; y < 176u; ++y)
+            for(uint32_t x = 80u; x < 176u; ++x) {
+              const size_t i = (size_t(y) * p.w() + x) * 4u;
+              sum += 0.2126 * double(d[i + 0u]) + 0.7152 * double(d[i + 1u]) + 0.0722 * double(d[i + 2u]);
+              }
+          return sum / (96.0 * 96.0);
+          };
+        auto settleAt = [&](int64_t time, int frames) -> double {
+          services.game.time = time;
+          renderer.onWorldChanged();
+          renderer.resetTemporal();
+          double luma = 0.0;
+          for(int i = 0; i < frames; ++i)
+            luma = propLuma(renderRtStep((i % 3 == 0) ? 16u : 17u));
+          return luma;
+          };
+        auto sunHeight = [&]() { return view.sky().sunLight().dir().y; };
+
+        const auto lightResets = std::make_shared<int>(0);
+        Tempest::Log::setOutputCallback([lightResets](Tempest::Log::Mode, const char* text) {
+          if(std::strstr(text, "gi probes lit anew") != nullptr)
+            ++*lightResets;
+          });
+
+        // One step above giDayJump: the log does tell of a reset.
+        (void)settleAt(DayMs, 24);
+        services.game.time = NightMs;
         (void)renderRtStep(17u);
-        services.game.time = NightTimeMs;
-        double convLuma = 0.0;
-        for(int i = 0; i < 66; ++i)
-          convLuma = meanLuma(renderRtStep((i % 3 == 0) ? 16u : 17u));
-        const double relErr = std::abs(convLuma - steadyNightLuma) / std::max(steadyNightLuma, 1.0);
-        std::cout << "GPU Stage 6.3 60 FPS night convergence: conv=" << convLuma
-                  << " steady=" << steadyNightLuma << " relErr=" << relErr << "\n";
-        require(relErr <= 0.10, "Stage 6.3 60 FPS convergence must settle within 10% of steady night by 1.1 s");
+        const int jumpResets = *lightResets;
+
+        const double nightLuma = settleAt(NightMs, 72);
+        const double dayLuma   = settleAt(DayMs, 24);
+        const float  daySun    = sunHeight();
+        services.game.time += 9 * MinuteMs;
+        (void)renderRtStep(17u);
+        services.game.time = NightMs;
+        const double staleLuma = propLuma(renderRtStep(17u));
+        const float  nightSun  = sunHeight();
+        double convLuma = staleLuma;
+        for(int i = 1; i < 66; ++i)
+          convLuma = propLuma(renderRtStep((i % 3 == 0) ? 16u : 17u));
+        const int stepResets = *lightResets - jumpResets;
+        Tempest::Log::setOutputCallback({});
+
+        auto relErr = [&](double luma) { return std::abs(luma - nightLuma) / std::max(nightLuma, 1.0); };
+        std::cout << "GPU Stage 6.3 60 FPS sunset convergence: day=" << dayLuma << " stale=" << staleLuma
+                  << " conv=" << convLuma << " night=" << nightLuma << " staleErr=" << relErr(staleLuma)
+                  << " relErr=" << relErr(convLuma) << " sun=" << daySun << "->" << nightSun
+                  << " resets=" << jumpResets << "/" << stepResets << "\n";
+        require(daySun > 0.f && nightSun < 0.f, "Stage 6.3 convergence must cross the sunset of Sky::updateLight");
+        require(jumpResets == 1 && stepResets == 0, "only a step above 10 minutes may light the probes anew");
+        require(relErr(staleLuma) > 0.10, "the day's light left in the probes must be visible right after the sunset");
+        require(relErr(convLuma) <= 0.10, "Stage 6.3 60 FPS convergence must settle within 10% of steady night by 1.1 s");
 
         GiOpt::setAllocStrideOverride(std::nullopt);
         GiOpt::setActiveDispatchOverride(std::nullopt);

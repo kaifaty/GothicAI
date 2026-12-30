@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Coroutine
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from . import executor
@@ -42,6 +42,41 @@ RUMOR_CM = 2000  # who hears the giver's anger
 REFUSE_TALK_S = 300  # how long it won't talk in the game's own dialogs
 CHECK_EVERY_S = 1.0
 Token = tuple[int, int, str | None]
+
+
+def _can_index(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and getattr(type(chronicle), "facts", None) is Chronicle.facts
+        and getattr(type(chronicle), "entries_since", None) is Chronicle.entries_since
+    )
+
+
+def _hashable(value: Any) -> bool:
+    try:
+        hash(value)
+        return True
+    except TypeError:
+        return False
+
+
+@dataclass
+class _QuestsIndex:
+    branch: str | None = None
+    seq: int = 0
+    found_out_quests: set[Any] = field(default_factory=set)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.found_out_quests.clear()
+
+    def ingest(self, fact: Fact) -> None:
+        if fact.get("fact") != "found_out":
+            return
+        q = fact.get("quest")
+        if _hashable(q):
+            self.found_out_quests.add(q)
 
 
 def _link_closed(link: Any) -> bool:
@@ -382,6 +417,34 @@ class QuestBoard:
                     if d is not None and d <= SEE_CM:
                         await self.found_out(q, f"saw them alive, {_m(d)} m away", token=token)
 
+    def _sync_index(self) -> _QuestsIndex | None:
+        if not _can_index(self.chronicle):
+            return None
+        idx = getattr(self, "_index", None)
+        if idx is None:
+            idx = self._index = _QuestsIndex()
+        if idx.branch != self.chronicle.branch:
+            idx.reset(self.chronicle.branch)
+        branch, head, entries = self.chronicle.entries_since(idx.seq)
+        if branch != idx.branch or head < idx.seq:
+            idx.reset(branch)
+            branch, head, entries = self.chronicle.entries_since(0)
+            idx.branch = branch
+        if entries:
+            try:
+                for _, fact in entries:
+                    idx.ingest(fact)
+            except BaseException:
+                idx.reset(None)
+                raise
+        idx.seq = head
+        return idx
+
+    def _has_found_out(self, quest: Any) -> bool:
+        if _hashable(quest) and (idx := self._sync_index()) is not None:
+            return quest in idx.found_out_quests
+        return any(f.get("quest") == quest for f in self.chronicle.facts("found_out"))
+
     async def found_out(self, q: Quest, how: str, *, token: Token | None = None) -> None:
         """The giver learns the truth: it remembers, turns against the hero, acts, and tells others."""
         token = self._token() if token is None else token
@@ -407,7 +470,7 @@ class QuestBoard:
                 unmasked is None
                 and not (
                     self.chronicle.branch == token[2]
-                    and any(f.get("quest") == q.id for f in self.chronicle.facts("found_out"))
+                    and self._has_found_out(q.id)
                 )
             ):
                 q.found_out = False

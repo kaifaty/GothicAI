@@ -20,11 +20,13 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <stdexcept>
 #include <thread>
 #include <tuple>
-#include <unordered_map>
+#include <type_traits>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -36,6 +38,159 @@ using Clock = std::chrono::steady_clock;
   throw std::runtime_error("world collision build: "+reason);
   }
 
+inline uint64_t splitmix64(uint64_t x) noexcept {
+  x += 0x9e3779b97f4a7c15ull;
+  x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+  x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+  return x ^ (x >> 31);
+  }
+
+struct HashU32 {
+  size_t operator()(uint32_t v) const noexcept {
+    return static_cast<size_t>(splitmix64(uint64_t(v)));
+    }
+  };
+
+template<class Key, class Value, class Hash, bool TrackActive = false>
+class FlatHashMap {
+  public:
+    struct Slot {
+      Key      key {};
+      Value    value {};
+      uint32_t stamp = 0; // 0 = empty/never used; occupied iff stamp == gen
+      };
+
+    size_t size() const noexcept { return count; }
+
+    void reserve(size_t n) {
+      if(n <= maxLoad(slots.size()))
+        return;
+      size_t cap = std::max<size_t>(16u, slots.size());
+      const size_t target = std::max(n, count);
+      while(maxLoad(cap) < target) {
+        if(cap > std::numeric_limits<size_t>::max() / 2u)
+          fail("hash table capacity overflow");
+        cap *= 2u;
+        }
+      rehash(cap);
+      }
+
+    void clear() noexcept {
+      count = 0;
+      if constexpr(TrackActive)
+        active.clear();
+      if(gen < std::numeric_limits<uint32_t>::max()) {
+        ++gen;
+        }
+      else {
+        for(auto& slot : slots)
+          slot.stamp = 0u;
+        gen = 1u;
+        }
+      }
+
+    Value* find(const Key& key) noexcept {
+      if(count == 0 || slots.empty())
+        return nullptr;
+      const size_t mask = slots.size() - 1u;
+      size_t idx = static_cast<size_t>(uint64_t(Hash{}(key)) & uint64_t(mask));
+      while(slots[idx].stamp == gen) {
+        if(slots[idx].key == key)
+          return &slots[idx].value;
+        idx = (idx + 1u) & mask;
+        }
+      return nullptr;
+      }
+
+    const Value* find(const Key& key) const noexcept {
+      if(count == 0 || slots.empty())
+        return nullptr;
+      const size_t mask = slots.size() - 1u;
+      size_t idx = static_cast<size_t>(uint64_t(Hash{}(key)) & uint64_t(mask));
+      while(slots[idx].stamp == gen) {
+        if(slots[idx].key == key)
+          return &slots[idx].value;
+        idx = (idx + 1u) & mask;
+        }
+      return nullptr;
+      }
+
+    template<class... Args>
+    std::pair<Value*, bool> tryEmplace(const Key& key, Args&&... args) {
+      if(slots.empty())
+        rehash(16u);
+      else if(count + 1u > maxLoad(slots.size())) {
+        if(slots.size() > std::numeric_limits<size_t>::max() / 2u)
+          fail("hash table capacity overflow");
+        rehash(slots.size() * 2u);
+        }
+      const size_t mask = slots.size() - 1u;
+      size_t idx = static_cast<size_t>(uint64_t(Hash{}(key)) & uint64_t(mask));
+      while(slots[idx].stamp == gen) {
+        if(slots[idx].key == key)
+          return {&slots[idx].value, false};
+        idx = (idx + 1u) & mask;
+        }
+      slots[idx].stamp = gen;
+      slots[idx].key = key;
+      slots[idx].value = Value(std::forward<Args>(args)...);
+      ++count;
+      if constexpr(TrackActive)
+        active.push_back(static_cast<uint32_t>(idx));
+      return {&slots[idx].value, true};
+      }
+
+    const std::vector<uint32_t>& activeIndices() const noexcept
+      requires TrackActive {
+      return active;
+      }
+
+    const Slot& slotAt(uint32_t idx) const noexcept {
+      return slots[idx];
+      }
+
+  private:
+    struct EmptyActive {};
+    using ActiveStorage = std::conditional_t<TrackActive, std::vector<uint32_t>, EmptyActive>;
+
+    static constexpr size_t maxLoad(size_t cap) noexcept {
+      return (cap / 10u) * 7u + ((cap % 10u) * 7u) / 10u;
+      }
+
+    void rehash(size_t newCap) {
+      if constexpr(TrackActive) {
+        if(newCap > std::numeric_limits<uint32_t>::max())
+          fail("hash table active index overflow");
+        }
+      const uint32_t oldGen = gen;
+      gen = 1u;
+      std::vector<Slot> next(newCap);
+      if constexpr(TrackActive) {
+        active.clear();
+        active.reserve(count);
+        }
+      const size_t mask = newCap - 1u;
+      for(auto& slot : slots) {
+        if(slot.stamp != oldGen)
+          continue;
+        size_t idx = static_cast<size_t>(uint64_t(Hash{}(slot.key)) & uint64_t(mask));
+        while(next[idx].stamp == 1u)
+          idx = (idx + 1u) & mask;
+        next[idx].key = std::move(slot.key);
+        next[idx].value = std::move(slot.value);
+        next[idx].stamp = 1u;
+        if constexpr(TrackActive)
+          active.push_back(static_cast<uint32_t>(idx));
+        }
+      slots = std::move(next);
+      }
+
+    std::vector<Slot> slots;
+    ActiveStorage     active {};
+    size_t            count = 0;
+    uint32_t          gen   = 1u;
+  };
+
 struct PosKey {
   uint32_t x = 0, y = 0, z = 0;
   bool operator==(const PosKey&) const = default;
@@ -43,14 +198,9 @@ struct PosKey {
 
 struct PosKeyHash {
   size_t operator()(const PosKey& k) const noexcept {
-    uint64_t h = 0x9E3779B97F4A7C15ull;
-    const auto mix = [&](uint32_t v) {
-      h ^= uint64_t(v) + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
-      };
-    mix(k.x);
-    mix(k.y);
-    mix(k.z);
-    return size_t(h);
+    uint64_t h = splitmix64((uint64_t(k.x) << 32) | uint64_t(k.y));
+    h = splitmix64(h ^ uint64_t(k.z));
+    return static_cast<size_t>(h);
     }
   };
 
@@ -69,7 +219,7 @@ struct EdgeKey {
 
 struct EdgeKeyHash {
   size_t operator()(const EdgeKey& e) const noexcept {
-    return size_t((uint64_t(e.a) * 0x9E3779B185EBCA87ull) ^ (uint64_t(e.b) * 0xC2B2AE3D27D4EB4Full));
+    return static_cast<size_t>(splitmix64((uint64_t(e.a) << 32) | uint64_t(e.b)));
     }
   };
 
@@ -81,7 +231,22 @@ struct PairKey {
 
 struct PairKeyHash {
   size_t operator()(const PairKey& k) const noexcept {
-    return size_t((uint64_t(k.pos) << 32) | uint64_t(k.mat));
+    return static_cast<size_t>(splitmix64((uint64_t(k.pos) << 32) | uint64_t(k.mat)));
+    }
+  };
+
+struct TileKey {
+  int32_t x = 0, z = 0;
+  bool operator==(const TileKey&) const = default;
+  bool operator<(const TileKey& o) const noexcept {
+    return x < o.x || (x == o.x && z < o.z);
+    }
+  };
+
+struct TileKeyHash {
+  size_t operator()(const TileKey& k) const noexcept {
+    return static_cast<size_t>(
+      splitmix64((uint64_t(static_cast<uint32_t>(k.x)) << 32) | uint64_t(static_cast<uint32_t>(k.z))));
     }
   };
 
@@ -118,32 +283,34 @@ DomainInput simplifyTile(const std::vector<size_t>& triIds,
     return dst;
 
   // Compact canonical vertices referenced by this tile to [0..localCanon.size()-1].
-  std::unordered_map<uint32_t,uint32_t> canonToLocal;
-  canonToLocal.reserve(triIds.size()*2);
+  FlatHashMap<uint32_t,uint32_t,HashU32> canonToLocal;
+  canonToLocal.reserve(triIds.size()*2u);
   std::vector<uint32_t> localCanon;
-  localCanon.reserve(triIds.size()*2);
+  localCanon.reserve(triIds.size()*2u);
   auto toLocal = [&](uint32_t c) -> uint32_t {
-    auto [it,inserted] = canonToLocal.emplace(c,uint32_t(localCanon.size()));
+    auto [valPtr,inserted] = canonToLocal.tryEmplace(c,uint32_t(localCanon.size()));
     if(inserted)
       localCanon.push_back(c);
-    return it->second;
+    return *valPtr;
     };
 
   // Build (localVert, physicsMat) wedge vertices so meshoptimizer classifies
   // material/sector/water boundaries as Kind_Seam and collapses collinear edges
   // along seams in lockstep without T-junctions or cross-material mixing.
-  std::unordered_map<PairKey,uint32_t,PairKeyHash> wedgeMap;
-  wedgeMap.reserve(triIds.size()*2);
+  FlatHashMap<PairKey,uint32_t,PairKeyHash> wedgeMap;
+  wedgeMap.reserve(triIds.size()*2u);
   std::vector<std::array<float,3>> wedgePos;
   std::vector<uint32_t>            wedgeLocal;
   std::vector<uint32_t>            wedgeMat;
   std::vector<uint32_t>            srcIndices;
-  srcIndices.reserve(triIds.size()*3);
+  srcIndices.reserve(triIds.size()*3u);
 
-  std::unordered_map<EdgeKey,ClusterLod::EdgeIncidence,EdgeKeyHash> edgeInc;
-  edgeInc.reserve(triIds.size()*2);
-  std::unordered_map<EdgeKey,uint32_t,EdgeKeyHash> edgeMat;
-  edgeMat.reserve(triIds.size()*2);
+  struct EdgeRec {
+    ClusterLod::EdgeIncidence inc {};
+    uint32_t mat = 0;
+    };
+  FlatHashMap<EdgeKey,EdgeRec,EdgeKeyHash,true> edgeMap;
+  edgeMap.reserve(triIds.size()*2u);
   constexpr uint32_t SeamMat = 0xFFFFFFFFu;
 
   for(const size_t ti:triIds) {
@@ -154,21 +321,21 @@ DomainInput simplifyTile(const std::vector<size_t>& triIds,
     for(unsigned c=0;c<3;++c) {
       const uint32_t a = lv[c], b = lv[(c+1)%3];
       const EdgeKey ek{std::min(a,b),std::max(a,b)};
-      edgeInc[ek].add(a,b,f);
-      auto [mit,minserted] = edgeMat.emplace(ek,mat);
-      if(!minserted && mit->second!=mat)
-        mit->second = SeamMat;
+      auto [rec,inserted] = edgeMap.tryEmplace(ek,EdgeRec{{},mat});
+      rec->inc.add(a,b,f);
+      if(!inserted && rec->mat!=mat)
+        rec->mat = SeamMat;
       }
     for(unsigned c=0;c<3;++c) {
       const PairKey pk{lv[c],mat};
-      auto [it,inserted] = wedgeMap.emplace(pk,uint32_t(wedgePos.size()));
+      auto [valPtr,inserted] = wedgeMap.tryEmplace(pk,uint32_t(wedgePos.size()));
       if(inserted) {
         const auto& p = canonicalPos[tc[c]];
         wedgePos.push_back({p.x,p.y,p.z});
         wedgeLocal.push_back(lv[c]);
         wedgeMat.push_back(mat);
         }
-      srcIndices.push_back(it->second);
+      srcIndices.push_back(*valPtr);
       }
     }
 
@@ -192,17 +359,19 @@ DomainInput simplifyTile(const std::vector<size_t>& triIds,
       ++deg[u];
     };
 
-  for(const auto& [ek,inc]:edgeInc) {
-    if(inc.distinctFaces>=3) {
+  for(const uint32_t slotIdx:edgeMap.activeIndices()) {
+    const auto& slot = edgeMap.slotAt(slotIdx);
+    const EdgeKey& ek = slot.key;
+    const EdgeRec& rec = slot.value;
+    if(rec.inc.distinctFaces>=3) {
       localLock[ek.a] |= meshopt_SimplifyVertex_Lock;
       localLock[ek.b] |= meshopt_SimplifyVertex_Lock;
       }
-    else if(!inc.isInterior()) {
+    else if(!rec.inc.isInterior()) {
       recordNbr(openNbr,openDeg,ek.a,ek.b);
       recordNbr(openNbr,openDeg,ek.b,ek.a);
       }
-    const auto mit = edgeMat.find(ek);
-    if(mit!=edgeMat.end() && mit->second==SeamMat) {
+    if(rec.mat==SeamMat) {
       recordNbr(seamNbr,seamDeg,ek.a,ek.b);
       recordNbr(seamNbr,seamDeg,ek.b,ek.a);
       }
@@ -296,8 +465,8 @@ DomainInput simplifyTiledPass(const DomainInput& dom,
     return {};
 
   // Partition triangles into disjoint spatial tiles by centroid cell.
-  using TileKey = std::pair<int32_t,int32_t>;
-  std::map<TileKey,std::vector<size_t>> tileMap;
+  FlatHashMap<TileKey,uint32_t,TileKeyHash,true> tileMap;
+  std::vector<std::vector<size_t>> rawTiles;
   for(size_t t=0;t<dom.tris.size();++t) {
     const auto& p0 = canonicalPos[dom.tris[t][0]];
     const auto& p1 = canonicalPos[dom.tris[t][1]];
@@ -307,13 +476,30 @@ DomainInput simplifyTiledPass(const DomainInput& dom,
     const int32_t cx = int32_t(std::floor(cxF/float(ChunkId::Size)));
     const int32_t cz = int32_t(std::floor(czF/float(ChunkId::Size)));
     const TileKey key{floorDiv(cx+shiftX,tileCells),floorDiv(cz+shiftZ,tileCells)};
-    tileMap[key].push_back(t);
+    auto [idxPtr,inserted] = tileMap.tryEmplace(key,uint32_t(rawTiles.size()));
+    if(inserted)
+      rawTiles.emplace_back();
+    rawTiles[*idxPtr].push_back(t);
     }
 
+  struct OrderedTile {
+    TileKey  key;
+    uint32_t rawIdx = 0;
+    };
+  std::vector<OrderedTile> ordered;
+  ordered.reserve(tileMap.size());
+  for(const uint32_t slotIdx:tileMap.activeIndices()) {
+    const auto& s = tileMap.slotAt(slotIdx);
+    ordered.push_back({s.key,s.value});
+    }
+  std::sort(ordered.begin(),ordered.end(),[](const OrderedTile& a, const OrderedTile& b) {
+    return a.key < b.key;
+    });
+
   std::vector<std::vector<size_t>> tiles;
-  tiles.reserve(tileMap.size());
-  for(auto& [key,ids]:tileMap)
-    tiles.push_back(std::move(ids));
+  tiles.reserve(ordered.size());
+  for(const auto& o:ordered)
+    tiles.push_back(std::move(rawTiles[o.rawIdx]));
 
   // Lock every canonical vertex referenced by >= 2 tiles so tile boundaries stay watertight.
   constexpr uint32_t NoTile    = 0xFFFFFFFFu;
@@ -386,7 +572,6 @@ void simplifyDomain(const DomainInput& dom,
                     const std::vector<uint8_t>& globalPosLock,
                     const CollisionBuildOptions& opts,
                     std::vector<asset::Vec3>& outVerts,
-                    std::unordered_map<uint32_t,uint32_t>& canonToOutVert,
                     std::vector<uint32_t>& outIndices,
                     std::vector<uint32_t>& outMaterials,
                     float& maxErrorCm) {
@@ -433,11 +618,15 @@ void simplifyDomain(const DomainInput& dom,
     maxErrorCm = std::max(maxErrorCm,err0+err1+err2);
     }
 
+  constexpr uint32_t InvalidVert = std::numeric_limits<uint32_t>::max();
+  std::vector<uint32_t> canonToOutVert(canonicalPos.size(),InvalidVert);
   const auto outVert = [&](uint32_t canonId) -> uint32_t {
-    auto [it,inserted] = canonToOutVert.emplace(canonId,uint32_t(outVerts.size()));
-    if(inserted)
+    uint32_t& dst = canonToOutVert[canonId];
+    if(dst==InvalidVert) {
+      dst = uint32_t(outVerts.size());
       outVerts.push_back(canonicalPos[canonId]);
-    return it->second;
+      }
+    return dst;
     };
 
   outIndices.reserve(outIndices.size()+cur.tris.size()*3);
@@ -481,17 +670,17 @@ CollisionBuildResult buildWorldCollisionMesh(const asset::WorldMesh& postClothMe
     }
 
   // Canonicalize vertex positions and map materials to PackedMesh::packPhysics keys.
-  std::unordered_map<PosKey,uint32_t,PosKeyHash> posMap;
+  FlatHashMap<PosKey,uint32_t,PosKeyHash> posMap;
   posMap.reserve(postClothMesh.vertices.size());
   std::vector<asset::Vec3> canonicalPos;
   canonicalPos.reserve(postClothMesh.vertices.size());
   std::vector<uint32_t> vertToCanon(postClothMesh.vertices.size(),0);
   for(size_t i=0;i<postClothMesh.vertices.size();++i) {
     const auto& v = postClothMesh.vertices[i];
-    auto [it,inserted] = posMap.emplace(posKey(v),uint32_t(canonicalPos.size()));
+    auto [valPtr,inserted] = posMap.tryEmplace(posKey(v),uint32_t(canonicalPos.size()));
     if(inserted)
       canonicalPos.push_back(v);
-    vertToCanon[i] = it->second;
+    vertToCanon[i] = *valPtr;
     }
 
   std::map<PhysicsMatKey,uint32_t> physMatMap;
@@ -561,12 +750,9 @@ CollisionBuildResult buildWorldCollisionMesh(const asset::WorldMesh& postClothMe
   out.mesh.bbox      = postClothMesh.bbox;
   out.mesh.materials = std::move(physMaterials);
 
-  std::unordered_map<uint32_t,uint32_t> canonToOutVert;
-  canonToOutVert.reserve(canonicalPos.size()/4 + 64);
-
   float maxErr = 0.f;
   simplifyDomain(unifiedDom,canonicalPos,globalPosLock,opts,
-                 out.mesh.vertices,canonToOutVert,
+                 out.mesh.vertices,
                  out.mesh.polygons.vertex_indices,out.mesh.polygons.material_indices,maxErr);
 
   out.outputTriangles = out.mesh.polygons.material_indices.size();
@@ -583,7 +769,7 @@ void writeCollisionGlb(const asset::WorldMesh& mesh, const fs::path& path) {
   if(p.vertex_indices.size()!=n*3)
     fail("writeCollisionGlb: polygon vertex_indices size mismatch");
 
-  std::map<uint32_t,std::vector<uint32_t>> byMat;
+  std::vector<std::vector<uint32_t>> byMat(mesh.materials.size());
   for(size_t i=0;i<n;++i) {
     if(p.material_indices[i]>=mesh.materials.size())
       fail("writeCollisionGlb: material index out of range");
@@ -592,18 +778,19 @@ void writeCollisionGlb(const asset::WorldMesh& mesh, const fs::path& path) {
 
   std::vector<float> positions;
   positions.reserve(mesh.vertices.size()*3);
-  std::unordered_map<uint32_t,uint32_t> vmap;
-  vmap.reserve(mesh.vertices.size());
+  constexpr uint32_t InvalidVert = std::numeric_limits<uint32_t>::max();
+  std::vector<uint32_t> vmap(mesh.vertices.size(),InvalidVert);
 
   auto mapV = [&](uint32_t v) -> uint32_t {
-    auto [it,inserted] = vmap.emplace(v,uint32_t(positions.size()/3));
-    if(inserted) {
-      const auto& pv = mesh.vertices.at(v);
+    const auto& pv = mesh.vertices.at(v);
+    uint32_t& dst = vmap[v];
+    if(dst==InvalidVert) {
+      dst = uint32_t(positions.size()/3);
       positions.push_back(-pv.x);
       positions.push_back(pv.y);
       positions.push_back(pv.z);
       }
-    return it->second;
+    return dst;
     };
 
   struct PrimRec {
@@ -611,10 +798,12 @@ void writeCollisionGlb(const asset::WorldMesh& mesh, const fs::path& path) {
     std::vector<uint32_t> idx;
     };
   std::vector<PrimRec> prims;
-  prims.reserve(byMat.size());
-  for(const auto& [mId,tris]:byMat) {
+  for(size_t mId=0;mId<byMat.size();++mId) {
+    const auto& tris = byMat[mId];
+    if(tris.empty())
+      continue;
     PrimRec rec;
-    rec.matIdx = mId;
+    rec.matIdx = uint32_t(mId);
     rec.idx.reserve(tris.size()*3);
     for(const auto t:tris) {
       rec.idx.push_back(mapV(p.vertex_indices[t*3+0]));
@@ -690,7 +879,7 @@ asset::WorldMesh readCollisionGlb(const fs::path& path) {
   const auto& d = *parsed.data;
 
   asset::WorldMesh out;
-  std::unordered_map<PosKey,uint32_t,PosKeyHash> posMap;
+  FlatHashMap<PosKey,uint32_t,PosKeyHash> posMap;
   std::map<std::string,uint32_t> matMap;
 
   auto getMat = [&](const cgltf_material* m) -> uint32_t {
@@ -709,10 +898,10 @@ asset::WorldMesh readCollisionGlb(const fs::path& path) {
     };
 
   auto addPos = [&](const asset::Vec3& v) -> uint32_t {
-    auto [it,inserted] = posMap.emplace(posKey(v),uint32_t(out.vertices.size()));
+    auto [valPtr,inserted] = posMap.tryEmplace(posKey(v),uint32_t(out.vertices.size()));
     if(inserted)
       out.vertices.push_back(v);
-    return it->second;
+    return *valPtr;
     };
 
   constexpr float baseScale = 0.01f;
@@ -800,15 +989,15 @@ RoleCollisionGlbResult readRoleCollisionMeshes(const fs::path& dir,
     }
 
   asset::WorldMesh merged;
-  std::unordered_map<PosKey,uint32_t,PosKeyHash> posMap;
+  FlatHashMap<PosKey,uint32_t,PosKeyHash> posMap;
   std::map<std::string,uint32_t> matMap;
   auto appendMesh = [&](const asset::WorldMesh& part) {
     std::vector<uint32_t> vRemap(part.vertices.size(),0);
     for(size_t i=0;i<part.vertices.size();++i) {
-      auto [it,inserted] = posMap.emplace(posKey(part.vertices[i]),uint32_t(merged.vertices.size()));
+      auto [valPtr,inserted] = posMap.tryEmplace(posKey(part.vertices[i]),uint32_t(merged.vertices.size()));
       if(inserted)
         merged.vertices.push_back(part.vertices[i]);
-      vRemap[i] = it->second;
+      vRemap[i] = *valPtr;
       }
     std::vector<uint32_t> mRemap(part.materials.size(),0);
     for(size_t i=0;i<part.materials.size();++i) {

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import deque
 from collections.abc import Coroutine
+from dataclasses import dataclass, field
 from typing import Any
 
 from .chronicle import Chronicle, Fact
@@ -15,6 +17,30 @@ from .protocol import DialogChosen, GameMessage, Loading, Session
 
 log = logging.getLogger(__name__)
 STATES = {0: "open", **QUEST_STATES}
+
+
+def _can_index(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and getattr(type(chronicle), "facts", None) is Chronicle.facts
+        and getattr(type(chronicle), "entries_since", None) is Chronicle.entries_since
+    )
+
+
+@dataclass
+class _QuestLogIndex:
+    branch: str | None = None
+    seq: int = 0
+    recent_vanilla: deque[Fact] = field(default_factory=lambda: deque(maxlen=10))
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.recent_vanilla.clear()
+
+    def ingest(self, fact: Fact) -> None:
+        if fact.get("fact") == "vanilla_quest":
+            self.recent_vanilla.append(fact)
 
 
 class QuestLog:
@@ -54,8 +80,33 @@ class QuestLog:
         if link.session is not None:
             self._on_session()
 
+    def _sync_index(self) -> _QuestLogIndex | None:
+        if not _can_index(self.chronicle):
+            return None
+        idx = getattr(self, "_index", None)
+        if idx is None:
+            idx = self._index = _QuestLogIndex()
+        if idx.branch != self.chronicle.branch:
+            idx.reset(self.chronicle.branch)
+        branch, head, entries = self.chronicle.entries_since(idx.seq)
+        if branch != idx.branch or head < idx.seq:
+            idx.reset(branch)
+            branch, head, entries = self.chronicle.entries_since(0)
+            idx.branch = branch
+        if entries:
+            try:
+                for _, fact in entries:
+                    idx.ingest(fact)
+            except BaseException:
+                idx.reset(None)
+                raise
+        idx.seq = head
+        return idx
+
     @property
     def recent(self) -> list[Fact]:
+        if (idx := self._sync_index()) is not None:
+            return list(idx.recent_vanilla)
         return self.chronicle.facts("vanilla_quest")[-10:]
 
     async def poll(self) -> None:
