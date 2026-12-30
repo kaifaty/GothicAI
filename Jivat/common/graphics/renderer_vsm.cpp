@@ -122,6 +122,14 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
                                 EncodeBatchOpt::isProfileMarkersEnabled(settings.encodeProfileMarkers));
   logVsmFrame(fId);
   ++vsm.frameNo;
+  // After a cut, newly visible pages can still contain the proxy while
+  // individual crowns arrive on the next frame. Refresh both frames.
+  // Use explicit cuts. Fast continuous flight can exceed the TAA jump
+  // threshold on every frame without changing the shot.
+  const bool viewCut = camHistory.cuts!=vsm.crownViewCuts;
+  const bool stableView = !viewCut && !vsm.previousViewCut;
+  vsm.crownViewCuts = camHistory.cuts;
+  vsm.previousViewCut = viewCut;
 
   static bool omniLights = true;
   const bool sunActive    = wview.mainLight().dir().y > Camera::minShadowY;
@@ -467,7 +475,7 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
         cmd.setDebugMarker("VSM-cache-crowns");
         ClusterPagePool::inst().syncCrownShadows(cmd,scene,wview.visualObjects(),cacheTags,
                                                  vsm.crownHistory,vsm.crownCount,uint32_t(vsm.frameNo),
-                                                 changes.sectorSwitch && !changes.crownEdit &&
+                                                 stableView && changes.sectorSwitch && !changes.crownEdit &&
                                                  syncPush.phase==VsmCache::SyncPush::Mark);
         cmd.setDebugMarker("VSM-cache-sync");
         }
