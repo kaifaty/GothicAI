@@ -47,6 +47,28 @@ after 250 µs and creations after 520 µs from the start of the update.
 These are soft limits. A group of 16 is indivisible and its final cost
 can exceed the remaining time. Hide deferred releases immediately.
 
+During a handoff, the last valid sun shadow can stay until the page's
+refresh turn. `VisualObjects::Item::updateCrownSector` checks the exact
+static revision and records the bounds when the caster changes.
+`vsm_cache_crowns.comp` remembers individual sector membership in the
+existing history key so that removing a GPU job, even at the tail of a
+repacked list, no longer forces an immediate redraw. This applies only
+during a tracked spatial update with gradual near-crown caching active.
+A simultaneous wind, fatness or deformation eligibility edit disables
+this shortcut for the frame. Missing pages, hard resets and urgent
+invalidations still require fresh shadows. The cached silhouette can
+briefly show the previous representation. The default cycle takes 16
+frames and hidden or budget-limited pages can take longer. Use
+`JIVAT_VSM_LATE_TURNS=0` to disable gradual refresh across the cache.
+
+Compare matching `pass` and `cut` tracks. Collect `JIVAT_VSM_STATS=frames`
+separately from timings. Check `changed`, `dirty`, `uncached` and voxel
+pairs against the sector log. The difference between `active` and
+`overlap` counts proxies casting shadows. Its net change misses exchanges
+in opposite directions. Compare the creation and release schedules before
+attributing image differences to shadows. The soft time limits can change
+which groups are visible on the first frame after a cut.
+
 Size the visibility buffers for resident crowns and queued demand.
 Count retiring storage once, since new groups can reuse its capacity.
 While releases are pending, keep the previous capacity if it is larger.

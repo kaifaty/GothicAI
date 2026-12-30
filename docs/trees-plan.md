@@ -438,6 +438,33 @@ In a tight landing recorded 5 470 intervals. The poster process ended with a V
 
 ## Log
 
+### 2026-12-30 · Reuse sun shadows during crown sector handoffs (#3105)
+
+The CPU already marked the sector bounds for gradual refresh. A second
+invalidation from the dense GPU crown list made the same pages urgent
+when individual jobs appeared or left. [Crown sectors](../scripts/bench/forest59/README.md#crown-sectors)
+now keep valid pages until their turn. The membership flag travels with
+the history entry. No extra storage for distant trees is needed.
+
+Forest59, RTX 3080, Vulkan 1440p, three interleaved runs per case in an
+exclusive session. The table shows median flight FPS, pooled P95 frame
+intervals in ms and median sampled peak MiB above the idle board.
+A predates the compact BVH lists, Q retains them and U adds the guarded
+handoff. All use the same 40 cm sectors and full wind detail.
+
+| Spruces | Wind FPS A / Q / U | Calm FPS Q / U | Wind flight P95 Q / U | Wind cuts P95 Q / U | MiB Q / U |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,024 | 53.72 / 70.54 / 71.95 | 75.80 / 79.46 | 26.59 / 28.26 | 22.50 / 20.09 | 1881 / 1881 |
+| 4,096 | 48.26 / 62.32 / 63.61 | 67.05 / 69.24 | 27.55 / 27.40 | 26.98 / 23.73 | 1962 / 1962 |
+| 16,384 | 33.91 / 43.15 / 44.35 | 46.52 / 47.44 | 31.48 / 29.92 | 33.86 / 30.93 | 2637 / 2637 |
+
+Wind flight VSM time fell from 6.55 / 7.01 / 8.04 to 6.37 / 6.74 / 7.84 ms.
+Flight FPS improved in all nine wind and nine calm pairs. The small
+forest's wind P95 still needs investigation. The 5 m view of 16,384
+spruces varied from −6.9% to +4.7% in paired FPS. Keep the gain on cuts
+while checking low sun and simultaneous caster edits before release.
+
+
 ### 2026-12-30 · Dense sun page lists in Forest59 (#2861)
 
 A moving camera needs new shadow pages even with wind disabled. In the
