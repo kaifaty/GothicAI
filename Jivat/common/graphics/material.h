@@ -13,7 +13,7 @@
 #include "graphics/grass/grassmaterial.h"
 #include "graphics/grass/grasstrack.h"
 #include "graphics/parallax.h"
-#include "graphics/skinwrinkle.h"
+#include "graphics/skinwrinkleparams.h"
 #include "graphics/waterfallkind.h"
 #include "graphics/windowglow.h"
 #include "graphics/watermaterialparams.h"

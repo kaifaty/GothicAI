@@ -22,6 +22,7 @@
 #include "graphics/grass/grassdiag.h"
 #include "graphics/grass/grassparams.h"
 #include "graphics/hizoccluders.h"
+#include "graphics/skinwrinkle.h"
 #include "graphics/treeboughasset.h"
 #include "graphics/watermaterial.h"
 
