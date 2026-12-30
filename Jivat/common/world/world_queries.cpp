@@ -540,9 +540,11 @@ std::string_view World::storyWorldAt(const Tempest::Vec3& position) const {
   if(inAddon(position))
     return WorldRegions::addon().world;
   const auto global=home.toGlobal(position);
-  // An empty cell between offshore tiles is not a return to the mainland.
-  if(storyInAddon && layout->hasOcean() && !layout->sourceAt(home,global) &&
-     !layout->sourceAt(WorldRegions::neighbour(home),global))
+  // The pass boundary ends at the coast. Crossing its latitude at sea
+  // must not start a region until we reach one of its terrain cells.
+  if(joinedAddon && layout->hasOcean() && !layout->sourceAt(home,global) &&
+     !layout->sourceAt(WorldRegions::neighbour(home),global) &&
+     (storyInAddon || layout->overOcean(global)))
     return storyWorld();
   return layout->storyAt(global,storyInAddon ? home.world : storyWorld());
   }

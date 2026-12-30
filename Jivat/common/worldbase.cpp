@@ -332,6 +332,13 @@ WorldRegions::WorldRegions(std::string_view defaults,std::string_view connection
   addonDisjoint=true;
   }
 
+bool WorldRegions::overOcean(const Tempest::Vec3& global) const {
+  for(const auto& p:ocean)
+    if(global.x>=p.x0 && global.x<=p.x1 && global.z>=p.z0 && global.z<=p.z1)
+      return true;
+  return false;
+  }
+
 std::vector<OceanPatch> WorldRegions::oceanIn(const Region& frame) const {
   auto sheets=ocean;
   for(auto& patch:sheets) {

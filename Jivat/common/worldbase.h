@@ -60,6 +60,7 @@ class WorldRegions final {
     WorldRegions(std::string_view defaults,std::string_view connections,bool legacyAddon=false);
     const Region& addonFrame() const { return island; }
     bool hasOcean() const { return !ocean.empty(); }
+    bool overOcean(const Tempest::Vec3& global) const;
     std::vector<OceanPatch> oceanIn(const Region& frame) const;
     std::span<const NpcIdentity> npcIdentities() const { return identities; }
     static std::span<const Region> all();

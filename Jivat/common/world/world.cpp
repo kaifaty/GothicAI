@@ -308,17 +308,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     wdynamic->setDestructionEnabled(Settings::physicsFlags().destruction);
     wdynamic->setBuoyancyEnabled(Settings::physicsFlags().buoyancy);
     wdynamic->setWaterVelocityField(currents);
-    {
-      const modkit::WorldDef* homeDef = game.contentRegistry().findWorldByFile(wname);
-      const modkit::WorldDef* neighbourDef = !pairedNeighbourWorld_.empty()
-          ? game.contentRegistry().findWorldByFile(pairedNeighbourWorld_)
-          : nullptr;
-      if(homeDef != nullptr || neighbourDef != nullptr) {
-        hydrateWaterVolumes(homeDef != nullptr ? homeDef->water : modkit::WorldWaterDef{},
-                            neighbourDef != nullptr ? &neighbourDef->water : nullptr,
-                            pairedNeighbourShift_);
-        }
-      }
+    hydrateWaterVolumes();
     {
     const auto waited=LoadProbe::now();
     auto water=waterFut.get();
@@ -1309,9 +1299,23 @@ bool World::hasPortForOwner(std::string_view id, bool isSink, uint32_t ownerTag)
                 : (vols.findSource(id, ownerTag) != nullptr);
   }
 
-void World::hydrateWaterVolumes(const modkit::WorldWaterDef& homeDef,
-                                const modkit::WorldWaterDef* neighbourDef,
-                                const Tempest::Vec3& neighbourShift) {
+std::string_view World::waterOwnerWorld(uint32_t tag) const {
+  if(tag==0)
+    return name();
+  if(tag==1)
+    return pairedNeighbourWorld_;
+  return tag==2 && joinedAddon ? layout->addonFrame().world : std::string_view{};
+  }
+
+Tempest::Vec3 World::waterOwnerShift(uint32_t tag) const {
+  if(tag==1)
+    return pairedNeighbourShift_;
+  if(tag==2 && joinedAddon)
+    return layout->addonFrame().origin-regionOrigin();
+  return {};
+  }
+
+void World::hydrateWaterVolumes() {
   if(wdynamic == nullptr)
     return;
 
@@ -1367,83 +1371,26 @@ void World::hydrateWaterVolumes(const modkit::WorldWaterDef& homeDef,
     appendPorts(def.sinks,   sinks);
     };
 
-  appendWater(homeDef, Tempest::Vec3{}, 0u);
-  if(neighbourDef != nullptr)
-    appendWater(*neighbourDef, neighbourShift, 1u);
+  for(uint32_t tag=0;tag<waterOwnerCount();++tag)
+    if(const auto* def=game.contentRegistry().findWorldByFile(waterOwnerWorld(tag)))
+      appendWater(def->water,waterOwnerShift(tag),tag);
 
   wdynamic->waterVolumes().setBodiesAndPorts(
       std::move(bodies), std::move(sources), std::move(sinks));
   }
 
-void World::exportPersistentWaterStateSplit(modkit::WaterOverrideState& homeOut,
-                                            modkit::WaterOverrideState& neighbourOut) const {
-  homeOut.bodies.clear();
-  homeOut.ports.clear();
-  neighbourOut.bodies.clear();
-  neighbourOut.ports.clear();
-  if(wdynamic == nullptr)
-    return;
-
-  const auto& vols = wdynamic->waterVolumes();
-  for(const auto& b : vols.bodies()) {
-    if(!b.persistent)
-      continue;
-    modkit::WaterBodyOverride ov;
-    ov.id           = b.id;
-    ov.hasLevel     = true;
-    ov.level        = b.level;
-    ov.hasViscosity = true;
-    ov.viscosity    = b.viscosity;
-    ov.hasFlow      = true;
-    ov.flow         = modkit::Vec3f{b.flow.x, b.flow.y, b.flow.z};
-    ov.persistent   = true;
-    ov.reset        = false;
-    if(b.ownerTag == 1u) {
-      ov.level -= pairedNeighbourShift_.y;
-      neighbourOut.bodies.push_back(std::move(ov));
-      } else {
-      homeOut.bodies.push_back(std::move(ov));
-      }
-    }
-
-  auto exportPorts = [&](const std::vector<WaterVolumes::Port>& ports, bool isSink) {
-    for(const auto& p : ports) {
-      if(!p.persistent)
-        continue;
-      modkit::WaterPortOverride ov;
-      ov.id         = p.id;
-      ov.isSink     = isSink;
-      ov.hasEnabled = true;
-      ov.enabled    = p.enabled;
-      ov.hasRate    = true;
-      ov.rate       = p.rate;
-      ov.hasFlow    = true;
-      ov.flow       = modkit::Vec3f{p.flow.x, p.flow.y, p.flow.z};
-      ov.hasRadius  = true;
-      ov.radius     = p.radius;
-      ov.persistent = true;
-      if(p.ownerTag == 1u)
-        neighbourOut.ports.push_back(std::move(ov));
-      else
-        homeOut.ports.push_back(std::move(ov));
-      }
-    };
-  exportPorts(vols.sources(), false);
-  exportPorts(vols.sinks(), true);
-  }
-
-modkit::WaterOverrideState World::exportPersistentWaterState() const {
+modkit::WaterOverrideState World::exportPersistentWaterState(uint32_t ownerTag) const {
   modkit::WaterOverrideState out;
   if(wdynamic == nullptr)
     return out;
   const auto& vols = wdynamic->waterVolumes();
   for(const auto& b : vols.bodies()) {
-    if(!b.persistent)
+    if(!b.persistent || b.ownerTag!=ownerTag)
       continue;
     modkit::WaterBodyOverride ov;
     ov.id           = b.id;
     ov.hasLevel     = true;
-    ov.level        = b.level;
+    ov.level        = b.level-waterOwnerShift(ownerTag).y;
     ov.hasViscosity = true;
     ov.viscosity    = b.viscosity;
     ov.hasFlow      = true;
@@ -1454,7 +1401,7 @@ modkit::WaterOverrideState World::exportPersistentWaterState() const {
     }
   auto exportPorts = [&](const std::vector<WaterVolumes::Port>& ports, bool isSink) {
     for(const auto& p : ports) {
-      if(!p.persistent)
+      if(!p.persistent || p.ownerTag!=ownerTag)
         continue;
       modkit::WaterPortOverride ov;
       ov.id         = p.id;
@@ -1561,20 +1508,12 @@ void World::saveWaterState(SaveArchive& fout) const {
   }
 
 void World::loadWaterState(SaveArchive& fin) {
-  const modkit::WorldDef* homeDef = game.contentRegistry().findWorldByFile(wname);
-  const modkit::WorldDef* neighbourDef = !pairedNeighbourWorld_.empty()
-      ? game.contentRegistry().findWorldByFile(pairedNeighbourWorld_)
-      : nullptr;
-  if(homeDef != nullptr || neighbourDef != nullptr) {
-    hydrateWaterVolumes(homeDef != nullptr ? homeDef->water : modkit::WorldWaterDef{},
-                        neighbourDef != nullptr ? &neighbourDef->water : nullptr,
-                        pairedNeighbourShift_);
-    }
+  hydrateWaterVolumes();
   if(!fin.setEntry("worlds/", wname, "/water-state"))
     return;
   try {
-    constexpr size_t   kMaxWorldStateBodies = modkit::kMaxWaterBodiesPerWorld * 2u;
-    constexpr size_t   kMaxWorldStatePorts  = (modkit::kMaxWaterSourcesPerWorld + modkit::kMaxWaterSinksPerWorld) * 2u;
+    const size_t       kMaxWorldStateBodies = modkit::kMaxWaterBodiesPerWorld * waterOwnerCount();
+    const size_t       kMaxWorldStatePorts  = (modkit::kMaxWaterSourcesPerWorld + modkit::kMaxWaterSinksPerWorld) * waterOwnerCount();
     constexpr size_t   kMaxWaterIdLen       = modkit::kMaxWaterIdLength;
     constexpr uint64_t kMaxWaterEntryBytes  = 4ull * 1024ull * 1024ull;
     if(fin.remainingBytes() > kMaxWaterEntryBytes) {
@@ -1607,8 +1546,7 @@ void World::loadWaterState(SaveArchive& fin) {
     const uint64_t minBodyBytes = (schema >= 2u) ? 29ull : 25ull;
     const uint64_t minPortBytes = (schema >= 2u) ? 31ull : 27ull;
 
-    modkit::WaterOverrideState homeState;
-    modkit::WaterOverrideState neighbourState;
+    std::vector<modkit::WaterOverrideState> states(waterOwnerCount());
     uint32_t bodyCount = 0;
     fin.read(bodyCount);
     if(size_t(bodyCount) > kMaxWorldStateBodies ||
@@ -1632,10 +1570,11 @@ void World::loadWaterState(SaveArchive& fin) {
       b.hasViscosity = true;
       b.hasFlow      = true;
       b.flow         = modkit::Vec3f{fl.x, fl.y, fl.z};
-      if(ownerTag == 1u)
-        neighbourState.bodies.push_back(std::move(b));
-      else
-        homeState.bodies.push_back(std::move(b));
+      if(ownerTag>=states.size()) {
+        Tempest::Log::e("water state load: invalid owner");
+        return;
+        }
+      states[ownerTag].bodies.push_back(std::move(b));
       }
     uint32_t portCount = 0;
     fin.read(portCount);
@@ -1663,16 +1602,15 @@ void World::loadWaterState(SaveArchive& fin) {
       p.hasFlow    = true;
       p.hasRadius  = true;
       p.flow       = modkit::Vec3f{fl.x, fl.y, fl.z};
-      if(ownerTag == 1u)
-        neighbourState.ports.push_back(std::move(p));
-      else
-        homeState.ports.push_back(std::move(p));
+      if(ownerTag>=states.size()) {
+        Tempest::Log::e("water state load: invalid owner");
+        return;
+        }
+      states[ownerTag].ports.push_back(std::move(p));
       }
-    if(!homeState.empty()) {
-      applyWaterOverrides(homeState, schema >= 2u ? std::optional<uint32_t>(0u) : std::nullopt);
-      }
-    if(!neighbourState.empty())
-      applyWaterOverrides(neighbourState, 1u);
+    for(uint32_t tag=0;tag<states.size();++tag)
+      if(!states[tag].empty())
+        applyWaterOverrides(states[tag],schema>=2u ? std::optional<uint32_t>(tag) : std::nullopt);
     }
   catch(const std::exception& e) {
     Tempest::Log::e("water state load: ", e.what());

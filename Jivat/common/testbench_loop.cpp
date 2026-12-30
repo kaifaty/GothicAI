@@ -393,7 +393,7 @@ void run(World& w, Npc& pl, PlayerControl& ctrl) {
       return;
     }
   while(bench.pc<bench.prog.size() || bench.speaking || bench.waitReply || !bench.waitAiKey.empty() || !bench.bodyLiveWait.empty() ||
-        bench.npcCommands.downNpc!=nullptr || bench.ragdoll.waitRagdollNpc!=nullptr || bench.duelWaiting || bench.npcDuel.active || bench.world.waitStreaming ||
+        bench.npcCommands.downNpc!=nullptr || bench.ragdoll.waitRagdollNpc!=nullptr || bench.duelWaiting || bench.npcDuel.active || bench.world.waitStreaming || bench.world.swimDeadline ||
         std::chrono::steady_clock::now()<bench.realWaitUntil) {
     if(bench.speaking) {
       if(bench.time<bench.speakUntil)
@@ -466,11 +466,6 @@ void run(World& w, Npc& pl, PlayerControl& ctrl) {
       TestBench::note(buf);
       bench.npcCommands.downNpc = bench.npcCommands.downOther = nullptr;
       }
-    if(bench.pc>=bench.prog.size())
-      break;
-    if(bench.time<bench.waitUntil || std::chrono::steady_clock::now()<bench.realWaitUntil || bench.npcCommands.volleyLeft>0 ||
-       bench.settleSteps>0)
-      return;
     if(bench.world.swimDeadline) {
       // Only aim. Forward input and the normal controller drive every step.
       auto delta=bench.world.swimGoal-pl.position();
@@ -490,6 +485,11 @@ void run(World& w, Npc& pl, PlayerControl& ctrl) {
         return;
         }
       }
+    if(bench.pc>=bench.prog.size())
+      break;
+    if(bench.time<bench.waitUntil || std::chrono::steady_clock::now()<bench.realWaitUntil || bench.npcCommands.volleyLeft>0 ||
+       bench.settleSteps>0)
+      return;
     if(bench.waitArrive) {
       if(!pl.isAiQueueEmpty() && bench.time<bench.arriveEnd)
         return;
@@ -513,7 +513,7 @@ void run(World& w, Npc& pl, PlayerControl& ctrl) {
     if(bench.world.cadenceWait) return;
 #endif
     }
-  if(bench.time>=bench.waitUntil && std::chrono::steady_clock::now()>=bench.realWaitUntil && !bench.waitArrive && bench.npcCommands.volleyLeft==0 && bench.npcCommands.downNpc==nullptr && bench.ragdoll.waitRagdollNpc==nullptr && !bench.duelWaiting && !bench.npcDuel.active && !bench.world.waitStreaming && bench.settleSteps==0 && bench.bodyLiveWait.empty())
+  if(bench.time>=bench.waitUntil && std::chrono::steady_clock::now()>=bench.realWaitUntil && !bench.waitArrive && bench.npcCommands.volleyLeft==0 && bench.npcCommands.downNpc==nullptr && bench.ragdoll.waitRagdollNpc==nullptr && !bench.duelWaiting && !bench.npcDuel.active && !bench.world.waitStreaming && !bench.world.swimDeadline && bench.settleSteps==0 && bench.bodyLiveWait.empty())
     finish();
   }
 
