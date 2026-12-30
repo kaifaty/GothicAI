@@ -3,6 +3,7 @@
 #include "audiodata.h"
 #include "contentcensus.h"
 #include "gameservices.h"
+#include "graphics/mesh/lipsynctrack.h"
 #include "utils/ascii.h"
 #include "utils/fileext.h"
 #include "utils/utf8path.h"

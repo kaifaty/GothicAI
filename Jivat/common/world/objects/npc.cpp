@@ -510,6 +510,18 @@ Attention& Npc::ensureAttention() {
   return *attentionState;
   }
 
+void Npc::tickFace(uint64_t dt) {
+  if(aiPolicy>NpcProcessPolicy::AiNormal) {
+    const uint64_t now = owner.tickCount();
+    if(aiOutputBarrier<=now && !visual.needsFarFaceTick(*this,now))
+      return;
+    }
+  visual.updateMouth(*this,dt);
+  visual.updateGestures(*this,dt);
+  if(aiPolicy<=NpcProcessPolicy::AiNormal || this==EyeBlink::probeNpc)
+    visual.updateBlink(*this,dt);
+  }
+
 void Npc::tickAttention() {
   if(aiPolicy==NpcProcessPolicy::AiFar2) {
     if(attentionState && attentionState->target()!=nullptr)
@@ -1017,12 +1029,7 @@ void Npc::tick(uint64_t dt) {
   tickAnimationTags();
   if(peeStream)
     tickPeeStream();
-  if(aiPolicy<=NpcProcessPolicy::AiNormal || speechLeft()!=0 || visual.needsFarFaceTick(*this,owner.tickCount())) {
-    visual.updateMouth(*this,dt);
-    visual.updateGestures(*this,dt);
-    if(aiPolicy<=NpcProcessPolicy::AiNormal || this==EyeBlink::probeNpc)
-      visual.updateBlink(*this,dt);
-    }
+  tickFace(dt);
 
   if(visual.visualSkeleton()!=nullptr && !visual.pose().hasAnim())
     setAnim(AnimationSolver::Idle);
