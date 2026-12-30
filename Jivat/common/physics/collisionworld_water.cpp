@@ -438,6 +438,11 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
       const auto pos=toCentimeters(bodyNoLock.GetCenterOfMassPosition(target.id));
       if(target.inWater && liveWater)
         waveWake=liveWater->stirred(pos);
+      // Under a fall the water never rests, but only what moves it reaches a body.
+      if(!waveWake && target.inWater && liveWater && streams && streams->nearPool(pos)) {
+        const auto near=liveWater->at(pos.x,pos.z);
+        waveWake=near && near->flows && near->covers(target.waterY-near->calm) && near->speed.quadLength()>.0025f;
+        }
       if(!waveWake && volumesDirty) {
         if(structureDirty || !hasVolumes) {
           waveWake=true;

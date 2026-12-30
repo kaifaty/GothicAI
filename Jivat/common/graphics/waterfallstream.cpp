@@ -806,7 +806,7 @@ void WaterfallStream::arrive(Packet& p,Vec old,float seconds) {
     const auto   k=uint32_t(int64_t(beat))+uint32_t(lanes[p.lane].pool)*911u;
     const float  u=float(beat-std::floor(beat));
     const float  gust=2.f*(noise(k)+(noise(k+1u)-noise(k))*u*u*(3.f-2.f*u));
-    arrivals.push_back({hit.x*.01f,hit.z*.01f,end.p.y*.01f,p.volume,gust*WaterCascade::crater(p.volume,p.v.y*.01f)});
+    arrivals.push_back({hit.x*.01f,hit.z*.01f,end.p.y*.01f,p.volume,gust*WaterCascade::crater(basin.unfed ? WaterCascade::UnfedVolume*p.strength : p.volume,p.v.y*.01f)});
     // Sample secondary splash volumes by discharge, not by branch
     // count. Preserve every redirected splash and all wave impulses.
     const float chance=p.free || basin.branches.empty() ? 1.f : std::min(1.f,impulse);

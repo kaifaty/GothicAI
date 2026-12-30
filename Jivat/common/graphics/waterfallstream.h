@@ -30,6 +30,9 @@ class WaterfallStream final {
     void load(const std::filesystem::path& dir);
     std::vector<WaterCascade::Fall> edges() const;
     void take(const WaterCascade::Volumes& volume);
+    // The world has no water above this fall's edge. The level of its pool already holds what falls, so the packets
+    // bring no water, only their blow.
+    void setUnfed(size_t pool) { pools[pool].unfed=true; }
     std::vector<WaterCascade::Arrival> takeArrivals() { return std::exchange(arrivals,{}); }
     Balance balance(size_t pool) const;
     bool empty() const { return lanes.empty(); }
@@ -123,6 +126,7 @@ class WaterfallStream final {
       uint32_t seedBase=0;
       bool nearDetail=false;
       Balance water;
+      bool unfed=false;
       bool foamVisible=false;
       float detail=0.f;
       double lastTime=-1;

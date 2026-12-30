@@ -665,7 +665,7 @@ def cmd_extract(args: argparse.Namespace) -> int:
     crown_foam = np.clip((0.20 + 0.38 * v_bn) * smoothstep(0.05, 0.45, crown_edge), 0.0, 0.62).astype(np.float32)
     crown_z = np.zeros((bn, bn), dtype=np.float32)
 
-    # Submerged soft froth collar (no rigid 3-lobe skirt! Let 3D bowl boil_height_cm + splash bursts carry impact)
+    # Submerged soft froth collar (no rigid 3-lobe skirt! Let the solver's waves + splash bursts carry impact)
     col_u = smoothstep(0.06, 0.28, u_bn) * smoothstep(0.06, 0.28, 1.0 - u_bn)
     col_v = smoothstep(0.16, 0.40, v_bn) * (1.0 - smoothstep(0.50, 0.92, v_bn))
     collar_edge = np.clip(col_u * col_v * 0.78, 0.0, 1.0).astype(np.float32)

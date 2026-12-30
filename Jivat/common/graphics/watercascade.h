@@ -12,6 +12,7 @@ namespace WaterCascade {
 
 constexpr size_t MaxFalls    = 8;
 constexpr size_t MaxArrivals = 256; // of a frame
+constexpr float  UnfedVolume = 0.001f; // of a packet, where the world has no water over the edge
 
 // Within the box water goes over an edge where the ground drops from above the split to below it (water_solver.comp).
 struct Fall {

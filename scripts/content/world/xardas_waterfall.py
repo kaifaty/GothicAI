@@ -616,7 +616,7 @@ def edit(ctx) -> None:
         for loop in f.loops:
             vx = loop.vert.co.x - cx_cm
             vy = loop.vert.co.y - cy_cm
-            # Linear un-clamped UV: mainWater & water_boil mask flow/foam cleanly outside [0, 1]^2 for zero seam.
+            # Linear un-clamped UV: mainWater & water_bowl mask flow/foam cleanly outside [0, 1]^2 for zero seam.
             u_g = (vx * rx + vy * ry + rad_cm) / (2.0 * rad_cm)
             v_g = (vx * fx + vy * fy + rad_cm) / (2.0 * rad_cm)
             # Blender V = 1 - v_gltf so glTF export writes TEXCOORD_0 = (u_g, v_g)
