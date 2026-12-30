@@ -4728,6 +4728,8 @@ struct ResidentFightContract final {
 
 namespace {
 
+#include "inventory_hotpath_contract.h"
+
 void runAllContracts(const fs::path& repoRoot, const fs::path& tmpGameDir) {
   InventoryLazyContract::testLayoutAndTraits();
   std::fflush(stdout);
@@ -4797,6 +4799,9 @@ void runAllContracts(const fs::path& repoRoot, const fs::path& tmpGameDir) {
   std::fflush(stdout);
   testInventoryAddItemCleanContract(*world, syms);
   std::printf("PASS: section 7b (Inventory::addItem clean 10k zero-alloc)\n");
+  std::fflush(stdout);
+  testInventoryHotPathContract(*world, syms);
+  std::printf("PASS: section 7d (Inventory hot-path parity, 0-alloc & micro-benchmark)\n");
   std::fflush(stdout);
 
   // Release the primary GameSession before reloading saved sessions so two GameSessions never coexist.
