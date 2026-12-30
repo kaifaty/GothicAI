@@ -1407,6 +1407,7 @@ struct Sim {
   bool skilledShift=false;
   bool depletionWork=false;
   bool planMeals=false, planLoad=false, packMeals=false;
+  bool singlePortion=false;
   bool mentoring=false;
   LocalOffers localOffers=LocalOffers::First;
   struct Renewal {

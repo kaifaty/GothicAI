@@ -1960,3 +1960,7 @@ in #3294. The audit changes no decision, threshold or market rule.
 ## Preparing for duty (#3344)
 
 Use `--profile experimental --pack-meals` for voluntary two-portion purchases before duty. Both [food-to-go trials](society-packed-meals.md) increased critical hunger on guard duty and overall. Keep v11 as current.
+
+## Single takeaway portions (#3345)
+
+Use `--profile experimental --single-portion` to test one retail serving when the pair is unavailable. See [market access and menu limits](society-single-portion.md) and [food variety and energy](society-food-variety.md). Current remains v11.
