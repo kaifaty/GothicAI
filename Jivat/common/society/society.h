@@ -1409,6 +1409,7 @@ struct Sim {
   // Optional day-runner experiments, disabled by empty vectors.
   struct {
     uint32_t shop=NoNpc, point=NoPoint, relief=NoNpc;
+    bool eveningShift=false; // Posted hours are independent of actual attendance.
     Time seconds=0, remainder=0;
     Time opening=0, creditedUntil=0, lastAttendance=0;
     int reserved=0;
@@ -1419,6 +1420,7 @@ struct Sim {
   std::vector<Time> nextRelief;
   std::vector<Time> nextMealAid;
   int64_t reliefCredit=0; // Unspent levy allowance, already included in treasuryGold.
+  bool earlyMeal=false; // Village lab only, like the remembered trips below.
   std::vector<MealTrip> mealTrips;
   std::vector<PriceHistory> directPrices, shelfPrices;
   std::vector<SocialFlows> flows; // Optional stand diagnostics, outside checkpoints and decision state.

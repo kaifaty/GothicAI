@@ -3689,6 +3689,38 @@ int main() {
           visit.s.place[5] = 4;
           visit.s.place[0] = 1;
           visit.mealTrips[5] = {0,1,6,visit.s.now-60};
+          if(outcome=="paid") {
+            auto early = visit;
+            early.earlyMeal = true;
+            early.counter.shop = 0;
+            early.counter.point = 1;
+            const auto food = wMage.socialIdx.needFood;
+            const auto low = wMage.config.needs.low[food];
+            const auto tripTime = [&](Society::Time now,double level,bool anchored=false) -> Society::Time {
+              early.s.now = now;
+              early.s.needSince[5] = Society::detail::toSimTime(now);
+              early.s.needLevel[5*wMage.config.needs.size()+food] = level;
+              early.mealTrips[5] = {0,1,6,now-60};
+              auto menu = bmb;
+              size_t n = 1;
+              Society::detail::appendSocialOptions(early,5,menu,0,n,4,0,anchored);
+              for(size_t j=1; j<n; ++j) {
+                const auto& o = menu.menu[j];
+                if(menu.mask[j] && o.socialAction==Society::SocialAction::TradeBuyMeal &&
+                   o.targetNpc==0 && o.payloadSlot==1)
+                  return o.travel;
+                }
+              return -1;
+              };
+            const auto walk = tripTime(8*3600,low);
+            check(tripTime(18*3600,low)<0,"a daytime-only counter has no evening trip");
+            early.counter.eveningShift = true;
+            check(walk>0 && tripTime(18*3600,low)==walk &&
+                  tripTime(8*3600-1,low)<0 && tripTime(18*3600-walk,low)<0 && tripTime(22*3600-walk,low)<0,
+                  "a remembered municipal meal requires arrival before the current shift ends");
+            check(tripTime(8*3600,low,true)<0 && tripTime(8*3600,0)<0 && tripTime(8*3600,1)<0,
+                  "only an unanchored buyer with low but noncritical food plans an early trip");
+            }
           auto options = bmb;
           size_t count = 1;
           Society::detail::appendSocialOptions(visit,5,options,0,count,4,0,false);

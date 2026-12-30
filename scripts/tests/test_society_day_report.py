@@ -245,6 +245,8 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
     for name, options, expected in (
         ("default", [], "rotate"),
         ("current", ["--profile", "current"], "rotate"),
+        ("early", ["--profile", "experimental", "--meal-plan", "early"], "rotate"),
+        ("v9", ["--profile", "experimental", "--meal-plan", "off"], "rotate"),
         ("v8", ["--profile", "experimental", "--export-policy", "v8"], "rotate"),
         ("inherit", ["--profile", "experimental"], "rotate"),
         ("shelf", ["--profile", "experimental", "--demand-plan", "shelf"], "rotate"),
@@ -266,6 +268,8 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
     ):
         calls.clear()
         out = tmp_path / name
+        if name in ("v1", "v2", "v3", "v8"):
+            options.extend(["--meal-plan", "off"])
         monkeypatch.setattr(sys, "argv", ["village", "--runner", "day", "--seed", "1", "--out", str(out), *options])
         village.main()
         assert len(calls) == (2 * len(village.MODES) if name == "paired" else 2)
@@ -278,8 +282,8 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
                 assert row.get("local_offers") == offer
                 if offer:
                     assert cmd[cmd.index("--local-offers") + 1] == offer
-                inherited = name in ("default", "current", "v8", "inherit", "solo", "relay", "daily", "weekly", "rotate",
-                                     "shelf", "history", "v3", "mentor", *policies, *offers)
+                inherited = name in ("default", "current", "early", "v9", "v8", "inherit", "solo", "relay", "daily",
+                                     "weekly", "rotate", "shelf", "history", "v3", "mentor", *policies, *offers)
                 skilled = name in ("skilled", "both") or (inherited and cmd[-1].name == "assigned")
                 assert ("--mentoring" in cmd) == (name in ("mentor", "both") and skilled)
                 assert row.get("mentoring") == (str(skilled) if name in ("mentor", "both") else None)
@@ -312,6 +316,13 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
                 assert ("--demand-plan" in cmd) == (plan != "off")
                 if plan != "off":
                     assert cmd[cmd.index("--demand-plan") + 1] == plan
+                old_profile = name in ("v1", "v2", "v3", "v8", "v9", "reference", "paired")
+                early = name == "early" or (cmd[-1].name == "assigned" and not old_profile)
+                assert cmd.count("--meal-trip") == int(early)
+                if early:
+                    assert cmd[cmd.index("--meal-trip") + 1] == "early"
+                if name != "paired":
+                    assert row["meal_plan"] == ("early" if early else "off")
                 assert "--meal-aid" not in cmd
                 if counter == "off":
                     assert "--counter" not in cmd and "--civic-seller" not in cmd
@@ -320,7 +331,7 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
                     assert cmd[cmd.index("--civic-seller") + 1] == "R_00006#0"
 
     for options in (["--profile", "experimental", "--export-market", "--export-policy", "closed"],
-                    ["--local-offers", "compare"],
+                    ["--local-offers", "compare"], ["--meal-plan", "off"],
                     ["--profile", "experimental", "--local-offers", "counter", "--field-shift", "--shift-pay", "mixed"],
                     ["--mentoring"], ["--profile", "experimental", "--delivery", "--mentoring"],
                     ["--profile", "experimental", "--field-shift", "--skilled-shift", "--shift-pay", "food", "--mentoring"],

@@ -225,7 +225,7 @@ int usage() {
                       "[--export-market | --export-policy closed|spot|spot-open|advance|advance-open|port|port-stock|port-advance] "
                       "[--field-shift [--skilled-shift [--mentoring]] [--shift-pay cash|food|mixed]] [--local-offers first|single|nearby|compare|counter] "
                       "[--demand-plan shelf|history] [--civic-seller <npc_key> [--counter solo|relay|daily|weekly|rotate] [--meal-aid]] "
-                      "[--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
+                      "[--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit|early] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
   }
 
@@ -361,9 +361,13 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--flows requires --summary-only");
     if(access && (!flows || policy!="teacher" || !w.config.social.strictEconomy))
       throw std::runtime_error("--access requires strict_economy, teacher and --summary-only --flows");
+    const bool earlyMeal = mealTrip=="early";
+    const bool otherTrip = mealTrip && !earlyMeal;
+    if(earlyMeal && (!w.config.social.strictEconomy || reliefTrial || priceTrial || workTrial || mealAid))
+      throw std::runtime_error("Early meals require strict economy without relief, price, work or meal aid trials");
     if(mealTrip && (!access || !w.config.social.economicMemory || !w.config.social.marketExchange ||
-                    dutyTrial || shock || (*mealTrip!="control" && *mealTrip!="visit")))
-      throw std::runtime_error("--meal-trip needs control or visit, --access, exchange and economic memory");
+                    dutyTrial || shock || (otherTrip && *mealTrip!="control" && *mealTrip!="visit")))
+      throw std::runtime_error("--meal-trip needs control, visit or early, --access, exchange and economic memory");
     if(priceTrial && (w.config.social.foodLifetime || !access || shock || dutyTrial ||
                       (*priceTrial!="direct" && *priceTrial!="shelf" && *priceTrial!="both")))
       throw std::runtime_error("--price-trial needs direct, shelf or both, legacy losses, --access and no shock or duty trial");
@@ -393,7 +397,7 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--demand-plan requires shelf or history, strict economy and undated goods");
     if((fieldShift || exportMarket || demandPlan || localOffers) && (!access || w.npcs.size()!=30 || w.people!=30 || !w.config.social.marketExchange ||
                       !w.config.social.economicMemory || !w.config.social.privateHiring || !w.config.social.harvestContracts ||
-                      !w.config.social.supplyOrders || shock || dutyTrial || priceTrial || workTrial || mealTrip ||
+                      !w.config.social.supplyOrders || shock || dutyTrial || priceTrial || workTrial || otherTrip ||
                       (civicSeller && !counter) || mealAid || reliefTrial))
       throw std::runtime_error("Field, export, demand and local offer trials require --access, 30 residents, exchange, memory, private hiring, "
                                "harvest contracts, supply orders and no unrelated trials");
@@ -432,11 +436,11 @@ int main(int argc, char** argv) {
     config.seed      = seed;
     config.decisions = decide;
     if(hearth && ((*hearth!="control" && *hearth!="cook") || !access || !w.config.social.economicMemory ||
-                  !w.config.social.marketExchange || reliefTrial || priceTrial || workTrial || dutyTrial || mealTrip || shock))
+                  !w.config.social.marketExchange || reliefTrial || priceTrial || workTrial || dutyTrial || otherTrip || shock))
       throw std::runtime_error("--hearth requires control or cook, --access, exchange, memory and no unrelated trials");
     if(pantry && ((*pantry!="control" && *pantry!="solo") || !access || !w.config.social.households ||
                   !w.config.social.marketExchange || !w.config.social.economicMemory || w.npcs.size()!=30 ||
-                  reliefTrial || priceTrial || workTrial || dutyTrial || mealTrip || shock))
+                  reliefTrial || priceTrial || workTrial || dutyTrial || otherTrip || shock))
       throw std::runtime_error("--pantry requires control or solo, --access, village households, exchange and memory");
     const bool contracts = counter=="daily" || counter=="weekly" || counter=="rotate";
     if(counter && ((!contracts && *counter!="solo" && *counter!="relay") ||
@@ -487,7 +491,7 @@ int main(int argc, char** argv) {
       }
     sim.traceMarket = access;
     if((reliefTrial || civicSeller) && (!access || !w.config.social.marketExchange || !w.config.social.economicMemory ||
-                                       shock || dutyTrial || priceTrial || workTrial || mealTrip))
+                                       shock || dutyTrial || priceTrial || workTrial || otherTrip))
       throw std::runtime_error("civic trials require --access, exchange, economic memory and no other trials");
     if(mealAid && (!civicSeller || reliefTrial))
       throw std::runtime_error("--meal-aid requires --civic-seller and excludes --relief-trial");
@@ -508,6 +512,7 @@ int main(int argc, char** argv) {
       }
     if(counter) {
       sim.counter.shop = shopId;
+      sim.counter.eveningShift = contracts || counter=="relay";
       sim.counter.point = w.routines.point[w.npcs.routineBegin[shopId]];
       for(auto npc=firstClerk; npc<=ReliefNpc; ++npc)
         if(Society::SocialRole(sim.s.social.socialRole[npc])!=Society::SocialRole::Citizen)
@@ -515,7 +520,8 @@ int main(int argc, char** argv) {
       if(*counter=="relay")
         sim.counter.relief = ReliefNpc;
       }
-    if(mealTrip=="visit")
+    sim.earlyMeal = earlyMeal;
+    if(earlyMeal || mealTrip=="visit")
       sim.mealTrips.resize(w.npcs.size());
     std::optional<Society::BuyerReport> buyer;
     if(access && traceIdx!=Society::NoNpc) {
