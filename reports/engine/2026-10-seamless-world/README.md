@@ -1657,6 +1657,9 @@ weather or quest content. The new elevation requires a new three-region
 game. Version 2 saves retain the original vertical frame and portal, and
 two-region saves keep their original scene transitions. Version 3 records
 the ocean layout. Use the same regional content on reload.
+If you pin `JIVAT_BASE`, reimport it before starting a new regional game.
+The package sets `ENTERED_ADDONWORLD` in the generated `world_transitions.luau`
+on first entry. Older pinned packages lack that assignment.
 
 Windows acceptance, 2026-12-30. An initial crossing entered the addon
 twice because a gap between offshore cells was treated as mainland.
