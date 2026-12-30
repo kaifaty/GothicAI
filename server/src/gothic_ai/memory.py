@@ -26,7 +26,7 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict, defaultdict
-from collections.abc import Callable, Set
+from collections.abc import Callable, Iterable, Iterator, Mapping, Set
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -959,39 +959,127 @@ class MemoryStore:
         """Non-blocking counterpart to `feat_facts` for async callers."""
         return await asyncio.to_thread(self.feat_facts, branch)
 
-    def fact_clock(self, branch: str, seq: int) -> tuple[int, int]:
-        """Chapter and day last recorded in the shared prefix of a save fork."""
-        chapter = None
-        day = None
+    def _feat_facts_for_branches(
+        self, slice_branches: Iterable[str]
+    ) -> dict[str, list[tuple[int, float, str]]]:
+        """Fetch raw feat/ending rows for the given slice branches in chunked indexed SQL queries."""
+        names = list(dict.fromkeys(slice_branches))
+        if not names:
+            return {}
+        out: dict[str, list[tuple[int, float, str]]] = {b: [] for b in names}
         with self._lock:
             self._sync_db_state()
-            for s_branch, lo, hi in reversed(self._lineage_slices(branch)):
-                if lo >= seq:
-                    continue
-                upper = min(hi, seq)
-                if chapter is None:
-                    row = self._db.execute(
-                        "SELECT CASE WHEN json_extract(content, '$.fact')='chapter' "
-                        "THEN json_extract(content, '$.value') ELSE json_extract(content, '$.chapter') END "
-                        "FROM events WHERE branch=? AND npc=? AND kind='fact' AND seq>? AND seq<=? "
-                        "AND (json_extract(content, '$.fact')='chapter' "
-                        "OR json_extract(content, '$.chapter') IS NOT NULL) ORDER BY seq DESC LIMIT 1",
-                        (s_branch, PATCHES, lo, upper),
-                    ).fetchone()
-                    if row is not None and row[0] is not None:
-                        chapter = row[0]
-                if day is None:
-                    row = self._db.execute(
-                        "SELECT json_extract(content, '$.day') FROM events "
-                        "WHERE branch=? AND kind='fact' AND seq>? AND seq<=? "
-                        "AND json_extract(content, '$.day') IS NOT NULL ORDER BY seq DESC LIMIT 1",
-                        (s_branch, lo, upper),
-                    ).fetchone()
-                    if row is not None and row[0] is not None:
-                        day = row[0]
-                if chapter is not None and day is not None:
-                    break
+            for i in range(0, len(names), 500):
+                chunk = names[i : i + 500]
+                rows = self._db.execute(
+                    "SELECT branch, seq, created, content FROM events "
+                    f"WHERE branch IN ({_marks(tuple(chunk))}) AND kind='fact' "
+                    "AND json_extract(content, '$.fact') "
+                    "IN ('feat', 'feat_epilogue', 'feat_epilogue_shown', 'fate_end') "
+                    "ORDER BY branch, seq",
+                    chunk,
+                ).fetchall()
+                for b, seq, created, content in rows:
+                    out[b].append((int(seq), created, content))
+        return out
+
+    def _slice_clock(
+        self,
+        s_branch: str,
+        lo: int,
+        upper: int,
+        want_chapter: bool,
+        want_day: bool,
+        chapter_cache: dict[tuple[str, int, int], Any] | None = None,
+        day_cache: dict[tuple[str, int, int], Any] | None = None,
+    ) -> tuple[Any, Any]:
+        chapter = None
+        day = None
+        key = (s_branch, lo, upper)
+        if want_chapter:
+            if chapter_cache is not None and key in chapter_cache:
+                chapter = chapter_cache[key]
+            else:
+                row = self._db.execute(
+                    "SELECT CASE WHEN json_extract(content, '$.fact')='chapter' "
+                    "THEN json_extract(content, '$.value') ELSE json_extract(content, '$.chapter') END "
+                    "FROM events WHERE branch=? AND npc=? AND kind='fact' AND seq>? AND seq<=? "
+                    "AND (json_extract(content, '$.fact')='chapter' "
+                    "OR json_extract(content, '$.chapter') IS NOT NULL) ORDER BY seq DESC LIMIT 1",
+                    (s_branch, PATCHES, lo, upper),
+                ).fetchone()
+                chapter = row[0] if row is not None else None
+                if chapter_cache is not None:
+                    chapter_cache[key] = chapter
+        if want_day:
+            if day_cache is not None and key in day_cache:
+                day = day_cache[key]
+            else:
+                row = self._db.execute(
+                    "SELECT json_extract(content, '$.day') FROM events "
+                    "WHERE branch=? AND kind='fact' AND seq>? AND seq<=? "
+                    "AND json_extract(content, '$.day') IS NOT NULL ORDER BY seq DESC LIMIT 1",
+                    (s_branch, lo, upper),
+                ).fetchone()
+                day = row[0] if row is not None else None
+                if day_cache is not None:
+                    day_cache[key] = day
+        return chapter, day
+
+    def _fact_clock_unlocked(
+        self,
+        branch: str,
+        seq: int,
+        branch_meta: Mapping[str, tuple[str | None, int, int]] | None = None,
+        chapter_cache: dict[tuple[str, int, int], Any] | None = None,
+        day_cache: dict[tuple[str, int, int], Any] | None = None,
+    ) -> tuple[int, int]:
+        chapter = None
+        day = None
+        slices_rev = (
+            reversed(self._lineage_slices(branch))
+            if branch_meta is None
+            else _iter_slices_rev_from_meta(branch, branch_meta)
+        )
+        for s_branch, lo, hi in slices_rev:
+            if lo >= seq:
+                continue
+            upper = min(hi, seq)
+            ch, dy = self._slice_clock(
+                s_branch, lo, upper, chapter is None, day is None, chapter_cache, day_cache
+            )
+            if chapter is None and ch is not None:
+                chapter = ch
+            if day is None and dy is not None:
+                day = dy
+            if chapter is not None and day is not None:
+                break
         return int(chapter or 1), int(day or 0)
+
+    def fact_clock(self, branch: str, seq: int) -> tuple[int, int]:
+        """Chapter and day last recorded in the shared prefix of a save fork."""
+        with self._lock:
+            self._sync_db_state()
+            return self._fact_clock_unlocked(branch, seq)
+
+    def fact_clocks(
+        self,
+        queries: Iterable[tuple[str, int]],
+        *,
+        branch_meta: Mapping[str, tuple[str | None, int, int]] | None = None,
+    ) -> dict[tuple[str, int], tuple[int, int]]:
+        """Batch counterpart to `fact_clock` sharing per-call ancestor slice lookups."""
+        out: dict[tuple[str, int], tuple[int, int]] = {}
+        chapter_cache: dict[tuple[str, int, int], Any] = {}
+        day_cache: dict[tuple[str, int, int], Any] = {}
+        with self._lock:
+            self._sync_db_state()
+            for branch, seq in queries:
+                key = (branch, seq)
+                if key in out:
+                    continue
+                out[key] = self._fact_clock_unlocked(branch, seq, branch_meta, chapter_cache, day_cache)
+        return out
 
     def add_patch(self, branch: str, op: str) -> int:
         """A change to the story graph (JSON of one operation) made on this branch."""
@@ -1009,12 +1097,45 @@ class MemoryStore:
                 return None
             return self._patch_rev
 
+    def _branch_topology(
+        self,
+    ) -> tuple[list[BranchInfo], dict[str, tuple[str | None, int, int]]]:
+        """Read branch metadata and heads in O(B) time/memory without scanning per-NPC history."""
+        with self._lock:
+            self._sync_db_state()
+            branch_rows = self._db.execute(
+                "SELECT id, parent, parent_seq, created, cow, cow_seq FROM branches ORDER BY created"
+            ).fetchall()
+            own_heads = {
+                b: int(seq)
+                for b, seq in self._db.execute(
+                    "SELECT branch, MAX(seq) FROM events GROUP BY branch"
+                ).fetchall()
+                if seq is not None
+            }
+            meta = {
+                bid: (parent, int(cow or 0), int(cow_seq or 0))
+                for bid, parent, _parent_seq, _created, cow, cow_seq in branch_rows
+            }
+            infos = [
+                BranchInfo(
+                    bid,
+                    parent,
+                    int(parent_seq),
+                    created,
+                    max(int(cow_seq or 0), own_heads.get(bid, 0)),
+                    0,
+                )
+                for bid, parent, parent_seq, created, _cow, cow_seq in branch_rows
+            ]
+            return infos, meta
+
     def branches(self) -> list[BranchInfo]:
         # Separate NPC ranges let the events_by_npc index skip '*' facts and patches.
         with self._lock:
             self._sync_db_state()
             branch_rows = self._db.execute(
-                "SELECT id, parent, parent_seq, created, cow_seq FROM branches ORDER BY created"
+                "SELECT id, parent, parent_seq, created, cow, cow_seq FROM branches ORDER BY created"
             ).fetchall()
             own_heads = {
                 b: int(seq)
@@ -1028,11 +1149,15 @@ class MemoryStore:
                 "SELECT branch, npc, MIN(seq) FROM events WHERE npc != '*' GROUP BY branch, npc"
             ).fetchall():
                 own_npcs[b].append((npc, int(first_seq)))
+            meta = {
+                bid: (parent, int(cow or 0), int(cow_seq or 0))
+                for bid, parent, _parent_seq, _created, cow, cow_seq in branch_rows
+            }
             result: list[BranchInfo] = []
-            for bid, parent, parent_seq, created, cow_seq in branch_rows:
+            for bid, parent, parent_seq, created, _cow, cow_seq in branch_rows:
                 head = max(int(cow_seq or 0), own_heads.get(bid, 0))
                 seen_npcs: set[str] = set()
-                for s_branch, _lo, hi in self._lineage_slices(bid):
+                for s_branch, _lo, hi in _iter_slices_rev_from_meta(bid, meta):
                     for npc, first_seq in own_npcs.get(s_branch, ()):
                         if first_seq <= hi:
                             seen_npcs.add(npc)
@@ -1128,6 +1253,36 @@ def _stems(text: str) -> set[str]:
 
 def _search_note(role: str, content: str) -> bool:
     return role == "developer" and content.startswith(SEARCH_NOTES)
+
+
+def _iter_slices_rev_from_meta(
+    branch: str, meta: Mapping[str, tuple[str | None, int, int]]
+) -> Iterator[tuple[str, int, int]]:
+    visited: set[str] = set()
+    cur: str | None = branch
+    hi = _INF
+    while cur is not None and cur not in visited and hi > 0:
+        visited.add(cur)
+        row = meta.get(cur)
+        if row is None:
+            yield (cur, 0, hi)
+            break
+        parent, cow, cow_seq = row
+        if not cow:
+            yield (cur, 0, hi)
+            break
+        if hi > cow_seq:
+            yield (cur, cow_seq, hi)
+        hi = min(hi, cow_seq)
+        if parent is None or hi <= 0:
+            break
+        cur = parent
+
+
+def _slices_from_meta(
+    branch: str, meta: Mapping[str, tuple[str | None, int, int]]
+) -> tuple[tuple[str, int, int], ...]:
+    return tuple(reversed(list(_iter_slices_rev_from_meta(branch, meta))))
 
 
 def _marks(names: tuple[str, ...]) -> str:
