@@ -18,6 +18,7 @@
 #include "worlddata.h"
 #include "world/mechanism.h"
 #include "worldchunkmanifest.h"
+#include "worldregionlayout.h"
 
 struct ChunkTable;
 struct PreparedWorld;
@@ -28,13 +29,7 @@ std::future<std::shared_ptr<PreparedWorld>> prepareWorld(std::string_view name,b
 // simulation stay in their regional frames. Directions need no translation.
 class WorldRegions final {
   public:
-    struct Region {
-      std::string_view world;
-      Tempest::Vec3 origin;
-
-      Tempest::Vec3 toGlobal(const Tempest::Vec3& point) const { return point+origin; }
-      Tempest::Vec3 toLocal(const Tempest::Vec3& point) const { return point-origin; }
-      };
+    using Region = WorldRegionLayout::Frame<Tempest::Vec3,std::string_view>;
 
     struct Source {
       const Region* region;

@@ -18,6 +18,7 @@
 #include "worldentities.h"
 #include "worldfartilebuild.h"
 #include "worldfartilebundle.h"
+#include "worldregionlayout.h"
 
 #include <algorithm>
 #include <chrono>
@@ -34,6 +35,7 @@ namespace fs = std::filesystem;
 namespace WorldCook {
 
 const char* const usage =
+  "       content-convert cook-regions <worlds dir> [--content <override worlds dir>] --out <dir>\n"
   "       content-convert cook-world <world dir> [--content <override world dir>] [--out <dir>] [--no-far-tiles]\n"
   "       content-convert verify-cooked-world <world dir> [--content <override world dir>] [--out <dir>]\n"
   "       content-convert build-collision <world dir> [--content <override world dir>] [--out <dir>] [--same | --error-cm <cm>]\n"
@@ -302,6 +304,86 @@ int verify(const Options& o) {
               "matches its chunk's length and SHA-256; v%u hierarchy, texture input and contact sections match rebuilt bytes; "
               "the world cloth bundle equals a fresh island search (%.1f s)\n",
               o.world.string().c_str(),manifest.cells.size(),wcb::Version,ms(started,Clock::now())/1000.0);
+  return 0;
+  }
+
+// Compare existing ancestors by file identity so aliases on case-insensitive
+// volumes cannot turn a separate cache into an in-place cook.
+bool containsPath(const fs::path& root,fs::path child) {
+  if(!fs::exists(root))
+    return false;
+  for(;;) {
+    if(fs::exists(child) && fs::equivalent(child,root))
+      return true;
+    if(child==child.root_path())
+      return false;
+    child=child.parent_path();
+    }
+  }
+
+int cookRegions(const Options& o) {
+  const auto out=fs::weakly_canonical(fs::absolute(o.out));
+  for(const auto& input:{o.world,o.content}) {
+    if(input.empty())
+      continue;
+    const auto dir=fs::canonical(input);
+    if(containsPath(dir,out) || containsPath(out,dir))
+      throw std::runtime_error("cook-regions: output "+FileUtil::pathToUtf8(out)+" overlaps input "+FileUtil::pathToUtf8(dir));
+    }
+
+  const auto graph=chunkGlbPath(o.world,o.content,"regions.json");
+  const auto source=FileUtil::pathToUtf8(graph);
+  const auto bytes=gothicglb::readFile(graph);
+  const auto layout=WorldRegionLayout::parse({reinterpret_cast<const char*>(bytes.data()),bytes.size()},source);
+  WorldRegionLayout::Cells cells;
+  // Validate the entire graph and its inputs before updating any region.
+  const auto eachRegion=[&](auto action) {
+    for(const auto& region:layout.regions) {
+      Options dir;
+      dir.world=o.world/region.world;
+      if(!o.content.empty())
+        dir.content=o.content/region.world;
+      dir.out=out/region.world;
+      try {
+        action(region,dir);
+        }
+      catch(const std::exception& e) {
+        throw std::runtime_error(source+": "+region.id+" ("+FileUtil::pathToUtf8(dir.world)+"): "+e.what());
+        }
+      }
+    };
+  eachRegion([&](const auto& region,const Options& dir) {
+    if(!dir.content.empty())
+      for(const auto* name:{"world.json","unreferenced.bin"})
+        if(fs::exists(dir.content/name))
+          throw std::runtime_error("unsupported manifest override "+FileUtil::pathToUtf8(dir.content/name));
+    const auto manifest=readWorldChunkManifest(dir.world);
+    if(manifest.chunkSize!=ChunkId::Size || manifest.cells.empty())
+      throw std::runtime_error("world.json needs a nonempty 6400 cm cell grid");
+    if(!fs::is_regular_file(dir.world/"unreferenced.bin"))
+      throw std::runtime_error("missing unreferenced.bin");
+    auto& local=cells[region.id];
+    for(const auto& cell:manifest.cells) {
+      local.emplace(cell.id.x,cell.id.z);
+      for(const auto& mesh:cell.meshes) {
+        const auto file=chunkGlbPath(dir.world,dir.content,mesh.file);
+        if(!fs::is_regular_file(file))
+          throw std::runtime_error("missing mesh "+FileUtil::pathToUtf8(file));
+        }
+      const auto parent=(dir.out/cell.drawFile()).parent_path();
+      if(fs::weakly_canonical(parent)!=parent.lexically_normal())
+        throw std::runtime_error("redirected output directory "+FileUtil::pathToUtf8(parent));
+      }
+    });
+  WorldRegionLayout::validateCells(layout,cells,source);
+  eachRegion([](const auto&,const Options& dir) {
+    cook(dir);
+    // Collision bundles carry the index digest, including after a mesh override.
+    cookCollisionBundle(dir.world,dir.content,dir.out,{});
+    if(verify(dir)!=0)
+      throw std::runtime_error("cooked region verification failed");
+    });
+  writeCookedFile(out/"regions.json",bytes);
   return 0;
   }
 
@@ -700,14 +782,16 @@ void clothRoundTrip(const fs::path& dir) {
   }
 
 std::optional<int> run(const std::vector<std::string>& args) {
-  if(args.empty() || (args[0]!="cook-world" && args[0]!="verify-cooked-world" &&
+  if(args.empty() || (args[0]!="cook-regions" && args[0]!="cook-world" && args[0]!="verify-cooked-world" &&
                       args[0]!="build-collision" && args[0]!="build-far-tiles" && args[0]!="time-world"))
     return std::nullopt;
   const auto options = parse(args);
-  if(!options) {
+  if(!options || (args[0]=="cook-regions" && (options->world.empty() || options->out.empty()))) {
     std::cerr << "usage:\n" << usage;
     return 2;
     }
+  if(args[0]=="cook-regions")
+    return cookRegions(*options);
   if(args[0]=="cook-world")
     return cook(*options);
   if(args[0]=="verify-cooked-world")

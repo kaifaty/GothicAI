@@ -38,7 +38,8 @@ const Json* find(const Json& object, const char* name) {
 
 std::string chunkPath(std::string file) {
   const std::filesystem::path rel(file);
-  if(rel.is_absolute() || rel.empty())
+  // On Windows a rooted path without a drive can replace the catalogue directory.
+  if(rel.has_root_path() || rel.empty() || file.find('\0')!=std::string::npos)
     fail("chunk path must be relative: " + file);
   for(const auto& part:rel)
     if(part=="..")
