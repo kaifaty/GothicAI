@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Tempest/Vec>
+#include "ocean.h"
 
 #include <array>
 #include <cstddef>
@@ -44,6 +45,7 @@ class WorldRegions final {
     struct NpcIdentity {
       std::vector<std::string> variants;
       bool requestedRoutine = false;
+      bool addon = false;
       };
     struct Portal {
       std::string from,to,entry;
@@ -56,10 +58,19 @@ class WorldRegions final {
       std::vector<Tempest::Vec3> points;
       };
     WorldRegions(std::string_view defaults,std::string_view connections);
+    const Region& addonFrame() const { return island; }
+    bool hasOcean() const { return !ocean.empty(); }
+    bool overOcean(const Tempest::Vec3& global) const;
+    std::vector<OceanPatch> oceanIn(const Region& frame) const;
     std::span<const NpcIdentity> npcIdentities() const { return identities; }
     static std::span<const Region> all();
     static const Region* find(std::string_view world);
     static const Region& neighbour(const Region& active);
+    // The portal destination does not participate in the pair's roads or boundary.
+    static const Region& addon();
+    static bool isAddon(std::string_view world);
+    bool addonFits() const { return addonDisjoint; }
+    static constexpr uint32_t AddonId = 0x20000000u;
     static constexpr uint32_t NeighbourId = 0x40000000u;
     struct Passages {
       bool oreTrail = false;
@@ -77,6 +88,10 @@ class WorldRegions final {
         const Region& active,WorldData::Data& local,Passages passages,
         const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms,
         WorldData::Data* rooms=nullptr,PreparedWorld* prepared=nullptr) const;
+    std::vector<std::shared_ptr<WorldEntities::SceneEntry>> addonObjects(
+        const Region& active,WorldData::Data& local,
+        const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms,
+        WorldData::Data* rooms=nullptr) const;
     static Passages passages(const ChunkTable& active,const ChunkTable& neighbour);
     // All source grid tiles overlapping the shared half-open 64 m cell.
     // These are ownership addresses, not bounds on individual triangles.
@@ -84,8 +99,18 @@ class WorldRegions final {
     const Source* sourceAt(const Region& region, const Tempest::Vec3& global) const;
     asset::WorldMesh openNeighbour(const Region& active,ChunkTable& table,Tempest::Vec3& shift,
                                    PreparedWorld* prepared=nullptr) const;
+    asset::WorldMesh openAddon(const Region& active,ChunkTable& table,Tempest::Vec3& shift) const;
 
   private:
+    asset::WorldMesh openRegion(const Region& active,const Region& other,ChunkTable& table,
+                                Tempest::Vec3& shift,PreparedWorld* prepared) const;
+    std::vector<std::shared_ptr<WorldEntities::SceneEntry>> regionObjects(
+        const Region& active,const Region& other,WorldData::Data& local,bool mine,
+        const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms,
+        WorldData::Data* rooms,PreparedWorld* prepared) const;
+    Region island=addon();
+    std::vector<OceanPatch> ocean;
+    bool addonDisjoint = false;
     const Region* south = nullptr;
     float boundaryZ = 0, margin = 0;
     std::vector<Portal> portals;

@@ -304,7 +304,7 @@ int ModGameRules::playerHotKeyScreenMap(Npc& player) {
   if(chosen > 0) {
     if(const auto* arch = registry->findItemByRuntimeId(uint32_t(chosen));
        arch != nullptr && arch->effects.mapPreset.has_value() && !arch->effects.mapPreset->worldId.empty()) {
-      if(!detail::asciiContainsLower(player.world().name(), arch->effects.mapPreset->worldId))
+      if(!detail::asciiContainsLower(player.world().storyWorld(), arch->effects.mapPreset->worldId))
         chosen = 0;
       }
     }

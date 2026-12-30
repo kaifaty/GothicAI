@@ -2,6 +2,7 @@
 
 #include <Tempest/Device>
 #include <span>
+#include <vector>
 #include <Tempest/Shader>
 
 #include "graphics/vsmgrid.h"
@@ -49,6 +50,7 @@ class StreamedVisual;
 class GrassField;
 struct ChunkId;
 struct ChunkTable;
+struct OceanPatch;
 namespace asset { struct WorldMesh; }
 
 class WorldView {
@@ -61,8 +63,10 @@ class WorldView {
 
     void startLandscapeStreaming(asset::WorldMesh&& mesh, ChunkResidency& residency, double preloadMs);
     void startNeighbour(asset::WorldMesh&& mesh, ChunkTable&& chunks, Tempest::Vec3 shift);
-    const ChunkResidency* neighbourResidency() const;
-    size_t residentLandscapeCells(bool neighbour) const;
+    void startOcean(std::span<const OceanPatch> sheets);
+    const ChunkResidency* neighbourResidency(size_t index=0) const;
+    // Region zero is the primary landscape. Neighbours follow in registration order.
+    size_t residentLandscapeCells(size_t region) const;
     // Loads every non-empty landscape chunk from the catalogue (.wcb) into paged GPU storage without stitching a whole WorldMesh (Д3 task 9).
     void loadCompleteLandscape(const asset::WorldMesh& landscape, const ChunkTable& chunks);
     void startVisualStreaming(ChunkResidency& residency, WorldEntities::ComponentQueue& queue);
@@ -269,6 +273,8 @@ class WorldView {
     void                   updateWaterRain(const Tempest::Vec3& camera, uint64_t tickCount, float strength);
     // Drops and foam of a frame: where things and characters fall into the water, then of those who wade.
     void                   splashWater(std::span<const WaterImpact> falls, std::span<const WaterImpact> steps);
+    // One drop off a wet character.
+    void                   dripWater(const Tempest::Vec3& at);
     // The rivers beyond the solver's window.
     FarRiver&              farRiver()          { return farRivers; }
     const FarRiver&        farRiver() const    { return farRivers; }
@@ -324,6 +330,7 @@ class WorldView {
     ForestField   forest;  // declared after objGroup so spawned MeshObjects::Mesh destroy before objGroup
     PfxObjects    pfxGroup;
     std::unique_ptr<Landscape> land;
+    std::unique_ptr<Landscape> ocean;
     std::unique_ptr<LandscapePages>         staticPages;
     std::vector<std::unique_ptr<Landscape>> staticLandChunks;
     std::unique_ptr<Landscape> originalCloth;
@@ -335,7 +342,7 @@ class WorldView {
     struct LandscapeStreaming;
     std::unique_ptr<LandscapeStreaming> streaming;
     struct Neighbour;
-    std::unique_ptr<Neighbour> neighbour;
+    std::vector<std::unique_ptr<Neighbour>> neighbours;
     struct VisualStreaming;
     std::shared_ptr<VisualStreaming> visualStreaming;
 

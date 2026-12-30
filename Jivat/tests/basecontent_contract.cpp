@@ -686,6 +686,18 @@ struct BaseContentContract {
     }
 
   static void contentAnimations(const fs::path& base, const fs::path& temporary) {
+    const bool prepared=fs::is_regular_file(BaseStore::animationPath(BaseImport::readIdentity(base).fingerprint));
+    auto samples = [](const Animation::AnimData& data) {
+      auto lease = data.acquire();
+      const auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(5);
+      while(!lease && !data.failed() && std::chrono::steady_clock::now()<deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        lease = data.acquire();
+        }
+      require(lease && lease.samples.size()==size_t(data.numFrames)*data.nodeIndex.size(),
+              "jump samples must be ready and complete");
+      return std::vector<asset::AnimationSample>(lease.samples.begin(),lease.samples.end());
+      };
     setenv("JIVAT_BASE",base.c_str(),1);
     setenv("JIVAT_CONTENT","",1);
     asset::ModelAnimation baseline;
@@ -703,7 +715,12 @@ struct BaseContentContract {
     const auto* jump=animation->sequence("T_JUMPB");
     require(jump!=nullptr,"base must contain T_JUMPB");
     equal(jump->data->numFrames,14u,"base jump frames");
-    baseSequence=*jump->data;
+    require(jump->data->streamed()==prepared,"prepared jump must use the archive");
+    baseSequence.numFrames=jump->data->numFrames;
+    baseSequence.fpsRate=jump->data->fpsRate;
+    baseSequence.nodeIndex=jump->data->nodeIndex;
+    baseSequence.samples=samples(*jump->data);
+    vector(baseSequence.samples,baseline.samples,"archive must reproduce the source samples");
     }
     equal(hierarchy.nodes.size(),34u,"human node count");
     require(hierarchy.nodes.front().name=="BIP01","human root must be BIP01");
@@ -810,6 +827,7 @@ struct BaseContentContract {
       require(dash->next.empty() && dash->nextPtr==nullptr,"DEF_WINDOW must clear next");
       const auto* jump=animation->sequence("T_JUMPB");
       require(jump!=nullptr,"content replacement jump must load");
+      require(!jump->data->streamed(),"a package override must win over the prepared jump");
       equal(jump->data->numFrames,20u,"replacement jump frames");
       require(std::fabs(jump->data->moveTr.z+240.f)<.5f,"replacement jump root path must change");
       for(const auto& entry:overlay.aliases) {
@@ -888,10 +906,11 @@ struct BaseContentContract {
     require(animation && !animation->sequence("T_TESTDASHB"),"disabled content must remove dash");
     const auto* jump=animation->sequence("T_JUMPB");
     require(jump!=nullptr,"base jump sequence must remain available");
+    require(jump->data->streamed()==prepared,"disabling an override must restore archive selection");
     equal(jump->data->numFrames,baseSequence.numFrames,"restored base jump frames");
     equal(jump->data->fpsRate,baseSequence.fpsRate,"restored base jump fps");
     vector(jump->data->nodeIndex,baseSequence.nodeIndex,"restored base jump nodes");
-    vector(jump->data->samples,baseSequence.samples,"restored base jump sample bits");
+    vector(samples(*jump->data),baseSequence.samples,"restored base jump sample bits");
     Skeleton skeleton(hierarchy,animation,"HUMANS.MSB");
     AnimationSolver solver; solver.setSkeleton(&skeleton);
     Pose restored; restored.setSkeleton(&skeleton);
@@ -3437,7 +3456,13 @@ int main() {
     // Fixtures point JIVAT_BASE at bases inside `temporary`, and an explicit base is saved as the
     // installation's current base in the cache. Keep that pointer in the contract's own cache: in the shared
     // ~/.cache it would send the game and every later check to a fixture, and a killed run leaves it there.
+    const auto clips=BaseStore::animationPath(fingerprint);
     setenv("JIVAT_BASE_CACHE",(temporary/"base-cache").c_str(),1);
+    if(fs::is_regular_file(clips)) {
+      const auto isolated=BaseStore::animationPath(fingerprint);
+      fs::create_directories(isolated.parent_path());
+      fs::copy_file(clips,isolated);
+      }
     const char* args[]={"gothic-basecontent-contract","-g",gothic};
     CommandLine commandLine(3,args);
     BaseContentContract::run(base,runtime,temporary);

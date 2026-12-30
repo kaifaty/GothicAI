@@ -1,4 +1,5 @@
 #include "speechcues.h"
+#include "lipsynctrack.h"
 
 #include "utils/utf8.h"
 

@@ -32,7 +32,7 @@
 #include "game/constants.h"
 #include "game/meleedodge.h"
 #include "game/ragdollsave.h"
-#include "graphics/clusterpagepool.h"
+#include "graphics/clusterpagepoolstats.h"
 #include "graphics/objvisual.h"
 #include "graphics/mesh/hitzones.h"
 #include "graphics/mesh/aim.h"
@@ -109,6 +109,7 @@ enum CamMode : uint8_t {
   C_Two,      // the hero and the npc from the side
   C_Arrow,    // from the side of the newest arrow's way, going along with it (overlay trail records it)
   C_Fly,      // along a straight line to a point and its target in a time, without a cut (`cam fly`)
+  C_Glide,    // ease between close and aerial views around a moving target
   };
 
 inline constexpr int Fps = 30;
@@ -329,6 +330,8 @@ struct WorldBench {
   uint64_t    perfFrame = 0;
   bool        perfArmed = false;
   bool        waitStreaming = false;
+  Tempest::Vec3 swimGoal = {};
+  uint64_t    swimDeadline = 0;
   std::chrono::steady_clock::time_point streamingDeadline;
   // `deterministic on`: a `shot` does not depend on how many frames the loading took
   // (reports/engine/2026-11-03-streaming-optimisation/deterministic-shots.md)
@@ -340,7 +343,7 @@ struct WorldBench {
   uint64_t streamingVobCreatedBefore = 0, streamingVobReleasedBefore = 0;
   double streamingVobMissingBefore = 0;
   uint64_t streamingNpcTransitionsBefore = 0;
-  ClusterPagePool::Stats streamingPoolBefore;
+  ClusterPagePoolStats streamingPoolBefore;
 #ifdef JIVAT_ENABLE_APP_CADENCE
   bool        cadenceVerified=false,cadenceWait=false;
   uint32_t    cadenceDown=0;
@@ -750,14 +753,19 @@ struct LongFrame {
   std::chrono::steady_clock::time_point wall;
   };
 
+// A stock crate stretched to a wall, a canopy or a shut door (testbench_getup_room.cpp).
+struct BenchBox {
+  Tempest::Vec3 at,along,size; // the middle of the bottom; the x axis; cm
+  std::unique_ptr<PhysicMesh> mesh;
+  std::unique_ptr<ObjVisual>  visual;
+  };
+bool  addBenchBox(std::vector<BenchBox>& boxes,World& world,const Tempest::Vec3& at,const Tempest::Vec3& along,
+                  const Tempest::Vec3& size);
+float benchBoxDepth(const std::vector<BenchBox>& boxes,const Tempest::Vec3& p); // how deep a point is in them, cm
+
 // Somebody gets up in a tight place (testbench_getup_room.cpp).
 struct GetupRoom {
-  struct Box {
-    Tempest::Vec3 at,along,size; // the middle of the bottom; the x axis; cm
-    std::unique_ptr<PhysicMesh> mesh;
-    std::unique_ptr<ObjVisual>  visual;
-    };
-  std::vector<Box> boxes;
+  std::vector<BenchBox> boxes;
   Npc*          npc=nullptr;
   std::string   place;
   Tempest::Vec3 way,pelvis,up,from; // of the fall; the last one of the body; where they stood up; where they walked off
@@ -1337,6 +1345,7 @@ struct CameraBench {
   uint64_t    camTurnStart = 0, camTurnDuration = 0;
   Tempest::Vec3        camTarget;                // where `cam at` and `cam fly` look now
   Tempest::Vec3        flyFrom, flyFromTarget, flyTo, flyToTarget;
+  Tempest::PointF      glideStartAngles;
   uint64_t    flyStart = 0, flyDuration = 0;
 
   bool        rec       = false;
@@ -1974,6 +1983,22 @@ void itemTableWoken(ItemTable& table,World& world,size_t budget,bool weapon,std:
 void itemTableFields(ItemTable& table,World& world);
 bool itemTableCommand(ItemTable& table,const std::vector<std::string>& a,World& w,Npc& pl); // testbench_item_table.cpp: a full table on the way of a weapon
 
+// Somebody goes with the hero through a door that may be taken or shut (testbench_follow.cpp).
+struct FollowCheck {
+  std::vector<BenchBox> doors;
+  Npc*          npc=nullptr;
+  std::vector<Npc*> block;     // who stand in the way
+  Tempest::Vec3 last,from;     // in the last frame; where they last were a step away from
+  Tempest::Vec3 jumpAt;
+  uint64_t      begun=0,movedAt=0,arrivedAt=0,caughtAt=0,seen=0,traced=0; // ms
+  uint64_t      stood=0,longest=0; // ms without a step while far from the hero
+  uint32_t      stops=0;
+  float         way=0,jump=0,inside=0,nearest=1e6f; // cm
+  bool          standing=false,failed=false;
+  };
+void followCheckFields(FollowCheck& state,World& world,Npc& hero);
+bool followCheckCommand(FollowCheck& state,const std::vector<std::string>& a,World& w,Npc& pl);
+
 void getupRoomFields(GetupRoom& room,World& world);
 bool getupRoomCommand(GetupRoom& room,const std::vector<std::string>& a,World& w,Npc& pl); // testbench_getup_room.cpp
 
@@ -2096,7 +2121,7 @@ struct Bench : OverlayBench, CameraBench {
     size_t npcFull = 0, npcSimplified = 0;
     uint64_t npcTierTransitions = 0;
     double npcFullTickMs = 0, npcSimplifiedTickMs = 0;
-    ClusterPagePool::Stats pool{};
+    ClusterPagePoolStats pool{};
     };
   std::FILE* streamingFile = nullptr;
   bool streamingFailed = false;
@@ -2149,6 +2174,7 @@ struct Bench : OverlayBench, CameraBench {
   ItemTable itemTable;
   LongFrame longFrame;
   GetupRoom getupRoom;
+  FollowCheck followCheck;
   std::deque<uint64_t> gameFrames; // ms: the lengths of the next frames of the game, instead of the even ones
 
   WaterFilm waterFilm;

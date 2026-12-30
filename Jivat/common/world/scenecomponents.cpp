@@ -134,6 +134,10 @@ void SceneComponents::addPackagePlacements() {
     const auto& home=*WorldRegions::find(world.name());
     const auto& other=WorldRegions::neighbour(home);
     installRegion(std::string(other.world),other.origin-home.origin);
+    if(world.hasJoinedAddon()) {
+      const auto& addon=world.regionLayout()->addonFrame();
+      installRegion(std::string(addon.world),addon.origin-home.origin);
+      }
     }
   }
 
@@ -258,7 +262,8 @@ void SceneComponents::install(std::span<const std::shared_ptr<SceneEntry>> rows,
       if(auto* sound=std::get_if<WorldEntities::Sound>(&*component)) sound->name=row.name;
       if(auto* camera=std::get_if<WorldEntities::SceneCamera>(&*component)) {
         const auto& home=*WorldRegions::find(world.name());
-        const auto shift=WorldRegions::neighbour(home).origin-home.origin;
+        const auto& region=(link.flags&PlacedObject::Addon)!=PlacedObject::None ? world.regionLayout()->addonFrame() : WorldRegions::neighbour(home);
+        const auto shift=region.origin-home.origin;
         for(auto* track:{&camera->positions,&camera->targets})
           for(auto& frame:*track) {
             frame.position.x+=shift.x;
@@ -396,7 +401,9 @@ void SceneComponents::place(const WorldEntities::Component& component,const Matr
     }
 
   if(!source) throw std::runtime_error(key.path+": unsupported standalone component");
-  SignalReceiver::Placement placement{world,world.mechanism(*source),bounds,pos,source->name,(flags&PlacedObject::Neighbour)!=PlacedObject::None};
+  SignalReceiver::Placement placement{world,world.mechanism(*source),bounds,pos,source->name,
+                                      (flags&PlacedObject::Neighbour)!=PlacedObject::None,
+                                      (flags&PlacedObject::Addon)!=PlacedObject::None};
   std::unique_ptr<SignalReceiver> target;
   if(const auto* cam=std::get_if<WorldEntities::SceneCamera>(&component))
     target=std::make_unique<CsCamera>(placement,*cam);

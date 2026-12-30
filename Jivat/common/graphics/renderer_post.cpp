@@ -1162,9 +1162,9 @@ void Renderer::drawTaau(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
     float     boxDecay  = 0;
     float     boxMotion = 1;
     float     pad0      = 0;
-    float     pad1      = 0;
-    float     pad2      = 0;
+    Vec2      jitter;
     } prep;
+  prep.jitter    = taa.jitter;
   prep.reproject = taa.valid ? taa.reproject : Matrix4x4::mkIdentity();
   prep.depthOff  = Taa::upscaleDepthOffset(camHistory.cur.proj);
   // The depths and the boxes of the last frame are of the input's size: after a change of the scale there are none
@@ -1193,6 +1193,7 @@ void Renderer::drawTaau(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
   cmd.setBinding(4, prevOf(temporal.boxMid[taa.cur^1]), Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(5, prevOf(temporal.boxExt[taa.cur^1]), Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(6, temporal.foliage,                   Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(7, prevOf(taa.history[taa.cur^1]),     Sampler::bilinear(ClampMode::ClampToEdge));
   cmd.setPushData(prep);
   cmd.setPipeline(shaders.taauPrepare);
   cmd.draw(nullptr, 0, 3);

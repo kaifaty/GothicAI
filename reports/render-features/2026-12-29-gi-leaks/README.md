@@ -29,6 +29,25 @@ In the vertical cases the closed-side camera looks from local (0,145,−239) to 
 
 The opening is a positive control. Its mean indirect Y is 0.00280 versus PT 0.00271 with the centered lamp. The displayed change peaks at 70.90. Cells in this room are allowed to brighten. The other three rooms have mean lit-side GI / PT of 0.00981 / 0.00977, 0.00947 / 0.00957 and 0.00552 / 0.00559. In the closed views the final disabled mean ambient Y is below 0.000001. Even PT has a small repeatable response near a junction ([#3209](https://github.com/kaifaty/GothicAI/issues/3209)). Shadow queries start 1 cm along the ray and cull back faces. That is a possible source of bias. The measurements alone cannot identify its cause.
 
+## The reference at the joints
+
+[Issue #3209](https://github.com/kaifaty/GothicAI/issues/3209), 2026-12-30. The response of PT behind the sealed walls was an error of its shadow ray. The ray started 1 cm along its way. On the ceiling closer than that to the wall it started inside the wall, and the far face it left through is culled. The values above were taken with that ray.
+
+Rooms with pt.bench on RTX 3090, Vulkan, Linux. Peak of the 8×8 cells, lamp on minus lamp off, moved lamp. Two samples of the same condition differ by up to 0.00015 there with the old ray and by up to 0.000008 with the new one.
+
+| Shadow ray | 20 cm | 4 cm | Slab | Opening, mean, centered lamp |
+|---|---:|---:|---:|---:|
+| 1 cm skipped, as before | 0.00145 | 0.00174 | 0.00062 | 0.002710 |
+| 0.1 cm skipped | 0.00017 | 0.00021 | 0.00008 | 0.002705 |
+| 1 cm skipped, back faces stop the ray | 0.000003 | 0.000003 | 0.000005 | 0.002704 |
+| Nothing skipped, start off the triangle (now) | 0.000003 | 0.000002 | 0.000005 | 0.002704 |
+
+The peak follows the skipped distance and goes with the culling, so it is this pair and not the geometry, the end of the ray, the alpha test or other bounces. The lit sides keep their means to the sixth decimal. Letting back faces stop the ray would close one-sided surfaces of the game as well, so the culling stays.
+
+The start is 0.01 cm (0.1 cm at 1 km from the origin) off the plane of the hit triangle, on the side the ray leaves to. Always taking the camera's side is wrong: smooth normals and two-sided materials take light from behind that plane, the ray hits its own triangle, and the hut by day lost 1.9 % of its displayed brightness, the market 0.7 %, with a round tower darkened in broad patches. On the light's side six game views (candle-lit house, hut, stable, harbour at night, forest, market; 640×480) keep their mean linear light within 0.2 %, below the difference of two samples, except the candle-lit house, which loses 0.6 % with its many contacts. 17 of 28,800 cells are darker by more than 5 %, none brighter. They are lines in creases and along joints, the contacts under 1 cm that the old ray lost.
+
+PT can now be used as the reference at joints. It still lets light through a one-sided surface that faces the lamp. The probes and the reflections skip 1 cm too, after a step of 0.5 and 1.5 cm along the normal. That belongs to #3144 and is not changed here.
+
 ## Game views
 
 The [sampling study](../2026-12-28-probe-sampling/README.md) provides the masks. The shelf at night gives GI 0.00437 and 0.00399 against PT 0.00333 and 0.00334. The wall under the wheel gives 0.00655 and 0.00672 against 0.00492 and 0.00496. The upper board is slightly brighter and the lower board darker than PT in both samples. The geometry, material, illumination and camera framing differ between views. These regions establish brightness differences. None isolates transport through a sealed wall.

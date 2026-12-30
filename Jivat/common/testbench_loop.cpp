@@ -393,7 +393,7 @@ void run(World& w, Npc& pl, PlayerControl& ctrl) {
       return;
     }
   while(bench.pc<bench.prog.size() || bench.speaking || bench.waitReply || !bench.waitAiKey.empty() || !bench.bodyLiveWait.empty() ||
-        bench.npcCommands.downNpc!=nullptr || bench.ragdoll.waitRagdollNpc!=nullptr || bench.duelWaiting || bench.npcDuel.active || bench.world.waitStreaming ||
+        bench.npcCommands.downNpc!=nullptr || bench.ragdoll.waitRagdollNpc!=nullptr || bench.duelWaiting || bench.npcDuel.active || bench.world.waitStreaming || bench.world.swimDeadline ||
         std::chrono::steady_clock::now()<bench.realWaitUntil) {
     if(bench.speaking) {
       if(bench.time<bench.speakUntil)
@@ -466,6 +466,25 @@ void run(World& w, Npc& pl, PlayerControl& ctrl) {
       TestBench::note(buf);
       bench.npcCommands.downNpc = bench.npcCommands.downOther = nullptr;
       }
+    if(bench.world.swimDeadline) {
+      // Only aim. Forward input and the normal controller drive every step.
+      auto delta=bench.world.swimGoal-pl.position();
+      delta.y=0;
+      const bool arrived=delta.quadLength()<150.f*150.f;
+      const bool swimming=pl.isSwim() && !w.teleporting() && !pl.bodySuspended();
+      if(swimming && !arrived && bench.time<bench.world.swimDeadline) {
+        face(pl,delta);
+        return;
+        }
+      bench.world.swimDeadline=0;
+      const bool pass=arrived && swimming;
+      event("ocean_swim","\"position_cm\":"+ragdollVector(pl.position())+",\"world\":"+jsonStr(w.storyWorld())+
+            ",\"pass\":"+(pass ? "true" : "false"));
+      if(!pass) {
+        arenaAbort("swim route timed out or left the water");
+        return;
+        }
+      }
     if(bench.pc>=bench.prog.size())
       break;
     if(bench.time<bench.waitUntil || std::chrono::steady_clock::now()<bench.realWaitUntil || bench.npcCommands.volleyLeft>0 ||
@@ -494,7 +513,7 @@ void run(World& w, Npc& pl, PlayerControl& ctrl) {
     if(bench.world.cadenceWait) return;
 #endif
     }
-  if(bench.time>=bench.waitUntil && std::chrono::steady_clock::now()>=bench.realWaitUntil && !bench.waitArrive && bench.npcCommands.volleyLeft==0 && bench.npcCommands.downNpc==nullptr && bench.ragdoll.waitRagdollNpc==nullptr && !bench.duelWaiting && !bench.npcDuel.active && !bench.world.waitStreaming && bench.settleSteps==0 && bench.bodyLiveWait.empty())
+  if(bench.time>=bench.waitUntil && std::chrono::steady_clock::now()>=bench.realWaitUntil && !bench.waitArrive && bench.npcCommands.volleyLeft==0 && bench.npcCommands.downNpc==nullptr && bench.ragdoll.waitRagdollNpc==nullptr && !bench.duelWaiting && !bench.npcDuel.active && !bench.world.waitStreaming && !bench.world.swimDeadline && bench.settleSteps==0 && bench.bodyLiveWait.empty())
     finish();
   }
 
@@ -725,6 +744,7 @@ bool TestBench::tick(uint64_t dt, PlayerControl& ctrl) {
   itemWakeFields(*world);
   itemTableFields(bench.itemTable,*world);
   getupRoomFields(bench.getupRoom,*world);
+  followCheckFields(bench.followCheck,*world,*player);
   longFrameFields(bench.longFrame,bench.itemWake,bench.gameFrames.size(),*world,*player);
   savedItemSample(*world);
   waterFilmTick(waterFilmContext(),*world);

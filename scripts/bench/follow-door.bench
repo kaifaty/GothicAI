@@ -1,0 +1,457 @@
+# A companion goes after the hero into the tavern of the merchants' street and loses the way (#2419). The front door is
+# 174 cm wide, the back one 145 cm, 43 m by the street from one to the other. The hero is past the front door and walks
+# round the bend to the back room. `free`; `together`: he sets off from beside the companion; `taken`: three men stand in
+# the front door for 12 s, the back one is shut; `around`: they stay there, the back door is open; `shut`: both doors are,
+# then `opened`. `follow_check` in events.jsonl gives how often and how long the companion stood without a step, when he
+# was with the hero, the way he made, how deep in a door and how near the men he was; `follow_trace` the way itself.
+# `ai follow` is the order the AI server gives. A new game in NEWWORLD.ZEN.
+# @timeout 600
+seed 24190
+cheat god
+set time 12 0
+overlay off
+view nopfx
+goto NW_CITY_TAVERN_IN_02
+wait 1500
+clear 6000
+wait 200
+
+label free
+goto NW_CITY_TAVERN_IN_02
+wait 300
+put-at BAU_4300_ADDON_CAVALORN 7818 164 79
+wait 700
+wait 300
+ai attach BAU_4300_ADDON_CAVALORN
+follow-check begin BAU_4300_ADDON_CAVALORN
+ai follow BAU_4300_ADDON_CAVALORN
+walkmode run
+walkto NW_CITY_TAVERN_IN_08
+watch BAU_4300_ADDON_CAVALORN
+cam follow 450 260 200
+wait 1000
+shot free-00
+wait 1000
+shot free-01
+wait 1000
+shot free-02
+wait 1000
+shot free-03
+wait 1000
+shot free-04
+wait 1000
+shot free-05
+wait 1000
+shot free-06
+wait 1000
+shot free-07
+wait 1000
+shot free-08
+wait 1000
+shot free-09
+wait 1000
+shot free-10
+wait 1000
+shot free-11
+cam game
+follow-check end free caught
+ai stop BAU_4300_ADDON_CAVALORN
+ai detach BAU_4300_ADDON_CAVALORN
+
+label together
+goto NW_CITY_MERCHANT_TAVERN01_01
+wait 300
+put-at BAU_4300_ADDON_CAVALORN 7818 164 79
+wait 700
+wait 300
+ai attach BAU_4300_ADDON_CAVALORN
+follow-check begin BAU_4300_ADDON_CAVALORN
+ai follow BAU_4300_ADDON_CAVALORN
+walkmode run
+walkto NW_CITY_TAVERN_IN_08
+watch BAU_4300_ADDON_CAVALORN
+cam follow 450 260 200
+wait 1000
+shot together-00
+wait 1000
+shot together-01
+wait 1000
+shot together-02
+wait 1000
+shot together-03
+wait 1000
+shot together-04
+wait 1000
+shot together-05
+wait 1000
+shot together-06
+wait 1000
+shot together-07
+wait 1000
+shot together-08
+wait 1000
+shot together-09
+wait 1000
+shot together-10
+wait 1000
+shot together-11
+wait 1000
+shot together-12
+wait 1000
+shot together-13
+cam game
+follow-check end together caught
+ai stop BAU_4300_ADDON_CAVALORN
+ai detach BAU_4300_ADDON_CAVALORN
+
+label taken
+goto NW_CITY_TAVERN_IN_02
+wait 300
+put-at BAU_4300_ADDON_CAVALORN 7818 164 79
+wait 700
+follow-check block BAU_950_LOBART 7874 128 963
+follow-check block BAU_960_BENGAR 7913 128 931
+follow-check block BAU_982_GRIMBALD 7952 128 899
+follow-check shut 9067 128 798 0.89 -0.45
+wait 300
+ai attach BAU_4300_ADDON_CAVALORN
+follow-check begin BAU_4300_ADDON_CAVALORN
+ai follow BAU_4300_ADDON_CAVALORN
+walkmode run
+walkto NW_CITY_TAVERN_IN_08
+watch BAU_4300_ADDON_CAVALORN
+cam at 7560 290 560 7913 210 931
+wait 1000
+shot taken-00
+wait 1000
+shot taken-01
+wait 1000
+shot taken-02
+wait 1000
+shot taken-03
+wait 1000
+shot taken-04
+wait 1000
+shot taken-05
+wait 1000
+shot taken-06
+wait 1000
+shot taken-07
+wait 1000
+shot taken-08
+wait 1000
+shot taken-09
+wait 1000
+shot taken-10
+wait 1000
+shot taken-11
+npcgo BAU_950_LOBART NW_CITY_MERCHANT_PATH_14_C
+npcgo BAU_960_BENGAR NW_CITY_MERCHANT_PATH_14_C
+npcgo BAU_982_GRIMBALD NW_CITY_MERCHANT_PATH_14_C
+watch BAU_4300_ADDON_CAVALORN
+cam at 7560 290 560 7913 210 931
+wait 1000
+shot taken-freed-00
+wait 1000
+shot taken-freed-01
+wait 1000
+shot taken-freed-02
+wait 1000
+shot taken-freed-03
+wait 1000
+shot taken-freed-04
+wait 1000
+shot taken-freed-05
+wait 1000
+shot taken-freed-06
+wait 1000
+shot taken-freed-07
+wait 1000
+shot taken-freed-08
+wait 1000
+shot taken-freed-09
+wait 1000
+shot taken-freed-10
+wait 1000
+shot taken-freed-11
+wait 1000
+shot taken-freed-12
+wait 1000
+shot taken-freed-13
+wait 1000
+shot taken-freed-14
+wait 1000
+shot taken-freed-15
+wait 1000
+shot taken-freed-16
+wait 1000
+shot taken-freed-17
+wait 1000
+shot taken-freed-18
+wait 1000
+shot taken-freed-19
+cam game
+follow-check end taken caught
+follow-check open
+ai stop BAU_4300_ADDON_CAVALORN
+ai detach BAU_4300_ADDON_CAVALORN
+
+label around
+goto NW_CITY_TAVERN_IN_02
+wait 300
+put-at BAU_4300_ADDON_CAVALORN 7818 164 79
+wait 700
+follow-check block BAU_950_LOBART 7874 128 963
+follow-check block BAU_960_BENGAR 7913 128 931
+follow-check block BAU_982_GRIMBALD 7952 128 899
+wait 300
+ai attach BAU_4300_ADDON_CAVALORN
+follow-check begin BAU_4300_ADDON_CAVALORN
+ai follow BAU_4300_ADDON_CAVALORN
+walkmode run
+walkto NW_CITY_TAVERN_IN_08
+watch BAU_4300_ADDON_CAVALORN
+cam follow 450 260 200
+wait 1000
+shot around-00
+wait 1000
+shot around-01
+wait 1000
+shot around-02
+wait 1000
+shot around-03
+wait 1000
+shot around-04
+wait 1000
+shot around-05
+wait 1000
+shot around-06
+wait 1000
+shot around-07
+wait 1000
+shot around-08
+wait 1000
+shot around-09
+wait 1000
+shot around-10
+wait 1000
+shot around-11
+wait 1000
+shot around-12
+wait 1000
+shot around-13
+wait 1000
+shot around-14
+wait 1000
+shot around-15
+wait 1000
+shot around-16
+wait 1000
+shot around-17
+wait 1000
+shot around-18
+wait 1000
+shot around-19
+wait 1000
+shot around-20
+wait 1000
+shot around-21
+wait 1000
+shot around-22
+wait 1000
+shot around-23
+wait 1000
+shot around-24
+wait 1000
+shot around-25
+wait 1000
+shot around-26
+wait 1000
+shot around-27
+wait 1000
+shot around-28
+wait 1000
+shot around-29
+wait 1000
+shot around-30
+wait 1000
+shot around-31
+wait 1000
+shot around-32
+wait 1000
+shot around-33
+wait 1000
+shot around-34
+wait 1000
+shot around-35
+wait 1000
+shot around-36
+wait 1000
+shot around-37
+wait 1000
+shot around-38
+wait 1000
+shot around-39
+wait 1000
+shot around-40
+wait 1000
+shot around-41
+cam game
+follow-check end around caught
+ai stop BAU_4300_ADDON_CAVALORN
+ai detach BAU_4300_ADDON_CAVALORN
+npcgo BAU_950_LOBART NW_CITY_MERCHANT_PATH_14_C
+npcgo BAU_960_BENGAR NW_CITY_MERCHANT_PATH_14_C
+npcgo BAU_982_GRIMBALD NW_CITY_MERCHANT_PATH_14_C
+wait 6000
+
+label shut
+goto NW_CITY_TAVERN_IN_02
+wait 300
+put-at BAU_4300_ADDON_CAVALORN 7818 164 79
+wait 700
+follow-check shut 7913 128 931 0.64 0.77
+follow-check shut 9067 128 798 0.89 -0.45
+wait 300
+ai attach BAU_4300_ADDON_CAVALORN
+follow-check begin BAU_4300_ADDON_CAVALORN
+ai follow BAU_4300_ADDON_CAVALORN
+walkmode run
+walkto NW_CITY_TAVERN_IN_08
+watch BAU_4300_ADDON_CAVALORN
+cam follow 450 260 200
+wait 1000
+shot shut-00
+wait 1000
+shot shut-01
+wait 1000
+shot shut-02
+wait 1000
+shot shut-03
+wait 1000
+shot shut-04
+wait 1000
+shot shut-05
+wait 1000
+shot shut-06
+wait 1000
+shot shut-07
+wait 1000
+shot shut-08
+wait 1000
+shot shut-09
+wait 1000
+shot shut-10
+wait 1000
+shot shut-11
+wait 1000
+shot shut-12
+wait 1000
+shot shut-13
+wait 1000
+shot shut-14
+wait 1000
+shot shut-15
+wait 1000
+shot shut-16
+wait 1000
+shot shut-17
+wait 1000
+shot shut-18
+wait 1000
+shot shut-19
+wait 1000
+shot shut-20
+wait 1000
+shot shut-21
+wait 1000
+shot shut-22
+wait 1000
+shot shut-23
+wait 1000
+shot shut-24
+wait 1000
+shot shut-25
+wait 1000
+shot shut-26
+wait 1000
+shot shut-27
+wait 1000
+shot shut-28
+wait 1000
+shot shut-29
+wait 1000
+shot shut-30
+wait 1000
+shot shut-31
+wait 1000
+shot shut-32
+wait 1000
+shot shut-33
+wait 1000
+shot shut-34
+wait 1000
+shot shut-35
+wait 1000
+shot shut-36
+wait 1000
+shot shut-37
+wait 1000
+shot shut-38
+wait 1000
+shot shut-39
+wait 1000
+shot shut-40
+wait 1000
+shot shut-41
+cam game
+follow-check end shut apart
+follow-check begin BAU_4300_ADDON_CAVALORN
+watch BAU_4300_ADDON_CAVALORN
+cam follow 450 260 200
+wait 1000
+shot opened-00
+wait 1000
+shot opened-01
+wait 1000
+shot opened-02
+wait 1000
+shot opened-03
+wait 1000
+shot opened-04
+wait 1000
+shot opened-05
+wait 1000
+shot opened-06
+wait 1000
+shot opened-07
+wait 1000
+shot opened-08
+wait 1000
+shot opened-09
+wait 1000
+shot opened-10
+wait 1000
+shot opened-11
+wait 1000
+shot opened-12
+wait 1000
+shot opened-13
+wait 1000
+shot opened-14
+wait 1000
+shot opened-15
+wait 1000
+shot opened-16
+wait 1000
+shot opened-17
+wait 1000
+shot opened-18
+wait 1000
+shot opened-19
+cam game
+follow-check end opened caught
+ai stop BAU_4300_ADDON_CAVALORN
+ai detach BAU_4300_ADDON_CAVALORN
+
+follow-check verdict

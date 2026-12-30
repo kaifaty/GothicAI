@@ -1399,7 +1399,7 @@ std::optional<WaterBodyState> RealWorldAdapter::waterBody(std::string_view bodyI
   if(const auto* b = vols.findBody(bodyId, pref))
     return toBodyState(*b);
   if(wrld.hasJoinedPass()) {
-    if(const auto* b = vols.findBody(bodyId, pref == 1u ? 0u : 1u))
+    if(const auto* b = vols.findBody(bodyId, std::nullopt))
       return toBodyState(*b);
     }
   return std::nullopt;
@@ -1414,7 +1414,7 @@ std::optional<WaterPortState> RealWorldAdapter::waterSource(std::string_view sou
   if(const auto* p = vols.findSource(sourceId, pref))
     return toPortState(*p);
   if(wrld.hasJoinedPass()) {
-    if(const auto* p = vols.findSource(sourceId, pref == 1u ? 0u : 1u))
+    if(const auto* p = vols.findSource(sourceId, std::nullopt))
       return toPortState(*p);
     }
   return std::nullopt;
@@ -1429,7 +1429,7 @@ std::optional<WaterPortState> RealWorldAdapter::waterSink(std::string_view sinkI
   if(const auto* p = vols.findSink(sinkId, pref))
     return toPortState(*p);
   if(wrld.hasJoinedPass()) {
-    if(const auto* p = vols.findSink(sinkId, pref == 1u ? 0u : 1u))
+    if(const auto* p = vols.findSink(sinkId, std::nullopt))
       return toPortState(*p);
     }
   return std::nullopt;
@@ -1437,56 +1437,30 @@ std::optional<WaterPortState> RealWorldAdapter::waterSink(std::string_view sinkI
 
 namespace {
 
-void resolveRealWorldTarget(const World& wrld,
-                            const ContentRegistry& registry,
-                            const TxWaterOp& op,
-                            std::optional<uint32_t>& outOwnerTag,
-                            std::string_view& outStorageRef,
-                            bool& outIsNeighbour,
-                            bool& outActiveTarget) {
-  const std::string_view nbWorld =
-      (wrld.hasJoinedPass() && !wrld.pairedNeighbourWorld().empty()) ? wrld.pairedNeighbourWorld() : std::string_view{};
-  outActiveTarget = isTargetingActiveWorld(registry, wrld.name(), wrld.storyWorld(), nbWorld, op.world);
-  if(!outActiveTarget) {
-    outOwnerTag    = std::nullopt;
-    outStorageRef  = op.world.has_value() ? std::string_view(*op.world) : wrld.name();
-    outIsNeighbour = false;
-    return;
+std::optional<uint32_t> resolveRealWorldTarget(const World& wrld,
+                                                const ContentRegistry& registry,
+                                                const TxWaterOp& op) {
+  if(op.world) {
+    const auto key=canonicalWorldKey(registry,*op.world);
+    for(uint32_t tag=0;tag<wrld.waterOwnerCount();++tag) {
+      const auto name=wrld.waterOwnerWorld(tag);
+      if(*op.world==name || (!key.empty() && key==canonicalWorldKey(registry,name)))
+        return tag;
+      }
+    return std::nullopt;
     }
 
-  const bool isSink = (op.kind == TxWaterOp::Kind::SetSink);
-  const bool isPort = (op.kind == TxWaterOp::Kind::SetSource || isSink);
-
-  if(op.world.has_value() && !nbWorld.empty()) {
-    const std::string targetKey = canonicalWorldKey(registry, *op.world);
-    const std::string homeKey   = canonicalWorldKey(registry, wrld.name());
-    const std::string nbKey     = canonicalWorldKey(registry, nbWorld);
-    if(!targetKey.empty() && targetKey == nbKey && targetKey != homeKey) {
-      outOwnerTag    = 1u;
-      outStorageRef  = nbWorld;
-      outIsNeighbour = true;
-      return;
-      }
-    if(!targetKey.empty() && targetKey == homeKey && targetKey != nbKey) {
-      outOwnerTag    = 0u;
-      outStorageRef  = wrld.name();
-      outIsNeighbour = false;
-      return;
-      }
-    }
-
-  uint32_t resolvedTag = wrld.hasJoinedPass() ? wrld.activeRegionOwnerTag() : 0u;
-  auto hasInTag = [&](uint32_t tag) {
-    return isPort ? wrld.hasPortForOwner(op.id, isSink, tag) : wrld.hasBodyForOwner(op.id, tag);
+  const bool isSink=op.kind==TxWaterOp::Kind::SetSink;
+  const bool isPort=op.kind==TxWaterOp::Kind::SetSource || isSink;
+  const auto hasInTag=[&](uint32_t tag) {
+    return isPort ? wrld.hasPortForOwner(op.id,isSink,tag) : wrld.hasBodyForOwner(op.id,tag);
     };
-  if(wrld.hasJoinedPass() && !nbWorld.empty() && !hasInTag(resolvedTag)) {
-    const uint32_t otherTag = (resolvedTag == 1u) ? 0u : 1u;
-    if(hasInTag(otherTag))
-      resolvedTag = otherTag;
-    }
-  outOwnerTag    = resolvedTag;
-  outIsNeighbour = (resolvedTag == 1u && !nbWorld.empty());
-  outStorageRef  = outIsNeighbour ? nbWorld : wrld.name();
+  const auto preferred=wrld.activeRegionOwnerTag();
+  if(!hasInTag(preferred))
+    for(uint32_t tag=0;tag<wrld.waterOwnerCount();++tag)
+      if(tag!=preferred && hasInTag(tag))
+        return tag;
+  return preferred;
   }
 
 } // namespace
@@ -1495,14 +1469,9 @@ bool RealWorldAdapter::validateWaterOp(const TxWaterOp& op, const ContentRegistr
                                        std::string& error) const {
   const DynamicWorld* phys = wrld.physic();
   const WaterVolumes* vols = phys != nullptr ? &phys->waterVolumes() : nullptr;
-  const std::string_view nbWorld =
-      (wrld.hasJoinedPass() && !wrld.pairedNeighbourWorld().empty()) ? wrld.pairedNeighbourWorld() : std::string_view{};
-  std::optional<uint32_t> ownerTag;
-  std::string_view        storageRef;
-  bool                    isNb = false;
-  bool                    activeTarget = false;
-  resolveRealWorldTarget(wrld, registry, op, ownerTag, storageRef, isNb, activeTarget);
-  return validateWaterOpCommon(vols, registry, wrld.name(), wrld.storyWorld(), nbWorld, ownerTag, op, error);
+  const auto ownerTag=resolveRealWorldTarget(wrld,registry,op);
+  return validateWaterOpCommon(vols,registry,wrld.name(),wrld.waterOwnerWorld(1),wrld.waterOwnerWorld(2),
+                               ownerTag,op,error);
   }
 
 bool RealWorldAdapter::applyWaterOp(const TxWaterOp& op, const ContentRegistry& registry,
@@ -1510,20 +1479,15 @@ bool RealWorldAdapter::applyWaterOp(const TxWaterOp& op, const ContentRegistry& 
   DynamicWorld* phys = wrld.physic();
   WaterVolumes* vols = phys != nullptr ? &phys->waterVolumes() : nullptr;
   auto& session = wrld.gameSession();
-  const std::string_view nbWorld =
-      (wrld.hasJoinedPass() && !wrld.pairedNeighbourWorld().empty()) ? wrld.pairedNeighbourWorld() : std::string_view{};
-  std::optional<uint32_t> ownerTag;
-  std::string_view        activeRef;
-  bool                    isNb = false;
-  bool                    activeTarget = false;
-  resolveRealWorldTarget(wrld, registry, op, ownerTag, activeRef, isNb, activeTarget);
-  const float nbShiftY = isNb ? wrld.pairedNeighbourShift().y : 0.f;
+  const auto ownerTag=resolveRealWorldTarget(wrld,registry,op);
+  const auto activeRef=ownerTag ? wrld.waterOwnerWorld(*ownerTag) : std::string_view{};
+  const float dy=ownerTag ? wrld.waterOwnerShift(*ownerTag).y : 0.f;
   return applyWaterOpCommon(
-      vols, registry, wrld.name(), wrld.storyWorld(), nbWorld, ownerTag, activeRef, op,
+      vols,registry,wrld.name(),wrld.waterOwnerWorld(1),wrld.waterOwnerWorld(2),ownerTag,activeRef,op,
       [&](std::string_view w, const WaterBodyOverride& ov) {
-        if(activeTarget && isNb && ov.hasLevel) {
+        if(dy!=0.f && ov.hasLevel) {
           WaterBodyOverride unshifted = ov;
-          unshifted.level -= nbShiftY;
+          unshifted.level -= dy;
           session.setWaterBodyOverride(w, unshifted);
           } else {
           session.setWaterBodyOverride(w, ov);

@@ -135,6 +135,7 @@ class Renderer final {
     bool prepBloodReady = false;
     bool prepShotNative = false;
     bool prepInWater    = false;
+    bool prepOverview   = false;
     bool prepWaterVisible = false;
     bool prepSunActive  = false;
     void captureTreeOcclusion(Tempest::Attachment& result, uint8_t fId, WorldView& view, const Camera& camera, bool verify);

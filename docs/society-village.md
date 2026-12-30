@@ -11,10 +11,10 @@ python3 scripts/society_village.py --runner "$DAY" --out cook --profile experime
 python3 scripts/society_village.py --runner "$DAY" --out solo --profile experimental --hearth control
 ```
 
-- `current` is [v9](#current-v9). Both layouts [compare nearby jobs](#local-employers-3167), cook and harvest for themselves. Free adds [port advances](#port-payroll-advances). Use `--profile experimental --export-policy v8` for v8. Add `--local-offers first` for v7. Keep `--export-policy v8` through v5. Include `--local-offers first` when replaying earlier versions. Assigned uses skilled field shifts at the posted bid and adds seller 6 with [daily renewable evening shifts](#renewable-evening-service-3164) for 29 and 28 with the alternate approached first and no checkout aid. Assigned also sells ready lots at [weekly pickup](#advance-export-orders-3163) with no raw reserve. Free retains delivery contracts and uses [local demand](#local-demand-and-hiring-3162) without a designated seller. Use `--profile experimental --counter solo` for daytime civic sales only, `--profile experimental --counter daily` for v6, or `--profile experimental --counter relay` for v5, use `--export-policy closed` instead for v4, add `--demand-plan shelf` for v3, add `--delivery` for v2. For v1 replace `--counter relay` with `--counter off` in the v2 command. By default `experimental` inherits v9. Override only the rule being studied. The two examples keep cooking and solo production respectively. Control switches retain diagnostics. Omitting all overrides must reproduce current simulation files.
+- `current` is [v12](#current-v12). Use `--profile experimental --portion-kcal 1000` for [v11](#current-v11). Include `--portion-kcal 1000` in all older experimental replays. Use `--profile experimental --portion-kcal 1000 --energy-plan off` for [v10](#current-v10). Keep `--energy-plan off` for all earlier experimental replays. Add `--meal-plan off` for v9 and retain `--meal-plan off` for all earlier replays. Both layouts [compare nearby jobs](#local-employers-3167), cook and harvest for themselves. Free adds [port advances](#port-payroll-advances). Use `--profile experimental --export-policy v8` for v8. Add `--local-offers first` for v7. Keep `--export-policy v8` through v5. Include `--local-offers first` when replaying earlier versions. Assigned uses skilled field shifts at the posted bid and adds seller 6 with [daily renewable evening shifts](#renewable-evening-service-3164) for 29 and 28 with the alternate approached first and no checkout aid. Assigned also sells ready lots at [weekly pickup](#advance-export-orders-3163) with no raw reserve. Free retains delivery contracts and uses [local demand](#local-demand-and-hiring-3162) without a designated seller. Use `--profile experimental --counter solo` for daytime civic sales only, `--profile experimental --counter daily` for v6, or `--profile experimental --counter relay` for v5, use `--export-policy closed` instead for v4, add `--demand-plan shelf` for v3, add `--delivery` for v2. For v1 replace `--counter relay` with `--counter off` in the v2 command. By default `experimental` inherits v12. Override only the rule being studied. The two examples keep cooking and solo production respectively. Control switches retain diagnostics. Omitting all overrides must reproduce current simulation files.
 - `reference` reproduces the [#3038 contract-credit arm](society-sim.md#annual-transfer-decision-3038) without either switch. For an immutable replay use revision `13de64320e7480f4144eadad97b7efd9692abae1` for both executables. The input test pins the two SHA-256 digests from #3038. Future runner changes must also be compared with the archived outputs since identical inputs alone do not freeze behavior.
 - `--profile paired` preserves [#2773](society-sim.md#paired-village-protocol-2773), including the older three seeds, four modes and CSV schema. Use the raw runner for the separate historical policies below. Other experiments, the game and Khorinis do not inherit these village defaults.
-- `comparison.csv` records the profile, resolved food, seller, counter, aid, pay, demand, local offers and export settings at days 7, 30 and the final day. Each `SEED/full/LAYOUT` holds generated inputs and reports. With `--access`, `society-critical.csv` counts world person-seconds per need over the preceding day using five-minute left endpoints for present, living people with needs. Needs can overlap. Do not equate these samples with exact journal crossings.
+- `comparison.csv` records the profile, resolved food, meal plan, seller, counter, aid, pay, demand, local offers and export settings at days 7, 30 and the final day. Each `SEED/full/LAYOUT` holds generated inputs and reports. With `--access`, `society-critical.csv` counts world person-seconds per need over the preceding day using five-minute left endpoints for present, living people with needs. Needs can overlap. Do not equate these samples with exact journal crossings.
 
 ### Generated inputs
 
@@ -1778,3 +1778,196 @@ control for #3131. Both reduce hunger versus v1 in both layouts.
 Assigned 1 lost its pass on the closing trend. Free still has 36 severe
 cases under v9. Keep the cumulative rules for research. This review
 adds no rule, changes no threshold and grants no transfer approval.
+
+## Transfer review (#3131)
+
+[The frozen v9 replay](society-transfer.md) passed production and
+funding in every village. Eleven worlds failed the closing hunger
+trend and the other failed poverty. Keep v9 in the lab and #2644
+blocked. Independent validation remains unopened.
+
+## Closing hunger (#3287)
+
+The [meal access audit](society-access.md) matched the v9 and closed
+replays. In free 73/19 the household paths diverged before the final
+month. Start #3288 with the earlier split and track both partners.
+Keep current unchanged.
+
+## Household support (#3288)
+
+[Earlier deposits](society-household.md) reduced free hunger overall
+but added 591.75 hours for one recipient. Direct delivery repeated
+the loss. Keep v9 and trace the first lost meal in free 101/27.
+
+## Current v10
+
+[Early meal trips](society-early-meals.md) (#3289) extend [v9](#current-v9)
+in assigned only. The day runner uses `--meal-trip early` to offer a
+low-food buyer a walk to a personally observed shop before hunger
+becomes critical. The public counter requires arrival within the
+posted shift. Recheck on arrival. No reservation or checkout aid.
+
+Use `--profile experimental --meal-plan off` for v9 or `--meal-plan early`
+with that experimental profile to try both layouts. Check the
+`meal_plan` column, trip journal, social contract and village profile
+tests. Assigned 103 passed. Free retains v9 after twelve new severe
+cases in the trial. Neither independent validation nor transfer to
+Khorinis is authorized by this result.
+
+## Cooking before spoilage (#3290)
+
+[Forecasting hunger at completion](society-cooking-time.md) reached
+none of the 15 lost lots in free 101 on day 198 along the control
+path. Across the year the change lost the assigned 103 pass and
+introduced nine new severe free cases. Keep v10 voluntary cooking.
+
+## Meals around duty (#3291)
+
+[Two shift meal trials](society-duty-meals.md) raised annual critical
+food hours from 3,363.08 to 4,080.50 before departure or 3,879.50 with
+a carried portion in assigned villages. Carry lost the only pass.
+Keep v10. Critical food measures appetite. The exploratory energy
+balance has no effect on resident behavior.
+
+## Nutrition calibration (#3326)
+
+[Daily replay and activity budgets](../reports/society/2026-12-30-nutrition/README.md)
+reproduced #3291. At a fixed 2,400 kcal/day and 1,000 per portion,
+17 assigned and 39 free residents exhausted the illustrative reserve.
+Seed 103 slot 28 reached zero first in both layouts despite daily
+intake. Trace actual activity in #3327. Keep v10 decisions unchanged.
+
+## Energy journal (#3327)
+
+Strict decisions with `--flows` (including normal village runs) write
+`society-energy.csv`. Omit flows to disable it. The ledger observes
+native residents with needs. It does not feed Teacher or alter appetite,
+productivity, prices, mortality or the annual criteria.
+
+- Join on day and npc. Divide reserve, minimum, spent, intake, overflow
+  and unmet by 2,880 for kcal. Start at 16,800 and cap at 33,600.
+  Minimum includes dips just before a meal. Cumulative intake counts
+  1,000 per ration or paid meal and the worked fraction of a gather.
+  Take differences of spent minus intake for a period's net deficit.
+  Unmet counts demand beyond the remaining reserve. Overflow is
+  surplus that could not be stored. Check each close with
+  `initial + intake + unmet = reserve + overflow + spent`.
+- Last and lastMeal are absolute simulation seconds (lastMeal starts
+  at −1). MaxGap includes open gaps from the start and through the
+  current close. Even a small partial gather ends a gap. LowSeconds
+  accumulates seconds at or below low food, including critical time.
+  The original five-minute critical samples are unchanged.
+- [sim.cpp](../Jivat/common/society/sim.cpp) integrates disjoint needs
+  segments and flushes before settlement and at daily boundaries.
+  [Calibration](../reports/society/2026-12-30-nutrition/README.md)
+  sets basal expenditure to 1,500 kcal/day. Use one multiplier at
+  a time. Walking 3.2 overrides the destination. Sleep costs 1.0,
+  guard posts 1.4, active hearth cooking 2.1, gathering and food
+  production work 4.1, other work 2.2 and idle time 1.2. Neutral
+  standing alone cannot establish counter service or cooking.
+- The in-memory snapshot includes the ledger. Binary checkpoints
+  with it use v16 (v15 loads with zero depletion), otherwise the prior layout stays unchanged.
+  Earlier checkpoints lack energy history. Use the same configuration
+  on restore. This single-world measurement does not transfer energy
+  across regions or persist the day runner's experimental controls.
+
+### Activity replay
+
+Base `2e52182c3f8238636af38e725ef710d2aabcff22`, strict Teacher,
+default villages. Expect unchanged v10 files and fewer depleted
+sedentary residents than under the flat budget, with more risk for
+field workers. Reject any earlier output drift or balance mismatch.
+A first implementation mistook neutral standing for cooking because
+both share a state. The results here count the active hearth interval
+only. The contract now checks that distinction.
+
+Run `python3 scripts/society_village.py --runner "$RUNNER" --out "$OUT"`.
+Across 12 village-years all previous output files matched #3326
+byte for byte. Seed 101 repeated in both layouts including the new
+file. All 131,760 resident rows including opening balances matched
+ration debits, paid meals and full plus fractional gathers in
+`society-residents.csv`. The [v10 economic and needs comparisons](society-duty-meals.md#village-outcomes)
+still apply. Assigned 103 retained its pass. No changes in severe
+cases, obligations or individual critical hours.
+
+Counts per 30 residents. Zero means minimum reserve reached zero by
+days 7 / 30 / 365. Net counts residents whose cumulative expenditure
+exceeded intake by those dates. Daily zero counts residents with
+positive intake in each of 365 daily differences who ever hit zero.
+Flat is the prior 2,400 kcal daily close model at 1,000 per portion.
+Both counts the intersection with the new zero group.
+
+| Layout | Seed | Zero | Net | Daily zero | Flat | Both |
+|---|---:|---|---|---:|---:|---:|
+| assigned | 1 | 0 / 1 / 10 | 18 / 15 / 11 | 10 | 3 | 1 |
+| assigned | 41 | 0 / 2 / 13 | 20 / 13 / 13 | 13 | 4 | 3 |
+| assigned | 73 | 0 / 1 / 10 | 18 / 13 / 10 | 10 | 3 | 2 |
+| assigned | 101 | 0 / 1 / 7 | 17 / 11 / 7 | 7 | 1 | 1 |
+| assigned | 102 | 0 / 2 / 6 | 14 / 11 / 6 | 6 | 2 | 1 |
+| assigned | 103 | 0 / 1 / 12 | 18 / 17 / 11 | 12 | 4 | 4 |
+| free | 1 | 0 / 1 / 23 | 25 / 15 / 19 | 8 | 8 | 8 |
+| free | 41 | 0 / 2 / 25 | 24 / 20 / 25 | 11 | 7 | 7 |
+| free | 73 | 0 / 3 / 15 | 20 / 17 / 15 | 6 | 7 | 7 |
+| free | 101 | 0 / 0 / 18 | 20 / 12 / 16 | 3 | 4 | 4 |
+| free | 102 | 0 / 1 / 17 | 20 / 14 / 17 | 8 | 6 | 6 |
+| free | 103 | 0 / 3 / 21 | 24 / 19 / 22 | 10 | 7 | 7 |
+
+Of 180 per layout, 58 assigned and 119 free reached zero. Among
+daily eaters, 58 assigned and 41 free spent more than they ate
+over the year. Only 23 of the 36 severe free appetite cases reached
+zero. Slot 0 had the largest unmet demand in each layout, assigned
+102 (3,788 spent vs 2,691 eaten per day) and free 103 (3,578 vs
+2,072). Both ate daily. At the #3326 first-empty dates for slot 28
+in world 103, assigned still had about 2,198 kcal on day 33. Free
+had already hit zero and refilled to about 798 kcal by day 27.
+
+The comparison changes both activity costs and settlement timing.
+It cannot isolate their effects or establish clinical depletion.
+Before adding fatigue in #3328, separate brief dips from sustained
+unmet demand and test recovery with the same meal times. Check
+actual productive time within long field routines and sensitivity
+to portion energy before inferring a wage shortfall.
+
+## Depletion and recovery (#3328)
+
+Current v10 now records sustained depletion and gradual recovery for every
+resident with an energy ledger. [Paired trials](society-depletion.md)
+show why field speed stays unchanged. Slower work increased hiring but
+cost the only annual pass and introduced 22 severe cases in free villages.
+
+## Current v11
+
+[Energy planning](society-energy-plan.md) (#3329) adds meal scoring in
+assigned and workload scoring in free to [v10](#current-v10). Check
+`energy_plan` in comparison.csv. To reproduce v10 use
+`--profile experimental --portion-kcal 1000 --energy-plan off`. Keep the old meal trip
+settings. Scoring uses existing actions and ordinary settlement.
+
+Annual critical hunger fell from 3,363 to 3,019 hours in assigned and
+43,247 to 20,687 in free. Assigned 103 lost its trend pass. Free had
+more depleted closes despite fewer days of unmet expenditure. The linked
+report covers losses, access, replays and the field slowdown retest.
+
+## Annual nutrition review (#3330)
+
+Keep [v11](#current-v11) as the research baseline. The [annual audit](society-nutrition.md)
+reproduces v10 at 1/12 and v11 at 0/12. Neither changing measurement
+nor closing exports resolves the failures. Of 138 free residents with
+a week of depletion, only one reached 365 critical food hours. Follow
+earnings in #3292 and local sales in #3293 before the transfer decision
+in #3294. The audit changes no decision, threshold or market rule.
+
+## Preparing for duty (#3344)
+
+Use `--profile experimental --pack-meals` for voluntary two-portion purchases before duty. Both [food-to-go trials](society-packed-meals.md) increased critical hunger on guard duty and overall. This trial retained v11.
+
+## Single takeaway portions (#3345)
+
+Use `--profile experimental --single-portion` to test one retail serving when the pair is unavailable. See [market access and menu limits](society-single-portion.md) and [food variety and energy](society-food-variety.md). This trial used v11.
+
+## Current v12
+
+[Purchase energy and annual results](society-portion-energy.md) cover
+#3355 and the #3345 retest. Both layouts use the same loaf, sausage and
+served meal. Ordinary meals and appetite duration use 1,800 kcal and
+120% assigned, 2,000 kcal and 150% free. Single sales remain experimental.

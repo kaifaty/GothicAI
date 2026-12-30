@@ -91,7 +91,8 @@ void main() {
     }
 
   float histA = 0.0;
-  hvec3 hist  = sampleCubic(history, histUv*sizeF, sizeF, 0.5, histA);
+  hvec3 tap[5];
+  hvec3 hist  = sampleCubicTaps(history, histUv*sizeF, sizeF, 0.5, histA, tap);
   if(any(isnan(hist)) || any(isinf(hist)))
     hist = hvec3(cur);
 
@@ -106,7 +107,7 @@ void main() {
   const float speed       = length(mv*sizeF);
   const float move        = clamp(speed/max(push.moveSpeed, 1e-4), 0.0, 1.0);
   const float stillStrict = 1.0 - clamp(speed/AntiFlickerStillSpeed, 0.0, 1.0);
-  const float stillClean  = stillStrict*(1.0 - kS);
+  const float stillClean  = stillStrict*(1.0 - kS)*(1.0 - historyApart(bMid, bExt, tap));
   const hvec3 histY0     = rgb2ycocg(hist);
   const hvec3 clippedY   = clipToBox(bMid, bExt, histY0);
   const float clipAlpha  = mix(1.0, push.staticClip, stillClean);

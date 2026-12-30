@@ -8,6 +8,7 @@
 #include "common.glsl"
 #include "scene.glsl"
 #include "materials/skin_dqs.glsl"
+#include "materials/body_wetness.glsl"
 
 // Stage A2 (Nanite Skinned Meshes) — GPU Compute DQS/LBS Skinning & Hybrid HW/SW VisBuffer Routing.
 // 1 workgroup (64 lanes) per visible Hi-Z-culled DrawCommands::Animated meshlet:
@@ -223,7 +224,7 @@ void main() {
                                   : (t0 * vWeight.x + t1 * vWeight.y + t2 * vWeight.z + t3 * vWeight.w);
       const vec3 pos = skinPos + dpos;
 
-      if(vColor == 0u) {
+      if(vColor <= 0xFFFFu) {
         if(useDqs) {
           const vec3 n = dqsRotate(dqsQuat, vNormal);
           if(dot(n, n) > 1e-12)
@@ -270,7 +271,7 @@ void main() {
       skinnedVerts[vBase + 0u] = uvec4(floatBitsToUint(pos.x), floatBitsToUint(pos.y),
                                        floatBitsToUint(pos.z), octNormalEncode(normal));
       skinnedVerts[vBase + 1u] = uvec4(floatBitsToUint(vUv.x), floatBitsToUint(vUv.y),
-                                       packHalf2x16(dPrev.xy), packHalf2x16(vec2(dPrev.z, 0.0)));
+                                       packHalf2x16(dPrev.xy), packHalf2x16(vec2(dPrev.z, bodyWetAt(floatBitsToUint(sFatness) & 0xFFFFu, vColor))));
 
       const vec4 clip = scene.viewProject * vec4(pos, 1.0);
       if(clip.w <= 1e-5 || clip.z <= 0.0) {

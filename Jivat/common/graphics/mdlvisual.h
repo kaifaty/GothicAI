@@ -230,10 +230,15 @@ class MdlVisual final {
     float                          aimTrackError() const;
 
     bool                           isStanding() const;
+    // how wet its clothes are, 0..1, and up to which height, cm
+    Tempest::Vec2                  wetness() const;
+    // it stands in water from now on; the dry ones are not asked every step
+    void                           touchWater(uint64_t tickCount);
     void                           beginBodyPoseBatch();
     void                           endBodyPoseBatch(const Npc* npc);
 
     bool                           hasAnim(AnimationSolver::Anim a, WeaponState st, WalkBit wlk) const;
+    bool                           waitingForAttack(const Npc& npc, AnimationSolver::Anim a, WeaponState st);
     bool                           hasAnim(std::string_view scheme) const;
     const Animation::Sequence*     movementSequence(WalkBit mode, WeaponState weapon, const Npc& npc) const;
     const Animation::Sequence*     idleSequence(WalkBit mode, WeaponState weapon, const Npc& npc) const;
@@ -340,6 +345,10 @@ class MdlVisual final {
 
     static constexpr size_t MaxStuckArrows=64;
 
+    struct WetBody;
+    // the water it stands in, and drying (graphics/bodywetness.h); nothing while it stays dry
+    void updateWetness(const Npc& npc, uint64_t tickCount);
+    void showWetness();
     void implSetBody(Npc* npc, World& world, MeshObjects::Mesh&& body, const int32_t version);
     // the body's rig by its mesh and the visual's skeleton, the body's view on its skeleton; true - the rig changed
     bool bindBodyRig();
@@ -439,6 +448,7 @@ class MdlVisual final {
     std::unique_ptr<AuxVisualState> aux;                  // lazy cold slots: ammo/state/item/stuckArrows/effects/pfx/torch/hnpcVisual/physicalPose
     std::vector<MeshAttach>        attach;
     std::unique_ptr<QuiverState>   quiverState;
+    std::unique_ptr<WetBody>       wetBody;               // only while wet
 
     uint64_t                       skippedAnimationSoundUntil = 0;
 
@@ -457,6 +467,7 @@ class MdlVisual final {
     float                          rigHold = 0, rigWorld = 0;  // its arms (RenderRig::Hands), eased towards the npc's state
     float                          rigStep = 0;                // seconds of this frame
     WeaponState                    fgtMode = WeaponState::NoWeapon;
+    WeaponState                    prefetchedWeapon = WeaponState::NoWeapon;
     AnimBackendPath                lastAnimPath = AnimBackendPath::LegacyBip01;
     bool                           stringByHand = false; // the bow's string was set by the hand last frame
     bool                           deferBodyPose = false;

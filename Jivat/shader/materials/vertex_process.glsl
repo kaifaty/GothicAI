@@ -349,7 +349,7 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
 #if defined(MAT_NORMAL)
   // Shading follows the bones like the position. The fatness offset above keeps the rest normal, as the shadow
   // passes do, so the surface stays where they put it.
-  if(v.color==0u) {
+  if(v.color<=0xFFFFu) {
     if(useDqs) {
       const vec3 n = dqsRotate(dqsQuat, v.normal);
       if(dot(n,n)>1e-12)

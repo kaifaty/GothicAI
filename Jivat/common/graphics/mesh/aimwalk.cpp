@@ -284,7 +284,7 @@ bool AimWalk::isUsableSequence(const Skeleton* sk, const Animation::Sequence* le
     return false;
   const auto& d = *legs->data;
   if(d.numFrames<2 || !std::isfinite(d.fpsRate) || !(d.fpsRate>0.f) ||
-     d.samples.size()<size_t(d.numFrames)*d.nodeIndex.size())
+     (!d.streamed() && d.samples.size()<size_t(d.numFrames)*d.nodeIndex.size()))
     return false;
   const auto r = cachedRig(sk);
   if(r==nullptr)
@@ -323,7 +323,7 @@ float AimWalk::rate() const {
   return (dir>0.f ? Forward : Back)/1000.f/v;
   }
 
-bool AimWalk::sample(float at, size_t node, asset::AnimationSample& out) const {
+bool AimWalk::sample(std::span<const asset::AnimationSample> samples, float at, size_t node, asset::AnimationSample& out) const {
   if(node>=seqNode.size() || seqNode[node]<0)
     return false;
   const auto&  d  = *seq->data;
@@ -333,7 +333,7 @@ bool AimWalk::sample(float at, size_t node, asset::AnimationSample& out) const {
   const float  k  = fr-float(a);
   a = std::min(a,d.numFrames-2);
   const uint32_t b = a+1;
-  out = mix(d.samples[size_t(a)*n+size_t(seqNode[node])],d.samples[size_t(b)*n+size_t(seqNode[node])],k);
+  out = mix(samples[size_t(a)*n+size_t(seqNode[node])],samples[size_t(b)*n+size_t(seqNode[node])],k);
   return true;
   }
 
@@ -359,8 +359,11 @@ bool AimWalk::update(const Input& in) {
       for(size_t i=0; i<d.nodeIndex.size(); ++i)
         if(d.nodeIndex[i]<seqNode.size())
           seqNode[d.nodeIndex[i]] = int(i);
-      if(d.numFrames<2 || d.samples.size()<size_t(d.numFrames)*d.nodeIndex.size() || seqNode[r.root]<0 || seqNode[r.pelvis]<0)
+      if(d.numFrames<2 || (!d.streamed() && d.samples.size()<size_t(d.numFrames)*d.nodeIndex.size()) ||
+         seqNode[r.root]<0 || seqNode[r.pelvis]<0)
         seq = nullptr;
+      else if(in.active)
+        d.prefetch();
       }
     }
 
@@ -488,6 +491,12 @@ void AimWalk::apply(Matrix4x4* tr, size_t numBones, const asset::AnimationSample
     return;
     }
 
+  if(seq==nullptr || !seq->data)
+    return;
+  const auto lease = seq->data->acquire();
+  if(!lease || lease.samples.size()<size_t(seq->data->numFrames)*seq->data->nodeIndex.size())
+    return;
+
   // the stance as the aim holds it
   stance.assign(tr,tr+numBones);
   const float hipsA  = hipsYaw(tr);
@@ -498,7 +507,7 @@ void AimWalk::apply(Matrix4x4* tr, size_t numBones, const asset::AnimationSample
   // the steps'
   auto local = [&](size_t i) {
     asset::AnimationSample s;
-    if(!sample(phase,i,s))
+    if(!sample(lease.samples,phase,i,s))
       return Matrix4x4();
     if(standing.size()==numBones && !stopping && !finishPose && i!=r.root && i!=r.pelvis)
       return blend(standing[i],mkMatrix(s),weight);

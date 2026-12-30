@@ -21,7 +21,8 @@ class TerrainQueries final {
   public:
     // Keep the canonical surface through placement, way heights and save restore.
     static void startGame(DynamicWorld& world,const ChunkTable& chunks,bool clothBundle,bool required,std::string& probeInput,
-                          const ChunkTable* neighbour=nullptr,Tempest::Vec3 shift={});
+                          const ChunkTable* neighbour=nullptr,Tempest::Vec3 shift={},
+                          const ChunkTable* second=nullptr,Tempest::Vec3 secondShift={});
     bool fromNeighbour(uint32_t face) const { return pages->fromNeighbour(face); }
     bool neighbourCovers(float x,float z) const { return pages->neighbourCovers(x,z); }
     bool starting() const { return bootstrap; }

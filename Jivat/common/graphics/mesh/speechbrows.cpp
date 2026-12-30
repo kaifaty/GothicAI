@@ -1,4 +1,5 @@
 #include "speechbrows.h"
+#include "lipsynctrack.h"
 
 #include <algorithm>
 #include <cctype>

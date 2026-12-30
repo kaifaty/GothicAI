@@ -2,7 +2,7 @@
 # Normal running with directional input. Snapshots bound the measured path.
 seed 73030
 cheat god
-world-check NEWWORLD.ZEN
+world-check NEWWORLD.ZEN streaming
 set time 12 0
 cadence normal
 overlay off

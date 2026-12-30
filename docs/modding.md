@@ -8,6 +8,8 @@ Use `kind: "mod"` to extend Gothic II or another game. Use `kind: "game"` for yo
 
 ## How it works now
 
+Use [`gothic-mod build-meshes`](asset-migration-converter.md#incremental-resource-compilation) to compile static GLBs into a checked development archive without installing Gothic. Keep the output outside the mod.
+
 Use `tx:set_chapter` and `query.chapter()` in any game. StoryIR uses `CHAPTER`.
 Transactions, declarative actions, world triggers and imported introductions share
 `ModHost::enterChapter`. A successful change produces one `modkit:chapter_changed`
@@ -411,7 +413,9 @@ disables aliasing. Omit the file to inherit the game's groups.
 ### Paired world routes
 
 The selected content root may replace the [game routes](../Jivat/data/base_gothic/regional-routes.json)
-with `worlds/oretrail/regional-routes.json`. Set `southWorld` to the map on
+with `worlds/oretrail/regional-routes.json`. This replaces the complete file.
+Include both `portals` routes to join Jharkendar and the `ocean` section for
+swimming. Omitting either section disables that feature. Set `southWorld` to the map on
 the negative Z side of `boundaryZ`. The current story region remains active
 within `margin` centimetres on either side. Each entry in `routes` connects existing
 `start` and `end` waypoints through `points` in global integer centimetres

@@ -154,6 +154,19 @@ void WorldView::splashWater(std::span<const WaterImpact> falls, std::span<const 
       }
   }
 
+void WorldView::dripWater(const Vec3& at) {
+  auto drop = GpuPfx::preset(GpuPfx::Kind::Water, at, 1u);
+  drop.radius   = 1.f;
+  drop.dir      = {0.f, -1.f, 0.f};
+  drop.speedMin = 0.f;
+  drop.speedMax = 20.f;
+  drop.lifeMin  = 0.25f;
+  drop.lifeMax  = 0.45f;
+  drop.sizeMin  = 0.3f;
+  drop.sizeMax  = 0.7f;
+  gpuPfx->emit(drop);
+  }
+
 void WorldView::setWaterOptics() {
   std::vector<std::string> errors;
   const auto entries = WaterOptics::load(worldContent, errors);
@@ -183,7 +196,7 @@ WorldView::~WorldView() {
   Resources::waitIdle();
   aquatic.clear();
   forest.clear();
-  neighbour.reset();
+  neighbours.clear();
   streaming.reset();
   staticLandChunks.clear();
   staticPages.reset();
@@ -364,11 +377,15 @@ const DrawBuckets& WorldView::drawBuckets() const {
 void WorldView::probeMemory(std::string_view stage) const {
   if(!LoadProbe::enabled()) return;
   size_t source=0,physics=0;
-  if(streaming) {
-    source=streaming->source->memoryBytes()+streaming->materials.capacity()*sizeof(streaming->materials[0])+
-           streaming->triangles.capacity()*sizeof(streaming->triangles[0]);
-    for(const auto& list:streaming->triangles) source+=list.capacity()*sizeof(list[0]);
-    }
+  const auto countSource=[&](const LandscapeStreaming& stream) {
+    source+=stream.source->memoryBytes()+stream.materials.capacity()*sizeof(stream.materials[0])+
+            stream.triangles.capacity()*sizeof(stream.triangles[0]);
+    for(const auto& list:stream.triangles) source+=list.capacity()*sizeof(list[0]);
+    };
+  if(streaming)
+    countSource(*streaming);
+  for(const auto& neighbour:neighbours)
+    countSource(neighbour->stream);
   if(visualStreaming)
     for(const auto& [key,chunk]:visualStreaming->chunks)
       for(size_t i=0;i<chunk.size();++i) physics+=visualStreaming->resolve(chunk,i).probePhysicsBytes();

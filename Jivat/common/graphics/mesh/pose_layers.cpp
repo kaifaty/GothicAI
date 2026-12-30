@@ -21,6 +21,8 @@ bool Pose::hasStateSlow(BodyState s) const {
   }
 
 void Pose::updateLayerCache() {
+  if(lay.size()==0)
+    releaseSamples();
   uint32_t bs = BS_NONE;
   uint8_t  sfx = 0;
   uint8_t  stateMask = 0;
@@ -84,6 +86,18 @@ bool Pose::isTransitionSeq(const Animation::Sequence* seq) const {
   if(seq==nullptr)
     return false;
   return (useXsomaSidecars && seq->xsoma!=nullptr) ? !seq->xsoma->loop : (seq->animCls==Animation::Transition);
+  }
+
+bool Pose::pinAttack(const Animation::Sequence& seq) {
+  // Physical hits sample the hand trajectory starting at the first attack tick.
+  // A cold request must not start a damage window or consume combo input yet.
+  if((useXsomaSidecars && seq.xsoma) || !seq.data || !seq.data->streamed())
+    return true;
+  if(pinnedSamples(*seq.data)) return true;
+  auto lease=seq.data->acquire();
+  if(!lease) return false;
+  samplePins.ensure().push_back({seq.data.get(),std::move(lease)});
+  return true;
   }
 
 bool Pose::startAnim(const AnimationSolver& solver, const Animation::Sequence *sq, uint8_t comb, BodyState bs,
@@ -347,6 +361,11 @@ void Pose::addLayer(const Animation::Sequence *seq, BodyState bs, uint8_t comb, 
   }
 
 void Pose::onAddLayer(Pose::Layer& l, LogicalInput::Cause cause, uint64_t at) {
+  if(samplePins) {
+    const auto* seq = l.sampleSequence();
+    if(seq->data && !(useXsomaSidecars && seq->xsoma))
+      seq->data->prefetch();
+    }
   l.speed     = speedOf(l.seq);
   l.stopFrom  = 0; // a new animation is not held by the last one's hit stop
   l.catchFrom = 0;

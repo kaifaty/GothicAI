@@ -14,6 +14,66 @@ Use `content-convert formats` to inspect the keys. `cmake -DPRINT_BASE_IMPORT=ON
 
 Implementation inputs contribute sorted pairs of basename and file digest. Moving directories while updating the source list preserves the key. Renaming a file conservatively invalidates it. If two files with the same basename exchange roles, bump the profile. Reconfigure after source moves. The fast pointer compares the importer and a metadata snapshot. As before, changes to loose bytes that preserve all observed metadata require a fresh identification. Keep the existing file verification and publication checks.
 
+### Incremental resource compilation
+
+Static GPM1 keeps the 36-byte vertex for both raster and ray access. The [28-byte layout comparison](../reports/engine/2026-12-30-static-vertices/README.md) records the storage savings, image tolerances and remaining GPU checks. It requires no changes to authoring or published archives.
+
+The engine build of `content-convert` uses [ResourceCook](../Jivat/tools/prepare/resourcecook.h) to produce static GPM1 blocks. When a base archive needs rebuilding, `prepare` and `resolve` share the last mesh index under `<base cache>/resource-cook/meshes`. A valid GPA1 still takes the existing fast path. For a project containing standalone static GLBs, run either command from the project root.
+
+```sh
+python3 scripts/gothic_mod.py build-meshes content/meshes --out build/models --converter /path/to/content-convert
+content-convert build-meshes content/meshes build/models
+```
+
+Use a dedicated build directory outside the sources and the distributed mod. The command processes the immediate `.glb` files in name order. Use the supported static glTF subset with embedded geometry and named materials. Converted base meshes use a separate profile with converter-specific metadata. Both paths validate the codec round trip on a miss and verify the assembled archive. The project command publishes `meshes.gpa` after verification and keeps its private cache in `.resource-cook`. Rebuilding still checks sources and assembles the archive, including eligible DDS tails from the sibling textures directory. Only GPM1 conversion is incremental here.
+
+The SDK provides the command and input contract. The tool owns dependency resolution, compilation and the disposable cache. The game opens the existing GPA1 format and never needs the build index. Automatic runtime selection of mod archives and source-free packaging are outside this step. Existing mod overrides still use their source GLBs.
+
+#### Adding another resource type
+
+1. Resolve the project's logical names and assemble `ResourceCook::Input` records. A higher package priority wins. Two definitions at the same priority are an error. The mesh command takes one directory of already selected files and uses the UTF-8 filename as its local ID.
+2. Supply canonical options, tool revision, schema and target profile. List byte-affecting inputs under `dependencies` and late-bound names under `references`. Only dependencies require a local record. They are sorted and evaluated before the consumer. Runtime references may point to other packages.
+3. Call `ResourceCook::build` with a dedicated cache directory and a deterministic converter. For example, a clip compiler can read a previously compiled skeleton through `partial.read("rig")` when `"rig"` is a declared dependency. Include any identity baked into the output in the options. Do not derive bytes from the absolute path, timestamp, priority, undeclared inputs or late-bound references.
+4. The key hashes length-prefixed type, tool, schema, options, profile, source SHA-256 and ordered dependency IDs with their output digests. A change that produces identical dependency bytes need not invalidate its consumers. Bump the tool revision for changed cooking rules and the schema for changed encodings. Incompatible GPA readers also require a new packing revision.
+
+The returned report maps each ID to `hit`, `shared`, `new`, `source`, `dependencies`, `options`, `version`, `profile` or `damaged`. The converter prints per-type counters and rebuild reasons such as `miss_source=1` to stderr. Logical byte totals include aliases. Times cover source reads, lookup and conversion, excluding archive assembly.
+
+#### Cache layout and recovery
+
+`manifest.bin` contains a length-prefixed `resource-cook-1` tag, profile, record count and records sorted by ID. Every number is unsigned little-endian 32-bit. Strings carry a byte count and lists an element count. Records contain ID, type, tool, schema, options, source hash, build key, output digest, size, dependencies and references. The final 64 lowercase hexadecimal characters are the SHA-256 of all preceding bytes. The digest addresses one whole file at `blocks/<digest>` from offset zero. Limits are 64 MiB per index, 256 MiB per source or block, 4096 bytes per string, 100000 records or list entries and 128 dependency levels.
+
+Writers hold the cache lock through validation and atomic replacement of the manifest. A failed build can leave unreferenced blocks, but the prior index stays readable. Snapshots retain their index and read immutable blocks by digest. Old blocks remain available until the cache is cleaned offline with no readers or writers. A corrupt index forces a fresh build. A corrupt referenced block is rejected on read and regenerated at the next build. The cache and the verified runtime archive are separate publication units.
+
+Run `content-convert --self-test` for graph invalidation, relocation, concurrent writers, interrupted publication, malformed data and BaseStore archive repair. For a project, repeat the command above, compare archive bytes and check that the second report shows `converted=0`.
+
+### Animation pose archives
+
+The [pose codec comparison](../reports/engine/2026-12-30-animation-codecs/README.md) explains why the runtime keeps decoded float32 poses in JCA1. Compact keys reduce storage but cost more CPU during playback. The offline experiment adds no dependency to the converter or player.
+
+The engine converter prepares `<base cache>/animations/<fingerprint>.jca` alongside the mesh archive. Run `content-convert resolve <game>` to prepare a missing archive. Run `content-convert prepare <full base>` to verify every block and repair damaged data. [ClipCook](../Jivat/tools/prepare/clipcook.cpp) keys each MAN record on its JSON and the digest of its binary sibling. The offline cache under `resource-cook/animations` can reuse unchanged records across bases.
+
+JCA1 keeps the existing seven float32 values per sample. Blocks are contiguous in MAN key order. The trailing index stores the base fingerprint, sorted keys, names, layers, frame counts, frame rates, node indices, root positions and a SHA-256 per block. Each block contains exactly one sample per frame and indexed node. The footer stores the index length, its SHA-256 and the tag `JCA1`. The reader bounds the index to 64 MiB, each pose block to 256 MiB and the library to 100,000 clips. Opening a generation reads the footer and index. The model script still supplies transitions, aliases and events, so the logical clock and root travel can run without pose reads. Clips with no bones retain their timing.
+
+Visible layers request the current clip and its next transition. One worker verifies each requested block and shares its sample array between consumers. Cold layers retain the previous pose until the next sample at the current clock time. The 8 MiB sample budget includes live references across world changes. Unpinned entries are evicted in least recently used order. Requests retry when pins prevent allocation. A bad block fails for the current generation. Changing the world or content set discards pending publications. An absent or invalid index leaves the source reader available. To use it explicitly, omit the derived archive when launching directly against a prepared base. Mod records and retargeted clips keep their existing precedence and storage.
+
+Drawing a melee weapon or entering a physical fighting stance requests standing and running attacks and the possible parries. This also covers direct equips. Only the actual block chooses a random variant. A physical attack needs the hand trajectory before it can start. Player input retains one cold strike for up to the tap threshold (200 ms), including retries under temporary memory pressure. A new command, an interruption or a change of world, actor, weapon or target cancels it. Damage windows start only after the pose is ready. Logical actors continue to use event times. When a block fails or cannot fit, bones without an available driver return to the bind pose and other layers keep moving.
+
+Check with `content-convert --self-test`, the animation, skeleton and pose contracts, then `hero-walk-startstop` and `melee-parry`. With `JIVAT_LOADPROBE=1`, compare `[animation-cache]` index bytes, reads, first pose latency, failed requests, lock contention and sample high-water mark with the session's `animation_cpu` total. The budget covers decoded base poses only. The session total includes the animation index, scripts, root tracks and package-owned poses.
+
+### Prepared skeletons and skins
+
+The engine build of `content-convert resolve <game>` creates `skins/<base fingerprint>.jsa` in the base cache. Direct launches can omit this derivative. Run `content-convert prepare <full base>` to verify every payload and rebuild a damaged archive. The converter stages and checks the replacement before switching generations. A running reader keeps its file open. A missing or damaged native record falls back to the source loader. Indexed package overrides and rigid GLB replacements still take precedence.
+
+[SkinCook](../Jivat/tools/prepare/skincook.cpp) uses the model catalog and keys each record on the JSON, its binary sibling and the format revision. The compiler splits MDL into a rig and a dependent mesh. A same-name MDH supplies the dependency for MDM when present. Its digest participates in the mesh key. JSA1 stores contiguous blocks and a trailing index with the base fingerprint, keys, sizes and SHA-256 digests. The footer stores the index digest, length and magic. The index is limited to 16 MiB and read once. Each block is checked on demand.
+
+* JSR1 preserves the original node order used by JCA1, names including equipment sockets, parent indices, local transforms, root offset, bounds, bind and inverse bind matrices and detected roles. The ordered hierarchy and local pose determine the compatibility fingerprint. A MAN track uses original indices within its base. It has no separate rig signature.
+* SKB1 stores draw ranges, material references, texel densities, meshlets, both index streams, skin weights, local positions, source vertex IDs, bounds and named rigid attachments. It uses little-endian 32-bit floats and the current packed vertex layout. Bump the compiler schema and archive revision when changing this layout. No device handle crosses the file boundary.
+* A separate equipment MDM may lack a target hierarchy. The compiler checks all four indices against the engine limit. The visual checks the selected palette again when equipping or changing skeleton. Only a known binding can verify bone order. A character can also use its package's explicit render rig. Selection, pose, animation overlays, dynamic retargeting, attachment matching, physics shapes, material and GPU resource creation stay in the game.
+
+For an authored skinned GLB, run `content-convert build-skin hero.glb hero.jsk`. Set the existing `glb` field of the `HERO` entry in `meshes/meshes.json` to `hero.jsk`. Keep the logical visual name `HERO.GLB`. JSK1 contains the rig, mesh and embedded float32 clips with one SHA-256. It opens without the GLB and with no attribute conversion or skin packing. Rebuild it explicitly after editing the source. Point the entry back to the GLB for authoring. Remove the override and reload content to restore the base selection. JSK1 covers one skinned model up to 512 MiB. It does not replace static meshes, head morphs or external animation libraries.
+
+`Resources` shares a published prototype by visual name. Characters own their poses, equipment and mutable draw buffers. A world reset releases decoded rig tables. The ordinary resource cache retains published prototypes until a content reset. Use `JIVAT_LOADPROBE=1` to check `[skin-cache]` selections. Run `content-convert --self-test`, `gothic-protomesh-contract`, `gothic-gltf-skin-test` and the UNIX `gothic-mesh-gltf-test`. Compare the side views of the weapon hand in `melee-parry` and check armour changes.
+
 ### Transition and rollback
 
 Use an explicit compatible base or fingerprint for offline reads. Existing v2 data can lack the importer field. An automatic preparation from the originals with this converter needs a matching importer field and may create a new fingerprint on the first run. Use a separate cache for migration, retain the previous base, tools and lock, and compare the [baseline](../reports/engine/2026-12-28-import-baseline/README.md) before publishing. To roll back, reselect the previous tools, cache and pin. Never edit stored digests to make a mismatch pass.

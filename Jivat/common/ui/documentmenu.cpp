@@ -58,7 +58,7 @@ Vec3 mapPosition(const Npc& hero) {
   const auto& world=hero.world();
   if(!world.inNeighbour()) return hero.position();
   const auto& frame=*WorldRegions::find(world.name());
-  return WorldRegions::neighbour(frame).toLocal(frame.toGlobal(hero.position()));
+  return (world.inAddon() ? WorldRegions::addon() : WorldRegions::neighbour(frame)).toLocal(frame.toGlobal(hero.position()));
   }
 
 } // namespace

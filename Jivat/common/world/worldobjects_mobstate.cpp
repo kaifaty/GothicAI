@@ -624,7 +624,7 @@ void WorldObjects::tickMobRoutines() {
   for(auto& i:routines) {
     const auto s = i.stateByTime(now);
     if(s!=i.curState) {
-      setMobState(i.scheme,s,i.neighbour);
+      setMobState(i.scheme,s,i.neighbour,i.addon);
       i.curState = s;
       }
     if(i.routines.empty())
@@ -650,14 +650,14 @@ void WorldObjects::tickMobRoutines() {
   nextMobRoutineAt = nextChange;
   }
 
-void WorldObjects::setMobRoutine(gtime time, std::string_view scheme, int32_t state, bool neighbour) {
+void WorldObjects::setMobRoutine(gtime time, std::string_view scheme, int32_t state, bool neighbour, bool addon) {
   MobRoutine r;
   r.time  = time;
   r.state = state;
   mobRoutinesDirty = true;
 
   for(auto& i:routines) {
-    if(i.neighbour==neighbour && i.scheme==scheme) {
+    if(i.neighbour==neighbour && i.addon==addon && i.scheme==scheme) {
       // INIT may register the saved schedule again after a visit to another world.
       for(const auto& entry:i.routines)
         if(entry.time.toInt()==time.toInt() && entry.state==state)
@@ -672,16 +672,20 @@ void WorldObjects::setMobRoutine(gtime time, std::string_view scheme, int32_t st
   MobStates st;
   st.scheme = scheme;
   st.neighbour = neighbour;
+  st.addon = addon;
   // Old paired saves have no recorded state for the neighbouring schedule.
   if(neighbour) st.curState = -1;
   st.routines.push_back(r);
   routines.emplace_back(std::move(st));
   }
 
-void WorldObjects::setMobState(std::string_view scheme, int32_t st, bool neighbour) {
+void WorldObjects::setMobState(std::string_view scheme, int32_t st, bool neighbour, bool addon) {
+  const auto matches=[=](const PlacedObject& obj) {
+    return obj.fromNeighbour()==neighbour && obj.fromAddon()==addon;
+    };
   if(mobStateIndexBypass) {
     for(auto& i:placedObjects)
-      if(i->fromNeighbour()==neighbour)
+      if(matches(*i))
         i->setMobState(scheme,st);
     return;
     }
@@ -694,7 +698,7 @@ void WorldObjects::setMobState(std::string_view scheme, int32_t st, bool neighbo
     for(auto* inter : it->second) {
       if(mobStateProbe != nullptr)
         ++mobStateProbe->interactiveVisits;
-      if(inter->fromNeighbour()==neighbour)
+      if(matches(*inter))
         inter->applyMobStateSelf(st);
       }
     }
@@ -709,7 +713,7 @@ void WorldObjects::setMobState(std::string_view scheme, int32_t st, bool neighbo
       break;
     if(mobStateProbe != nullptr)
       ++mobStateProbe->staticVisits;
-    if((*staticIt)->fromNeighbour()==neighbour)
+    if(matches(**staticIt))
       (*staticIt)->applyMobStateSelf(st);
     }
   }

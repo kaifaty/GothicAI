@@ -22,6 +22,7 @@ class PackedMesh;
 class PhysicMeshShape;
 struct GltfHeadMesh;
 struct FaceProfile;
+namespace SkinBlock { struct Mesh; }
 
 class ProtoMesh {
   public:
@@ -35,6 +36,7 @@ class ProtoMesh {
     ProtoMesh(const asset::ModelHierarchy& hierarchy, const asset::ModelMesh& lib, std::unique_ptr<Skeleton>&& sk, std::string_view fname, bool explicitAlphaTest = false);
     ProtoMesh(const asset::ModelHierarchy& lib, std::unique_ptr<Skeleton>&& sk, std::string_view fname);
     ProtoMesh(const asset::ModelMesh& lib, std::unique_ptr<Skeleton>&& sk, std::string_view fname, bool explicitAlphaTest = false);
+    ProtoMesh(SkinBlock::Mesh&& lib, std::unique_ptr<Skeleton>&& sk, std::string_view fname);
     ProtoMesh(const Material& mat, std::vector<ResourceTypes::Vertex> vbo, std::vector<uint32_t> ibo); //decals
     ProtoMesh(ProtoMesh&&)=delete;
     ProtoMesh& operator=(ProtoMesh&&)=delete;
@@ -109,6 +111,7 @@ class ProtoMesh {
     // characters.json "face": the old face anim names as weights of the head's shapes (graphics/mesh/facerig)
     std::unique_ptr<FaceProfile>    face;
 
+    bool                           fitsSkin(const Skeleton& target) const;
     size_t                         skinedNodesCount() const;
     size_t                         findNode(std::string_view name,size_t def=size_t(-1)) const;
     const Tempest::Vec3*           bbox() const;
@@ -143,7 +146,8 @@ class ProtoMesh {
     uint64_t                       cacheUid = nextCacheId();
     std::vector<Vertex>            skinVertices;
     void                           setupScheme(std::string_view s);
-    std::vector<std::vector<Tempest::Vec3>> buildAttachments(const asset::ModelMesh& library, bool explicitAlphaTest);
+    template<class Attachments, class Skins>
+    void                           initModel(Attachments& attachments, const Skins& skins, bool explicitAlphaTest);
     void                           initNodesAndSubmeshes();
     void                           shapeOfAttach(std::vector<std::vector<Tempest::Vec3>>&& attachPoints);
     void                           shapeOfSkin(const PackedMesh& pkg);

@@ -6,6 +6,7 @@
 // (zero Gothic II assets, zero GPU/window).
 
 #include "graphics/mesh/skeleton.h"
+#include "graphics/mesh/clipcache.h"
 #include "resources.h"
 
 #include <Tempest/Matrix4x4>
@@ -293,6 +294,52 @@ TimingStats summarizeTimingsUs(std::vector<double>& samplesUs) {
   stats.medianUs = (n % 2 == 1) ? samplesUs[n / 2] : 0.5 * (samplesUs[n / 2 - 1] + samplesUs[n / 2]);
   stats.p95Us    = samplesUs[std::min((n * 95) / 100, n - 1)];
   return stats;
+  }
+
+void testColdClipTiming() {
+  asset::ModelScript script{};
+  auto& header=script.animations.emplace_back();
+  header.name="T_START";
+  header.last_frame=2;
+  header.flags=asset::AnimationFlags::MOVE;
+  header.events.emplace_back().frame=1;
+  asset::ModelAnimation source{};
+  source.name=header.name;
+  source.node_indices={0,2};
+  source.node_count=2;
+  source.frame_count=3;
+  source.fps=25;
+  source.samples.resize(6);
+  source.samples[0].position={1,2,3};
+  source.samples[2].position={3,4,8};
+  source.samples[4].position={6,5,11};
+  ClipArchive::Clip clip;
+  clip.bytes=source.samples.size()*sizeof(asset::AnimationSample);
+  clip.nodeIndex=source.node_indices;
+  for(size_t i=0;i<source.samples.size();i+=2)
+    clip.roots.push_back(source.samples[i].position);
+  Animation library(script,"TEST",std::vector<asset::ModelAnimation>{source});
+  Skeleton sk(buildOrderedHierarchy(3),&library,"TEST.MDH");
+  auto* seq=sk.sequence("T_START");
+  CHECK(seq!=nullptr);
+  if(!seq) return;
+  auto& data=*seq->data;
+  CHECK(data.nodeIndex.back()==sk.findNode("BIP01 SPINE"));
+  const auto duration=seq->totalTime();
+  const auto stamp=seq->logicTag(0).time;
+  const auto travel=seq->translateXZ(40);
+  const auto displacement=data.moveTr;
+  data.samples.clear();
+  data.tr.clear();
+  data.moveTr={};
+  data.hasMoveTr=false;
+  data.clip=&clip;
+  data.cache=std::make_shared<ClipCache>(nullptr,0);
+  data.setupMoveTr();
+  CHECK(data.hasMoveTr && data.moveTr==displacement);
+  CHECK(seq->totalTime()==duration && seq->logicTag(0).time==stamp);
+  CHECK(seq->translateXZ(40)==travel);
+  CHECK(data.cache->stats().reads==0 && data.cache->stats().misses==0);
   }
 
 // 1. Exhaustive findNode parity, duplicates, empty/all-empty, mutation fallback, copy/move & 0-allocs.
@@ -724,6 +771,7 @@ void runPairedBenchmarks() {
 } // namespace
 
 int main() {
+  testColdClipTiming();
   testFindNodeParityAndMutations();
   testMkSkeletonBitExactParity();
   runPairedBenchmarks();

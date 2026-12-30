@@ -2,7 +2,10 @@
 #include "asset/staticmesh.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/skeleton.h"
+#include "graphics/mesh/skinblock.h"
+#include "graphics/mesh/skinrig.h"
 #include "graphics/mesh/submesh/packedmesh.h"
+#include "graphics/treeboughasset.h"
 #include "physics/physicmeshshape.h"
 #include "resources.h"
 
@@ -23,6 +26,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -808,7 +812,7 @@ RigSpec buildSyntheticRig(size_t numNodes,
                           size_t numAttachments,
                           size_t numSkins,
                           bool   includeEdgeCases) {
-  RigSpec spec;
+  RigSpec spec{};
   spec.hierarchy.bbox     = {{-50.f, 0.f, -50.f}, {50.f, 180.f, 50.f}};
   spec.hierarchy.collision_bbox = {{-30.f, 0.f, -30.f}, {30.f, 175.f, 30.f}};
   spec.hierarchy.nodes.reserve(numNodes);
@@ -926,7 +930,7 @@ size_t computeExpectedProbeCpuBytes(const ProtoMesh& pm) {
                  pm.points.capacity() * sizeof(pm.points[0]) +
                  pm.skinVertexData().capacity() * sizeof(pm.skinVertexData()[0]);
   for(const auto& skin : pm.skined)
-    bytes += skin.sub.capacity() * sizeof(skin.sub[0]);
+    bytes += skin.sub.capacity() * sizeof(skin.sub[0]) + skin.rigFingerprint.size();
   for(const auto& part : pm.attach)
     bytes += part.hullVertices.capacity() * sizeof(part.hullVertices[0]);
   for(const auto* lists : {&pm.nodePoints, &pm.attachPoints}) {
@@ -1242,6 +1246,120 @@ void testRemapAndVertIdIndexParity() {
 // ============================================================================
 // Section 3: ProtoMesh Constructor & Helper Parity vs Baseline Oracle
 // ============================================================================
+
+void testPreparedModel() {
+  auto spec = buildSyntheticRig(12, 4, 2, false);
+  spec.hierarchy.root_translation = {3.f, -2.f, 7.f};
+  spec.hierarchy.nodes[1].name = spec.mesh.attachments[1].first = "ZS_POS_RIGHTHAND";
+  spec.hierarchy.nodes[2].name = spec.mesh.attachments[2].first = "BIP01 HEAD";
+  auto& weights = spec.mesh.meshes[0].weights[0];
+  const auto point = weights.front().position;
+  weights = {{0.4f,point,0}, {0.3f,point,1}, {0.2f,point,2}, {0.1f,point,3}};
+
+  const size_t count = spec.hierarchy.nodes.size();
+  auto rigBytes = SkinRig::encode(spec.hierarchy);
+  const auto rig = SkinRig::decode(rigBytes);
+  require(rig.fingerprint == SkinRig::fingerprint(spec.hierarchy), "rig fingerprint");
+  require(rig.bind.size() == count && rig.inverseBind.size() == count, "bind matrix count");
+  auto bytes = SkinBlock::encode(spec.mesh, rig.fingerprint, count, true);
+  auto block = SkinBlock::decode(bytes, rig.fingerprint, count);
+  require(block.skins.size() == spec.mesh.meshes.size(), "prepared skin count");
+  for(size_t i = 0; i < block.skins.size(); ++i) {
+    const auto& skin = block.skins[i];
+    const PackedMesh original(spec.mesh.meshes[i], true);
+    require(skin.indices == original.indices && skin.indices8 == original.indices8, "skin indices");
+    require(skin.meshletBounds.size() == original.meshletBounds.size(), "skin meshlet count");
+    for(size_t j = 0; j < skin.meshletBounds.size(); ++j)
+      require(vec3BitsEqual(skin.meshletBounds[j].pos, original.meshletBounds[j].pos) &&
+              floatBitsEqual(skin.meshletBounds[j].r, original.meshletBounds[j].r), "skin meshlet bounds");
+    require(skin.verticesId == original.verticesId && skin.verticesId.size() == skin.verticesA.size(),
+            "logical vertex map including seams");
+    for(size_t j = 0; j < skin.verticesId.size(); ++j) {
+      const auto id = skin.verticesId[j];
+      if(id == UINT32_MAX)
+        continue;
+      require(id < spec.mesh.meshes[i].weights.size(), "logical source index");
+      const auto& w = spec.mesh.meshes[i].weights[id].front();
+      const auto& v = skin.verticesA[j];
+      require(w.node_index == v.boneId[0] && std::abs(w.weight - v.weights[0]) <= 1.e-6f &&
+              w.position.x == v.pos[0][0] && w.position.y == v.pos[0][1] && w.position.z == v.pos[0][2],
+              "logical source influence");
+      }
+    }
+
+  BaselineProtoMesh base;
+  base.buildFromModel(&spec.mesh, std::make_unique<Skeleton>(spec.hierarchy, nullptr, "HUM.MDH"), "HUM.MDL", true);
+  ProtoMesh cooked(std::move(block), std::make_unique<Skeleton>(rig, nullptr, "HUM.MDH"), "HUM.MDL");
+  for(const auto& skin : cooked.skined)
+    require(skin.rigFingerprint == rig.fingerprint, "published rig identity");
+  checkProtoMeshParity(cooked, base, "prepared skin, attachments and hit zones");
+  for(size_t i = 0; i < SkeletonProfile::RoleCount; ++i)
+    require(cooked.skeleton->findRole(BoneRole(i)) == base.skeleton->findRole(BoneRole(i)), "bone role");
+  const auto identity = Tempest::Matrix4x4::mkIdentity();
+  for(size_t i = 0; i < count; ++i) {
+    require(cooked.skeleton->findNode(spec.hierarchy.nodes[i].name) == i, "prepared bone lookup");
+    require(mat4BitsEqual(cooked.skeleton->tr[i], base.skeleton->tr[i]), "bind pose");
+    auto product = rig.bind[i];
+    product.mul(rig.inverseBind[i]);
+    for(size_t j = 0; j < 16; ++j)
+      require(std::abs(product.data()[j] - identity.data()[j]) <= 1.e-4f, "inverse bind pose");
+    }
+  for(size_t i = 0; i < 2; ++i) {
+    require(vec3BitsEqual(cooked.bbox()[i], base.skeleton->bbox[i]), "model bounds");
+    require(vec3BitsEqual(cooked.skeleton->bboxCol[i], base.skeleton->bboxCol[i]), "collision bounds");
+    }
+
+  ProtoMesh source(spec.mesh, std::make_unique<Skeleton>(spec.hierarchy, nullptr, "HUM.MDH"), "HUM.MDL", true);
+  for(float angle : {0.f, 35.f, -70.f}) {
+    auto pose = [&](ProtoMesh& model) {
+      auto& transforms = model.skeleton->tr;
+      transforms[1].rotateOY(angle);
+      transforms[2].translate(0.f, angle, 0.f);
+      std::vector<Tempest::Vec3> points;
+      model.appendItemVertices(points);
+      Tempest::Vec3 low;
+      require(model.minSkinnedVertex(transforms.data(), count, identity, 0.5f, low), "posed support point");
+      points.push_back(low);
+      return points;
+      };
+    const auto actual = pose(cooked);
+    const auto expected = pose(source);
+    require(actual.size() == expected.size() && actual.size() > 1, "posed point count");
+    for(size_t j = 0; j < expected.size(); ++j)
+      require(vec3BitsEqual(actual[j], expected[j]), "posed attachment and weighted skin geometry");
+    }
+
+  auto reject = [](auto action, const char* message) {
+    try { action(); }
+    catch(const std::runtime_error&) { return; }
+    require(false, message);
+    };
+  spec.hierarchy.nodes[1].name = "OTHER_HAND";
+  const auto otherRig = SkinRig::fingerprint(spec.hierarchy);
+  reject([&] { SkinBlock::decode(bytes, otherRig, count); }, "wrong rig with matching palette size");
+  reject([&] { SkinBlock::decode(bytes, rig.fingerprint, count - 1); }, "bone outside palette");
+  const auto standalone = SkinBlock::encode(spec.mesh, {}, count);
+  ProtoMesh body(SkinBlock::decode(standalone, {}, count), nullptr, "BODY.MDM");
+  Skeleton other(spec.hierarchy, nullptr, "OTHER.MDH");
+  require(!cooked.fitsSkin(other) && cooked.fitsSkin(*cooked.skeleton), "bound rig identity");
+  require(body.fitsSkin(other), "deferred binding");
+  other.nodes.pop_back();
+  require(!body.fitsSkin(other) && body.fitsSkin(*cooked.skeleton), "rebind standalone skin");
+  BaselineProtoMesh detached;
+  detached.buildFromModel(&spec.mesh, nullptr, "BODY.MDM", false);
+  checkProtoMeshParity(body, detached, "standalone skin awaiting a skeleton");
+  spec.hierarchy.nodes[1].parent_index = 3;
+  reject([&] { SkinRig::encode(spec.hierarchy); }, "cyclic hierarchy");
+  weights.push_back({0.1f, point, 4});
+  reject([&] { SkinBlock::encode(spec.mesh, rig.fingerprint, count); }, "too many influences");
+  weights.pop_back();
+  weights[0].weight = std::numeric_limits<float>::quiet_NaN();
+  reject([&] { SkinBlock::encode(spec.mesh, rig.fingerprint, count); }, "non-finite weight");
+  bytes.pop_back();
+  rigBytes.pop_back();
+  reject([&] { SkinBlock::decode(bytes, rig.fingerprint, count); }, "truncated skin");
+  reject([&] { SkinRig::decode(rigBytes); }, "truncated rig");
+  }
 
 void testConstructorAndHelperParity() {
   // 1) Small rig (attach <= 8) via (ModelHierarchy, ModelMesh, ...) and (ModelMesh, ...)
@@ -1945,6 +2063,7 @@ int main() {
 
   testRemapAndVertIdIndexParity();
   testConstructorAndHelperParity();
+  testPreparedModel();
   testScopedAllocInvariants();
   runMicrobenchmarks();
 

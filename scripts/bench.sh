@@ -139,11 +139,7 @@ if [[ "$NAME" == routine-return || "$NAME" == npc-day-parity || "$NAME" == npc-t
 fi
 STREAMING_PROFILE=0
 case "$NAME" in
-  streaming-flythrough) STREAMING_PROFILE=1 ;;
-  streaming-physics-khorinis|streaming-physics-valley)
-    STREAMING_PROFILE=1
-    export JIVAT_PHYSICS_STREAMING="${JIVAT_PHYSICS_STREAMING:-1}"
-    ;;
+  streaming-flythrough|streaming-physics-khorinis|streaming-physics-valley) STREAMING_PROFILE=1 ;;
 esac
 if [[ $STREAMING_PROFILE == 1 || "$NAME" == streaming-shots || "$NAME" == furniture-parts ]]; then
   export WORLD="${WORLD:-NEWWORLD.ZEN}"

@@ -449,18 +449,13 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules,
   }
 
   loadWaterOverrides(fin);
-  if(true) {
-    // A pre-existing single-world object array must keep its original indices.
+  {
     const bool paired=fin.entrySize(("worlds/"+wname+"/regional-vobs").c_str()).has_value();
     setWorld(std::unique_ptr<World>(new World(*this,*activeRules,wname,false,[&](int v){
       Gothic::inst().setLoadingProgress(int(v*0.55));
-      },paired)));
+      },paired,nullptr,hdr.addon)));
     wrld->load(fin);
     applyWaterOverridesForWorld(*wrld);
-    if(wrld->hasJoinedPass() && !fin.entrySize(("worlds/"+wname+"/regional-rooms").c_str()))
-      modkit::RpgWorldStartup::restoreNeighbourRooms(*wrld,startupFlags(modRuntime.stateStore()));
-    if(wrld->hasJoinedPass() && !fin.entrySize(("worlds/"+wname+"/regional-routines").c_str()))
-      modkit::RpgWorldStartup::restoreNeighbourRoutines(*wrld);
     }
 
   Gothic::inst().setLoadingProgress(70);
@@ -903,13 +898,7 @@ bool GameSession::reloadModData(std::string& report) {
   syncModRuleCallbacks();
   if(wrld != nullptr) {
     syncActiveWorldWaterOverrides();
-    const auto* homeDef = modRegistry.findWorldByFile(wrld->name());
-    const auto* neighbourDef = !wrld->pairedNeighbourWorld().empty()
-        ? modRegistry.findWorldByFile(wrld->pairedNeighbourWorld())
-        : nullptr;
-    wrld->hydrateWaterVolumes(homeDef != nullptr ? homeDef->water : modkit::WorldWaterDef{},
-                              neighbourDef != nullptr ? &neighbourDef->water : nullptr,
-                              wrld->pairedNeighbourShift());
+    wrld->hydrateWaterVolumes();
     applyWaterOverridesForWorld(*wrld);
     wrld->refreshAiStateStatus();
     wrld->syncModBindings();
@@ -1360,7 +1349,7 @@ bool GameSession::step(uint64_t dt, const std::function<void()>* commands) {
     }
 
   // Only keep one approach resident. Never wait for an abandoned read on a game tick.
-  if(chWorld.zen.empty() && ticks>=nextPortalCheck && wrld->player() && !wrld->teleporting()) {
+  if(!wrld->hasJoinedAddon() && chWorld.zen.empty() && ticks>=nextPortalCheck && wrld->player() && !wrld->teleporting()) {
     nextPortalCheck=ticks+250;
     if(portalBlocked && wrld->nearbyPortal(wrld->player()->position(),200.f).empty())
       portalBlocked=false;
@@ -1489,6 +1478,7 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
     }
 
   const auto* destination=WorldRegions::find(w);
+  const bool toAddon=WorldRegions::isAddon(w);
   const WorldStateStorage& wss = findStorage(w);
   // Update world name for non-empty wss in case we have a mixed-case world name - otherwise wss is empty for already visited world
   if(!wss.isEmpty())
@@ -1499,7 +1489,8 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
     };
 
   const bool portal=bool(prepared);
-  auto ret=std::make_unique<World>(*this,*activeRules,w,wss.isEmpty(),loadProgress,allowPair(w,wss),std::move(prepared));
+  auto ret=std::make_unique<World>(*this,*activeRules,w,wss.isEmpty(),loadProgress,allowPair(w,wss),std::move(prepared),
+                                   wss.isEmpty() ? !isWorldKnown(WorldRegions::addon().world) : wss.region.addon);
   setWorld(std::move(ret));
 
   probeT = LoadProbe::now();
@@ -1520,8 +1511,11 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
 
   probeT = LoadProbe::now();
   bool firstVisit=wss.isEmpty();
-  if(destination && wrld->hasJoinedPass() && !wss.isEmpty())
-    firstVisit=wrld->enterRegion(destination!=WorldRegions::find(wrld->name()));
+  if(wrld->hasJoinedPass() && !wss.isEmpty() && (destination || (toAddon && wrld->hasJoinedAddon()))) {
+    firstVisit=wrld->enterRegion(destination!=WorldRegions::find(wrld->name()),toAddon);
+    if(toAddon && firstVisit)
+      modkit::RpgWorldStartup::enterAddon(*wrld);
+    }
   initScripts(wss.isEmpty(), wayPoint, firstVisit);
   if(LoadProbe::enabled())
     LoadProbe::mark("scripts_startup",LoadProbe::msSince(probeT),
@@ -1739,12 +1733,18 @@ void GameSession::updateStoryRegion() {
   if(next==wrld->storyWorld())
     return;
   const auto pos=WorldRegions::find(wrld->name())->toGlobal(hero->position());
-  auto waypoint=wrld->regionLayout()->entryAt(pos,next,wrld->hasJoinedMine());
+  const bool swimming=hero->isSwim() || hero->isInWater();
+  const auto* portal=swimming ? nullptr : wrld->regionLayout()->portal(wrld->storyWorld(),next);
+  auto waypoint=portal ? std::string_view(portal->entry) : wrld->regionLayout()->entryAt(pos,next,wrld->hasJoinedMine());
+  if(swimming && (wrld->inAddon() || WorldRegions::isAddon(next)))
+    waypoint="OCEAN";
   if(waypoint.empty())
     if(auto* near=wrld->findWayPoint(hero->position()))
       waypoint=near->name;
   leaveStoryWorld(next,waypoint);
-  const bool first=wrld->enterRegion(next!=wrld->name());
+  const bool first=wrld->enterRegion(next!=wrld->name(),WorldRegions::isAddon(next));
+  if(first && wrld->inAddon())
+    modkit::RpgWorldStartup::enterAddon(*wrld);
   enterStoryWorld(first,waypoint);
   wrld->triggerOnStart(first);
   if(LoadProbe::enabled())
@@ -1900,39 +1900,33 @@ bool GameSession::clearWaterBodyOverride(std::string_view worldRef, std::string_
 void GameSession::syncActiveWorldWaterOverrides() {
   if(wrld == nullptr)
     return;
-  modkit::WaterOverrideState homeState;
-  modkit::WaterOverrideState neighbourState;
-  wrld->exportPersistentWaterStateSplit(homeState, neighbourState);
-
-  if(const std::string homeKey = canonicalWorldKey(wrld->name()); !homeKey.empty()) {
-    if(homeState.empty())
-      waterOverrides.erase(homeKey);
+  for(uint32_t tag=0;tag<wrld->waterOwnerCount();++tag) {
+    const auto key=canonicalWorldKey(wrld->waterOwnerWorld(tag));
+    if(key.empty())
+      continue;
+    auto state=wrld->exportPersistentWaterState(tag);
+    if(state.empty())
+      waterOverrides.erase(key);
     else
-      waterOverrides[homeKey] = std::move(homeState);
-    }
-  if(!wrld->pairedNeighbourWorld().empty()) {
-    if(const std::string nbKey = canonicalWorldKey(wrld->pairedNeighbourWorld()); !nbKey.empty()) {
-      if(neighbourState.empty())
-        waterOverrides.erase(nbKey);
-      else
-        waterOverrides[nbKey] = std::move(neighbourState);
-      }
+      waterOverrides[key]=std::move(state);
     }
   }
 
 void GameSession::applyWaterOverridesForWorld(World& world) const {
-  if(const auto* homeOv = findWaterOverrides(world.name()))
-    world.applyWaterOverrides(*homeOv, 0u);
-  if(!world.pairedNeighbourWorld().empty()) {
-    if(const auto* nbOv = findWaterOverrides(world.pairedNeighbourWorld())) {
-      modkit::WaterOverrideState shifted = *nbOv;
-      const float dy = world.pairedNeighbourShift().y;
-      for(auto& b : shifted.bodies) {
-        if(b.hasLevel)
-          b.level += dy;
-        }
-      world.applyWaterOverrides(shifted, 1u);
+  for(uint32_t tag=0;tag<world.waterOwnerCount();++tag) {
+    const auto* state=findWaterOverrides(world.waterOwnerWorld(tag));
+    if(!state)
+      continue;
+    const float dy=world.waterOwnerShift(tag).y;
+    if(dy==0.f) {
+      world.applyWaterOverrides(*state,tag);
+      continue;
       }
+    auto shifted=*state;
+    for(auto& b:shifted.bodies)
+      if(b.hasLevel)
+        b.level+=dy;
+    world.applyWaterOverrides(shifted,tag);
     }
   }
 

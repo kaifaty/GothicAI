@@ -16,6 +16,7 @@
 #include <Tempest/Log>
 #include <Tempest/Vec>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -520,7 +521,7 @@ void WorldView::prepareLandscapeWork(bool preparingArrival) {
   if(streaming) {
     streaming->preparingArrival=preparingArrival;
     streaming->prepare(streaming->residency);
-    if(neighbour) {
+    for(const auto& neighbour:neighbours) {
       neighbour->stream.preparingArrival=preparingArrival;
       neighbour->stream.prepare(streaming->residency);
       }
@@ -534,7 +535,7 @@ void WorldView::prepareLandscapeWork(bool preparingArrival) {
 void WorldView::finishLandscapeUpdate() {
   if(streaming)
     streaming->finish();
-  if(neighbour)
+  for(const auto& neighbour:neighbours)
     neighbour->stream.finish();
   if(visualStreaming)
     visualStreaming->finish();
@@ -572,12 +573,16 @@ WorldView::Arrival WorldView::arrivalView(const Tempest::Vec3& at) const {
     return Arrival::Ready;
     };
   if(streaming) {
-    const auto here=check(*streaming);
-    const auto there=neighbour ? check(neighbour->stream) : Arrival::Ready;
-    if(here==Arrival::Failed || there==Arrival::Failed)
-      return Arrival::Failed;
-    if(here!=Arrival::Ready || there!=Arrival::Ready)
-      return Arrival::Pending;
+    auto terrain=check(*streaming);
+    for(const auto& neighbour:neighbours) {
+      const auto there=check(neighbour->stream);
+      if(there==Arrival::Failed)
+        return Arrival::Failed;
+      if(terrain==Arrival::Ready)
+        terrain=there;
+      }
+    if(terrain!=Arrival::Ready)
+      return terrain;
     }
   if(visualStreaming) {
     for(auto& [key,chunk]:visualStreaming->chunks) {
@@ -595,14 +600,15 @@ WorldView::Arrival WorldView::arrivalView(const Tempest::Vec3& at) const {
   }
 
 bool WorldView::landscapeReady() const {
-  return (!streaming || streaming->ready()) && (!neighbour || neighbour->stream.ready()) &&
+  return (!streaming || streaming->ready()) &&
+         std::all_of(neighbours.begin(),neighbours.end(),[](const auto& n){ return n->stream.ready(); }) &&
          (!visualStreaming || visualStreaming->ready()) && Resources::texturesReady();
   }
 
 std::string WorldView::landscapeWaitState() const {
   std::string ret="landscape: "+(streaming ? streaming->waitState() : std::string("whole"));
-  if(neighbour)
-    ret+="; neighbour: "+neighbour->stream.waitState();
+  for(size_t i=0;i<neighbours.size();++i)
+    ret+="; neighbour "+std::to_string(i)+": "+neighbours[i]->stream.waitState();
   if(visualStreaming)
     ret+="; visuals: "+visualStreaming->waitState();
   return ret+"; textures: "+Resources::texturesWaitState();

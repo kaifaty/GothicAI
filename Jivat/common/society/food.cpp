@@ -73,6 +73,16 @@ static std::vector<uint32_t>* rationQueue(Sim& sim,FoodStore store,uint32_t i) {
   return &sim.rationOwners.try_emplace({store,i},stock,NoNpc).first->second;
   }
 
+// Purchases can be shared, stolen or spoiled before they are eaten. Preserve
+// ordinary portions already in the store ahead of the first purchased product.
+static std::vector<uint16_t>* productQueue(Sim& sim,FoodStore store,uint32_t i) {
+  if(!sim.productMeals || (store!=FoodStore::Personal && store!=FoodStore::Home))
+    return nullptr;
+  const auto& s = sim.s.social;
+  const auto stock = store==FoodStore::Personal ? s.foodStock.at(i) : s.homes.at(i).food;
+  return &sim.rationKcal.try_emplace({store,i},stock,0).first->second;
+  }
+
 void addPayRation(Sim& sim,uint32_t worker,FoodUnit unit) {
   unit.payee = worker;
   addFood(sim,FoodStore::Personal,worker,unit);
@@ -89,6 +99,10 @@ FoodUnit takeFood(Sim& sim,FoodStore store,uint32_t i) {
   const auto life = sim.world->config.social.foodLifetime;
   if(!life) {
     FoodUnit unit;
+    if(auto* products=productQueue(sim,store,i)) {
+      unit.kcal = products->at(0);
+      products->erase(products->begin());
+      }
     if(auto* owners=rationQueue(sim,store,i)) {
       unit.payee = owners->at(0);
       owners->erase(owners->begin());
@@ -112,6 +126,8 @@ void addFood(Sim& sim,FoodStore store,uint32_t i,FoodUnit unit,int count) {
     history->received.insert(history->received.end(),size_t(count),sim.s.now);
   const auto life = sim.world->config.social.foodLifetime;
   if(!life) {
+    if(auto* products=productQueue(sim,store,i))
+      products->insert(products->end(),size_t(count),unit.kcal);
     if(auto* owners=rationQueue(sim,store,i))
       owners->insert(owners->end(),size_t(count),unit.payee);
     return;
@@ -129,8 +145,13 @@ void addFood(Sim& sim,FoodStore store,uint32_t i,FoodUnit unit,int count) {
   }
 
 void moveFood(Sim& sim,FoodStore from,uint32_t src,FoodStore to,uint32_t dst,int count,int yield) {
-  if(!sim.world->config.social.foodLifetime && !sim.shiftRations && sim.directPrices.empty() && sim.shelfPrices.empty())
+  if(!sim.world->config.social.foodLifetime && !sim.shiftRations && !sim.productMeals &&
+     sim.directPrices.empty() && sim.shelfPrices.empty())
     return;
+  // A grower's own cargo cooked at home keeps the ordinary yield.
+  const bool purchase = sim.productMeals && to==FoodStore::Personal &&
+                        (from==FoodStore::Shelf || from==FoodStore::Consigned ||
+                         (from==FoodStore::Cargo && src!=dst));
   for(int j=0;j<count;++j) {
     auto unit = takeFood(sim,from,src);
     if(sim.traceMarket && from==FoodStore::Home && unit.payee!=NoNpc)
@@ -142,7 +163,14 @@ void moveFood(Sim& sim,FoodStore from,uint32_t src,FoodStore to,uint32_t dst,int
       if(owner<sim.flows.size())
         ++sim.flows[owner].convertedLots;
       }
-    addFood(sim,to,dst,unit,yield);
+    if(purchase) {
+      for(int k=0;k<yield;++k) {
+        unit.kcal = uint16_t(productKcal(sim,j*yield+k));
+        addFood(sim,to,dst,unit);
+        }
+      } else {
+      addFood(sim,to,dst,unit,yield);
+      }
     }
   }
 } // namespace detail

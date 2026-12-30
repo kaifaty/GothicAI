@@ -35,8 +35,10 @@ falls behind (expired / errors), MID and FAR timers stretch.
 from __future__ import annotations
 
 import asyncio
+import heapq
 import itertools
 import logging
+import math
 import random
 import time
 from collections.abc import Awaitable, Callable
@@ -204,6 +206,11 @@ class Investigation:
     act: str | None = None  # provisional until the bridge's queued receipt identifies this command
 
 
+_TRACKED_FIELDS = frozenset(
+    {"next_check", "pending", "flight", "investigation", "deferred", "tier", "talking"}
+)
+
+
 @dataclass
 class NpcRecord:
     id: str
@@ -235,6 +242,16 @@ class NpcRecord:
     roster_at: float = float("-inf")
     investigation: Investigation | None = None
     deferred: list[Stimulus] = field(default_factory=list)  # ordinary observations held during investigation
+    _planner: NpcPlanner | None = field(default=None, init=False, repr=False, compare=False)
+    _order: int = field(default=0, init=False, repr=False, compare=False)
+    _check_gen: int = field(default=0, init=False, repr=False, compare=False)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        object.__setattr__(self, name, value)
+        if name in _TRACKED_FIELDS:
+            planner = self.__dict__.get("_planner")
+            if planner is not None:
+                planner._on_record_change(self, name)
 
 
 @dataclass
@@ -311,6 +328,89 @@ class NpcPlanner:
         self._tasks: set[asyncio.Task[None]] = set()
         self._traced: dict[str, tuple[float, int]] = {}  # npc -> (minute started, rows in it)
         self._world = 0  # a load or a new world: routines asked before it are dropped when they come
+        self._next_order = 0
+        self._check_heap: list[tuple[float, int, int, str]] = []
+        self._pending_ids: set[str] = set()
+        self._inflight_ids: set[str] = set()
+        self._investigating_ids: set[str] = set()
+        self._deferred_ids: set[str] = set()
+
+    @staticmethod
+    def _is_check_eligible(rec: NpcRecord) -> bool:
+        return (
+            rec.tier is not Tier.OFF
+            and not rec.talking
+            and rec.pending is None
+            and rec.flight is None
+            and rec.investigation is None
+            and not rec.deferred
+        )
+
+    def _attach(self, rec: NpcRecord) -> None:
+        rec._order = self._next_order
+        self._next_order += 1
+        rec._planner = self
+        if rec.pending is not None:
+            self._pending_ids.add(rec.id)
+        if rec.flight is not None:
+            self._inflight_ids.add(rec.id)
+        if rec.investigation is not None:
+            self._investigating_ids.add(rec.id)
+        if rec.deferred:
+            self._deferred_ids.add(rec.id)
+        self._arm_check(rec)
+
+    def _detach(self, rec: NpcRecord) -> None:
+        rec._planner = None
+        rec._check_gen += 1
+        npc = rec.id
+        self._pending_ids.discard(npc)
+        self._inflight_ids.discard(npc)
+        self._investigating_ids.discard(npc)
+        self._deferred_ids.discard(npc)
+
+    def _arm_check(self, rec: NpcRecord) -> None:
+        rec._check_gen += 1
+        if self._is_check_eligible(rec):
+            when = rec.next_check
+            if isinstance(when, (int, float)) and not math.isnan(when):
+                heapq.heappush(self._check_heap, (float(when), rec._order, rec._check_gen, rec.id))
+                if len(self._check_heap) > max(64, 4 * len(self.npcs)):
+                    self._compact_check_heap()
+
+    def _compact_check_heap(self) -> None:
+        self._check_heap = [
+            (float(rec.next_check), rec._order, rec._check_gen, rec.id)
+            for rec in self.npcs.values()
+            if self._is_check_eligible(rec)
+            and isinstance(rec.next_check, (int, float))
+            and not math.isnan(rec.next_check)
+        ]
+        heapq.heapify(self._check_heap)
+
+    def _on_record_change(self, rec: NpcRecord, name: str) -> None:
+        npc = rec.id
+        if name == "pending":
+            if rec.pending is not None:
+                self._pending_ids.add(npc)
+            else:
+                self._pending_ids.discard(npc)
+        elif name == "flight":
+            if rec.flight is not None:
+                self._inflight_ids.add(npc)
+            else:
+                self._inflight_ids.discard(npc)
+        elif name == "investigation":
+            if rec.investigation is not None:
+                self._investigating_ids.add(npc)
+            else:
+                self._investigating_ids.discard(npc)
+        elif name == "deferred":
+            if rec.deferred:
+                self._deferred_ids.add(npc)
+            else:
+                self._deferred_ids.discard(npc)
+        self._arm_check(rec)
 
     # --- input ----------------------------------------------------------------------------
 
@@ -360,7 +460,14 @@ class NpcPlanner:
         if reset_applier is not None:
             reset_applier()
         if clear_npcs:
+            for rec in self.npcs.values():
+                rec._planner = None
             self.npcs.clear()
+            self._check_heap.clear()
+            self._pending_ids.clear()
+            self._inflight_ids.clear()
+            self._investigating_ids.clear()
+            self._deferred_ids.clear()
         else:
             now = self.clock()
             for rec in self.npcs.values():
@@ -379,7 +486,7 @@ class NpcPlanner:
                 rec.waiting_body = None
                 rec.missed_urgent = False
                 rec.investigation = None
-                rec.deferred.clear()
+                rec.deferred = []
         self._traced.clear()
         self.routines.clear()
         self.game_time = None
@@ -397,6 +504,7 @@ class NpcPlanner:
                 rec.last_plan = now  # its first plan comes a period after it appears
                 if self.agenda_of is not None:
                     rec.agenda = self.agenda_of(npc)
+                self._attach(rec)
             rec.distance_cm, rec.in_view, rec.guild = e.distance, e.in_view, e.guild
             rec.roster_at = now
             rec.state, rec.moving = e.state, e.moving
@@ -407,11 +515,15 @@ class NpcPlanner:
                 self._finish_investigation(rec, now, resume=False)
         if full:
             for npc in [n for n in self.npcs if n not in seen]:
-                del self.npcs[npc]  # its flight's answer will find no record and be ignored
+                self._detach(self.npcs.pop(npc))  # its flight's answer will find no record and be ignored
         self._retier(now)
-        for rec in self.npcs.values():
-            if rec.investigation is None and rec.deferred:
-                self._resume_deferred(rec, now)
+        if self._deferred_ids:
+            for rec in sorted(
+                (self.npcs[npc] for npc in tuple(self._deferred_ids) if npc in self.npcs),
+                key=lambda r: r._order,
+            ):
+                if rec.investigation is None and rec.deferred:
+                    self._resume_deferred(rec, now)
 
     def on_event(
         self,
@@ -557,14 +669,14 @@ class NpcPlanner:
     @staticmethod
     def _defer(rec: NpcRecord, stimulus: Stimulus) -> None:
         # Do not expire proximity here: after the walk it is checked against a fresh roster instead.
-        rec.deferred = [s for s in rec.deferred if (s.kind, s.other) != (stimulus.kind, stimulus.other)]
-        rec.deferred.append(stimulus)
-        rec.deferred = rec.deferred[-5:]
+        kept = [s for s in rec.deferred if (s.kind, s.other) != (stimulus.kind, stimulus.other)]
+        kept.append(stimulus)
+        rec.deferred = kept[-5:]
 
     def _finish_investigation(self, rec: NpcRecord, now: float, *, resume: bool) -> None:
         if rec.investigation is None:
             if not resume:
-                rec.deferred.clear()
+                rec.deferred = []
             return
         rec.investigation = None
         rec.version += 1  # answers built while its body was occupied are no longer useful
@@ -572,11 +684,11 @@ class NpcPlanner:
         if resume:
             self._resume_deferred(rec, now)
         else:
-            rec.deferred.clear()
+            rec.deferred = []
 
     def _resume_deferred(self, rec: NpcRecord, now: float) -> None:
         if rec.talking or rec.activity != "routine":
-            rec.deferred.clear()
+            rec.deferred = []
             return
         if now - rec.roster_at > ROSTER_FRESH_S:
             return  # keep waiting for a current position, never use where the hero was before the walk
@@ -687,16 +799,39 @@ class NpcPlanner:
     def tick(self, now: float) -> None:
         """Turn due timers into requests and send what the budget allows."""
         self._refill(now)
-        for rec in self.npcs.values():
-            if rec.investigation is not None and now - rec.investigation.since >= INVESTIGATION_MAX_S:
-                self._finish_investigation(rec, now, resume=True)
-            if rec.investigation is not None:
-                continue  # neither an agenda nor the day timer can take this bounded action's body
-            if rec.deferred:
-                self._resume_deferred(rec, now)
-                if rec.deferred:
-                    continue
-            if rec.tier is Tier.OFF or rec.talking or rec.pending or rec.flight or rec.next_check > now:
+        if self._investigating_ids:
+            for rec in sorted(
+                (self.npcs[npc] for npc in tuple(self._investigating_ids) if npc in self.npcs),
+                key=lambda r: r._order,
+            ):
+                if rec.investigation is not None and now - rec.investigation.since >= INVESTIGATION_MAX_S:
+                    self._finish_investigation(rec, now, resume=True)
+        if self._deferred_ids:
+            for rec in sorted(
+                (self.npcs[npc] for npc in tuple(self._deferred_ids) if npc in self.npcs),
+                key=lambda r: r._order,
+            ):
+                if rec.investigation is None and rec.deferred:
+                    self._resume_deferred(rec, now)
+
+        due: list[NpcRecord] = []
+        heap = self._check_heap
+        while heap and heap[0][0] <= now:
+            _, order, gen, npc = heapq.heappop(heap)
+            rec = self.npcs.get(npc)
+            if (
+                rec is None
+                or rec._order != order
+                or rec._check_gen != gen
+                or not self._is_check_eligible(rec)
+                or rec.next_check > now
+            ):
+                continue
+            due.append(rec)
+        if len(due) > 1:
+            due.sort(key=lambda r: r._order)
+        for rec in due:
+            if not self._is_check_eligible(rec) or rec.next_check > now:
                 continue
             soon = False
             if self._plan_due(rec, now):
@@ -715,24 +850,29 @@ class NpcPlanner:
                 rec.next_check = min(rec.next_check, now + FETCH_WAIT_S)  # plan once the routine is known
 
         ready = []
-        for rec in self.npcs.values():
-            pend = rec.pending
-            if (
-                pend is None
-                or rec.flight is not None
-                or rec.investigation is not None
-                or pend.not_before > now
+        if self._pending_ids:
+            for rec in sorted(
+                (self.npcs[npc] for npc in tuple(self._pending_ids) if npc in self.npcs),
+                key=lambda r: r._order,
             ):
-                continue
-            if pend.deadline < now:
-                rec.pending = None
-                self.stats.stale += 1
-                self._schedule(rec, now)
-                continue
-            ready.append(rec)
-        # urgent first, then the most important, then the longest waiting
-        ready.sort(key=lambda r: (not r.pending.urgent, -r.importance, r.pending.created))
-        inflight = sum(1 for r in self.npcs.values() if r.flight is not None)
+                pend = rec.pending
+                if (
+                    pend is None
+                    or rec.flight is not None
+                    or rec.investigation is not None
+                    or pend.not_before > now
+                ):
+                    continue
+                if pend.deadline < now:
+                    rec.pending = None
+                    self.stats.stale += 1
+                    self._schedule(rec, now)
+                    continue
+                ready.append(rec)
+        if len(ready) > 1:
+            # urgent first, then the most important, then the longest waiting
+            ready.sort(key=lambda r: (not r.pending.urgent, -r.importance, r.pending.created))
+        inflight = len(self._inflight_ids)
         for rec in ready:
             urgent = rec.pending.urgent
             if not urgent and (inflight >= self.cfg.max_inflight or self._tokens < 1):
@@ -815,6 +955,7 @@ class NpcPlanner:
 
     def _retier(self, now: float) -> None:
         placements = []
+        prev: dict[str, Tier] = {}
         for rec in self.npcs.values():
             since = None if rec.last_interaction is None else now - rec.last_interaction
             rec.importance = importance(rec.distance_cm / 100, rec.in_view, since)
@@ -823,12 +964,14 @@ class NpcPlanner:
                     rec.id, rec.distance_cm / 100, rec.in_view, rec.activity == "routine", rec.importance
                 )
             )
-        prev = {rec.id: rec.tier for rec in self.npcs.values() if rec.tier is not Tier.OFF}
+            if rec.tier is not Tier.OFF:
+                prev[rec.id] = rec.tier
         for npc, tier in assign_tiers(placements, prev, self.cfg.tiers).items():
             rec = self.npcs[npc]
             if tier is rec.tier:
                 continue
-            old, rec.tier = rec.tier, tier
+            old = rec.tier
+            object.__setattr__(rec, "tier", tier)
             rec.version += 1
             missed, rec.missed_urgent = rec.missed_urgent, False
             if tier is Tier.OFF:

@@ -120,6 +120,7 @@ void main() {
     scene.sunColor     = sunColor * clouds * push.sunOcclusion;
     scene.ambient      = ambient  * mix(baseClouds, 0.76, storm);
     scene.exposure     = 1.0 / max(lum*1.25 + push.baseL, 0.0000001);
+    scene.exposure    *= mix(1.0,0.39,scene.overview);
     //scene.exposure     = 1.0 / max(6400, 0.0000005);
     scene.luminanceMed = lum;
     }

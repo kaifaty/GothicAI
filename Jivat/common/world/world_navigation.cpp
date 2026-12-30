@@ -30,6 +30,13 @@ void World::BspTreeState::init(WorldData::Data& data) {
   buildBspSectorLookup();
   }
 
+bool World::inAddon(const Tempest::Vec3& pos) const {
+  if(!joinedAddon)
+    return false;
+  const auto global=WorldRegions::find(wname)->toGlobal(pos);
+  return layout->sourceAt(layout->addonFrame(),global)!=nullptr;
+  }
+
 bool World::inNeighbour(const Tempest::Vec3& pos) const {
   return hasJoinedPass() && WorldRegions::find(storyWorldAt(pos))!=WorldRegions::find(wname);
   }
@@ -38,6 +45,8 @@ std::string_view World::roomAt(const Tempest::Vec3& p) {
   if(!inNeighbour(p))
     return bsp.roomAt(p);
   const auto& home=*WorldRegions::find(wname);
+  if(inAddon(p))
+    return addonBsp.roomAt(layout->addonFrame().toLocal(home.toGlobal(p)));
   return neighbourBsp.roomAt(WorldRegions::neighbour(home).toLocal(home.toGlobal(p)));
   }
 
@@ -100,6 +109,8 @@ bool World::isIndoor(const Tempest::Vec3& point) const {
   if(!inNeighbour(point))
     return bsp.windRooms.isIndoor(point);
   const auto& home=*WorldRegions::find(wname);
+  if(inAddon(point))
+    return addonBsp.windRooms.isIndoor(layout->addonFrame().toLocal(home.toGlobal(point)));
   return neighbourBsp.windRooms.isIndoor(WorldRegions::neighbour(home).toLocal(home.toGlobal(point)));
   }
 
@@ -325,15 +336,15 @@ WayPath World::wayTo(const Npc &npc, const WayPoint &end) const {
   }
 
 void World::assignRoomToGuild(std::string_view r, int32_t guildId) {
-  assignRoomToGuild(r,guildId,storyInNeighbour);
+  assignRoomToGuild(r,guildId,inNeighbour(),inAddon());
   }
 
-void World::assignRoomToGuild(std::string_view r,int32_t guildId,bool neighbour) {
+void World::assignRoomToGuild(std::string_view r,int32_t guildId,bool neighbour,bool addon) {
   auto room = std::string(r);
   for(auto& i:room)
     i = GothicText::asciiUpper(i);
 
-  if(auto rx=(neighbour ? neighbourBsp : bsp).portalAt(room)){
+  if(auto rx=(addon ? addonBsp : neighbour ? neighbourBsp : bsp).portalAt(room)){
     rx->guild=guildId;
     return;
     }
@@ -343,7 +354,7 @@ void World::assignRoomToGuild(std::string_view r,int32_t guildId,bool neighbour)
 
 int32_t World::guildOfRoom(const Tempest::Vec3& pos) {
   std::string_view tg = roomAt(pos);
-  if(auto room=(inNeighbour(pos) ? neighbourBsp : bsp).portalAt(tg)) {
+  if(auto room=(inAddon(pos) ? addonBsp : inNeighbour(pos) ? neighbourBsp : bsp).portalAt(tg)) {
     if(room->guild==int32_t(guildTraits().publicGuild)) //FIXME: proper portal implementation
       return room->guild;
     }
@@ -351,18 +362,18 @@ int32_t World::guildOfRoom(const Tempest::Vec3& pos) {
   }
 
 int32_t World::guildOfRoom(std::string_view portalName) {
-  return portalGuild(portalName,storyInNeighbour);
+  return portalGuild(portalName,inNeighbour(),inAddon());
   }
 
 int32_t World::guildOfRoom(std::string_view portalName,const Tempest::Vec3& pos) {
-  return portalGuild(portalName,inNeighbour(pos));
+  return portalGuild(portalName,inNeighbour(pos),inAddon(pos));
   }
 
-int32_t World::portalGuild(std::string_view portalName,bool neighbour) {
+int32_t World::portalGuild(std::string_view portalName,bool neighbour,bool addon) {
   size_t b = portalName.find(':');
   if(b==std::string::npos) {
     // BSP fallback returns the bare sector instead of a material name.
-    if(auto* sector=(neighbour ? neighbourBsp : bsp).portalAt(portalName))
+    if(auto* sector=(addon ? addonBsp : neighbour ? neighbourBsp : bsp).portalAt(portalName))
       return sector->guild;
     return -1;
     }
@@ -374,7 +385,7 @@ int32_t World::portalGuild(std::string_view portalName,bool neighbour) {
 
   auto name = portalName.substr(b,e-b);
 
-  if(auto* sector=(neighbour ? neighbourBsp : bsp).portalAt(name))
+  if(auto* sector=(addon ? addonBsp : neighbour ? neighbourBsp : bsp).portalAt(name))
     return sector->guild;
   return int32_t(guildTraits().none);
   }

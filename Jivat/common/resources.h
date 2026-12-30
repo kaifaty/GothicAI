@@ -10,6 +10,7 @@
 #include "engineconstants.h"
 #include "resourcetypes.h"
 #include "asset/modeltypes.h"
+#include "graphics/mesh/cliparchive.h"
 #include "utils/gthfont.h"
 #include "basestore.h"
 #include "audiodata.h"
@@ -29,7 +30,9 @@
 #include <future>
 #include <limits>
 
+#include "graphics/grass/grasslayers.h"
 #include "graphics/material.h"
+#include "graphics/skinwrinkleparams.h"
 #include "graphics/watermaterialparams.h"
 #include "sound/soundfx.h"
 #include "sound/speechloader.h"
@@ -45,6 +48,8 @@ struct GltfHeadMesh;
 class HairAsset;
 class Skeleton;
 class Animation;
+class ClipCache;
+class SkinArchive;
 class AttachBinder;
 class RenderRig;
 class RenderRigIndex;
@@ -291,6 +296,8 @@ class Resources final {
     static std::string               bodyOfVariant  (std::string_view body, int32_t variant);
     static const Animation*          loadAnimation  (std::string_view name);
     static bool                      loadAnimationData(std::string_view name, asset::ModelAnimation& out);
+    static const ClipArchive::Clip*  animationClip(std::string_view name,std::shared_ptr<ClipCache>& cache);
+    static void                      resetAnimationReads();
     static asset::MorphMesh           loadMorphData(std::string_view name);
     static bool                      prepareSoundBuffers(const std::vector<std::string_view>& names);
     static std::function<Tempest::Sound()> soundReader(std::string name);
@@ -410,6 +417,8 @@ class Resources final {
       };
     BaseIndex baseTextures, baseMeshes, baseZen, baseModels, baseFonts;
     std::shared_ptr<PackedMeshCache> packedMeshCache;
+    std::shared_ptr<SkinArchive>     skinArchive;
+    std::shared_ptr<ClipCache>       clipCache;
     std::map<std::string,std::string> packedAssetDigests;
     std::map<std::string,std::filesystem::path> contentModels;
     std::unique_ptr<RenderRigIndex> renderRigs;
@@ -545,6 +554,8 @@ class Resources final {
     ProtoMesh*            implLoadMesh(std::string_view name);
     static std::unique_ptr<PackedMesh> tryPrepareStaticMesh(std::string_view name,asset::StaticMeshSource& source,
                                                             const char* phase,const std::atomic_bool* cancelled);
+    std::unique_ptr<ProtoMesh> preparedSkin(std::string_view visual,std::string_view mesh,
+                                            std::string_view hierarchy,const Animation* anim);
     std::unique_ptr<ProtoMesh> implLoadMeshMain(std::string name, bool collision=true,
                                                  const asset::StaticMeshSource* prepared=nullptr, PackedMesh* packed=nullptr);
     bool                  replaceModelMesh(asset::ModelMesh& mesh, std::unique_ptr<Skeleton>& skeleton,

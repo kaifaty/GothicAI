@@ -1,6 +1,7 @@
 #include "pose_internal.h"
 
 #include "skeleton.h"
+#include "animationsolver.h"
 #include "animmath.h"
 #include "animsample.h"
 #include "ikmath.h"
@@ -33,7 +34,76 @@ void Pose::endSkeletonBatch() {
   mkSkeleton(pos);
   }
 
-bool Pose::update(uint64_t tickCount, bool force) {
+void Pose::releaseSamples() {
+  if(samplePins && !samplePins->empty() && blend)
+    blend->clearSampleReferences();
+  samplePins.reset();
+  }
+
+Pose::SampleState Pose::prepareSamples(const AnimationSolver* solver) {
+  // Only a pose being evaluated keeps tracks alive. Logical layers need just the index.
+  size_t kept = 0;
+  auto retain = [&](const Animation::Sequence* seq) {
+    if(seq==nullptr || (useXsomaSidecars && seq->xsoma) || !seq->data || !seq->data->streamed())
+      return true;
+    auto& pins = samplePins.ensure();
+    const auto* data = seq->data.get();
+    for(size_t i=0; i<pins.size(); ++i) {
+      if(pins[i].data!=data)
+        continue;
+      if(i>kept)
+        std::swap(pins[i],pins[kept]);
+      if(i>=kept)
+        ++kept;
+      return true;
+      }
+    auto lease = data->acquire();
+    if(!lease)
+      return false;
+    pins.push_back({data,std::move(lease)});
+    if(kept+1<pins.size())
+      std::swap(pins.back(),pins[kept]);
+    ++kept;
+    return true;
+    };
+  SampleState state;
+  for(auto& layer:lay) {
+    const auto* seq = layer.sampleSequence();
+    if(retain(seq))
+      continue;
+    const bool failed = seq->data->failed();
+    state.retry |= !failed;
+    state.fallback |= failed || seq->data->budgetBlocked();
+    }
+  if(!state.retry) {
+    retain(haltSeq);
+    for(auto& layer:lay)
+      if(isTransitionSeq(layer.seq))
+        retain(solver ? solver->solveNext(*layer.seq) : layer.seq->nextPtr);
+    }
+  if(samplePins && kept<samplePins->size()) {
+    if(blend)
+      blend->clearSampleReferences();
+    samplePins->resize(kept);
+    }
+  return state;
+  }
+
+const Animation::SampleLease* Pose::pinnedSamples(const Animation::AnimData& data) const {
+  if(samplePins)
+    for(const auto& pin:*samplePins)
+      if(pin.data==&data)
+        return &pin.lease;
+  return nullptr;
+  }
+
+Animation::SampleLease Pose::samplesFor(const Animation::AnimData& data) const {
+  if(const auto* pin = pinnedSamples(data))
+    return *pin;
+  return data.acquire();
+  }
+
+bool Pose::update(uint64_t tickCount, bool force, const AnimationSolver* solver) {
   if(stopUntil!=0 && tickCount>=stopUntil)
     endHitStop();
   const bool physActive = hasRagdollPose();
@@ -59,9 +129,32 @@ bool Pose::update(uint64_t tickCount, bool force) {
     }
 
   bool needMkSkeleton = false;
-  if(lastUpdate!=tickCount || force) {
+  const bool sample = lastUpdate!=tickCount || force;
+  const auto tracks = sample ? prepareSamples(solver) : SampleState{};
+  if(tracks.retry && !tracks.fallback) {
+    // SFX and PFX already consumed this interval. Keep the whole previous pose and
+    // evaluate all layers at their live phase once the missing tracks arrive.
+    lastUpdate = tickCount;
+    needMkSkeleton = needToUpdate; // move the held local bones with the actor
+    needToUpdate = pendingLayerPose = true;
+    } else if(sample) {
     bool hasDynamicFrame = false;
     rootNow = RootDriver();
+    if(tracks.fallback) {
+      // An unavailable track must not freeze other layers or mask a lower layer.
+      // Invalidate it first, then let every available driver reclaim its bones.
+      for(const auto& layer:lay) {
+        const auto& d = seqData(layer.sampleSequence());
+        if(!d.streamed() || pinnedSamples(d))
+          continue;
+        for(const auto idx:d.nodeIndex)
+          if(idx<numBones && bones.hasSamples[idx]!=S_None) {
+            bones.hasSamples[idx] = S_None;
+            needMkSkeleton = true;
+            }
+        }
+      }
+    const bool sampleStill = needToUpdate || needMkSkeleton;
     const bool singleLayer = lay.size()==1 && !physRet;
     if(!singleLayer && blend && blend.prepared)
       blend->clearSteadySingleLayer();
@@ -69,15 +162,13 @@ bool Pose::update(uint64_t tickCount, bool force) {
     uint64_t                   singleOrigin = 0;
     bool                       singleSampled = false;
     for(auto& i:lay) {
-      const Animation::Sequence* seq = i.seq;
-      if(0<i.comb && i.comb<=i.seq->comb.size()) {
-        if(auto sx = i.seq->comb[size_t(i.comb-1)])
-          seq = sx;
-        }
+      const auto* seq = i.sampleSequence();
 
       auto&        d         = seqData(seq);
       const size_t numFrames = d.numFrames;
-      if(numFrames==1 && !needToUpdate)
+      if(tracks.fallback && d.streamed() && !pinnedSamples(d))
+        continue;
+      if(numFrames==1 && !sampleStill)
         continue; //mobsi
 
       const bool isXsoma = useXsomaSidecars && seq->xsoma!=nullptr;
@@ -90,6 +181,13 @@ bool Pose::update(uint64_t tickCount, bool force) {
         singleSeq     = seq;
         singleOrigin  = i.sOrigin;
         singleSampled = true;
+        }
+      }
+    if(tracks.fallback && skeleton && !skeleton->rootNodes.empty()) {
+      const auto root = skeleton->rootNodes.front();
+      if(root<numBones && bones.hasSamples[root]==S_None) {
+        rootShown = RootDriver();
+        rootShift = rootCarry = Vec3();
         }
       }
     const bool rootChanged = settleRootShift(tickCount);
@@ -110,8 +208,8 @@ bool Pose::update(uint64_t tickCount, bool force) {
     const bool haltChanged = applyHalt(tickCount);
     needMkSkeleton |= haltChanged;
     lastUpdate   = tickCount;
-    needToUpdate = hasDynamicFrame || rootChanged || blendingLayerPose || haltChanged;
-    pendingLayerPose = false;
+    needToUpdate = tracks.retry || hasDynamicFrame || rootChanged || blendingLayerPose || haltChanged;
+    pendingLayerPose = tracks.retry;
     }
 
   if(needMkSkeleton || skeletonDirty || force || physActive || physRet) {
@@ -157,7 +255,9 @@ bool Pose::updateFrame(const Animation::Sequence &s, BodyState bs, uint64_t sTim
   auto&        d         = *s.data;
   const size_t idSize    = d.nodeIndex.size();
   const size_t numFrames = d.numFrames;
-  if(numFrames==0 || idSize==0 || d.samples.size()%idSize!=0)
+  const auto lease = samplesFor(d);
+  const auto samples = lease.samples;
+  if(!lease || numFrames==0 || idSize==0 || samples.size()!=numFrames*idSize)
     return false; // error
 
   now = now-sTime;
@@ -169,10 +269,10 @@ bool Pose::updateFrame(const Animation::Sequence &s, BodyState bs, uint64_t sTim
   // a clip with fewer keys than its source goes on a curve through them (animsample.h), the others on a line
   const bool  smooth  = d.sparse && AnimSample::enabled();
 
-  auto* sampleA = &d.samples[k.a*idSize];
-  auto* sampleB = &d.samples[k.b*idSize];
-  auto* before  = smooth && k.hasBefore ? &d.samples[k.before*idSize] : nullptr;
-  auto* after   = smooth && k.hasAfter  ? &d.samples[k.after *idSize] : nullptr;
+  auto* sampleA = &samples[k.a*idSize];
+  auto* sampleB = &samples[k.b*idSize];
+  auto* before  = smooth && k.hasBefore ? &samples[k.before*idSize] : nullptr;
+  auto* after   = smooth && k.hasAfter  ? &samples[k.after *idSize] : nullptr;
 
   const size_t root = (skeleton!=nullptr && !skeleton->rootNodes.empty()) ? skeleton->rootNodes[0] : 0;
   const auto   w    = smooth ? AnimSample::Weights::make(k.t) : AnimSample::Weights{};
@@ -195,7 +295,7 @@ bool Pose::updateFrame(const Animation::Sequence &s, BodyState bs, uint64_t sTim
         // the legs are on the curve: the root of the pose is as far off the body as its curve is off that line,
         // or a planted foot would slide by it. A loop's keys of the next cycle are one travel further on
         auto key = [&](size_t frame, int cycles) {
-          auto p = d.samples[frame*idSize].position;
+          auto p = samples[frame*idSize].position;
           p.x += d.moveTr.x*float(cycles);
           p.z += d.moveTr.z*float(cycles);
           return p;
@@ -644,13 +744,14 @@ bool Pose::applyHalt(uint64_t now) {
     return false;
   auto&        d      = *haltSeq->data;
   const size_t idSize = d.nodeIndex.size();
-  if(d.numFrames==0 || idSize==0 || d.samples.size()<size_t(d.numFrames)*idSize)
+  const auto lease = samplesFor(d);
+  if(!lease || d.numFrames==0 || idSize==0 || lease.samples.size()<size_t(d.numFrames)*idSize)
     return false;
   // the stand plays its own time under the weight: the body breathes
   const bool  loop = haltSeq->animCls==Animation::Loop;
   const auto  k    = AnimSample::keys(now,d.fpsRate,loop ? d.loopFrames() : d.numFrames,loop,false);
-  const auto* a    = &d.samples[k.a*idSize];
-  const auto* b    = &d.samples[k.b*idSize];
+  const auto* a    = &lease.samples[k.a*idSize];
+  const auto* b    = &lease.samples[k.b*idSize];
   const float w    = haltK*haltK*(3.f-2.f*haltK);
   for(size_t i=0; i<idSize; ++i) {
     const size_t idx = d.nodeIndex[i];

@@ -1,5 +1,6 @@
 #include "movealgo.h"
 #include "game/gamerules.h"
+#include "graphics/bodywetness.h"
 
 #include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
@@ -248,6 +249,8 @@ float MoveAlgo::waterRay(const Tempest::Vec3& pos) const {
   if(!std::isfinite(cacheW.wdepth))
     return cacheW.wdepth;
   npc.world().physic()->askWater(pos);
+  if(cacheW.wdepth-pos.y>BodyWetness::MinDepthCm)
+    npc.touchWater();
   // Feet on the bottom use the stable shoreline. A passing crest must
   // not toggle the jump key between climbing and diving.
   if(flags!=Swim && flags!=Dive)
@@ -272,6 +275,16 @@ float MoveAlgo::immersion() const {
 
 float MoveAlgo::waterLevel() const {
   return waterRay(npc.position());
+  }
+
+float MoveAlgo::wadingDepth() const {
+  // The water its last step already asked for: a standing or a dry character casts no ray.
+  if(!std::isfinite(cacheW.wdepth))
+    return 0.f;
+  const auto pos = npc.position();
+  if(std::fabs(cacheW.x-pos.x)>50.f || std::fabs(cacheW.z-pos.z)>50.f)
+    return 0.f;
+  return std::max(0.f,cacheW.wdepth-pos.y);
   }
 
 void MoveAlgo::rayMain(const Tempest::Vec3& pos) const {

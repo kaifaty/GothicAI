@@ -1,6 +1,6 @@
 # Indirect light after a source changes
 
-[Issue #3142](https://github.com/kaifaty/GothicAI/issues/3142) measures the production probe path at `3355ea0f40885cbe607b5b38fd5c17c04ecdaae1`. The [capture patch](response.patch) is for this revision only. It adds two cleared half-float targets to a screenshot and logs the current GI frame and game clock. It also holds a pointer to the standalone test lamp for a single world lifetime. Use a fresh process for every run. Never use these passes in a timing run.
+[Issue #3142](https://github.com/kaifaty/GothicAI/issues/3142) measures the production probe path at `3355ea0f40885cbe607b5b38fd5c17c04ecdaae1`. The [capture patch](response.patch) was verified on this revision and c4e92da6e below. It adds two cleared half-float targets to a screenshot and logs the current GI frame and game clock. It also holds a pointer to the standalone test lamp for a single world lifetime. Use a fresh process for every run. Never use these passes in a timing run.
 
 ## Reproduction
 
@@ -60,3 +60,30 @@ Keep the existing production settings. No missed light event, persistent torch o
 For [#3143](https://github.com/kaifaty/GothicAI/issues/3143) match clocks, masks and GI frame counts. Retain the first stable sample and compare residuals at the same steps. Allow at most one extra GI frame beyond repeat spread and one percentage point of additional steady-state coefficient of variation beyond spread, following the [baseline](../2026-12-26-gi-baseline/README.md). Sample every frame near a disputed crossing before claiming a single-frame win. Check steady brightness separately against PT. Profile only the uninstrumented builds under quiet conditions.
 
 Twelve game launches include one minimized Windows run that timed out before the first shot. All eleven valid game runs and six room runs finished. The first valid torch run logged completion in stdout and bench.log while the wrapper checked only log.txt. Verify bench.log for all runs. The Linux request was withdrawn before launch. The output contains 4369 region samples. No production renderer change or GPU timing claim is part of this study.
+
+## Matched A and C response, 30 December 2026
+
+[Issue #3143](https://github.com/kaifaty/GothicAI/issues/3143), c4e92da6ede4c7100aa75a57c0817933bd7a8f7f. No later stable sample in the qualifying regions with [C](../2026-12-30-gi-sun/README.md). This result covers sampled response only. Keep C for the narrow gap check before production integration.
+
+Apply response.patch to both builds. For C also apply [trace](../2026-12-30-gi-wait/trace.patch), [read](../2026-12-30-gi-wait/read.patch) and [integration](../2026-12-29-gi-cost/integration.patch) in order. Use the Windows setup above. Prepend `deterministic on` to each script. Run the fixed red room with lamp events, torch, extended magic2 and jump with the wait after before. For magic2 label the eight extra shots tail13 through tail41 in steps of four. Use one process per variant and scenario, A then C. No new dark or idle controls were captured. Pass the eight folders to scan.py in this order, named respA-room-gi, respC-room-gi and likewise for torch, magic and jump. [All 935 pairs](matched.csv) have identical shot names, GI frames, world clocks and regions. There were 23, 31, 32 and 11 shots respectively per variant.
+
+Use the stability band above. Count GI frames after start for the move and after moved9 for switch-off. The white1 control has different cadence, so also use each run's own median of moved7–9. For switch-off the black control is zero. For the torch count from hold5, for the spell from tail13 and for the clock jump from now. These are first stable observations, not exact crossing times.
+
+| Test and region | A frames | C frames |
+|---|---:|---:|
+| Move vs white1, narrow / wide / wall / back | 96 / 192 / 192 / 312 | 96 / 192 / 192 / 312 |
+| Move vs own endpoint, same order | 96 / 192 / 192 / 192 | 96 / 192 / 192 / 192 |
+| Off, same order | 462 / 462 / 462 / 312 | 462 / 462 / 462 / 312 |
+| Torch vs dark1, curtain / barrel / stone / beam | 24 / 24 / 24 / 48 | 24 / 24 / 24 / 48 |
+| Fireball, stone | 120 | 120 |
+| Noon to night, r1c7 | 18 | 9 |
+
+**Room.** At frame 192 after switch-off the narrow gap retains 0.022753 / 0.022688 linear Y, falling to 0.004008 / 0.003958 at frame 462. [Slow decay](https://github.com/kaifaty/GothicAI/issues/3156) remains. At moved9, C is 3.73% darker in that gap (0.081163 → 0.078135, display 94.83 → 93.19). It is brighter at start (0.144095 → 0.146325). The wide gap at moved9 changes by less than 0.01%. The [previous PT](../2026-12-28-probe-sampling/full-white.csv) used another resolution and shadow origin. [#3372](https://github.com/kaifaty/GothicAI/issues/3372) needs a matched reference to determine whether the narrow gap lost accuracy.
+
+**Torch.** The crate never settles against the original dark1. Before ignition its mean difference across base and still already measures −0.000723 in both variants. Subtract that per-region initial offset from both the hold5 excess and each off residual as a sensitivity check. Both variants then settle at 24 frames on the crate, with final absolute residual below 0.00002. Other crossings stay unchanged. This correction cannot replace a current unlit control.
+
+**Magic.** Both projectiles hit at (8261.90, 307.27, 1870.76) cm. On the stone the lamp term reaches 0.07162 at cast11 and ambient rises to 0.02453 / 0.02469 three frames later. The source still lights the scene at after7. Compare tail13 onward with the median of the last three idle1 samples, using peak ambient minus that median as the initial excess. At tail17 ambient is 0.01083 / 0.01124.
+
+**Jump.** Only r1c7 clears the signal floor in both runs. Its night residual in C at d03 is −0.000385, barely inside the 0.0004 band. The 11 cells selected in either previous jump show no later stable sample in C. Of all 48 cells, only r6c8 settles later (9 → 18 frames), below the signal floor. [#3373](https://github.com/kaifaty/GothicAI/issues/3373) tracks the reduced sensitivity and dark control drift. This does not establish a speedup.
+
+For the last three ambient samples of each series (moved7–9 for the room, excluding its decaying off tail), the largest increase in population coefficient of variation across the measured regions was under 0.02 percentage points. One pair per scenario limits repeatability. Sparse measurements can miss a single-frame regression.

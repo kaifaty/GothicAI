@@ -2,6 +2,9 @@
 
 #extension GL_ARB_separate_shader_objects : enable
 #extension GL_EXT_control_flow_attributes : enable
+#extension GL_GOOGLE_include_directive : enable
+
+#include "../antialiasing/temporal_common.glsl"
 
 // Our own temporal upscale (graphics plan 1g; reports/render-features/2026-11-05-upscale/step-1g-1-taau.md): what
 // every output pixel of one input texel shares, once per input texel instead of once per output pixel
@@ -27,7 +30,8 @@ layout(push_constant, std430) uniform Push {
   float depthTol;  // a history nearer than the point by more than this share of its depth hid it; 0: no test
   float boxDecay;  // temporal memory of the colour box on clean static texels (0: current 3x3 only)
   float boxMotion; // input pixels a frame from which temporal box memory is dropped to 0
-  float pad0, pad1, pad2;
+  float pad0;
+  vec2  jitter;    // this frame's offset, input pixels: the picture is moved by +jitter
   } push;
 
 layout(binding = 0) uniform sampler2D depth;
@@ -37,6 +41,7 @@ layout(binding = 3) uniform sampler2D depthPrev;  // outAux of the previous fram
 layout(binding = 4) uniform sampler2D boxMidPrev; // outBoxMid of the previous frame
 layout(binding = 5) uniform sampler2D boxExtPrev; // outBoxExt of the previous frame
 layout(binding = 6) uniform sampler2D foliage;    // taau_foliage.frag: 1: leaves, needles or grass
+layout(binding = 7) uniform sampler2D history;    // of the output's size, bilinear
 
 layout(location = 0) out vec4 outBoxMid; // the box's centre, YCoCg; a: motion x
 layout(location = 1) out vec4 outBoxExt; // the box's half extent, YCoCg; a: motion y
@@ -45,12 +50,6 @@ layout(location = 3) out vec2 outFlags;  // r: hidden; g: the edge
 
 const float DynTol   = 0.05; // the tolerance of a point that moves by itself: its depth a frame ago is not known
 const float BorrowPx = 0.5;  // input pixels between the borrowed motion and the texel's own from which it is another's
-
-vec3 rgb2ycocg(vec3 c) {
-  return vec3( 0.25*c.r + 0.5*c.g + 0.25*c.b,
-               0.5 *c.r           - 0.5 *c.b,
-              -0.25*c.r + 0.5*c.g - 0.25*c.b);
-  }
 
 void main() {
   const ivec2 size = textureSize(depth, 0);
@@ -160,12 +159,22 @@ void main() {
   // Temporal colour-box envelope on clean static texels: sub-texel needles that miss all 3x3 input taps on a
   // jitter phase keep the previous frame's decayed bounds so history is not falsely reset, while motion,
   // disocclusion, borrowed edges and pixels just vacated by a moving object drop decay to 0 immediately.
-  const float edgeFlag = max(borrowed, max(beside, prevMoved));
+  float edgeFlag = max(borrowed, max(beside, prevMoved));
   if(push.boxDecay>0.0 && prev.w>0.0) {
     const float speedIn   = length(mv*vec2(size));
-    const float stillPrep = (1.0 - clamp(speedIn/max(push.boxMotion, 1e-4), 0.0, 1.0))
-                           *(1.0 - max(hidden, edgeFlag));
-    const float decay     = push.boxDecay*stillPrep;
+    const float still     = 1.0 - clamp(speedIn/max(push.boxMotion, 1e-4), 0.0, 1.0);
+    if(still>0.0 && max(hidden, edgeFlag)<1.0) {
+      // Light that a shadow has just covered, or a shadow that has gone: as an edge, the resolve holds nothing there
+      const vec2 px   = 1.0/vec2(size);
+      const vec2 hUv  = (vec2(pix) + 0.5 - push.jitter)*px + mv;
+      const vec3 tap[5] = vec3[5](textureLod(history, hUv, 0).rgb,
+                                  textureLod(history, hUv + vec2(px.x,0), 0).rgb,
+                                  textureLod(history, hUv - vec2(px.x,0), 0).rgb,
+                                  textureLod(history, hUv + vec2(0,px.y), 0).rgb,
+                                  textureLod(history, hUv - vec2(0,px.y), 0).rgb);
+      edgeFlag = max(edgeFlag, still*historyApart(0.5*(vMax + vMin), 0.5*(vMax - vMin), tap));
+      }
+    const float decay     = push.boxDecay*still*(1.0 - max(hidden, edgeFlag));
     const vec2  hp        = ((vec2(pix) + 0.5)/vec2(size) + mv)*vec2(size) - 0.5;
     if(decay>0.0 && all(greaterThanEqual(hp, vec2(-0.5))) && all(lessThan(hp, vec2(size) - 0.5))) {
       const ivec2 hpI  = clamp(ivec2(floor(hp + 0.5)), ivec2(0), size - 1);

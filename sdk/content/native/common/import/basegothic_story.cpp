@@ -895,6 +895,11 @@ hooks.register("world.enter", function(ctx)
   end
 
   if stem == "ADDONWORLD" then
+    if ctx.first_time then
+      world.transaction(function(tx)
+        tx:set_flag("ENTERED_ADDONWORLD", yesVal)
+      end)
+    end
     local chapter = query.flag("KAPITEL")
     if chapter <= 0 then
       chapter = ctx.chapter or 1

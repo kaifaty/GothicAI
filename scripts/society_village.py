@@ -112,6 +112,14 @@ def main():
                         default="current", help="paired replays the original three-seed #2773 protocol")
     parser.add_argument("--hearth", choices=("control", "cook"), help="experimental override")
     parser.add_argument("--pantry", choices=("control", "solo"), help="experimental override")
+    parser.add_argument("--depletion-work", action="store_true", help="scale field output by depletion")
+    parser.add_argument("--pack-meals", action="store_true", help="plan a two-portion purchase before a shift")
+    parser.add_argument("--portion-kcal", type=int, choices=(1000, 1200, 1500, 1800, 2000), help="energy per full portion")
+    parser.add_argument("--satiety-percent", type=int, choices=(100, 110, 120, 150, 180, 200), help="appetite duration relative to v11")
+    parser.add_argument("--product-meals", action="store_true", help="use measured energy for purchased products")
+    parser.add_argument("--single-portion", action="store_true", help="offer one takeaway portion when a pair is unavailable")
+    parser.add_argument("--energy-plan", choices=("off", "meal", "load", "both"), help="consider energy when choosing meals or workload")
+    parser.add_argument("--meal-plan", choices=("off", "early"), help="remember meal trips before critical hunger")
     parser.add_argument("--counter", choices=("off", "solo", "relay", "daily", "weekly", "rotate"), help="assigned village counter override")
     parser.add_argument("--demand-plan", choices=("shelf", "history"), help="compare shelf and local demand planning")
     exports = parser.add_mutually_exclusive_group()
@@ -135,10 +143,20 @@ def main():
     if args.skilled_shift and not args.field_shift:
         parser.error("--skilled-shift requires --field-shift")
     if args.profile != "experimental" and (
-            args.hearth or args.pantry or args.counter or args.delivery or args.field_shift or args.export_market or
-            args.demand_plan or args.export_policy or args.mentoring or args.local_offers):
+            args.hearth or args.pantry or args.meal_plan or args.counter or args.delivery or args.field_shift or args.export_market or
+            args.demand_plan or args.export_policy or args.mentoring or args.local_offers or args.depletion_work or
+            args.energy_plan or args.pack_meals or args.single_portion or
+            args.portion_kcal or args.satiety_percent or args.product_meals):
         parser.error("only --profile experimental accepts overrides")
+    if args.satiety_percent and (not args.portion_kcal or args.satiety_percent*10 > args.portion_kcal):
+        parser.error("--satiety-percent requires --portion-kcal and cannot exceed its relative size")
+    if args.product_meals and args.shift_pay in ("mixed", "food"):
+        parser.error("--product-meals does not support in-kind shift pay")
+    if args.pack_meals and args.single_portion:
+        parser.error("--pack-meals requires two-portion offers")
     inherit_shift = not (args.delivery or args.field_shift or args.export_market)
+    if args.depletion_work and args.field_shift and not args.skilled_shift:
+        parser.error("--depletion-work requires skilled shifts or delivery")
     if args.mentoring and not (inherit_shift or args.skilled_shift):
         parser.error("--mentoring requires inherited or explicit skilled field shifts")
     if args.mentoring and args.shift_pay in ("mixed", "food"):
@@ -150,6 +168,12 @@ def main():
         parser.error("paired requires seed 1, 41 or 73")
     seeds = SEEDS if paired else VILLAGE_SEEDS
     options = [] if paired else ["--access"]
+    if args.depletion_work:
+        options.append("--depletion-work")
+    if args.pack_meals:
+        options.append("--pack-meals")
+    if args.single_portion:
+        options.append("--single-portion")
     rules = {}
     offers = None
     if args.profile in ("current", "experimental"):
@@ -202,6 +226,24 @@ def main():
                         labor.extend(["--shift-pay", args.shift_pay])
                     seller = "R_00006#0" if counter != "off" else None
                     shop = ["--civic-seller", seller, "--counter", counter] if seller else []
+                    meal_plan = args.meal_plan or ("early" if rules and layout == "assigned" else "off")
+                    energy = (args.energy_plan or ("meal" if layout == "assigned" else "load")) if rules else "off"
+                    # Explicit calories replay a uniform trial unless products are requested.
+                    kcal, satiety = (1800, 120) if layout == "assigned" else (2000, 150)
+                    if not rules or args.portion_kcal:
+                        kcal, satiety = args.portion_kcal or 1000, args.satiety_percent or 100
+                    products = args.product_meals or (bool(rules) and not args.portion_kcal and
+                                                      args.shift_pay not in ("mixed", "food"))
+                    if kcal != 1000:
+                        shop.extend(["--portion-kcal", str(kcal)])
+                    if satiety != 100:
+                        shop.extend(["--satiety-percent", str(satiety)])
+                    if products:
+                        shop.append("--product-meals")
+                    if energy != "off":
+                        shop.extend(["--energy-plan", energy])
+                    if meal_plan == "early":
+                        shop.extend(["--meal-trip", "early"])
                     subprocess.run([args.runner.resolve(), "--world", folder / "world.json", "--config",
                                     folder / "config.json", "--policy", "teacher", "--seed", str(seed),
                                     "--days", str(args.days), "--summary-only", "--flows", *options, *labor, *shop, "--out", folder],
@@ -217,10 +259,21 @@ def main():
                                         result.setdefault(key, 0)
                             result.update(profile=args.profile, hearth=rules.get("hearth", "off"),
                                           pantry=rules.get("pantry", "off"), counter=counter, civic_seller=seller,
-                                          meal_aid=False, export_market=export_policy != "closed",
+                                          meal_aid=False, meal_plan=meal_plan, export_market=export_policy != "closed",
                                           export_policy=export_policy, field_shift=shift,
                                           skilled_shift=skilled, demand_plan=plan,
                                           shift_pay=args.shift_pay or ("bid" if shift else "delivery"))
+                            if args.depletion_work:
+                                result["depletion_work"] = True
+                            if args.pack_meals:
+                                result["pack_meals"] = True
+                            if args.single_portion:
+                                result["single_portion"] = True
+                            if rules:
+                                result["energy_plan"] = energy
+                                result["portion_kcal"] = kcal
+                                result["satiety_percent"] = satiety
+                                result["product_meals"] = products
                             if args.mentoring:
                                 result["mentoring"] = skilled
                             if offers:

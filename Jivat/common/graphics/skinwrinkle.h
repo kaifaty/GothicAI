@@ -7,26 +7,19 @@
 #include <cstdlib>
 #include <string_view>
 
+#include "skinwrinkleparams.h"
+
 // Dynamic facial wrinkle maps in the skin G-buffer shader
 // (reports/render-features/2026-12-01-skin-wrinkles/README.md).
 // Paired with shader/materials/skin_wrinkle.glsl and FaceRig::wrinkleWeights().
 // Switch: JIVAT_WRINKLE_MAPS=0 turns off dynamic wrinkle blending (default on).
 namespace SkinWrinkle {
 
-constexpr float DefaultStrength = 1.0f;
 constexpr float MaxStrength     = 2.0f;
-constexpr float DefaultCavity   = 0.15f;
 constexpr float MaxCavity       = 0.5f;
 constexpr uint32_t WeightBits   = 7u;
 constexpr uint32_t WeightMask   = (1u << WeightBits) - 1u; // 127
 constexpr uint32_t ReservedMask = 0xF0000000u; // bits 28..31 stay 0 (never collide with BoughJointTag/CanopyVertexNormal)
-
-struct Params final {
-  bool  on       = false;
-  float strength = DefaultStrength; // (0..2]: normal blend scale
-  float cavity   = DefaultCavity;   // [0..0.5]: crease micro-occlusion / subtle albedo darkening
-  bool  operator==(const Params&) const = default;
-  };
 
 inline bool& enabledSwitch() {
   static bool on = [] {

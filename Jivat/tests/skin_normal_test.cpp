@@ -4,6 +4,7 @@
 // their nodes' rest positions (our MDM writer) not spoiling the fit, and a node that fits no rigid frame keeping the
 // rest normal. The random normals cover both hemispheres, so the octahedral fold is checked too. CPU only: no
 // device, no game data.
+#include "graphics/bodywetness.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 
 #include <algorithm>
@@ -72,8 +73,32 @@ bool close(asset::Vec3 a, asset::Vec3 b, float eps) {
 using Key = std::tuple<float,float,float>;
 }
 
+// graphics/bodywetness.h: the edge of the water on the body, drying by time, the word of a dry character.
+static void testBodyWetness() {
+  using namespace BodyWetness;
+  State wade;
+  step(wade,1.f,0.f);
+  require(pack(wade.amount,wade.line)==0, "a dry character has the word 0");
+  for(int i=0; i<60; ++i)
+    step(wade,1.f/60.f,95.f);
+  require(wade.amount==1.f && wade.line==95.f && head(wade)==0.f, "wading wets up to the water, not the head");
+  require(pack(wade.amount,wade.line)==((255u<<8u)|95u), "the word holds the amount and the edge");
+  State often = wade, rare = wade;
+  for(int i=0; i<300; ++i)
+    step(often,0.1f,0.f);
+  step(rare,30.f,0.f);
+  require(std::abs(often.amount-rare.amount)<1e-3f && rare.amount>0.4f && rare.amount<0.6f && rare.line==95.f,
+          "drying goes by the time that passed, the edge stays");
+  step(rare,DrySec,0.f);
+  require(pack(rare.amount,rare.line)==0, "it dries completely");
+  State dive;
+  step(dive,1.f,WholeBody);
+  require(head(dive)==1.f, "diving wets the head");
+  }
+
 int main() {
   try {
+    testBodyWetness();
     std::mt19937 rng(7);
     std::uniform_real_distribution<float> u(-1.f, 1.f);
     auto randomUnit = [&]() {
@@ -139,6 +164,10 @@ int main() {
     mesh.sub_meshes.push_back(sub);
     mesh.bbox = {{-100, -100, -100}, {100, 200, 100}};
 
+    float sole = mesh.positions[0].y;
+    for(auto& p:mesh.positions)
+      sole = std::min(sole,p.y);
+
     PackedMesh packed(skin);
     size_t posed = 0, legacy = 0;
     for(auto& vx:packed.verticesA) {
@@ -153,7 +182,8 @@ int main() {
         ++legacy;
         continue;
         }
-      require(vx.color==0u, "a vertex of fitted nodes must carry its normal in the bones' frames");
+      require(vx.color<=0xFFFFu, "a vertex of fitted nodes must carry its normal in the bones' frames");
+      require(std::abs(float(vx.color)*0.01f-(mesh.positions[src].y-sole))<0.01f, "the height in the rest pose is wrong");
       for(int r=0; r<4; ++r) {
         if(vx.weights[r]<=0.f)
           continue;
