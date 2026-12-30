@@ -126,6 +126,7 @@ struct Object {
   uint16_t               cmdId               = uint16_t(-1);
   uint16_t               impostorShadowCmd   = uint16_t(-1);
   uint16_t               pagedMainCmdId      = uint16_t(-1);
+  uint16_t               bodyWet             = 0;     // BodyWetness::pack
   uint16_t               treeFade            = 0;     // ...the fade its sphere is grown by now (preFrameUpdateTrees)
 
   // 1-byte aligned

@@ -158,6 +158,7 @@ class MoveAlgo final {
     // How much of the body is under water [0..1].
     float   immersion() const;
     float   waterLevel() const; // over the feet, cm
+    float   wadingDepth() const; // from the soles up to the water, as its last step found it, cm
     float   falldownHeight()  const;
     bool    canFlyOverWater() const;
     bool    canFallByGravity() const;

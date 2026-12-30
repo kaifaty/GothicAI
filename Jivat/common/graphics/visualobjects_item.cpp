@@ -315,6 +315,17 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
     }
   }
 
+void VisualObjects::Item::setBodyWet(uint16_t wet) {
+  if(owner==nullptr)
+    return;
+  auto& obj = owner->objects[id];
+  if(obj.bodyWet==wet || obj.type==DrawCommands::Landscape || obj.strandMeshlets>0 || obj.tree)
+    return;
+  obj.bodyWet = wet;
+  const float fatness = withBodyWet(obj.fatness*0.5f,wet);
+  obj.objInstance.set(&fatness, offsetof(InstanceDesc,fatness), sizeof(fatness));
+  }
+
 void VisualObjects::Item::setWrinkles(const Tempest::Vec4& weights) {
   if(owner==nullptr)
     return;

@@ -111,6 +111,13 @@ layout(location = 6) out flat uint wrinkleOut;
 #else
 layout(location = 6) out flat uint wrinkleOut[];
 #endif
+#include "body_wetness.glsl"
+#if defined(GL_VERTEX_SHADER)
+layout(location = 12) out float bodyWetOut;
+#else
+layout(location = 12) out float bodyWetOut[];
+#endif
+float bodyWetVx = 0.0; // of the vertex processed last
 uint instanceWrinkles(uint instanceId, uint bucketId) {
 #if (MESH_TYPE==T_OBJ)
   return (bucket[bucketId].flags & BK_WRINKLE)!=0u ? instanceMem[instanceId*16u+13u] : 0u;
@@ -367,6 +374,15 @@ vec4  processVertex(out Varyings var, uint instanceOffset, const uint meshletId,
 #else
   const Vertex vert = pullVertex(bucketId, vboOffset);
 #endif
+#if defined(MAT_WRINKLE)
+  if((bucket[bucketId].flags & (BK_HAIR | BK_STRAND | BK_EYE))==0u) {
+#if (MESH_TYPE==T_SKINING)
+    bodyWetVx = bodyWetAt(instanceMem[instanceOffset*16u+12u] & 0xFFFFu, vert.color);
+#else
+    bodyWetVx = bodyWetAt(instanceMem[instanceOffset*16u+12u] & 0xFFFFu, 0u);
+#endif
+    }
+#endif
 #if defined(VIRTUAL_SHADOW)
   return processVertexVsm(var, vert, bucketId, instanceOffset, vboOffset, laneID);
 #else
@@ -408,6 +424,9 @@ void vertexShader(const uvec4 task, const uint materialRef) {
 #if defined(MAT_VARYINGS)
   shOut       = var;
 #endif
+#if defined(MAT_WRINKLE)
+  bodyWetOut  = bodyWetVx;
+#endif
 #if defined(TREE_BOUGH_JOINT) && defined(DEPTH_ONLY)
   boughBandOut = boughBandShadow(instanceId, bucketId, var.pos, boughBandCellOut);
 #endif
@@ -442,6 +461,9 @@ void meshShader(const uvec4 task, const uint materialRef) {
 #endif
     vec4 pos = processVertex(var, instanceId, meshletId, bucketId, laneID);
     gl_MeshVerticesEXT[laneID].gl_Position = pos;
+#if defined(MAT_WRINKLE)
+    bodyWetOut[laneID] = bodyWetVx;
+#endif
 #if defined(TREE_BOUGH_JOINT) && defined(DEPTH_ONLY)
     vec2 bandCell;
     boughBandOut[laneID] = boughBandShadow(instanceId, bucketId, var.pos, bandCell);

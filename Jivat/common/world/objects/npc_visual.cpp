@@ -676,6 +676,18 @@ bool Npc::isInWater() const {
   return mvAlgo.isInWater();
   }
 
+Tempest::Vec2 Npc::bodyWetness() const {
+  return visual.wetness();
+  }
+
+void Npc::touchWater() {
+  visual.touchWater(owner.tickCount());
+  }
+
+float Npc::wadingDepth() const {
+  return mvAlgo.wadingDepth();
+  }
+
 float Npc::waterImmersion() const {
   return mvAlgo.immersion();
   }
