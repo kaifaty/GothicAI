@@ -109,7 +109,7 @@ Extras sceneExtras(zenkit::World& world, const std::string& name, Catalog& catal
         if(preset!=presets.end()) {
           out.Key("lensFlareIndex"); out.Uint(preset->second);
           }
-        else if(catalog.files.find("LENSFLARE.ZEN"))
+        else
           catalog.loss("flareBinding",placement(key),"missing flare preset: "+flare);
         }
       if(camera) {

@@ -7,6 +7,7 @@
 #include "videodata.h"
 
 #include <set>
+#include <regex>
 #include <charconv>
 #include <zenkit/Stream.hh>
 
@@ -138,12 +139,14 @@ void outputLocations(Catalog& catalog) {
     try {
       const auto script=field(file,"FILE   { ");
       const auto call=field(symbol,"SYMBOL { ");
-      const auto first=call.find('"');
-      const auto last=call.find('"',first+1);
-      require(first!=std::string::npos && last!=std::string::npos && last>first+1 &&
-              upper(call.substr(0,first)).find("AI_OUTPUT(")!=std::string::npos,
-              "expected literal output call");
-      const auto target=upper(call.substr(first+1,last-first-1));
+      // Source formatting survives compilation. Match the call before its
+      // optional trailing comment, which can contain unrelated quoted text.
+      static const std::regex output(
+          R"ou(^\s*AI_Output\s*\(\s*\w+\s*,\s*\w+\s*,\s*"([^"]+)"\s*\))ou",
+          std::regex_constants::icase);
+      std::smatch match;
+      require(std::regex_search(call,match,output),"expected literal output call");
+      const auto target=upper(match[1].str());
       rapidjson::StringBuffer buf;
       Writer out(buf);
       out.StartObject();
