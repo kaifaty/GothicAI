@@ -28,6 +28,7 @@
 #include <Tempest/MemReader>
 #include <Tempest/MemWriter>
 #include <Tempest/Pixmap>
+#include <Tempest/SoundDevice>
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 
@@ -2900,6 +2901,49 @@ void testWaterSound() {
   std::printf("water sound: %.2f us for %zu patches (%.1f)\n", us, many.size(), double(sum));
   }
 
+// The voices of the water loop by themselves: they must stop with the world and go on with it.
+void testWaterSoundPause() {
+#if defined(_WIN32)
+  _putenv_s("TEMPEST_AUDIO_LOOPBACK", "48000");
+#else
+  setenv("TEMPEST_AUDIO_LOOPBACK", "48000", 1);
+#endif
+  const std::array<WaterMap::Cell, 1> dry;
+  const auto rivers = std::make_shared<const RiverStateLoad>(WaterMap::build(dry), WaterMap::Cache{}, true);
+  Tempest::SoundDevice device;
+  const auto rendered = [] {
+    std::vector<int16_t> pcm(2 * 9600);
+    CHECK(Tempest::SoundDevice::renderLoopback(pcm.data(), pcm.size() / 2));
+    int most = 0;
+    for(size_t i = pcm.size() / 2; i < pcm.size(); ++i) // the first half may still fade
+      most = std::max(most, std::abs(int(pcm[i])));
+    return most;
+    };
+
+  WaterSound water;
+  water.setRivers(rivers);
+  water.update();
+  CHECK(water.ready());
+  water.setFalls({WaterSound::fall({500, 0, 0}, 400, 900)});
+  WaterSoundNames names;
+  names.fall = "TEST_LOOP_100MS.WAV";
+  uint64_t   now  = 1000;
+  const auto tick = [&] {
+    for(int i = 0; i < 60; ++i, now += 16)
+      water.tick(names, {}, now, true, [&](const Tempest::Sound& s) { return device.load(s); },
+                 [](const Tempest::Vec3&) { return 0.f; });
+    };
+  tick();
+  const int before = rendered();
+  water.setPaused(true);
+  const int paused = rendered();
+  water.setPaused(false);
+  tick();
+  const int after = rendered();
+  std::printf("water sound: loudest sample %d, paused %d, again %d\n", before, paused, after);
+  CHECK(before > 300 && paused <= 2 && after > 300); // the mixer dithers its last bit
+  }
+
 int main() {
   g_allocTracker.active = false;
 
@@ -2929,6 +2973,7 @@ int main() {
     CHECK(gothic.isStandaloneGame());
 
     testWaterSound();
+    testWaterSoundPause();
     testSoundOcclusion();
     testRestingSoundCastsNoRay(gothic);
     testFreeSlotAndTickSlot(gothic);

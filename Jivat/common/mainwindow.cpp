@@ -1124,6 +1124,8 @@ std::optional<uint64_t> MainWindow::tick() {
     }
 
   video.tick();
+  if(auto* world = Gothic::inst().world(); world!=nullptr)
+    world->sound()->setPaused(video.isActive() || Gothic::inst().isPause());
   if(video.isActive())
     return 0;
 

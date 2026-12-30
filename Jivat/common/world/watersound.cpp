@@ -202,6 +202,19 @@ void WaterSound::tick(const WaterSoundNames& names, const Vec3& listener, uint64
     }
   }
 
+void WaterSound::setPaused(bool p) {
+  if(paused == p)
+    return;
+  paused = p;
+  for(auto& c : channels) {
+    if(c.voice.isEmpty())
+      continue;
+    if(paused)
+      c.voice.pause(); else
+      c.voice.play();
+    }
+  }
+
 void WaterSound::setLowPass(float gain, float gainHigh) {
   if(gain == lowGain && gainHigh == lowHigh)
     return;

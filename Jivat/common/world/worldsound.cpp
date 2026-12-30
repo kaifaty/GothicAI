@@ -653,6 +653,11 @@ void WorldSound::setRivers(std::shared_ptr<const RiverStateLoad> state) {
   water->setRivers(std::move(state));
   }
 
+void WorldSound::setPaused(bool paused) {
+  if(water!=nullptr)
+    water->setPaused(paused);
+  }
+
 void WorldSound::tickWater(uint64_t now) {
   if(water==nullptr)
     return;

@@ -57,6 +57,8 @@ class WaterSound final {
     // Fades to silence when it is not enabled.
     void tick(const WaterSoundNames& names, const Tempest::Vec3& listener, uint64_t now, bool enabled, const Load& load,
               const Occlusion& occlusion);
+    // The voices loop, so they stop with the world: tick() does not come then.
+    void setPaused(bool paused);
     // Under water: see WorldSound.
     void setLowPass(float gain, float gainHigh);
 
@@ -81,5 +83,5 @@ class WaterSound final {
     uint64_t                              last = 0;
     uint32_t                              version = 0;
     size_t                                turn = 0;
-    bool                                  gathered = false, loaded = false;
+    bool                                  gathered = false, loaded = false, paused = false;
   };

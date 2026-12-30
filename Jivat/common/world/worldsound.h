@@ -55,6 +55,8 @@ class WorldSound final {
     void    tick(Npc& player);
     // Rivers and falls sound by themselves from now on, once their state is there.
     void    setRivers(std::shared_ptr<const RiverStateLoad> state);
+    // The world stands still: a menu, a video.
+    void    setPaused(bool paused);
     bool    execTriggerEvent(const TriggerEvent& e);
 
     bool    isInListenerRange(const Tempest::Vec3& pos, float sndRgn) const;
