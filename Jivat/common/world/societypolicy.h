@@ -1,7 +1,11 @@
 #pragma once
 
-#include "nets/smallnet.h"
+#include "nets/socnet.h"
 #include "society/society.h"
+
+#include <cstddef>
+#include <filesystem>
+#include <vector>
 
 class Serialize;
 
@@ -13,9 +17,8 @@ class SocietyPolicy final {
     void restoreState(Serialize& save);
 
   private:
-    static constexpr size_t Hidden = 128;
-    const size_t menuSize;
-    uint64_t weightsHash = 14695981039346656037ull;
-    SmallNet::Linear input, memory, option;
-    std::vector<std::vector<float>> hidden;
+    SmallNet::SocNet            net;
+    SmallNet::SocNet::Workspace ws;
+    size_t                      actorCount = 0;
+    std::vector<float>          hidden;
   };

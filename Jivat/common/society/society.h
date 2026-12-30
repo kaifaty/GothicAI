@@ -773,11 +773,14 @@ struct DecisionBatch {
   void   clear() { npc.clear(); cause.clear(); count.clear(); menu.clear(); mask.clear(); own.clear(); options.clear(); }
   };
 
-constexpr uint32_t FeatureVersion = 1;
+constexpr uint32_t FeatureVersion = 2;
 
 struct FeatureLayout {
   size_t                   stride = MenuSize;
-  std::vector<std::string> own, options; // names in tensor order, including columns from the world's config
+  size_t                   selfDim = 0;    // prefix of own[]: x_self
+  size_t                   ctxDim = 0;     // middle slice of own[]: x_ctx
+  size_t                   personaDim = 0; // suffix of own[]: x_persona (scales.size())
+  std::vector<std::string> own, options;   // selfDim + ctxDim + personaDim == own.size()
   };
 
 FeatureLayout featureLayout(const World& world);
@@ -929,6 +932,7 @@ struct State {
   std::vector<uint8_t>  routineWait;   // 1: doing a kind's state at its entry's point, every place full of the routine's
                                        // users; it takes one as it goes free
   std::vector<SimTime>  forecastFor;   // the start of the anchor entry a forecast decision was asked for, NoSimTime none
+  std::vector<SimTime>  lastDecisionAt;// per-NPC time of the last settled decision, NoSimTime when none yet
   std::vector<uint32_t> asked;         // NPCs with `want`, in the order asked
   DecisionBatch         batch;         // the rows handed out and not answered yet
   uint64_t              decisions = 0;

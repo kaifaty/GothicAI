@@ -111,9 +111,11 @@ def _sync_intent_index(chronicle: Chronicle) -> _IntentIndex:
                 idx.dishonest_by_npc.setdefault(npc, []).append(f)
             deal = f.get("deal")
             if isinstance(deal, (str, int)):
-                for h in f.get("how", ()):
-                    if isinstance(h, str):
-                        idx.broken.add((deal, h))
+                how = f.get("how")
+                if isinstance(how, (list, tuple, set)):
+                    for h in how:
+                        if isinstance(h, str):
+                            idx.broken.add((deal, h))
     idx.seq = head
     return idx
 

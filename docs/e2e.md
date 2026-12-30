@@ -590,6 +590,10 @@ One live run: 4 success, 2 failure, 2 surveillance, 8 queries; corpuscle
 
 ## Standalone island
 
+The Linux checker ignores only two failed probes on literal parent directories of the run root. Path canonicalization can return `EINVAL` from `readlink` on a non-link, and recursive directory creation can return `EEXIST` from `mkdir`. File opens (including failures), successful calls and sibling paths still count.
+
+On Linux without a display, set `TEMPEST_OFFSCREEN=1` and match `TEMPEST_WINDOW_SIZE=640x480` with `--size 640x480`. Pass the queue's `GQ_OFFSCREEN_FPS` through the clean environment. This caps real rendering speed without changing the scripted 60 Hz simulation or the 15 Hz recording with `--capture-every 2`. Outside the queue, leave the variable unset for uncapped capture. The desktop launcher still requires a display.
+
 For Windows isolation use the default build with `TEMPEST_BUILD_DLSS=OFF`.
 The runner rejects SDK builds before starting ETW or the program (exit 76).
 It checks the CMake cache or, for a staged copy without a cache, the bundled

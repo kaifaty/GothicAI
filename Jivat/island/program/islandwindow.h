@@ -24,6 +24,7 @@
 #include <Tempest/Swapchain>
 #include <Tempest/Window>
 
+#include <chrono>
 #include <vector>
 
 namespace island {
@@ -89,6 +90,8 @@ class Window final : public Tempest::Window {
     uint32_t             frameW   = 0, frameH = 0;
     uint64_t             started  = 0;  // the clock at the first frame
     uint64_t             lastFrame = 0;
+    std::chrono::microseconds frameInterval{0};
+    std::chrono::steady_clock::time_point nextFrame{};
     std::vector<uint32_t> frameMs;      // the time between frames, for the report at the end
     ChunkId              chunk;
     bool                 inAir    = false;

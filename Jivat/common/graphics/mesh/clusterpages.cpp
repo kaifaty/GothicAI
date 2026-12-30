@@ -2,11 +2,11 @@
 #include "clustervoxels.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
-#include <map>
 #include <numeric>
 #include <stdexcept>
 
@@ -205,6 +205,7 @@ uint32_t morton3D(const ClusterLod::Point& p, const ClusterLod::Point& bmin, con
 
 struct EncodedCluster {
   uint32_t              globalClusterIndex = 0;
+  uint32_t              morton             = 0;
   ClusterLod::Cluster   source {};
   InPageCluster         header {};
   std::vector<uint32_t> vertexWords;
@@ -214,6 +215,25 @@ struct EncodedCluster {
     return (vertexWords.size() + indexWords.size()) * sizeof(uint32_t);
     }
   };
+
+uint32_t encodeOctUnit(double x, double y, double z) {
+  const double l1 = std::fabs(x) + std::fabs(y) + std::fabs(z);
+  double ox = x / l1;
+  double oy = y / l1;
+  if(z < 0.0) {
+    const double sx = ox >= 0.0 ? 1.0 : -1.0;
+    const double sy = oy >= 0.0 ? 1.0 : -1.0;
+    const double nx = (1.0 - std::fabs(oy)) * sx;
+    const double ny = (1.0 - std::fabs(ox)) * sy;
+    ox = nx;
+    oy = ny;
+    }
+  const double ux = std::clamp(ox * 0.5 + 0.5, 0.0, 1.0);
+  const double uy = std::clamp(oy * 0.5 + 0.5, 0.0, 1.0);
+  const uint32_t qx = uint32_t(std::min(double(OctMax), std::floor(ux * double(OctMax) + 0.5)));
+  const uint32_t qy = uint32_t(std::min(double(OctMax), std::floor(uy * double(OctMax) + 0.5)));
+  return (qx & OctMax) | ((qy & OctMax) << OctBits);
+  }
 
 EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t clusterIdx,
                                 float posStep, float uvStep,
@@ -230,11 +250,11 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
 
   // Order local vertices along the cluster's longest quantized axis (sweep-line order)
   // so every triangle's vertex index span stays narrow (~8-14 -> 4-bit deltas instead of 6-bit).
-  std::vector<ClusterLod::Vertex> rawVerts(c.vertexCount);
-  std::vector<ClusterLod::Point>  rawSmooth(c.vertexCount);
-  std::vector<ClusterLod::Skin>   rawSkin(c.vertexCount);
-  std::vector<float>              rawWindPad(c.vertexCount, 0.f);
-  std::vector<std::array<int32_t, 3>> rawQPos(c.vertexCount);
+  std::array<ClusterLod::Vertex, ClusterLod::MaxVertices> rawVerts{};
+  std::array<ClusterLod::Point, ClusterLod::MaxVertices>  rawSmooth{};
+  std::array<ClusterLod::Skin, ClusterLod::MaxVertices>   rawSkin{};
+  std::array<float, ClusterLod::MaxVertices>              rawWindPad{};
+  std::array<std::array<int32_t, 3>, ClusterLod::MaxVertices> rawQPos{};
   int32_t rawMinQ[3] = {std::numeric_limits<int32_t>::max(), std::numeric_limits<int32_t>::max(),
                         std::numeric_limits<int32_t>::max()};
   int32_t rawMaxQ[3] = {std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::min(),
@@ -271,33 +291,39 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
     if(spans[a] != spans[b]) return spans[a] > spans[b];
     return a < b;
     });
-  std::vector<uint8_t> perm(c.vertexCount);
-  std::iota(perm.begin(), perm.end(), uint8_t(0));
-  std::sort(perm.begin(), perm.end(), [&](uint8_t a, uint8_t b) {
+  std::array<uint8_t, ClusterLod::MaxVertices> perm{};
+  std::iota(perm.begin(), perm.begin() + ptrdiff_t(c.vertexCount), uint8_t(0));
+  std::sort(perm.begin(), perm.begin() + ptrdiff_t(c.vertexCount), [&](uint8_t a, uint8_t b) {
     for(size_t ax : axes)
       if(rawQPos[a][ax] != rawQPos[b][ax])
         return rawQPos[a][ax] < rawQPos[b][ax];
     return a < b;
     });
-  std::array<uint8_t, ClusterLod::MaxVertices> oldToNew {};
-  std::vector<ClusterLod::Vertex> verts(c.vertexCount);
-  std::vector<ClusterLod::Point>  smoothVerts(c.vertexCount);
-  std::vector<ClusterLod::Skin>   skinVerts(c.vertexCount);
-  std::vector<float>              windPadVerts(c.vertexCount, 0.f);
+  std::array<uint8_t, ClusterLod::MaxVertices> oldToNew{};
+  std::array<ClusterLod::Vertex, ClusterLod::MaxVertices> verts{};
+  std::array<ClusterLod::Point, ClusterLod::MaxVertices>  smoothVerts{};
+  std::array<ClusterLod::Skin, ClusterLod::MaxVertices>   skinVerts{};
+  std::array<float, ClusterLod::MaxVertices>              windPadVerts{};
+  std::array<std::array<int32_t, 3>, ClusterLod::MaxVertices> qPos{};
   for(uint32_t newIdx = 0; newIdx < c.vertexCount; ++newIdx) {
     oldToNew[perm[newIdx]] = uint8_t(newIdx);
     verts[newIdx]        = rawVerts[perm[newIdx]];
     smoothVerts[newIdx]  = rawSmooth[perm[newIdx]];
     skinVerts[newIdx]    = rawSkin[perm[newIdx]];
     windPadVerts[newIdx] = rawWindPad[perm[newIdx]];
+    qPos[newIdx]         = rawQPos[perm[newIdx]];
     }
 
-  std::vector<std::array<uint8_t, 3>> tris(c.triangleCount);
+  std::array<std::array<uint8_t, 3>, ClusterLod::MaxTriangles> tris{};
   uint32_t maxIdxDelta = 0u;
   for(uint32_t t = 0; t < c.triangleCount; ++t) {
     uint8_t tri[3];
-    for(uint32_t k = 0; k < 3; ++k)
-      tri[k] = oldToNew[graph.indices[c.indexOffset + t * 3u + k]];
+    for(uint32_t k = 0; k < 3u; ++k) {
+      const uint8_t rawIdx = graph.indices[c.indexOffset + t * 3u + k];
+      if(rawIdx >= c.vertexCount)
+        throw std::runtime_error("ClusterPages::build: triangle index exceeds vertexCount");
+      tri[k] = oldToNew[rawIdx];
+      }
     // Cyclic rotation minimizing max mod-64 forward delta (preserves exact triangle winding!).
     uint32_t bestSpan = 64u;
     std::array<uint8_t, 3> bestTri = {tri[0], tri[1], tri[2]};
@@ -317,23 +343,9 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
     }
   const uint32_t idxDeltaBits = std::max<uint32_t>(1u, bitsNeeded(maxIdxDelta));
 
-  int32_t minQ[3] = {std::numeric_limits<int32_t>::max(), std::numeric_limits<int32_t>::max(),
-                     std::numeric_limits<int32_t>::max()};
-  int32_t maxQ[3] = {std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::min(),
-                     std::numeric_limits<int32_t>::min()};
-  std::vector<std::array<int32_t, 3>> qPos(c.vertexCount);
-  for(uint32_t i = 0; i < c.vertexCount; ++i) {
-    for(size_t a = 0; a < 3; ++a) {
-      const int32_t q = quantizeCoord(verts[i].position[a], posStep);
-      qPos[i][a] = q;
-      minQ[a] = std::min(minQ[a], q);
-      maxQ[a] = std::max(maxQ[a], q);
-      }
-    }
-
   int32_t minUv[2] = {std::numeric_limits<int32_t>::max(), std::numeric_limits<int32_t>::max()};
   int32_t maxUv[2] = {std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::min()};
-  std::vector<std::array<int32_t, 2>> qUv(c.vertexCount);
+  std::array<std::array<int32_t, 2>, ClusterLod::MaxVertices> qUv{};
   for(uint32_t i = 0; i < c.vertexCount; ++i) {
     for(size_t a = 0; a < 2; ++a) {
       const int32_t q = quantizeCoord(verts[i].uv[a], uvStep);
@@ -362,9 +374,9 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
     }
 
   const uint32_t posBits[3] = {
-    bitsNeeded(uint32_t(int64_t(maxQ[0]) - int64_t(minQ[0]))),
-    bitsNeeded(uint32_t(int64_t(maxQ[1]) - int64_t(minQ[1]))),
-    bitsNeeded(uint32_t(int64_t(maxQ[2]) - int64_t(minQ[2]))),
+    bitsNeeded(uint32_t(int64_t(rawMaxQ[0]) - int64_t(rawMinQ[0]))),
+    bitsNeeded(uint32_t(int64_t(rawMaxQ[1]) - int64_t(rawMinQ[1]))),
+    bitsNeeded(uint32_t(int64_t(rawMaxQ[2]) - int64_t(rawMinQ[2]))),
     };
   const uint32_t uvBits[2] = {
     bitsNeeded(uint32_t(int64_t(maxUv[0]) - int64_t(minUv[0]))),
@@ -376,8 +388,8 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
     greyRgb ? 0u : bitsNeeded(uint32_t(maxCol[2] - minCol[2])),
     bitsNeeded(uint32_t(maxCol[3] - minCol[3])),
     };
-  std::vector<uint32_t> octShading(c.vertexCount);
-  std::vector<uint32_t> octSmooth(c.vertexCount);
+  std::array<uint32_t, ClusterLod::MaxVertices> octShading{};
+  std::array<uint32_t, ClusterLod::MaxVertices> octSmooth{};
   bool hasSmoothNormal = false;
   for(uint32_t i = 0; i < c.vertexCount; ++i) {
     octShading[i] = encodeOctNormal8x2(verts[i].normal);
@@ -418,9 +430,9 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
   if(dispPadCm > 0.f && std::isfinite(dispPadCm))
     quantBounds.radius = std::nextafter(float(double(quantBounds.radius) + double(dispPadCm)), Infinity);
   enc.header.bounds = quantBounds;
-  enc.header.qOrigin[0] = minQ[0];
-  enc.header.qOrigin[1] = minQ[1];
-  enc.header.qOrigin[2] = minQ[2];
+  enc.header.qOrigin[0] = rawMinQ[0];
+  enc.header.qOrigin[1] = rawMinQ[1];
+  enc.header.qOrigin[2] = rawMinQ[2];
   enc.header.materialAndCounts =
     (c.material & 0xFFFFu) | ((c.vertexCount & 0xFFu) << 16u) | ((c.triangleCount & 0xFFu) << 24u);
   enc.header.bitCounts =
@@ -436,12 +448,17 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
   enc.header.qUvOrigin[1] = minUv[1];
   enc.header.uvStep       = uvStep;
 
+  const size_t vWordsNeeded = (size_t(c.vertexCount) * size_t(vertexBitStride) + 31u) / 32u;
+  const size_t iWordsNeeded = (size_t(c.triangleCount) * (6u + size_t(idxDeltaBits) * 2u) + 31u) / 32u;
+  enc.vertexWords.reserve(vWordsNeeded);
+  enc.indexWords.reserve(iWordsNeeded);
+
   {
     BitWriter vw(enc.vertexWords);
     for(uint32_t i = 0; i < c.vertexCount; ++i) {
-      vw.write(uint32_t(int64_t(qPos[i][0]) - int64_t(minQ[0])), posBits[0]);
-      vw.write(uint32_t(int64_t(qPos[i][1]) - int64_t(minQ[1])), posBits[1]);
-      vw.write(uint32_t(int64_t(qPos[i][2]) - int64_t(minQ[2])), posBits[2]);
+      vw.write(uint32_t(int64_t(qPos[i][0]) - int64_t(rawMinQ[0])), posBits[0]);
+      vw.write(uint32_t(int64_t(qPos[i][1]) - int64_t(rawMinQ[1])), posBits[1]);
+      vw.write(uint32_t(int64_t(qPos[i][2]) - int64_t(rawMinQ[2])), posBits[2]);
       vw.write(octShading[i], OctBits * 2u);
       vw.write(uint32_t(int64_t(qUv[i][0]) - int64_t(minUv[0])), uvBits[0]);
       vw.write(uint32_t(int64_t(qUv[i][1]) - int64_t(minUv[1])), uvBits[1]);
@@ -480,29 +497,155 @@ struct PageDraft {
   std::vector<uint32_t> encodedIndices; // into encoded[]
   };
 
-// Compute exact byte size of a page holding a candidate list of encoded clusters.
-size_t estimatePageBytes(std::span<const EncodedCluster> encoded, std::span<const uint32_t> list,
-                         std::vector<uint32_t>& uniqueGroupsScratch) {
-  uniqueGroupsScratch.clear();
-  size_t dataBytes = 0;
-  for(uint32_t idx : list) {
-    const auto& e = encoded[idx];
-    dataBytes += e.payloadBytes();
-    if(e.source.refinedGroup != ClusterLod::NoGroup)
-      uniqueGroupsScratch.push_back(e.source.refinedGroup);
-    uniqueGroupsScratch.push_back(e.source.parentGroup);
-    }
-  std::sort(uniqueGroupsScratch.begin(), uniqueGroupsScratch.end());
-  uniqueGroupsScratch.erase(std::unique(uniqueGroupsScratch.begin(), uniqueGroupsScratch.end()),
-                            uniqueGroupsScratch.end());
-  const size_t raw =
-    sizeof(InPageHeader) +
-    uniqueGroupsScratch.size() * sizeof(InPageGroup) +
-    list.size() * sizeof(InPageCluster) +
-    list.size() * sizeof(uint32_t) +
-    dataBytes;
-  return (raw + PageAlignBytes - 1u) & ~size_t(PageAlignBytes - 1u);
-  }
+// O(1)-per-cluster incremental page size estimator using dual generation stamps.
+class PageSizer {
+  public:
+    explicit PageSizer(size_t groupCount) : stamps(groupCount) {}
+
+    void reset() {
+      clusterCount = 0u;
+      uniqueGroupCount = 0u;
+      dataBytes = 0u;
+      overflowCommit.clear();
+      if(++commitGen == 0u) {
+        for(auto& s : stamps)
+          s.commit = 0u;
+        commitGen = 1u;
+        }
+      }
+
+    size_t probeCluster(const EncodedCluster& e) {
+      beginProbe();
+      size_t addGroups = 0u;
+      countProbeGroup(e.source.parentGroup, addGroups);
+      if(e.source.refinedGroup != ClusterLod::NoGroup)
+        countProbeGroup(e.source.refinedGroup, addGroups);
+      return computeAlignedBytes(clusterCount + 1u, uniqueGroupCount + addGroups, dataBytes + e.payloadBytes());
+      }
+
+    size_t probeBatch(std::span<const EncodedCluster> encoded, std::span<const uint32_t> indices) {
+      beginProbe();
+      size_t addGroups = 0u;
+      size_t addData = 0u;
+      for(uint32_t idx : indices) {
+        const auto& e = encoded[idx];
+        addData += e.payloadBytes();
+        countProbeGroup(e.source.parentGroup, addGroups);
+        if(e.source.refinedGroup != ClusterLod::NoGroup)
+          countProbeGroup(e.source.refinedGroup, addGroups);
+        }
+      return computeAlignedBytes(clusterCount + indices.size(), uniqueGroupCount + addGroups, dataBytes + addData);
+      }
+
+    size_t measureStandalone(std::span<const EncodedCluster> encoded, std::span<const uint32_t> indices) {
+      beginProbe();
+      size_t groups = 0u;
+      size_t bytes = 0u;
+      for(uint32_t idx : indices) {
+        const auto& e = encoded[idx];
+        bytes += e.payloadBytes();
+        countStandaloneGroup(e.source.parentGroup, groups);
+        if(e.source.refinedGroup != ClusterLod::NoGroup)
+          countStandaloneGroup(e.source.refinedGroup, groups);
+        }
+      return computeAlignedBytes(indices.size(), groups, bytes);
+      }
+
+    void commitCluster(const EncodedCluster& e) {
+      ++clusterCount;
+      dataBytes += e.payloadBytes();
+      commitGroup(e.source.parentGroup);
+      if(e.source.refinedGroup != ClusterLod::NoGroup)
+        commitGroup(e.source.refinedGroup);
+      }
+
+    void commitBatch(std::span<const EncodedCluster> encoded, std::span<const uint32_t> indices) {
+      for(uint32_t idx : indices)
+        commitCluster(encoded[idx]);
+      }
+
+  private:
+    struct GroupStamp {
+      uint32_t commit = 0u;
+      uint32_t probe  = 0u;
+      };
+
+    static size_t computeAlignedBytes(size_t clusters, size_t groups, size_t payloadBytes) {
+      const size_t raw =
+        sizeof(InPageHeader) +
+        groups * sizeof(InPageGroup) +
+        clusters * (sizeof(InPageCluster) + sizeof(uint32_t)) +
+        payloadBytes;
+      return (raw + PageAlignBytes - 1u) & ~size_t(PageAlignBytes - 1u);
+      }
+
+    void beginProbe() {
+      overflowProbe.clear();
+      if(++probeGen == 0u) {
+        for(auto& s : stamps)
+          s.probe = 0u;
+        probeGen = 1u;
+        }
+      }
+
+    static bool contains(const std::vector<uint32_t>& vec, uint32_t g) {
+      for(uint32_t v : vec)
+        if(v == g)
+          return true;
+      return false;
+      }
+
+    void countProbeGroup(uint32_t g, size_t& addGroups) {
+      if(g < stamps.size()) {
+        if(stamps[g].commit != commitGen && stamps[g].probe != probeGen) {
+          stamps[g].probe = probeGen;
+          ++addGroups;
+          }
+        return;
+        }
+      if(!contains(overflowCommit, g) && !contains(overflowProbe, g)) {
+        overflowProbe.push_back(g);
+        ++addGroups;
+        }
+      }
+
+    void countStandaloneGroup(uint32_t g, size_t& groups) {
+      if(g < stamps.size()) {
+        if(stamps[g].probe != probeGen) {
+          stamps[g].probe = probeGen;
+          ++groups;
+          }
+        return;
+        }
+      if(!contains(overflowProbe, g)) {
+        overflowProbe.push_back(g);
+        ++groups;
+        }
+      }
+
+    void commitGroup(uint32_t g) {
+      if(g < stamps.size()) {
+        if(stamps[g].commit != commitGen) {
+          stamps[g].commit = commitGen;
+          ++uniqueGroupCount;
+          }
+        return;
+        }
+      if(!contains(overflowCommit, g)) {
+        overflowCommit.push_back(g);
+        ++uniqueGroupCount;
+        }
+      }
+
+    std::vector<GroupStamp> stamps;
+    std::vector<uint32_t>   overflowCommit;
+    std::vector<uint32_t>   overflowProbe;
+    uint32_t                commitGen = 1u;
+    uint32_t                probeGen  = 1u;
+    size_t                  clusterCount = 0u;
+    size_t                  uniqueGroupCount = 0u;
+    size_t                  dataBytes = 0u;
+  };
 
 struct LeafEntry {
   ClusterLod::Sphere bounds {};
@@ -707,22 +850,7 @@ uint32_t encodeOctNormal8x2(const ClusterLod::Point& n) {
     y = 1.0;
     z = 0.0;
     }
-  const double l1 = std::fabs(x) + std::fabs(y) + std::fabs(z);
-  double ox = x / l1;
-  double oy = y / l1;
-  if(z < 0.0) {
-    const double sx = ox >= 0.0 ? 1.0 : -1.0;
-    const double sy = oy >= 0.0 ? 1.0 : -1.0;
-    const double nx = (1.0 - std::fabs(oy)) * sx;
-    const double ny = (1.0 - std::fabs(ox)) * sy;
-    ox = nx;
-    oy = ny;
-    }
-  const double ux = std::clamp(ox * 0.5 + 0.5, 0.0, 1.0);
-  const double uy = std::clamp(oy * 0.5 + 0.5, 0.0, 1.0);
-  const uint32_t qx = uint32_t(std::min(double(OctMax), std::floor(ux * double(OctMax) + 0.5)));
-  const uint32_t qy = uint32_t(std::min(double(OctMax), std::floor(uy * double(OctMax) + 0.5)));
-  return (qx & OctMax) | ((qy & OctMax) << OctBits);
+  return encodeOctUnit(x, y, z);
   }
 
 ClusterLod::Point decodeOctNormal8x2(uint32_t packed) {
@@ -747,23 +875,97 @@ ClusterLod::Point decodeOctNormal8x2(uint32_t packed) {
 
 struct SmoothNormalAccumulator::Impl {
   struct QuantPosKey {
-    int32_t x, y, z;
-    bool operator<(const QuantPosKey& o) const {
-      if(x != o.x) return x < o.x;
-      if(y != o.y) return y < o.y;
-      return z < o.z;
-      }
-    };
-  struct SmoothAccum {
-    double            nx = 0.0, ny = 0.0, nz = 0.0;
-    ClusterLod::Point firstNormal   = {0.f, 1.f, 0.f};
-    uint32_t          firstOct      = 0u;
-    bool              hasFirst      = false;
-    bool              allSameNormal = true;
+    int32_t x = 0, y = 0, z = 0;
+    bool operator==(const QuantPosKey&) const = default;
     };
 
-  std::map<QuantPosKey, SmoothAccum> l0Accum;
-  std::map<QuantPosKey, SmoothAccum> nonL0Accum;
+  struct Slot {
+    double            nx = 0.0, ny = 0.0, nz = 0.0;
+    QuantPosKey       key {};
+    ClusterLod::Point firstNormal = {0.f, 1.f, 0.f};
+    uint32_t          firstOct = 0u;
+    uint8_t           occupied = 0u;
+    uint8_t           hasFirst = 0u;
+    uint8_t           allSameNormal = 1u;
+    };
+
+  class QuantPosTable {
+    public:
+      const Slot* find(const QuantPosKey& key) const {
+        if(slots.empty())
+          return nullptr;
+        const size_t mask = slots.size() - 1u;
+        size_t idx = size_t(hashKey(key)) & mask;
+        while(slots[idx].occupied) {
+          if(slots[idx].key == key)
+            return &slots[idx];
+          idx = (idx + 1u) & mask;
+          }
+        return nullptr;
+        }
+
+      Slot& getOrInsert(const QuantPosKey& key) {
+        if(slots.empty())
+          rehash(64u);
+        size_t mask = slots.size() - 1u;
+        size_t idx = size_t(hashKey(key)) & mask;
+        while(slots[idx].occupied) {
+          if(slots[idx].key == key)
+            return slots[idx];
+          idx = (idx + 1u) & mask;
+          }
+        if(count + 1u > (slots.size() * 7u) / 10u) {
+          rehash(slots.size() * 2u);
+          mask = slots.size() - 1u;
+          idx = size_t(hashKey(key)) & mask;
+          while(slots[idx].occupied)
+            idx = (idx + 1u) & mask;
+          }
+        Slot& s = slots[idx];
+        s.occupied      = 1u;
+        s.key           = key;
+        s.hasFirst      = 0u;
+        s.allSameNormal = 1u;
+        s.nx            = 0.0;
+        s.ny            = 0.0;
+        s.nz            = 0.0;
+        ++count;
+        return s;
+        }
+
+    private:
+      static uint64_t splitmix64(uint64_t x) {
+        x += 0x9E3779B97F4A7C15ull;
+        x = (x ^ (x >> 30u)) * 0xBF58476D1CE4E5B9ull;
+        x = (x ^ (x >> 27u)) * 0x94D049BB133111EBull;
+        return x ^ (x >> 31u);
+        }
+
+      static uint64_t hashKey(const QuantPosKey& k) {
+        const uint64_t h = splitmix64(uint64_t(uint32_t(k.x)) | (uint64_t(uint32_t(k.y)) << 32u));
+        return splitmix64(h ^ uint64_t(uint32_t(k.z)));
+        }
+
+      void rehash(size_t newCap) {
+        std::vector<Slot> next(newCap);
+        const size_t mask = newCap - 1u;
+        for(const auto& s : slots) {
+          if(!s.occupied)
+            continue;
+          size_t idx = size_t(hashKey(s.key)) & mask;
+          while(next[idx].occupied)
+            idx = (idx + 1u) & mask;
+          next[idx] = s;
+          }
+        slots = std::move(next);
+        }
+
+      std::vector<Slot> slots;
+      size_t            count = 0u;
+    };
+
+  QuantPosTable l0Accum;
+  QuantPosTable nonL0Accum;
 
   static std::array<double, 3> normalizeUnit(const ClusterLod::Point& n) {
     const double len = std::sqrt(double(n[0]) * double(n[0]) +
@@ -795,7 +997,7 @@ struct SmoothNormalAccumulator::Impl {
     return std::atan2(crossLen, dotVal);
     }
 
-  static ClusterLod::Point finalize(const SmoothAccum& acc) {
+  static ClusterLod::Point finalize(const Slot& acc) {
     if(acc.allSameNormal)
       return acc.firstNormal;
     const double len = std::sqrt(acc.nx * acc.nx + acc.ny * acc.ny + acc.nz * acc.nz);
@@ -838,18 +1040,18 @@ void SmoothNormalAccumulator::addTriangle(const ClusterLod::Point& p0, const Clu
     Impl::cornerAngle(p1, p2, p0),
     Impl::cornerAngle(p2, p0, p1),
     };
-  auto& targetMap = isL0 ? impl->l0Accum : impl->nonL0Accum;
+  auto& targetTable = isL0 ? impl->l0Accum : impl->nonL0Accum;
   for(uint32_t k = 0; k < 3u; ++k) {
     const auto key = Impl::quantKey(*pts[k], posStep);
     const auto un  = Impl::normalizeUnit(*nrms[k]);
-    const uint32_t oct = encodeOctNormal8x2(*nrms[k]);
-    auto& acc = targetMap[key];
+    const uint32_t oct = encodeOctUnit(un[0], un[1], un[2]);
+    auto& acc = targetTable.getOrInsert(key);
     if(!acc.hasFirst) {
-      acc.hasFirst    = true;
+      acc.hasFirst    = 1u;
       acc.firstNormal = {float(un[0]), float(un[1]), float(un[2])};
       acc.firstOct    = oct;
       } else if(oct != acc.firstOct) {
-      acc.allSameNormal = false;
+      acc.allSameNormal = 0u;
       }
     if(angles[k] > 0.0) {
       acc.nx += un[0] * angles[k];
@@ -862,10 +1064,10 @@ void SmoothNormalAccumulator::addTriangle(const ClusterLod::Point& p0, const Clu
 ClusterLod::Point SmoothNormalAccumulator::resolve(const ClusterLod::Point& position,
                                                    const ClusterLod::Point& fallbackNormal) const {
   const auto key = Impl::quantKey(position, posStep);
-  if(const auto it = impl->l0Accum.find(key); it != impl->l0Accum.end() && it->second.hasFirst)
-    return Impl::finalize(it->second);
-  if(const auto it2 = impl->nonL0Accum.find(key); it2 != impl->nonL0Accum.end() && it2->second.hasFirst)
-    return Impl::finalize(it2->second);
+  if(const auto* slot = impl->l0Accum.find(key); slot && slot->hasFirst)
+    return Impl::finalize(*slot);
+  if(const auto* slot2 = impl->nonL0Accum.find(key); slot2 && slot2->hasFirst)
+    return Impl::finalize(*slot2);
   const auto un = Impl::normalizeUnit(fallbackNormal);
   return {float(un[0]), float(un[1]), float(un[2])};
   }
@@ -982,6 +1184,8 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
     encoded.push_back(std::move(ec));
     }
   asset.clusterCount = uint32_t(encoded.size());
+  for(auto& ec : encoded)
+    ec.morton = morton3D(ec.source.bounds.center, bmin, bmax);
 
   // 2. Partition clusters into Root (terminal) vs Streaming (grouped atomically by parentGroup).
   std::vector<uint32_t> rootClusters;
@@ -996,29 +1200,26 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
 
   // Sort root clusters by spatial Morton code for tight BVH leaves.
   std::sort(rootClusters.begin(), rootClusters.end(), [&](uint32_t a, uint32_t b) {
-    const uint32_t ma = morton3D(encoded[a].source.bounds.center, bmin, bmax);
-    const uint32_t mb = morton3D(encoded[b].source.bounds.center, bmin, bmax);
-    if(ma != mb) return ma < mb;
+    if(encoded[a].morton != encoded[b].morton) return encoded[a].morton < encoded[b].morton;
     return a < b;
     });
 
   std::vector<PageDraft> drafts;
-  std::vector<uint32_t> uniqueScratch;
+  PageSizer sizer(activeGroups.size());
 
   // Pack Root pages (all terminal clusters; always resident together).
   {
     PageDraft cur;
     cur.isRoot = true;
     for(uint32_t idx : rootClusters) {
-      cur.encodedIndices.push_back(idx);
-      const size_t sz = estimatePageBytes(encoded, cur.encodedIndices, uniqueScratch);
-      if(sz > PageSizeBytes && cur.encodedIndices.size() > 1u) {
-        cur.encodedIndices.pop_back();
+      if(!cur.encodedIndices.empty() && sizer.probeCluster(encoded[idx]) > PageSizeBytes) {
         drafts.push_back(std::move(cur));
         cur = PageDraft {};
         cur.isRoot = true;
-        cur.encodedIndices.push_back(idx);
+        sizer.reset();
         }
+      cur.encodedIndices.push_back(idx);
+      sizer.commitCluster(encoded[idx]);
       cur.maxLevel = std::max(cur.maxLevel, encoded[idx].source.level);
       }
     if(!cur.encodedIndices.empty())
@@ -1045,9 +1246,7 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
     gp.morton   = morton3D(activeGroups[g].bounds.center, bmin, bmax);
     gp.clusters = std::move(groupChildren[g]);
     std::sort(gp.clusters.begin(), gp.clusters.end(), [&](uint32_t a, uint32_t b) {
-      const uint32_t ma = morton3D(encoded[a].source.bounds.center, bmin, bmax);
-      const uint32_t mb = morton3D(encoded[b].source.bounds.center, bmin, bmax);
-      if(ma != mb) return ma < mb;
+      if(encoded[a].morton != encoded[b].morton) return encoded[a].morton < encoded[b].morton;
       return a < b;
       });
     for(uint32_t idx : gp.clusters)
@@ -1064,57 +1263,58 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
 
   // Pack Streaming pages: every non-terminal group stays atomic inside one page!
   // Also keep pages separated by level band so each page has tight error bounds.
+  sizer.reset();
   {
     PageDraft cur;
     cur.isRoot = false;
     uint32_t curLevel = InvalidIndex;
     for(const auto& gp : streamGroups) {
-      const size_t groupOnlyBytes = estimatePageBytes(encoded, gp.clusters, uniqueScratch);
+      const size_t groupOnlyBytes = sizer.measureStandalone(encoded, gp.clusters);
       if(groupOnlyBytes > PageSizeBytes) {
         // Pathological oversized group: place into Root pages so atomicity is preserved.
         if(!cur.encodedIndices.empty()) {
           drafts.push_back(std::move(cur));
           cur = PageDraft {};
+          sizer.reset();
           curLevel = InvalidIndex;
           }
         PageDraft extraRoot;
         extraRoot.isRoot = true;
         for(uint32_t idx : gp.clusters) {
-          extraRoot.encodedIndices.push_back(idx);
-          if(estimatePageBytes(encoded, extraRoot.encodedIndices, uniqueScratch) > PageSizeBytes &&
-             extraRoot.encodedIndices.size() > 1u) {
-            extraRoot.encodedIndices.pop_back();
+          if(!extraRoot.encodedIndices.empty() && sizer.probeCluster(encoded[idx]) > PageSizeBytes) {
             drafts.insert(drafts.begin() + ptrdiff_t(asset.rootPageCount), std::move(extraRoot));
             ++asset.rootPageCount;
             extraRoot = PageDraft {};
             extraRoot.isRoot = true;
-            extraRoot.encodedIndices.push_back(idx);
+            sizer.reset();
             }
+          extraRoot.encodedIndices.push_back(idx);
+          sizer.commitCluster(encoded[idx]);
           extraRoot.maxLevel = std::max(extraRoot.maxLevel, encoded[idx].source.level);
           }
         if(!extraRoot.encodedIndices.empty()) {
           drafts.insert(drafts.begin() + ptrdiff_t(asset.rootPageCount), std::move(extraRoot));
           ++asset.rootPageCount;
           }
+        sizer.reset();
         continue;
         }
 
       if(!cur.encodedIndices.empty() && curLevel != gp.level) {
         drafts.push_back(std::move(cur));
         cur = PageDraft {};
+        sizer.reset();
         curLevel = InvalidIndex;
         }
 
-      const size_t prevCount = cur.encodedIndices.size();
-      cur.encodedIndices.insert(cur.encodedIndices.end(), gp.clusters.begin(), gp.clusters.end());
-      const size_t sz = estimatePageBytes(encoded, cur.encodedIndices, uniqueScratch);
-      if(sz > PageSizeBytes && prevCount > 0u) {
-        cur.encodedIndices.resize(prevCount);
+      if(!cur.encodedIndices.empty() && sizer.probeBatch(encoded, gp.clusters) > PageSizeBytes) {
         drafts.push_back(std::move(cur));
         cur = PageDraft {};
         cur.isRoot = false;
-        cur.encodedIndices.assign(gp.clusters.begin(), gp.clusters.end());
+        sizer.reset();
         }
+      cur.encodedIndices.insert(cur.encodedIndices.end(), gp.clusters.begin(), gp.clusters.end());
+      sizer.commitBatch(encoded, gp.clusters);
       curLevel = gp.level;
       cur.maxLevel = std::max(cur.maxLevel, gp.level);
       }
@@ -1148,9 +1348,7 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
     // Reorder clusters inside the page by spatial Morton code for tight BVH leaves.
     std::vector<uint32_t> order = draft.encodedIndices;
     std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
-      const uint32_t ma = morton3D(encoded[a].source.bounds.center, bmin, bmax);
-      const uint32_t mb = morton3D(encoded[b].source.bounds.center, bmin, bmax);
-      if(ma != mb) return ma < mb;
+      if(encoded[a].morton != encoded[b].morton) return encoded[a].morton < encoded[b].morton;
       return a < b;
       });
 

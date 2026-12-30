@@ -6,7 +6,7 @@ import ast
 import gzip
 import json
 import math
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import posixpath
 import re
 import subprocess
@@ -206,6 +206,7 @@ def arguments(text):
 def trace_paths(text, run_root):
     """Resolve even failed opens, dirfds and child cwd; reject truncated/unparseable traces."""
     cwd, pending, paths, errors = {}, {}, set(), []
+    ancestors = {str(parent) for parent in PurePosixPath(run_root).parents}
     calls = 0
     exited = False
     for line in text.splitlines():
@@ -259,6 +260,13 @@ def trace_paths(text, run_root):
                 continue
             if not isinstance(path, str):
                 errors.append('non-string path: ' + line[:160])
+                continue
+            # Canonicalizing a non-link and creating an existing directory can probe
+            # each literal parent of the sandbox. Never exempt opens or symlink targets.
+            if path in ancestors and (
+                (name == 'readlink' and result.startswith('-1 EINVAL ')) or
+                (name == 'mkdir' and result.startswith('-1 EEXIST '))
+            ):
                 continue
             base = cwd[pid]
             if name in ('symlink', 'symlinkat') and index == 0:

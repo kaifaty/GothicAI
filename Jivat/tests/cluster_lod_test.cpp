@@ -2988,6 +2988,467 @@ void checkMultiGroupScaling() {
             << " tris, groups=" << graph.groups.size() << ", levels=" << info.maxLevel + 1 << ")\n";
   }
 
+void checkClusterPagesMultiPageAndOversizedGroups() {
+  using namespace ClusterPages;
+
+  constexpr uint32_t NumBranches        = 14u;
+  constexpr uint32_t TermPerBranch      = 10u;
+  constexpr uint32_t L2PerBranch        = 8u;
+  constexpr uint32_t L1PerSubGroup      = 4u;
+  constexpr uint32_t L0PerSubGroup      = 4u;
+  constexpr uint32_t OversizedClusters  = 120u;
+  constexpr uint32_t OversizedTermCount = 2u;
+  constexpr uint32_t GridW              = 9u;
+  constexpr uint32_t GridH              = 5u; // 45 vertices <= MaxVertices (64), 64 tris <= MaxTriangles (64)
+
+  Graph graph;
+  const auto appendPatchCluster = [&](const Point& origin, uint32_t level, uint32_t material,
+                                      uint32_t refinedGroup, uint32_t parentGroup, uint32_t salt) {
+    const uint32_t baseVert = uint32_t(graph.vertices.size());
+    const uint32_t vertOff  = uint32_t(graph.vertexIndices.size());
+    const uint32_t idxOff   = uint32_t(graph.indices.size());
+
+    for(uint32_t iz = 0u; iz < GridH; ++iz) {
+      for(uint32_t ix = 0u; ix < GridW; ++ix) {
+        const float px = origin[0] + float(ix);
+        const float py = origin[1] + 0.125f * float((ix + iz + salt) & 3u);
+        const float pz = origin[2] + float(iz);
+        const float u  = float(ix) * 0.125f;
+        const float v  = float(iz) * 0.125f;
+        const uint8_t r = uint8_t((ix * 29u + iz * 53u + salt * 7u) & 0xFFu);
+        const uint8_t g = uint8_t((ix * 17u + iz * 71u + salt * 11u) & 0xFFu);
+        const uint8_t b = uint8_t((ix * 13u + iz * 97u + salt * 19u) & 0xFFu);
+        const uint8_t a = uint8_t((ix * 31u + iz * 61u + salt * 3u) & 0xFFu);
+        const uint32_t color =
+          uint32_t(r) | (uint32_t(g) << 8u) | (uint32_t(b) << 16u) | (uint32_t(a) << 24u);
+        graph.vertices.push_back({{px, py, pz}, {0.f, 1.f, 0.f}, {u, v}, color});
+        graph.vertexIndices.push_back(baseVert + iz * GridW + ix);
+        }
+      }
+    for(uint32_t iz = 0u; iz + 1u < GridH; ++iz) {
+      for(uint32_t ix = 0u; ix + 1u < GridW; ++ix) {
+        const uint8_t i0 = uint8_t(iz * GridW + ix);
+        const uint8_t i1 = uint8_t(i0 + 1u);
+        const uint8_t i2 = uint8_t(i0 + GridW);
+        const uint8_t i3 = uint8_t(i2 + 1u);
+        graph.indices.push_back(i0);
+        graph.indices.push_back(i2);
+        graph.indices.push_back(i1);
+        graph.indices.push_back(i1);
+        graph.indices.push_back(i2);
+        graph.indices.push_back(i3);
+        }
+      }
+
+    Cluster cl {};
+    cl.bounds        = {{origin[0] + 4.f, origin[1] + 0.1875f, origin[2] + 2.f}, 5.f};
+    cl.level         = level;
+    cl.material      = material;
+    cl.refinedGroup  = refinedGroup;
+    cl.parentGroup   = parentGroup;
+    cl.vertexOffset  = vertOff;
+    cl.indexOffset   = idxOff;
+    cl.vertexCount   = GridW * GridH;
+    cl.triangleCount = (GridW - 1u) * (GridH - 1u) * 2u;
+    graph.clusters.push_back(cl);
+    };
+
+  for(uint32_t b = 0u; b < NumBranches; ++b) {
+    const Point bc      = {float(b) * 1000.f, 0.f, 0.f};
+    const Point centerA = {bc[0] - 60.f, 0.f, 0.f};
+    const Point centerB = {bc[0] + 60.f, 0.f, 0.f};
+
+    const uint32_t gTerm = uint32_t(graph.groups.size());
+    graph.groups.push_back({{bc, 400.f}, Infinity});
+    const uint32_t gL2 = uint32_t(graph.groups.size());
+    graph.groups.push_back({{bc, 300.f}, 120.f});
+    const uint32_t gL1A = uint32_t(graph.groups.size());
+    graph.groups.push_back({{centerA, 150.f}, 40.f});
+    const uint32_t gL1B = uint32_t(graph.groups.size());
+    graph.groups.push_back({{centerB, 150.f}, 30.f});
+    const uint32_t gL0A = uint32_t(graph.groups.size());
+    graph.groups.push_back({{centerA, 80.f}, 10.f});
+    const uint32_t gL0B = uint32_t(graph.groups.size());
+    graph.groups.push_back({{centerB, 80.f}, 8.f});
+
+    for(uint32_t k = 0u; k < TermPerBranch; ++k) {
+      appendPatchCluster({bc[0] - 50.f + float(k) * 10.f, 0.f, -20.f},
+                         3u, b & 1u, gL2, gTerm, b * 31u + k);
+      }
+    for(uint32_t k = 0u; k < L2PerBranch; ++k) {
+      const uint32_t refG = (k < 4u) ? gL1A : gL1B;
+      const float xOff = (k < 4u) ? (centerA[0] - 20.f + float(k) * 10.f)
+                                  : (centerB[0] - 20.f + float(k - 4u) * 10.f);
+      appendPatchCluster({xOff, 0.f, 0.f}, 2u, b & 1u, refG, gL2, b * 37u + k);
+      }
+    for(uint32_t k = 0u; k < L1PerSubGroup; ++k) {
+      appendPatchCluster({centerA[0] - 20.f + float(k) * 10.f, 0.f, 10.f},
+                         1u, 0u, gL0A, gL1A, b * 41u + k);
+      appendPatchCluster({centerB[0] - 20.f + float(k) * 10.f, 0.f, 10.f},
+                         1u, 1u, gL0B, gL1B, b * 43u + k);
+      }
+    for(uint32_t k = 0u; k < L0PerSubGroup; ++k) {
+      appendPatchCluster({centerA[0] - 20.f + float(k) * 10.f, 0.f, 20.f},
+                         0u, 0u, NoGroup, gL0A, b * 47u + k);
+      appendPatchCluster({centerB[0] - 20.f + float(k) * 10.f, 0.f, 20.f},
+                         0u, 1u, NoGroup, gL0B, b * 53u + k);
+      }
+    }
+
+  const Point ovCenter = {float(NumBranches) * 1000.f, 0.f, 0.f};
+  const uint32_t gTermOv = uint32_t(graph.groups.size());
+  graph.groups.push_back({{ovCenter, 400.f}, Infinity});
+  const uint32_t oversizedGroup = uint32_t(graph.groups.size());
+  graph.groups.push_back({{ovCenter, 250.f}, 50.f});
+  for(uint32_t k = 0u; k < OversizedTermCount; ++k) {
+    appendPatchCluster({ovCenter[0] + float(k) * 12.f, 0.f, -20.f},
+                       1u, 0u, oversizedGroup, gTermOv, 700u + k);
+    }
+  for(uint32_t k = 0u; k < OversizedClusters; ++k) {
+    const float ox = ovCenter[0] - 60.f + float(k % 12u) * 10.f;
+    const float oz = -50.f + float(k / 12u) * 10.f;
+    appendPatchCluster({ox, 0.f, oz}, 0u, k & 1u, NoGroup, oversizedGroup, 800u + k);
+    }
+
+  const auto graphSummary = verifyGraphInvariants(graph, MaxVertices, MaxTriangles, false);
+  require(graphSummary.maxLevel == 3u, "synthetic multi-page graph must span 4 LOD levels (0..3)");
+
+  const BuildOptions opts{
+    .minPositionStep   = DefaultWorldPositionStep,
+    .minUvStep         = MinUvStep,
+    .fixedPositionStep = true,
+    };
+  const auto asset  = build(graph, opts);
+  const auto asset2 = build(graph, opts);
+
+  require(validate(asset), "multi-page + oversized-group ClusterPages::Asset must validate");
+  require(digest64(asset) == digest64(asset2) && asset.pageBlob == asset2.pageBlob,
+          "multi-page + oversized-group ClusterPages::build must be deterministic");
+  require(asset.rootPageCount >= 3u,
+          "multi-page terminal roots + oversized-group split must produce rootPageCount >= 3");
+  require(asset.pages.size() >= size_t(asset.rootPageCount) + 3u,
+          "multi-page streaming levels must produce at least 3 streaming pages");
+
+  std::set<uint32_t> terminalRootPages;
+  std::set<uint32_t> oversizedPages;
+  std::vector<std::set<uint32_t>> pagesForGroup(graph.groups.size());
+  std::vector<uint32_t> clusterToPage(asset.clusterCount, InvalidIndex);
+
+  for(uint32_t pid = 0u; pid < uint32_t(asset.pages.size()); ++pid) {
+    const auto& ph = asset.pages[pid];
+    require(ph.byteSize <= PageSizeBytes && (ph.byteSize % PageAlignBytes) == 0u,
+            "page byteSize must be <= PageSizeBytes and 16-byte aligned");
+    const bool expectRoot = pid < asset.rootPageCount;
+    require(ph.isRoot() == expectRoot,
+            "root pages must precede streaming pages and carry PageFlagRoot");
+
+    std::span<const uint8_t> pageBytes(asset.pageBlob.data() + ph.blobOffset, ph.byteSize);
+    for(uint32_t ci = 0u; ci < ph.clusterCount; ++ci) {
+      DecodedCluster dc;
+      require(decodeCluster(pageBytes, ci, dc), "decodeCluster failed on multi-page + oversized asset");
+      require(dc.globalClusterIndex < asset.clusterCount, "globalClusterIndex out of range");
+      clusterToPage[dc.globalClusterIndex] = pid;
+      const uint32_t pg = dc.meta.parentGroup;
+      pagesForGroup[pg].insert(pid);
+      if(std::isinf(graph.groups[pg].errorCm))
+        terminalRootPages.insert(pid);
+      else if(pg == oversizedGroup)
+        oversizedPages.insert(pid);
+      }
+    }
+
+  require(terminalRootPages.size() >= 2u,
+          "terminal root clusters must span >= 2 root pages prior to oversized-group split");
+  require(oversizedPages.size() >= 2u,
+          "oversized streaming group must split across >= 2 root pages");
+  for(uint32_t pid : oversizedPages) {
+    require(pid < asset.rootPageCount,
+            "every cluster of an oversized group must reside in a root page");
+    }
+  for(uint32_t g = 0u; g < uint32_t(graph.groups.size()); ++g) {
+    if(std::isinf(graph.groups[g].errorCm) || g == oversizedGroup)
+      continue;
+    require(asset.groupChildPage[g] >= asset.rootPageCount &&
+            asset.groupChildPage[g] < uint32_t(asset.pages.size()),
+            "non-oversized streaming group must map to a valid streaming page");
+    require(pagesForGroup[g].size() == 1u && *pagesForGroup[g].begin() == asset.groupChildPage[g],
+            "non-oversized streaming group must be packed atomically in a single streaming page");
+    }
+
+  const auto decodedGraph = decodeToGraph(asset);
+  require(decodedGraph.clusters.size() == graph.clusters.size(),
+          "decodeToGraph must preserve cluster count on multi-page + oversized asset");
+  for(size_t ci = 0u; ci < graph.clusters.size(); ++ci) {
+    const auto& src = graph.clusters[ci];
+    const auto& dst = decodedGraph.clusters[ci];
+    require(src.vertexCount == dst.vertexCount && src.triangleCount == dst.triangleCount &&
+            src.level == dst.level && src.material == dst.material &&
+            src.refinedGroup == dst.refinedGroup && src.parentGroup == dst.parentGroup,
+            "decoded multi-page cluster metadata mismatch");
+    for(uint32_t t = 0u; t < src.triangleCount; ++t) {
+      bool matched = false;
+      for(uint32_t rot = 0u; rot < 3u; ++rot) {
+        bool ok = true;
+        for(uint32_t vtxK = 0u; vtxK < 3u; ++vtxK) {
+          const uint8_t si = graph.indices[src.indexOffset + t * 3u + vtxK];
+          const uint8_t di = decodedGraph.indices[dst.indexOffset + t * 3u + ((vtxK + rot) % 3u)];
+          const auto& sv = graph.vertices[graph.vertexIndices[src.vertexOffset + si]];
+          const auto& dv = decodedGraph.vertices[decodedGraph.vertexIndices[dst.vertexOffset + di]];
+          if(sv.color != dv.color ||
+             std::abs(sv.position[0] - dv.position[0]) > asset.positionStep * 0.5001f ||
+             std::abs(sv.position[1] - dv.position[1]) > asset.positionStep * 0.5001f ||
+             std::abs(sv.position[2] - dv.position[2]) > asset.positionStep * 0.5001f ||
+             std::abs(sv.uv[0] - dv.uv[0]) > MinUvStep * 0.5001f ||
+             std::abs(sv.uv[1] - dv.uv[1]) > MinUvStep * 0.5001f) {
+            ok = false;
+            break;
+            }
+          }
+        if(ok) {
+          matched = true;
+          break;
+          }
+        }
+      require(matched, "decoded multi-page triangle must preserve winding, color, position and UV");
+      }
+    }
+
+  const std::array<View, 3> views = {{
+    {{0.f, 500.f, -2000.f}, 1440.f, 1.73f},
+    {{6500.f, 1200.f, 2500.f}, 1080.f, 1.50f},
+    {{14000.f, 300.f, -800.f}, 1440.f, 1.73f, {0.f, 0.f, 1.f}, 900.f, 100.f},
+    }};
+  const std::array<float, 5> thresholds = {0.f, 3.f, 15.f, 50.f, Infinity};
+  uint64_t totalPruned = 0u;
+  for(const auto& view : views) {
+    for(const float t : thresholds) {
+      const auto expectedCut = ClusterLod::selectCut(graph, view, t);
+      BvhCutStats st {};
+      const auto bvhCut = selectCutBvh(asset, view, t, {}, nullptr, &st);
+      require(bvhCut == expectedCut,
+              "selectCutBvh diverged from ClusterLod::selectCut on multi-page + oversized graph");
+      totalPruned += st.nodesPruned;
+      }
+    }
+  require(totalPruned > 0u, "4-way BVH traversal must prune subtrees on multi-page + oversized graph");
+
+  std::vector<uint8_t> resident(asset.pages.size(), 0u);
+  for(uint32_t p = 0u; p < asset.rootPageCount; ++p)
+    resident[p] = 1u;
+  const View closeView{{3500.f, 200.f, -600.f}, 1440.f, 1.73f};
+  bool completedStreaming = false;
+  for(size_t step = 0u; step <= asset.pages.size(); ++step) {
+    std::vector<uint32_t> requests;
+    const auto cut = selectCutBvh(asset, closeView, 1.f, resident, &requests);
+    require(!cut.empty(), "multi-page partial-residency cut must never be empty");
+    for(uint32_t cid : cut) {
+      require(cid < clusterToPage.size() && clusterToPage[cid] < resident.size() &&
+              resident[clusterToPage[cid]] != 0u,
+              "partial-residency cut emitted a cluster from a non-resident page");
+      }
+    if(requests.empty()) {
+      require(cut == ClusterLod::selectCut(graph, closeView, 1.f),
+              "fully streamed multi-page cut must match ClusterLod::selectCut");
+      completedStreaming = true;
+      break;
+      }
+    bool installed = false;
+    for(uint32_t pid : requests) {
+      if(resident[pid] != 0u)
+        continue;
+      require(pid >= asset.rootPageCount, "streaming request must never target a root page");
+      const auto& ph = asset.pages[pid];
+      bool depsOk = true;
+      for(uint32_t d = 0u; d < ph.depCount; ++d) {
+        if(resident[asset.pageDeps[ph.depOffset + d]] == 0u) {
+          depsOk = false;
+          break;
+          }
+        }
+      if(depsOk) {
+        resident[pid] = 1u;
+        installed = true;
+        break;
+        }
+      }
+    require(installed, "streaming feedback must include at least one dependency-ready page");
+    }
+  require(completedStreaming, "partial-residency streaming loop must reach full view residency");
+
+  std::cout << "cluster-pages-multipage-oversized: OK (pages=" << asset.pages.size()
+            << ", root=" << asset.rootPageCount << ", termRoots=" << terminalRootPages.size()
+            << ", oversizedRoots=" << oversizedPages.size() << ", clusters=" << asset.clusterCount << ")\n";
+  }
+
+void checkSmoothNormalAccumulatorHashAndSeams() {
+  using namespace ClusterPages;
+
+  const auto normalizeVec = [](const Point& v) -> Point {
+    const double len = std::sqrt(double(v[0]) * double(v[0]) +
+                                 double(v[1]) * double(v[1]) +
+                                 double(v[2]) * double(v[2]));
+    if(len > 1e-12)
+      return {float(double(v[0]) / len), float(double(v[1]) / len), float(double(v[2]) / len)};
+    return {0.f, 1.f, 0.f};
+    };
+
+  const auto assertNormalNear = [&](const Point& actual, const Point& expected, float eps, const char* msg) {
+    const float dotVal = actual[0] * expected[0] + actual[1] * expected[1] + actual[2] * expected[2];
+    const float len = std::sqrt(actual[0] * actual[0] + actual[1] * actual[1] + actual[2] * actual[2]);
+    require(std::abs(len - 1.f) < 1e-4f && dotVal >= 1.f - eps, msg);
+    };
+
+  SmoothNormalAccumulator acc(DefaultWorldPositionStep);
+  SmoothNormalAccumulator accCopy(DefaultWorldPositionStep);
+  const auto feedTri = [&](const Point& p0, const Point& p1, const Point& p2,
+                           const Point& n0, const Point& n1, const Point& n2, bool isL0) {
+    acc.addTriangle(p0, p1, p2, n0, n1, n2, isL0);
+    accCopy.addTriangle(p0, p1, p2, n0, n1, n2, isL0);
+    };
+
+  constexpr uint32_t SameCount  = 4500u;
+  constexpr uint32_t MixedCount = 4000u;
+  constexpr uint32_t NonL0Count = 128u;
+
+  std::vector<std::pair<Point, Point>> sameExpected;
+  sameExpected.reserve(SameCount);
+  for(uint32_t i = 0u; i < SameCount; ++i) {
+    const float sign = (i & 1u) != 0u ? -1.f : 1.f;
+    const float x = sign * (1000.f + float(i) * 10.f);
+    const float y = (i % 3u == 0u) ? -25.f : 25.f;
+    const float z = 100.f;
+    const Point p0 = {x, y, z};
+    const Point n = normalizeVec({
+      std::sin(float(i) * 0.13f),
+      0.7f + 0.25f * std::cos(float(i) * 0.07f),
+      std::cos(float(i) * 0.19f),
+      });
+    feedTri(p0, {x + 1.f, y, z}, {x, y + 1.f, z}, n, n, n, true);
+    feedTri(p0, {x, y, z + 1.f}, {x + 1.f, y, z + 1.f}, n, n, n, true);
+    sameExpected.emplace_back(p0, n);
+    }
+
+  std::vector<std::pair<Point, Point>> mixedExpected;
+  mixedExpected.reserve(MixedCount);
+  for(uint32_t j = 0u; j < MixedCount; ++j) {
+    const float sign = (j & 1u) != 0u ? -1.f : 1.f;
+    const float x = sign * (1000.f + float(j) * 10.f);
+    const float y = (j % 3u == 0u) ? -50.f : 50.f;
+    const float z = 300.f;
+    const Point p0 = {x, y, z};
+    const Point nA = {0.f, 1.f, 0.f};
+    const Point nB = normalizeVec({float(j % 5u) + 1.f, 0.f, 1.f});
+    feedTri(p0, {x + 1.f, y, z}, {x, y + 1.f, z}, nA, nA, nA, true);
+    feedTri(p0, {x + 1.f, y, z}, {x + 1.f, y + 1.f, z}, nB, nB, nB, true);
+    const Point expN = normalizeVec({2.f * nA[0] + nB[0], 2.f * nA[1] + nB[1], 2.f * nA[2] + nB[2]});
+    mixedExpected.emplace_back(p0, expN);
+    }
+
+  // -0.f vs +0.f equivalence.
+  const Point pNegZero = {-0.f, -0.f, -0.f};
+  const Point pPosZero = {+0.f, +0.f, +0.f};
+  const Point nZero = {0.f, 0.f, 1.f};
+  feedTri(pNegZero, {1.f, 0.f, -0.f}, {-0.f, 0.f, 1.f}, nZero, nZero, nZero, true);
+
+  // Extreme coordinates inside int32_t lattice range (step = 0.125f).
+  const Point pExtPos = {2.0e8f, -1.8e8f, 1.5e8f};
+  const Point nExtPos = normalizeVec({1.f, 2.f, 3.f});
+  feedTri(pExtPos, {pExtPos[0] + 100.f, pExtPos[1], pExtPos[2]},
+          {pExtPos[0], pExtPos[1] + 100.f, pExtPos[2]}, nExtPos, nExtPos, nExtPos, true);
+
+  const Point pExtNeg = {-2.0e8f, 1.8e8f, -1.5e8f};
+  const Point nExtNeg = normalizeVec({-2.f, 1.f, -3.f});
+  feedTri(pExtNeg, {pExtNeg[0] + 100.f, pExtNeg[1], pExtNeg[2]},
+          {pExtNeg[0], pExtNeg[1] + 100.f, pExtNeg[2]}, nExtNeg, nExtNeg, nExtNeg, true);
+
+  // Regression check for firstOct == 0u handled cleanly via hasFirst.
+  const Point pOctZero = {0.f, 0.f, -500.f};
+  const Point nOctZero = {-1e-7f, -1e-7f, -1.f};
+  const Point nOctMix  = {0.f, 1.f, 0.f};
+  feedTri(pOctZero, {1.f, 0.f, -500.f}, {0.f, 1.f, -500.f}, nOctZero, nOctZero, nOctZero, true);
+  feedTri(pOctZero, {1.f, 0.f, -500.f}, {1.f, 1.f, -500.f}, nOctMix, nOctMix, nOctMix, true);
+  const Point expOctZero = normalizeVec({0.f, 1.f, -2.f});
+
+  // L0 vs non-L0 seam priority: shared quantized border vertex must resolve to L0 normal only.
+  const Point pSeam          = {500.f, 0.f, 500.f};
+  const Point pSeamPerturbed = {500.03f, -0.02f, 500.04f};
+  const Point nSeamExp       = normalizeVec({0.f, 1.f, 1.f});
+  feedTri(pSeam, {501.f, 0.f, 500.f}, {500.f, 1.f, 500.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, true);
+  feedTri(pSeam, {501.f, 0.f, 500.f}, {500.f, 0.f, 501.f}, {0.f, 0.f, 1.f}, {0.f, 0.f, 1.f}, {0.f, 0.f, 1.f}, true);
+  feedTri(pSeamPerturbed, {501.03f, -0.02f, 500.04f}, {500.03f, 0.98f, 500.04f},
+          {1.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, false);
+
+  // Non-L0-only positions (also grows nonL0Accum across multiple rehashes).
+  std::vector<Point> nonL0Positions;
+  nonL0Positions.reserve(NonL0Count);
+  const Point expNonL0 = normalizeVec({1.f, 2.f, 0.f});
+  for(uint32_t k = 0u; k < NonL0Count; ++k) {
+    const float x = -500.f - float(k) * 10.f;
+    const Point p = {x, 25.f, -500.f};
+    feedTri(p, {x + 1.f, 25.f, -500.f}, {x, 26.f, -500.f},
+            {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, false);
+    feedTri(p, {x + 1.f, 25.f, -500.f}, {x + 1.f, 26.f, -500.f},
+            {1.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, false);
+    nonL0Positions.push_back(p);
+    }
+
+  // Exercise move-construction and move-assignment parity.
+  SmoothNormalAccumulator accMoved(std::move(acc));
+  SmoothNormalAccumulator accFinal(DefaultWorldPositionStep);
+  accFinal = std::move(accMoved);
+
+  const Point dummyFallback = {0.f, -1.f, 0.f};
+  for(const auto& [p, expN] : sameExpected) {
+    const Point rA = accFinal.resolve(p, dummyFallback);
+    const Point rB = accCopy.resolve(p, dummyFallback);
+    assertNormalNear(rA, expN, 1e-5f, "same-normal hash entry resolved incorrectly after rehash");
+    require(rA == rB, "SmoothNormalAccumulator resolve must be bit-deterministic across identical streams");
+    }
+  for(const auto& [p, expN] : mixedExpected) {
+    const Point rA = accFinal.resolve(p, dummyFallback);
+    const Point rB = accCopy.resolve(p, dummyFallback);
+    assertNormalNear(rA, expN, 1e-5f, "angle-weighted mixed-normal hash entry resolved incorrectly after rehash");
+    require(rA == rB, "SmoothNormalAccumulator mixed-normal resolve must be bit-deterministic");
+    }
+
+  require(accFinal.resolve(pPosZero, dummyFallback) == nZero &&
+          accFinal.resolve(pPosZero, dummyFallback) == accCopy.resolve(pPosZero, dummyFallback),
+          "-0.f and +0.f must map to the identical quantized position slot");
+  assertNormalNear(accFinal.resolve(pExtPos, dummyFallback), nExtPos, 1e-5f,
+                   "extreme positive quantized coordinate resolved incorrectly");
+  assertNormalNear(accFinal.resolve(pExtNeg, dummyFallback), nExtNeg, 1e-5f,
+                   "extreme negative quantized coordinate resolved incorrectly");
+  require(accFinal.resolve(pExtPos, dummyFallback) == accCopy.resolve(pExtPos, dummyFallback) &&
+          accFinal.resolve(pExtNeg, dummyFallback) == accCopy.resolve(pExtNeg, dummyFallback),
+          "extreme coordinates must resolve bit-deterministically");
+
+  assertNormalNear(accFinal.resolve(pOctZero, dummyFallback), expOctZero, 1e-5f,
+                   "firstOct == 0u position must still detect distinct subsequent normals via hasFirst");
+  assertNormalNear(accFinal.resolve(pSeam, {1.f, 0.f, 0.f}), nSeamExp, 1e-5f,
+                   "L0 normal must take priority over non-L0 at shared seam positions");
+  assertNormalNear(accFinal.resolve(pSeamPerturbed, {1.f, 0.f, 0.f}), nSeamExp, 1e-5f,
+                   "perturbed quantized seam position must resolve to L0 normal");
+  require(accFinal.resolve(pSeam, {1.f, 0.f, 0.f}) == accCopy.resolve(pSeam, {1.f, 0.f, 0.f}),
+          "L0/non-L0 seam resolve must be bit-deterministic");
+
+  for(const auto& p : nonL0Positions) {
+    const Point rA = accFinal.resolve(p, dummyFallback);
+    const Point rB = accCopy.resolve(p, dummyFallback);
+    assertNormalNear(rA, expNonL0, 1e-5f, "non-L0-only position resolved incorrectly");
+    require(rA == rB, "non-L0-only resolve must be bit-deterministic");
+    }
+
+  const Point pUnvisited = {9999.f, -9999.f, 9999.f};
+  assertNormalNear(accFinal.resolve(pUnvisited, {3.f, 4.f, 0.f}), {0.6f, 0.8f, 0.f}, 1e-5f,
+                   "unvisited position must normalize fallbackNormal");
+  const Point zeroFbResolved = accFinal.resolve(pUnvisited, {0.f, 0.f, 0.f});
+  require((zeroFbResolved == Point{0.f, 1.f, 0.f}),
+          "unvisited position with zero fallbackNormal must return {0, 1, 0}");
+
+  std::cout << "smooth-normal-accumulator-hash-seams: OK (same=" << SameCount
+            << ", mixed=" << MixedCount << ", nonL0=" << NonL0Count << ")\n";
+  }
+
 }
 
 int main() {
@@ -3021,6 +3482,8 @@ int main() {
     checkClusterPageLru();
     checkDisplacementSmoothNormalsAndBounds();
     checkTreeRigClusterPages();
+    checkClusterPagesMultiPageAndOversizedGroups();
+    checkSmoothNormalAccumulatorHashAndSeams();
     checkMultiGroupWorldSeamParity();
     checkMultiGroupFoliage64Parity();
     checkMultiGroupScaling();

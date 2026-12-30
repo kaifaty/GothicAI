@@ -19,6 +19,7 @@ def _stakes(dialogue: DialogueManager, npc: str) -> float:
     # Imported here because the extensions themselves use DialogueManager.
     from .bounty import Bounty
     from .deals import Deals
+    from .npc_cheat import dishonest_intents
     from .witnesses import Witnesses
 
     stakes = 0.0
@@ -32,7 +33,7 @@ def _stakes(dialogue: DialogueManager, npc: str) -> float:
         elif isinstance(extension, Deals) and extension.cheat:
             if any(
                 fact.get("npc") == npc and fact.get("keeps") is False
-                for fact in extension.chronicle.facts("npc_intent")
+                for fact in dishonest_intents(extension.chronicle, npc)
             ):
                 stakes = max(stakes, 1.0)
     return stakes

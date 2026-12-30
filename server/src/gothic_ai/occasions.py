@@ -11,6 +11,7 @@ import logging
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from typing import Any
 
 from .chronicle import Chronicle, Fact
@@ -28,6 +29,53 @@ LINES = {"story_quest", "chain", "authored"}
 DAY_MINUTES = 24 * 60
 AWAY_CM = 5000
 NEAREST = ["call", "NPC_GETNEARESTWP", ["inst", "HERO"]]
+
+
+def _can_index(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and getattr(type(chronicle), "facts", None) is Chronicle.facts
+        and getattr(type(chronicle), "entries_since", None) is Chronicle.entries_since
+    )
+
+
+def _hashable(value: Any) -> bool:
+    try:
+        hash(value)
+        return True
+    except TypeError:
+        return False
+
+
+@dataclass
+class _OccasionsIndex:
+    branch: str | None = None
+    seq: int = 0
+    recent_occasions: deque[Fact] = field(default_factory=lambda: deque(maxlen=10))
+    quest_outcomes_by_quest: dict[Any, Fact] = field(default_factory=dict)
+    murder_victims: set[Any] = field(default_factory=set)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.recent_occasions.clear()
+        self.quest_outcomes_by_quest.clear()
+        self.murder_victims.clear()
+
+    def ingest(self, fact: Fact) -> None:
+        kind = fact.get("fact")
+        if not isinstance(kind, str):
+            return
+        if kind == "occasion":
+            self.recent_occasions.append(fact)
+        elif kind == "quest_outcome":
+            if "quest" in fact and _hashable(fact["quest"]):
+                self.quest_outcomes_by_quest[fact["quest"]] = fact
+        elif kind == "crime":
+            if fact.get("kind") == "murder":
+                victim = fact.get("victim")
+                if _hashable(victim):
+                    self.murder_victims.add(victim)
 
 
 class WaypointUnavailable(GameError):
@@ -132,8 +180,33 @@ class Occasions:
         link.listeners.append(self._on_message)
         self._reset()
 
+    def _sync_index(self) -> _OccasionsIndex | None:
+        if not _can_index(self.chronicle):
+            return None
+        idx = getattr(self, "_index", None)
+        if idx is None:
+            idx = self._index = _OccasionsIndex()
+        if idx.branch != self.chronicle.branch:
+            idx.reset(self.chronicle.branch)
+        branch, head, entries = self.chronicle.entries_since(idx.seq)
+        if branch != idx.branch or head < idx.seq:
+            idx.reset(branch)
+            branch, head, entries = self.chronicle.entries_since(0)
+            idx.branch = branch
+        if entries:
+            try:
+                for _, fact in entries:
+                    idx.ingest(fact)
+            except BaseException:
+                idx.reset(None)
+                raise
+        idx.seq = head
+        return idx
+
     @property
     def recent(self) -> list[Fact]:
+        if (idx := self._sync_index()) is not None:
+            return list(idx.recent_occasions)
         return self.chronicle.facts("occasion")[-10:]
 
     def _reset(self) -> None:
@@ -286,10 +359,16 @@ class Occasions:
                             self._occasion("chapter", chapter=value)
                     self._chapter_checked = self.clock()
             events = list(self._events)
-            vanilla = iter(await with_quest_outcomes(
-                [f for f in events if f["fact"] == "vanilla_quest"],
-                self.chronicle.facts("quest_outcome"), self.link, {},
-            ))
+            vanilla_events = [f for f in events if f["fact"] == "vanilla_quest"]
+            if vanilla_events:
+                outcome_facts = (
+                    list(idx.quest_outcomes_by_quest.values())
+                    if (idx := self._sync_index()) is not None
+                    else self.chronicle.facts("quest_outcome")
+                )
+                vanilla = iter(await with_quest_outcomes(vanilla_events, outcome_facts, self.link, {}))
+            else:
+                vanilla = iter(())
             if generation != self._generation:
                 return
             deaths, self._deaths = self._deaths, []
@@ -336,8 +415,13 @@ class Occasions:
         if self._human_killed(fact):
             # The crime carries the full truth and owns this occasion; the death remains in the
             # Chronicle for its other readers.
-            return not self.crimes or not any(
-                crime.get("kind") == "murder" and crime.get("victim") == fact.get("npc")
+            if not self.crimes:
+                return True
+            victim = fact.get("npc")
+            if _hashable(victim) and (idx := self._sync_index()) is not None:
+                return victim not in idx.murder_victims
+            return not any(
+                crime.get("kind") == "murder" and crime.get("victim") == victim
                 for crime in self.chronicle.facts("crime")
             )
         return fact.get("fact") in DEEDS
