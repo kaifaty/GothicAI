@@ -22,8 +22,24 @@ Counts sum both poses. Across 90,000 cell observations A has 527 detections and 
 
 [Lit sides and opening](room-colors.csv) use whole-frame mean linear RGB and Y. Averaging the two repeats, C changes lit-side Y by less than 0.5% and the opening's enabled Y by less than 1.5% relative to A, within the 5% allowance.
 
-## Game controls and remaining checks
+## Game controls
 
 Run `python score.py room` and `python score.py game` from the directory containing the captures, using the [reader](score.py) and [original masks](measure.py). The [game samples](game-colors.csv) give linear means before display processing. Mean Y changes by −0.64% at the shelf, +0.14% around the wheel, +0.06% in the 23×40 detail underneath, −0.36% at the upper board and −0.03% at the lower board. The detail stays darker than its surroundings in both repeats. These controls check for broad darkening and local contrast. The warm shelf includes a colored object, so it cannot isolate color transfer.
 
-For a matched indirect reference use motion-pt.bench and game-pt.bench with A and GI disabled. The room script holds each endpoint to accumulate PT. Keep the same masks and poses. Compare the increase in absolute relative Y error and RGB L1 error normalized by summed reference RGB against the larger of two percentage points and repeat variation. Also check the red fraction on a neutral receiver. Subtract the PT response and include PT repeat noise as in the original screen. The older PT samples predate the shadow-ray correction or use different poses. These A/C results alone do not establish PT accuracy or authorize production rollout.
+## Matched PT after the shadow-ray correction
+
+Use the A build with GI disabled and the [corrected shadow origin](README.md#the-reference-at-the-joints). Run motion-pt.bench in motionA-room-pt and game-pt.bench in motionA-game-pt. Run `python score.py room pt` and `python score.py game pt` alongside the GI results. The 56 room shots accumulated 150–211 frames each and the six game shots 300–639. The room reference holds each scripted endpoint for accumulation. It checks the light expected there, not the intervening motion.
+
+[Sealed views](sweep-pt.csv) subtract PT's response to the lamp from GI's response. The noise term now uses three times the sum of GI and PT repeat ranges. The largest absolute PT response over the cells was 0.00000781. Counts remain 527 for A and zero for C. The residual under the slab remains below the display threshold.
+
+[Room controls](room-errors.csv) and [game masks](game-errors.csv) use the mean linear RGB of two repeats. Y error is the absolute relative luminance error. RGB error divides the sum of absolute channel differences by the sum of PT channels. Red error is the absolute difference in red fraction R/(R+G+B) in percentage points. For each metric compare C's error minus A's error with the largest of 2 percentage points and the two within-variant ranges of paired repeat errors. Exclude the dark opening with its near-zero denominator. All 16 regions stayed within those limits. The largest increase was at the opening with the moved lamp in pose b, 1.36 points in Y and RGB.
+
+The central 32×32 pixels at (384,284) of each vertical lit view hit the neutral divider. The camera aims at local (122,205,23) cm, outside the doorway's ±60 cm width. With the white lamp and a warm side wall, the red fractions are as follows.
+
+| Divider | A | C | PT |
+|---|---:|---:|---:|
+| 20 cm | 37.70% | 37.70% | 37.75% |
+| 4 cm | 37.94% | 37.94% | 38.01% |
+| Opening | 37.53% | 37.53% | 37.74% |
+
+C preserves the warm tint within 0.22 percentage points of PT. This comparison does not isolate the wall's contribution by repainting it. At the shelf, indirect Y remains 36.76% above PT with C and 37.64% with A. Under the wheel the corresponding errors are +32.18% and +32.09%. These are errors in the indirect component, not percentages of final display brightness. [Issue #3366](https://github.com/kaifaty/GothicAI/issues/3366) tracks their cause. Keep C for response and probe-update checks before production integration.
