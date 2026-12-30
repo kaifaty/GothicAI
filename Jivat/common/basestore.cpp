@@ -585,6 +585,7 @@ void prune(const fs::path& cache, const fs::path& current, const std::atomic_boo
           const auto fingerprint=older[i].path().filename().string();
           fs::remove(BaseStore::packedMeshPath(fingerprint),ignored);
           fs::remove(BaseStore::animationPath(fingerprint),ignored);
+          fs::remove(BaseStore::skinPath(fingerprint),ignored);
           fs::remove_all(cache/"worlds"/fingerprint,ignored);
           }
         }
@@ -644,6 +645,16 @@ fs::path BaseStore::animationPath(std::string_view fingerprint) {
 
 void BaseStore::prepareAnimations(std::string_view fingerprint, const Import& verify, const Import& cook) {
   const auto archive=animationPath(fingerprint);
+  prepareArchive(archive.parent_path(),archive,fingerprint,verify,cook);
+  }
+
+fs::path BaseStore::skinPath(std::string_view fingerprint) {
+  if(!fingerprintName(fingerprint)) throw std::runtime_error("invalid skin base fingerprint");
+  return cacheRoot()/"skins"/(std::string(fingerprint)+".jsa");
+  }
+
+void BaseStore::prepareSkins(std::string_view fingerprint, const Import& verify, const Import& cook) {
+  const auto archive=skinPath(fingerprint);
   prepareArchive(archive.parent_path(),archive,fingerprint,verify,cook);
   }
 

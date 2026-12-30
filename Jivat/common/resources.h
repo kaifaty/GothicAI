@@ -49,6 +49,7 @@ class HairAsset;
 class Skeleton;
 class Animation;
 class ClipCache;
+class SkinArchive;
 class AttachBinder;
 class RenderRig;
 class RenderRigIndex;
@@ -416,6 +417,7 @@ class Resources final {
       };
     BaseIndex baseTextures, baseMeshes, baseZen, baseModels, baseFonts;
     std::shared_ptr<PackedMeshCache> packedMeshCache;
+    std::shared_ptr<SkinArchive>     skinArchive;
     std::shared_ptr<ClipCache>       clipCache;
     std::map<std::string,std::string> packedAssetDigests;
     std::map<std::string,std::filesystem::path> contentModels;
@@ -552,6 +554,8 @@ class Resources final {
     ProtoMesh*            implLoadMesh(std::string_view name);
     static std::unique_ptr<PackedMesh> tryPrepareStaticMesh(std::string_view name,asset::StaticMeshSource& source,
                                                             const char* phase,const std::atomic_bool* cancelled);
+    std::unique_ptr<ProtoMesh> preparedSkin(std::string_view visual,std::string_view mesh,
+                                            std::string_view hierarchy,const Animation* anim);
     std::unique_ptr<ProtoMesh> implLoadMeshMain(std::string name, bool collision=true,
                                                  const asset::StaticMeshSource* prepared=nullptr, PackedMesh* packed=nullptr);
     bool                  replaceModelMesh(asset::ModelMesh& mesh, std::unique_ptr<Skeleton>& skeleton,

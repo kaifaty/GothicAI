@@ -1742,6 +1742,12 @@ int main(int argc, char** argv) {
       ContentPrepare::buildMeshes(path(1),path(2));
       return 0;
       }
+    if(!args.empty() && args[0]=="build-skin") {
+      if(args.size()!=3)
+        throw std::runtime_error("usage: content-convert build-skin <model.glb> <model.jsk>");
+      ContentPrepare::buildSkin(path(1),path(2));
+      return 0;
+      }
     if(!args.empty() && args[0]=="pack-meshes") {
       if(args.size()!=4 || (args[3]!="raw" && args[3]!="meshopt"))
         throw std::runtime_error("usage: content-convert pack-meshes <base meshes dir> <cache dir or .gpa file> raw|meshopt");
@@ -1886,6 +1892,7 @@ int main(int argc, char** argv) {
                  "       content-convert native-base <ready stock base> <new dir>\n"
                  "       content-convert native-base-v3 <ready stock base> <new dir>\n"
                  "       content-convert formats\n"
+                 "       content-convert build-skin <model.glb> <model.jsk>\n"
                  "       content-convert prepare <combined base>\n"
                  "       content-convert cook-tree-nanite <glb|firg> <materials.json> <out> [rig.json]\n" << StressBase::usage << WorldCook::usage <<
                  "       " << clusterLodCensusUsage <<

@@ -114,7 +114,18 @@ void MdlVisual::load(Serialize& fin, Interactive&) {
   }
 
 // Mdl_SetVisual
+// An independent MDM can be shared by actors with different visual skeletons.
+// Recheck the actual destination on both equipment and skeleton changes.
+static bool bodyFits(const ProtoMesh* model,const Skeleton* target) {
+  if(!model || !target || model->fitsSkin(*target)) return true;
+  const auto* render=Resources::renderRigOfMesh(model->fname);
+  if(render && render->fits(*target) && model->fitsSkin(render->skeleton())) return true;
+  Log::e("Incompatible body ",model->fname," for ",target->name());
+  return false;
+  }
+
 void MdlVisual::setVisual(const Skeleton *v) {
+  if(v!=skeleton && !bodyFits(view.protoMesh(),v)) clearVisualBody();
   if(v!=skeleton)
     clearStuckArrows();
   clearPhysicalPose();
@@ -243,16 +254,11 @@ bool MdlVisual::bindBodyRig() {
   const RenderRig* const was   = bodyRig;
   const ProtoMesh*       proto = view.protoMesh();
   const RenderRig*       rig   = proto!=nullptr && skeleton!=nullptr ? Resources::renderRigOfMesh(proto->fname) : nullptr;
-  // the palette the mesh reads: its bones are the rig's
-  size_t bones = 0;
-  if(proto!=nullptr)
-    for(const auto& skin:proto->skined)
-      bones = std::max(bones,skin.bonesCount);
   std::string why;
   if(rig!=nullptr && !rig->fits(*skeleton))
     why = "is put on \""+std::string(skeleton->name())+"\", not on the rig's source: drawn on it";
-  else if(rig!=nullptr && bones>rig->bones())
-    why = "has "+std::to_string(bones)+" bones, the rig "+std::to_string(rig->bones())+": drawn on the visual's skeleton";
+  else if(rig!=nullptr && !proto->fitsSkin(rig->skeleton()))
+    why = "has an incompatible skin palette, drawn on the visual's skeleton";
   if(!why.empty()) {
     // once for a body, a skeleton and a rig: each NPC so dressed would repeat it
     static std::mutex            sync;
@@ -380,6 +386,7 @@ void MdlVisual::setVisualBody(World& owner, MeshObjects::Mesh&& body) {
   }
 
 void MdlVisual::setVisualBody(WorldView& owner, MeshObjects::Mesh&& body) {
+  if(!bodyFits(body.protoMesh(),skeleton)) return;
   // Mobsi keep their solver and pose while only these draw instances leave residency.
   attach.clear();
   if(auto proto=body.protoMesh())
@@ -493,6 +500,7 @@ void MdlVisual::setArmor(Npc& npc, MeshObjects::Mesh&& armor) {
   }
 
 void MdlVisual::implSetBody(Npc* npc, World& world, MeshObjects::Mesh&& body, const int32_t version) {
+  if(!bodyFits(body.protoMesh(),skeleton)) return;
   if(npc)
     setTextureOwner(npc->position(),!npc->isPlayer());
   clearPhysicalPose();

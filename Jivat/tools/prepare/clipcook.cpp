@@ -1,3 +1,4 @@
+#include "modelinputs.h"
 #include "clipcook.h"
 
 #include "../../common/basestore.h"
@@ -41,24 +42,10 @@ fs::path binary(fs::path file) {
   }
 
 std::vector<ResourceCook::Input> inputs(const fs::path& dir) {
-  const auto file=dir/"models.json";
-  check(fs::file_size(file)<=ClipArchive::MaxIndex);
-  const auto bytes=gothicglb::readFile(file);
-  rapidjson::Document doc;
-  doc.Parse<rapidjson::kParseValidateEncodingFlag>(reinterpret_cast<const char*>(bytes.data()),bytes.size());
-  check(!doc.HasParseError() && doc.IsObject() && doc.HasMember("format") && doc["format"].IsString() &&
-        std::string_view(doc["format"].GetString(),doc["format"].GetStringLength())=="gothic-models" &&
-        doc.HasMember("version") && doc["version"].IsUint() && doc["version"].GetUint()==1 &&
-        doc.HasMember("files") && doc["files"].IsObject());
   std::vector<ResourceCook::Input> list;
-  for(const auto& item:doc["files"].GetObject()) {
-    std::string id(item.name.GetString(),item.name.GetStringLength());
+  for(const auto& [id,json]:ModelInputs::catalog(dir)) {
     if(!id.ends_with(".MAN")) continue;
-    check(item.value.IsString() && list.size()<ClipArchive::MaxClips);
-    std::string name(item.value.GetString(),item.value.GetStringLength());
-    check(name.ends_with(".json") && name.find_first_of("/\\:")==std::string::npos &&
-          name.find('\0')==std::string::npos && id.find('\0')==std::string::npos);
-    const auto json=dir/name;
+    check(list.size()<ClipArchive::MaxClips);
     const auto bin=binary(json);
     check(fs::file_size(bin)<=ClipArchive::MaxBlock);
     // Both halves of a ModelData record affect the result. The binary sibling

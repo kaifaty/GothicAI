@@ -14,6 +14,8 @@ The goal is to first transfer all Gothic resources to their open formats, and im
 
 [Reading, importing and preparing caches](asset-migration-converter.md#reading-importing-and-preparing-caches) describes the compatibility rules, checks and rollback.
 
+[Prepared skeletons and skins](asset-migration-converter.md#prepared-skeletons-and-skins) let the runtime share rig tables and publish packed models without parsing GLB attributes.
+
 [World preparation](#world-preparation) binds motion rates, terrain classes, streaming eligibility and cape profiles during import. Rebuild the base and repack waterfall effects to pick up these hints.
 
 The publication profile specifies the encoding of the displayed fields when importing. The v10 directory links the profile to the GOTHIC.DAT and MENU.DAT programs and the selected line library OU. Russian profile uses Windows-1251, Polish profile Gothic II: Noc Kruka from Steam — Windows-1250. Menu, NPC names, items, books, magazine and subtitles are recorded in the UTF-8.  WAV and DAT characters retain the original bytes. The game also opens Russian projections of v8 and v9 verified versions of the importer. For v8, the reader restores old lines to the recorded version.
@@ -666,6 +668,8 @@ Inside ZenKit VM and classes of scripts no one except themselves, so after trans
 - **Size.** Mesh Khorinis – hundreds of thousands of triangles. The 64 m pieces keep each `.glb` small for the Blender.
 
 ## Plan and log
+
+2026-12-30 — #3303 added [JSA1 and JSK1](asset-migration-converter.md#prepared-skeletons-and-skins) for base models and authored skins.
 
 2026-12-28 — #2912 routes [launcher preparation](asset-migration-converter.md#launcher-import) through separate import processes and validates ready packages.
 

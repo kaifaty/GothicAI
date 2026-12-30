@@ -28,4 +28,5 @@ class AnimMesh {
     std::vector<SubMesh>           sub;
     Bounds                         bbox;
     const size_t                   bonesCount = 0;
+    std::string                    rigFingerprint; // empty for late-bound equipment
   };

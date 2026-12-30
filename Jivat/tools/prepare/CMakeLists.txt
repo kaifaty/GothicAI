@@ -10,6 +10,10 @@ endif()
 # physics meshes require the graphics implementation from the engine build.
 if(TARGET Tempest)
   target_sources(jivat-content-prepare PRIVATE
+    skincook.cpp ../../common/graphics/mesh/skinarchive.cpp
+    ../../common/graphics/mesh/skinrig.cpp ../../common/graphics/mesh/skeletonprofile.cpp
+    ../../common/graphics/mesh/skinblock.cpp ../../common/graphics/mesh/gltfskin.cpp
+    ../../common/graphics/mesh/cookedglb.cpp
     clipcook.cpp ../../common/graphics/mesh/cliparchive.cpp
     ../../common/graphics/mesh/submesh/packedmesh.cpp
     ../../common/graphics/mesh/submesh/packedmeshcache.cpp
