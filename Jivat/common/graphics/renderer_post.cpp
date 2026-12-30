@@ -384,7 +384,6 @@ void Renderer::prepareWaterfalls(Tempest::Encoder<Tempest::CommandBuffer>& cmd, 
     cmd.setDebugMarker("Waterfall expand");
     cmd.setBinding(0,batch.input);
     cmd.setBinding(1,stream.profiles());
-    cmd.setBinding(2,*stream.waves());
     cmd.setBinding(3,batch.scratch);
     cmd.setBinding(4,batch.scan);
     cmd.setBinding(7,scene.uboGlobal[SceneGlobals::V_Main]);
@@ -554,7 +553,7 @@ void Renderer::drawWaterfallMist(Tempest::Encoder<Tempest::CommandBuffer>& cmd, 
   if(indirect || streams.count()!=0)
     cmd.setBinding(1, streams.buffer());
   cmd.setBinding(17, gbufDiffuse, Sampler::nearest());
-  cmd.setBinding(27, *streams.waves());
+  cmd.setBinding(27, *streams.poolFoam());
   // Streams reuse the flipbook slots for diffuse and directional sky light.
   cmd.setBinding(11, sky.irradianceLut, Sampler::nearest());
   cmd.setBinding(12, sky.viewLut, sky.sampler);

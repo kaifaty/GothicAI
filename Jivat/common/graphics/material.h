@@ -216,7 +216,7 @@ class Material final {
       if(alpha==Waterfall)
         return (waterVat!=nullptr ? 1.74f*water.vatScaleCm : 0.f) + 58.f*water.waveScale;
       if(alpha==Water)
-        return std::max(0.f, water.boilHeightCm) + 25.f*water.waveScale;
+        return 60.f + 25.f*water.waveScale; // the solver's waves and the wind's
       return 0.f;
       }
     bool isTesselated()          const { return isTesselated(alpha);                   }

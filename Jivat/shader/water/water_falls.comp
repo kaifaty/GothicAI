@@ -1,0 +1,54 @@
+#version 460
+#extension GL_ARB_separate_shader_objects : enable
+
+// Water that comes down a fall and lands (graphics/watercascade.h), once a frame before the solver's steps. It adds its
+// volume and strikes a hollow whose water stands in a ring around it.
+// COPY hands the CPU what has gone over the edges.
+
+#if defined(COPY)
+layout(local_size_x = 8) in; // WaterCascade::MaxFalls
+layout(binding = 0, std430) readonly  buffer Taken { uint taken[]; };
+layout(binding = 1, std430) writeonly buffer Out   { uint result[]; };
+
+void main() {
+  result[gl_LocalInvocationIndex] = taken[gl_LocalInvocationIndex];
+  }
+#else
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, std430) uniform Push { uint arrivals; } push;
+
+const int   GridSize = 512;
+const float Cell     = 0.25;
+const float Radius   = 1.6;  // WaterCascade::Arrival::Radius
+const float Sheet    = 1.0;  // m, levels this close are of one water
+
+struct Arrival {
+  vec2  at;
+  float level, height, crater, pad0, pad1, pad2; // height: the volume over the kernel's area
+  };
+layout(binding = 0, r32f)   uniform image2D depth;
+layout(binding = 1)         uniform sampler2D bedMap;
+layout(binding = 2)         uniform sampler2D restMap;
+layout(binding = 3, std430) readonly buffer Blocks   { ivec2 blocks[]; };
+layout(binding = 4, std430) readonly buffer Arrivals { Arrival list[]; };
+
+void main() {
+  const ivec2 p = blocks[gl_WorkGroupID.x]*8 + ivec2(gl_LocalInvocationID.xy);
+  const ivec2 a = p & (GridSize-1);
+  const vec2  centre = (vec2(p)+0.5)*Cell;
+  const float d      = imageLoad(depth, a).r;
+  const float rest   = texelFetch(restMap, a, 0).r;
+  const float level  = texelFetch(bedMap, a, 0).r + max(rest, 0.0);
+  float change = 0.0;
+  for(uint i=0; i<push.arrivals; ++i) {
+    const vec2  r = (centre - list[i].at)/Radius;
+    const float u = dot(r,r);
+    if(u>=1.0 || abs(list[i].level-level)>=Sheet)
+      continue;
+    change += (1.0-u)*(1.0-u)*(list[i].height - list[i].crater*(1.0-4.0*u));
+    }
+  if(change!=0.0)
+    imageStore(depth, a, vec4(max(d+change, 0.0),0,0,0));
+  }
+#endif

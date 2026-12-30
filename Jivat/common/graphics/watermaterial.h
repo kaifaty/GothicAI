@@ -46,7 +46,7 @@ struct GpuParams final {
   uint32_t flags             = 0;
   float    curlWarp          = 0.f;
 
-  float    boilHeightCm      = 0.f;
+  float    pad0              = 0.f;
   float    foamScatter       = 0.f;
   float    vatScaleCm        = 0.f;
   float    vatFps            = 0.f;
@@ -89,7 +89,6 @@ inline GpuParams packGpu(const Params& p, bool hasNormal, bool hasFlow, bool has
   g.refraction        = p.refraction;
   g.opacity           = p.opacity;
   g.curlWarp          = p.curlWarp;
-  g.boilHeightCm      = p.boilHeightCm;
   g.foamScatter       = p.foamScatter;
   if(hasFlow)
     g.flags |= WF_HAS_FLOW;
@@ -175,7 +174,6 @@ bool parse(const Value& v, Params& out, std::string& flowPath, std::string& vatP
      !number("refraction",          p.refraction,        0.0, 1.0)    ||
      !number("opacity",             p.opacity,           0.0, 1.0)    ||
      !number("curl_warp",           p.curlWarp,          0.0, 2.0)    ||
-     !number("boil_height_cm",      p.boilHeightCm,      0.0, 250.0)  ||
      !number("foam_scatter",        p.foamScatter,       0.0, 1.0)    ||
      !number("vat_scale_cm",        p.vatScaleCm,        0.0, 500.0)  ||
      !number("vat_fps",             p.vatFps,            0.0, 120.0))

@@ -377,9 +377,8 @@ void WaterfallStream::Pool::upload(size_t index,const SurfaceFrame& src,bool dev
   g.hi=src.hi;
   }
 
-// Damped shallow waves in centimetres. Each cell carries displacement and
-// vertical velocity. Shore cells have zero normal flux, the outer rim absorbs.
-float WaterfallStream::Pool::sample(Vec p,const std::array<float,N*N>& data) const {
+// Share of open water in the pool.
+float WaterfallStream::Pool::wet(Vec p) const {
   if(cell<=0)
     return 0;
   const float x=(p.x-center.x)/cell+N/2, z=(p.z-center.z)/cell+N/2;
@@ -387,75 +386,14 @@ float WaterfallStream::Pool::sample(Vec p,const std::array<float,N*N>& data) con
     return 0;
   const int i=int(z)*N+int(x);
   const float u=x-std::floor(x), v=z-std::floor(z);
-  return ((1-u)*data[size_t(i)]+u*data[size_t(i+1)])*(1-v)+((1-u)*data[size_t(i+N)]+u*data[size_t(i+N+1)])*v;
-  }
-
-void WaterfallStream::Pool::excite(Vec p,float impulse) {
-  if(cell<=0)
-    return;
-  const float x=(p.x-center.x)/cell+N/2, z=(p.z-center.z)/cell+N/2;
-  if(!(x>=2 && z>=2 && x<N-3 && z<N-3))
-    return;
-  // Displace the centre and return its volume to the neighbours.
-  for(int j=int(z);j<=int(z)+1;++j)
-    for(int k=int(x);k<=int(x)+1;++k) {
-      const int i=j*N+k;
-      const float push=impulse*(1-std::abs(x-float(k)))*(1-std::abs(z-float(j)))*mask[size_t(i)];
-      for(int d:{-N,N,-1,1}) {
-        const float part=.25f*push*mask[size_t(i+d)];
-        speed[size_t(i)]-=part;
-        speed[size_t(i+d)]+=part;
-        }
-      }
-  }
-
-void WaterfallStream::Pool::propagate(float seconds) {
-  if(cell<=0)
-    return;
-  const float c=360.f/cell;
-  const float k=c*c*seconds;
-  for(size_t j=1;j<N-1;++j)
-    for(size_t i=j*N+1;i<(j+1)*N-1;++i) {
-      // Keep the summation order, with independent cells for SIMD.
-      float lap=0;
-      lap+=mask[i-N]*(surface[i-N]-surface[i]);
-      lap+=mask[i+N]*(surface[i+N]-surface[i]);
-      lap+=mask[i-1]*(surface[i-1]-surface[i]);
-      lap+=mask[i+1]*(surface[i+1]-surface[i]);
-      const float v=(speed[i]+k*lap)*(.992f*mask[i]);
-      speed[i]=mask[i]==0 ? speed[i] : std::clamp(v,-240.f,240.f);
-      }
-  for(int i=N;i<N*(N-1);++i)
-    surface[size_t(i)]=std::clamp((surface[size_t(i)]+seconds*speed[size_t(i)])*mask[size_t(i)],-30.f,30.f);
+  return ((1-u)*mask[size_t(i)]+u*mask[size_t(i+1)])*(1-v)+((1-u)*mask[size_t(i+N)]+u*mask[size_t(i+N+1)])*v;
   }
 
 bool WaterfallStream::nearPool(Vec p) const {
   for(const auto& b:pools)
-    if(std::abs(p.y-b.center.y)<180.f && b.sample(p,b.mask)>.01f)
+    if(std::abs(p.y-b.center.y)<180.f && b.wet(p)>.01f)
       return true;
   return false;
-  }
-
-float WaterfallStream::height(Vec p) const {
-  for(const auto& b:pools)
-    if(std::abs(p.y-b.center.y)<15.f && b.sample(p,b.mask)>0)
-      return b.sample(p,b.surface);
-  return 0;
-  }
-
-WaterfallStream::Vec WaterfallStream::velocity(Vec p) const {
-  for(const auto& b:pools) {
-    const float dy=p.y-b.center.y;
-    if(dy>130.f || dy< -300.f || b.sample(p,b.mask)<=0)
-      continue;
-    const Vec x(b.cell,0,0), z(0,0,b.cell);
-    const float k=1.8f/b.cell;
-    const float fade=std::clamp(1.f+dy/300.f,0.f,1.f);
-    return Vec((b.sample(p-x,b.surface)-b.sample(p+x,b.surface))*k,
-               b.sample(p,b.speed)*.01f,
-               (b.sample(p-z,b.surface)-b.sample(p+z,b.surface))*k)*fade;
-    }
-  return {};
   }
 
 void WaterfallStream::beginContacts() {
@@ -544,7 +482,7 @@ void WaterfallStream::activate() {
   for(auto& f:flights) {
     if(f.count==0)
       continue;
-    // The oldest slot reaches the possible wave surface first. Earlier
+    // The oldest slot reaches the water first. Earlier
     // contacts leave empty slots until their ordinary arrival time.
     auto& head=f.ring[f.first];
     if(size_t(stepId-head.born+1)>=f.clock.size()) {
@@ -729,7 +667,9 @@ void WaterfallStream::wake(size_t site) {
   pool.active=true;
   // Replay only this site's flight and wake history at the global phase.
   // Never apply present-day obstacles retrospectively.
+  const size_t before=arrivals.size();
   replayFlat(stepId-int64_t((duration+1.2f)/dt)+1,stepId,site);
+  arrivals.resize(before);
   }
 
 void WaterfallStream::updateActivity() {
@@ -758,8 +698,7 @@ void WaterfallStream::updateActivity() {
     if(!pool.active)
       continue;
     pool.active=false;
-    pool.surface.fill(0);
-    pool.speed.fill(0);
+    pool.water={};
     slept=true;
     }
   if(slept) {
@@ -805,12 +744,55 @@ WaterfallStream::Packet WaterfallStream::emitPacket(size_t i) const {
   return p;
   }
 
+std::vector<WaterCascade::Fall> WaterfallStream::edges() const {
+  std::vector<WaterCascade::Fall> out;
+  for(size_t i=0;i<pools.size();++i) {
+    Vec lo, hi;
+    float top=0, count=0;
+    for(const auto& l:lanes) {
+      if(l.pool!=i)
+        continue;
+      if(count==0)
+        lo=hi=l.path.front().p;
+      expand(lo,hi,l.path.front().p);
+      expand(lo,hi,l.path.back().p);
+      top+=l.path.front().p.y;
+      ++count;
+      }
+    if(count==0)
+      continue;
+    // The packets start up to 2 m past the edge. Halfway down there is neither the river's bed nor the pool's.
+    constexpr float margin=4.f;
+    out.push_back({lo.x*.01f-margin,lo.z*.01f-margin,hi.x*.01f+margin,hi.z*.01f+margin,(top/count+lo.y)*.005f});
+    }
+  return out;
+  }
+
+void WaterfallStream::take(const WaterCascade::Volumes& volume) {
+  for(size_t i=0;i<std::min(pools.size(),volume.size());++i) {
+    pools[i].water.taken  +=volume[i];
+    pools[i].water.waiting+=volume[i];
+    }
+  }
+
+WaterfallStream::Balance WaterfallStream::balance(size_t pool) const {
+  auto out=pools[pool].water;
+  for(const auto& p:packets)
+    if(lanes[p.lane].pool==pool)
+      out.flying+=p.volume;
+  for(const auto& f:flights)
+    for(size_t n=0;n<f.count;++n)
+      if(const auto& p=f.ring[(f.first+n)%f.ring.size()]; p.order!=0 && lanes[p.lane].pool==pool)
+        out.flying+=p.volume;
+  return out;
+  }
+
 void WaterfallStream::arrive(Packet& p,Vec old,float seconds) {
   const auto& end=lanes[p.lane].path.back();
   auto& basin=pools[lanes[p.lane].pool];
   if(p.p.y>end.p.y+31.f)
     return;
-  const float level=end.p.y+basin.sample(p.p,basin.surface);
+  const float level=end.p.y;
   if(p.p.y<=level) {
     const float t = std::clamp((old.y-level)/std::max(.001f,old.y-p.p.y),0.f,1.f);
     Vec hit = old+(p.p-old)*t;
@@ -818,7 +800,13 @@ void WaterfallStream::arrive(Packet& p,Vec old,float seconds) {
     // Only the actual arrival supplies an impulse. The foam copy below
     // is purely visual. No second splash at the original landing point.
     const float impulse=p.strength*std::clamp(-p.v.y/end.speed,.1f,1.8f);
-    basin.excite(hit,impulse*24.f);
+    basin.water.landed+=p.volume;
+    // The impacts of one moment are strong or weak together: scattered ones would cancel each other's waves.
+    const double beat=double(stepId)*(1.2/120.);
+    const auto   k=uint32_t(int64_t(beat))+uint32_t(lanes[p.lane].pool)*911u;
+    const float  u=float(beat-std::floor(beat));
+    const float  gust=2.f*(noise(k)+(noise(k+1u)-noise(k))*u*u*(3.f-2.f*u));
+    arrivals.push_back({hit.x*.01f,hit.z*.01f,end.p.y*.01f,p.volume,gust*WaterCascade::crater(p.volume,p.v.y*.01f)});
     // Sample secondary splash volumes by discharge, not by branch
     // count. Preserve every redirected splash and all wave impulses.
     const float chance=p.free || basin.branches.empty() ? 1.f : std::min(1.f,impulse);
@@ -931,6 +919,7 @@ void WaterfallStream::drift(size_t begin,size_t end,const DynamicWorld* physics,
     h.age += seconds;
     if(physics && h.foam) {
       const auto& pool=pools[h.site];
+      physics->askWater(h.p);
       // On a warm start the landing history has ages but no transport.
       // Backfill only the optical copies. Never excite the water twice.
       float travel=h.plume && !h.transported ? h.age : seconds;
@@ -944,14 +933,14 @@ void WaterfallStream::drift(size_t begin,size_t end,const DynamicWorld* physics,
         h.p.x+=h.v.x*(100.f*delta);
         h.p.z+=h.v.z*(100.f*delta);
         travel-=delta;
-        if(h.plume && pool.sample(h.p,pool.mask)<=0.f) {
+        if(h.plume && pool.wet(h.p)<=0.f) {
           h.age=foamLife+1.f;
           break;
           }
         }
       h.transported=true;
       if(pool.cell>0)
-        h.p.y=pool.center.y+pool.sample(h.p,pool.surface);
+        h.p.y=pool.center.y;
       }
     }
   }
@@ -1026,10 +1015,27 @@ void WaterfallStream::step(const DynamicWorld* physics, float seconds) {
     const auto key=pools[lanes[i].pool].seedBase+i-pools[lanes[i].pool].firstLane;
     if((stepId+int64_t(key))%spacing!=0 || !pools[lanes[i].pool].active)
       continue;
-    auto p=emitPacket(i);
-    if(p.strength>0)
-      enqueue(p,stepId,stepId-1);
+    if(auto p=emitPacket(i); p.strength>0)
+      released.push_back(p);
     }
+  // Each packet takes its share of the water that waits over the edge. A quarter of a second evens out the frames in
+  // which the solver reports it.
+  const double part=1-std::exp(-double(seconds)/.25);
+  for(auto from=released.begin();from!=released.end();) {
+    const size_t pool=lanes[from->lane].pool;
+    const auto   to  =std::find_if(from,released.end(),[&](const Packet& p){return lanes[p.lane].pool!=pool;});
+    auto&        water=pools[pool].water;
+    float        all=0;
+    for(auto p=from;p!=to;++p)
+      all+=p->strength;
+    const double volume=water.waiting*part;
+    for(;from!=to;++from) {
+      from->volume=float(volume)*from->strength/all;
+      water.waiting-=from->volume;
+      enqueue(*from,stepId,stepId-1);
+      }
+    }
+  released.clear();
   const size_t oldImpacts = impacts.size();
   size_t hitsThisStep=0, flying=0;
   activate();
@@ -1057,6 +1063,7 @@ void WaterfallStream::step(const DynamicWorld* physics, float seconds) {
             // Water trapped in a rock pocket never reaches the lake.
             ++counts.settled;
             counts.settledFlux+=p.strength;
+            basin.water.lost+=p.volume;
             p.age = -1;
             continue;
             }
@@ -1071,7 +1078,7 @@ void WaterfallStream::step(const DynamicWorld* physics, float seconds) {
       const Vec d = p.p-b.p;
       if(std::abs(d.y)>b.size.y+p.radius || std::abs(d.x)>b.size.x+p.radius || std::abs(d.z)>b.size.z+p.radius)
         continue;
-      if(p.p.y<=end.p.y+30.f && p.p.y<=end.p.y+basin.sample(p.p,basin.surface))
+      if(p.p.y<=end.p.y)
         continue;
       Vec side(d.x,0,d.z);
       if(b.actor && side.quadLength()>(b.size.x+p.radius)*(b.size.x+p.radius))
@@ -1103,10 +1110,6 @@ void WaterfallStream::step(const DynamicWorld* physics, float seconds) {
     FrameProfile::add(FrameProfile::Amount::WaterFlying,flying);
     }
   addFoam(oldImpacts);
-  if(physics)
-    for(auto& pool:pools)
-      if(pool.active)
-        pool.propagate(seconds);
   std::erase_if(packets,[](const Packet& p){return p.age<0;});
   }
 
@@ -1192,7 +1195,7 @@ void WaterfallStream::render(Vec camera,float fraction) {
         const float seed=noise(uint32_t(i));
         const float fade=(1.f-std::abs(phase))*std::min(1.f,(s.life-offset)*6.f);
         if(p.y<pool.center.y+12 && s.kind==0) {
-          add({p.x,pool.center.y+pool.sample(p,pool.surface),p.z},{0,1,0},11.f,seed,2,fade*.25f,.3f,1);
+          add({p.x,pool.center.y,p.z},{0,1,0},11.f,seed,2,fade*.25f,.3f,1);
           } else if(p.y>pool.center.y && v.quadLength()>1) {
           const bool mist=pool.branches.empty() ? seed>.75f : s.kind==2 && seed>.6f;
           add(p,v,mist ? 19.f : 2.8f,seed,mist ? 3 : 1,fade*(mist ? .09f : .74f),0,mist ? 23.f : 10.f);
@@ -1317,6 +1320,8 @@ void WaterfallStream::advance(const DynamicWorld* physics,uint64_t tick) {
   if(stepId<0 || now<stepId || now-stepId>120) {
     FrameProfile::Scope timing(FrameProfile::Zone::FallsWake);
     counts={};
+    for(auto& pool:pools)
+      pool.water={};
     packets.clear();
     nextOrder=0;
     for(auto& f:flights)
@@ -1326,18 +1331,9 @@ void WaterfallStream::advance(const DynamicWorld* physics,uint64_t tick) {
     stepId = now-int64_t((duration+1.2f)/dt);
     std::vector<Body> current;
     current.swap(bodies);
-    const bool flat=std::all_of(pools.begin(),pools.end(),[](const Pool& pool) {
-      return !pool.active || std::all_of(pool.surface.begin(),pool.surface.end(),[](float h){return h==0;});
-      });
-    if(flat) {
-      replayFlat(stepId+1,now-1);
-      } else {
-      while(stepId<now-1) {
-        ++stepId;
-        step(nullptr,dt);
-        }
-      }
+    replayFlat(stepId+1,now-1);
     bodies.swap(current);
+    arrivals.clear(); // they landed before anyone looked
     }
   if(haveEye)
     updateActivity();
@@ -1355,11 +1351,9 @@ void WaterfallStream::advance(const DynamicWorld* physics,uint64_t tick) {
     const auto nearest = std::min_element(lanes.begin(),lanes.end(),[&](auto& a,auto& c) {
       return (a.path.back().p-b.p).quadLength()<(c.path.back().p-b.p).quadLength();
       });
-    auto& basin=pools[nearest->pool];
-    const auto pool = nearest->path.back().p.y+basin.sample(b.p,basin.surface);
+    const auto pool = nearest->path.back().p.y;
     if((b.p-nearest->path.back().p).quadLength()<900.f*900.f &&
        old->p.y-old->size.y>pool && b.p.y-b.size.y<=pool) {
-      basin.excite(b.p,std::clamp(-b.v.y*.45f,0.f,260.f));
       impacts.push_back({Vec(b.p.x,pool,b.p.z),b.v,0,.65f,2.f,true,false,false,nearest->pool});
       impacts.push_back({Vec(b.p.x,pool,b.p.z),{},0,.65f,2.f,true,true,false,nearest->pool});
       }
@@ -1565,31 +1559,30 @@ void WaterfallStream::prepareSkin(Vec camera) {
   batches.resize(active);
   }
 
-void WaterfallStream::prepareWaves(Vec camera,const Tempest::Matrix4x4& viewProject) {
-  // PlungeGrid in water_boil.glsl: height, optical density and the
-  // density-weighted horizontal velocity of the advected foam copies.
+void WaterfallStream::prepareFoam(Vec camera,const Tempest::Matrix4x4& viewProject) {
+  // PlungeGrid in water_bowl.glsl: optical density and the density-weighted
+  // horizontal velocity of the advected foam copies.
   constexpr int n=Pool::N;
-  constexpr size_t stride=4+4*n*n;
-  surfaceData.clear();
-  surfaceData.reserve(1+pools.size()*stride);
-  surfaceData.push_back(0);
+  constexpr size_t stride=4+3*n*n;
+  foamData.clear();
+  foamData.reserve(1+pools.size()*stride);
+  foamData.push_back(0);
   size_t visible=0;
   for(auto& pool:pools) {
-    pool.waveIndex=size_t(-1);
+    pool.foamIndex=size_t(-1);
     pool.foamVisible=false;
     if(!pool.active || !pool.near(camera,18000.f))
       continue;
     // plungeCell accepts foam only inside the grid and within 85 cm of
-    // the water level. Keep the wave grid and all drifting events alive.
+    // the water level. Keep the grid and all drifting events alive.
     const float extent=float(n/2+1)*pool.cell;
     const Vec pad(extent,86.f,extent);
     auto box=projectBounds(viewProject,pool.center-pad,pool.center+pad);
     pool.foamVisible=box.x<box.z && box.y<box.w;
-    pool.waveIndex=visible++;
-    surfaceData[0]=float(visible);
-    surfaceData.insert(surfaceData.end(),{pool.center.x,pool.center.y,pool.center.z,pool.cell});
-    surfaceData.insert(surfaceData.end(),pool.surface.begin(),pool.surface.end());
-    surfaceData.resize(surfaceData.size()+3*n*n,0.f);
+    pool.foamIndex=visible++;
+    foamData[0]=float(visible);
+    foamData.insert(foamData.end(),{pool.center.x,pool.center.y,pool.center.z,pool.cell});
+    foamData.resize(foamData.size()+3*n*n,0.f);
     }
   for(const auto& h:impacts) {
     if(!h.plume || !h.foam || !pools[h.site].foamVisible || (camera-h.p).quadLength()>18000.f*18000.f)
@@ -1605,7 +1598,7 @@ void WaterfallStream::prepareWaves(Vec camera,const Tempest::Matrix4x4& viewProj
     const float z=(h.p.z-pool.center.z)/pool.cell+n/2;
     const float r=(48.f+std::min(age,.65f)*105.f)/pool.cell;
     const float inv=1.f/(r*r);
-    auto* foam=surfaceData.data()+1+pool.waveIndex*stride+4+n*n;
+    auto* foam=foamData.data()+1+pool.foamIndex*stride+4;
     for(int j=std::max(0,int(z-r));j<=std::min(n-1,int(z+r));++j)
       for(int k=std::max(0,int(x-r));k<=std::min(n-1,int(x+r));++k) {
         const auto i=size_t(j*n+k);
@@ -1625,7 +1618,7 @@ void WaterfallStream::prepareWaves(Vec camera,const Tempest::Matrix4x4& viewProj
     const auto& pool=pools[site];
     if(!pool.foamVisible)
       continue;
-    const auto* foam=surfaceData.data()+1+pool.waveIndex*stride+4+n*n;
+    const auto* foam=foamData.data()+1+pool.foamIndex*stride+4;
     int x0=n,z0=n,x1=-1,z1=-1;
     for(int j=0;j<n;++j)
       for(int k=0;k<n;++k)
@@ -1639,13 +1632,13 @@ void WaterfallStream::prepareWaves(Vec camera,const Tempest::Matrix4x4& viewProj
       continue;
     const Vec p=pool.center+Vec(float(x0+x1-(n-1)),0,float(z0+z1-(n-1)))*(.5f*pool.cell);
     const float r=std::max(85.f,.5f*pool.cell*float(std::max(x1-x0,z1-z0)+2));
-    draw.push_back({{p.x,p.y,p.z,0},{0,1,0,1},{r,0,2,float(pool.waveIndex+1)},{0,1,85,0}});
+    draw.push_back({{p.x,p.y,p.z,0},{0,1,0,1},{r,0,2,float(pool.foamIndex+1)},{0,1,85,0}});
     }
-  auto& waves=waveGpu[slot];
-  const size_t sz=surfaceData.size()*sizeof(float);
-  if(waves.byteSize()<sz)
-    waves=Resources::device().ssbo(Tempest::BufferHeap::Upload,Tempest::Uninitialized,sz);
-  waves.update(surfaceData.data(),0,sz);
+  auto& out=foamGpu[slot];
+  const size_t sz=foamData.size()*sizeof(float);
+  if(out.byteSize()<sz)
+    out=Resources::device().ssbo(Tempest::BufferHeap::Upload,Tempest::Uninitialized,sz);
+  out.update(foamData.data(),0,sz);
   }
 
 void WaterfallStream::uploadProfiles() {
@@ -1740,7 +1733,7 @@ bool WaterfallStream::prepareVisual(Vec camera,const Tempest::Matrix4x4& view) {
   for(const auto& pool:pools) {
     if(pool.spray.empty() || (pool.center-camera).quadLength()>6500.f*6500.f)
       continue;
-    if(pool.waveIndex==size_t(-1)) {
+    if(pool.foamIndex==size_t(-1)) {
       pc={};
       return false;
       }
@@ -1751,7 +1744,7 @@ bool WaterfallStream::prepareVisual(Vec camera,const Tempest::Matrix4x4& view) {
       const auto k=(size_t(time)+j)%pool.frames;
       const float phase=float(time-std::floor(time))-float(j);
       sources.emplace_back(float(pool.sprayOffset+2*k*stride),float(stride),phase,phase/pool.fps);
-      sources.emplace_back(pool.center.y,float(pool.waveIndex),0,0);
+      sources.emplace_back(pool.center.y,float(pool.foamIndex),0,0);
       pc.sprays+=uint32_t(stride);
       ++pc.ranges;
       }
@@ -1812,7 +1805,7 @@ void WaterfallStream::prepare(Vec camera,uint8_t frame,bool compute,const Tempes
       wake(i);
   slot=frame%gpu.size();
   FrameProfile::add(FrameProfile::Amount::FallsSlot,slot);
-  { FrameProfile::Scope timing(FrameProfile::Zone::WaterFoam); prepareWaves(camera,viewProject); }
+  { FrameProfile::Scope timing(FrameProfile::Zone::WaterFoam); prepareFoam(camera,viewProject); }
   visualGpu[slot].push={};
   {
     FrameProfile::Scope timing(FrameProfile::Zone::WaterVisual);

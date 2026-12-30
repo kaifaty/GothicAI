@@ -6,7 +6,7 @@ layout(triangles, fractional_odd_spacing, cw) in;
 
 #include "materials_common.glsl"
 #include "water/gerstner_wave.glsl"
-#include "water/water_boil.glsl"
+#include "water/water_bowl.glsl"
 
 layout(location = 0) in  flat uint bucketIdIn[];
 layout(location = 1) in  Varyings  shInp[];
@@ -43,7 +43,7 @@ void main() {
 
 #if !defined(DEPTH_ONLY)
   vec3 wOff = vec3(0.0);
-  applyWaterBoilAndWaves(shOut.pos, shOut.normal, shOut.uv, bucketId, wOff);
+  applyWaterWaves(shOut.pos, shOut.normal, bucketId, wOff);
   pos += scene.viewProject * vec4(wOff, 0.0);
 #endif
 

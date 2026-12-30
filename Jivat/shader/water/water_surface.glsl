@@ -10,6 +10,14 @@ const float SurfaceCellCm = 25.0;
 const float NoWater       = -1e6;
 const float SurfaceWaterY = -1e5; // heights below are NoWater
 
+// Water with a material of its own is drawn by its sheet. For all others there is none here: the height is NoWater and
+// the map's one lies this far down, followed by the height over the map's (cm) and minus the depth (m).
+const float KeptWater = -2e6;
+bool keptWater(vec4 surface, out float level) {
+  level = surface.y-KeptWater;
+  return surface.y<1.5*NoWater;
+  }
+
 const int   TileCells = 16;
 const int   TileCount = 31;
 const int   EdgeCells = 8;

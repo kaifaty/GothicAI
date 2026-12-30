@@ -12,7 +12,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(push_constant, std430) uniform Push {
   ivec2 origin; // world cell of the window's corner
   ivec2 size;   // FILL: cells to write
-  uint  offset; // FILL: the first column
+  uint  offset; // FILL: the first column; of a step: the number of falls
   float drag;   // Manning n squared
   float haste;  // how much steeper than it is a river runs
   float hold;   // share of the way to the level at rest per step, in standing water; in a spring to its current too
@@ -93,6 +93,9 @@ layout(binding = 4, rg16f) uniform writeonly image2D outVelocity;
 #else
 layout(binding = 5, r32f)  uniform writeonly image2D outDepth;
 layout(binding = 7, std430) buffer Wet { uint wet[]; };
+struct Fall { vec4 box; float split, pad0, pad1, pad2; }; // WaterCascade::Fall
+layout(binding = 9,  std430) readonly buffer Falls { Fall falls[]; };
+layout(binding = 10, std430) buffer Taken { uint taken[]; }; // 2^-20 m3 that have gone over the edge of each fall
 #endif
 
 const ivec2 ex = ivec2(1,0), ez = ivec2(0,1);
@@ -208,6 +211,16 @@ float flux(float speed, ivec2 behind, ivec2 ahead) {
   return speed*min(depths[from], FlowDepth)*limits[from];
   }
 
+bool inBox(vec4 box, ivec2 p, float margin) {
+  const vec2 at = (vec2(push.origin+p)+0.5)*Cell;
+  return all(greaterThan(at, box.xy-margin)) && all(lessThan(at, box.zw+margin));
+  }
+
+// Whether water that goes from one cell to the next leaves with the fall.
+bool over(Fall fall, ivec2 from, ivec2 to) {
+  return inBox(fall.box, from, 0.0) && bedAt(from)>=fall.split && bedAt(to)<fall.split;
+  }
+
 void main() {
   const ivec2 p     = cellOfGroup();
   const ivec2 q     = ivec2(gl_LocalInvocationID.xy);
@@ -222,10 +235,27 @@ void main() {
   barrier();
 
   const float d = depths[cell(q)];
-  const float l = flux(speeds[face(q)].x,    q-ex, q);
-  const float r = flux(speeds[face(q+ex)].x, q,    q+ex);
-  const float n = flux(speeds[face(q)].y,    q-ez, q);
-  const float f = flux(speeds[face(q+ez)].y, q,    q+ez);
+  float l = flux(speeds[face(q)].x,    q-ex, q);
+  float r = flux(speeds[face(q+ex)].x, q,    q+ex);
+  float n = flux(speeds[face(q)].y,    q-ez, q);
+  float f = flux(speeds[face(q+ez)].y, q,    q+ez);
+  for(uint i=0; i<push.offset; ++i) {
+    const Fall fall = falls[i];
+    if(!inBox(fall.box, p, 1.5*Cell))
+      continue;
+    if(bedAt(p)>=fall.split) {
+      const float leaves = (over(fall, p, p-ex) ? max(-l,0.0) : 0.0) + (over(fall, p, p+ex) ? max(r,0.0) : 0.0) +
+                         (over(fall, p, p-ez) ? max(-n,0.0) : 0.0) + (over(fall, p, p+ez) ? max(f,0.0) : 0.0);
+      if(leaves>0.0)
+        atomicAdd(taken[i], uint(leaves*Dt*Cell*1048576.0+0.5));
+      }
+    else { // it comes down elsewhere and later
+      if(l>0.0 && over(fall, p-ex, p)) l = 0.0;
+      if(r<0.0 && over(fall, p+ex, p)) r = 0.0;
+      if(n>0.0 && over(fall, p-ez, p)) n = 0.0;
+      if(f<0.0 && over(fall, p+ez, p)) f = 0.0;
+      }
+    }
   const vec4  rest = texelFetch(restMap, at(p), 0);
   const float next = max(d - (Dt/Cell)*(r-l+f-n), 0);
   float pull = 0.0; // still ponds keep their water

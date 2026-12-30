@@ -142,12 +142,6 @@ void CollisionWorld::displacedWater(const Tempest::Vec3& camera, std::vector<Liv
 
 WaterVelocityField::Sample CollisionWorld::sampleWaterVelocity(const Tempest::Vec3& posCm, float levelCm) const {
   auto flow=waterField ? waterField->sample(posCm) : WaterVelocityField::Sample{};
-  if(streams) {
-    const auto v=streams->velocity(posCm);
-    flow.velocityMs+=v;
-    if(v.quadLength()>0.f && flow.npcScale==0)
-      flow.npcScale=1.f;
-    }
   Tempest::Vec3 river;
   const auto near=liveWater ? liveWater->at(posCm.x,posCm.z) : std::nullopt;
   if(near && near->flows && near->covers(levelCm-near->calm))
@@ -442,8 +436,8 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
     const bool isActive=bodyNoLock.IsActive(target.id);
     if(target.initialized && !isActive) {
       const auto pos=toCentimeters(bodyNoLock.GetCenterOfMassPosition(target.id));
-      if(target.inWater && (streams || liveWater))
-        waveWake=(streams && streams->velocity(pos).quadLength()>.0025f) || (liveWater && liveWater->stirred(pos));
+      if(target.inWater && liveWater)
+        waveWake=liveWater->stirred(pos);
       if(!waveWake && volumesDirty) {
         if(structureDirty || !hasVolumes) {
           waveWake=true;

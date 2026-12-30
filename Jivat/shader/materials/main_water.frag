@@ -11,7 +11,7 @@
 #include "water/water_flow.glsl"
 #include "water/water_optics.glsl"
 WaterMedium waterMedium; // of this water, set by mainWater
-#include "water/water_boil.glsl"
+#include "water/water_bowl.glsl"
 #include "water/water_shore.glsl"
 #include "water/river_flow.glsl"
 #define WATER_RAIN_SCENE
@@ -194,7 +194,7 @@ void mainWater(vec4 t) {
     waveAmp             = wp.waveScale * baseAmp;
     if(waveAmp>0.001) {
       Wave wx = wave(shInp.pos*rippleScale, minLength*rippleScale, waveIterationsMid, waveAmp);
-      // Reorient wx.normal (relative to +Y) onto macroN so 3D boil dome & radial wave slopes are preserved.
+      // Reorient wx.normal (relative to +Y) onto macroN so the slopes of the sheet are kept.
       const float mSign = macroN.y<0.0 ? -1.0 : 1.0;
       const vec3  mN    = macroN * mSign;
       const vec3  tRnm  = vec3(mN.xz, mN.y + 1.0);
@@ -218,28 +218,6 @@ void mainWater(vec4 t) {
         rawFlowFoam = clamp(flow.b * wp.foamStrength, 0.0, 1.0);
         flowFoam    = rawFlowFoam;
         bowlEdge    = flow.a;
-        if(wp.boilHeightCm>0.001 && bowlEdge>0.001) {
-          const ivec2 flowSz = textureSize(sampler2D(textureOrm[tId], samplerMain), 0);
-          const vec2  uvDx   = dFdx(shInp.uv);
-          const vec2  uvDy   = dFdy(shInp.uv);
-          const float uvDet  = dot(macroN, cross(lx, ly));
-          if(flowSz.x>=4 && flowSz.y>=4 && abs(uvDet)>1e-20) {
-            const float tBoil = float(scene.tickCount32 % 1000000u) * 0.001;
-            const float hPx   = waterBoilUvHeight(textureLodOffset(sampler2D(textureOrm[tId], samplerMain), shInp.uv, 0.0, ivec2( 1,  0)), wp.boilHeightCm, tBoil);
-            const float hMx   = waterBoilUvHeight(textureLodOffset(sampler2D(textureOrm[tId], samplerMain), shInp.uv, 0.0, ivec2(-1,  0)), wp.boilHeightCm, tBoil);
-            const float hPy   = waterBoilUvHeight(textureLodOffset(sampler2D(textureOrm[tId], samplerMain), shInp.uv, 0.0, ivec2( 0,  1)), wp.boilHeightCm, tBoil);
-            const float hMy   = waterBoilUvHeight(textureLodOffset(sampler2D(textureOrm[tId], samplerMain), shInp.uv, 0.0, ivec2( 0, -1)), wp.boilHeightCm, tBoil);
-            const float dhdu  = (hPx - hMx) * 0.5 * float(flowSz.x);
-            const float dhdv  = (hPy - hMy) * 0.5 * float(flowSz.y);
-            const vec3  gu    = cross(ly, macroN) * uvDx.x + cross(macroN, lx) * uvDy.x;
-            const vec3  gv    = cross(ly, macroN) * uvDx.y + cross(macroN, lx) * uvDy.y;
-            vec3 gradH = (gu * dhdu + gv * dhdv) / uvDet;
-            const float gLen  = length(gradH);
-            if(gLen>1.2)
-              gradH *= 1.2 / gLen;
-            surfNormal = normalize(surfNormal - gradH);
-            }
-          }
         }
       }
     if((wp.flags & WF_HAS_NORMAL)!=0u || (wp.flags & WF_HAS_FLOW)!=0u) {
@@ -278,7 +256,7 @@ void mainWater(vec4 t) {
       int base;
       vec2 cell;
       float live;
-      if(flowFoam>0. && wp.boilHeightCm<=.001 && plungeCell(shInp.pos,-1,85.,base,cell,live))
+      if(flowFoam>0. && plungeCell(shInp.pos,-1,base,cell,live))
         flowFoam*=1.-live;
 #endif
       // Both lace and core are exactly zero below the first smoothstep.

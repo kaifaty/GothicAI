@@ -42,17 +42,16 @@ float tessInnerFactor(in vec4 a, in vec4 b, in vec4 c) {
 
 // Water displacement happens after tessellation. Expand the four side
 // planes in clip space so a wave can still enter the viewport. The wave
-// weights sum to one, the dome and rings add at most 1.41 boil heights,
-// and the simulated surface is clamped to 30 cm in Pool::propagate.
+// weights sum to one, and the solver's in a pool stay below 60 cm.
 bool outsideWater(vec4 a, vec4 b, vec4 c, uint id) {
   float amplitude=bucket[id].waveMaxAmplitude;
   uint waterId=bucket[id].emberAuto;
   float reach=max(10.,amplitude*.5);
   if(waterId!=0u) {
     WaterParams wp=waterParams[waterId];
-    reach=wp.waveScale*(amplitude>0. ? amplitude*.5 : 18.)+1.5*wp.boilHeightCm;
+    reach=wp.waveScale*(amplitude>0. ? amplitude*.5 : 18.);
     }
-  vec4 extent=(abs(scene.viewProject[0])+abs(scene.viewProject[1])+abs(scene.viewProject[2]))*max(31.,reach+1.);
+  vec4 extent=(abs(scene.viewProject[0])+abs(scene.viewProject[1])+abs(scene.viewProject[2]))*(reach+61.);
   vec2 margin=extent.xy+extent.ww;
   vec2 low=max(max(a.xy+a.ww,b.xy+b.ww),c.xy+c.ww);
   vec2 high=min(min(a.xy-a.ww,b.xy-b.ww),c.xy-c.ww);

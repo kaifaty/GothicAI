@@ -218,7 +218,6 @@ def test_extract_and_pack_roundtrip(tmp_path: Path, timed: bool) -> None:
     assert mats["OWN_WFALL_XARDAS_BOWL.TGA"]["water"]["kind"] == "lake"
     assert mats["OWN_WFALL_XARDAS_BOWL.TGA"]["water"]["wave_scale"] <= 0.6
     assert 0.80 <= mats["OWN_WFALL_XARDAS_BOWL.TGA"]["water"]["foam_strength"] <= 1.35
-    assert mats["OWN_WFALL_XARDAS_BOWL.TGA"]["water"]["boil_height_cm"] == (0.0 if timed else 68.0)
     assert mats["OWN_WFALL_XARDAS_BOWL.TGA"]["water"]["foam_scatter"] >= 0.50
     assert "OWN_WFALL_CASCADE_FB.TGA" not in mats
     assert mats["OWN_WFALL_SPLASH_FB.TGA"]["albedo"] == "xardas-waterfall/wfall_splash_fb.dds"

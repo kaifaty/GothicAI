@@ -2321,14 +2321,12 @@ def cmd_pack(args: argparse.Namespace) -> int:
             "indoor_sky_vis": 1.0,
             "absorption": [4.2, 1.8, 1.0],
             "absorption_depth_cm": 4200.0,
-            "boil_height_cm": 68.0,
             "foam_scatter": 0.80,
         },
     }
     has_surface = False
     if hotspots.get("streams"):
         stream_path = out_root / "worlds" / site_meta["world"] / "waterfall-streams.json"
-        bowl_entry["water"]["boil_height_cm"] = 0.0
         if extra:
             stream_path = stream_path.parent / "waterfall-streams.d" / f"{slug}.json"
         stream_path.parent.mkdir(parents=True, exist_ok=True)

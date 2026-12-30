@@ -714,14 +714,12 @@ void DynamicWorld::setBuoyancyEnabled(bool enabled) {
   }
 
 float DynamicWorld::waveHeight(Tempest::Vec3 pos) const {
-  const auto* streams=world->waterfall();
-  float wave=streams ? streams->height(pos) : 0.f;
   if(liveWater) {
     const auto near=liveWater->at(pos.x,pos.z);
     if(near && near->covers(pos.y-near->calm))
-      wave+=near->wave;
+      return near->wave;
     }
-  return wave;
+  return 0.f;
   }
 
 bool DynamicWorld::waveSurface(Tempest::Vec3 pos,float& level) const {
@@ -731,7 +729,8 @@ bool DynamicWorld::waveSurface(Tempest::Vec3 pos,float& level) const {
   const auto water=waterRay(pos,150.f);
   if(!water.hasCol || std::abs(water.wdepth-pos.y)>150.f)
     return false;
-  level=water.wdepth+streams->height({pos.x,water.wdepth,pos.z});
+  level=water.wdepth+waveHeight({pos.x,water.wdepth,pos.z});
+  askWater(pos);
   return true;
   }
 

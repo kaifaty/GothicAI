@@ -86,8 +86,9 @@ void main() {
     }
   vec2 here = h[own.x+own.y*2];
   const bool dry = here.x<SurfaceWaterY;
-  if(dry)
-    here.x = top; // the last cell under a bank
+  for(int i=0; i<4 && dry; ++i)
+    if(h[i].x==top)
+      here = h[i]; // the last cell under a bank
 
   const bool fall = (tile & TileFall)!=0u;
   bool turns = !dry;

@@ -7,6 +7,7 @@
 #include <Tempest/Vec>
 
 #include "graphics/riverstate.h"
+#include "graphics/watercascade.h"
 #include "graphics/watersplash.h"
 #include "physics/livewater.h"
 #include "resourcetypes.h"
@@ -15,6 +16,7 @@
 #include <cstdint>
 #include <future>
 #include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -31,6 +33,7 @@ class WaterMap;
 //   - the surface is a grid of 4 m tiles in three densities. It takes the place of the world's own water sheets inside
 //     (shownX(),shownZ(),ShownCm), except for those with a water material of their own
 //   - foam is born where the stream loses energy and the water carries it; the ground remembers where water was
+//   - what goes over the edge of a baked fall leaves the water and comes back where the fall lands (watercascade.h)
 //   - bodies push the water and learn its level and velocity through LiveWater
 // It holds no memory and records no pass until something needs it and the map has water in the window.
 class WaterSolver final {
@@ -131,6 +134,12 @@ class WaterSolver final {
     // (water_solver_view.glsl has the same).
     static float share(float distanceCm);
 
+    // The baked falls, set once with the map. What goes over their edges leaves the solver; takeFallen() has it by fall
+    // since the last call, a few frames late, and land() brings it back.
+    void setFalls(std::span<const WaterCascade::Fall> list);
+    WaterCascade::Volumes takeFallen() { return std::exchange(fallen, {}); }
+    void land(std::span<const WaterCascade::Arrival> list);
+
     // Waits for the GPU.
     Report report() const;
 
@@ -175,6 +184,8 @@ class WaterSolver final {
     void readLive (uint8_t fId);
     void askLive  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId);
     void readSpray(uint8_t fId);
+    void readFalls(uint8_t fId);
+    void landWater(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId);
     void moveFoam (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId,
                    const Tempest::StorageBuffer& scene, float passed);
     bool inWindow (LiveWater::Block b) const;
@@ -225,9 +236,17 @@ class WaterSolver final {
       std::vector<LiveWater::Block> blocks;        // on their way back in cells
       Tempest::StorageBuffer        spray, splashes;
       bool                          hasSpray = false;
+      Tempest::StorageBuffer        arrivals, landing; // water that lands and the blocks it reaches
+      Tempest::StorageBuffer        taken;
+      bool                          hasTaken = false;
       };
     LiveFrame                       liveFrames[ResourceTypes::MaxFramesInFlight];
     std::vector<LiveWater::Cells>   answer;
     std::vector<Spray>              sprayed;
     std::vector<WaterSplash::Foam>  splashed;    // since the last step
+    std::vector<WaterCascade::Fall> falls;
+    std::vector<WaterCascade::Arrival> landed;   // since the last step
+    Tempest::StorageBuffer          fallList, taken;
+    std::array<uint32_t, WaterCascade::MaxFalls> takenBefore = {}; // the GPU's counters go round
+    WaterCascade::Volumes           fallen = {};
   };

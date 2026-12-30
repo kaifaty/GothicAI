@@ -253,8 +253,10 @@ class WorldView {
     const EnvField&       envField() const       { return envMap; }
     uint32_t              elementalFireLightCount() const { return uint32_t(elemLights.size()); }
     // Procedural waterfalls, plunge-pool mist emitters & wet spray zone.
-    void setStreams(std::shared_ptr<WaterfallStream> s) { streamSys=std::move(s); }
+    void setStreams(std::shared_ptr<WaterfallStream> s) { streamSys=std::move(s); solver.setFalls(streamSys->edges()); }
     const WaterfallStream& streams() const { return *streamSys; }
+    // Between the solver and the baked falls, once a frame.
+    void exchangeFalls();
     WaterfallSystem&       waterfalls()       { return waterfallSys; }
     const WaterfallSystem& waterfalls() const { return waterfallSys; }
     // Stage 2: Rivers, mountain streams & progressive 2.5D GPU flow solver.

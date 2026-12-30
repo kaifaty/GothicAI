@@ -154,6 +154,14 @@ void WorldView::splashWater(std::span<const WaterImpact> falls, std::span<const 
       }
   }
 
+void WorldView::exchangeFalls() {
+  const auto arrivals = streamSys->takeArrivals();
+  if(!solver.active())
+    return;
+  solver.land(arrivals);
+  streamSys->take(solver.takeFallen());
+  }
+
 void WorldView::dripWater(const Vec3& at) {
   auto drop = GpuPfx::preset(GpuPfx::Kind::Water, at, 1u);
   drop.radius   = 1.f;

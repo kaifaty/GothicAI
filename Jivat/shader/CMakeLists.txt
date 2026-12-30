@@ -738,6 +738,8 @@ add_shader(water_far.frag             materials/main_water.frag -DFLAT_NORMAL -D
 add_shader(water_live.comp            water/water_live.comp)
 add_shader(water_bodies.comp          water/water_bodies.comp)
 add_shader(water_bodies_copy.comp     water/water_bodies.comp -DCOPY)
+add_shader(water_falls.comp           water/water_falls.comp)
+add_shader(water_falls_copy.comp      water/water_falls.comp -DCOPY)
 add_shader(water_solver_view.vert     water/water_solver_view.vert)
 add_shader(water_solver_view.frag     water/water_solver_view.frag)
 

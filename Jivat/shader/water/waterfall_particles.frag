@@ -4,7 +4,7 @@
 
 #include "scene.glsl"
 #if defined(WATERFALL_VOLUME)
-#include "water/water_boil.glsl"
+#include "water/water_bowl.glsl"
 layout(binding=17) uniform sampler2D waterMask;
 #endif
 #include "common.glsl"
@@ -248,7 +248,7 @@ void streamVolume(bool surface) {
       vec2 flow;
       float weight;
       if(!isGBufWater(texelFetch(waterMask,pixel,0).a) ||
-         !plungeSample(pos,int(inUv.y+.5)-1,wake,flow,weight) || wake.y<=.001)
+         !plungeFoam(pos,int(inUv.y+.5)-1,wake,flow,weight) || wake.y<=.001)
         discard;
       // Two overlapping advection intervals. Both scales move with the
       // parcels, including the distortion of the fine bubble pattern.

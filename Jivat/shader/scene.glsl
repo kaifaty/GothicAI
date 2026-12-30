@@ -364,7 +364,7 @@ struct WaterParams {
   uint  flags;
   float curlWarp;
 
-  float boilHeightCm;
+  float pad0;
   float foamScatter;
   float vatScaleCm;
   float vatFps;
