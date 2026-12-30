@@ -311,6 +311,32 @@ inline void testInventoryHotPathContract(World& world, const TestSymbols& syms) 
       CHECK(it != nullptr && it->uid().raw == swordUids[153u + idx]);
       }
 
+    // Repeated small-batch non-stackable addItem(cls, 2, world) must preserve geometric vector growth
+    // (same O(log N) allocation profile as 1-by-1 emplace_back, not O(N^2) exact-size reallocations).
+    {
+      constexpr size_t Batches = 128;
+      Inventory        singleInv;
+      uint64_t         singleAllocs = 0, singleBytes = 0;
+      {
+        ScopedAllocCounter c(singleAllocs, singleBytes);
+        for(size_t k = 0; k < Batches * 2u; ++k)
+          singleInv.addItem(syms.swd, 1, world);
+      }
+      Inventory batchInv;
+      uint64_t  batchAllocs = 0, batchBytes = 0;
+      {
+        ScopedAllocCounter c(batchAllocs, batchBytes);
+        for(size_t b = 0; b < Batches; ++b)
+          batchInv.addItem(syms.swd, 2, world);
+      }
+      CHECK(singleInv.itemCount(syms.swd) == Batches * 2u);
+      CHECK(batchInv.itemCount(syms.swd) == Batches * 2u);
+      if constexpr(kCanCountAllocs) {
+        CHECK(batchAllocs <= singleAllocs + 2u);
+        CHECK(batchBytes <= singleBytes + 4096u);
+        }
+    }
+
     // Cross-inventory full-stack transfer of stackable items into a non-empty destination stack
     // must consume the source stack cleanly (never duplicate when addItem stacks in place).
     Inventory stackSrc, stackDst;

@@ -566,7 +566,13 @@ Item* Inventory::addItem(size_t itemSymbol, size_t count, World &owner) {
 
   try {
     if(!stackable && count>1) {
-      items.reserve(items.size() + std::min<size_t>(count, 4096u));
+      const size_t needed = items.size() + std::min<size_t>(count, 4096u);
+      if(needed > items.capacity()) {
+        const size_t doubled = (items.capacity() <= std::numeric_limits<size_t>::max() / 2u)
+                                   ? (items.capacity() * 2u)
+                                   : needed;
+        items.reserve(std::max(needed, doubled));
+        }
       Item* last = nullptr;
       for(size_t n=0; n<count; ++n) {
         std::unique_ptr<Item> ptr{new Item(owner,itemSymbol,Item::T_Inventory)};
