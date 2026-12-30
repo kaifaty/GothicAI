@@ -262,6 +262,8 @@ a prepared base to exercise both codecs.
 
 ## Plan and log
 
+2026-12-30 — [S0 regional baseline](../reports/engine/2026-10-seamless-world/s0.md) records active paths by mode, route fixtures, investigation thresholds and the first measurements on merged main.
+
 2026-12-30 — [Stage 21.2](https://github.com/kaifaty/GothicAI/issues/3300) added indexed base animation blocks and a shared pose cache with cancellation on world and package changes.
 
 2026-12-30 — Removed the separate physics override. Joined mainland maps require matching ore trail catalogues and always include navigation and regional events. Regional record v4 replaces the two-byte and v1–v3 records. Loading no longer lowers Jharkendar or rebuilds missing regional rooms and routines. The regional running scenarios check the moving window and `check-world-npccells` exercises both resident and prepared server terrain.

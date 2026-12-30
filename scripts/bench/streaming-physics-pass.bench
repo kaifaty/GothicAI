@@ -1,0 +1,41 @@
+# @world NEWWORLD.ZEN
+# Run across the ore trail and reverse without repositioning the player.
+seed 73028
+overlay off
+ui off
+view full
+cam lift off
+cheat god
+set time 12 0
+cadence normal
+world-check NEWWORLD.ZEN streaming
+goto pos 30560 4870 -44450
+clear 5000
+wait 4000
+streaming wait 60000
+world-check NEWWORLD.ZEN both
+world-data story NEWWORLD.ZEN prepare
+face -90
+wait 500
+rec pass novideo
+perf sample streaming-flythrough/pass
+press forward
+wait 7100
+release forward
+wait 1000
+world-check NEWWORLD.ZEN trail
+world-data story OLDWORLD.ZEN check
+character snapshot turn
+face 90
+wait 600
+press forward
+wait 7100
+release forward
+wait 950
+streaming wait 60000
+world-data story NEWWORLD.ZEN check
+world-check NEWWORLD.ZEN both
+character snapshot return
+perf stop
+wait 2200
+stop

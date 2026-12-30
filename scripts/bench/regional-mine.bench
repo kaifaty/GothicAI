@@ -1,0 +1,1692 @@
+seed 73028
+overlay off
+ui off
+view full
+cam lift off
+cheat god
+set time 12 0
+world-check NEWWORLD.ZEN streaming
+goto pos 28850.0 5433.0 -35620.0
+clear 5000
+wait 1300
+streaming wait 60000
+face pos 28630.4 -35632.6
+wait 500
+world-data story NEWWORLD.ZEN prepare
+rec south1 novideo
+wait 250
+press forward
+wait 94
+face pos 28511.3 -35639.4
+wait 94
+face pos 28477.7 -35644.8
+wait 94
+face pos 28444.2 -35652.0
+wait 94
+face pos 28410.8 -35659.2
+wait 94
+face pos 28377.3 -35666.5
+wait 94
+face pos 28343.9 -35673.7
+wait 94
+face pos 28310.4 -35680.9
+wait 94
+face pos 28277.0 -35688.1
+wait 94
+face pos 28243.6 -35695.5
+wait 94
+face pos 28211.3 -35706.7
+wait 94
+face pos 28179.0 -35717.9
+wait 94
+face pos 28146.7 -35729.1
+wait 94
+face pos 28114.4 -35740.3
+wait 94
+face pos 28082.1 -35751.5
+wait 94
+face pos 28049.7 -35762.7
+wait 94
+face pos 28017.4 -35774.0
+wait 94
+face pos 27987.7 -35789.8
+wait 94
+face pos 27961.0 -35811.2
+wait 94
+face pos 27934.3 -35832.6
+wait 94
+face pos 27907.6 -35853.9
+wait 94
+face pos 27880.9 -35875.3
+wait 94
+face pos 27854.2 -35896.7
+wait 94
+face pos 27827.5 -35918.0
+wait 94
+face pos 27800.8 -35939.4
+wait 94
+face pos 27783.5 -35968.8
+wait 94
+face pos 27766.5 -35998.5
+wait 94
+face pos 27749.6 -36028.2
+wait 94
+face pos 27732.6 -36057.9
+wait 94
+face pos 27715.6 -36087.6
+wait 94
+face pos 27698.7 -36117.3
+wait 94
+face pos 27681.7 -36147.0
+wait 94
+face pos 27664.7 -36176.7
+wait 94
+face pos 27647.8 -36206.4
+wait 94
+face pos 27630.8 -36236.1
+wait 94
+face pos 27615.3 -36266.5
+wait 94
+face pos 27602.4 -36298.2
+wait 94
+face pos 27589.5 -36329.9
+wait 94
+face pos 27576.7 -36361.5
+wait 94
+face pos 27563.8 -36393.2
+wait 94
+face pos 27550.9 -36424.9
+wait 94
+face pos 27538.0 -36456.6
+wait 94
+face pos 27525.1 -36488.3
+wait 94
+face pos 27512.2 -36519.9
+wait 94
+face pos 27499.9 -36551.8
+wait 94
+face pos 27498.8 -36585.9
+wait 94
+face pos 27497.7 -36620.1
+wait 94
+face pos 27496.5 -36654.3
+wait 94
+face pos 27495.4 -36688.5
+wait 94
+face pos 27494.2 -36722.7
+wait 94
+face pos 27493.1 -36756.8
+wait 94
+face pos 27492.0 -36791.0
+wait 94
+face pos 27490.8 -36825.2
+wait 94
+face pos 27489.7 -36859.4
+wait 94
+face pos 27488.5 -36893.6
+wait 94
+face pos 27487.4 -36927.7
+wait 94
+face pos 27486.3 -36961.9
+wait 94
+face pos 27485.1 -36996.1
+wait 94
+face pos 27490.9 -37029.7
+wait 94
+face pos 27497.6 -37063.2
+wait 94
+face pos 27504.4 -37096.8
+wait 94
+face pos 27511.1 -37130.3
+wait 94
+face pos 27517.8 -37163.9
+wait 94
+face pos 27524.5 -37197.4
+wait 94
+face pos 27531.2 -37230.9
+wait 94
+face pos 27537.9 -37264.5
+wait 94
+face pos 27544.6 -37298.0
+wait 94
+face pos 27551.3 -37331.5
+wait 94
+face pos 27558.0 -37365.1
+wait 94
+face pos 27564.7 -37398.6
+wait 94
+face pos 27571.4 -37432.1
+wait 94
+face pos 27578.1 -37465.7
+wait 94
+face pos 27584.8 -37499.2
+wait 94
+face pos 27591.6 -37532.8
+wait 94
+face pos 27598.2 -37566.3
+wait 94
+face pos 27604.4 -37599.9
+wait 94
+face pos 27610.6 -37633.6
+wait 94
+face pos 27616.8 -37667.2
+wait 94
+face pos 27623.2 -37700.8
+wait 94
+face pos 27629.5 -37734.4
+wait 94
+face pos 27635.9 -37768.1
+wait 94
+face pos 27642.4 -37801.9
+wait 94
+face pos 27648.8 -37835.7
+wait 94
+face pos 27655.3 -37869.5
+wait 94
+face pos 27661.8 -37903.4
+wait 94
+face pos 27668.4 -37937.3
+wait 94
+face pos 27674.9 -37971.2
+wait 94
+face pos 27681.4 -38005.2
+wait 94
+face pos 27687.9 -38039.1
+wait 94
+face pos 27694.3 -38073.0
+wait 94
+face pos 27700.7 -38107.0
+wait 94
+face pos 27707.1 -38140.9
+wait 94
+face pos 27713.5 -38174.9
+wait 94
+face pos 27719.7 -38208.8
+wait 94
+face pos 27725.9 -38242.8
+wait 94
+face pos 27732.2 -38276.8
+wait 94
+face pos 27738.2 -38310.8
+wait 94
+face pos 27744.2 -38344.8
+wait 94
+face pos 27750.2 -38378.9
+wait 94
+face pos 27756.0 -38412.9
+wait 94
+face pos 27761.6 -38447.0
+wait 94
+face pos 27767.3 -38481.1
+wait 94
+face pos 27772.8 -38515.2
+wait 94
+face pos 27778.1 -38549.4
+wait 94
+face pos 27783.4 -38583.6
+wait 94
+face pos 27788.7 -38617.8
+wait 94
+face pos 27794.0 -38652.0
+wait 94
+face pos 27799.2 -38686.2
+wait 94
+face pos 27804.5 -38720.4
+wait 94
+face pos 27810.0 -38754.6
+wait 94
+face pos 27815.4 -38788.9
+wait 94
+face pos 27820.9 -38823.1
+wait 94
+face pos 27826.5 -38857.3
+wait 94
+face pos 27832.1 -38891.5
+wait 94
+face pos 27837.7 -38925.8
+wait 94
+face pos 27843.4 -38960.0
+wait 94
+face pos 27849.0 -38994.2
+wait 94
+face pos 27854.7 -39028.5
+wait 94
+face pos 27860.3 -39062.7
+wait 94
+face pos 27866.0 -39097.0
+wait 94
+face pos 27871.7 -39131.3
+wait 94
+face pos 27877.3 -39165.5
+wait 94
+face pos 27882.9 -39199.8
+wait 94
+face pos 27888.5 -39234.1
+wait 94
+face pos 27894.0 -39268.4
+wait 94
+face pos 27899.5 -39302.7
+wait 94
+face pos 27905.0 -39337.0
+wait 94
+face pos 27910.3 -39371.4
+wait 94
+face pos 27915.6 -39405.7
+wait 94
+face pos 27920.9 -39440.1
+wait 94
+face pos 27926.0 -39474.5
+wait 94
+face pos 27931.1 -39508.9
+wait 94
+face pos 27936.2 -39543.3
+wait 94
+face pos 27941.0 -39577.8
+wait 94
+face pos 27945.8 -39612.2
+wait 94
+face pos 27950.5 -39646.7
+wait 94
+face pos 27955.0 -39681.2
+wait 94
+face pos 27959.4 -39715.7
+wait 94
+face pos 27963.8 -39750.2
+wait 94
+face pos 27967.9 -39784.8
+wait 94
+face pos 27971.9 -39819.4
+wait 94
+face pos 27975.8 -39853.9
+wait 94
+face pos 27979.5 -39888.6
+wait 94
+face pos 27982.9 -39923.2
+wait 94
+face pos 27986.4 -39957.8
+wait 94
+face pos 27989.5 -39992.5
+wait 94
+face pos 27992.4 -40027.2
+wait 94
+face pos 27995.3 -40061.9
+wait 94
+face pos 27997.8 -40096.7
+wait 94
+face pos 28000.0 -40131.4
+wait 94
+face pos 28002.3 -40166.2
+wait 94
+face pos 28004.2 -40200.9
+wait 94
+face pos 28005.7 -40235.7
+wait 94
+face pos 28007.2 -40270.5
+wait 94
+face pos 28008.4 -40305.3
+wait 94
+face pos 28009.1 -40340.2
+wait 94
+face pos 28009.9 -40375.0
+wait 94
+face pos 28010.3 -40409.8
+wait 94
+face pos 28010.2 -40444.6
+wait 94
+face pos 28010.1 -40479.5
+wait 94
+face pos 28009.5 -40514.3
+wait 94
+face pos 28008.3 -40549.1
+wait 94
+face pos 28007.1 -40583.9
+wait 94
+face pos 28005.5 -40618.7
+wait 94
+face pos 28003.1 -40653.5
+wait 94
+face pos 28000.7 -40688.2
+wait 94
+face pos 27998.0 -40722.9
+wait 94
+face pos 27994.5 -40757.6
+wait 94
+face pos 27991.1 -40792.2
+wait 94
+face pos 27987.4 -40826.9
+wait 94
+face pos 27983.0 -40861.4
+wait 94
+face pos 27978.6 -40896.0
+wait 94
+face pos 27974.1 -40930.5
+wait 94
+face pos 27968.9 -40965.0
+wait 94
+face pos 27963.8 -40999.4
+wait 94
+face pos 27958.5 -41033.9
+wait 94
+face pos 27952.7 -41068.2
+wait 94
+face pos 27946.9 -41102.6
+wait 94
+face pos 27941.0 -41137.0
+wait 94
+face pos 27934.7 -41171.2
+wait 94
+face pos 27928.4 -41205.5
+wait 94
+face pos 27922.0 -41239.8
+wait 94
+face pos 27915.3 -41274.0
+wait 94
+face pos 27908.6 -41308.2
+wait 94
+face pos 27901.9 -41342.4
+wait 94
+face pos 27894.9 -41376.5
+wait 94
+face pos 27888.0 -41410.7
+wait 94
+face pos 27881.0 -41444.8
+wait 94
+face pos 27873.9 -41479.0
+wait 94
+face pos 27866.9 -41513.1
+wait 94
+face pos 27859.8 -41547.2
+wait 94
+face pos 27852.7 -41581.4
+wait 94
+face pos 27845.6 -41615.5
+wait 94
+face pos 27838.5 -41649.6
+wait 94
+face pos 27831.5 -41683.8
+wait 94
+face pos 27824.5 -41717.9
+wait 94
+face pos 27817.6 -41752.1
+wait 94
+face pos 27810.8 -41786.3
+wait 94
+face pos 27804.1 -41820.5
+wait 94
+face pos 27797.3 -41854.7
+wait 94
+face pos 27790.9 -41889.0
+wait 94
+face pos 27784.5 -41923.2
+wait 94
+face pos 27778.2 -41957.5
+wait 94
+face pos 27772.1 -41991.8
+wait 94
+face pos 27766.3 -42026.2
+wait 94
+face pos 27760.5 -42060.6
+wait 94
+face pos 27754.9 -42095.0
+wait 94
+face pos 27749.7 -42129.4
+wait 94
+face pos 27744.6 -42163.9
+wait 94
+face pos 27739.7 -42198.4
+wait 94
+face pos 27735.3 -42233.0
+wait 94
+face pos 27730.9 -42267.6
+wait 94
+face pos 27726.8 -42302.2
+wait 94
+face pos 27723.3 -42336.9
+wait 94
+face pos 27719.8 -42371.5
+wait 94
+face pos 27716.6 -42406.2
+wait 94
+face pos 27714.2 -42441.0
+wait 94
+face pos 27711.7 -42475.7
+wait 94
+face pos 27709.5 -42510.5
+wait 94
+face pos 27707.8 -42545.3
+wait 94
+face pos 27706.1 -42580.1
+wait 94
+face pos 27704.6 -42614.9
+wait 94
+face pos 27703.3 -42649.7
+wait 94
+face pos 27702.0 -42684.5
+wait 94
+face pos 27700.9 -42719.3
+wait 94
+face pos 27700.0 -42754.2
+wait 94
+face pos 27699.1 -42789.0
+wait 94
+face pos 27698.4 -42823.8
+wait 94
+face pos 27697.9 -42858.6
+wait 94
+face pos 27697.4 -42893.4
+wait 94
+face pos 27697.0 -42928.2
+wait 94
+face pos 27696.8 -42963.0
+wait 94
+face pos 27696.7 -42997.8
+wait 94
+face pos 27696.7 -43032.6
+wait 94
+face pos 27696.8 -43067.4
+wait 94
+face pos 27697.0 -43102.2
+wait 94
+face pos 27697.3 -43137.0
+wait 94
+face pos 27697.7 -43171.8
+wait 94
+face pos 27698.2 -43206.6
+wait 94
+face pos 27698.8 -43241.4
+wait 94
+face pos 27699.5 -43276.1
+wait 94
+face pos 27700.2 -43310.9
+wait 94
+face pos 27701.1 -43345.7
+wait 94
+face pos 27702.1 -43380.4
+wait 94
+face pos 27703.1 -43415.2
+wait 94
+face pos 27704.2 -43450.0
+wait 94
+face pos 27705.5 -43484.7
+wait 94
+face pos 27706.7 -43519.5
+wait 94
+face pos 27708.1 -43554.2
+wait 94
+face pos 27709.5 -43589.0
+wait 94
+face pos 27711.0 -43623.7
+wait 94
+face pos 27712.5 -43658.4
+wait 94
+face pos 27714.2 -43693.2
+wait 94
+face pos 27715.8 -43727.9
+wait 94
+face pos 27717.6 -43762.6
+wait 94
+face pos 27719.4 -43797.3
+wait 94
+face pos 27721.2 -43832.0
+wait 94
+face pos 27723.1 -43866.7
+wait 94
+face pos 27725.1 -43901.4
+wait 94
+face pos 27727.1 -43936.1
+wait 94
+face pos 27729.2 -43970.8
+wait 94
+face pos 27731.3 -44005.5
+wait 94
+face pos 27733.4 -44040.2
+wait 94
+face pos 27735.6 -44074.9
+wait 94
+face pos 27737.8 -44109.6
+wait 94
+face pos 27740.0 -44144.3
+wait 94
+face pos 27742.3 -44179.0
+wait 94
+face pos 27744.6 -44213.7
+wait 94
+face pos 27746.9 -44248.4
+wait 94
+face pos 27749.3 -44283.1
+wait 94
+face pos 27751.7 -44317.7
+wait 94
+face pos 27754.1 -44352.4
+wait 94
+face pos 27756.5 -44387.1
+wait 94
+face pos 27758.9 -44421.8
+wait 94
+face pos 27761.4 -44456.5
+wait 94
+face pos 27763.8 -44491.2
+wait 94
+face pos 27766.3 -44525.8
+wait 94
+face pos 27768.8 -44560.5
+wait 94
+face pos 27771.3 -44595.2
+wait 94
+face pos 27773.8 -44629.9
+wait 94
+face pos 27776.2 -44664.6
+wait 94
+face pos 27778.7 -44699.3
+wait 94
+face pos 27781.2 -44734.0
+wait 94
+face pos 27783.7 -44768.7
+wait 94
+face pos 27786.1 -44803.4
+wait 94
+face pos 27788.6 -44838.1
+wait 94
+face pos 27791.0 -44872.8
+wait 94
+face pos 27793.4 -44907.5
+wait 94
+face pos 27795.8 -44942.2
+wait 94
+face pos 27798.2 -44976.9
+wait 94
+face pos 27800.6 -45011.6
+wait 94
+face pos 27802.9 -45046.4
+wait 94
+face pos 27805.2 -45081.1
+wait 94
+face pos 27807.5 -45115.8
+wait 94
+face pos 27809.7 -45150.6
+wait 94
+face pos 27812.0 -45185.3
+wait 94
+face pos 27814.1 -45220.1
+wait 94
+face pos 27816.2 -45254.8
+wait 94
+face pos 27818.4 -45289.6
+wait 94
+face pos 27820.4 -45324.4
+wait 94
+face pos 27822.4 -45359.1
+wait 94
+face pos 27824.4 -45393.9
+wait 94
+face pos 27826.2 -45428.7
+wait 94
+face pos 27828.1 -45463.5
+wait 94
+face pos 27829.9 -45498.3
+wait 94
+face pos 27831.9 -45533.1
+wait 94
+face pos 27833.9 -45567.9
+wait 94
+face pos 27835.9 -45602.7
+wait 94
+face pos 27838.3 -45637.5
+wait 94
+face pos 27840.7 -45672.3
+wait 94
+face pos 27843.2 -45707.1
+wait 94
+face pos 27845.9 -45741.9
+wait 94
+face pos 27848.7 -45776.7
+wait 94
+face pos 27851.5 -45811.4
+wait 94
+face pos 27854.5 -45846.2
+wait 94
+face pos 27857.5 -45881.0
+wait 94
+face pos 27860.6 -45915.8
+wait 94
+face pos 27863.8 -45950.6
+wait 94
+face pos 27867.0 -45985.4
+wait 94
+face pos 27870.2 -46020.2
+wait 94
+world-check NEWWORLD.ZEN both
+face pos 27873.5 -46055.0
+wait 94
+face pos 27876.9 -46089.8
+wait 94
+face pos 27880.2 -46124.7
+wait 94
+face pos 27883.6 -46159.5
+wait 94
+face pos 27886.9 -46194.3
+wait 94
+face pos 27890.3 -46229.2
+wait 94
+face pos 27893.6 -46264.0
+wait 94
+face pos 27896.9 -46298.9
+wait 94
+face pos 27900.2 -46333.7
+wait 94
+face pos 27903.4 -46368.6
+wait 94
+face pos 27906.5 -46403.5
+wait 94
+face pos 27909.7 -46438.3
+wait 94
+face pos 27912.7 -46473.2
+wait 94
+face pos 27915.6 -46508.1
+wait 94
+face pos 27918.5 -46543.1
+wait 94
+face pos 27921.2 -46578.0
+wait 94
+face pos 27923.8 -46612.9
+wait 94
+face pos 27926.4 -46647.9
+wait 94
+face pos 27928.8 -46682.8
+wait 94
+face pos 27931.0 -46717.8
+wait 94
+face pos 27933.1 -46752.7
+wait 94
+face pos 27935.1 -46787.7
+wait 94
+face pos 27936.8 -46822.7
+wait 94
+face pos 27938.5 -46857.7
+wait 94
+face pos 27939.9 -46892.7
+wait 94
+face pos 27941.0 -46927.7
+wait 94
+face pos 27942.2 -46962.6
+wait 94
+face pos 27943.0 -46997.6
+wait 94
+face pos 27943.5 -47032.6
+wait 94
+face pos 27943.9 -47067.6
+wait 94
+face pos 27944.1 -47102.6
+wait 94
+face pos 27943.8 -47137.6
+wait 94
+face pos 27943.5 -47172.6
+wait 94
+face pos 27942.9 -47207.6
+wait 94
+face pos 27941.8 -47242.5
+wait 94
+face pos 27940.7 -47277.4
+wait 94
+face pos 27939.3 -47312.4
+wait 94
+face pos 27937.1 -47347.2
+wait 94
+face pos 27935.0 -47382.1
+wait 94
+face pos 27932.5 -47416.9
+wait 94
+face pos 27929.4 -47451.7
+wait 94
+face pos 27926.2 -47486.4
+wait 94
+face pos 27922.7 -47521.1
+wait 94
+face pos 27918.6 -47555.8
+wait 94
+face pos 27914.5 -47590.4
+wait 94
+face pos 27910.2 -47625.0
+wait 94
+face pos 27905.3 -47659.5
+wait 94
+face pos 27900.4 -47694.0
+wait 94
+face pos 27895.3 -47728.5
+wait 94
+face pos 27889.7 -47762.9
+wait 94
+face pos 27884.1 -47797.3
+wait 94
+face pos 27878.3 -47831.6
+wait 94
+face pos 27872.2 -47865.9
+wait 94
+face pos 27866.0 -47900.2
+wait 94
+face pos 27859.7 -47934.4
+wait 94
+face pos 27853.1 -47968.6
+wait 94
+face pos 27846.5 -48002.8
+wait 94
+face pos 27839.8 -48037.0
+wait 94
+face pos 27832.8 -48071.1
+wait 94
+face pos 27825.8 -48105.2
+wait 94
+face pos 27818.8 -48139.3
+wait 94
+face pos 27811.6 -48173.3
+wait 94
+face pos 27804.4 -48207.3
+wait 94
+face pos 27797.2 -48241.4
+wait 94
+face pos 27789.8 -48275.4
+wait 94
+face pos 27782.4 -48309.4
+wait 94
+face pos 27775.1 -48343.4
+wait 94
+face pos 27767.7 -48377.3
+wait 94
+face pos 27760.3 -48411.3
+wait 94
+face pos 27753.0 -48445.3
+wait 94
+face pos 27745.6 -48479.3
+wait 94
+face pos 27738.4 -48513.3
+wait 94
+face pos 27731.1 -48547.3
+wait 94
+face pos 27723.9 -48581.3
+wait 94
+face pos 27716.8 -48615.3
+wait 94
+face pos 27709.7 -48649.3
+wait 94
+face pos 27702.8 -48683.3
+wait 94
+face pos 27696.0 -48717.4
+wait 94
+face pos 27689.2 -48751.5
+wait 94
+face pos 27682.6 -48785.6
+wait 94
+face pos 27676.2 -48819.7
+wait 94
+face pos 27669.8 -48853.8
+wait 94
+face pos 27663.7 -48888.0
+wait 94
+face pos 27657.9 -48922.2
+wait 94
+face pos 27652.0 -48956.5
+wait 94
+face pos 27646.4 -48990.7
+wait 94
+face pos 27641.2 -49025.0
+wait 94
+face pos 27635.9 -49059.4
+wait 94
+face pos 27631.0 -49093.7
+wait 94
+face pos 27626.5 -49128.1
+wait 94
+face pos 27622.1 -49162.5
+wait 94
+face pos 27617.9 -49197.0
+wait 94
+face pos 27614.3 -49231.5
+wait 94
+face pos 27610.7 -49266.0
+wait 94
+face pos 27607.5 -49300.5
+wait 94
+face pos 27604.8 -49335.1
+wait 94
+face pos 27602.2 -49369.7
+wait 94
+face pos 27600.0 -49404.3
+wait 94
+face pos 27598.4 -49438.9
+wait 94
+face pos 27596.9 -49473.6
+wait 94
+face pos 27595.8 -49508.2
+wait 94
+face pos 27595.5 -49542.9
+wait 94
+face pos 27595.2 -49577.5
+wait 94
+face pos 27595.2 -49612.2
+wait 94
+face pos 27595.9 -49646.8
+wait 94
+face pos 27596.6 -49681.5
+wait 94
+face pos 27597.4 -49716.1
+wait 94
+face pos 27598.7 -49750.7
+wait 94
+face pos 27600.1 -49785.3
+wait 94
+face pos 27601.5 -49820.0
+wait 94
+face pos 27603.5 -49854.5
+wait 94
+face pos 27605.4 -49889.1
+wait 94
+face pos 27607.4 -49923.7
+wait 94
+face pos 27610.0 -49958.2
+wait 94
+face pos 27612.6 -49992.7
+wait 94
+face pos 27615.2 -50027.2
+wait 94
+face pos 27618.4 -50061.7
+wait 94
+face pos 27621.6 -50096.2
+wait 94
+face pos 27624.8 -50130.6
+wait 94
+face pos 27628.6 -50165.0
+wait 94
+face pos 27632.4 -50199.4
+wait 94
+face pos 27636.3 -50233.8
+wait 94
+face pos 27640.6 -50268.1
+wait 94
+face pos 27645.0 -50302.4
+wait 94
+face pos 27649.5 -50336.7
+wait 94
+face pos 27654.3 -50370.9
+wait 94
+face pos 27659.4 -50405.1
+wait 94
+face pos 27664.5 -50439.3
+wait 94
+face pos 27669.9 -50473.4
+wait 94
+face pos 27675.6 -50507.5
+wait 94
+face pos 27681.3 -50541.6
+wait 94
+face pos 27687.2 -50575.6
+wait 94
+face pos 27693.5 -50609.6
+wait 94
+face pos 27699.9 -50643.6
+wait 94
+face pos 27706.3 -50677.5
+wait 94
+face pos 27713.3 -50711.3
+wait 94
+face pos 27720.2 -50745.1
+wait 94
+face pos 27727.2 -50778.9
+wait 94
+face pos 27734.8 -50812.6
+wait 94
+face pos 27742.4 -50846.2
+wait 94
+face pos 27750.0 -50879.9
+wait 94
+face pos 27758.2 -50913.4
+wait 94
+face pos 27766.4 -50946.9
+wait 94
+face pos 27774.7 -50980.4
+wait 94
+face pos 27783.4 -51013.7
+wait 94
+face pos 27792.3 -51047.0
+wait 94
+face pos 27801.2 -51080.3
+wait 94
+face pos 27810.5 -51113.5
+wait 94
+face pos 27820.0 -51146.6
+wait 94
+face pos 27829.6 -51179.7
+wait 94
+face pos 27839.4 -51212.7
+wait 94
+face pos 27849.7 -51245.6
+wait 94
+face pos 27859.9 -51278.5
+wait 94
+face pos 27870.4 -51311.3
+wait 94
+face pos 27881.3 -51343.9
+wait 94
+face pos 27892.2 -51376.5
+wait 94
+face pos 27903.3 -51409.1
+wait 94
+face pos 27914.9 -51441.4
+wait 94
+face pos 27926.6 -51473.8
+wait 94
+face pos 27938.4 -51506.1
+wait 94
+face pos 27950.8 -51538.1
+wait 94
+face pos 27963.2 -51570.1
+wait 94
+face pos 27975.8 -51602.1
+wait 94
+face pos 27989.0 -51633.8
+wait 94
+face pos 28002.1 -51665.6
+wait 94
+face pos 28015.4 -51697.2
+wait 94
+face pos 28029.1 -51728.7
+wait 94
+face pos 28042.9 -51760.1
+wait 94
+face pos 28056.8 -51791.5
+wait 94
+face pos 28071.2 -51822.7
+wait 94
+face pos 28085.6 -51853.9
+wait 94
+face pos 28100.1 -51885.0
+wait 94
+face pos 28115.0 -51915.9
+wait 94
+face pos 28130.0 -51946.8
+wait 94
+face pos 28145.0 -51977.6
+wait 94
+face pos 28160.4 -52008.3
+wait 94
+face pos 28175.9 -52038.9
+wait 94
+face pos 28191.3 -52069.5
+wait 94
+face pos 28207.2 -52099.9
+wait 94
+face pos 28223.1 -52130.3
+wait 94
+face pos 28239.0 -52160.7
+wait 94
+face pos 28255.3 -52190.9
+wait 94
+face pos 28271.6 -52221.0
+wait 94
+face pos 28287.9 -52251.2
+wait 94
+face pos 28304.5 -52281.2
+wait 94
+face pos 28321.2 -52311.1
+wait 94
+face pos 28337.8 -52341.1
+wait 94
+face pos 28354.7 -52370.9
+wait 94
+face pos 28371.7 -52400.7
+wait 94
+face pos 28388.6 -52430.4
+wait 94
+face pos 28405.8 -52460.1
+wait 94
+face pos 28423.0 -52489.7
+wait 94
+face pos 28440.2 -52519.3
+wait 94
+face pos 28457.6 -52548.8
+wait 94
+face pos 28475.0 -52578.3
+wait 94
+face pos 28492.5 -52607.7
+wait 94
+face pos 28510.0 -52637.1
+wait 94
+face pos 28527.6 -52666.4
+wait 94
+face pos 28545.2 -52695.8
+wait 94
+face pos 28562.9 -52725.1
+wait 94
+face pos 28580.6 -52754.3
+wait 94
+face pos 28598.4 -52783.5
+wait 94
+face pos 28616.2 -52812.7
+wait 94
+face pos 28634.0 -52841.9
+wait 94
+face pos 28651.8 -52871.1
+wait 94
+face pos 28669.7 -52900.2
+wait 94
+face pos 28687.6 -52929.3
+wait 94
+face pos 28705.4 -52958.4
+wait 94
+face pos 28723.3 -52987.5
+wait 94
+face pos 28741.2 -53016.6
+wait 94
+face pos 28759.1 -53045.7
+wait 94
+face pos 28777.0 -53074.7
+wait 94
+face pos 28794.9 -53103.8
+wait 94
+face pos 28812.7 -53132.9
+wait 94
+face pos 28830.6 -53161.9
+wait 94
+face pos 28848.4 -53191.0
+wait 94
+face pos 28866.2 -53220.1
+wait 94
+face pos 28883.9 -53249.2
+wait 94
+face pos 28901.6 -53278.3
+wait 94
+face pos 28919.3 -53307.5
+wait 94
+face pos 28937.0 -53336.6
+wait 94
+face pos 28954.5 -53365.8
+wait 94
+face pos 28972.1 -53395.0
+wait 94
+face pos 28989.6 -53424.1
+wait 94
+face pos 29006.9 -53453.4
+wait 94
+face pos 29024.3 -53482.7
+wait 94
+face pos 29041.6 -53512.0
+wait 94
+face pos 29058.8 -53541.3
+wait 94
+face pos 29075.9 -53570.7
+wait 94
+face pos 29093.0 -53600.1
+wait 94
+face pos 29109.9 -53629.6
+wait 94
+face pos 29126.7 -53659.1
+wait 94
+face pos 29143.5 -53688.6
+wait 94
+face pos 29160.4 -53718.0
+wait 94
+face pos 29177.4 -53747.4
+wait 94
+face pos 29194.5 -53776.8
+wait 94
+face pos 29211.8 -53805.9
+wait 94
+face pos 29229.4 -53834.9
+wait 94
+face pos 29247.0 -53863.9
+wait 94
+face pos 29264.9 -53892.7
+wait 94
+face pos 29283.0 -53921.3
+wait 94
+face pos 29301.1 -53949.9
+wait 94
+face pos 29319.3 -53978.4
+wait 94
+face pos 29337.8 -54006.7
+wait 94
+face pos 29356.3 -54035.0
+wait 94
+face pos 29374.8 -54063.3
+wait 94
+face pos 29393.6 -54091.3
+wait 94
+face pos 29412.4 -54119.4
+wait 94
+face pos 29431.1 -54147.4
+wait 94
+face pos 29450.1 -54175.3
+wait 94
+face pos 29469.0 -54203.2
+wait 94
+face pos 29488.0 -54231.1
+wait 94
+face pos 29507.0 -54258.9
+wait 94
+face pos 29526.0 -54286.6
+wait 94
+face pos 29545.0 -54314.4
+wait 94
+face pos 29564.0 -54342.1
+wait 94
+face pos 29583.1 -54369.9
+wait 94
+face pos 29602.1 -54397.6
+wait 94
+face pos 29621.0 -54425.3
+wait 94
+face pos 29639.9 -54453.1
+wait 94
+face pos 29658.8 -54480.9
+wait 94
+face pos 29677.7 -54508.7
+wait 94
+face pos 29696.4 -54536.5
+wait 94
+face pos 29715.1 -54564.4
+wait 94
+face pos 29733.7 -54592.3
+wait 94
+face pos 29752.1 -54620.3
+wait 94
+face pos 29770.5 -54648.3
+wait 94
+face pos 29788.9 -54676.4
+wait 94
+face pos 29806.9 -54704.7
+wait 94
+face pos 29824.9 -54732.9
+wait 94
+face pos 29842.9 -54761.2
+wait 94
+face pos 29860.5 -54789.7
+wait 94
+face pos 29878.0 -54818.3
+wait 94
+face pos 29895.5 -54846.9
+wait 94
+face pos 29912.5 -54875.7
+wait 94
+face pos 29929.4 -54904.6
+wait 94
+face pos 29946.3 -54933.5
+wait 94
+face pos 29962.7 -54962.8
+wait 94
+face pos 29978.9 -54992.1
+wait 94
+face pos 29995.1 -55021.4
+wait 94
+face pos 30010.7 -55051.1
+wait 94
+face pos 30026.0 -55080.8
+wait 94
+face pos 30041.3 -55110.6
+wait 94
+face pos 30056.1 -55140.7
+wait 94
+face pos 30070.4 -55170.9
+wait 94
+face pos 30084.8 -55201.2
+wait 94
+face pos 30098.5 -55231.8
+wait 94
+face pos 30111.8 -55262.6
+wait 94
+face pos 30125.0 -55293.4
+wait 94
+face pos 30137.6 -55324.4
+wait 94
+face pos 30149.6 -55355.7
+wait 94
+face pos 30161.6 -55387.1
+wait 94
+face pos 30172.9 -55418.6
+wait 94
+face pos 30183.5 -55450.5
+wait 94
+face pos 30194.1 -55482.3
+wait 94
+face pos 30204.0 -55514.4
+wait 94
+face pos 30213.1 -55546.7
+wait 94
+face pos 30222.1 -55579.1
+wait 94
+face pos 30230.6 -55611.6
+wait 94
+face pos 30238.1 -55644.4
+wait 94
+face pos 30245.6 -55677.2
+wait 94
+face pos 30252.7 -55710.1
+wait 94
+face pos 30258.8 -55743.2
+wait 94
+face pos 30265.0 -55776.3
+wait 94
+face pos 30270.7 -55809.5
+wait 94
+face pos 30275.6 -55842.8
+wait 94
+face pos 30280.5 -55876.1
+wait 94
+face pos 30285.1 -55909.5
+wait 94
+face pos 30288.8 -55943.0
+wait 94
+face pos 30292.6 -55976.5
+wait 94
+face pos 30296.2 -56010.0
+wait 94
+face pos 30299.0 -56043.6
+wait 94
+face pos 30301.8 -56077.2
+wait 94
+face pos 30304.5 -56110.8
+wait 94
+face pos 30306.4 -56144.5
+wait 94
+face pos 30308.4 -56178.2
+wait 94
+face pos 30310.3 -56211.9
+wait 94
+face pos 30311.5 -56245.6
+wait 94
+face pos 30312.8 -56279.3
+wait 94
+face pos 30314.0 -56313.0
+wait 94
+face pos 30314.8 -56346.8
+wait 94
+face pos 30315.4 -56380.5
+wait 94
+face pos 30316.1 -56414.3
+wait 94
+face pos 30316.5 -56448.1
+wait 94
+face pos 30316.7 -56481.8
+wait 94
+face pos 30316.9 -56515.6
+wait 94
+face pos 30317.0 -56549.4
+wait 94
+face pos 30316.9 -56583.2
+wait 94
+face pos 30316.9 -56616.9
+wait 94
+face pos 30316.7 -56650.7
+wait 94
+face pos 30316.5 -56684.5
+wait 94
+face pos 30316.2 -56718.3
+wait 94
+face pos 30316.0 -56752.1
+wait 94
+face pos 30315.7 -56785.9
+wait 94
+face pos 30315.4 -56819.7
+wait 94
+face pos 30315.1 -56853.5
+wait 94
+face pos 30314.9 -56887.3
+wait 94
+face pos 30314.7 -56921.2
+wait 94
+face pos 30314.4 -56955.0
+wait 94
+face pos 30314.4 -56988.8
+wait 94
+face pos 30314.4 -57022.6
+wait 94
+face pos 30314.4 -57056.4
+wait 94
+face pos 30314.6 -57090.3
+wait 94
+face pos 30314.9 -57124.1
+wait 94
+face pos 30315.2 -57157.9
+wait 94
+face pos 30315.8 -57191.7
+wait 94
+face pos 30316.6 -57225.6
+wait 94
+face pos 30317.3 -57259.4
+wait 94
+face pos 30318.4 -57293.2
+wait 94
+face pos 30319.7 -57327.0
+wait 94
+face pos 30321.1 -57360.9
+wait 94
+face pos 30322.7 -57394.7
+wait 94
+face pos 30324.8 -57428.4
+wait 94
+face pos 30326.8 -57462.2
+wait 94
+face pos 30329.1 -57496.0
+wait 94
+face pos 30332.0 -57529.7
+wait 94
+face pos 30335.0 -57563.5
+wait 94
+face pos 30338.0 -57597.2
+wait 94
+face pos 30341.9 -57630.8
+wait 94
+face pos 30345.8 -57664.4
+wait 94
+face pos 30349.8 -57698.1
+wait 94
+face pos 30354.6 -57731.6
+wait 94
+face pos 30359.4 -57765.1
+wait 94
+face pos 30364.3 -57798.6
+wait 94
+face pos 30369.8 -57832.0
+wait 94
+face pos 30375.3 -57865.4
+wait 94
+face pos 30380.9 -57898.8
+wait 94
+face pos 30386.9 -57932.2
+wait 94
+face pos 30393.1 -57965.5
+wait 94
+face pos 30399.2 -57998.8
+wait 94
+face pos 30405.8 -58032.0
+wait 94
+face pos 30412.4 -58065.2
+wait 94
+face pos 30419.0 -58098.5
+wait 94
+face pos 30426.1 -58131.6
+wait 94
+face pos 30433.1 -58164.8
+wait 94
+face pos 30440.1 -58197.9
+wait 94
+face pos 30447.5 -58231.0
+wait 94
+face pos 30454.8 -58264.1
+wait 94
+face pos 30462.2 -58297.2
+wait 94
+face pos 30469.8 -58330.2
+wait 94
+face pos 30477.4 -58363.3
+wait 94
+face pos 30485.0 -58396.3
+wait 94
+face pos 30492.7 -58429.3
+wait 94
+face pos 30500.5 -58462.4
+wait 94
+face pos 30508.2 -58495.4
+wait 94
+face pos 30516.0 -58528.4
+wait 94
+face pos 30523.9 -58561.4
+wait 94
+face pos 30531.7 -58594.4
+wait 94
+face pos 30539.5 -58627.4
+wait 94
+face pos 30547.3 -58660.5
+wait 94
+face pos 30555.1 -58693.5
+wait 94
+face pos 30562.8 -58726.5
+wait 94
+face pos 30570.5 -58759.6
+wait 94
+face pos 30578.2 -58792.7
+wait 94
+face pos 30585.7 -58825.8
+wait 94
+face pos 30593.2 -58858.9
+wait 94
+face pos 30600.7 -58892.0
+wait 94
+face pos 30607.9 -58925.1
+wait 94
+face pos 30615.2 -58958.3
+wait 94
+face pos 30622.4 -58991.5
+wait 94
+face pos 30629.3 -59024.8
+wait 94
+face pos 30636.1 -59058.0
+wait 94
+face pos 30643.0 -59091.3
+wait 94
+face pos 30649.5 -59124.6
+wait 94
+face pos 30655.9 -59158.0
+wait 94
+face pos 30662.2 -59191.4
+wait 94
+face pos 30668.2 -59224.8
+wait 94
+face pos 30674.0 -59258.3
+wait 94
+face pos 30679.9 -59291.7
+wait 94
+face pos 30685.2 -59325.3
+wait 94
+face pos 30690.4 -59358.9
+wait 94
+face pos 30695.6 -59392.5
+wait 94
+face pos 30700.2 -59426.1
+wait 94
+face pos 30704.7 -59459.8
+wait 94
+face pos 30709.1 -59493.5
+wait 94
+face pos 30713.1 -59527.3
+wait 94
+face pos 30717.0 -59561.0
+wait 94
+face pos 30720.9 -59594.8
+wait 94
+face pos 30724.3 -59628.6
+wait 94
+face pos 30727.7 -59662.5
+wait 94
+face pos 30731.1 -59696.3
+wait 94
+face pos 30733.9 -59730.2
+wait 94
+face pos 30736.6 -59764.1
+wait 94
+face pos 30739.2 -59798.0
+wait 94
+face pos 30741.1 -59832.0
+wait 94
+face pos 30743.0 -59865.9
+wait 94
+face pos 30744.8 -59899.9
+wait 94
+face pos 30745.6 -59933.9
+wait 94
+face pos 30746.4 -59968.0
+wait 94
+face pos 30747.1 -60002.0
+wait 94
+face pos 30746.6 -60036.1
+wait 94
+face pos 30746.1 -60070.1
+wait 94
+face pos 30745.5 -60104.2
+wait 94
+face pos 30743.5 -60138.2
+wait 94
+face pos 30741.6 -60172.2
+wait 94
+face pos 30739.4 -60206.2
+wait 94
+face pos 30736.3 -60240.1
+wait 94
+face pos 30733.2 -60274.1
+wait 94
+face pos 30729.8 -60308.0
+wait 94
+face pos 30725.7 -60341.9
+wait 94
+face pos 30721.6 -60375.8
+wait 94
+face pos 30717.0 -60409.6
+wait 94
+face pos 30711.5 -60443.3
+wait 94
+face pos 30706.1 -60477.0
+wait 94
+face pos 30699.9 -60510.5
+wait 94
+face pos 30692.6 -60543.9
+wait 94
+clear 5000
+face pos 30685.4 -60577.3
+wait 94
+face pos 30677.0 -60610.4
+wait 94
+face pos 30667.6 -60643.3
+wait 94
+face pos 30658.1 -60676.2
+wait 94
+face pos 30647.1 -60708.5
+wait 94
+face pos 30634.9 -60740.5
+wait 94
+face pos 30622.8 -60772.5
+wait 94
+face pos 30608.6 -60803.6
+wait 94
+face pos 30593.7 -60834.4
+wait 94
+face pos 30578.8 -60865.2
+wait 94
+face pos 30562.7 -60895.3
+wait 94
+face pos 30545.0 -60924.6
+wait 94
+face pos 30527.4 -60953.9
+wait 94
+face pos 30509.6 -60983.1
+wait 94
+face pos 30488.7 -61010.2
+wait 94
+face pos 30467.8 -61037.3
+wait 94
+face pos 30446.9 -61064.4
+wait 94
+face pos 30423.4 -61089.2
+wait 94
+face pos 30398.8 -61112.8
+wait 94
+face pos 30374.1 -61136.5
+wait 94
+face pos 30347.4 -61157.6
+wait 94
+face pos 30318.2 -61175.4
+wait 94
+face pos 30288.9 -61193.1
+wait 94
+face pos 30258.8 -61209.0
+wait 94
+face pos 30226.9 -61221.4
+wait 94
+face pos 30195.1 -61233.8
+wait 94
+face pos 30163.1 -61245.9
+wait 94
+face pos 30130.5 -61256.2
+wait 94
+face pos 30097.8 -61266.5
+wait 94
+face pos 30065.2 -61276.8
+wait 94
+face pos 30032.9 -61288.0
+wait 94
+face pos 30000.6 -61299.3
+wait 94
+face pos 29968.4 -61310.6
+wait 94
+face pos 29935.0 -61316.4
+wait 94
+face pos 29900.9 -61318.8
+wait 94
+face pos 29866.7 -61321.1
+wait 94
+face pos 29832.6 -61323.5
+wait 94
+face pos 29798.5 -61325.8
+wait 94
+face pos 29764.4 -61328.2
+wait 94
+face pos 29730.3 -61330.5
+wait 94
+face pos 29696.2 -61332.9
+wait 94
+face pos 29662.1 -61335.2
+wait 94
+face pos 29628.0 -61337.6
+wait 94
+face pos 29594.0 -61339.9
+wait 94
+face pos 29559.9 -61342.3
+wait 94
+face pos 29525.8 -61344.6
+wait 94
+face pos 29495.7 -61330.5
+wait 94
+face pos 29466.3 -61313.1
+wait 94
+face pos 29437.0 -61295.6
+wait 94
+face pos 29407.6 -61278.1
+wait 94
+face pos 29378.3 -61260.7
+wait 94
+face pos 29349.0 -61243.2
+wait 94
+face pos 29319.6 -61225.7
+wait 94
+face pos 29294.2 -61203.4
+wait 94
+face pos 29270.7 -61178.7
+wait 94
+face pos 29247.2 -61154.0
+wait 94
+face pos 29223.6 -61129.3
+wait 94
+face pos 29200.1 -61104.6
+wait 94
+face pos 29176.6 -61079.9
+wait 94
+face pos 29153.0 -61055.2
+wait 94
+face pos 29129.5 -61030.5
+wait 94
+face pos 29110.0 -61010.0
+wait 94
+face pos 29110.0 -61010.0
+wait 94
+face pos 29110.0 -61010.0
+wait 94
+face pos 29110.0 -61010.0
+wait 94
+wait 94
+wait 94
+wait 94
+wait 94
+release forward
+wait 900
+world-check NEWWORLD.ZEN mine
+character snapshot south1
+streaming wait 60000
+world-data story OLDWORLD.ZEN check
+stop
