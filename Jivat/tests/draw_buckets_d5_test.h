@@ -2,7 +2,50 @@
 
 // D5 contract: 32-bit DrawBuckets IDs (> 65535), O(1) lookup/dedup/invalidate/free-list reuse,
 // and 32-bit bucket IDs through LandscapeBlend::packSeamGrid / nearestSeam.
+#include "graphics/gputable.h"
 #include "graphics/landscapeblend.h"
+
+// Every sequence of edits leaves the GPU's table equal to the CPU's; a table that fits keeps its buffer.
+inline void gpuTablePatches(Tempest::Device& device) {
+  Resources resources(device);
+  Shaders   shaders;
+  shaders.waitCompiler();
+
+  struct Record { uint32_t v[11]; };
+  GpuTable            table;
+  std::vector<Record> cpu(5);
+  uint32_t            seed = 1, frame = 0;
+  const auto random = [&](size_t n) { seed = seed*1664525u + 1013904223u; return size_t(seed>>8)%n; };
+  const auto commit = [&](const char* what) {
+    auto command = device.commandBuffer();
+    { auto encoder = command.startEncoding(device); table.commit(encoder, uint8_t(frame++%Resources::MaxFramesInFlight), cpu); }
+    device.submit(command).wait();
+    std::vector<Record> gpu(cpu.size());
+    device.readBytes(table.ssbo(), gpu.data(), gpu.size()*sizeof(Record));
+    require(std::memcmp(gpu.data(), cpu.data(), cpu.size()*sizeof(Record))==0, what);
+    };
+  const auto fill = [&](size_t i) { for(auto& v:cpu[i].v) v = uint32_t(random(size_t(1)<<24)); };
+
+  for(size_t i=0; i<cpu.size(); ++i)
+    fill(i);
+  commit("the first commit must upload the whole table");
+  size_t grown = 0;
+  for(int step=0; step<48; ++step) {
+    const size_t before = table.ssbo().byteSize();
+    if(step%8==7)
+      cpu.resize(cpu.size()/2+1);
+    else if(step%3==0)
+      cpu.resize(cpu.size()+random(4000));
+    for(size_t n=random(6); n>0; --n)
+      fill(random(cpu.size()));
+    commit("a patched table must match the records of the CPU");
+    if(table.ssbo().byteSize()==before)
+      continue;
+    require(before<cpu.size()*sizeof(Record), "a table that fits must keep its buffer");
+    ++grown;
+    }
+  require(grown>0 && grown<8, "a growing table must replace its buffer in geometric steps");
+  }
 
 inline void drawBuckets32BitO1(Tempest::Device& device) {
   Resources resources(device);

@@ -1,12 +1,15 @@
 #pragma once
 
-#include <Tempest/StorageBuffer>
+#include <Tempest/CommandBuffer>
+#include <Tempest/Encoder>
 
 #include <cstdint>
+#include <future>
 #include <span>
 #include <unordered_map>
 #include <vector>
 
+#include "graphics/gputable.h"
 #include "graphics/landscapeblend.h"
 #include "graphics/displacementparams.h"
 #include "worldchunkmanifest.h"
@@ -63,10 +66,11 @@ class LandscapeSeamField final {
     void dropChunk(ChunkId id, bool immediateCommit = true);
     void clear(SceneGlobals* scene = nullptr);
 
-    // Upload the packed spatial hash grid to GPU only when chunks were added/dropped.
+    // Pack the spatial hash grid only when chunks were added/dropped; upload() of the same frame puts it on the GPU.
     // When forceFlush is false, Far-only bulk streaming updates are coalesced to avoid
     // rebuilding the whole grid every frame while Near changes always publish immediately.
     void commit(SceneGlobals& scene, bool forceFlush = true);
+    void upload(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, SceneGlobals& scene);
 
     // Pure CPU extraction helper (also unit-tested directly without a GPU device).
     static void extractFromMesh(const PackedMesh& packed, std::span<const SubInfo> subs,
@@ -146,5 +150,6 @@ class LandscapeSeamField final {
     bool                                                    dirtyImmediate = false;
     size_t                                                  pendingCoalesced = 0u;
     bool                                                    hasGpu = false;
-    Tempest::StorageBuffer                                  seamGpu;
+    std::future<std::vector<uint32_t>>                      packing; // of this frame's commit
+    GpuTable                                                seamGpu;
   };

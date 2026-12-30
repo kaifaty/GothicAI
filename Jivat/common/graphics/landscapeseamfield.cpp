@@ -94,8 +94,8 @@ constexpr size_t   FarCoalesceBatch    = 16u;
 } // namespace
 
 LandscapeSeamField::~LandscapeSeamField() {
-  if(!seamGpu.isEmpty())
-    Resources::recycle(std::move(seamGpu));
+  packing = {};
+  seamGpu.clear();
   }
 
 uint64_t LandscapeSeamField::chunkKey(ChunkId id) {
@@ -519,17 +519,17 @@ void LandscapeSeamField::clear(SceneGlobals* scene) {
   hasGpu = false;
   if(scene!=nullptr)
     scene->landscapeSeams = nullptr;
-  if(!seamGpu.isEmpty())
-    Resources::recycle(std::move(seamGpu));
+  packing = {};
+  seamGpu.clear();
   }
 
 void LandscapeSeamField::commit(SceneGlobals& scene, bool forceFlush) {
   if(!dirty) {
-    scene.landscapeSeams = hasGpu ? &seamGpu : nullptr;
+    scene.landscapeSeams = hasGpu ? &seamGpu.ssbo() : nullptr;
     return;
     }
   if(!forceFlush && !dirtyImmediate && pendingCoalesced < FarCoalesceBatch) {
-    scene.landscapeSeams = hasGpu ? &seamGpu : nullptr;
+    scene.landscapeSeams = hasGpu ? &seamGpu.ssbo() : nullptr;
     return;
     }
   dirty = false;
@@ -541,8 +541,7 @@ void LandscapeSeamField::commit(SceneGlobals& scene, bool forceFlush) {
     totalSeams += c.seams.size();
 
   if(totalSeams==0u) {
-    if(!seamGpu.isEmpty())
-      Resources::recycle(std::move(seamGpu));
+    packing = {};
     hasGpu = false;
     scene.landscapeSeams = nullptr;
     return;
@@ -554,16 +553,22 @@ void LandscapeSeamField::commit(SceneGlobals& scene, bool forceFlush) {
     allSeams.insert(allSeams.end(), c.seams.begin(), c.seams.end());
   allSeams.insert(allSeams.end(), crossSeams.begin(), crossSeams.end());
 
-  if(!seamGpu.isEmpty())
-    Resources::recycle(std::move(seamGpu));
+  // Packing the whole grid takes over a millisecond: it runs beside the rest of the frame's preparation, upload()
+  // takes the result before anything is recorded with it.
+  packing = std::async(std::launch::async, [allSeams = std::move(allSeams), relief = !reliefs.empty()]() mutable {
+    auto firstContact = allSeams.end();
+    if(relief)
+      firstContact = std::stable_partition(allSeams.begin(),allSeams.end(),[](const auto& s) {
+        return s.matKeyA<=LandscapeBlend::MaxMatKey && s.matKeyB<=LandscapeBlend::MaxMatKey;
+        });
+    return LandscapeBlend::packSeamGrid({allSeams.begin(),firstContact},{firstContact,allSeams.end()});
+    });
+  }
 
-  auto firstContact = allSeams.end();
-  if(!reliefs.empty())
-    firstContact = std::stable_partition(allSeams.begin(),allSeams.end(),[](const auto& s) {
-      return s.matKeyA<=LandscapeBlend::MaxMatKey && s.matKeyB<=LandscapeBlend::MaxMatKey;
-      });
-  const auto packed = LandscapeBlend::packSeamGrid({allSeams.begin(),firstContact},{firstContact,allSeams.end()});
-  seamGpu = Resources::ssbo(packed.data(), packed.size() * sizeof(uint32_t));
+void LandscapeSeamField::upload(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, SceneGlobals& scene) {
+  if(!packing.valid())
+    return;
+  seamGpu.commit(cmd, fId, packing.get());
   hasGpu = true;
-  scene.landscapeSeams = &seamGpu;
+  scene.landscapeSeams = &seamGpu.ssbo();
   }
