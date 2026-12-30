@@ -889,10 +889,18 @@ struct Traveler {
   Task                                   activeTask    = {};
   };
 
+// Strict Society Lab only. Integer units preserve split intervals and partial gathering.
+struct Energy {
+  static constexpr int64_t Scale=2880, Initial=16800*Scale, Capacity=33600*Scale;
+  int64_t reserve=Initial, minimum=Initial, spent=0, intake=0, overflow=0, unmet=0;
+  Time last=0, lastMeal=-1, maxGap=0, lowSeconds=0;
+  };
+
 // The changing state: arrays by field (SoA), indices only, no pointers; capacities fixed by makeSim.
 // Compact hot layout: 32-bit game seconds and queue sequence numbers; needDecay and needRate are derived on demand
 // from World::npcDecay, seed, needState and NeedMoving/NeedInactive flags; needZones packs 2 bits per need.
 struct State {
+  std::vector<Energy> energy; // optional, indexed by native slot
   Time                  now = 0;
   uint64_t              seq = 0;       // total events ever pushed (seq - processed == queue.size())
   Seq                   queueSeq = 0;  // 32-bit sequence counter for Pending::seq, rebased before wrap
@@ -1458,6 +1466,9 @@ Sim      makeSim(const World& world, const SimConfig& config, SharedCaches* shar
 // Back to the export's start (day and minute of `start`): every NPC at start_waypoint doing its entry in force, or its
 // start_aistate without a routine; every person's needs at their `start` level with its own noise from `seed`.
 void     reset(Sim& sim, uint64_t seed);
+void     startEnergy(Sim& sim);
+void     updateEnergy(Sim& sim, uint32_t npc);
+void     consumeEnergy(Sim& sim, uint32_t npc, Time worked=1, Time span=1);
 // Plays every event up to and including `horizon` and stops there, or earlier at the first second with decisions
 // asked: then `out` holds an encoded row per deciding NPC (in NPC order) and the time stays at that second.
 // Returns the rows.

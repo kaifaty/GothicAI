@@ -5295,6 +5295,7 @@ int main() {
       wild.exportHash = w.exportHash;
       auto gather = Society::makeSim(wild,cfg);
       gather.flows.resize(wild.npcs.size());
+      Society::startEnergy(gather);
       const auto start = wild.startTime();
       bool fallback = false;
       const auto visit = [&](Society::Sim& town, Society::Time until) {
@@ -5333,6 +5334,9 @@ int main() {
       const auto before = Society::needLevel(gather,5,food);
       gather.s.social.foodCargo[5] = gather.s.social.goodsStock[5] = 1;
       const auto packet = Society::exportTraveler(gather,5,5);
+      using Society::Energy;
+      check(gather.s.energy[5].intake==500*Energy::Scale && gather.s.energy[5].spent==300*205,
+            "half of a ten-minute gather credits half a meal and charges five minutes of field work");
       Society::Traveler arrived;
       Society::deserializeTravelerSocial(arrived,Society::serializeTravelerSocial(packet));
       check(packet.needLevel[food]==before+0.375 && arrived.foodCargo==1,"travel must preserve partial meals and cargo");
@@ -5341,8 +5345,47 @@ int main() {
       auto resumed = Society::makeSim(wild,cfg);
       resumed.flows.resize(wild.npcs.size());
       Society::deserialize(resumed,saved);
+      // Same intake over a day, changing only timing, quantity or activity.
+      const auto balance = [&](Society::Time mealAt, int portions, bool walking) {
+        auto probe = resumed;
+        auto& state = probe.s;
+        state.needState[5] = Society::NoState;
+        state.flags[5] = walking ? Society::NeedMoving : 0;
+        state.now = start+mealAt;
+        for(int i=0; i<portions; ++i)
+          Society::consumeEnergy(probe,5);
+        state.now = start+Society::DaySeconds;
+        Society::updateEnergy(probe,5);
+        return state.energy[5];
+        };
+      auto early = balance(18*3600,1,false);
+      auto late = balance(20*3600,1,false);
+      check(early.reserve==late.reserve && late.minimum<early.minimum &&
+            late.reserve==Energy::Initial-800*Energy::Scale &&
+            balance(20*3600,2,false).reserve==late.reserve+1000*Energy::Scale &&
+            balance(20*3600,1,true).spent==4800*Energy::Scale,
+            "meal timing changes the minimum, quantity and activity change the balance");
+      auto kitchen = resumed;
+      kitchen.hearthKind = 0;
+      auto& activity = *Society::chosenActivity(kitchen.s,5);
+      activity.kind = kitchen.hearthKind;
+      activity.begin = Society::NoSimTime;
+      kitchen.s.needState[5] = wild.offDutyState;
+      kitchen.s.now = start+3600;
+      Society::updateEnergy(kitchen,5);
+      activity.begin = Society::detail::toSimTime(kitchen.s.now);
+      kitchen.s.now += 3600;
+      Society::updateEnergy(kitchen,5);
+      check(kitchen.s.energy[5].spent==3600*(60+105),"idle at home and using a hearth have different costs");
+      auto partial = resumed;
+      visit(partial,start+300);
+      Society::updateEnergy(partial,5);
+      check(partial.s.energy.at(5).reserve==Energy::Initial-300*205,
+            "checkpoint preserves the open gathering interval");
       check(resumed.s.social.forageReady[0]==start+3600,"checkpoint must preserve depleted gathering points");
       visit(resumed,start+3600);
+      check(resumed.s.energy[5].intake==1000*Energy::Scale && resumed.s.energy[6].intake==1000*Energy::Scale,
+            "complete gathering credits one meal per resident");
       check(resumed.flows[5].forageEaten==1 && resumed.flows[6].forageEaten==1,
             "the second resident must finish at an alternative source");
       Society::detail::askSocial(resumed,6,Society::CauseFreeEntry);

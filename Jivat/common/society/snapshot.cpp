@@ -15,6 +15,7 @@ constexpr std::string_view Magic = "GSOCCKPT";
 constexpr uint32_t VersionV1 = 1;
 constexpr uint32_t VersionV2 = 2;
 constexpr uint32_t Version   = 3;
+constexpr uint32_t VersionV15 = 15; // v14 plus the strict village energy ledger
 constexpr uint32_t VersionV14 = 14; // decisions mode: v3..v13 layout + lastDecisionAt
 constexpr uint32_t VersionV13 = 13; // v7-v12 strict layout plus FIFO food dates
 constexpr uint32_t VersionV12 = 12; // v11 layout, possibly no field entries, with private job credit
@@ -1061,6 +1062,38 @@ void validateSocial(const State& s, const World& w) {
 }
 
 namespace {
+template<class Codec, class Ledger>
+void transferEnergy(Codec& io, Ledger& ledger, const World& w, Time now) {
+  const size_t count = w.npcs.size();
+  if constexpr(std::is_same_v<Codec,Reader>) {
+    require(count<=io.bytes.size()/(10*sizeof(int64_t)),"truncated energy ledger");
+    ledger.resize(count);
+    }
+  require(count>0 && ledger.size()==count,"invalid energy ledger size");
+  for(auto& e:ledger) {
+    io.scalar(e.reserve);
+    io.scalar(e.minimum);
+    io.scalar(e.spent);
+    io.scalar(e.intake);
+    io.scalar(e.overflow);
+    io.scalar(e.unmet);
+    io.scalar(e.last);
+    io.scalar(e.lastMeal);
+    io.scalar(e.maxGap);
+    io.scalar(e.lowSeconds);
+    require(e.last>=w.startTime() && e.last<=now &&
+            (e.lastMeal==-1 || (e.lastMeal>=w.startTime() && e.lastMeal<=e.last)) &&
+            e.maxGap>=0 && e.maxGap<=e.last-w.startTime() &&
+            e.lowSeconds>=0 && e.lowSeconds<=now-w.startTime(),"invalid energy timeline");
+    // Bound the counters before arithmetic so malformed input cannot overflow the balance check.
+    constexpr auto limit = std::numeric_limits<int64_t>::max()/4;
+    require(e.minimum>=0 && e.minimum<=e.reserve && e.reserve<=Energy::Capacity &&
+            e.overflow>=0 && e.overflow<=e.intake && e.intake<=limit &&
+            e.unmet>=0 && e.unmet<=e.spent && e.spent<=limit &&
+            Energy::Initial+e.intake-e.spent==e.reserve+e.overflow-e.unmet,"invalid energy balance");
+    }
+  }
+
 template<class Codec, class Units>
 void transferFoodUnits(Codec& io, Units& units, size_t count) {
   if constexpr(std::is_same_v<Codec,Reader>) {
@@ -1194,7 +1227,10 @@ std::string serialize(const Sim& sim) {
   require(!dated || w.config.social.strictEconomy,"food dates require strict economy");
   require(dated || (s.social.foodDates.empty() && s.social.foodExpiry.empty()),"unexpected food dates");
   const uint32_t baseVersion = dated ? VersionV13 : layout;
-  writer.scalar(sim.config.decisions ? VersionV14 : baseVersion);
+  require(s.energy.empty() || (sim.config.decisions && hasSocial && w.config.social.strictEconomy),
+          "energy ledger requires strict decisions");
+  const auto decisionVersion = s.energy.empty() ? VersionV14 : VersionV15;
+  writer.scalar(sim.config.decisions ? decisionVersion : baseVersion);
   writer.scalar(w.exportHash);
   writer.scalar(w.config.resolvedHash);
   writer.scalar(uint8_t(sim.config.decisions));
@@ -1308,6 +1344,8 @@ std::string serialize(const Sim& sim) {
     }
   if(sim.config.decisions)
     writer.array(s.lastDecisionAt,w.npcs.size()+s.guests.size());
+  if(!s.energy.empty())
+    transferEnergy(writer,s.energy,w,s.now);
   writer.scalar(detail::fnv1a64(writer.bytes));
   return std::move(writer.bytes);
   }
@@ -1329,10 +1367,10 @@ void deserialize(Sim& sim, std::string_view bytes) {
   reader.scalar(version);
   require(version==VersionV1 || version==VersionV2 || version==Version || version==VersionV4 || version==VersionV5 ||
           version==VersionV6 || version==VersionV7 || version==VersionV8 || version==VersionV9 || version==VersionV10 ||
-          version==VersionV11 || version==VersionV12 || version==VersionV13 || version==VersionV14,
+          version==VersionV11 || version==VersionV12 || version==VersionV13 || version==VersionV14 || version==VersionV15,
           "unsupported version");
-  if(version==VersionV14)
-    require(sim.config.decisions,"v14 checkpoint requires decisions mode");
+  if(version>=VersionV14)
+    require(sim.config.decisions,"checkpoint requires decisions mode");
   reader.scalar(world);
   reader.scalar(config);
   reader.scalar(decisions);
@@ -1340,7 +1378,7 @@ void deserialize(Sim& sim, std::string_view bytes) {
   require(world==w.exportHash && config==w.config.resolvedHash && decisions==uint8_t(sim.config.decisions),
           "world, config or decision mode mismatch");
 
-  const bool isV14 = version==VersionV14;
+  const bool hasDecisionTimes = version>=VersionV14;
   uint32_t origVersion = version;
   State state;
   RawQueue rawQ;
@@ -1381,11 +1419,11 @@ void deserialize(Sim& sim, std::string_view bytes) {
       }
     transferV2(reader,state,w,sim.config.decisions,w.npcs.size()+state.guests.size(),&rawQ);
     uint32_t payloadVersion = version;
-    if(isV14) {
+    if(hasDecisionTimes) {
       uint8_t baseVersion = 0;
       reader.scalar(baseVersion);
       require(baseVersion==Version || (baseVersion>=VersionV4 && baseVersion<=VersionV13),
-              "invalid v14 base layout");
+              "invalid decision base layout");
       payloadVersion = baseVersion;
       }
     origVersion = payloadVersion;
@@ -1528,12 +1566,16 @@ void deserialize(Sim& sim, std::string_view bytes) {
       }
     }
   const size_t totalSlots = w.npcs.size()+state.guests.size();
-  if(isV14) {
+  if(hasDecisionTimes) {
     reader.array(state.lastDecisionAt,totalSlots);
     for(SimTime dt:state.lastDecisionAt)
       require(dt==NoSimTime || (validTime(dt) && dt<=state.now),"invalid lastDecisionAt");
     } else if(sim.config.decisions) {
     state.lastDecisionAt.assign(totalSlots,NoSimTime);
+    }
+  if(version==VersionV15) {
+    require(!state.social.empty() && w.config.social.strictEconomy,"energy ledger requires strict economy");
+    transferEnergy(reader,state.energy,w,state.now);
     }
   require(reader.bytes.empty(),"trailing data");
   validateRawQueue(rawQ,state,w,sim.config.decisions);

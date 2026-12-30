@@ -1836,3 +1836,94 @@ reproduced #3291. At a fixed 2,400 kcal/day and 1,000 per portion,
 17 assigned and 39 free residents exhausted the illustrative reserve.
 Seed 103 slot 28 reached zero first in both layouts despite daily
 intake. Trace actual activity in #3327. Keep v10 decisions unchanged.
+
+## Energy journal (#3327)
+
+Strict decisions with `--flows` (including normal village runs) write
+`society-energy.csv`. Omit flows to disable it. The ledger observes
+native residents with needs. It does not feed Teacher or alter appetite,
+productivity, prices, mortality or the annual criteria.
+
+- Join on day and npc. Divide reserve, minimum, spent, intake, overflow
+  and unmet by 2,880 for kcal. Start at 16,800 and cap at 33,600.
+  Minimum includes dips just before a meal. Cumulative intake counts
+  1,000 per ration or paid meal and the worked fraction of a gather.
+  Take differences of spent minus intake for a period's net deficit.
+  Unmet counts demand beyond the remaining reserve. Overflow is
+  surplus that could not be stored. Check each close with
+  `initial + intake + unmet = reserve + overflow + spent`.
+- Last and lastMeal are absolute simulation seconds (lastMeal starts
+  at −1). MaxGap includes open gaps from the start and through the
+  current close. Even a small partial gather ends a gap. LowSeconds
+  accumulates seconds at or below low food, including critical time.
+  The original five-minute critical samples are unchanged.
+- [sim.cpp](../Jivat/common/society/sim.cpp) integrates disjoint needs
+  segments and flushes before settlement and at daily boundaries.
+  [Calibration](../reports/society/2026-12-30-nutrition/README.md)
+  sets basal expenditure to 1,500 kcal/day. Use one multiplier at
+  a time. Walking 3.2 overrides the destination. Sleep costs 1.0,
+  guard posts 1.4, active hearth cooking 2.1, gathering and food
+  production work 4.1, other work 2.2 and idle time 1.2. Neutral
+  standing alone cannot establish counter service or cooking.
+- The in-memory snapshot includes the ledger. Binary checkpoints
+  with it use v15, otherwise the prior layout stays unchanged.
+  Earlier checkpoints lack energy history. Use the same configuration
+  on restore. This single-world measurement does not transfer energy
+  across regions or persist the day runner's experimental controls.
+
+### Activity replay
+
+Base `2e52182c3f8238636af38e725ef710d2aabcff22`, strict Teacher,
+default villages. Expect unchanged v10 files and fewer depleted
+sedentary residents than under the flat budget, with more risk for
+field workers. Reject any earlier output drift or balance mismatch.
+A first implementation mistook neutral standing for cooking because
+both share a state. The results here count the active hearth interval
+only. The contract now checks that distinction.
+
+Run `python3 scripts/society_village.py --runner "$RUNNER" --out "$OUT"`.
+Across 12 village-years all previous output files matched #3326
+byte for byte. Seed 101 repeated in both layouts including the new
+file. All 131,760 resident rows including opening balances matched
+ration debits, paid meals and full plus fractional gathers in
+`society-residents.csv`. The [v10 economic and needs comparisons](society-duty-meals.md#village-outcomes)
+still apply. Assigned 103 retained its pass. No changes in severe
+cases, obligations or individual critical hours.
+
+Counts per 30 residents. Zero means minimum reserve reached zero by
+days 7 / 30 / 365. Net counts residents whose cumulative expenditure
+exceeded intake by those dates. Daily zero counts residents with
+positive intake in each of 365 daily differences who ever hit zero.
+Flat is the prior 2,400 kcal daily close model at 1,000 per portion.
+Both counts the intersection with the new zero group.
+
+| Layout | Seed | Zero | Net | Daily zero | Flat | Both |
+|---|---:|---|---|---:|---:|---:|
+| assigned | 1 | 0 / 1 / 10 | 18 / 15 / 11 | 10 | 3 | 1 |
+| assigned | 41 | 0 / 2 / 13 | 20 / 13 / 13 | 13 | 4 | 3 |
+| assigned | 73 | 0 / 1 / 10 | 18 / 13 / 10 | 10 | 3 | 2 |
+| assigned | 101 | 0 / 1 / 7 | 17 / 11 / 7 | 7 | 1 | 1 |
+| assigned | 102 | 0 / 2 / 6 | 14 / 11 / 6 | 6 | 2 | 1 |
+| assigned | 103 | 0 / 1 / 12 | 18 / 17 / 11 | 12 | 4 | 4 |
+| free | 1 | 0 / 1 / 23 | 25 / 15 / 19 | 8 | 8 | 8 |
+| free | 41 | 0 / 2 / 25 | 24 / 20 / 25 | 11 | 7 | 7 |
+| free | 73 | 0 / 3 / 15 | 20 / 17 / 15 | 6 | 7 | 7 |
+| free | 101 | 0 / 0 / 18 | 20 / 12 / 16 | 3 | 4 | 4 |
+| free | 102 | 0 / 1 / 17 | 20 / 14 / 17 | 8 | 6 | 6 |
+| free | 103 | 0 / 3 / 21 | 24 / 19 / 22 | 10 | 7 | 7 |
+
+Of 180 per layout, 58 assigned and 119 free reached zero. Among
+daily eaters, 58 assigned and 41 free spent more than they ate
+over the year. Only 23 of the 36 severe free appetite cases reached
+zero. Slot 0 had the largest unmet demand in each layout, assigned
+102 (3,788 spent vs 2,691 eaten per day) and free 103 (3,578 vs
+2,072). Both ate daily. At the #3326 first-empty dates for slot 28
+in world 103, assigned still had about 2,198 kcal on day 33. Free
+had already hit zero and refilled to about 798 kcal by day 27.
+
+The comparison changes both activity costs and settlement timing.
+It cannot isolate their effects or establish clinical depletion.
+Before adding fatigue in #3328, separate brief dips from sustained
+unmet demand and test recovery with the same meal times. Check
+actual productive time within long field routines and sensitivity
+to portion energy before inferring a wage shortfall.
