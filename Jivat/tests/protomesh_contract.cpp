@@ -930,7 +930,7 @@ size_t computeExpectedProbeCpuBytes(const ProtoMesh& pm) {
                  pm.points.capacity() * sizeof(pm.points[0]) +
                  pm.skinVertexData().capacity() * sizeof(pm.skinVertexData()[0]);
   for(const auto& skin : pm.skined)
-    bytes += skin.sub.capacity() * sizeof(skin.sub[0]);
+    bytes += skin.sub.capacity() * sizeof(skin.sub[0]) + skin.rigFingerprint.size();
   for(const auto& part : pm.attach)
     bytes += part.hullVertices.capacity() * sizeof(part.hullVertices[0]);
   for(const auto* lists : {&pm.nodePoints, &pm.attachPoints}) {
@@ -1290,6 +1290,8 @@ void testPreparedModel() {
   BaselineProtoMesh base;
   base.buildFromModel(&spec.mesh, std::make_unique<Skeleton>(spec.hierarchy, nullptr, "HUM.MDH"), "HUM.MDL", true);
   ProtoMesh cooked(std::move(block), std::make_unique<Skeleton>(rig, nullptr, "HUM.MDH"), "HUM.MDL");
+  for(const auto& skin : cooked.skined)
+    require(skin.rigFingerprint == rig.fingerprint, "published rig identity");
   checkProtoMeshParity(cooked, base, "prepared skin, attachments and hit zones");
   for(size_t i = 0; i < SkeletonProfile::RoleCount; ++i)
     require(cooked.skeleton->findRole(BoneRole(i)) == base.skeleton->findRole(BoneRole(i)), "bone role");
