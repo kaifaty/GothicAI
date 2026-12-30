@@ -4,6 +4,7 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 
 | Feature | How to disable | Module | Verification | Document |
 |---|---|---|---|---|
+| Stream base animation poses | Automatic with a compatible JCA1 archive. Omit the derived archive for direct source reads | `tools/prepare/clipcook.cpp`, `graphics/mesh/clipcache.cpp` | Converter self-test, animation, skeleton and pose contracts, walking and parry scenarios | [Animation archives](../asset-migration-converter.md#animation-pose-archives) |
 | Incremental compilation of static mesh blocks | Automatic during base GPA rebuilds unless `JIVAT_PACKED_MESHES` is set. Opt in with `build-meshes` for projects | `tools/prepare/resourcecook.cpp`, `scripts/gothic_mod.py` | `content-convert --self-test`, repeated project build | [Resource compilation](../asset-migration-converter.md#incremental-resource-compilation) |
 | One text HUD and package key labels | Omit `tx:set_hud` for no widget. Run without `--script` for manual control | `common/modkit/packagehost.cpp`, `application/gamewindow.cpp` | `tests/beacon_relay.route` | [Beacon Relay](../modding.md#beacon-relay) |
 | Standalone package without RPG | Opt in with `engine-game --game DIR`. Omit `--script` and `--headless` for interactive play | `application/` | `tests/solar_clock.route` | [Modding](../modding.md#running-without-the-rpg-library) |

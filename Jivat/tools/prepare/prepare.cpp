@@ -5,6 +5,7 @@
 
 #include "gothicglb.h"
 #if CONTENT_CONVERT_PACKED_MESH
+#include "clipcook.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "worldentities.h"
 #endif
@@ -50,6 +51,7 @@ void prepare(const fs::path& base) {
   if(!WorldCook::prepareWorlds(root,identity.fingerprint))
     throw std::runtime_error("prepare requires world catalogues or uncooked world inputs");
   prepareMeshes(root,identity.fingerprint);
+  ClipCook::prepare(root,identity.fingerprint);
 #else
   (void)base;
   throw std::runtime_error("prepare requires the engine build of content-convert");
@@ -60,6 +62,12 @@ void prepareResolved(const fs::path& base) {
   const auto key=BaseImport::readIdentity(base).fingerprint;
   WorldCook::prepareWorlds(base,key);
 #if CONTENT_CONVERT_PACKED_MESH
+  try {
+    ClipCook::prepare(base,key,false);
+    }
+  catch(const std::exception& e) {
+    std::cerr << "Animation archive: " << e.what() << ", using source assets if unavailable\n";
+    }
   try {
     prepareMeshes(base,key);
     }
@@ -119,6 +127,7 @@ void selfTest(const fs::path& dir) {
 #else
   require(setenv("JIVAT_BASE_CACHE",cache.c_str(),1)==0,"set temporary cache");
 #endif
+  ClipCook::selfTest(dir);
   const auto meshes=dir/"meshes";
   fs::create_directories(meshes);
   fs::copy_file(dir/"mesh.glb",meshes/"mesh.glb");

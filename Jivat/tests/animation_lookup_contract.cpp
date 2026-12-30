@@ -2,6 +2,7 @@
 #include "graphics/mesh/animation.h"
 #include "graphics/mesh/animationsolver.h"
 #include "graphics/mesh/bowdraw.h"
+#include "graphics/mesh/clipcache.h"
 #include "graphics/mesh/pose.h"
 #include "graphics/mesh/skeleton.h"
 #include "utils/ascii.h"
@@ -18,9 +19,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <future>
 #include <limits>
 #include <new>
 #include <numeric>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -36,6 +39,10 @@ static_assert(sizeof(Animation) <= 240, "sizeof(Animation) must stay <= 240 B");
 static_assert(sizeof(AnimationSolver) <= 104, "sizeof(AnimationSolver) must stay <= 104 B");
 
 struct AnimationLookupContract final {
+  static ClipCache cache(size_t bytes, ClipCache::Reader read) {
+    return ClipCache({}, bytes, std::move(read));
+    }
+
   static_assert(sizeof(Animation::HashSlot) == 8, "HashSlot must be 8 B");
   static_assert(std::is_trivially_copyable_v<Animation::HashSlot>,
                 "HashSlot must be trivially copyable");
@@ -234,6 +241,81 @@ void require(bool cond, const char* msg) {
     return;
   std::fprintf(stderr, "FAIL: [animation-lookup-contract] %s\n", msg);
   std::exit(EXIT_FAILURE);
+  }
+
+void testClipCache() {
+  using namespace std::chrono_literals;
+  constexpr auto bytes=sizeof(asset::AnimationSample);
+  ClipCache::Clip current;
+  current.name="current";
+  current.frameCount=1;
+  current.nodeIndex={0};
+  current.bytes=bytes;
+  auto next=current, broken=current, oversized=current;
+  next.name="next";
+  broken.name="broken";
+  oversized.bytes=2*bytes;
+  oversized.frameCount=2;
+  std::promise<void> started,release;
+  unsigned reads=0;
+  auto cache=AnimationLookupContract::cache(bytes,[&](const ClipCache::Clip& clip) {
+    if(++reads==1) {
+      started.set_value();
+      if(release.get_future().wait_for(5s)!=std::future_status::ready)
+        throw std::runtime_error("blocked on the reader");
+      }
+    if(&clip==&broken) throw std::runtime_error("invalid pose block");
+    ClipCache::Samples data(1);
+    data.front().position.x=float(reads);
+    return data;
+    });
+  auto drain=[&] {
+    const auto deadline=std::chrono::steady_clock::now()+5s;
+    while(cache.stats().pending!=0) {
+      require(std::chrono::steady_clock::now()<deadline,"pose request did not complete");
+      std::this_thread::sleep_for(1ms);
+      }
+    };
+
+  ClipCache::Clip empty;
+  require(cache.acquire(empty)->empty() && cache.stats().reads==0,"empty track requested poses");
+  require(!cache.acquire(current),"cold request waited for the reader");
+  require(started.get_future().wait_for(5s)==std::future_status::ready,"pose reader did not start");
+  std::thread consumer([&] { require(!cache.acquire(current),"pending pose visible to another thread"); });
+  consumer.join();
+  require(cache.stats().pending==1 && cache.stats().reads==1,"duplicate read of a cold pose");
+  require(!cache.acquire(next),"queued transition published before reading");
+  cache.reset();
+  require(!cache.acquire(current),"cache retained a cancelled pose");
+  release.set_value();
+  drain();
+  auto first=cache.acquire(current), second=cache.acquire(current);
+  require(first && first==second && first->front().position.x==2.f,"stale pose or duplicate storage");
+  require(cache.stats().cancellations==2 && cache.stats().reads==2,"reset left obsolete requests");
+  first.reset();
+  require(!cache.acquire(next),"cold transition unexpectedly available");
+  drain();
+  require(cache.budgetBlocked(next) && !cache.failed(next) && cache.stats().budgetMisses==1 && cache.stats().reads==2,
+          "pinned block was evicted or overcommitted");
+  second.reset();
+  cache.acquire(next);
+  drain();
+  auto lease=cache.acquire(next);
+  require(lease && !cache.budgetBlocked(next) && lease->front().position.x==3.f && cache.stats().evictions==1,"budget retry failed");
+  cache.reset();
+  require(cache.stats().residentBytes==bytes && lease->front().position.x==3.f,"reset invalidated a lease");
+  lease.reset();
+  require(cache.stats().residentBytes==0 && cache.stats().peakBytes==bytes,"incorrect pose accounting");
+  require(!cache.acquire(oversized) && cache.failed(oversized),"oversized block was queued");
+  cache.acquire(broken);
+  drain();
+  require(cache.failed(broken) && !cache.acquire(broken) && cache.stats().pending==0,
+          "corrupt block silently retried");
+  cache.acquire(current);
+  drain();
+  const auto stats=cache.stats();
+  require(cache.acquire(current) && stats.failures==1 && stats.reads==5 && stats.decodes==4 &&
+          stats.bytesRead==4*bytes,"reader failed to recover after a bad block");
   }
 
 template <class T>
@@ -1616,6 +1698,7 @@ void testPairedMicrobenchmarks() {
 } // namespace
 
 int main() {
+  testClipCache();
   testLayoutAndFootprint();
   testZeroAllocInvariants();
   testParityAndEdgeCases();

@@ -619,6 +619,7 @@ World::~World() {
   if(societyProjection)
     societyProjection->wakeAll(*this);
   wobj().wakeAllFarIdle();
+  Resources::resetAnimationReads();
   if(componentStream) {
     if(wview) wview->detachVisualQueue();
     if(auto* terrain=wdynamic->collision().terrainQueries())

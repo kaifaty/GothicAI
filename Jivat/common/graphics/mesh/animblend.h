@@ -87,6 +87,7 @@ class AnimBlend final {
 
     void           reset(size_t numBones);
     void           clear() noexcept;
+    void           clearSampleReferences() noexcept;
     size_t         boneCount() const noexcept { return slab.count; }
     size_t         slabBytes() const noexcept { return slab.byteSize(); }
     size_t         offsetCapacity() const noexcept { return off.capacity(); }

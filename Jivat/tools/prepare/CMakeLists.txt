@@ -10,6 +10,7 @@ endif()
 # physics meshes require the graphics implementation from the engine build.
 if(TARGET Tempest)
   target_sources(jivat-content-prepare PRIVATE
+    clipcook.cpp ../../common/graphics/mesh/cliparchive.cpp
     ../../common/graphics/mesh/submesh/packedmesh.cpp
     ../../common/graphics/mesh/submesh/packedmeshcache.cpp
     ../../common/graphics/mesh/texeldensity.cpp ../../common/game/compatibility/phoenix.cpp)

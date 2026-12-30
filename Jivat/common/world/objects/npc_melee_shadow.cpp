@@ -168,7 +168,7 @@ std::optional<std::pair<uint32_t,uint32_t>> Npc::meleeFinishStroke(const std::ve
   return std::make_pair(from,to);
   }
 
-void Npc::cacheMeleeShadowWindows(const Animation::Sequence* seq, float length, bool normalY) const {
+bool Npc::cacheMeleeShadowWindows(const Animation::Sequence* seq, float length, bool normalY) const {
   if(!meleeShadow)
     meleeShadow = std::make_unique<MeleeShadow>();
   auto& shadow = *meleeShadow;
@@ -176,7 +176,15 @@ void Npc::cacheMeleeShadowWindows(const Animation::Sequence* seq, float length, 
   if(std::any_of(shadow.windows.begin(),shadow.windows.end(),[&](const MeleeShadow::Window& w) {
        return w.sequence==seq && w.length==length && w.normalY==normalY && w.xsomaBackend==effectiveXsoma;
        }))
-    return;
+    return true;
+  // Keep the entire hand path resident across all frame queries. A cold clip
+  // postpones building the window, without restarting the attack.
+  Animation::SampleLease lease;
+  if(!(effectiveXsoma && seq->xsoma && visual.xsomaRig() && visual.xsomaSkeleton()) && seq->data) {
+    lease = seq->data->acquire();
+    if(!lease)
+      return false;
+    }
   const auto mode = weaponState();
   const auto* skeleton = visual.visualSkeleton();
   // A scratch pose samples the selected MAN without changing the actor's
@@ -279,6 +287,7 @@ void Npc::cacheMeleeShadowWindows(const Animation::Sequence* seq, float length, 
                               *std::max_element((useLeft ? leftReach : rightReach).begin()+first,(useLeft ? leftReach : rightReach).begin()+last+1),
                               effectiveXsoma});
     }
+  return true;
   }
 
 Npc::MeleeReach Npc::sampleMeleeReach(const Npc& target, Pose& sampled, const Pose::CombatLayer& attack, float yawDelta) const {
@@ -295,7 +304,8 @@ Npc::MeleeReach Npc::sampleMeleeReach(const Npc& target, Pose& sampled, const Po
     const auto extent = mesh->bbox()[1]-mesh->bbox()[0];
     normalY = extent.y<=extent.z;
     }
-  cacheMeleeShadowWindows(attack.sequence,length,normalY);
+  if(!cacheMeleeShadowWindows(attack.sequence,length,normalY))
+    return result;
   const bool effectiveXsoma = visual.pose().usesXsomaSidecars();
   const MeleeShadow::Window* selected = nullptr;
   const auto combo = uint32_t(sampled.comboLength());
@@ -585,7 +595,10 @@ void Npc::syncMeleeShadowSwing() {
   const auto cached = [&](const MeleeShadow::Window& w) {
     return w.sequence==seq && w.length==length && w.normalY==normalY && w.xsomaBackend==effectiveXsoma;
     };
-  cacheMeleeShadowWindows(seq,length,normalY);
+  if(!cacheMeleeShadowWindows(seq,length,normalY)) {
+    finishMeleeShadowSwing();
+    return;
+    }
   const MeleeShadow::Window* window = nullptr;
   for(const auto& w:shadow.windows)
     if(cached(w) && (window==nullptr || (w.index<=combo && w.index>window->index)))

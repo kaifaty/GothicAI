@@ -22,6 +22,7 @@ Status: step 1 (streaming one `NEWWORLD` over pieces 64 m) started 2026-10-30. [
   - The index binds the WCB cells, cloth, far tiles and collision mesh. The collision pages also identify the exact collision mesh. Preparation checks these bindings before reuse. Newly prepared worlds also carry `d4.sha256`, an aggregate of the named derived files and their SHA-256 digests. Older worlds without this file get structural cell checks without an upgrade write. The reader validates individual cells on demand. A failed check during preparation rebuilds just that world. A failed cook stops preparation. To compare all cells with the original use `content-convert verify-cooked-world <base>/content/worlds/<world> --out <cached world>`.
   - [World loading](../Jivat/common/worldbase.cpp) uses the cache for base geometry. A mod supplying a chunk or index keeps its own selection. Placement-only layers can share the cache. Standalone worlds and `resolve-base` keep their existing workflows. `JIVAT_WCB=0` selects source geometry. `JIVAT_PHYSICS_STREAMING=0` disables the moving window. Automatic physics streaming requires the `physics_streaming` hint in `world-preparation.json`, written by the importer for NEWWORLD. Older bases without the hint retain resident physics. Independent object streaming follows the policy below.
 
+- **Animation poses.** [JCA1 archives](asset-migration-converter.md#animation-pose-archives) keep root travel and timing available to logical actors. Visible layers share verified blocks and keep their last pose during a cold read.
 <a id="packed-static-models"></a>
 - **Incremental preparation.** [ResourceCook](asset-migration-converter.md#incremental-resource-compilation) reuses verified GPM1 blocks when assembling a new base archive. Mod Kit projects can prepare their own static GLBs with `build-meshes`. Runtime archive selection is unchanged.
 - **Prepared static models.** The launcher's engine build of `content-convert resolve <game directory>` prepares a local meshopt archive at `<base cache>/packed/<base fingerprint>.gpa`. The archive contains static geometry and initial DDS mip chains. It stays outside the immutable base and the shared store. The game opens the matching archive automatically in both resident and streamed paths.
@@ -260,6 +261,8 @@ Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
 ## Plan and log
+
+2026-12-30 — [Stage 21.2](https://github.com/kaifaty/GothicAI/issues/3300) added indexed base animation blocks and a shared pose cache with cancellation on world and package changes.
 
 2026-12-30 — [Stage 21.1](https://github.com/kaifaty/GothicAI/issues/3299) introduced the offline dependency graph, versioned resource keys and immutable mesh blocks for the converter and Mod Kit.
 

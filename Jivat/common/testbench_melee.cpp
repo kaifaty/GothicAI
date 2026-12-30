@@ -152,14 +152,14 @@ bool meleeCommand(const MeleeContext& context,const std::vector<std::string>& a,
       say("melee shadow controls " + a[2]);
       }
     else if((a.size()==3 || a.size()==4) && a[1]=="bandit") {
-      // melee-shadow bandit 1h|2h|none [npc]: the fixture's bandit takes the stock one- or two-hander in hand, or puts
-      // his away (a clear gap between a blade and his body, no blade of his in between)
+      // melee-shadow bandit 1h|2h|fist|none [npc]: equip the requested stance before the next action.
       if(a.size()==3 && state.meleeShadowActors.size()!=3) {arenaAbort("melee shadow setup is required");return true;}
-      if(a[2]!="1h" && a[2]!="2h" && a[2]!="none") {arenaAbort("melee shadow bandit expects 1h, 2h or none");return true;}
+      if(a[2]!="1h" && a[2]!="2h" && a[2]!="fist" && a[2]!="none") {arenaAbort("melee shadow bandit expects 1h, 2h, fist or none");return true;}
       auto* actor=a.size()==4 ? findNpc(w,pl,a[3]) : state.meleeShadowActors[2];
       if(actor==nullptr) {arenaAbort("melee shadow bandit is absent");return true;}
       auto& npc=*actor;
       if(a[2]=="none") {npc.closeWeapon(true);return true;}
+      if(a[2]=="fist") {npc.closeWeapon(true);npc.setToFistMode();return true;}
       const auto symbol=w.rules().findItemInstance(a[2]=="1h"?"ITMW_1H_COMMON_01":"ITMW_2H_BAU_AXE");
       if(!symbol) {arenaAbort("melee shadow bandit weapon is absent");return true;}
       npc.closeWeapon(true);
@@ -196,7 +196,7 @@ bool meleeCommand(const MeleeContext& context,const std::vector<std::string>& a,
       auto& npc=*state.meleeShadowActors[2];
       if(!npc.hasStamina()) {arenaAbort("stamina backstep requires human melee stamina");return true;}
       npc.mutableHandle().attribute[ATR_STRENGTH]=10;
-      npc.closeWeapon(true);npc.setToFistMode();
+      if(npc.weaponState()!=WeaponState::Fist) {arenaAbort("stamina backstep requires the fist stance");return true;}
       for(unsigned i=0;i<16 && !npc.isStaminaExhausted();++i) {
         npc.stopAnim("");
         if(!npc.doAttack(Npc::Anim::Attack,BS_HIT)) {arenaAbort("stamina backstep could not drain the NPC");return true;}

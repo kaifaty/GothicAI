@@ -643,6 +643,7 @@ bool PlayerControl::dodgeKeyDodges(const Npc& pl) const {
   }
 
 void PlayerControl::clearInput() {
+  pendingStrike.reset();
   dodgeRequest.reset();
   chargePress.reset();
   chargeTapPending = false;
@@ -884,6 +885,8 @@ void PlayerControl::implMove(Npc& pl, uint64_t dt, PlayerCommand command, bool l
   // a press is taken this tick or not at all
   const auto dodge = dodgeRequest;
   dodgeRequest.reset();
+  const auto strike = pendingStrike;
+  pendingStrike.reset();
 
   if(bs==BS_DEAD)
     return;
@@ -1057,6 +1060,33 @@ void PlayerControl::implMove(Npc& pl, uint64_t dt, PlayerCommand command, bool l
   if(chargeTapPending) {
     actrl[ActForward] = true;
     chargeTapPending = false;
+    }
+  // Key-up clears actrl. Keep one cold tap across ticks, but let a new command
+  // or any interruption above supersede it. Never replay it on a different target.
+  if(ws==WeaponState::Fist || ws==WeaponState::W1H || ws==WeaponState::W2H) {
+    const auto target = pl.target() ? pl.target()->entityId() : modkit::EntityId{};
+    auto pressedAt = w->tickCount();
+    if(strike && strike->world==w && strike->actor==pl.entityId() && strike->target==target &&
+       strike->weapon==ws && !actrl[ActBack] && !actrl[ActForward] && !actrl[ActMove] &&
+       !actrl[ActKill] && !actrl[ActLeft] && !actrl[ActRight] &&
+       pressedAt-strike->at<MeleeCharge::HoldThresholdMs) {
+      actrl[strike->action] = true;
+      pressedAt = strike->at;
+      }
+    for(auto action:{ActMove,ActForward,ActKill,ActLeft,ActRight}) {
+      if(!actrl[action])
+        continue;
+      if(ws==WeaponState::Fist && action!=ActMove && action!=ActForward)
+        break;
+      auto attack = action==ActKill ? Npc::Anim::AttackFinish :
+                    action==ActLeft ? Npc::Anim::AttackL :
+                    action==ActRight ? Npc::Anim::AttackR : Npc::Anim::Attack;
+      if(!pl.waitingForAttack(attack))
+        break;
+      pendingStrike = PendingStrike{w,pl.entityId(),target,ws,action,pressedAt};
+      actrl[action] = false;
+      return;
+      }
     }
   if(actrl[ActForward] || actrl[ActMove]) {
     ctrl [Action::Forward] = actrl[ActMove];
