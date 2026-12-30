@@ -285,8 +285,11 @@ void WorldObjects::load(Serialize &fin) {
     };
   fin.setEntry("worlds/",fin.worldName(),"/routines");
   loadRoutines(false);
-  if(hasNeighbourObjects && fin.setEntry("worlds/",fin.worldName(),"/regional-routines"))
+  if(hasNeighbourObjects) {
+    if(!fin.setEntry("worlds/",fin.worldName(),"/regional-routines"))
+      throw std::runtime_error("Missing regional object routines");
     loadRoutines(true);
+    }
   if(owner.hasJoinedAddon()) {
     if(!fin.setEntry("worlds/",fin.worldName(),"/addon-routines"))
       throw std::runtime_error("Missing addon object routines");

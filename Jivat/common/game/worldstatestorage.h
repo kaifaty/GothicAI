@@ -22,7 +22,7 @@ struct RegionalSave final {
   bool                        addon = false;
   bool                        inAddon = false;
   bool                        visitedAddon = false;
-    bool                        ocean = false;
+  bool                        ocean = false;
 
   uint8_t             layout() const { return addon ? 6 : pair.mine ? 5 : pair.oreTrail ? 4 : 1; }
   static RegionalSave read(Serialize& fin, const WorldRegions::Region& frame);

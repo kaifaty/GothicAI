@@ -1,5 +1,6 @@
 #include "worldstatestorage.h"
 #include "slotpublication.h"
+#include "regionalnpcs.h"
 #include "basestore.h"
 #include "gothicglb.h"
 #include <fstream>
@@ -118,11 +119,8 @@ void SlotPublication::collect() const noexcept {
   }
 
 namespace {
-constexpr uint8_t RegionalVersion = 1;
-constexpr uint8_t AddonVersion = 2;
-constexpr uint8_t OceanVersion = 3;
-constexpr size_t RegionalBytes = 4+2*32;
-constexpr size_t AddonBytes = RegionalBytes+2;
+constexpr uint8_t RegionalVersion = 4;
+constexpr size_t RegionalBytes = 8+2*32;
 
 std::string reference(Serialize& fin,const std::string& ref) {
   if(fin.entrySize(ref.c_str())!=64 || !fin.setEntry(ref))
@@ -152,15 +150,12 @@ std::string storyEntry(const WorldRegions::Region& frame) {
 void RegionalSave::save(Serialize& fout) const {
   if(!frame)
     return;
-  if((other && !visited) || (inAddon && (other || !visitedAddon)) || (visitedAddon && !addon))
+  if((other && !visited) || (inAddon && (other || !visitedAddon)) || ((visitedAddon || ocean) && !addon))
     throw std::runtime_error("Invalid regional visit state");
   fout.setEntry(storyEntry(*frame));
-  // Keep the stage 7 prefix. The two hashes are always in Khorinis, Valley order.
-  fout.write(other,visited,ocean ? OceanVersion : addon ? AddonVersion : RegionalVersion,pair.mine);
-  for(auto& digest:pair.indexes)
+  fout.write(RegionalVersion,pair.mine,addon,ocean,other,visited,inAddon,visitedAddon);
+  for(const auto& digest:pair.indexes)
     fout.writeBytes(digest.data(),digest.size());
-  if(addon)
-    fout.write(inAddon,visitedAddon);
   }
 
 RegionalSave RegionalSave::read(Serialize& fin,const WorldRegions::Region& frame) {
@@ -168,54 +163,43 @@ RegionalSave RegionalSave::read(Serialize& fin,const WorldRegions::Region& frame
   const auto size=fin.entrySize(path.c_str());
   const auto root="worlds/"+std::string(frame.world);
   const bool snapshot=fin.entrySize((root+"/world").c_str()).has_value();
-  uint8_t layout=0;
-  if(snapshot && fin.setEntry(root,"/regional-vobs")) {
-    fin.read(layout);
-    if(layout!=1 && !size)
+  if(!size) {
+    if(snapshot && fin.entrySize((root+"/regional-vobs").c_str()))
       throw std::runtime_error("Missing regional visit state");
-    }
-  if(!size)
     return {};
-  // Only an explicit three-region record opts in, even if a separate addon snapshot exists.
-  const bool hasAddon=*size==AddonBytes;
-  if((*size!=2 && *size!=RegionalBytes && !hasAddon) || !fin.setEntry(path))
-    throw std::runtime_error("Invalid regional save record");
-  uint8_t other=0,visited=0;
-  fin.read(other,visited);
-  if(other>visited || visited>1)
+    }
+  if(*size!=RegionalBytes || !fin.setEntry(path))
+    throw std::runtime_error("Unsupported regional save record");
+  uint8_t version=0,mine=0,addon=0,ocean=0,other=0,visited=0,inAddon=0,visitedAddon=0;
+  fin.read(version,mine,addon,ocean,other,visited,inAddon,visitedAddon);
+  if(version!=RegionalVersion)
+    throw std::runtime_error("Unsupported regional save version");
+  if(addon>1 || ocean>addon || other>visited || visited>1 ||
+     inAddon>visitedAddon || visitedAddon>addon || (inAddon && other))
     throw std::runtime_error("Invalid regional visit state");
   const auto pair=WorldRegions::installedPassages();
-  if(!pair.oreTrail)
-    throw std::runtime_error("Regional save requires the cooked ore trail");
-  RegionalSave saved{&frame,pair,other!=0,visited!=0};
-  if(*size!=2) {
-    uint8_t version=0,mine=0;
-    fin.read(version,mine);
-    saved.ocean=hasAddon && version==OceanVersion;
-    if(!saved.ocean && version!=(hasAddon ? AddonVersion : RegionalVersion))
-      throw std::runtime_error("Unsupported regional save version");
-    if(mine!=uint8_t(pair.mine))
-      throw std::runtime_error("Regional save requires the same mine layout");
-    for(auto& digest:pair.indexes) {
-      std::array<uint8_t,32> saved{};
-      fin.readBytes(saved.data(),saved.size());
-      if(saved!=digest)
-        throw std::runtime_error("Regional save requires the same terrain catalogues");
-      }
+  if(!pair.oreTrail || mine!=uint8_t(pair.mine))
+    throw std::runtime_error("Regional save requires the same ore trail and mine layout");
+  for(const auto& digest:pair.indexes) {
+    std::array<uint8_t,32> expected{};
+    fin.readBytes(expected.data(),expected.size());
+    if(expected!=digest)
+      throw std::runtime_error("Regional save requires the same terrain catalogues");
     }
-  if(hasAddon) {
-    uint8_t inAddon=0,visitedAddon=0;
-    fin.read(inAddon,visitedAddon);
-    if(inAddon>visitedAddon || visitedAddon>1 || (inAddon && other))
-      throw std::runtime_error("Invalid addon visit state");
+  if(addon) {
     const auto dir=Resources::worldBaseDir(WorldRegions::addon().world);
     if(dir.empty() || !std::filesystem::is_regular_file(dir/"world.json"))
       throw std::runtime_error("Regional save requires the addon world");
-    saved.addon=true;
-    saved.inAddon=inAddon!=0;
-    saved.visitedAddon=visitedAddon!=0;
     }
-  if(snapshot && layout!=saved.layout())
+  RegionalSave saved{&frame,pair,other!=0,visited!=0,addon!=0,inAddon!=0,visitedAddon!=0,ocean!=0};
+  if(!snapshot)
+    return saved;
+  if(!fin.setEntry(root,"/regional-vobs") || !fin.entrySize((root+"/regional-rooms").c_str()) ||
+     !fin.entrySize((root+"/regional-routines").c_str()))
+    throw std::runtime_error("Incomplete regional snapshot");
+  uint8_t layout=0;
+  fin.read(layout);
+  if(layout!=saved.layout())
     throw std::runtime_error("Regional save requires the same navigation, NPC and story layout");
   return saved;
   }
@@ -259,6 +243,18 @@ void RegionalSave::checkBlocks(Serialize& fin,bool verify) {
       }
     }
   if(!expected.empty()) throw std::runtime_error("Missing parked world");
+  // Validate active and parked island frames before releasing the running game.
+  // Listing slots must not read the terrain catalogues.
+  if(verify) {
+    for(const auto& frame:WorldRegions::all()) {
+      if(!fin.entrySize(storyEntry(frame).c_str())) continue;
+      const auto saved=read(fin,frame);
+      if(!saved.addon) continue;
+      const WorldRegions layout(stockRegionalNpcs,stockRegionalRoutes);
+      if(!layout.addonFits() || saved.ocean!=layout.hasOcean())
+        throw std::runtime_error("Regional save requires matching portal terrain");
+      }
+    }
   }
 
 RegionalSave RegionalSave::checkSlot(Serialize& fin) {
@@ -343,7 +339,7 @@ void WorldStateStorage::load(Serialize& fin) {
   if(const auto* frame=WorldRegions::find(name)) {
     saved=RegionalSave::read(inner,*frame);
     const auto outer=RegionalSave::read(fin,*frame);
-    if(saved!=outer && (outer.frame || inner.entrySize(storyEntry(*frame).c_str())!=2))
+    if(saved!=outer)
       throw std::runtime_error("Conflicting regional save records");
     }
   region=saved;

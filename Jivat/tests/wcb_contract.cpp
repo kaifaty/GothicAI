@@ -902,6 +902,9 @@ void checkGpuHistoryDepth(Tempest::Device& device) {
   const auto instances = device.ssbo(instance,sizeof(instance));
   const auto ibo = device.ssbo(indices,sizeof(indices));
   const auto vbo = device.ssbo(vertices,sizeof(vertices));
+  // The slot shaders still declare pose and page buffers for unpaged geometry.
+  constexpr uint32_t inactive[12] = {};
+  const auto emptyData = device.ssbo(inactive,sizeof(inactive));
 
   Pixmap checker(4,4,TextureFormat::RGBA8);
   auto* pixels = static_cast<uint8_t*>(checker.data());
@@ -954,7 +957,8 @@ void checkGpuHistoryDepth(Tempest::Device& device) {
     const auto legacyPayload = device.ssbo(legacyTask,sizeof(legacyTask));
     const auto historyPayload = device.ssbo(historyTask,sizeof(historyTask));
 
-    uint32_t bucket[2][36] = {};
+    // Both the foreground and the backdrop use the full std430 Bucket stride (scene.glsl).
+    uint32_t bucket[2][176/sizeof(uint32_t)] = {};
     for(auto& b : bucket) {
       b[12] = std::bit_cast<uint32_t>(1.f); // alphaWeight
       b[15] = std::bit_cast<uint32_t>(1.f); // uvScale
@@ -983,6 +987,8 @@ void checkGpuHistoryDepth(Tempest::Device& device) {
         encoder.setBinding(5,vbo);
         encoder.setBinding(6,texture);
         encoder.setBinding(7,sampler);
+        encoder.setBinding(10,emptyData); // L_TreePoseInstMap
+        encoder.setBinding(11,emptyData); // L_TreePoseMeta
         encoder.setBinding(15,texture);
         encoder.setBinding(16,texture);
         if(f.landscape)
@@ -991,6 +997,10 @@ void checkGpuHistoryDepth(Tempest::Device& device) {
         encoder.setBinding(23,texture);
         encoder.setBinding(24,texture);
         encoder.setBinding(25,texture);
+        encoder.setBinding(27,emptyData); // L_TreePoses
+        encoder.setBinding(28,texture,sampler); // L_PlantSurface, inactive in these fixtures
+        encoder.setBinding(29,texture,sampler); // L_PlantFlow
+        encoder.setBinding(30,emptyData); // L_ClusterPagePool
         encoder.setPushData(push);
         encoder.setPipeline(pso);
         encoder.draw(nullptr,0,PackedMesh::MaxInd);

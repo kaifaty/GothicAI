@@ -413,16 +413,6 @@ void RpgWorldStartup::enterAddon(World& world) {
               world.player() ? int32_t(world.player()->guild()) : 0,&addon,true);
   }
 
-void RpgWorldStartup::restoreNeighbourRooms(World& world, const FlagReaderFn& readFlag) {
-  const auto& other=WorldRegions::neighbour(*WorldRegions::find(world.name()));
-  assignRooms(world,world.contentRegistry().findWorldByFile(other.world),true,readFlag);
-  }
-
-void RpgWorldStartup::restoreNeighbourRoutines(World& world) {
-  const auto& other=WorldRegions::neighbour(*WorldRegions::find(world.name()));
-  assignMobRoutines(world,world.contentRegistry().findWorldByFile(other.world),true);
-  }
-
 void RpgWorldStartup::applyOverrides(World& world, WorldStartupResult& result) {
   for(const auto& sp : result.deferredSpawns) {
     Npc* spawned = world.addNpc(sp.sym, sp.pos);

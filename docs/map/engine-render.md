@@ -6,7 +6,7 @@
 
 [Probe visibility cost and async queue timing](../../reports/render-features/2026-12-30-gi-wait/README.md)
 
-[Light behind sealed partitions and the aperture control](../../reports/render-features/2026-12-29-gi-leaks/README.md)
+[Light behind sealed partitions and the aperture control](../../reports/render-features/2026-12-29-gi-leaks/README.md) · [Moving camera](../../reports/render-features/2026-12-29-gi-leaks/motion.md)
 
 [Probe update cost, integration and frame intervals](../../reports/render-features/2026-12-29-gi-cost/README.md)
 

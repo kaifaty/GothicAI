@@ -16,6 +16,8 @@ Implementation inputs contribute sorted pairs of basename and file digest. Movin
 
 ### Incremental resource compilation
 
+Static GPM1 keeps the 36-byte vertex for both raster and ray access. The [28-byte layout comparison](../reports/engine/2026-12-30-static-vertices/README.md) records the storage savings, image tolerances and remaining GPU checks. It requires no changes to authoring or published archives.
+
 The engine build of `content-convert` uses [ResourceCook](../Jivat/tools/prepare/resourcecook.h) to produce static GPM1 blocks. When a base archive needs rebuilding, `prepare` and `resolve` share the last mesh index under `<base cache>/resource-cook/meshes`. A valid GPA1 still takes the existing fast path. For a project containing standalone static GLBs, run either command from the project root.
 
 ```sh
@@ -57,6 +59,20 @@ Visible layers request the current clip and its next transition. One worker veri
 Drawing a melee weapon or entering a physical fighting stance requests standing and running attacks and the possible parries. This also covers direct equips. Only the actual block chooses a random variant. A physical attack needs the hand trajectory before it can start. Player input retains one cold strike for up to the tap threshold (200 ms), including retries under temporary memory pressure. A new command, an interruption or a change of world, actor, weapon or target cancels it. Damage windows start only after the pose is ready. Logical actors continue to use event times. When a block fails or cannot fit, bones without an available driver return to the bind pose and other layers keep moving.
 
 Check with `content-convert --self-test`, the animation, skeleton and pose contracts, then `hero-walk-startstop` and `melee-parry`. With `JIVAT_LOADPROBE=1`, compare `[animation-cache]` index bytes, reads, first pose latency, failed requests, lock contention and sample high-water mark with the session's `animation_cpu` total. The budget covers decoded base poses only. The session total includes the animation index, scripts, root tracks and package-owned poses.
+
+### Prepared skeletons and skins
+
+The engine build of `content-convert resolve <game>` creates `skins/<base fingerprint>.jsa` in the base cache. Direct launches can omit this derivative. Run `content-convert prepare <full base>` to verify every payload and rebuild a damaged archive. The converter stages and checks the replacement before switching generations. A running reader keeps its file open. A missing or damaged native record falls back to the source loader. Indexed package overrides and rigid GLB replacements still take precedence.
+
+[SkinCook](../Jivat/tools/prepare/skincook.cpp) uses the model catalog and keys each record on the JSON, its binary sibling and the format revision. The compiler splits MDL into a rig and a dependent mesh. A same-name MDH supplies the dependency for MDM when present. Its digest participates in the mesh key. JSA1 stores contiguous blocks and a trailing index with the base fingerprint, keys, sizes and SHA-256 digests. The footer stores the index digest, length and magic. The index is limited to 16 MiB and read once. Each block is checked on demand.
+
+* JSR1 preserves the original node order used by JCA1, names including equipment sockets, parent indices, local transforms, root offset, bounds, bind and inverse bind matrices and detected roles. The ordered hierarchy and local pose determine the compatibility fingerprint. A MAN track uses original indices within its base. It has no separate rig signature.
+* SKB1 stores draw ranges, material references, texel densities, meshlets, both index streams, skin weights, local positions, source vertex IDs, bounds and named rigid attachments. It uses little-endian 32-bit floats and the current packed vertex layout. Bump the compiler schema and archive revision when changing this layout. No device handle crosses the file boundary.
+* A separate equipment MDM may lack a target hierarchy. The compiler checks all four indices against the engine limit. The visual checks the selected palette again when equipping or changing skeleton. Only a known binding can verify bone order. A character can also use its package's explicit render rig. Selection, pose, animation overlays, dynamic retargeting, attachment matching, physics shapes, material and GPU resource creation stay in the game.
+
+For an authored skinned GLB, run `content-convert build-skin hero.glb hero.jsk`. Set the existing `glb` field of the `HERO` entry in `meshes/meshes.json` to `hero.jsk`. Keep the logical visual name `HERO.GLB`. JSK1 contains the rig, mesh and embedded float32 clips with one SHA-256. It opens without the GLB and with no attribute conversion or skin packing. Rebuild it explicitly after editing the source. Point the entry back to the GLB for authoring. Remove the override and reload content to restore the base selection. JSK1 covers one skinned model up to 512 MiB. It does not replace static meshes, head morphs or external animation libraries.
+
+`Resources` shares a published prototype by visual name. Characters own their poses, equipment and mutable draw buffers. A world reset releases decoded rig tables. The ordinary resource cache retains published prototypes until a content reset. Use `JIVAT_LOADPROBE=1` to check `[skin-cache]` selections. Run `content-convert --self-test`, `gothic-protomesh-contract`, `gothic-gltf-skin-test` and the UNIX `gothic-mesh-gltf-test`. Compare the side views of the weapon hand in `melee-parry` and check armour changes.
 
 ### Transition and rollback
 

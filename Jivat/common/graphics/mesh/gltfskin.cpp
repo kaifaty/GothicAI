@@ -1,10 +1,14 @@
 #include "gltfskin.h"
 #include "gltfskin_internal.h"
 
+#include "cookedglb.h"
+#include "engineconstants.h"
+
+#ifndef CONTENT_CONVERT_PACKED_MESH
 #include "animation.h"
 #include "protomesh.h"
-#include "resources.h"
 #include "skeleton.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -336,6 +340,11 @@ void addDefaultGltfAliases(asset::ModelScript& script) {
 
 bool isGltfSkinnedModel(const std::filesystem::path& path) {
   try {
+    if(CookedGlb::matches(path)) {
+      std::ifstream in(path, std::ios::binary);
+      char magic[CookedGlb::Magic.size()];
+      return in.read(magic, sizeof(magic)) && std::string_view(magic, sizeof(magic)) == CookedGlb::Magic;
+      }
     auto bytes = readGlbFile(path);
     cgltf_options options = {};
     options.type = cgltf_file_type_glb;
@@ -364,8 +373,8 @@ GltfSkinnedModel loadGltfSkinnedModel(const std::filesystem::path& path, std::ve
   const cgltf_skin& skin = data->skins[0];
   if(skin.joints_count == 0)
     reject("skin has no joints");
-  if(skin.joints_count > Resources::MAX_NUM_SKELETAL_NODES)
-    reject("skin exceeds MAX_NUM_SKELETAL_NODES (" + std::to_string(Resources::MAX_NUM_SKELETAL_NODES) + ")");
+  if(skin.joints_count > MaxSkeletalNodes)
+    reject("skin exceeds MAX_NUM_SKELETAL_NODES (" + std::to_string(MaxSkeletalNodes) + ")");
 
   // 1. Collect all required skeleton nodes: every joint, all their ancestors, and any non-mesh
   //    child nodes under joints (equipment sockets like ZS_RIGHTHAND / socket_*).
@@ -417,8 +426,8 @@ GltfSkinnedModel loadGltfSkinnedModel(const std::filesystem::path& path, std::ve
 
   if(orderedNodes.empty())
     reject("skin joints are not attached to the default scene");
-  if(orderedNodes.size() > Resources::MAX_NUM_SKELETAL_NODES)
-    reject("skeleton node count exceeds MAX_NUM_SKELETAL_NODES (" + std::to_string(Resources::MAX_NUM_SKELETAL_NODES) + ")");
+  if(orderedNodes.size() > MaxSkeletalNodes)
+    reject("skeleton node count exceeds MAX_NUM_SKELETAL_NODES (" + std::to_string(MaxSkeletalNodes) + ")");
   if(skinnedMeshNodes.empty())
     reject("default scene contains no skinned mesh nodes");
 
@@ -762,6 +771,36 @@ GltfSkinnedModel loadGltfSkinnedModel(const std::filesystem::path& path, std::ve
         }
       }
 
+    out.animations.push_back(std::move(man));
+    }
+
+  // If the glTF has a skin but zero animation clips, synthesize a 1-frame bind-pose S_RUN clip
+  // so AnimationSolver and Pose always have a valid stance sequence.
+  if(out.animations.empty()) {
+    asset::ModelAnimation man{};
+    man.name        = "S_RUN";
+    man.layer       = 1;
+    man.frame_count = 1;
+    man.node_count  = 1;
+    man.fps         = DefaultBakeFps;
+    man.node_indices = {0u};
+    man.samples.push_back(gltfTrsToSample(bindTrs[0].t, bindTrs[0].q));
+
+    out.animations.push_back(std::move(man));
+    out.synthesizedIdleOnly = true;
+    }
+
+  buildGltfAnimationScript(out);
+
+  if(source != nullptr)
+    *source = std::move(bytes);
+  return out;
+  }
+
+void buildGltfAnimationScript(GltfSkinnedModel& out) {
+  for(const auto& man : out.animations) {
+    const auto& clipName = man.name;
+    const auto frameCount = man.frame_count;
     const bool isLoop = (clipName.rfind("S_", 0) == 0) ||
                         clipName == "IDLE" || clipName == "WALK" || clipName == "RUN";
     const bool isMove = clipName.find("RUNL") != std::string::npos ||
@@ -783,47 +822,22 @@ GltfSkinnedModel loadGltfSkinnedModel(const std::filesystem::path& path, std::ve
     hdr.last_frame  = int32_t(frameCount > 0 ? frameCount - 1 : 0);
 
     out.script.animations.push_back(std::move(hdr));
-    out.animations.push_back(std::move(man));
     }
-
-  // If the glTF has a skin but zero animation clips, synthesize a 1-frame bind-pose S_RUN clip
-  // so AnimationSolver and Pose always have a valid stance sequence.
-  if(out.animations.empty()) {
-    asset::ModelAnimation man{};
-    man.name        = "S_RUN";
-    man.layer       = 1;
-    man.frame_count = 1;
-    man.node_count  = 1;
-    man.fps         = DefaultBakeFps;
-    man.node_indices = {0u};
-    man.samples.push_back(gltfTrsToSample(bindTrs[0].t, bindTrs[0].q));
-
-    asset::MdsAnimation hdr{};
-    hdr.name      = "S_RUN";
-    hdr.layer     = 1;
-    hdr.next      = "S_RUN";
-    hdr.blend_in  = 0.1f;
-    hdr.blend_out = 0.1f;
-    hdr.flags     = asset::AnimationFlags::IDLE;
-    hdr.direction = asset::AnimationDirection::FORWARD;
-    out.script.animations.push_back(std::move(hdr));
-    out.animations.push_back(std::move(man));
-    out.synthesizedIdleOnly = true;
-    }
-
   addDefaultGltfAliases(out.script);
-
-  if(source != nullptr)
-    *source = std::move(bytes);
-  return out;
   }
 
+#ifndef CONTENT_CONVERT_PACKED_MESH
 std::pair<std::unique_ptr<ProtoMesh>, std::unique_ptr<Animation>>
 buildGltfSkinnedProtoMesh(GltfSkinnedModel&& loaded,
                           std::string_view visualName,
                           std::string_view key) {
   addDefaultGltfAliases(loaded.script);
   auto anim  = std::make_unique<Animation>(loaded.script, key, loaded.animations);
+  if(loaded.prepared) {
+    auto sk = std::make_unique<Skeleton>(loaded.prepared->rig, anim.get(), visualName);
+    auto proto = std::make_unique<ProtoMesh>(std::move(loaded.prepared->mesh), std::move(sk), visualName);
+    return {std::move(proto), std::move(anim)};
+    }
   auto sk    = std::make_unique<Skeleton>(loaded.hierarchy, anim.get(), visualName);
   auto proto = std::make_unique<ProtoMesh>(loaded.hierarchy, loaded.mesh, std::move(sk), visualName, true);
   return {std::move(proto), std::move(anim)};
@@ -833,6 +847,7 @@ std::pair<std::unique_ptr<ProtoMesh>, std::unique_ptr<Animation>>
 loadGltfSkinnedProtoMesh(const std::filesystem::path& path,
                          std::string_view visualName,
                          std::string_view key) {
-  auto loaded = loadGltfSkinnedModel(path);
+  auto loaded = CookedGlb::matches(path) ? CookedGlb::read(path) : loadGltfSkinnedModel(path);
   return buildGltfSkinnedProtoMesh(std::move(loaded), visualName, key);
   }
+#endif

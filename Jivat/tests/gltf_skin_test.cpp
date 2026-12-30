@@ -3,6 +3,7 @@
 #include "graphics/mesh/animationsolver.h"
 #include "graphics/mesh/animmath.h"
 #include "graphics/mesh/animretarget.h"
+#include "graphics/mesh/cookedglb.h"
 #include "graphics/mesh/footik.h"
 #include "graphics/mesh/gaze.h"
 #include "graphics/mesh/gltfskin.h"
@@ -203,7 +204,8 @@ void testSkeletonProfiles() {
   std::cout << "PASS: SkeletonProfile auto-detection (BIP01, UE/MPFB, Mixamo, VRM/Godot, Quadruped, overrides)\n";
   }
 
-fs::path writeTestSkinnedGlb(const fs::path& path, const Quat4& spineRot, bool includeInvalidWeight = false) {
+fs::path writeTestSkinnedGlb(const fs::path& path, const Quat4& spineRot, bool includeInvalidWeight = false,
+                             bool withClips = true) {
   // 4-bone hierarchy + 1 child socket:
   // 0: root (0,0,0)
   // 1: pelvis (0, 0.9, 0)
@@ -311,12 +313,13 @@ fs::path writeTestSkinnedGlb(const fs::path& path, const Quat4& spineRot, bool i
       ",\"WEIGHTS_0\":" + std::to_string(aWgt) + "},"
       "\"indices\":" + std::to_string(aIdx) + ",\"material\":0,\"mode\":4}]}],"
     "\"materials\":[{\"name\":\"TEST_CLOTH\",\"alphaMode\":\"OPAQUE\"}],"
+    + (withClips ?
     "\"animations\":["
       "{\"name\":\"S_RUN\",\"samplers\":[{\"input\":" + std::to_string(aT0) + ",\"output\":" + std::to_string(aQ0) + ",\"interpolation\":\"LINEAR\"}],"
       "\"channels\":[{\"sampler\":0,\"target\":{\"node\":2,\"path\":\"rotation\"}}]},"
       "{\"name\":\"S_RUNL\",\"samplers\":[{\"input\":" + std::to_string(aT1) + ",\"output\":" + std::to_string(aP1) + ",\"interpolation\":\"LINEAR\"}],"
       "\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}}]}"
-    "],"
+    "]," : "") +
     "\"accessors\":" + glb.accessorsJson() + ","
     "\"bufferViews\":" + glb.viewsJson() + ","
     "\"buffers\":[{\"byteLength\":" + std::to_string(glb.bin.size()) + "}]}";
@@ -413,6 +416,51 @@ void testGltfSkinLoaderAndMath(const fs::path& tmpDir) {
   const float moved = std::hypot(headAt450.at(3,0) - headAt0.at(3,0),
                                  headAt450.at(3,2) - headAt0.at(3,2));
   CHECK(moved > 5.f); // spine rotation visibly displaced the head bone!
+
+  // A prepared skin must be usable without the source GLB and without repacking the soft skin.
+  const auto cookedPath = tmpDir / "skinned_hero.jsk";
+  CookedGlb::cook(glbPath, cookedPath);
+  fs::rename(glbPath, tmpDir / "source-away.glb");
+  CHECK(isGltfSkinnedModel(cookedPath));
+  auto cooked = CookedGlb::read(cookedPath);
+  CHECK(cooked.mesh.meshes.empty() && cooked.prepared && !cooked.synthesizedIdleOnly);
+  CHECK(cooked.script.skeleton.name == glbPath.filename().string());
+  CHECK(cooked.animations.size() == loaded.animations.size());
+  for(size_t i = 0; i < loaded.animations.size(); ++i) {
+    CHECK(cooked.animations.at(i).name == loaded.animations[i].name);
+    CHECK(cooked.animations.at(i).node_indices == loaded.animations[i].node_indices);
+    CHECK(cooked.animations.at(i).samples == loaded.animations[i].samples);
+    }
+  const auto& prepared = cooked.prepared->mesh.skins.at(0);
+  CHECK(prepared.indices == packed.indices && prepared.indices8 == packed.indices8);
+  CHECK(prepared.verticesA.size() == packed.verticesA.size() &&
+        std::memcmp(prepared.verticesA.data(), packed.verticesA.data(), packed.verticesA.size()*sizeof(PackedMesh::VertexA)) == 0);
+  Animation cookedAnim(cooked.script, "SKINNED_HERO", cooked.animations);
+  Skeleton cookedSkeleton(cooked.prepared->rig, &cookedAnim, "SKINNED_HERO.GLB");
+  CHECK(cookedSkeleton.findRole(BoneRole::RightHandSocket) == sk.findRole(BoneRole::RightHandSocket));
+  const auto* cookedIdle = cookedAnim.sequence("S_RUN");
+  const auto* cookedFist = cookedAnim.sequence("S_FISTRUN");
+  const auto* cookedMove = cookedAnim.sequence("S_RUNL");
+  CHECK(cookedIdle && cookedFist && cookedFist->data == cookedIdle->data);
+  CHECK(cookedMove && cookedMove->isMove());
+
+  auto bytes = gothicglb::readFile(cookedPath);
+  bytes.at(bytes.size()/2) ^= 1;
+  gothicglb::writeFile(cookedPath, bytes.data(), bytes.size());
+  bool rejected = false;
+  try {
+    (void)CookedGlb::read(cookedPath);
+    }
+  catch(const std::runtime_error&) {
+    rejected = true;
+    }
+  CHECK(rejected);
+
+  // Keep the synthetic stance distinguishable so a retargeted library can replace it.
+  const auto bindPath = writeTestSkinnedGlb(tmpDir / "bind.glb", testRot, false, false);
+  CookedGlb::cook(bindPath, cookedPath);
+  auto bind = CookedGlb::read(cookedPath);
+  CHECK(bind.synthesizedIdleOnly && bind.animations.size() == 1 && bind.animations.front().name == "S_RUN");
 
   // Verify invalid zero-weight GLB is cleanly rejected.
   const fs::path badPath = writeTestSkinnedGlb(tmpDir / "bad_weights.glb", testRot, true);

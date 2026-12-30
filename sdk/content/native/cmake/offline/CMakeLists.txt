@@ -38,8 +38,8 @@ endfunction()
 # Only format readers and writers belong on the platform link line.
 record_library(gothic-content-codecs sha256.cpp gothicglb.cpp gltfmesh.cpp basemesh.cpp
   modeldata.cpp worlddata.cpp worldchunks.cpp)
-# cgltf node transforms must round identically on ARM and x86.
-set_property(SOURCE "${COMMON_ROOT}/gltfmesh.cpp" APPEND PROPERTY COMPILE_OPTIONS
+# cgltf node transforms and indoor ray-triangle math must round identically on ARM and x86.
+set_property(SOURCE "${COMMON_ROOT}/gltfmesh.cpp" "${COMMON_ROOT}/worlddata.cpp" APPEND PROPERTY COMPILE_OPTIONS
   "$<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>")
 record_library(gothic-definition-codecs routinedefinitions.cpp npcdefinitions.cpp
   activitydefinitions.cpp npchelperdefinitions.cpp asset/npchelperdefinitions.cpp)

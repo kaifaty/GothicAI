@@ -1,5 +1,6 @@
 #include "resources.h"
 #include "graphics/mesh/clipcache.h"
+#include "graphics/mesh/skinarchive.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "loadprobe.h"
 #include "physics/worldcollisionbundle.h"
@@ -311,6 +312,15 @@ void Resources::indexBaseContent() {
   baseZen.files.erase("DIALOGCAMS.ZEN");
   baseModels.load(content,"models");
   indexContentModels();
+  skinArchive.reset();
+  try {
+    const auto file=BaseStore::skinPath(baseFingerprint);
+    if(std::filesystem::is_regular_file(file))
+      skinArchive=std::make_shared<SkinArchive>(file,baseFingerprint);
+    }
+  catch(const std::exception& e) {
+    Log::e("Skin archive: ",e.what());
+    }
   clipCache.reset();
   try {
     const auto file=BaseStore::animationPath(baseFingerprint);

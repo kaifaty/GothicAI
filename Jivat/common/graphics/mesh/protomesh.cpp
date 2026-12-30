@@ -3,6 +3,7 @@
 #include "loadprobe.h"
 #include "gltfmesh.h"
 #include "facerig.h"
+#include "skinblock.h"
 
 #include <Tempest/Log>
 
@@ -10,7 +11,9 @@
 #include <atomic>
 #include <cmath>
 #include <functional>
+#include <stdexcept>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 #include "graphics/mesh/submesh/packedmesh.h"
@@ -161,25 +164,8 @@ ProtoMesh::ProtoMesh(PackedMesh&& pm, const std::vector<asset::MorphAnimation>& 
     }
   }
 
-ProtoMesh::ProtoMesh(const asset::ModelHierarchy& hierarchy, const asset::ModelMesh& library, std::unique_ptr<Skeleton>&& sk, std::string_view fname, bool explicitAlphaTest)
-  :skeleton(std::move(sk)), fname(fname) {
-  (void)hierarchy;
-  LoadProbe::Vobs::Scope probe("mesh_proto_cpu");
-  auto attachPts = buildAttachments(library, explicitAlphaTest);
-  initNodesAndSubmeshes();
-  shapeOfAttach(std::move(attachPts));
-
-  skined.reserve(library.meshes.size());
-  for(size_t i=0;i<library.meshes.size();++i){
-    auto& mesh = library.meshes[i];
-    PackedMesh pkg(mesh);
-    shapeOfSkin(pkg);
-    skined.emplace_back(pkg);
-    }
-  for(auto& n:nodePoints)
-    thin(n,MaxPoints);
-
-  setupScheme(fname);
+ProtoMesh::ProtoMesh(const asset::ModelHierarchy&, const asset::ModelMesh& library, std::unique_ptr<Skeleton>&& sk, std::string_view fname, bool explicitAlphaTest)
+  :ProtoMesh(library,std::move(sk),fname,explicitAlphaTest) {
   }
 
 ProtoMesh::ProtoMesh(const asset::ModelHierarchy& library, std::unique_ptr<Skeleton>&& sk, std::string_view fname)
@@ -192,24 +178,15 @@ ProtoMesh::ProtoMesh(const asset::ModelHierarchy& library, std::unique_ptr<Skele
 
 ProtoMesh::ProtoMesh(const asset::ModelMesh& library, std::unique_ptr<Skeleton>&& sk, std::string_view fname, bool explicitAlphaTest)
   :skeleton(std::move(sk)), fname(fname){
-  LoadProbe::Vobs::Scope probe("mesh_proto_cpu");
-  auto attachPts = buildAttachments(library, explicitAlphaTest);
-  initNodesAndSubmeshes();
-  shapeOfAttach(std::move(attachPts));
+  initModel(library.attachments,library.meshes,explicitAlphaTest);
+  }
 
-  skined.reserve(library.meshes.size());
-  for(const auto &i : library.meshes) {
-    if(i.weights.size()<i.mesh.positions.size()){
-      Log::e("Vertex stream for skin-mesh \"", fname, "\" is too small");
-      }
-    PackedMesh pkg(i);
-    shapeOfSkin(pkg);
-    skined.emplace_back(pkg);
-    }
-  for(auto& n:nodePoints)
-    thin(n,MaxPoints);
-
-  setupScheme(fname);
+ProtoMesh::ProtoMesh(SkinBlock::Mesh&& library, std::unique_ptr<Skeleton>&& sk, std::string_view fname)
+  :skeleton(std::move(sk)), fname(fname) {
+  if(skeleton && !library.rig.empty() && library.rig!=skeleton->rigFingerprint())
+    throw std::runtime_error(this->fname+": incompatible skin rig");
+  initModel(library.attachments,library.skins,false);
+  for(auto& skin:skined) skin.rigFingerprint=library.rig;
   }
 
 ProtoMesh::ProtoMesh(const Material& mat, std::vector<Resources::Vertex> vbo, std::vector<uint32_t> ibo) {
@@ -291,20 +268,48 @@ void ProtoMesh::appendItemVertices(std::vector<Tempest::Vec3>& vertices) const {
     }
   }
 
-std::vector<std::vector<Tempest::Vec3>> ProtoMesh::buildAttachments(const asset::ModelMesh& library, bool explicitAlphaTest) {
-  std::vector<std::vector<Tempest::Vec3>> pts;
-  pts.reserve(library.attachments.size());
-  attach.reserve(library.attachments.size());
-  for(const auto& m:library.attachments) {
-    PackedMesh pack(m.second,PackedMesh::PK_Visual,explicitAlphaTest);
-    pts.push_back(pointsOf(pack));
-    attach.emplace_back(pack);
-    auto& att = attach.back();
-    att.name = m.first;
-    att.hullVertices = hullVerticesOf(pack);
-    att.shape.reset(PhysicMeshShape::load(std::move(pack)));
+template<class Attachments, class Skins>
+void ProtoMesh::initModel(Attachments& attachments, const Skins& skins, bool explicitAlphaTest) {
+  LoadProbe::Vobs::Scope probe("mesh_proto_cpu");
+  constexpr bool prepared = std::is_same_v<typename Skins::value_type,PackedMesh>;
+  std::vector<std::vector<Vec3>> pts;
+  pts.reserve(attachments.size());
+  attach.reserve(attachments.size());
+  for(auto& [name,mesh]:attachments) {
+    auto add = [&](PackedMesh&& pack) {
+      pts.push_back(pointsOf(pack));
+      attach.emplace_back(pack);
+      auto& att = attach.back();
+      att.name = name;
+      att.hullVertices = hullVerticesOf(pack);
+      att.shape.reset(PhysicMeshShape::load(std::move(pack)));
+      };
+    if constexpr(prepared)
+      add(std::move(mesh));
+    else
+      add(PackedMesh(mesh,PackedMesh::PK_Visual,explicitAlphaTest));
     }
-  return pts;
+  initNodesAndSubmeshes();
+  shapeOfAttach(std::move(pts));
+
+  skined.reserve(skins.size());
+  for(const auto& mesh:skins) {
+    auto add = [&](const PackedMesh& pack) {
+      shapeOfSkin(pack);
+      skined.emplace_back(pack);
+      };
+    if constexpr(prepared)
+      add(mesh);
+    else {
+      if(mesh.weights.size()<mesh.mesh.positions.size())
+        Log::e("Vertex stream for skin-mesh \"", fname, "\" is too small");
+      add(PackedMesh(mesh));
+      }
+    }
+  for(auto& n:nodePoints)
+    thin(n,MaxPoints);
+
+  setupScheme(fname);
   }
 
 void ProtoMesh::bindAttachIds(std::vector<Node>& nodes, const std::vector<Attach>& attach, const Skeleton* skeleton) {
@@ -500,6 +505,14 @@ bool ProtoMesh::minSkinnedVertex(const Matrix4x4* worldBones,size_t count,const 
   return found;
   }
 
+bool ProtoMesh::fitsSkin(const Skeleton& target) const {
+  for(const auto& skin:skined) {
+    if(skin.bonesCount>target.nodes.size()) return false;
+    if(!skin.rigFingerprint.empty() && skin.rigFingerprint!=target.rigFingerprint()) return false;
+    }
+  return true;
+  }
+
 size_t ProtoMesh::skinedNodesCount() const {
   size_t ret=0;
   for(auto& i:skined)
@@ -693,7 +706,7 @@ size_t ProtoMesh::probeCpuBytes() const {
   size_t bytes=sizeof(*this)+skined.capacity()*sizeof(skined[0])+morph.capacity()*sizeof(morph[0])+
                attach.capacity()*sizeof(attach[0])+nodes.capacity()*sizeof(nodes[0])+submeshId.capacity()*sizeof(submeshId[0])+
                pos.capacity()*sizeof(pos[0])+points.capacity()*sizeof(points[0])+skinVertices.capacity()*sizeof(skinVertices[0]);
-  for(const auto& skin:skined) bytes+=skin.sub.capacity()*sizeof(skin.sub[0]);
+  for(const auto& skin:skined) bytes+=skin.sub.capacity()*sizeof(skin.sub[0])+skin.rigFingerprint.size();
   for(const auto& part:attach) bytes+=part.hullVertices.capacity()*sizeof(part.hullVertices[0]);
   for(const auto* lists:{&nodePoints,&attachPoints}) {
     bytes+=lists->capacity()*sizeof((*lists)[0]);

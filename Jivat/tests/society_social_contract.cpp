@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -4245,7 +4246,8 @@ int main() {
         market.flows.resize(wMage.npcs.size());
         auto& stock = market.s.social;
         using Action = Society::SocialAction;
-        const auto trade = [&](Society::Sim& test, uint32_t who, uint32_t other, Action action, uint8_t terms) {
+        const auto trade = [&](Society::Sim& test, uint32_t who, uint32_t other, Action action, uint8_t terms,
+                               int8_t quantity=0) {
           Society::detail::socialOnPlaceChange(test,who,test.s.place[who],test.s.place[other]);
           test.s.place[who] = test.s.place[other];
           test.s.flags[who] &= uint8_t(~Society::Moving); // Force arrival at the counter.
@@ -4256,6 +4258,7 @@ int main() {
           batch.menu[0].point = test.s.place[other];
           batch.menu[0].socialAction = action;
           batch.menu[0].payloadSlot = terms;
+          batch.menu[0].foodDelta = quantity;
           const Society::Choice choice{who,0,Society::Chooser::Teacher};
           Society::act(test,{&choice,1});
           };
@@ -4286,6 +4289,64 @@ int main() {
             sale |= o.socialAction==Action::TradeSellGoods;
             }
           check(meal && pack && !sale,"city duty covers retail food only");
+          for(int8_t quantity=1; quantity<=2; ++quantity) {
+            auto buyer = town;
+            buyer.productMeals = true;
+            buyer.singlePortion = true;
+            Society::startEnergy(buyer);
+            auto& ss = buyer.s.social;
+            if(quantity==1)
+              ss.gold[5] = Society::mealPrice(buyer,0);
+            trade(buyer,5,0,Action::TradeBuyFood,0,quantity);
+            check(ss.foodStock[5]==quantity && ss.merchantFood[0]==20-quantity && !buyer.s.energy[5].intake,
+                  "buying a takeaway transfers stock without crediting its energy");
+            for(int i=0; i<quantity; ++i) {
+              const auto item = Society::detail::takeFood(buyer,Society::FoodStore::Personal,5);
+              --ss.foodStock[5];
+              check(item.kcal==(i==0 ? 1300 : 1480),"bread comes first and only the pair adds dry sausage");
+              }
+            }
+          {
+            auto buyer = town;
+            auto& wallet = buyer.s.social.gold[5];
+            const auto one = Society::mealPrice(buyer,0);
+            const auto two = Society::foodPrice(buyer,0);
+            check(one<two,"a serving costs less than a pair");
+            const auto offer = [&]() {
+              auto menu = bmb;
+              size_t n = 1;
+              Society::detail::appendSocialOptions(buyer,5,menu,0,n,buyer.s.place[5],0,false);
+              int portions = 0;
+              bool dine = false;
+              for(size_t j=1; j<n; ++j) {
+                const auto& o = menu.menu[j];
+                if(o.targetNpc!=0 || o.type!=Society::OptionType::Social)
+                  continue;
+                dine |= o.socialAction==Action::TradeBuyMeal;
+                if(o.socialAction==Action::TradeBuyFood && !o.payloadSlot) {
+                  check(!portions && -o.goldDelta==(o.foodDelta==1 ? one : two),"one retail stock quote at full price");
+                  portions = o.foodDelta;
+                  }
+                }
+              check(dine,"a takeaway offer keeps the immediate meal available");
+              return portions;
+              };
+            wallet = one;
+            check(!offer(),"control cannot pack a single serving");
+            buyer.singlePortion = true;
+            check(offer()==1,"offer one when a pair is unaffordable");
+            wallet = two;
+            check(offer()==2,"keep the pair when affordable");
+            wallet = one-1;
+            trade(buyer,5,0,Action::TradeBuyFood,0,1);
+            check(wallet==one-1 && buyer.s.social.merchantFood[0]==20 && !buyer.s.social.foodStock[5],
+                  "recheck personal cash before taking a serving");
+            wallet = one;
+            buyer.s.social.foodStock[5] = 16;
+            trade(buyer,5,0,Action::TradeBuyFood,0,1);
+            check(wallet==one && buyer.s.social.merchantFood[0]==20 && buyer.s.social.foodStock[5]==16,
+                  "recheck personal capacity on arrival");
+          }
           {
             auto booth = town;
             auto& s = booth.s;
@@ -4608,6 +4669,35 @@ int main() {
           Society::validateFoodDates(ledger,raid.s.now,policy.foodLifetime);
 
           trade(town,2,0,Action::TradeSellGoods,0);
+          {
+            auto corner = dated;
+            corner.config.social.merchantTargetFood = 12; // Protect three of four portions.
+            auto last = town;
+            last.world = &corner;
+            last.singlePortion = true;
+            last.flows.resize(dated.npcs.size());
+            auto& ss = last.s.social;
+            ss.foodDates.at({Store::Shelf,0}).front().payee = 2;
+            ss.gold[5] = ss.gold[6] = 30;
+            const auto till = ss.gold[0];
+            const auto treasury = ss.treasuryGold;
+            const auto price = Society::mealPrice(last,0);
+            const auto tax = (price+4)/8;
+            trade(last,5,0,Action::TradeBuyFood,0,1);
+            trade(last,6,0,Action::TradeBuyFood,0,1);
+            check(ss.merchantFood[0]==3 && ss.foodStock[5]==1 && ss.gold[5]==30-price &&
+                  !ss.foodStock[6] && ss.gold[6]==30 && ss.gold[0]==till+price-tax &&
+                  ss.treasuryGold==treasury+tax && last.flows[0].shopBulk==1 && last.flows[5].foodBought==1,
+                  "only the first buyer pays for the last unprotected serving");
+            Society::validateFoodDates(ss,last.s.now,policy.foodLifetime);
+            const auto& unit = ss.foodDates.at({Store::Personal,5}).front();
+            check(unit.born==first && unit.payee==2,"takeaway keeps the oldest serving and its provenance");
+            auto traveler = Society::exportTraveler(last,5,5005);
+            const auto saved = Society::serializeTravelerSocial(traveler);
+            Society::deserializeTravelerSocial(traveler,saved);
+            check(traveler.foodStock==1 && traveler.foodDates.size()==1 && traveler.foodDates.front().born==first,
+                  "a single purchased ration retains its age in transit");
+          }
           trade(town,5,0,Action::TradeBuyMeal,0);
           town.s.now = first+policy.foodLifetime-1;
           Society::detail::expireFood(town);
@@ -5438,6 +5528,24 @@ int main() {
       auto resumed = Society::makeSim(wild,cfg);
       resumed.flows.resize(wild.npcs.size());
       Society::deserialize(resumed,saved);
+      {
+        auto probe = resumed;
+        const auto decay = Society::needDecay(probe,5,food);
+        check(probe.portionKcal==1000 && probe.satietyPercent==100 && decay>0,"legacy portions and appetite by default");
+        probe.portionKcal = 1500;
+        probe.satietyPercent = 150;
+        Society::updateEnergy(probe,5);
+        auto& ledger = probe.s.energy[5];
+        ledger.reserve = Energy::Capacity-1000*Energy::Scale;
+        Society::consumeEnergy(probe,5,300,600);
+        check(ledger.intake==750*Energy::Scale && ledger.reserve==Energy::Capacity-250*Energy::Scale &&
+              !ledger.overflow && Society::needDecay(probe,5,food)==decay,
+              "a half gather credits half a larger portion without triggering full satiety");
+        Society::consumeEnergy(probe,5);
+        check(ledger.intake==2250*Energy::Scale && ledger.reserve==Energy::Capacity &&
+              ledger.overflow==1250*Energy::Scale && std::abs(Society::needDecay(probe,5,food)*1.5-decay)<1e-12,
+              "a full portion slows appetite and records only the excess above capacity as overflow");
+      }
       // Same intake over a day, changing only timing, quantity or activity.
       const auto balance = [&](Society::Time mealAt, int portions, bool walking) {
         auto probe = resumed;

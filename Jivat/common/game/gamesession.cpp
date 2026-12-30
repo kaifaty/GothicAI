@@ -401,7 +401,6 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules,
     throw std::invalid_argument("Server sessions require headless resources");
   const auto hdr=SaveGameHeader::load(fin,customRules ? nullptr : &baseStockProfile());
   hdr.requireCompatible();
-  legacyAddon=hdr.addon && !hdr.ocean;
 
   if(!Resources::isHeadless())
     sound = std::make_unique<Tempest::SoundDevice>();
@@ -417,7 +416,6 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules,
   for(size_t i=0; i<wssSize; ++i) {
     auto& saved=visitedWorlds[i];
     saved.load(fin);
-    legacyAddon|=saved.region.addon && !saved.region.ocean;
     for(size_t j=0; j<i; ++j)
       if(visitedWorlds[j].owns(saved.name) || saved.owns(visitedWorlds[j].name))
         throw std::runtime_error("Duplicate visited world snapshot");
@@ -451,18 +449,13 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules,
   }
 
   loadWaterOverrides(fin);
-  if(true) {
-    // A pre-existing single-world object array must keep its original indices.
+  {
     const bool paired=fin.entrySize(("worlds/"+wname+"/regional-vobs").c_str()).has_value();
     setWorld(std::unique_ptr<World>(new World(*this,*activeRules,wname,false,[&](int v){
       Gothic::inst().setLoadingProgress(int(v*0.55));
       },paired,nullptr,hdr.addon)));
     wrld->load(fin);
     applyWaterOverridesForWorld(*wrld);
-    if(wrld->hasJoinedPass() && !fin.entrySize(("worlds/"+wname+"/regional-rooms").c_str()))
-      modkit::RpgWorldStartup::restoreNeighbourRooms(*wrld,startupFlags(modRuntime.stateStore()));
-    if(wrld->hasJoinedPass() && !fin.entrySize(("worlds/"+wname+"/regional-routines").c_str()))
-      modkit::RpgWorldStartup::restoreNeighbourRoutines(*wrld);
     }
 
   Gothic::inst().setLoadingProgress(70);
@@ -969,7 +962,7 @@ const WorldRegions* GameSession::worldRegions() {
   if(!triedRegions) {
     triedRegions=true;
     try {
-      regions=std::make_unique<WorldRegions>(stockRegionalNpcs,stockRegionalRoutes,legacyAddon);
+      regions=std::make_unique<WorldRegions>(stockRegionalNpcs,stockRegionalRoutes);
       }
     catch(const std::runtime_error& e) {
       Log::e("Shared region index unavailable: ",e.what());

@@ -799,11 +799,16 @@ bool worldCommand(const WorldContext& context,const std::string& line,const std:
             ",\"local_cm\":"+ragdollVector(owner->toLocal(global))+",\"pass\":true");
       return true;
       }
+    const bool streaming = a.size()==3 && a[2]=="streaming";
+    if(streaming && !w.physic()->movingTerrain()) {
+      arenaAbort("world-check requires a moving physics window");
+      return true;
+      }
     const bool trail = a.size()==3 && a[2]=="trail";
     const bool mine = a.size()==3 && a[2]=="mine";
     const bool terrain = trail || (a.size()==3 && (a[2]=="both" || a[2]=="local"));
     const bool checkRegions = terrain || mine || (a.size()==3 && a[2]=="regions");
-    if((a.size()!=2 && !checkRegions) || !std::equal(w.name().begin(),w.name().end(),a[1].begin(),a[1].end(),[](char x,char y) {
+    if((a.size()!=2 && !checkRegions && !streaming) || !std::equal(w.name().begin(),w.name().end(),a[1].begin(),a[1].end(),[](char x,char y) {
         return std::toupper(static_cast<unsigned char>(x))==std::toupper(static_cast<unsigned char>(y));
         })) {
       arenaAbort("world-check did not reach the requested world");

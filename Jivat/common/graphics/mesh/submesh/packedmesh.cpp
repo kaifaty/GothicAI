@@ -210,8 +210,11 @@ void PackedMesh::Meshlet::flush(std::vector<Vertex>& vertices, std::vector<Verte
 
   indices.resize(iboSz + MaxInd);
 
-  if(verticesId!=nullptr)
-    verticesId->resize(vboSz+MaxVert);
+  if(verticesId!=nullptr) {
+    verticesId->resize(vboSz+MaxVert,UINT32_MAX);
+    for(size_t i=0; i<vertSz; ++i)
+      (*verticesId)[vboSz+i] = vert[i].first;
+    }
 
   if(skeletal==nullptr) {
     for(size_t i=0; i<vertSz; ++i) {
@@ -227,14 +230,10 @@ void PackedMesh::Meshlet::flush(std::vector<Vertex>& vertices, std::vector<Verte
       vx.uv[1]   = v.texture.y;
       vx.color    = v.color;
       vertices[vboSz+i]   = vx;
-      if(verticesId!=nullptr)
-        (*verticesId)[vboSz+i] = vert[i].first;
       }
     for(size_t i=vertSz; i<MaxVert; ++i) {
       Vertex vx = {};
       vertices[vboSz+i] = vx;
-      if(verticesId!=nullptr)
-        (*verticesId)[vboSz+i] = uint32_t(-1);
       }
     } else {
     auto& sk = *skeletal;
@@ -709,7 +708,7 @@ PackedMesh::PackedMesh(const asset::StaticMesh& mesh, PkgType type, bool explici
   mBbox[1] = Vec3(bbox.max.x,bbox.max.y,bbox.max.z);
   }
 
-  packMeshletsObj(mesh,type,nullptr,nullptr);
+  packMeshletsObj(mesh,type==PK_VisualMorph,nullptr,nullptr);
   measureTexels();
   // Native MRM keeps its historical alpha heuristics. GLB declares OPAQUE or
   // MASK explicitly, including when both occur in one mesh.
@@ -840,7 +839,7 @@ void PackedMesh::dropLevels() {
   levels.clear();
   }
 
-PackedMesh::PackedMesh(const asset::SoftSkinMesh& skinned) {
+PackedMesh::PackedMesh(const asset::SoftSkinMesh& skinned, bool keepVertexIds) {
   LoadProbe::Vobs::Scope probe("mesh_pack");
   auto& mesh = skinned.mesh;
   subMeshes.resize(mesh.sub_meshes.size());
@@ -857,6 +856,8 @@ PackedMesh::PackedMesh(const asset::SoftSkinMesh& skinned) {
     auto& vert = vertices[i];
     auto& wx   = stream[i];
 
+    if(wx.size()>4)
+      throw std::runtime_error("soft skin vertex has more than four influences");
     for(size_t j=0; j<wx.size(); j++) {
       auto& weight = wx[j];
       vert.boneIndices[j]    = weight.node_index;
@@ -874,7 +875,7 @@ PackedMesh::PackedMesh(const asset::SoftSkinMesh& skinned) {
     }
 
   const auto rest = fitSkinRest(skinned);
-  packMeshletsObj(mesh,PK_Visual,&vertices,&rest);
+  packMeshletsObj(mesh,keepVertexIds,&vertices,&rest);
   measureBindTexels(mesh);
   }
 
@@ -1228,10 +1229,10 @@ void PackedMesh::packMeshletsLnd(const asset::WorldMesh& mesh, std::span<const u
     }
   }
 
-void PackedMesh::packMeshletsObj(const asset::StaticMesh& mesh, PkgType type,
+void PackedMesh::packMeshletsObj(const asset::StaticMesh& mesh, bool keepVertexIds,
                                  const std::vector<SkeletalData>* skeletal,
                                  const std::vector<SkinRest>* rest) {
-  auto* vId = (type==PK_VisualMorph) ? &verticesId : nullptr;
+  auto* vId = keepVertexIds ? &verticesId : nullptr;
 
   size_t maxTri = 0;
   for(auto& sm:mesh.sub_meshes)
