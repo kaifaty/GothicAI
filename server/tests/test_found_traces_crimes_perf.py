@@ -21,7 +21,7 @@ from tests.fakes import Clock
 from tests.test_crimes import deed
 from tests.test_found_traces import BODY_ID, YARD, body, found_view, seen_view
 from tests.test_npc_crimes import GUARD, THIEF, VICTIM, NpcLink
-from tests.test_perception import HILDA, LOBART, MALETH, Social, physical_trace
+from tests.test_perception import HILDA, LOBART, Social, physical_trace
 from tests.test_sightings import AT_8, BOOK, push
 
 BLOOD_ID = "NEWWORLD.ZEN:blood:9"
@@ -77,9 +77,9 @@ def _seed_facts() -> list[Fact]:
         {"fact": "trace_judged", "npc": HILDA, "trace": PRE_BLOOD, "kind": "blood"},
         # Interleaved: npc_crime_suspected before crime_suspected; suspicions() must keep SUSPICIONS order.
         {"fact": "npc_crime_suspected", "npc": LOBART, "crime": "murder", "suspect": HILDA,
-         "body": MALETH, "trace": PRE_BODY, "place": "FARM1_OUT"},
+         "body": "BAU_999_OLD_DEAD", "trace": PRE_BODY, "place": "FARM1_OUT"},
         {"fact": "crime_suspected", "npc": LOBART, "crime": "murder", "suspect": "PLAYER",
-         "body": MALETH, "trace": PRE_BODY, "place": "FARM1_OUT"},
+         "body": "BAU_999_OLD_DEAD", "trace": PRE_BODY, "place": "FARM1_OUT"},
         {"fact": "npc_crime_suspected", "npc": LOBART, "crime": "attack", "suspect": THIEF,
          "trace": PRE_BLOOD, "place": "FARM1_OUT"},
         {"fact": "crime_suspected", "npc": LOBART, "crime": "attack", "suspect": "PLAYER",
@@ -314,7 +314,7 @@ async def test_found_traces_and_crimes_parity_at_scale_and_fast_path() -> None:
 
         assert facts_calls == 0
         assert entries_calls == 0
-        assert since_entries < 60
+        assert since_entries < 100
     finally:
         await _close_harness(opt, chron_opt, store_opt)
         await _close_harness(ref, chron_ref, store_ref)

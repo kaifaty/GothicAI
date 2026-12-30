@@ -64,15 +64,11 @@ SUSPICIONS = ("crime_suspected", "npc_crime_suspected")
 JUDGED = "trace_judged"
 PRESENT_MIN = 5  # it saw the victim alive there until this many game minutes before the death: it was there
 
-_DEFAULT_CHRONICLE_FACTS = Chronicle.facts
-_DEFAULT_CHRONICLE_ENTRIES_SINCE = Chronicle.entries_since
-
-
 def _can_index(chronicle: Any) -> bool:
     return (
         isinstance(chronicle, Chronicle)
-        and getattr(type(chronicle), "facts", None) is _DEFAULT_CHRONICLE_FACTS
-        and getattr(type(chronicle), "entries_since", None) is _DEFAULT_CHRONICLE_ENTRIES_SINCE
+        and getattr(type(chronicle), "facts", None) is Chronicle.facts
+        and getattr(type(chronicle), "entries_since", None) is Chronicle.entries_since
     )
 
 

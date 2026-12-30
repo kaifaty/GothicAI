@@ -26,15 +26,11 @@ log = logging.getLogger(__name__)
 ACTION_SECONDS = 5.0
 HUMAN_GUILD_LIMIT = 16  # Npc::isHuman(): guild < human_guild_separator
 
-_DEFAULT_CHRONICLE_FACTS = Chronicle.facts
-_DEFAULT_CHRONICLE_ENTRIES_SINCE = Chronicle.entries_since
-
-
 def _can_index(chronicle: Any) -> bool:
     return (
         isinstance(chronicle, Chronicle)
-        and getattr(type(chronicle), "facts", None) is _DEFAULT_CHRONICLE_FACTS
-        and getattr(type(chronicle), "entries_since", None) is _DEFAULT_CHRONICLE_ENTRIES_SINCE
+        and getattr(type(chronicle), "facts", None) is Chronicle.facts
+        and getattr(type(chronicle), "entries_since", None) is Chronicle.entries_since
     )
 
 
