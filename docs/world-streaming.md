@@ -97,6 +97,8 @@ Status: step 1 (streaming one `NEWWORLD` over pieces 64 m) started 2026-10-30. [
 - **Level changes.** [World](../Jivat/common/world/world.cpp) stops its terrain window before disconnecting the component queue. Workers finish any read or shape build already in progress, discard late results and join before their dependencies are destroyed. The old surface remains available during teardown. This barrier applies whenever the moving window is active. Saving a continuing session does not close it. A blocked file operation can delay the transition.
 - **Moving physics window.** [World::terrainDemand](../Jivat/common/world/worldphysics.cpp) keeps the 128 m interaction radius. Two workers read terrain in 64 m cells with at least 16 m of prefetch. Placements follow a 4 m grid with 8 m of reserve. [TerrainWindow](../Jivat/common/physics/terrainwindow.cpp) clips placements to the installed terrain. While walking, the current surface can accept updated placements. If collision shapes in the reserve are still loading, a step can use the installed batch only while both the surface and placements cover the entire interaction radius. Teleports wait for the full destination batch and publish both together. Queries wait for placement coverage even when the terrain page is present. If mandatory terrain is late, the session clock, rules, movement and animation wait together. Rendering continues and the next frame retries. See the [stage 4 checks and limits](../reports/engine/2026-12-18-physics-streaming/stage-4.md).
 
+- **Block read timing.** With `JIVAT_LOADPROBE=1`, [TerrainWindow](../Jivat/common/physics/terrainwindow.cpp) logs `[physics-read]` for each newly decoded block accepted by a pending window. Workers buffer up to 256 samples each. The [S0 route](../reports/engine/2026-10-seamless-world/s0.md) separates read and decode time from total wait until the block is available for surface construction. Publication has its own `[physics-install]` timer.
+
 - **Terrain mesh buffers.** The worker building the surface has exclusive use of one [triangle, vertex and edge buffer set](../Jivat/common/physics/physicvbo.cpp) per moving window. Each build starts with fresh indices. Jolt owns the finished shape. The buffers retain capacity up to the largest build until the window closes. This scratch memory is separate from the page budget and the published surface sizes.
 
 - **Child meshes.** Each parallel task building a compound mesh reuses its own local vertex indices, vertices and triangles across children. It discards the previous cached Jolt result and sanitizes each new mesh before building it. This also applies to resident collision meshes. These buffers are released when the task ends.
@@ -261,6 +263,8 @@ Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
 ## Plan and log
+
+2026-12-30 — [S0 regional baseline](../reports/engine/2026-10-seamless-world/s0.md) records active paths by mode, route fixtures, investigation thresholds and the first measurements on merged main.
 
 2026-12-30 — [Stage 21.2](https://github.com/kaifaty/GothicAI/issues/3300) added indexed base animation blocks and a shared pose cache with cancellation on world and package changes.
 

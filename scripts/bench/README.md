@@ -367,6 +367,8 @@ See the
 
 ### Regional physics
 
+Follow the [S0 capture instructions](../../reports/engine/2026-10-seamless-world/s0.md#routes) for the [pass and reversal](streaming-physics-pass.bench), [mine](regional-mine.bench) and [three portal round trips](streaming-physics-portal.bench). Capture each in a fresh process. Keep the scripted mine clock for steering and exclude it from frame comparisons.
+
 Run `scripts/bench.sh streaming-physics-khorinis` or
 `scripts/bench.sh streaming-physics-valley` with the paired regional content.
 Both use `world-check <ZEN> streaming` to require a moving physics window. A compatible [cooked pair](../../reports/engine/2026-10-seamless-world/README.md#regional-stage-3)

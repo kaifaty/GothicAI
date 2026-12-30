@@ -1,0 +1,59 @@
+# @world NEWWORLD.ZEN
+seed 73028
+cheat god
+cam game
+set time 12 0
+cadence normal
+world-check NEWWORLD.ZEN streaming
+goto pos 82642 3695 29223
+wait 4000
+streaming wait 60000
+teleport check here EXIT_ADDON
+rec portals novideo
+perf sample start
+wait 2000
+perf sample out0
+goto pos 82640 3760 29945
+wait 50
+streaming wait 60000
+teleport check here START_ADDON
+perf sample restout0
+wait 2200
+perf sample back0
+goto pos 222303 602 29812
+wait 50
+streaming wait 60000
+teleport check here EXIT_ADDON
+perf sample restback0
+wait 2200
+perf sample out1
+goto pos 82640 3760 29945
+wait 50
+streaming wait 60000
+teleport check here START_ADDON
+perf sample restout1
+wait 2200
+perf sample back1
+goto pos 222303 602 29812
+wait 50
+streaming wait 60000
+teleport check here EXIT_ADDON
+perf sample restback1
+wait 2200
+perf sample out2
+goto pos 82640 3760 29945
+wait 50
+streaming wait 60000
+teleport check here START_ADDON
+perf sample restout2
+wait 2200
+perf sample back2
+goto pos 222303 602 29812
+wait 50
+streaming wait 60000
+teleport check here EXIT_ADDON
+perf sample restback2
+wait 2200
+wait 2000
+perf stop
+stop
