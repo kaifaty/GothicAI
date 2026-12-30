@@ -110,6 +110,10 @@ class BaseStore::Lock {
 #endif
   };
 
+std::shared_ptr<BaseStore::Lock> BaseStore::exclusiveLock(const fs::path& path) {
+  return std::make_shared<Lock>(path);
+  }
+
 std::shared_ptr<BaseStore::Lock> BaseStore::tryExclusiveLock(const fs::path& path) {
   auto lock=std::make_shared<Lock>(path,Lock::TryExclusive);
   return lock->acquired() ? lock : nullptr;

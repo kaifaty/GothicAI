@@ -1736,6 +1736,12 @@ int main(int argc, char** argv) {
       }
     if(args.size()==3 && (args[0]=="zen" || args[0]=="verify-zen"))
       return BaseImport::convertZen(path(1),path(2),args[0]=="verify-zen");
+    if(!args.empty() && args[0]=="build-meshes") {
+      if(args.size()!=3)
+        throw std::runtime_error("usage: content-convert build-meshes <static GLB directory> <build directory>");
+      ContentPrepare::buildMeshes(path(1),path(2));
+      return 0;
+      }
     if(!args.empty() && args[0]=="pack-meshes") {
       if(args.size()!=4 || (args[3]!="raw" && args[3]!="meshopt"))
         throw std::runtime_error("usage: content-convert pack-meshes <base meshes dir> <cache dir or .gpa file> raw|meshopt");
@@ -1883,6 +1889,7 @@ int main(int argc, char** argv) {
                  "       content-convert prepare <combined base>\n"
                  "       content-convert cook-tree-nanite <glb|firg> <materials.json> <out> [rig.json]\n" << StressBase::usage << WorldCook::usage <<
                  "       " << clusterLodCensusUsage <<
+                 "       content-convert build-meshes <static GLB directory> <build directory>\n"
                  "       content-convert --self-test\n";
     return 2;
     }
