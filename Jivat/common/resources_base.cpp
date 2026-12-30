@@ -581,6 +581,9 @@ void Resources::setExtraContentDirs(std::vector<std::filesystem::path> dirs) {
     if(inst->dev!=nullptr) {
       inst->hdTextures.clear();
       inst->materialMaps.clear();
+      // A layer can now supply a previously missing DDS at the same path.
+      // Live texture identities are owned by the streaming records.
+      std::erase_if(inst->materialTextureCache,[](const auto& entry) { return !entry.second; });
       inst->materialMapsPresent = false;
       inst->indexHdTextures();
       inst->indexMaterialMaps();

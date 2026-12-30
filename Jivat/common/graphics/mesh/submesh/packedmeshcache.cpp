@@ -429,12 +429,19 @@ void PackedMesh::cookCache(const fs::path& meshes,const fs::path& output,bool co
     }
   const auto files=sortedFiles(meshes,".glb");
   if(files.empty()) throw std::runtime_error("no mesh GLBs found");
-  auto collectTextures=[&](const PackedMesh& mesh) {
+  auto materialIds=[](const PackedMesh& mesh) {
+    std::vector<std::string> ids;
     for(const auto& sub:mesh.subMeshes) {
-      auto key=sub.material.texture;
+      // StaticMesh resolves every named slot, including empty index ranges.
+      if(sub.material.texture.empty()) continue;
+      auto& key=ids.emplace_back(sub.material.texture);
       for(auto& c:key) c=char(std::toupper(uint8_t(c)));
-      if(key.ends_with(".TGA")) textures.insert(key.substr(0,key.size()-4));
       }
+    return ids;
+    };
+  auto collectTextures=[&](const auto& ids) {
+    for(const auto& key:ids)
+      if(key.ends_with(".TGA")) textures.insert(key.substr(0,key.size()-4));
     };
   auto convert=[&](const fs::path& path,Bytes bytes,const std::string& hash) {
     const auto begin=Clock::now();
@@ -452,7 +459,7 @@ void PackedMesh::cookCache(const fs::path& meshes,const fs::path& output,bool co
     auto uncompressed=fingerprint(encode(original,hash,false));
     if(cookRoot.empty()) {
       expected.push_back({path,hash,std::move(uncompressed)});
-      if(archive) collectTextures(original);
+      if(archive) collectTextures(materialIds(original));
       } else {
       // Check the codec before publishing a reusable block, not just after assembling the archive.
       auto mesh=decodeCache(data,hash);
@@ -474,6 +481,10 @@ void PackedMesh::cookCache(const fs::path& meshes,const fs::path& output,bool co
     snapshot=ResourceCook::build(cookRoot,author ? "author" : "base",inputs,
       [&](const auto& input,Bytes bytes,const auto&) {
         return convert(input.source,bytes,fingerprint(bytes));
+        },{},[&](std::string_view hash,Bytes bytes) {
+        const auto mesh=decodeCache(bytes,hash);
+        check(mesh!=nullptr);
+        return materialIds(*mesh);
         }).snapshot;
     }
   for(const auto& path:files) {
@@ -486,6 +497,7 @@ void PackedMesh::cookCache(const fs::path& meshes,const fs::path& output,bool co
       data=snapshot.read(name);
       sourceBytes+=size_t(fs::file_size(path));
       expected.push_back({path,hash,record.digest});
+      if(archive) collectTextures(record.references);
       } else {
       const auto bytes=gothicglb::readFile(path);
       hash=fingerprint(bytes);
@@ -498,11 +510,6 @@ void PackedMesh::cookCache(const fs::path& meshes,const fs::path& output,bool co
       check(it->second==expected.back().packed);
       if(!inserted) continue;
       writeRecord(hash,data);
-      if(!cookRoot.empty()) {
-        const auto mesh=decodeCache(data,hash);
-        check(mesh!=nullptr);
-        collectTextures(*mesh);
-        }
       } else {
       gothicglb::writeFile(output/path.filename().replace_extension(".gpm"),data.data(),data.size());
       }
