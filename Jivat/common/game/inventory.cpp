@@ -1,6 +1,9 @@
 #include "inventory.h"
 #include "resources.h"
 #include <Tempest/Log>
+#include <algorithm>
+#include <array>
+#include <limits>
 
 #include "utils/hotpath.h"
 #include "world/objects/item.h"
@@ -162,6 +165,7 @@ void Inventory::implLoad(Npc* owner, World& world, Serialize &s) {
   items.clear();
   ++changeVersion;
   s.read(sz);
+  items.reserve(std::min<size_t>(sz, 4096u));
   for(size_t i=0;i<sz;++i)
     items.emplace_back(std::make_unique<Item>(world,s,Item::T_Inventory));
 
@@ -287,35 +291,98 @@ void Inventory::save(Serialize &fout) const {
   const auto* eq = equipState.get();
   const auto* ex = eq ? eq->extra.get() : nullptr;
 
-  sz = ex ? uint32_t(ex->mdlSlots.size()) : 0u;
+  // Resolve all non-null slot pointers to their items[] indices in a single pass.
+  // Layout: [0..7]=armor..shield, [8..15]=numslot[0..7], [16]=ammotSlot, [17]=stateSlot, [18..]=mdlSlots.
+  constexpr size_t FixedSlots = 18;
+  constexpr size_t StackSlots = 32;
+  const size_t     mdlCount   = ex ? ex->mdlSlots.size() : 0u;
+  const size_t     totalSlots = eq ? (ex ? (FixedSlots + mdlCount) : 8u) : 0u;
+
+  std::array<const Item*, StackSlots> stackPtrs{};
+  std::array<uint32_t,    StackSlots> stackIdxs{};
+  std::array<uint32_t,    StackSlots> stackActive{};
+  std::vector<const Item*>            heapPtrs;
+  std::vector<uint32_t>               heapIdxs;
+  std::vector<uint32_t>               heapActive;
+  const Item** slotPtrs    = nullptr;
+  uint32_t*    slotIdxs    = nullptr;
+  uint32_t*    activeSlots = nullptr;
+
+  if(eq != nullptr) {
+    if(totalSlots <= StackSlots) {
+      slotPtrs    = stackPtrs.data();
+      slotIdxs    = stackIdxs.data();
+      activeSlots = stackActive.data();
+      } else {
+      heapPtrs.assign(totalSlots, nullptr);
+      heapIdxs.resize(totalSlots);
+      heapActive.resize(totalSlots);
+      slotPtrs    = heapPtrs.data();
+      slotIdxs    = heapIdxs.data();
+      activeSlots = heapActive.data();
+      }
+    std::fill_n(slotIdxs, totalSlots, uint32_t(-1));
+
+    slotPtrs[0] = eq->armor;
+    slotPtrs[1] = eq->belt;
+    slotPtrs[2] = eq->amulet;
+    slotPtrs[3] = eq->ringL;
+    slotPtrs[4] = eq->ringR;
+    slotPtrs[5] = eq->melee;
+    slotPtrs[6] = eq->range;
+    slotPtrs[7] = eq->shield;
+    if(ex != nullptr) {
+      for(size_t i = 0; i < 8; ++i)
+        slotPtrs[8 + i] = ex->numslot[i];
+      slotPtrs[16] = ex->ammotSlot.item;
+      slotPtrs[17] = ex->stateSlot.item;
+      for(size_t i = 0; i < mdlCount; ++i)
+        slotPtrs[FixedSlots + i] = ex->mdlSlots[i].item;
+      }
+
+    size_t activeCount = 0;
+    for(size_t s = 0; s < totalSlots; ++s) {
+      if(slotPtrs[s] != nullptr)
+        activeSlots[activeCount++] = uint32_t(s);
+      }
+
+    for(size_t i = 0; i < items.size() && activeCount > 0; ++i) {
+      const Item* cur = items[i].get();
+      for(size_t k = 0; k < activeCount; ) {
+        const uint32_t s = activeSlots[k];
+        if(slotPtrs[s] == cur) {
+          slotIdxs[s]    = uint32_t(i);
+          activeSlots[k] = activeSlots[--activeCount];
+          } else {
+          ++k;
+          }
+        }
+      }
+    }
+
+  sz = ex ? uint32_t(mdlCount) : 0u;
   fout.write(sz);
   if(ex!=nullptr) {
-    for(auto& i:ex->mdlSlots)
-      fout.write(i.slot,indexOf(i.item));
-    fout.write(ex->ammotSlot.slot,indexOf(ex->ammotSlot.item));
-    fout.write(ex->stateSlot.slot,indexOf(ex->stateSlot.item));
+    for(size_t i = 0; i < mdlCount; ++i)
+      fout.write(ex->mdlSlots[i].slot, slotIdxs[FixedSlots + i]);
+    fout.write(ex->ammotSlot.slot, slotIdxs[16]);
+    fout.write(ex->stateSlot.slot, slotIdxs[17]);
     } else {
     fout.write(std::string_view{},uint32_t(-1));
     fout.write(std::string_view{},uint32_t(-1));
     }
 
   if(eq!=nullptr) {
-    fout.write(indexOf(eq->armor) );
-    fout.write(indexOf(eq->belt)  );
-    fout.write(indexOf(eq->amulet));
-    fout.write(indexOf(eq->ringL) );
-    fout.write(indexOf(eq->ringR) );
-    fout.write(indexOf(eq->melee) );
-    fout.write(indexOf(eq->range) );
-    fout.write(indexOf(eq->shield));
+    for(size_t i = 0; i < 8; ++i)
+      fout.write(slotIdxs[i]);
     } else {
     for(int i=0;i<8;++i)
       fout.write(uint32_t(-1));
     }
 
   if(ex!=nullptr) {
-    for(auto& i:ex->numslot)
-      fout.write(indexOf(i));
+    for(size_t i = 0; i < 8; ++i)
+      fout.write(slotIdxs[8 + i]);
     } else {
     for(int i=0;i<8;++i)
       fout.write(uint32_t(-1));
@@ -421,6 +488,8 @@ const Item* Inventory::findByUid(modkit::ItemUid uid) const {
   }
 
 Item* Inventory::findStackable(size_t cls, const modkit::ItemInstanceProps* props) {
+  if(props!=nullptr && props->unique)
+    return nullptr;
   for(auto& i:items) {
     if(i->clsId()==cls && modkit::ItemInstanceProps::canStack(i->props(),props))
       return i.get();
@@ -497,6 +566,7 @@ Item* Inventory::addItem(size_t itemSymbol, size_t count, World &owner) {
 
   try {
     if(!stackable && count>1) {
+      items.reserve(items.size() + std::min<size_t>(count, 4096u));
       Item* last = nullptr;
       for(size_t n=0; n<count; ++n) {
         std::unique_ptr<Item> ptr{new Item(owner,itemSymbol,Item::T_Inventory)};
@@ -524,15 +594,87 @@ Item* Inventory::addItem(size_t itemSymbol, size_t count, World &owner) {
     }
   }
 
+bool Inventory::isInEquipSlot(const Item* it) const noexcept {
+  if(equipState == nullptr || it == nullptr)
+    return false;
+  const auto& eq = *equipState;
+  if(eq.armor == it || eq.belt == it || eq.amulet == it || eq.ringL == it ||
+     eq.ringR == it || eq.melee == it || eq.range == it || eq.shield == it)
+    return true;
+  if(eq.extra != nullptr) {
+    for(const auto* slotIt : eq.extra->numslot)
+      if(slotIt == it)
+        return true;
+    }
+  return false;
+  }
+
+void Inventory::compactNullItems() noexcept {
+  size_t write = 0;
+  for(size_t read = 0; read < items.size(); ++read) {
+    if(items[read] != nullptr) {
+      if(write != read)
+        items[write] = std::move(items[read]);
+      ++write;
+      }
+    }
+  items.resize(write);
+  }
+
 void Inventory::delItem(size_t itemSymbol, size_t count, Npc& owner) {
   size_t remaining = count;
-  while(remaining>0) {
-    Item* it = findByClass(itemSymbol);
-    if(it==nullptr)
-      return;
-    const size_t take = std::min(remaining,it->count());
-    delItem(it,take,owner);
+  bool   hasNulls  = false;
+  struct NullCompactor final {
+    Inventory& inv;
+    bool&      active;
+    ~NullCompactor() noexcept {
+      if(active)
+        inv.compactNullItems();
+      }
+    } compactor{*this, hasNulls};
+
+  size_t i = 0;
+  while(remaining > 0 && i < items.size()) {
+    Item* it = items[i].get();
+    if(it == nullptr || it->clsId() != itemSymbol) {
+      ++i;
+      continue;
+      }
+    const size_t take = std::min(remaining, it->count());
+    if(it->count() > take) {
+      ++changeVersion;
+      it->setCount(it->count() - take);
+      remaining -= take;
+      break;
+      }
+    if(it->isEquipped() || isInEquipSlot(it)) {
+      if(hasNulls) {
+        compactNullItems();
+        hasNulls = false;
+        }
+      delItem(it, take, owner);
+      remaining -= take;
+      i = 0;
+      continue;
+      }
+    ++changeVersion;
+    it->setCount(0);
+    if(equipState != nullptr && equipState->extra != nullptr) {
+      auto& mdlSlots = equipState->extra->mdlSlots;
+      for(size_t s = 0; s < mdlSlots.size();) {
+        if(mdlSlots[s].item == it) {
+          mdlSlots[s] = std::move(mdlSlots.back());
+          mdlSlots.pop_back();
+          } else {
+          ++s;
+          }
+        }
+      }
+    sorted = false;
+    items[i].reset();
+    hasNulls = true;
     remaining -= take;
+    ++i;
     }
   }
 
@@ -579,9 +721,68 @@ void Inventory::delItem(Item *it, size_t count, Npc& owner) {
 
 size_t Inventory::transfer(Inventory &to, Inventory &from, Npc* fromNpc, size_t itemSymbol, size_t count, World &wrld) {
   size_t remaining = count;
-  for(size_t i=0; i<from.items.size() && remaining>0; ) {
-    auto& it = *from.items[i];
-    if(it.clsId()!=itemSymbol) {
+  if(&to == &from) {
+    for(size_t i=0; i<from.items.size() && remaining>0; ) {
+      auto& it = *from.items[i];
+      if(it.clsId()!=itemSymbol) {
+        ++i;
+        continue;
+        }
+
+      from.sorted = false;
+      to.sorted   = false;
+      ++from.changeVersion;
+      ++to.changeVersion;
+
+      const size_t take = std::min(remaining,it.count());
+      if(it.count()==take) {
+        if(it.isEquipped()) {
+          if(fromNpc==nullptr){
+            Log::e("Inventory: invalid transfer call");
+            return count - remaining; // error
+            }
+          Item* equippedPtr = &it;
+          from.unequip(equippedPtr,*fromNpc);
+          const uint32_t curIdx = from.indexOf(equippedPtr);
+          if(curIdx==uint32_t(-1)) {
+            i = 0;
+            continue;
+            }
+          i = curIdx;
+          }
+        // Erase before addItem so self-transfer never leaves a nullptr hole in items during findStackable.
+        auto moved = std::move(from.items[i]);
+        from.items.erase(from.items.begin() + std::ptrdiff_t(i));
+        to.addItem(std::move(moved));
+        } else {
+        auto cloned = it.cloneProps();
+        it.setCount(it.count()-take);
+        auto split = std::make_unique<Item>(wrld,itemSymbol,Item::T_Inventory);
+        split->setCount(take);
+        if(cloned)
+          split->setProps(std::move(*cloned));
+        to.addItem(std::move(split));
+        ++i;
+        }
+      remaining -= take;
+      }
+    return count - remaining;
+    }
+
+  bool hasNulls = false;
+  struct NullCompactor final {
+    Inventory& inv;
+    bool&      active;
+    ~NullCompactor() noexcept {
+      if(active)
+        inv.compactNullItems();
+      }
+    } compactor{from, hasNulls};
+
+  size_t i = 0;
+  while(i < from.items.size() && remaining > 0) {
+    Item* it = from.items[i].get();
+    if(it == nullptr || it->clsId() != itemSymbol) {
       ++i;
       continue;
       }
@@ -591,25 +792,49 @@ size_t Inventory::transfer(Inventory &to, Inventory &from, Npc* fromNpc, size_t 
     ++from.changeVersion;
     ++to.changeVersion;
 
-    const size_t take = std::min(remaining,it.count());
-    if(it.count()==take) {
-      if(it.isEquipped()) {
-        if(fromNpc==nullptr){
+    const size_t take = std::min(remaining, it->count());
+    if(it->count() == take) {
+      if(it->isEquipped()) {
+        if(fromNpc == nullptr) {
           Log::e("Inventory: invalid transfer call");
           return count - remaining; // error
           }
-        from.unequip(&it,*fromNpc);
+        if(hasNulls) {
+          from.compactNullItems();
+          hasNulls = false;
+          }
+        from.unequip(it, *fromNpc);
+        const uint32_t curIdx = from.indexOf(it);
+        if(curIdx != uint32_t(-1)) {
+          to.addItem(std::move(from.items[curIdx]));
+          from.items.erase(from.items.begin() + std::ptrdiff_t(curIdx));
+          i = curIdx;
+          } else {
+          i = 0;
+          continue;
+          }
+        } else {
+        // Set hasNulls before to.addItem so even an exception on the first move compacts from.items.
+        auto moved = std::move(from.items[i]);
+        hasNulls = true;
+        to.addItem(std::move(moved));
+        ++i;
         }
-      to.addItem(std::move(from.items[i]));
-      from.items.erase(from.items.begin()+int(i));
       } else {
-      it.setCount(it.count()-take);
-      auto split = std::make_unique<Item>(wrld,itemSymbol,Item::T_Inventory);
+      // Compact before Item construction so createItem() scripts never observe null holes in from.items.
+      if(hasNulls) {
+        from.compactNullItems();
+        hasNulls = false;
+        }
+      auto cloned = it->cloneProps();
+      it->setCount(it->count() - take);
+      auto split = std::make_unique<Item>(wrld, itemSymbol, Item::T_Inventory);
       split->setCount(take);
-      if(auto cloned = it.cloneProps())
+      if(cloned)
         split->setProps(std::move(*cloned));
       to.addItem(std::move(split));
-      ++i;
+      remaining -= take;
+      break;
       }
     remaining -= take;
     }
@@ -916,22 +1141,30 @@ void Inventory::unequipArmor(GameRules &, Npc &owner) {
   }
 
 void Inventory::clear(GameRules&, Npc&, bool includeMissionItm) {
-  std::vector<std::unique_ptr<Item>> used;
-  for(auto& i:items)
-    if(i->isEquipped() || (i->isMission() && !includeMissionItm)){
-      used.emplace_back(std::move(i));
+  size_t write = 0;
+  for(size_t read = 0; read < items.size(); ++read) {
+    auto& i = items[read];
+    if(i->isEquipped() || (i->isMission() && !includeMissionItm)) {
+      if(write != read)
+        items[write] = std::move(i);
+      ++write;
       }
-  items = std::move(used); // Gothic don't clear items, which are in use
+    }
+  items.resize(write); // Gothic don't clear items, which are in use
   ++changeVersion;
   }
 
-void Inventory::clear(GameRules& vm, Interactive& owner, bool includeMissionItm) {
-  std::vector<std::unique_ptr<Item>> used;
-  for(auto& i:items)
-    if(i->isMission() && !includeMissionItm){
-      used.emplace_back(std::move(i));
+void Inventory::clear(GameRules&, Interactive&, bool includeMissionItm) {
+  size_t write = 0;
+  for(size_t read = 0; read < items.size(); ++read) {
+    auto& i = items[read];
+    if(i->isMission() && !includeMissionItm) {
+      if(write != read)
+        items[write] = std::move(i);
+      ++write;
       }
-  items = std::move(used); // Gothic don't clear items, which are in use
+    }
+  items.resize(write); // Gothic don't clear items, which are in use
   ++changeVersion;
   }
 
@@ -956,15 +1189,60 @@ const Item *Inventory::activeWeapon() const {
   }
 
 bool Inventory::hasRangedWeaponWithAmmo() const {
-  uint32_t munition = 0;
-  for(auto& i:items) {
-    uint32_t cls = uint32_t(i->handle().munition);
-    if(cls>0 && cls!=munition) {
-      for(auto& it:items)
-        if(it->clsId()==cls)
-          return true;
-      munition = cls;
+  if(items.empty())
+    return false;
+  constexpr size_t StackCap = 8;
+  std::array<uint32_t, StackCap> stackWanted{};
+  size_t                         stackCount = 0;
+  std::vector<uint32_t>          heapWanted;
+
+  for(const auto& i : items) {
+    const uint32_t cls = uint32_t(i->handle().munition);
+    if(cls == 0)
+      continue;
+    if(heapWanted.empty()) {
+      bool dup = false;
+      for(size_t k = 0; k < stackCount; ++k) {
+        if(stackWanted[k] == cls) {
+          dup = true;
+          break;
+          }
+        }
+      if(dup)
+        continue;
+      if(stackCount < StackCap) {
+        stackWanted[stackCount++] = cls;
+        } else {
+        heapWanted.reserve(StackCap * 2u);
+        heapWanted.insert(heapWanted.end(), stackWanted.begin(), stackWanted.end());
+        heapWanted.push_back(cls);
+        }
+      } else {
+      heapWanted.push_back(cls);
       }
+    }
+
+  if(stackCount == 0 && heapWanted.empty())
+    return false;
+
+  if(heapWanted.empty()) {
+    for(const auto& it : items) {
+      const size_t cls = it->clsId();
+      for(size_t k = 0; k < stackCount; ++k) {
+        if(cls == size_t(stackWanted[k]))
+          return true;
+        }
+      }
+    return false;
+    }
+
+  std::sort(heapWanted.begin(), heapWanted.end());
+  heapWanted.erase(std::unique(heapWanted.begin(), heapWanted.end()), heapWanted.end());
+  for(const auto& it : items) {
+    const size_t cls = it->clsId();
+    if(cls <= std::numeric_limits<uint32_t>::max() &&
+       std::binary_search(heapWanted.begin(), heapWanted.end(), uint32_t(cls)))
+      return true;
     }
   return false;
   }
@@ -1432,21 +1710,53 @@ Item* Inventory::bestItem(Npc &owner, ItmFlags f) {
   Item*   ret    = nullptr;
   int32_t value  = std::numeric_limits<int32_t>::min();
   int32_t damage = std::numeric_limits<int32_t>::min();
-  for(auto& i:items) {
+
+  constexpr size_t AmmoCacheCap = 8;
+  struct AmmoEntry final {
+    size_t cls     = 0;
+    bool   present = false;
+    };
+  std::array<AmmoEntry, AmmoCacheCap> ammoCache{};
+  size_t                              ammoCount = 0;
+  std::vector<size_t>                 sortedClsIds;
+  bool                                builtClsIndex = false;
+
+  auto hasAmmo = [&](size_t munCls) -> bool {
+    if(!builtClsIndex) {
+      for(size_t k = 0; k < ammoCount; ++k) {
+        if(ammoCache[k].cls == munCls)
+          return ammoCache[k].present;
+        }
+      if(ammoCount < AmmoCacheCap) {
+        const bool found = (findByClass(munCls) != nullptr);
+        ammoCache[ammoCount++] = AmmoEntry{munCls, found};
+        return found;
+        }
+      sortedClsIds.reserve(items.size());
+      for(const auto& it : items)
+        sortedClsIds.push_back(it->clsId());
+      std::sort(sortedClsIds.begin(), sortedClsIds.end());
+      sortedClsIds.erase(std::unique(sortedClsIds.begin(), sortedClsIds.end()), sortedClsIds.end());
+      builtClsIndex = true;
+      }
+    return std::binary_search(sortedClsIds.begin(), sortedClsIds.end(), munCls);
+    };
+
+  for(auto& i : items) {
     auto& itData = i->handle();
     auto  flag   = ItmFlags(itData.main_flag);
-    if((flag & f)==0)
+    if((flag & f) == 0)
+      continue;
+    if(itData.damage_total < damage || (itData.damage_total == damage && itData.value <= value))
       continue;
     if(!i->checkCond(owner))
       continue;
-    if(itData.munition>0 && findByClass(size_t(itData.munition))==nullptr)
+    if(itData.munition > 0 && !hasAmmo(size_t(itData.munition)))
       continue;
 
-    if(std::make_tuple(itData.damage_total, itData.value)>std::make_tuple(damage, value)){
-      ret    = i.get();
-      damage = itData.damage_total;
-      value  = itData.value;
-      }
+    ret    = i.get();
+    damage = itData.damage_total;
+    value  = itData.value;
     }
   return ret;
   }
@@ -1494,10 +1804,66 @@ void Inventory::applyWeaponStats(Npc& owner, const Item &weapon, int sgn) {
 void Inventory::sortItems() const {
   if(sorted)
     return;
+  const size_t n = items.size();
+  if(n <= 1) {
+    sorted = true;
+    return;
+    }
+
+  const auto& invCatOrder = GameHost::inst().inventoryCategoryOrder();
+
+  struct SortEntry final {
+    int                   ord      = 0;
+    ItmFlags              mainFlag = ItmFlags::ITM_CAT_NONE;
+    int32_t               damage   = 0;
+    int32_t               value    = 0;
+    size_t                negClsId = 0;
+    uint64_t              uidRaw   = 0;
+    std::unique_ptr<Item> item;
+    };
+
+  auto fillAndSort = [&](SortEntry* entries) {
+    for(size_t i = 0; i < n; ++i) {
+      auto&         it   = *items[i];
+      const auto    mflg = it.mainFlag();
+      const int32_t val =
+          (mflg & (ItmFlags::ITM_CAT_FOOD | ItmFlags::ITM_CAT_POTION | ItmFlags::ITM_CAT_DOCS))
+              ? int32_t(0)
+              : it.cost();
+      entries[i].ord      = orderId(mflg, invCatOrder);
+      entries[i].mainFlag = mflg;
+      entries[i].damage   = it.handle().damage_total;
+      entries[i].value    = val;
+      entries[i].negClsId = size_t(0) - it.clsId();
+      entries[i].uidRaw   = it.uid().raw;
+      entries[i].item     = std::move(items[i]);
+      }
+    std::sort(entries, entries + n, [](const SortEntry& l, const SortEntry& r) noexcept {
+      if(l.ord != r.ord)
+        return l.ord < r.ord;
+      if(l.mainFlag != r.mainFlag)
+        return l.mainFlag < r.mainFlag;
+      if(l.damage != r.damage)
+        return l.damage > r.damage;
+      if(l.value != r.value)
+        return l.value > r.value;
+      if(l.negClsId != r.negClsId)
+        return l.negClsId < r.negClsId;
+      return l.uidRaw < r.uidRaw;
+      });
+    for(size_t i = 0; i < n; ++i)
+      items[i] = std::move(entries[i].item);
+    };
+
+  constexpr size_t StackCap = 64;
+  if(n <= StackCap) {
+    std::array<SortEntry, StackCap> stackBuf;
+    fillAndSort(stackBuf.data());
+    } else {
+    std::vector<SortEntry> heapBuf(n);
+    fillAndSort(heapBuf.data());
+    }
   sorted = true;
-  std::sort(items.begin(),items.end(),[](std::unique_ptr<Item>& l, std::unique_ptr<Item>& r){
-    return less(*l,*r);
-    });
   }
 
 bool Inventory::less(const Item &il, const Item &ir) {
@@ -1518,18 +1884,34 @@ bool Inventory::less(const Item &il, const Item &ir) {
     rV = ir.cost();
     }
 
-  return std::make_tuple(il.mainFlag(), -il.handle().damage_total, -lV, -il.clsId(), il.uid().raw)
-      <  std::make_tuple(ir.mainFlag(), -ir.handle().damage_total, -rV, -ir.clsId(), ir.uid().raw);
+  const ItmFlags lFlag = il.mainFlag();
+  const ItmFlags rFlag = ir.mainFlag();
+  if(lFlag != rFlag)
+    return lFlag < rFlag;
+  const int32_t lDmg = il.handle().damage_total;
+  const int32_t rDmg = ir.handle().damage_total;
+  if(lDmg != rDmg)
+    return lDmg > rDmg;
+  if(lV != rV)
+    return lV > rV;
+  const size_t lNegCls = size_t(0) - il.clsId();
+  const size_t rNegCls = size_t(0) - ir.clsId();
+  if(lNegCls != rNegCls)
+    return lNegCls < rNegCls;
+  return il.uid().raw < ir.uid().raw;
+  }
+
+int Inventory::orderId(ItmFlags mflg, const std::vector<ItmFlags>& invCatOrder) {
+  if(mflg == 0)
+    return int(invCatOrder.size());
+  for(size_t i = 0; i < invCatOrder.size(); ++i)
+    if(mflg & invCatOrder[i])
+      return int(i);
+  return int(invCatOrder.size());
   }
 
 int Inventory::orderId(const Item& i) {
-  auto& invCatOrder = GameHost::inst().inventoryCategoryOrder();
-  auto  mflg        = ItmFlags(i.mainFlag());
-
-  for(size_t i=0; i<invCatOrder.size(); ++i)
-    if(mflg!=0 && (mflg&invCatOrder[i]))
-      return int(i);
-  return int(invCatOrder.size());
+  return orderId(ItmFlags(i.mainFlag()), GameHost::inst().inventoryCategoryOrder());
   }
 
 uint8_t Inventory::slotId(Item *&slt) const {
