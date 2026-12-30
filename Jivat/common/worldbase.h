@@ -57,7 +57,7 @@ class WorldRegions final {
       bool requiresMine = false;
       std::vector<Tempest::Vec3> points;
       };
-    WorldRegions(std::string_view defaults,std::string_view connections,bool legacyAddon=false);
+    WorldRegions(std::string_view defaults,std::string_view connections);
     const Region& addonFrame() const { return island; }
     bool hasOcean() const { return !ocean.empty(); }
     bool overOcean(const Tempest::Vec3& global) const;
@@ -105,7 +105,7 @@ class WorldRegions final {
     asset::WorldMesh openRegion(const Region& active,const Region& other,ChunkTable& table,
                                 Tempest::Vec3& shift,PreparedWorld* prepared) const;
     std::vector<std::shared_ptr<WorldEntities::SceneEntry>> regionObjects(
-        const Region& active,const Region& other,WorldData::Data& local,Passages passages,
+        const Region& active,const Region& other,WorldData::Data& local,bool mine,
         const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms,
         WorldData::Data* rooms,PreparedWorld* prepared) const;
     Region island=addon();

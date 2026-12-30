@@ -93,7 +93,6 @@ static bool hasLocalView(GameSession& session) {
 
 namespace {
 struct WorldStreaming {
-  const char* flag=std::getenv("JIVAT_PHYSICS_STREAMING");
   const char* cell=std::getenv("JIVAT_TERRAIN_QUERY_CELL");
   NpcSimTiers::Mode tier=NpcSimTiers::mode();
   bool compatible=tier==NpcSimTiers::Mode::Auto || tier==NpcSimTiers::Mode::Physics;
@@ -101,7 +100,7 @@ struct WorldStreaming {
   bool canPair() const {
     return !Resources::isStandaloneMode() && !Resources::isHeadless() && !GameHost::inst().isBenchmarkMode() &&
            ChunkResidency::enabled() && worldCatalogueEnabled() && compatible &&
-           (!flag || std::string_view(flag)=="1") && (!cell || !*cell) && collisionMeshEnabled() &&
+           (!cell || !*cell) && collisionMeshEnabled() &&
            WorldRegions::installedPassages().oreTrail;
     }
   };
@@ -134,9 +133,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     asset::WorldMesh worldMesh;
     const auto* active=WorldRegions::find(wname);
     const WorldStreaming streaming;
-    const auto* flag=streaming.flag;
     const auto* cell=streaming.cell;
-    const bool compatible=streaming.compatible;
     const bool paired=allowPair && active && streaming.canPair();
     // Keep active and parked snapshots under the same name as regional-story.
     // Existing single-world saves retain their original directory-qualified path.
@@ -195,20 +192,15 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       const auto t = LoadProbe::now();
       WorldCollisionSource collision(chunks,clothBundle,worldMesh); // read and built only if the collision cache misses
       std::unique_ptr<DynamicWorld> ret;
-      const bool required=adjacent || (ChunkResidency::enabled() && flag && std::string_view(flag)=="1");
-      const bool automatic=!flag && (streamLandscape || serverPhysics) && compatible && world.physicsStreaming &&
-                           !Resources::isStandaloneMode() && collisionMeshEnabled();
-      if(required && !compatible)
-        throw std::runtime_error("physics streaming requires NPC simulation tier auto or physics");
-      if(required && cell && *cell)
-        throw std::runtime_error("cannot combine fixed terrain query bench and physics streaming");
       if(cell && *cell) {
         ret=TerrainQueries::createBench(*this,chunks,clothBundle,worldCloth.original,cell,probeInput);
         } else {
         ret=std::make_unique<DynamicWorld>(this,std::ref(collision),&worldCloth.original,nullptr);
         probeInput=collision.probe();
-        if(required || automatic)
-          TerrainQueries::startGame(*ret,chunks,clothBundle,required,probeInput,adjacent.get(),shift,addon.get(),addonShift);
+        const bool automatic=(streamLandscape || serverPhysics) && streaming.compatible &&
+                             world.physicsStreaming && collisionMeshEnabled();
+        if(adjacent || automatic)
+          TerrainQueries::startGame(*ret,chunks,clothBundle,adjacent!=nullptr,probeInput,adjacent.get(),shift,addon.get(),addonShift);
         }
       ret->setBulletTrace(ArrowTrace::hook());
       probePhysicsMs = LoadProbe::msSince(t);
@@ -941,8 +933,9 @@ void World::load(Serialize &fin) {
     };
   loadRooms(bsp);
   if(hasJoinedPass()) {
-    if(fin.setEntry("worlds/",wname,"/regional-rooms"))
-      loadRooms(neighbourBsp);
+    if(!fin.setEntry("worlds/",wname,"/regional-rooms"))
+      throw std::runtime_error("Missing regional rooms");
+    loadRooms(neighbourBsp);
     const auto saved=RegionalSave::read(fin,*WorldRegions::find(wname));
     if(saved.pair!=passages)
       throw std::runtime_error("Regional save does not match the loaded terrain pair");

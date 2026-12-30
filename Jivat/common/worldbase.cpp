@@ -158,21 +158,15 @@ static rapidjson::Document regionalData(const char* name,std::string_view defaul
   return data;
   }
 
-WorldRegions::WorldRegions(std::string_view defaults,std::string_view connections,bool legacyAddon) {
+WorldRegions::WorldRegions(std::string_view defaults,std::string_view connections) {
   if(Resources::isStandaloneMode())
     throw std::runtime_error("Shared regions require the Gothic II base");
   const auto links=regionalData("regional-routes.json",connections);
   if(!links.IsObject() || !links.HasMember("southWorld") || !links["southWorld"].IsString() ||
      !links.HasMember("routes") || !links["routes"].IsArray())
     throw std::runtime_error("Invalid regional boundary");
-  // Older pass overrides contain only the road geometry and boundary.
-  rapidjson::Document stock;
-  if(!links.HasMember("portals") || !links.HasMember("ocean"))
-    stock.Parse(connections.data(),connections.size());
-  // v2 slots store NPC and object heights in the pre-ocean coordinate frame.
-  const auto& water=links.HasMember("ocean") ? links : stock;
-  if(!legacyAddon && water.IsObject() && water.HasMember("ocean")) {
-    const auto& sea=water["ocean"];
+  if(links.HasMember("ocean")) {
+    const auto& sea=links["ocean"];
     if(!sea.IsObject() || !sea.HasMember("level") || !sea["level"].IsNumber() ||
        !sea.HasMember("addonLevel") || !sea["addonLevel"].IsNumber() ||
        !sea.HasMember("sheets") || !sea["sheets"].IsArray())
@@ -196,10 +190,9 @@ WorldRegions::WorldRegions(std::string_view defaults,std::string_view connection
     if(hasOcean())
       island.origin.y=level-sea["addonLevel"].GetFloat();
     }
-  const auto& policy=links.HasMember("portals") ? links : stock;
-  if(policy.IsObject() && policy.HasMember("portals")) {
-    if(!policy["portals"].IsArray()) throw std::runtime_error("Invalid regional portal list");
-    for(const auto& row:policy["portals"].GetArray()) {
+  if(links.HasMember("portals")) {
+    if(!links["portals"].IsArray()) throw std::runtime_error("Invalid regional portal list");
+    for(const auto& row:links["portals"].GetArray()) {
       for(const auto key:{"from","to","entry"})
         if(!row.IsObject() || !row.HasMember(key) || !row[key].IsString() || !row[key].GetStringLength())
           throw std::runtime_error("Invalid regional portal endpoint");
@@ -473,13 +466,12 @@ WorldRegions::Passages WorldRegions::passages(const ChunkTable& active,const Chu
   if(!a || !b)
     throw std::runtime_error("Regional terrain requires two cooked catalogues");
   const auto root=a->overrideDir.parent_path();
-  if(root.filename()!="oretrail" && b->overrideDir.parent_path().filename()!="oretrail")
-    return {};
+  if(root.filename()!="oretrail" || root!=b->overrideDir.parent_path())
+    throw std::runtime_error("Regional terrain requires one ore trail pair");
   if(find(a->source.world)==&regions[1])
     std::swap(a,b);
   const auto pair=readPair(root);
-  if(a->overrideDir.parent_path()!=b->overrideDir.parent_path() ||
-     a->indexSha256!=pair.indexes[0] || b->indexSha256!=pair.indexes[1])
+  if(a->indexSha256!=pair.indexes[0] || b->indexSha256!=pair.indexes[1])
     throw std::runtime_error("Ore trail catalogues do not match the cooked pair");
   return pair;
   }
@@ -541,23 +533,22 @@ std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::neighbourO
     const Region& active,WorldData::Data& local,Passages passages,
     const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms,
     WorldData::Data* rooms,PreparedWorld* prepared) const {
-  return regionObjects(active,neighbour(active),local,passages,catalogue,mechanisms,rooms,prepared);
+  return regionObjects(active,neighbour(active),local,passages.mine,catalogue,mechanisms,rooms,prepared);
   }
 
 std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::addonObjects(
     const Region& active,WorldData::Data& local,const WorldEntities::Catalogue& catalogue,
     WorldEntities::Mechanisms& mechanisms,WorldData::Data* rooms) const {
   if(!addonFits()) throw std::runtime_error("Missing or overlapping addon grid");
-  return regionObjects(active,island,local,{},catalogue,mechanisms,rooms,nullptr);
+  return regionObjects(active,island,local,false,catalogue,mechanisms,rooms,nullptr);
   }
 
 std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::regionObjects(
-    const Region& active,const Region& other,WorldData::Data& local,Passages passages,
+    const Region& active,const Region& other,WorldData::Data& local,bool mine,
     const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms,
     WorldData::Data* rooms,PreparedWorld* prepared) const {
   using namespace WorldEntities;
   const bool island=other.world==addon().world;
-  const bool joined=island || passages.oreTrail;
   const auto shift=other.origin-active.origin;
   const auto dir=Resources::worldBaseDir(other.world);
   const auto edits=Resources::worldOverrideDir(other.world);
@@ -576,7 +567,7 @@ std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::regionObje
   // from player starts, one-shot effects from ambience and external exits.
   auto definitions=readMechanisms(catalogue,manifest);
   std::unordered_set<std::string> selected;
-  if(joined) {
+  {
     const auto* entrance=island ? portal(regions[0].world,other.world) : nullptr;
     for(const auto& block:catalogue.blocks()) {
       if(block.kind!=Kind::Start && block.kind!=Kind::Sound) continue;
@@ -593,7 +584,7 @@ std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::regionObje
       }
     for(const auto& [key,record]:definitions)
       if(const auto& signal=record.signal; signal && signal->type==Signal::Level &&
-         (island || !replacesPortal(signal->destination,signal->name,signal->entrance,passages.mine)))
+         (island || !replacesPortal(signal->destination,signal->name,signal->entrance,mine)))
         selected.insert(key.path);
     }
   std::unordered_set<uint32_t> ids;
@@ -613,7 +604,7 @@ std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::regionObje
     if(!name.empty())
       name=std::string(other.world)+"/"+name;
     };
-  if(joined) {
+  {
     if(!data.waynet || !local.waynet)
       throw std::runtime_error("Regional navigation requires both waynets");
     auto& net=*local.waynet;
@@ -630,8 +621,8 @@ std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::regionObje
       net.points.push_back(wp);
       }
     net.edges.insert(net.edges.end(),data.waynet->edges.begin(),data.waynet->edges.end());
-    if(!island) connectPassages(net,active,passages.mine,routes,names);
-    Log::i("[region-stream] waypoints=",net.points.size()," edges=",net.edges.size()," mine=",passages.mine);
+    if(!island) connectPassages(net,active,mine,routes,names);
+    Log::i("[region-stream] waypoints=",net.points.size()," edges=",net.edges.size()," mine=",mine);
     }
   decltype(data.scene) objects;
   std::vector<uint32_t> parents(data.scene.size(),NoParent);
@@ -643,9 +634,9 @@ std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::regionObje
       throw std::runtime_error(row.placement.path+": invalid regional parent");
     row.parent=row.parent==NoParent ? NoParent : parents[row.parent];
     parents[i]=row.parent;
-    const bool event=joined && (row.role==Role::Emitter || row.role==Role::Camera ||
+    const bool event=row.role==Role::Emitter || row.role==Role::Camera ||
                      row.role==Role::Damage || row.role==Role::Quake ||
-                     (row.role>=Role::Control && row.role<=Role::Script) || selected.contains(row.placement.path));
+                     (row.role>=Role::Control && row.role<=Role::Script) || selected.contains(row.placement.path);
     if(!regionalObject(row) && !event) continue;
     // The old two-region layer handles use the high bit and both parities.
     // Allocate transient addon handles from the scene order, including layer rows.
@@ -936,6 +927,7 @@ WorldBaseResult tryStandaloneWorldData(WorldData::Data& world, asset::WorldMesh&
     result.triangles = loadedWorldTriangles(mesh, chunkTable);
     result.chunks    = manifest.chunks.size();
     worldMesh        = std::move(mesh);
+    data.physicsStreaming = manifest.physicsStreaming;
     world            = std::move(data);
     if(chunks != nullptr)
       *chunks = std::move(chunkTable);
