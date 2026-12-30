@@ -253,8 +253,10 @@ reclamation with the windowed game via `LoadProbe::reclaimPostLoadMemory` after 
 to disable trimming. Each trim emits `malloc_trim after world load:` with separate `peak_rss_mb`,
 `pre_rss_mb`, `post_rss_mb`, `uordblks_bytes`, `hblkhd_bytes`, and trim `ms` diagnostics; when
 `JIVAT_LOADPROBE=1` is set, `[loadprobe-malloc]` also records `uordblks_bytes`, `hblkhd_bytes`, and
-`peak_rss_mb` alongside `malloc_in_use_mb` and `malloc_allocated_mb`. Cold `NEWWORLD` and repeated
-reload RSS parity checks on real game assets remain tracked in #2744.
+`peak_rss_mb` alongside `malloc_in_use_mb` and `malloc_allocated_mb`. On the real
+game's worlds the trim keeps the process peak at 683–734 MiB over ten rounds of reloads, against 931–938 without
+it ([measurements](../../reports/engine/2026-12-20-world-components/implementation.md#195-startup)). Compare
+runs with a ready world cache only: the process that cooks it holds about 220 MiB more after the first load.
 
 ### Offscreen (`TEMPEST_OFFSCREEN`)
 
