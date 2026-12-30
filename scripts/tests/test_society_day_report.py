@@ -245,6 +245,7 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
     for name, options, expected in (
         ("default", [], "rotate"),
         ("current", ["--profile", "current"], "rotate"),
+        ("depleted", ["--profile", "experimental", "--depletion-work"], "rotate"),
         ("early", ["--profile", "experimental", "--meal-plan", "early"], "rotate"),
         ("v9", ["--profile", "experimental", "--meal-plan", "off"], "rotate"),
         ("v8", ["--profile", "experimental", "--export-policy", "v8"], "rotate"),
@@ -282,7 +283,9 @@ def test_village_reference_inputs(tmp_path, monkeypatch):
                 assert row.get("local_offers") == offer
                 if offer:
                     assert cmd[cmd.index("--local-offers") + 1] == offer
-                inherited = name in ("default", "current", "early", "v9", "v8", "inherit", "solo", "relay", "daily",
+                assert ("--depletion-work" in cmd) == (name == "depleted")
+                assert row.get("depletion_work") == ("True" if name == "depleted" else None)
+                inherited = name in ("depleted", "default", "current", "early", "v9", "v8", "inherit", "solo", "relay", "daily",
                                      "weekly", "rotate", "shelf", "history", "v3", "mentor", *policies, *offers)
                 skilled = name in ("skilled", "both") or (inherited and cmd[-1].name == "assigned")
                 assert ("--mentoring" in cmd) == (name in ("mentor", "both") and skilled)

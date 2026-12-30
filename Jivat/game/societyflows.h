@@ -226,7 +226,7 @@ class FlowReport {
         throw std::runtime_error("energy balance mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
       energy << day << ',' << i << ',' << e.reserve << ',' << e.minimum << ',' << e.spent << ',' << e.intake
              << ',' << e.overflow << ',' << e.unmet << ',' << e.last << ',' << e.lastMeal << ',' << e.maxGap
-             << ',' << e.lowSeconds << '\n';
+             << ',' << e.lowSeconds << ',' << int(e.depletion()) << ',' << e.depletionTicks << '\n';
       }
     }
 
@@ -593,7 +593,7 @@ class FlowReport {
         startEnergy(sim);
         energy.exceptions(std::ios::failbit | std::ios::badbit);
         energy.open(dir/"society-energy.csv",std::ios::binary);
-        energy << "day,npc,reserve,minimum,spent,intake,overflow,unmet,last,lastMeal,maxGap,lowSeconds\n";
+        energy << "day,npc,reserve,minimum,spent,intake,overflow,unmet,last,lastMeal,maxGap,lowSeconds,depletion,depletion_ticks\n";
         }
       if(w.config.social.strictEconomy)
         for(const auto& [shop,stock]:s.merchantFood)

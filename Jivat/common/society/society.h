@@ -894,6 +894,11 @@ struct Energy {
   static constexpr int64_t Scale=2880, Initial=16800*Scale, Capacity=33600*Scale;
   int64_t reserve=Initial, minimum=Initial, spent=0, intake=0, overflow=0, unmet=0;
   Time last=0, lastMeal=-1, maxGap=0, lowSeconds=0;
+  // Four ticks per empty second, one tick recovered per second above one reference day.
+  static constexpr Time LevelTicks=4*6*3600, MaxTicks=7*LevelTicks;
+  Time depletionTicks=0;
+  uint8_t workLevel=0; // lock the rate for the activity already under way
+  uint8_t depletion() const { return uint8_t(depletionTicks/LevelTicks); }
   };
 
 // The changing state: arrays by field (SoA), indices only, no pointers; capacities fixed by makeSim.
@@ -1399,6 +1404,7 @@ struct Sim {
   int64_t exportBudget=-1; // Village trial: the visiting buyer never replenishes this purse.
   bool fieldShift=false; // Village trial: the shop owns the output of a paid field hour.
   bool skilledShift=false;
+  bool depletionWork=false;
   bool mentoring=false;
   LocalOffers localOffers=LocalOffers::First;
   struct Renewal {

@@ -3004,6 +3004,15 @@ int main() {
               check(ss.careers[5].practice==1800 && !ss.careers[5].experience && !farm.flows[5].jobCoinIn,
                     "overlapping field intervals count once and remain distinct from cash settlement");
               if(skill==1) {
+                auto tired = farm;
+                tired.depletionWork = true;
+                Society::startEnergy(tired);
+                tired.s.energy[5].workLevel = 7;
+                tired.s.now += 1800;
+                Society::detail::socialOnNeedFilled(tired,5,field,1800);
+                check(tired.fieldWork.at({0,4})==189000+122850 && tired.flows[5].jobCoinIn==bid &&
+                      tired.s.social.careers[5].experience==1 && tired.s.social.privateJobs.empty(),
+                      "slower second half preserves the first half, pays and teaches the full shift");
                 auto split = farm;
                 split.s.social.fieldTargets[5] = 3;
                 split.s.now += 1800;
@@ -4034,6 +4043,26 @@ int main() {
           };
         runTo(farm,farm.s.now+1);
         Society::drainEvents(farm);
+        auto slower = farm;
+        Society::startEnergy(slower);
+        slower.depletionWork = true;
+        slower.s.energy[2].depletionTicks = Society::Energy::MaxTicks;
+        slower.s.energy[2].workLevel = 7;
+        visit(slower);
+        auto restored = Society::makeSim(wMage,cfg);
+        restored.depletionWork = true;
+        Society::deserialize(restored,Society::serialize(slower));
+        check(restored.s.energy.at(2).depletion()==7 && restored.s.energy[2].workLevel==7 &&
+              restored.s.social.fieldProgress.at(2).seconds==1365,
+              "save the reduced field credit and both depletion levels");
+        restored.s.now += 35*60;
+        visit(restored);
+        check(!restored.s.social.foodCargo[2] && restored.s.social.fieldProgress.at(2).seconds==2730,
+              "two slow visits retain progress below a lot");
+        restored.s.now += 35*60;
+        visit(restored);
+        check(restored.s.social.foodCargo[2]==1 && restored.s.social.fieldProgress.empty(),
+              "a third slow visit completes the interrupted lot");
         visit(farm);
         check(!ledger.foodCargo[2],"unfinished work must not create harvest");
         const auto saved = Society::serialize(farm);
@@ -5365,6 +5394,27 @@ int main() {
             balance(20*3600,2,false).reserve==late.reserve+1000*Energy::Scale &&
             balance(20*3600,1,true).spent==4800*Energy::Scale,
             "meal timing changes the minimum, quantity and activity change the balance");
+      // Rest costs 1800 kcal/day. Deliver equal portions at each day opening.
+      auto feeding = [&](int days, int portions, int recovery) {
+        auto probe = resumed;
+        auto& state = probe.s;
+        state.needState[5] = Society::NoState;
+        state.flags[5] = 0;
+        state.now = start;
+        for(int day=0; day<days+recovery; ++day) {
+          for(int i=0; i<(day<days ? portions : 3); ++i)
+            Society::consumeEnergy(probe,5);
+          state.now += Society::DaySeconds;
+          Society::updateEnergy(probe,5);
+          }
+        return state.energy[5];
+        };
+      check(feeding(25,2,0).depletionTicks==0 && feeding(10,0,0).depletion()==2 &&
+            feeding(21,1,0).depletionTicks==0 && feeding(22,1,0).depletion()==1,
+            "empty reserve needs sustained exposure despite daily small meals");
+      check(feeding(25,1,0).depletion()==7 && feeding(25,1,1).depletion()==6 &&
+            feeding(25,1,7).depletion()==0 && feeding(25,1,8).depletionTicks==0,
+            "regular replenishment restores capacity gradually");
       auto kitchen = resumed;
       kitchen.hearthKind = 0;
       auto& activity = *Society::chosenActivity(kitchen.s,5);
