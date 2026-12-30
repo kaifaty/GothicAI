@@ -82,6 +82,59 @@ MAX_SAID = 600  # characters of the scripts' lines of a dialog shown to the npc'
 Token = tuple[int, int, str | None, int]
 
 
+def _can_index(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and getattr(type(chronicle), "facts", None) is Chronicle.facts
+        and getattr(type(chronicle), "entries_since", None) is Chronicle.entries_since
+    )
+
+
+def _hashable(value: Any) -> bool:
+    try:
+        hash(value)
+        return True
+    except TypeError:
+        return False
+
+
+@dataclass
+class _VanillaIndex:
+    branch: str | None = None
+    seq: int = 0
+    quest_outcomes: set[Any] = field(default_factory=set)
+    unpaid_outcomes: set[Any] = field(default_factory=set)
+    vanilla_rewards: set[Any] = field(default_factory=set)
+    found_out_quest_npc: set[tuple[Any, Any]] = field(default_factory=set)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.quest_outcomes.clear()
+        self.unpaid_outcomes.clear()
+        self.vanilla_rewards.clear()
+        self.found_out_quest_npc.clear()
+
+    def ingest(self, fact: Fact) -> None:
+        kind = fact.get("fact")
+        if not isinstance(kind, str):
+            return
+        if kind == "quest_outcome":
+            q = fact.get("quest")
+            if _hashable(q):
+                self.quest_outcomes.add(q)
+                if fact.get("pay") == "none":
+                    self.unpaid_outcomes.add(q)
+        elif kind == "vanilla_reward":
+            q = fact.get("quest")
+            if _hashable(q):
+                self.vanilla_rewards.add(q)
+        elif kind == "found_out":
+            q, npc = fact.get("quest"), fact.get("npc")
+            if _hashable(q) and _hashable(npc):
+                self.found_out_quest_npc.add((q, npc))
+
+
 def _link_closed(link: Any) -> bool:
     closed = getattr(link, "closed", None)
     return bool(closed is not None and closed.is_set())
@@ -831,6 +884,57 @@ class VanillaQuests:
 
     all_tools: tuple[Tool, ...] = (ACCEPT_TOOL, CHECK_TOOL, EXPOSE_TOOL, GIVE_TOOL, AMEND_TOOL, DROP_TOOL)
 
+    def _sync_index(self) -> _VanillaIndex | None:
+        if not _can_index(self.chronicle):
+            return None
+        idx = getattr(self, "_index", None)
+        if idx is None:
+            idx = self._index = _VanillaIndex()
+        if idx.branch != self.chronicle.branch:
+            idx.reset(self.chronicle.branch)
+        branch, head, entries = self.chronicle.entries_since(idx.seq)
+        if branch != idx.branch or head < idx.seq:
+            idx.reset(branch)
+            branch, head, entries = self.chronicle.entries_since(0)
+            idx.branch = branch
+        if entries:
+            try:
+                for _, fact in entries:
+                    idx.ingest(fact)
+            except BaseException:
+                idx.reset(None)
+                raise
+        idx.seq = head
+        return idx
+
+    def _has_outcome(self, quest: Any, idx: _VanillaIndex | None = None) -> bool:
+        if idx is None:
+            idx = self._sync_index()
+        if idx is not None and _hashable(quest):
+            return quest in idx.quest_outcomes
+        return any(f.get("quest") == quest for f in self.chronicle.facts("quest_outcome"))
+
+    def _has_unpaid_outcome(self, quest: Any) -> bool:
+        if _hashable(quest) and (idx := self._sync_index()) is not None:
+            return quest in idx.unpaid_outcomes
+        return any(
+            f.get("quest") == quest and f.get("pay") == "none"
+            for f in self.chronicle.facts("quest_outcome")
+        )
+
+    def _has_vanilla_reward(self, quest: Any) -> bool:
+        if _hashable(quest) and (idx := self._sync_index()) is not None:
+            return quest in idx.vanilla_rewards
+        return any(f.get("quest") == quest for f in self.chronicle.facts("vanilla_reward"))
+
+    def _has_found_out(self, quest: Any, npc: Any) -> bool:
+        if _hashable(quest) and _hashable(npc) and (idx := self._sync_index()) is not None:
+            return (quest, npc) in idx.found_out_quest_npc
+        return any(
+            f.get("quest") == quest and f.get("npc") == npc
+            for f in self.chronicle.facts("found_out")
+        )
+
     def tools(self, npc: str) -> list[Tool]:
         if not self._active_sync():
             return []
@@ -844,10 +948,11 @@ class VanillaQuests:
         if self.starts.get(npc):
             tools.append(GIVE_TOOL)
         checking = [self.checking[npc]] if npc in self.checking else []
+        idx = self._sync_index()
         mutable = [
             o for o in [*offers, *checking]
             if o.asked and o.quest not in self.plot_vars
-            and not any(f.get("quest") == o.quest for f in self.chronicle.facts("quest_outcome"))
+            and not self._has_outcome(o.quest, idx)
         ]
         if any(o.claim.removable for o in mutable):
             tools.append(AMEND_TOOL)
@@ -884,9 +989,7 @@ class VanillaQuests:
         offers = self.offers.get(conv.npc, {})
         offer = checking if call.name == CHECK and checking is not None else offers.get(quest)
         if offer is None and call.name in (AMEND, DROP) and checking is not None:
-            if checking.quest == quest and not any(
-                f.get("quest") == quest for f in self.chronicle.facts("quest_outcome")
-            ):
+            if checking.quest == quest and not self._has_outcome(quest):
                 offer = checking
         if offer is None:
             return ToolOutcome("Rejected: you are not expecting the hero to complete that task.", "rejected")
@@ -1440,10 +1543,7 @@ class VanillaQuests:
             outcome_recorded = True
         finally:
             if pay == "none" and not outcome_recorded:
-                persisted = self.chronicle.branch is not None and any(
-                    f.get("quest") == offer.quest and f.get("pay") == "none"
-                    for f in self.chronicle.facts("quest_outcome")
-                )
+                persisted = self.chronicle.branch is not None and self._has_unpaid_outcome(offer.quest)
                 if not persisted:
                     self.unpaid.discard(offer.quest)
         if pay == "full":
@@ -1481,7 +1581,7 @@ class VanillaQuests:
                 or branch is None
                 or branch != self.chronicle.branch
                 or quest in self.unpaid
-                or any(f.get("quest") == quest for f in self.chronicle.facts("vanilla_reward"))
+                or self._has_vanilla_reward(quest)
             ):
                 return
             effects = [
@@ -1605,7 +1705,7 @@ class VanillaQuests:
                 await self._face(conv, target.npc)  # to see it, it looks that way
                 if not self._valid(token):
                     return "", False
-            if any(f.get("quest") == offer.quest for f in self.chronicle.facts("quest_outcome")):
+            if self._has_outcome(offer.quest):
                 return f"“{offer.title}” is already closed.", True
             self._apply_terms(offer)  # the giver may have changed the agreement while walking
             try:
@@ -1805,10 +1905,7 @@ class VanillaQuests:
                 unmasked is None
                 and not (
                     self.chronicle.branch == token[2]
-                    and any(
-                        f.get("quest") == t.quest and f.get("npc") == t.npc
-                        for f in self.chronicle.facts("found_out")
-                    )
+                    and self._has_found_out(t.quest, t.npc)
                 )
             ):
                 t.found_out = False
