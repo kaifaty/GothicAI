@@ -1,5 +1,7 @@
 ## Engine rendering, materials and lighting
 
+[Direct sunlight overlap and probe integration](../../reports/render-features/2026-12-30-gi-sun/README.md)
+
 [Probe visibility cost and async queue timing](../../reports/render-features/2026-12-30-gi-wait/README.md)
 
 [Light behind sealed partitions and the aperture control](../../reports/render-features/2026-12-29-gi-leaks/README.md)
