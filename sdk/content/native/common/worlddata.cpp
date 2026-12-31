@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <functional>
 #include <limits>
 #include <map>
@@ -928,61 +929,540 @@ void sameSource(const WorldChunkSource& a, const WorldChunkSource& b) {
   require(a.world==b.world && a.size==b.size && a.crc32==b.crc32,"source name, size or CRC32 differs");
   }
 
-double intersect(const Vec3& from,const Vec3& direction,const Triangle& triangle) {
-      struct Double3 {
-        double x,y,z;
-        explicit Double3(const Vec3& v):x(v.x),y(v.y),z(v.z) {}
-        Double3(double x,double y,double z):x(x),y(y),z(z) {}
-        Double3 operator-(const Double3& b) const { return {x-b.x,y-b.y,z-b.z}; }
-        double dot(const Double3& b) const { return x*b.x+y*b.y+z*b.z; }
-        Double3 cross(const Double3& b) const { return {y*b.z-z*b.y,z*b.x-x*b.z,x*b.y-y*b.x}; }
-        };
-      const Double3 start(from),ray(direction),a(triangle.point[0]),b(triangle.point[1]),c(triangle.point[2]);
-      const auto edge1=b-a,edge2=c-a,p=ray.cross(edge2);
-      const double determinant=edge1.dot(p);
-      if(std::abs(determinant)<1.e-9) return -1.;
-      const auto offset=start-a;
-      const double u=offset.dot(p)/determinant;
-      if(u<-.0000001 || u>1.0000001) return -1.;
-      const auto q=offset.cross(edge1);
-      const double v=ray.dot(q)/determinant;
-      if(v<-.0000001 || u+v>1.0000001) return -1.;
-      const double distance=edge2.dot(q)/determinant;
-      return distance>=0. ? distance : -1.;
+struct DVec3 {
+  double x, y, z;
+  constexpr DVec3() : x(0.), y(0.), z(0.) {}
+  explicit DVec3(const Vec3& v) : x(v.x), y(v.y), z(v.z) {}
+  constexpr DVec3(double x, double y, double z) : x(x), y(y), z(z) {}
+  constexpr DVec3 operator-(const DVec3& b) const { return {x - b.x, y - b.y, z - b.z}; }
+  constexpr double dot(const DVec3& b) const { return x * b.x + y * b.y + z * b.z; }
+  constexpr DVec3 cross(const DVec3& b) const {
+    return {y * b.z - z * b.y, z * b.x - x * b.z, x * b.y - y * b.x};
+    }
+  };
+
+// Three oblique rays avoid an edge or coincident portal changing the answer.
+// Widened from the exact float literals used by the legacy implementation for bit-identical math.
+constexpr std::array<DVec3, 3> kIndoorDirections = {{
+  {double(.371f), double(.529f), double(.763f)},
+  {double(-.683f), double(.413f), double(.601f)},
+  {double(.227f), double(.851f), double(-.473f)},
+}};
+constexpr std::array<DVec3, 3> kIndoorInvDirections = {{
+  {1. / double(.371f), 1. / double(.529f), 1. / double(.763f)},
+  {1. / double(-.683f), 1. / double(.413f), 1. / double(.601f)},
+  {1. / double(.227f), 1. / double(.851f), 1. / double(-.473f)},
+}};
+
+struct HitBuffer {
+  static constexpr size_t kInlineCap = 64;
+  std::array<double, kInlineCap> inlineHits;
+  std::vector<double> overflow;
+  size_t count = 0;
+
+  void clear() {
+    count = 0;
+    overflow.clear();
+    }
+
+  void push(double d) {
+    if(overflow.empty()) {
+      if(count < kInlineCap) {
+        inlineHits[count++] = d;
+        return;
+        }
+      overflow.reserve(kInlineCap * 2);
+      overflow.assign(inlineHits.begin(), inlineHits.end());
       }
+    overflow.push_back(d);
+    ++count;
+    }
+
+  size_t countUniqueCrossings() {
+    if(count == 0)
+      return 0;
+    if(count == 1)
+      return 1;
+    double* begin = overflow.empty() ? inlineHits.data() : overflow.data();
+    double* end = begin + count;
+    std::sort(begin, end);
+    size_t crossings = 0;
+    double previous = -1.;
+    for(const double* it = begin; it != end; ++it) {
+      const double distance = *it;
+      if(previous < 0. || distance - previous > .01)
+        ++crossings;
+      previous = distance;
+      }
+    return crossings;
+    }
+  };
+
+double intersectPoints(const DVec3& start, const DVec3& ray,
+                       const Vec3& p0, const Vec3& p1, const Vec3& p2) {
+  const DVec3 a(p0), b(p1), c(p2);
+  const auto edge1 = b - a, edge2 = c - a, p = ray.cross(edge2);
+  const double determinant = edge1.dot(p);
+  if(!(std::abs(determinant) >= 1.e-9))
+    return -1.;
+  const auto offset = start - a;
+  const double u = offset.dot(p) / determinant;
+  if(u < -.0000001 || u > 1.0000001)
+    return -1.;
+  const auto q = offset.cross(edge1);
+  const double v = ray.dot(q) / determinant;
+  if(v < -.0000001 || u + v > 1.0000001)
+    return -1.;
+  const double distance = edge2.dot(q) / determinant;
+  return distance >= 0. ? distance : -1.;
+  }
+
+struct BuildBox {
+  double minX, minY, minZ;
+  double maxX, maxY, maxZ;
+  double cx, cy, cz;
+  uint32_t origIdx;
+  };
+
+template<class NodeT>
+void buildBvhSubtree(std::vector<NodeT>& nodes,
+                     uint32_t nodeIdx,
+                     std::vector<BuildBox>& items,
+                     size_t begin,
+                     size_t end,
+                     size_t leafLimit,
+                     uint32_t basePrimOffset) {
+  double minX = items[begin].minX, minY = items[begin].minY, minZ = items[begin].minZ;
+  double maxX = items[begin].maxX, maxY = items[begin].maxY, maxZ = items[begin].maxZ;
+  double cMinX = items[begin].cx, cMinY = items[begin].cy, cMinZ = items[begin].cz;
+  double cMaxX = cMinX, cMaxY = cMinY, cMaxZ = cMinZ;
+  for(size_t i = begin + 1; i < end; ++i) {
+    const auto& it = items[i];
+    if(it.minX < minX) minX = it.minX;
+    if(it.minY < minY) minY = it.minY;
+    if(it.minZ < minZ) minZ = it.minZ;
+    if(it.maxX > maxX) maxX = it.maxX;
+    if(it.maxY > maxY) maxY = it.maxY;
+    if(it.maxZ > maxZ) maxZ = it.maxZ;
+    if(it.cx < cMinX) cMinX = it.cx;
+    if(it.cy < cMinY) cMinY = it.cy;
+    if(it.cz < cMinZ) cMinZ = it.cz;
+    if(it.cx > cMaxX) cMaxX = it.cx;
+    if(it.cy > cMaxY) cMaxY = it.cy;
+    if(it.cz > cMaxZ) cMaxZ = it.cz;
+    }
+
+  const size_t count = end - begin;
+  if(count <= leafLimit) {
+    auto& n = nodes[nodeIdx];
+    n.minX = minX; n.minY = minY; n.minZ = minZ;
+    n.maxX = maxX; n.maxY = maxY; n.maxZ = maxZ;
+    n.first = basePrimOffset + static_cast<uint32_t>(begin);
+    n.count = static_cast<uint32_t>(count);
+    return;
+    }
+
+  const double extX = cMaxX - cMinX;
+  const double extY = cMaxY - cMinY;
+  const double extZ = cMaxZ - cMinZ;
+  const size_t mid = begin + count / 2;
+  if(extX >= extY && extX >= extZ) {
+    std::nth_element(items.begin() + std::ptrdiff_t(begin), items.begin() + std::ptrdiff_t(mid),
+                     items.begin() + std::ptrdiff_t(end),
+                     [](const BuildBox& a, const BuildBox& b) { return a.cx < b.cx; });
+    } else if(extY >= extZ) {
+    std::nth_element(items.begin() + std::ptrdiff_t(begin), items.begin() + std::ptrdiff_t(mid),
+                     items.begin() + std::ptrdiff_t(end),
+                     [](const BuildBox& a, const BuildBox& b) { return a.cy < b.cy; });
+    } else {
+    std::nth_element(items.begin() + std::ptrdiff_t(begin), items.begin() + std::ptrdiff_t(mid),
+                     items.begin() + std::ptrdiff_t(end),
+                     [](const BuildBox& a, const BuildBox& b) { return a.cz < b.cz; });
+    }
+
+  const uint32_t leftIdx = static_cast<uint32_t>(nodes.size());
+  nodes.emplace_back();
+  nodes.emplace_back();
+  {
+    auto& n = nodes[nodeIdx];
+    n.minX = minX; n.minY = minY; n.minZ = minZ;
+    n.maxX = maxX; n.maxY = maxY; n.maxZ = maxZ;
+    n.first = leftIdx;
+    n.count = 0;
+  }
+  buildBvhSubtree(nodes, leftIdx,     items, begin, mid, leafLimit, basePrimOffset);
+  buildBvhSubtree(nodes, leftIdx + 1, items, mid,   end, leafLimit, basePrimOffset);
+  }
+
+template<class NodeT>
+inline bool rayIntersectsNode(const DVec3& start, const DVec3& invDir, const NodeT& n) {
+  const double tx0 = (n.minX - start.x) * invDir.x;
+  const double tx1 = (n.maxX - start.x) * invDir.x;
+  const double ty0 = (n.minY - start.y) * invDir.y;
+  const double ty1 = (n.maxY - start.y) * invDir.y;
+  const double tz0 = (n.minZ - start.z) * invDir.z;
+  const double tz1 = (n.maxZ - start.z) * invDir.z;
+  const double tMin = std::max(std::max(std::min(tx0, tx1), std::min(ty0, ty1)), std::min(tz0, tz1));
+  const double tMax = std::min(std::min(std::max(tx0, tx1), std::max(ty0, ty1)), std::max(tz0, tz1));
+  const double tTol = 1.e-5 + 1.e-9 * std::max(std::abs(tMin), std::abs(tMax));
+  return tMax >= -tTol && tMin <= tMax + tTol;
+  }
+
+inline bool isFiniteVec(const Vec3& v) {
+  return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+  }
 
 } // namespace
 
-bool isIndoor(asset::BspTreeType mode, const std::vector<Room>& rooms, const asset::Vec3& point) {
-      if(mode==BspTreeType::INDOOR) return true;
-      for(const auto& room:rooms) {
-        if(point.x<room.min.x || point.x>room.max.x ||
-           point.y<room.min.y || point.y>room.max.y ||
-           point.z<room.min.z || point.z>room.max.z) continue;
-        // Three oblique rays avoid an edge or coincident portal changing the
-        // answer. Coincident intersections count once, including back faces.
-        const std::array<Vec3,3> directions={Vec3(.371f,.529f,.763f),
-                                                   Vec3(-.683f,.413f,.601f),
-                                                   Vec3(.227f,.851f,-.473f)};
-        unsigned inside=0;
-        for(const auto& direction:directions) {
-          std::vector<double> intersections;
-          for(const auto& triangle:room.triangles) {
-            const double distance=intersect(point,direction,triangle);
-            if(distance>=0.) intersections.push_back(distance);
-            }
-          std::sort(intersections.begin(),intersections.end());
-          size_t crossings=0;
-          double previous=-1.;
-          for(const auto distance:intersections) {
-            if(previous<0. || distance-previous>.01) ++crossings;
-            previous=distance;
-            }
-          inside+=crossings%2;
+RoomVolumes::RoomVolumes(asset::BspTreeType mode, const std::vector<Room>& volumes) {
+  reset(mode, volumes);
+  }
+
+size_t RoomVolumes::memoryBytes() const noexcept {
+  size_t bytes = sizeof(*this);
+  bytes += rooms.capacity() * sizeof(IndexedRoom);
+  bytes += unboundedRooms.capacity() * sizeof(IndexedRoom);
+  bytes += roomBvh.capacity() * sizeof(BvhNode);
+  bytes += triGeom.capacity() * sizeof(TriGeom);
+  for(const auto& tr : triRay)
+    bytes += tr.capacity() * sizeof(TriRay);
+  bytes += triBvh.capacity() * sizeof(BvhNode);
+  return bytes;
+  }
+
+void RoomVolumes::reset(asset::BspTreeType mode, const std::vector<Room>& volumes) {
+  indoorWorld = mode == BspTreeType::INDOOR;
+  hasRooms = false;
+  worldMin = {};
+  worldMax = {};
+  rooms.clear();
+  unboundedRooms.clear();
+  roomBvh.clear();
+  triGeom.clear();
+  for(auto& tr : triRay) tr.clear();
+  triBvh.clear();
+  if(indoorWorld || volumes.empty())
+    return;
+
+  constexpr size_t kRoomLeafLimit = 4;
+  constexpr size_t kTriLinearThreshold = 16;
+  constexpr size_t kTriLeafLimit = 8;
+
+  size_t candidateRooms = 0;
+  size_t totalTris = 0;
+  size_t totalBvhTris = 0;
+  size_t maxRoomTris = 0;
+  for(const auto& room : volumes) {
+    if(room.triangles.empty())
+      continue;
+    // Note: '>' is false for NaN, so NaN bounds follow legacy semantics (kept via unboundedRooms).
+    if(room.min.x > room.max.x || room.min.y > room.max.y || room.min.z > room.max.z)
+      continue;
+    ++candidateRooms;
+    const size_t n = room.triangles.size();
+    totalTris += n;
+    if(n > kTriLinearThreshold)
+      totalBvhTris += n;
+    if(n > maxRoomTris)
+      maxRoomTris = n;
+    }
+  if(candidateRooms == 0)
+    return;
+
+  triGeom.reserve(totalTris);
+  for(auto& tr : triRay) tr.reserve(totalTris);
+  if(totalBvhTris > 0)
+    triBvh.reserve(totalBvhTris);
+
+  std::vector<TriGeom> tmpGeom;
+  std::array<std::vector<TriRay>, 2> tmpRay;
+  std::vector<BuildBox> triBoxes;
+  tmpGeom.reserve(maxRoomTris);
+  for(auto& tr : tmpRay) tr.reserve(maxRoomTris);
+  triBoxes.reserve(maxRoomTris);
+  std::vector<IndexedRoom> rawRooms;
+  rawRooms.reserve(candidateRooms);
+
+  for(const auto& room : volumes) {
+    if(room.triangles.empty())
+      continue;
+    if(room.min.x > room.max.x || room.min.y > room.max.y || room.min.z > room.max.z)
+      continue;
+
+    tmpGeom.clear();
+    for(auto& tr : tmpRay) tr.clear();
+    triBoxes.clear();
+
+    for(const auto& triangle : room.triangles) {
+      if(!isFiniteVec(triangle.point[0]) || !isFiniteVec(triangle.point[1]) || !isFiniteVec(triangle.point[2]))
+        continue;
+      const DVec3 a(triangle.point[0]), b(triangle.point[1]), c(triangle.point[2]);
+      const DVec3 edge1 = b - a, edge2 = c - a;
+      std::array<TriRay, 2> prepared {};
+      bool anyValidRay = false;
+      for(size_t r = 0; r < 3; ++r) {
+        const DVec3 p = kIndoorDirections[r].cross(edge2);
+        const double det = edge1.dot(p);
+        if(std::abs(det) >= 1.e-9 && std::isfinite(det)) {
+          if(r < 2)
+            prepared[r] = {p.x, p.y, p.z, det};
+          anyValidRay = true;
           }
-        if(inside>=2) return true;
         }
-      return false;
+      if(!anyValidRay)
+        continue;
+
+      const uint32_t localIdx = static_cast<uint32_t>(tmpGeom.size());
+      tmpGeom.push_back({triangle.point[0], triangle.point[1], triangle.point[2]});
+      for(size_t r = 0; r < 2; ++r)
+        tmpRay[r].push_back(prepared[r]);
+
+      const double tMinX = std::min(std::min(a.x, b.x), c.x);
+      const double tMinY = std::min(std::min(a.y, b.y), c.y);
+      const double tMinZ = std::min(std::min(a.z, b.z), c.z);
+      const double tMaxX = std::max(std::max(a.x, b.x), c.x);
+      const double tMaxY = std::max(std::max(a.y, b.y), c.y);
+      const double tMaxZ = std::max(std::max(a.z, b.z), c.z);
+      // Conservative pad covers Möller–Trumbore's 1e-7 barycentric tolerance and large-coordinate rounding.
+      const double padX = 1.e-3 + 1.e-5 * (tMaxX - tMinX) + 1.e-7 * std::max(std::abs(tMinX), std::abs(tMaxX));
+      const double padY = 1.e-3 + 1.e-5 * (tMaxY - tMinY) + 1.e-7 * std::max(std::abs(tMinY), std::abs(tMaxY));
+      const double padZ = 1.e-3 + 1.e-5 * (tMaxZ - tMinZ) + 1.e-7 * std::max(std::abs(tMinZ), std::abs(tMaxZ));
+      triBoxes.push_back({
+        tMinX - padX, tMinY - padY, tMinZ - padZ,
+        tMaxX + padX, tMaxY + padY, tMaxZ + padZ,
+        0.5 * (tMinX + tMaxX), 0.5 * (tMinY + tMaxY), 0.5 * (tMinZ + tMaxZ),
+        localIdx
+      });
+      }
+
+    if(tmpGeom.empty())
+      continue;
+
+    const uint32_t triBegin = static_cast<uint32_t>(triGeom.size());
+    const uint32_t triCount = static_cast<uint32_t>(tmpGeom.size());
+    uint32_t bvhRoot = UINT32_MAX;
+    if(tmpGeom.size() > kTriLinearThreshold) {
+      bvhRoot = static_cast<uint32_t>(triBvh.size());
+      triBvh.emplace_back();
+      buildBvhSubtree(triBvh, bvhRoot, triBoxes, 0, triBoxes.size(), kTriLeafLimit, triBegin);
+      for(const auto& box : triBoxes) {
+        triGeom.push_back(tmpGeom[box.origIdx]);
+        for(size_t r = 0; r < 2; ++r)
+          triRay[r].push_back(tmpRay[r][box.origIdx]);
+        }
+      } else {
+      for(size_t i = 0; i < tmpGeom.size(); ++i) {
+        triGeom.push_back(tmpGeom[i]);
+        for(size_t r = 0; r < 2; ++r)
+          triRay[r].push_back(tmpRay[r][i]);
+        }
+      }
+
+    const IndexedRoom indexed{room.min, room.max, triBegin, triCount, bvhRoot};
+    if(!isFiniteVec(room.min) || !isFiniteVec(room.max)) {
+      unboundedRooms.push_back(indexed);
+      continue;
+      }
+
+    if(!hasRooms) {
+      worldMin = room.min;
+      worldMax = room.max;
+      hasRooms = true;
+      } else {
+      if(room.min.x < worldMin.x) worldMin.x = room.min.x;
+      if(room.min.y < worldMin.y) worldMin.y = room.min.y;
+      if(room.min.z < worldMin.z) worldMin.z = room.min.z;
+      if(room.max.x > worldMax.x) worldMax.x = room.max.x;
+      if(room.max.y > worldMax.y) worldMax.y = room.max.y;
+      if(room.max.z > worldMax.z) worldMax.z = room.max.z;
+      }
+
+    rawRooms.push_back(indexed);
+    }
+
+  if(rawRooms.empty())
+    return;
+
+  if(rawRooms.size() <= kRoomLeafLimit) {
+    rooms = std::move(rawRooms);
+    return;
+    }
+
+  std::vector<BuildBox> roomBoxes;
+  roomBoxes.reserve(rawRooms.size());
+  for(size_t i = 0; i < rawRooms.size(); ++i) {
+    const auto& rm = rawRooms[i];
+    const double minX = rm.min.x, minY = rm.min.y, minZ = rm.min.z;
+    const double maxX = rm.max.x, maxY = rm.max.y, maxZ = rm.max.z;
+    roomBoxes.push_back({
+      minX, minY, minZ, maxX, maxY, maxZ,
+      0.5 * (minX + maxX), 0.5 * (minY + maxY), 0.5 * (minZ + maxZ),
+      static_cast<uint32_t>(i)
+    });
+    }
+  roomBvh.reserve(2 * rawRooms.size());
+  roomBvh.emplace_back();
+  buildBvhSubtree(roomBvh, 0, roomBoxes, 0, roomBoxes.size(), kRoomLeafLimit, 0);
+  rooms.reserve(roomBoxes.size());
+  for(const auto& box : roomBoxes)
+    rooms.push_back(rawRooms[box.origIdx]);
+  }
+
+bool RoomVolumes::testRoom(const IndexedRoom& room, const asset::Vec3& point) const {
+  // Exact legacy `<`/`>` check preserves NaN/Inf room-bound semantics on finite points.
+  if(point.x < room.min.x || point.x > room.max.x ||
+     point.y < room.min.y || point.y > room.max.y ||
+     point.z < room.min.z || point.z > room.max.z)
+    return false;
+
+  const DVec3 start(point);
+  HitBuffer hits;
+  unsigned inside = 0;
+  for(size_t r = 0; r < 3; ++r) {
+    if(r == 2 && inside != 1)
+      break;
+    hits.clear();
+    const DVec3 ray = kIndoorDirections[r];
+
+    auto testRange = [&](uint32_t first, uint32_t count) {
+      const uint32_t end = first + count;
+      if(r < 2) {
+        const auto& rays = triRay[r];
+        for(uint32_t i = first; i < end; ++i) {
+          const auto& tr = rays[i];
+          if(tr.determinant == 0.)
+            continue;
+          const auto& tg = triGeom[i];
+          const DVec3 a(tg.a);
+          const DVec3 offset = start - a;
+          const double u = (offset.x * tr.px + offset.y * tr.py + offset.z * tr.pz) / tr.determinant;
+          if(u < -.0000001 || u > 1.0000001)
+            continue;
+          const DVec3 edge1 = DVec3(tg.b) - a;
+          const DVec3 q = offset.cross(edge1);
+          const double v = ray.dot(q) / tr.determinant;
+          if(v < -.0000001 || u + v > 1.0000001)
+            continue;
+          const DVec3 edge2 = DVec3(tg.c) - a;
+          const double distance = edge2.dot(q) / tr.determinant;
+          if(distance >= 0.)
+            hits.push(distance);
+          }
+        } else {
+        for(uint32_t i = first; i < end; ++i) {
+          const auto& tg = triGeom[i];
+          const double distance = intersectPoints(start, ray, tg.a, tg.b, tg.c);
+          if(distance >= 0.)
+            hits.push(distance);
+          }
+        }
+      };
+
+    if(room.bvhRoot == UINT32_MAX) {
+      testRange(room.triBegin, room.triCount);
+      } else {
+      const DVec3 invDir = kIndoorInvDirections[r];
+      uint32_t stack[64];
+      uint32_t sp = 0;
+      stack[sp++] = room.bvhRoot;
+      while(sp > 0) {
+        const auto& node = triBvh[stack[--sp]];
+        if(!rayIntersectsNode(start, invDir, node))
+          continue;
+        if(node.count != 0) {
+          testRange(node.first, node.count);
+          } else {
+          stack[sp++] = node.first;
+          stack[sp++] = node.first + 1;
+          }
+        }
+      }
+
+    inside += static_cast<unsigned>(hits.countUniqueCrossings() & size_t(1));
+    if(inside >= 2)
+      return true;
+    }
+  return false;
+  }
+
+bool RoomVolumes::isIndoor(const asset::Vec3& point) const {
+  if(indoorWorld)
+    return true;
+  if(!isFiniteVec(point))
+    return false;
+
+  if(hasRooms &&
+     point.x >= worldMin.x && point.x <= worldMax.x &&
+     point.y >= worldMin.y && point.y <= worldMax.y &&
+     point.z >= worldMin.z && point.z <= worldMax.z) {
+    if(roomBvh.empty()) {
+      for(const auto& room : rooms) {
+        if(testRoom(room, point))
+          return true;
+        }
+      } else {
+      const double px = point.x, py = point.y, pz = point.z;
+      uint32_t stack[64];
+      uint32_t sp = 0;
+      stack[sp++] = 0;
+      while(sp > 0) {
+        const auto& node = roomBvh[stack[--sp]];
+        if(px < node.minX || px > node.maxX ||
+           py < node.minY || py > node.maxY ||
+           pz < node.minZ || pz > node.maxZ)
+          continue;
+        if(node.count != 0) {
+          const uint32_t end = node.first + node.count;
+          for(uint32_t i = node.first; i < end; ++i) {
+            if(testRoom(rooms[i], point))
+              return true;
+            }
+          } else {
+          stack[sp++] = node.first;
+          stack[sp++] = node.first + 1;
+          }
+        }
+      }
+    }
+
+  for(const auto& room : unboundedRooms) {
+    if(testRoom(room, point))
+      return true;
+    }
+  return false;
+  }
+
+bool isIndoor(asset::BspTreeType mode, const std::vector<Room>& rooms, const asset::Vec3& point) {
+  if(mode == BspTreeType::INDOOR)
+    return true;
+  if(!isFiniteVec(point))
+    return false;
+  const DVec3 start(point);
+  HitBuffer hits;
+  for(const auto& room : rooms) {
+    if(room.triangles.empty())
+      continue;
+    if(point.x < room.min.x || point.x > room.max.x ||
+       point.y < room.min.y || point.y > room.max.y ||
+       point.z < room.min.z || point.z > room.max.z)
+      continue;
+    unsigned inside = 0;
+    for(size_t r = 0; r < 3; ++r) {
+      if(r == 2 && inside != 1)
+        break;
+      hits.clear();
+      const DVec3 ray = kIndoorDirections[r];
+      for(const auto& triangle : room.triangles) {
+        const double distance = intersectPoints(start, ray, triangle.point[0], triangle.point[1], triangle.point[2]);
+        if(distance >= 0.)
+          hits.push(distance);
+        }
+      inside += static_cast<unsigned>(hits.countUniqueCrossings() & size_t(1));
+      if(inside >= 2)
+        return true;
+      }
+    }
+  return false;
   }
 
 namespace {
@@ -1231,11 +1711,12 @@ std::string compare(const Data& a, const Data& b) {
     const auto& bounds=a.bsp.nodes.empty() ? a.bbox : a.bsp.nodes.front().bbox;
     const auto nx=uint64_t(std::ceil(double(bounds.max.x-bounds.min.x)/400.));
     const auto nz=uint64_t(std::ceil(double(bounds.max.z-bounds.min.z)/400.));
+    const RoomVolumes volumesA(a.bsp.mode,a.rooms),volumesB(b.bsp.mode,b.rooms);
     for(uint64_t x=0;x<=nx;++x) for(uint64_t z=0;z<=nz;++z) for(unsigned h=0;h<3;++h) {
       const Vec3 p{bounds.min.x+(bounds.max.x-bounds.min.x)*float(double(x)/double(std::max(uint64_t(1),nx))),
                    bounds.min.y+(bounds.max.y-bounds.min.y)*float(h+1)/4.f,
                    bounds.min.z+(bounds.max.z-bounds.min.z)*float(double(z)/double(std::max(uint64_t(1),nz)))};
-      const auto expected=isIndoor(a.bsp.mode,a.rooms,p),actual=isIndoor(b.bsp.mode,b.rooms,p);
+      const auto expected=volumesA.isIndoor(p),actual=volumesB.isIndoor(p);
       require(expected==actual,"isIndoor at "+floatJson(p.x)+","+floatJson(p.y)+","+floatJson(p.z)+
               ": expected "+std::to_string(expected)+", actual "+std::to_string(actual));
       }

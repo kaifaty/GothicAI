@@ -17,6 +17,57 @@ inline uint32_t currentMinute(const Sim& sim) noexcept {
 
 } // namespace
 
+// Only value an existing offer. Daily spoilage protects the first two personal
+// portions, so buying a pair from empty needs no prediction of seller stock.
+bool canPackForShift(Sim& sim, uint32_t npc, const Option& o) {
+  const auto& w = *sim.world;
+  const auto& s = sim.s;
+  const auto& ss = s.social;
+  const auto food = w.socialIdx.needFood;
+  if(o.point==NoPoint || ss.foodStock[npc] || ss.gold[npc]<-o.goldDelta ||
+     w.config.social.foodLifetime || food>=needCount(w) || npc>=s.energy.size())
+    return false;
+  const auto level = needLevel(sim,npc,food);
+  const auto critical = w.config.needs.critical[food];
+  if(level<=critical)
+    return false;
+
+  Time start = 0, duration = 0;
+  uint32_t post = sim.counter.point;
+  const auto group = ss.dutyGroupOf[npc];
+  if(group!=NoDutyGroup) {
+    if(isOnDutyShift(sim,npc,s.now))
+      return false;
+    duration = Time(ss.dutyGroups[group].shiftHours)*3600;
+    const auto opening = 6*3600+ss.dutyPhase[npc]*duration;
+    start = s.now+((opening-s.now)%DaySeconds+DaySeconds)%DaySeconds;
+    const auto entry = entryAt(w,npc,start);
+    if(entry==NoEntry)
+      return false;
+    post = w.routines.point[w.entryIndex(npc,entry)];
+    } else if(npc==sim.counter.shop) {
+    start = s.now/DaySeconds*DaySeconds+8*3600;
+    duration = 10*3600;
+    } else if(npc==sim.counter.relief && sim.counter.reserved) {
+    start = sim.counter.opening;
+    duration = 4*3600;
+    } else {
+    return false;
+    }
+  const auto lead = start-s.now;
+  if(lead<=0 || lead>4*3600 || post==NoPoint || o.travel+120>lead)
+    return false;
+  const auto cm = sim.pathLength(o.point,post);
+  if(cm<0)
+    return false;
+  const auto walk = o.travel+travelSeconds(cm,npcWalkSpeed(sim,npc),w.clockRate);
+  if(walk+120>lead)
+    return false;
+  // Until release, estimate walking, quiet waiting, then guard or counter work.
+  const auto cost = walk*160+(lead-walk)*60+duration*(group!=NoDutyGroup ? 70 : 110);
+  return level-double(lead+duration)*needDecay(sim,npc,food)<=critical || s.energy[npc].reserve<cost;
+  }
+
 double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const double* levels, size_t nNeeds,
                          const double* decay) {
   const auto& w   = *sim.world;
@@ -129,7 +180,9 @@ double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const do
       }
     case SocialAction::TradeBuyFood: {
       const double lowStock = ss.foodStock[npc]==0 ? 0.42 : ss.foodStock[npc]==1 ? 0.14 : -0.10;
-      return lowStock + (1.0-curFood)*0.25 - 0.03*double(greed) - repPen - walkPen;
+      const double prep = sim.packMeals && o.packForShift ?
+                          1.0/(1.0+double(o.travel)/3600.0-double(o.goldDelta)/std::max(1,int(ss.gold[npc]))) : 0.0;
+      return prep + lowStock + (1.0-curFood)*0.25 - 0.03*double(greed) - repPen - walkPen;
       }
     case SocialAction::TradeSellGoods: {
       if(o.payloadSlot==DeliverJob)

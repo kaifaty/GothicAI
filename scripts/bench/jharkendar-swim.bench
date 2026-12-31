@@ -1,0 +1,23 @@
+# @world NEWWORLD.ZEN
+# Start in the native sea off Khorinis. Only the initial setup moves the hero.
+seed 73029
+set time 12 0
+cam game
+release all
+goto pos 0 -615 67000
+wait 2400
+streaming wait 60000
+world-check NEWWORLD.ZEN
+face pos 0 96000
+press forward
+world-check swim 0 96000
+world-check swim 60000 96000
+world-check swim 120000 96000
+world-check swim 158000 96000
+world-check swim 173000 70000
+world-check swim 173000 54500
+release forward
+wait 800
+streaming wait 60000
+world-check ADDONWORLD.ZEN joined
+stop

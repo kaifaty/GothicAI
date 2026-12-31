@@ -88,26 +88,69 @@ void pickCamAngle(const CameraContext& ctx,World& w, const Npc& pl) {
   ctx.camera.camAngle = best;
   }
 
-void lookFrom(const CameraContext& ctx,const Vec3& org, const Vec3& tgt) {
+static void setPose(const CameraContext& ctx,const Vec3& org,const Vec3& target,const PointF& angles) {
   auto c = Gothic::inst().camera();
   if(c==nullptr)
     return;
-  const Vec3  d   = tgt-org;
-  const float lxz = std::sqrt(d.x*d.x+d.z*d.z);
-  const float yaw = std::atan2(d.z,d.x)*180.f/float(M_PI);
-  const float pit = std::atan2(d.y,lxz)*180.f/float(M_PI);
   c->setMarvinMode(Camera::M_Freeze);
+  if(c->zFar()>Camera::DefaultFarClip)
+    c->setNearClip(std::clamp((org.y-target.y)*0.01f,10.f,3000.f));
   c->setPosition(org);
-  if(const auto* w = Gothic::inst().world())
-    c->setInWater(w->physic()->waterRay(org,0.f).hasCol);
-  c->setSpin(PointF(-pit,yaw));
-  c->setAngles(PointF(-pit,yaw));
+  if(const auto* w = Gothic::inst().world()) {
+    // An aerial shot can leave the player's prepared collision window.
+    const auto* physics = w->physic();
+    c->setInWater(physics->terrainReady(org,org) && physics->waterRay(org,0.f).hasCol);
+    }
+  c->setSpin(angles);
+  c->setAngles(angles);
   if(ctx.camera.cutPending) {
     c->markCut();
     ctx.camera.cutPending = false;
     }
   ctx.camera.camPos = org;
-  ctx.camera.camHeldAngles = PointF(-pit,yaw);
+  ctx.camera.camHeldAngles = angles;
+  }
+
+static PointF viewAngles(const Vec3& d) {
+  const float lxz = std::sqrt(d.x*d.x+d.z*d.z);
+  const float yaw = std::atan2(d.z,d.x)*180.f/float(M_PI);
+  const float pit = std::atan2(d.y,lxz)*180.f/float(M_PI);
+  return PointF(-pit,yaw);
+  }
+
+void lookFrom(const CameraContext& ctx,const Vec3& org, const Vec3& tgt) {
+  setPose(ctx,org,tgt,viewAngles(tgt-org));
+  }
+
+static void glideCamera(const CameraContext& ctx,float progress) {
+  auto& cam = ctx.camera;
+  const float t = progress*progress*(3.f-2.f*progress);
+  const Vec3 end = cam.flyToTarget-cam.flyTo;
+  const auto startAngles = cam.glideStartAngles;
+  auto endAngles = viewAngles(end);
+  if(end.x==0 && end.z==0)
+    endAngles.y = startAngles.y; // A vertical sightline does not specify a heading.
+  const PointF angles(startAngles.x+(endAngles.x-startAngles.x)*t,
+                      startAngles.y+std::remainder(endAngles.y-startAngles.y,360.f)*t);
+  if(progress>=1.f) {
+    cam.camTarget = cam.flyToTarget;
+    setPose(ctx,cam.flyTo,cam.camTarget,angles);
+    cam.cam = C_Hold;
+    return;
+    }
+
+  // Equal intervals change magnification by equal factors. Move the aim
+  // mostly at altitude so a kilometre-wide pan never sweeps a close-up.
+  const double start = (cam.flyFromTarget-cam.flyFrom).length();
+  const double finish = end.length();
+  const double zoom = std::log(finish/start)*t;
+  const float distance = float(start*std::exp(zoom));
+  const float pan = start==finish ? t : float(start*std::expm1(zoom)/(finish-start));
+  cam.camTarget = cam.flyFromTarget+(cam.flyToTarget-cam.flyFromTarget)*pan;
+  const float pitch = angles.x*float(M_PI)/180.f;
+  const float yaw   = angles.y*float(M_PI)/180.f;
+  const Vec3 dir(std::cos(pitch)*std::cos(yaw),-std::sin(pitch),std::cos(pitch)*std::sin(yaw));
+  setPose(ctx,cam.camTarget-dir*distance,cam.camTarget,angles);
   }
 
 // a shot of the hero and camNpc; false if the npc is not there. camNpc `arena`: the arena's primary
@@ -176,13 +219,15 @@ void updateCamera(const CameraContext& ctx,World& w, Npc& pl) {
       }
     return;
     }
-  if(ctx.camera.cam==C_Fly) {
+  if(ctx.camera.cam==C_Fly || ctx.camera.cam==C_Glide) {
     // cam fly: the position and the target go along straight lines in game time; TAA keeps its history
     float elapsed = float(ctx.time-ctx.camera.flyStart);
     // Pair mask frames by camera pose despite the 33/34 ms phase of the fixed-step clock.
     if(Renderer::benchClusterLodMask)
       elapsed = std::round(elapsed*Fps/1000.f)*1000.f/Fps;
     const float t   = std::min(1.f,elapsed/float(std::max<uint64_t>(ctx.camera.flyDuration,1)));
+    if(ctx.camera.cam==C_Glide)
+      return glideCamera(ctx,t);
     const Vec3  org = ctx.camera.flyFrom      +(ctx.camera.flyTo      -ctx.camera.flyFrom      )*t;
     const Vec3  tgt = ctx.camera.flyFromTarget+(ctx.camera.flyToTarget-ctx.camera.flyFromTarget)*t;
     lookFrom(ctx,org,tgt);
@@ -773,6 +818,17 @@ bool cameraCommand(const CameraContext& ctx,const std::string& line,const std::v
     }
   else if(c=="cam") {
     const std::string m = a.size()>1 ? a[1] : "";
+    if(m=="far") {
+      const float farClip = num(a,2,0);
+      if(a.size()!=3 || !isNumber(a[2]) || !std::isfinite(farClip) || (farClip!=0 && farClip<=10.f))
+        arenaAbort("cam far expects a distance in cm or zero to reset");
+      else if(auto cam = Gothic::inst().camera()) {
+        if(farClip<=Camera::DefaultFarClip)
+          cam->setNearClip(10.f);
+        cam->setFarClip(farClip);
+        }
+      return true;
+      }
     ctx.camera.camAuto = false;
     if(m!="shoulder" && m!="face" && m!="two" && m!="smooth" && m!="arrow")
       ctx.camera.smValid = false;
@@ -784,6 +840,7 @@ bool cameraCommand(const CameraContext& ctx,const std::string& line,const std::v
       if(auto cam = Gothic::inst().camera()) {
         cam->setMarvinMode(Camera::M_Normal);
         cam->setNearClip(10);
+        cam->setFarClip(0);
         }
       }
     else if(m=="follow" || m=="front" || m=="auto") {
@@ -815,7 +872,21 @@ bool cameraCommand(const CameraContext& ctx,const std::string& line,const std::v
       ctx.camera.camTarget  = Vec3(num(a,5,0),num(a,6,0),num(a,7,0));
       lookFrom(ctx, Vec3(num(a,2,0),num(a,3,0),num(a,4,0)), ctx.camera.camTarget);
       }
-    else if(m=="fly" && a.size()>8) {
+    else if((m=="fly" && a.size()>8) || m=="glide") {
+      if(m=="glide") {
+        if(ctx.camera.cam==C_Glide && ctx.time-ctx.camera.flyStart>=ctx.camera.flyDuration)
+          glideCamera(ctx,1.f);
+        if(a.size()!=9 || ctx.camera.cam!=C_Hold || num(a,8,0)<1.f || double(num(a,8,0))>UINT32_MAX) {
+          arenaAbort("cam glide expects a held shot, camera XYZ, target XYZ and positive duration in ms");
+          return true;
+          }
+        for(size_t i=2;i<a.size();++i)
+          if(!isNumber(a[i]) || !std::isfinite(num(a,i,0))) {
+            arenaAbort("cam glide expects finite numbers");
+            return true;
+            }
+        ctx.camera.glideStartAngles = ctx.camera.camHeldAngles;
+        }
       // cam fly <x y z> <tx ty tz> <ms>: from where `cam at` or the last fly left the camera, along straight lines to
       // a point and its target in that many ms of game time, then held; no cut, so a clip of the way has no jump
       ctx.camera.flyFrom       = ctx.camera.camPos;
@@ -824,7 +895,12 @@ bool cameraCommand(const CameraContext& ctx,const std::string& line,const std::v
       ctx.camera.flyToTarget   = Vec3(num(a,5,0),num(a,6,0),num(a,7,0));
       ctx.camera.flyStart      = ctx.time;
       ctx.camera.flyDuration   = uint64_t(std::max(1.f,num(a,8,1000)));
-      ctx.camera.cam           = C_Fly;
+      if(m=="glide" && ((ctx.camera.flyFromTarget-ctx.camera.flyFrom).length()<1.f ||
+                        (ctx.camera.flyToTarget-ctx.camera.flyTo).length()<1.f)) {
+        arenaAbort("cam glide requires at least one cm between camera and target at both ends");
+        return true;
+        }
+      ctx.camera.cam           = m=="glide" ? C_Glide : C_Fly;
       }
     else if(m=="shoulder" || m=="two" || (m=="face" && a.size()>2 && !isNumber(a[2]))) {
       // cam shoulder <npc> [dist 120] [height 15] [shoulder 1|-1]

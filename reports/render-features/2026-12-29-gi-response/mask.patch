@@ -1,0 +1,82 @@
+diff --git a/Jivat/common/graphics/renderer_lighting.cpp b/Jivat/common/graphics/renderer_lighting.cpp
+index f9d23af5b..19f83a2c2 100644
+--- a/Jivat/common/graphics/renderer_lighting.cpp
++++ b/Jivat/common/graphics/renderer_lighting.cpp
+@@ -222,6 +222,7 @@ void Renderer::prepareSSAO(Encoder<CommandBuffer>& cmd, WorldView& wview) {
+   cmd.setBinding(6, ssao.history[ssao.cur^1], Sampler::nearest(ClampMode::ClampToEdge));
+   cmd.setBinding(7, ssao.history[ssao.cur]);
+   cmd.setBinding(8, gbufMotion, Sampler::nearest(ClampMode::ClampToEdge));
++  cmd.setBinding(9, gbufDiffuse, Sampler::nearest(ClampMode::ClampToEdge));
+   cmd.setPushData(&push, sizeof(push));
+   cmd.setPipeline(shaders.ssao);
+   cmd.dispatchThreads(ssao.ssaoBuf.size());
+diff --git a/Jivat/shader/common.glsl b/Jivat/shader/common.glsl
+index fd5772434..08f319212 100644
+--- a/Jivat/shader/common.glsl
++++ b/Jivat/shader/common.glsl
+@@ -240,22 +240,30 @@ float interleavedGradientNoise(vec2 pixel) {
+   return fract(52.9829189f * fract(0.06711056f*float(pixel.x) + 0.00583715f*float(pixel.y)));
+   }
+
++// Opaque instances 0, flat world 2, water 8, remaining world 10.
++// Alpha testing and material tags are independent of this two-bit field.
++int surfaceClass(float hint) {
++  return int(hint*255.0+0.5) & 10;
++  }
++
++bool isWorldMesh(float hint) {
++  return (surfaceClass(hint) & 2)!=0;
++  }
++
+ void decodeBits(float v, out bool flt, out bool atst, out bool water) {
+   int x = int(v*255+0.5);
+
+-  flt   = (x & (1 << 1))!=0;
++  flt   = surfaceClass(v)==2;
+   atst  = (x & (1 << 2))!=0;
+-  water = (x & (1 << 3))!=0;
++  water = surfaceClass(v)==8;
+   }
+
+ bool isGBufFlat(float v) {
+-  int x = int(v*255+0.5);
+-  return (x & (1 << 1))!=0;
++  return surfaceClass(v)==2;
+   }
+
+ bool isGBufWater(float v) {
+-  int x = int(v*255+0.5);
+-  return (x & (1 << 3))!=0;
++  return surfaceClass(v)==8;
+   }
+
+ // Hair cards (reports/content/2026-11-npc-hair): bit 4 of the hint bits (without bit 5). Such a pixel keeps the normal
+diff --git a/Jivat/shader/materials/main_frag_common.glsl b/Jivat/shader/materials/main_frag_common.glsl
+index 4fbe287cd..42bfb3688 100644
+--- a/Jivat/shader/materials/main_frag_common.glsl
++++ b/Jivat/shader/materials/main_frag_common.glsl
+@@ -99,7 +99,11 @@ float encodeHintBits() {
+   const int water = (0) << 3;
+ #endif
+
++#if defined(GBUFFER) && defined(FLAT_NORMAL) && !defined(WATER) && !defined(WATER_SURFACE)
++  return float((flt!=0 ? 2 : 10) | atst)/255.0;
++#else
+   return float(flt | atst | water)/255.0;
++#endif
+   }
+ #endif
+
+diff --git a/Jivat/shader/materials/vis_resolve.frag b/Jivat/shader/materials/vis_resolve.frag
+index 93079d566..287c680e7 100644
+--- a/Jivat/shader/materials/vis_resolve.frag
++++ b/Jivat/shader/materials/vis_resolve.frag
+@@ -894,6 +894,6 @@ void main() {
+      (bucket[bucketId].extraFlags & BK2_BUSH_OPT)!=0u)
+     outDiffuse.rgb *= foliageOptTintFactor(mat[3], foliageOptTint(bucket[bucketId].dispFadePacked));
+ #endif
+-  const int hintBits = (flatBit ? 2 : 0) | (((bucket[bucketId].extraFlags & BK2_ALPHA_TEST) != 0u) ? 4 : 0);
+-  outDiffuse.a   = float(hintBits) / 255.0; // Matches encodeHintBits() (bit 1 = flat landscape, bit 2 = ATEST)
++  const int hintBits = (isLandscape ? (flatBit ? 2 : 10) : 0) | (((bucket[bucketId].extraFlags & BK2_ALPHA_TEST) != 0u) ? 4 : 0);
++  outDiffuse.a   = float(hintBits) / 255.0; // Matches encodeHintBits().
+   outNormal      = encodeNormal(normal);

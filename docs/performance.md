@@ -95,6 +95,7 @@ actual NPC in the `gothic-body-watch-test` (`preTickOrder`).
 | `forest` | `scripts/bench/perf-forest.bench` | road outside the city, long-distance drawing and vegetation |
 | `interior` | `scripts/bench/perf-interior.bench` | interior with local light sources |
 | `combat` | `scripts/bench/perf-combat.bench` | eight fighters next to the hero, physics and animation |
+| `player` | `scripts/bench/perf-player.bench` | market, a lit harbour street at midnight, forest road and a fight as the game's own camera behind the hero sees them; the orbits of the rows above can put the camera in a bush, a house or behind a wall |
 | `shot` | `scripts/bench/perf-shot.bench` | frames for comparison of settings: two perspectives of the market, forest, interior |
 | `face` | `scripts/bench/perf-face.bench` | the hero’s face is large on the market during the day: the price of hair, eyebrows and eyelashes of your head, run with its content (`PERF_ENV='JIVAT_CONTENT=…'`) |
 | `face-far` | `scripts/bench/perf-face-far.bench` | head of the hero with 1,2, 3, 7 and 15 m ibid.: the price of strands when the head is small in the frame; after each view |
@@ -111,7 +112,7 @@ actual NPC in the `gothic-body-watch-test` (`preTickOrder`).
 | `crops-onar` | `scripts/bench/perf-crops-onar.bench` | bread of the northern field of Onar, 12 thousand items set: southern edge, with 15 m, inside the rye, the whole field from the upper edge; kit-comparison — `scripts/perf-content.sh A B crops-onar` |
 | `crops-game` | `scripts/bench/perf-crops-game.bench` | rye of the northern field of Onar with the game camera behind the hero: the middle of the field in both directions, the western and upper eastern edges; run with a set where rye stems (`PERF_ENV='JIVAT_CONTENT=… JIVAT_GPU_PASSES=1'`), a pair - with `JIVAT_GRASS_GPU_CULL=0` |
 
-`shot`, `face`, `face-far`  `rock` is not included in the default run. `shot` shoot off PNG `market-a`, `market-b`,
+`player`, `shot`, `face`, `face-far`  `rock` is not included in the default run. `shot` shoot off PNG `market-a`, `market-b`,
 `forest`, `interior` to the replay folder with `ui on`: the frame goes to the screen,
 so at a reduced resolution, it's already stretched with an apskayler. Foresights
  8 seconds give the same kind of frame time.
@@ -578,6 +579,12 @@ transpose
  `build-perf` build on Ryzen removed after check.
 
 ## Plan and log
+
+- 2026-12-31. [#2396](https://github.com/kaifaty/GothicAI/issues/2396):
+  [which scenes hold 120 FPS](../reports/performance/2026-12-31-frame-120/README.md) on the RTX 3080 at 2560×1440, against
+  `main` before the rendering work of #2387–#2395. Through the game's own camera the market has a p99 of 7.9–8.4 ms, the
+  forest road 8.6–10.2, a fight 9.4, a harbour street with lamps at midnight 9.7–10.2, the dense city 12.6–13.0. The card
+  is the limit everywhere. New scene `perf-player`.
 
 - 2026-12-26. [#2388](https://github.com/kaifaty/GothicAI/issues/2388): the profile of Vulkan shows async compute and
   what the graphics queue waits for it. Khorinis market at noon on the Windows Ryzen (RTX 3080, 800×600, because a game

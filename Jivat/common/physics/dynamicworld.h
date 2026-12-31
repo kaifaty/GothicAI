@@ -11,6 +11,7 @@
 #include "physics/navmesh.h"
 #include "physics/fracture.h"
 #include "physics/staticcollision.h"
+#include <span>
 
 #include <span>
 
@@ -30,6 +31,7 @@ class TerrainQueries;
 class TerrainWindow;
 class WaterMap;
 struct TerrainRange;
+struct OceanPatch;
 class Serialize;
 class SaveArchive;
 
@@ -204,6 +206,7 @@ class DynamicWorld final {
     // The world's water, for every height query of this scene. Set while the world loads, before the first query.
     // With live its rivers carry bodies, and near the camera the solver moves the level.
     void           setWaterMap(std::shared_ptr<const WaterMap> map, std::shared_ptr<LiveWater> live=nullptr);
+    void           setOcean(std::span<const OceanPatch> patches);
     // The solver's water around the point is needed from the next frames on. Any thread.
     void           askWater(const Tempest::Vec3& pos) const;
     // Changes when the level there may, 0 where only the map knows it.

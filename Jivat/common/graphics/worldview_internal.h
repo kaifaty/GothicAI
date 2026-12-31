@@ -181,8 +181,8 @@ struct WorldView::LandscapeStreaming {
   void finish();
   };
 
-// Two local grids share one camera, publication budget and GPU scene. Keep
-// the secondary table alive until its last worker and subscription have gone.
+// Local grids share one camera, publication budget and GPU scene. Keep
+// each table alive until its last worker and subscription have gone.
 struct WorldView::Neighbour {
   ChunkTable table;
   ChunkResidency cells;

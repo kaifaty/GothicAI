@@ -79,31 +79,32 @@ std::unique_ptr<DynamicWorld> TerrainQueries::createBench(PhysicsHost& host,cons
   return result;
   }
 
-void TerrainQueries::startGame(DynamicWorld& scene,const ChunkTable& chunks,bool clothBundle,bool required,std::string& probeInput,
-                               const ChunkTable* neighbour,Tempest::Vec3 shift) {
+CollisionPages TerrainQueries::openPages(const ChunkTable& table,bool cloth) {
   // Two collision cooks can share a chunk index but use different geometry.
   // Check before changing any ownership in the resident world, also on cache hits.
-  const auto open=[](const ChunkTable& table,bool cloth) {
-    const auto* set=table.source ? table.source->cooked().cookedSet() : nullptr;
-    if(!set || !cloth || !collisionMeshEnabled())
-      throw std::runtime_error("physics streaming needs cooked D4 collision and cloth");
-    const auto path=set->index.parent_path()/wcol::FileName;
-    const auto bytes=gothicglb::readFile(path);
-    checkCollisionBundle(CollisionBundle::open(bytes,path.string()),*set);
-    const auto source=sha256Bytes(bytes);
-    auto result=CollisionPages::open(*set,&source);
-    if(result.blocks().empty())
-      throw std::runtime_error("empty collision page catalogue");
-    return result;
-    };
+  const auto* set=table.source ? table.source->cooked().cookedSet() : nullptr;
+  if(!set || !cloth || !collisionMeshEnabled())
+    throw std::runtime_error("physics streaming needs cooked D4 collision and cloth");
+  const auto path=set->index.parent_path()/wcol::FileName;
+  const auto bytes=gothicglb::readFile(path);
+  checkCollisionBundle(CollisionBundle::open(bytes,path.string()),*set);
+  const auto source=sha256Bytes(bytes);
+  auto result=CollisionPages::open(*set,&source);
+  if(result.blocks().empty())
+    throw std::runtime_error("empty collision page catalogue");
+  return result;
+  }
+
+void TerrainQueries::startGame(DynamicWorld& scene,const ChunkTable& chunks,bool clothBundle,bool required,std::string& probeInput,
+                               std::span<Peer> peers) {
   std::shared_ptr<CollisionPages> pages;
   try {
-    pages=std::make_shared<CollisionPages>(open(chunks,clothBundle));
-    if(neighbour)
-      pages->attach(open(*neighbour,neighbour->source && neighbour->source->catalogue()),{shift.x,shift.y,shift.z});
+    pages=std::make_shared<CollisionPages>(openPages(chunks,clothBundle));
+    for(auto& peer:peers)
+      pages->attach(std::move(peer.pages),{peer.shift.x,peer.shift.y,peer.shift.z});
     }
   catch(const std::runtime_error& error) {
-    if(required || neighbour)
+    if(required || !peers.empty())
       throw;
     Tempest::Log::i("[physics-stream] keeping resident collision: ",error.what());
     probeInput+=" physics_streaming=0";
@@ -113,6 +114,12 @@ void TerrainQueries::startGame(DynamicWorld& scene,const ChunkTable& chunks,bool
   auto& world=scene.collision();
   auto& q=world.terrain;
   q.reset(new TerrainQueries(world,pages,scene.staticCollisionSplit(),{}));
+  if(!peers.empty()) {
+    // The startup bodies only cover the primary region. Item recovery needs the lowest valley.
+    const auto& box=pages->bounds();
+    world.setBBox(JPH::Vec3::sMin(JPH::Vec3::sZero(),CollisionWorld::toMeters({box.min.x,box.min.y,box.min.z})),
+                  CollisionWorld::toMeters({box.max.x,box.max.y,box.max.z}));
+    }
   q->scene=&scene;
   q->bootstrap=true;
   // Sector names can be held by MoveAlgo across the first publication.

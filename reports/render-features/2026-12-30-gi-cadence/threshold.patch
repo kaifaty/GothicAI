@@ -1,0 +1,15 @@
+diff --git a/Jivat/common/mainwindow.cpp b/Jivat/common/mainwindow.cpp
+index 97feac1d0..d8652254b 100644
+--- a/Jivat/common/mainwindow.cpp
++++ b/Jivat/common/mainwindow.cpp
+@@ -1097,6 +1097,10 @@ std::optional<uint64_t> MainWindow::tick() {
+   auto dt   = time-lastTick;
+   // NOTE: limit to ~200 FPS in game logic to avoid math issues; a deterministic bench steps every frame
+   // (its step is fixed, Bench::frameDt), so how fast frames come does not change their count
++#ifdef JIVAT_ENABLE_APP_CADENCE
++  if(dt<(AppCadence::normalClock() ? 4u : 5u) && !Bench::deterministic())
++#else
+   if(dt<5 && !Bench::deterministic())
++#endif
+     return 0;
+   lastTick  = time;

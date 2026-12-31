@@ -25,7 +25,7 @@ include("${native}/cmake/VideoImport.cmake")
 if(MSVC)
   target_compile_options(gothic-base-import PRIVATE $<$<COMPILE_LANGUAGE:C>:/experimental:c11atomics>)
 endif()
-add_executable(gothic1-import main.cpp animation.cpp geometry.cpp story.cpp catalog.cpp worlds.cpp scripts.cpp models.cpp media.cpp
+add_executable(gothic1-import main.cpp animation.cpp geometry.cpp story.cpp catalog.cpp worlds.cpp scripts.cpp models.cpp media.cpp soundusage.cpp
                "${native}/common/game/definitions/nativebasecatalog.cpp")
 target_include_directories(gothic1-import PRIVATE "${native}/ai_bridge")
 target_include_directories(gothic1-import SYSTEM PRIVATE "${native}/lib/rapidjson/include")

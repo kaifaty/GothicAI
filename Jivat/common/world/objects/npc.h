@@ -397,6 +397,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool       stopItemStateAnim();
     bool       hasAnim(std::string_view scheme) const;
     bool       hasAnim(Anim a) const;
+    bool       waitingForAttack(Anim a);
     bool       hasSwimAnimations() const;
     bool       isFinishingMove() const;
 
@@ -1526,7 +1527,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                          meleeShadowDrawActive = false;
     void          noteMeleeShadowMarks(const std::vector<MeleeBladeContact>& contacts);
     void syncMeleeShadowSwing();
-    void cacheMeleeShadowWindows(const Animation::Sequence* sequence, float length, bool normalY) const;
+    bool cacheMeleeShadowWindows(const Animation::Sequence* sequence, float length, bool normalY) const;
     MeleeReach sampleMeleeReach(const Npc& target, Pose& sampled, const Pose::CombatLayer& attack, float yawDelta) const;
     void consumeMeleeContacts();
     void meleeHitStop(Npc& target, const MeleeBladeContact& hit, float multiplier, bool blocked);

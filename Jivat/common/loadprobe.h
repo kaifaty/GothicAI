@@ -569,6 +569,11 @@ inline void end() {
 inline std::chrono::steady_clock::time_point loadFinished;
 inline bool firstFramePending=false, pipelinesPending=false;
 inline void pipelines(std::string_view stage) {
+  using namespace TempestLoadProbe;
+  Tempest::Log::i("[loadprobe-catalog] stage=",stage," material_hits=",materialHits.load(),
+                  " material_misses=",materialMisses.load()," draw_requests=",drawRequests.load(),
+                  " draw_builds=",drawBuilds.load()," draw_slow_ns=",drawSlowNs.load()," draw_wait_ns=",drawWaitNs.load(),
+                  " warm_builds=",warmBuilds.load()," warm_ns=",warmBuildNs.load());
   constexpr const char* names[]={"library","graphics","compute","convert"};
   for(size_t i=0;i<TempestLoadProbe::Count;++i) {
     const auto& c=TempestLoadProbe::pipelines[i];

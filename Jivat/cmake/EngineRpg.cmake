@@ -61,6 +61,18 @@ target_link_libraries(gothic-package-contract PRIVATE engine-modkit-runtime)
 target_compile_definitions(gothic-package-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 engine_link_map_check(gothic-package-contract "platform;modkit")
 
+add_executable(gothic-portalrooms-contract EXCLUDE_FROM_ALL tests/portalrooms_contract.cpp)
+target_link_libraries(gothic-portalrooms-contract PRIVATE gothic-base-runtime)
+target_include_directories(gothic-portalrooms-contract PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/common")
+if(MSVC)
+  target_compile_options(gothic-portalrooms-contract PRIVATE /fp:precise)
+else()
+  target_compile_options(gothic-portalrooms-contract PRIVATE -Wall -Wconversion -Werror -ffp-contract=off)
+endif()
+add_custom_target(check-portalrooms
+  COMMAND $<TARGET_FILE:gothic-portalrooms-contract>
+  DEPENDS gothic-portalrooms-contract USES_TERMINAL)
+
 add_library(engine-rpg STATIC ${rpg_sources})
 foreach(property COMPILE_OPTIONS COMPILE_DEFINITIONS INCLUDE_DIRECTORIES)
   get_target_property(value Jivat ${property})

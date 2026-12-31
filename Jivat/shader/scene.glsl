@@ -105,7 +105,7 @@ struct SceneDesc {
   vec4  foliageActors[FOLIAGE_ACTORS_MAX];     // xyz: waist world pos (cm), w: push radius (cm)
   vec4  foliageActorsPrev[FOLIAGE_ACTORS_MAX]; // previous frame's capsules for TAA motion vectors
   uint  wetZoneCount;     // smooth per-pixel rock/shore wetness zones (WetZones, graphics/wetzones.h)
-  uint  wetZonePad0;
+  float overview;  // bench aerial camera, ground to high altitude
   uint  wetZonePad1;
   uint  wetZonePad2;
   vec4  wetZone[2*WET_ZONE_MAX];
@@ -121,6 +121,9 @@ const uint VSM_STUDY_CLASS      = 4u; // facets by their cosine to the light and
 const uint VSM_STUDY_SUN_DIFF   = 8u; // the sun: where the plane over a texel's footprint changes the shadow, as colours
 const uint VSM_STUDY_NO_CONTACT = 32u; // lamps: without the screen ray of lamp_contact.glsl, as before 2026-11-15 (light.frag)
 const uint VSM_STUDY_LAMP_FAR   = 16u; // lamps: the first search without the point's own texels, as before 2026-11-14 (light.frag)
+
+// Match the background below the finite landscape to deep water at altitude.
+const vec3 OverviewSea = vec3(0.00055,0.0045,0.009);
 
 struct LightSource {
   vec3  pos;

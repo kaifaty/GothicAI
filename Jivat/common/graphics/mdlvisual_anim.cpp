@@ -2,6 +2,7 @@
 #include "mdlvisual_internal.h"
 #include "animationpfx.h"
 #include "frameprofile.h"
+#include "loadprobe.h"
 
 #include "graphics/mesh/skeleton.h"
 #include "world/npclogicalstate.h"
@@ -161,6 +162,12 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
 
   if(solver.hasAnyOverlay())
     solver.update(tickCount);
+  // Direct equips and restored actors can enter combat without a draw clip.
+  const auto weapon = npc && !npc->logicalPhysics() ? fgtMode : WeaponState::NoWeapon;
+  if(prefetchedWeapon!=weapon) {
+    solver.prefetchWeapon(weapon,pose);
+    prefetchedWeapon = weapon;
+    }
   pose.setObjectMatrix(pos,false);
   if(npc!=nullptr) {
     // pressed into an obstacle the body stands, the run under the stand plays on (reports/physics/2026-11-15-reach-wall)
@@ -179,8 +186,14 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
     updateWetness(*npc,tickCount);
   prepareXsomaPose(npc, pausePose);
   bool changed=[&] { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(npc));
-    return pose.update(tickCount, force); }();
+    return pose.update(tickCount, force, &solver); }();
   changed |= updateXsomaAnimation(npc, dt, force, pausePose, tickCount);
+  if(changed && npc!=nullptr && LoadProbe::enabled() && view.protoMesh()!=nullptr) {
+    static std::once_flag first;
+    std::call_once(first,[] {
+      Tempest::Log::i("[loadprobe-ready] name=npc_pose t_ms=",LoadProbe::msSince(LoadProbe::origin()));
+      });
+    }
   if(npc!=nullptr && npc->isPlayer()) {
     static const bool log = std::getenv("JIVAT_ANIBLEND_LOG")!=nullptr;
     pose.setBlendLog(log);
@@ -304,6 +317,13 @@ bool MdlVisual::hasAnim(AnimationSolver::Anim a, WeaponState st, WalkBit wlk) co
   return solver.solveAnim(a,st,wlk,*skInst)!=nullptr;
   }
 
+bool MdlVisual::waitingForAttack(const Npc& npc, AnimationSolver::Anim a, WeaponState st) {
+  if(npc.logicalPhysics())
+    return false;
+  const auto* sq = solver.solveAnim(a,st,npc.walkMode(),*skInst,&npc);
+  return sq && !skInst->pinAttack(*sq) && !sq->data->failed();
+  }
+
 const Animation::Sequence* MdlVisual::movementSequence(WalkBit mode, WeaponState weapon, const Npc& npc) const {
   return solver.solveAnim(AnimationSolver::Move,weapon,mode,*skInst,&npc);
   }
@@ -325,6 +345,8 @@ const Animation::Sequence* MdlVisual::startAnimAndGet(std::string_view name, uin
 
 const Animation::Sequence* MdlVisual::startAnimAndGet(Npc &npc, std::string_view name, uint8_t comb, BodyState bs, bool force) {
   const Animation::Sequence* sq  = solver.solveFrm(name);
+  if(sq && (bs==BS_HIT || sq->isAttackAnim()) && !npc.logicalPhysics() && !skInst->pinAttack(*sq))
+    return nullptr;
   if(skInst->startAnim(solver,sq,comb,bs,force ? Pose::Force : Pose::NoHint,npc.world().tickCount()))
     return sq;
   return nullptr;
@@ -440,6 +462,9 @@ const Animation::Sequence* MdlVisual::startAnimAndGet(Npc& npc, AnimationSolver:
     case AnimationSolver::Anim::AttackL:
     case AnimationSolver::Anim::AttackR:
     case AnimationSolver::Anim::AttackFinish:
+      if((st==WeaponState::Fist || st==WeaponState::W1H || st==WeaponState::W2H) &&
+         !npc.logicalPhysics() && !skInst->pinAttack(*sq))
+        return nullptr;
       bs = BS_HIT;
       break;
     case AnimationSolver::Anim::AttackBlock:
@@ -486,8 +511,11 @@ bool MdlVisual::startAnim(Npc &npc, WeaponState st) {
   const Animation::Sequence *sq = solver.solveAnim(st,fgtMode,run);
   if(sq==nullptr)
     return false;
-  if(skInst->startAnim(solver,sq,0,run ? BS_RUN : BS_STAND,Pose::NoHint,npc.world().tickCount()))
+  if(skInst->startAnim(solver,sq,0,run ? BS_RUN : BS_STAND,Pose::NoHint,npc.world().tickCount())) {
+    if(!npc.logicalPhysics())
+      solver.prefetchWeapon(st,*skInst);
     return true;
+    }
   return false;
   }
 
@@ -512,6 +540,8 @@ const Animation::Sequence* MdlVisual::continueCombo(Npc& npc, AnimationSolver::A
                                                     WeaponState st, WalkBit wlk)  {
   if(st==WeaponState::Fist || st==WeaponState::W1H || st==WeaponState::W2H) {
     const Animation::Sequence *sq = solver.solveAnim(a,st,wlk,*skInst,&npc);
+    if(sq && bs==BS_HIT && !npc.logicalPhysics() && !skInst->pinAttack(*sq))
+      return nullptr;
     if(auto ret = skInst->continueCombo(solver,sq,bs,npc.world().tickCount()))
       return ret;
     }

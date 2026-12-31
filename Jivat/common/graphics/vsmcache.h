@@ -269,14 +269,13 @@ inline uint32_t lateTurns() {
 struct NearSyncPush {
   SyncPush sync;
   float    nearReach = 0;
-  uint32_t nearTurn  = 0;
   uint32_t frame     = 0;
   uint32_t lateTurns = 0; // 0: a late page is redrawn at once
   int32_t  depthStep = 0; // VsmSunGrid::View::depthStep
   uint32_t reset     = 0; // the slots were handed out anew this frame
   uint32_t lateLag[TableMips/4] = {}; // Controller::lateLag of every mip, a byte each
   };
-static_assert(sizeof(NearSyncPush)==120);
+static_assert(sizeof(NearSyncPush)==116);
 
 // Counters of vsm_cache_retry.comp and the ring of slots that pages out of sight have given back.
 constexpr uint32_t NearBudgetWords = 8 + MaxSunPhysicalPages;

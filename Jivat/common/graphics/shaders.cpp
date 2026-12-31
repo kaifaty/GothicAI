@@ -47,7 +47,12 @@ Shaders::Shaders() {
   }
 
 Shaders::~Shaders() {
+  stopWarmup.store(true,std::memory_order_relaxed);
+  if(warmup.valid())
+    warmup.wait();
   deferredCompilation.wait();
+  if(LoadProbe::enabled())
+    LoadProbe::pipelines("shutdown");
   instance = nullptr;
   }
 
@@ -746,8 +751,11 @@ const RenderPipeline* Shaders::materialPipeline(const Material& mat, DrawCommand
   for(auto& i:materials) {
     if(i.alpha==alpha && i.type==t && i.pipelineType==pt && i.bindless==bl && i.trivial==trivial &&
        i.twoSided==twoSided && i.pfx6Way==pfx6Way && i.waterfallDepth==waterfallDepth && i.ownWater==ownWater &&
-       i.bough==bough)
+       i.bough==bough) {
+      if(LoadProbe::enabled())
+        TempestLoadProbe::materialHits.fetch_add(1,std::memory_order_relaxed);
       return &i.pipeline;
+      }
     }
 
   RenderState state;
@@ -950,8 +958,14 @@ const RenderPipeline* Shaders::materialPipeline(const Material& mat, DrawCommand
   const char* materialMapsGeom = opts.doMaterialMaps && (mapsMain || mapsDepth || mapsWaterGeom) ? "_orm" : "";
   const char* materialMapsFrag = opts.doMaterialMaps && (mapsMain || mapsDepth || mapsWaterFrag || pfx6Way) ? "_orm" : "";
 
-  materials.emplace_front();
-  auto& b = materials.front();
+  if(LoadProbe::enabled()) {
+    TempestLoadProbe::materialMisses.fetch_add(1,std::memory_order_relaxed);
+    Log::i("[loadprobe-material] alpha=",int(alpha)," type=",int(t)," pass=",int(pt)," bindless=",int(bl),
+           " trivial=",int(trivial)," two_sided=",int(twoSided)," pfx=",int(pfx6Way),
+           " waterfall=",int(waterfallDepth)," own_water=",int(ownWater)," bough=",int(bough));
+    }
+  // An optional request can fail. Publish only a fully constructed pipeline.
+  Entry b;
   b.alpha        = alpha;
   b.type         = t;
   b.pipelineType = pt;
@@ -1000,7 +1014,8 @@ const RenderPipeline* Shaders::materialPipeline(const Material& mat, DrawCommand
     b.pipeline = device.pipeline(Triangles, state, vs, fs);
     }
 
-  return &b.pipeline;
+  materials.emplace_front(std::move(b));
+  return &materials.front().pipeline;
   }
 
 RenderPipeline Shaders::postEffect(std::string_view name) {

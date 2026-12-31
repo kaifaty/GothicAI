@@ -223,9 +223,11 @@ int usage() {
                       "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only "
                       "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] "
                       "[--export-market | --export-policy closed|spot|spot-open|advance|advance-open|port|port-stock|port-advance] "
+                      "[--product-meals] [--portion-kcal 1000|1200|1500|1800|2000 [--satiety-percent 100|110|120|150|180|200]] "
+                      "[--energy-plan meal|load|both] [--depletion-work] [--pack-meals] [--single-portion] "
                       "[--field-shift [--skilled-shift [--mentoring]] [--shift-pay cash|food|mixed]] [--local-offers first|single|nearby|compare|counter] "
                       "[--demand-plan shelf|history] [--civic-seller <npc_key> [--counter solo|relay|daily|weekly|rotate] [--meal-aid]] "
-                      "[--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
+                      "[--hearth control|cook] [--pantry control|solo] [--meal-trip control|visit|early] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
   }
 
@@ -241,11 +243,12 @@ void write(std::ofstream& out, std::string& bytes) {
 int main(int argc, char** argv) {
   std::filesystem::path world, outDir, configPath;
   std::string policy = "routine", traceNpc;
-  std::optional<std::string> shock, dutyTrial, priceTrial, mealTrip;
+  std::optional<std::string> shock, dutyTrial, priceTrial, mealTrip, energyPlan;
   bool summaryOnly = false, flows = false, access = false, workTrial = false;
   bool reliefTrial = false;
-  bool fieldShift = false, skilledShift = false, mentoring = false, legacyExport = false;
-  bool mealAid = false;
+  bool depletionWork = false, fieldShift = false, skilledShift = false, mentoring = false, legacyExport = false;
+  bool mealAid = false, packMeals = false, singlePortion = false, productMeals = false;
+  std::optional<int> portionKcal, satietyPercent;
   std::optional<std::string> civicSeller, counter, hearth, pantry, shiftPay, demandPlan, exportPolicy, localOffers;
   unsigned long days = 1;
   unsigned long long seed = 0;
@@ -299,6 +302,32 @@ int main(int argc, char** argv) {
       exportPolicy = argv[++i];
     else if(std::strcmp(argv[i],"--field-shift")==0 && !fieldShift)
       fieldShift = true;
+    else if(std::strcmp(argv[i],"--depletion-work")==0 && !depletionWork)
+      depletionWork = true;
+    else if(std::strcmp(argv[i],"--pack-meals")==0 && !packMeals)
+      packMeals = true;
+    else if(std::strcmp(argv[i],"--product-meals")==0 && !productMeals)
+      productMeals = true;
+    else if(std::strcmp(argv[i],"--portion-kcal")==0 && hasValue && !portionKcal) {
+      const auto* value = argv[++i];
+      for(int kcal:{1000,1200,1500,1800,2000})
+        if(std::to_string(kcal)==value)
+          portionKcal = kcal;
+      if(!portionKcal)
+        return usage();
+      }
+    else if(std::strcmp(argv[i],"--satiety-percent")==0 && hasValue && !satietyPercent) {
+      const auto* value = argv[++i];
+      for(int percent:{100,110,120,150,180,200})
+        if(std::to_string(percent)==value)
+          satietyPercent = percent;
+      if(!satietyPercent)
+        return usage();
+      }
+    else if(std::strcmp(argv[i],"--single-portion")==0 && !singlePortion)
+      singlePortion = true;
+    else if(std::strcmp(argv[i],"--energy-plan")==0 && hasValue && !energyPlan)
+      energyPlan = argv[++i];
     else if(std::strcmp(argv[i],"--skilled-shift")==0 && !skilledShift)
       skilledShift = true;
     else if(std::strcmp(argv[i],"--mentoring")==0 && !mentoring)
@@ -361,14 +390,32 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--flows requires --summary-only");
     if(access && (!flows || policy!="teacher" || !w.config.social.strictEconomy))
       throw std::runtime_error("--access requires strict_economy, teacher and --summary-only --flows");
+    const bool earlyMeal = mealTrip=="early";
+    const bool otherTrip = mealTrip && !earlyMeal;
+    if(earlyMeal && (!w.config.social.strictEconomy || reliefTrial || priceTrial || workTrial || mealAid))
+      throw std::runtime_error("Early meals require strict economy without relief, price, work or meal aid trials");
     if(mealTrip && (!access || !w.config.social.economicMemory || !w.config.social.marketExchange ||
-                    dutyTrial || shock || (*mealTrip!="control" && *mealTrip!="visit")))
-      throw std::runtime_error("--meal-trip needs control or visit, --access, exchange and economic memory");
+                    dutyTrial || shock || (otherTrip && *mealTrip!="control" && *mealTrip!="visit")))
+      throw std::runtime_error("--meal-trip needs control, visit or early, --access, exchange and economic memory");
     if(priceTrial && (w.config.social.foodLifetime || !access || shock || dutyTrial ||
                       (*priceTrial!="direct" && *priceTrial!="shelf" && *priceTrial!="both")))
       throw std::runtime_error("--price-trial needs direct, shelf or both, legacy losses, --access and no shock or duty trial");
     if(workTrial && (!access || !w.config.social.economicMemory || !w.config.social.privateHiring || dutyTrial))
       throw std::runtime_error("--work-trial requires --access, economic_memory, private_hiring and no duty trial");
+    if(depletionWork && (!access || (fieldShift && !skilledShift)))
+      throw std::runtime_error("--depletion-work requires --access and delivery or skilled shifts");
+    if(productMeals && (!access || w.config.social.foodLifetime || shiftPay=="food" || shiftPay=="mixed"))
+      throw std::runtime_error("--product-meals requires --access, daily food losses and no in-kind shift pay");
+    if(portionKcal && !access)
+      throw std::runtime_error("--portion-kcal requires --access");
+    if(satietyPercent && (!portionKcal || *satietyPercent*10>*portionKcal))
+      throw std::runtime_error("--satiety-percent requires --portion-kcal and cannot exceed its relative size");
+    if(singlePortion && (!access || !w.config.social.marketExchange || packMeals))
+      throw std::runtime_error("--single-portion requires --access and market exchange without --pack-meals");
+    if(packMeals && (!access || w.config.social.foodLifetime))
+      throw std::runtime_error("--pack-meals requires --access and daily food losses");
+    if(energyPlan && (!access || (*energyPlan!="meal" && *energyPlan!="load" && *energyPlan!="both")))
+      throw std::runtime_error("--energy-plan requires meal, load or both and --access");
     if(skilledShift && !fieldShift)
       throw std::runtime_error("--skilled-shift requires --field-shift");
     if(mentoring && (!skilledShift || (shiftPay && *shiftPay!="cash")))
@@ -393,7 +440,7 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--demand-plan requires shelf or history, strict economy and undated goods");
     if((fieldShift || exportMarket || demandPlan || localOffers) && (!access || w.npcs.size()!=30 || w.people!=30 || !w.config.social.marketExchange ||
                       !w.config.social.economicMemory || !w.config.social.privateHiring || !w.config.social.harvestContracts ||
-                      !w.config.social.supplyOrders || shock || dutyTrial || priceTrial || workTrial || mealTrip ||
+                      !w.config.social.supplyOrders || shock || dutyTrial || priceTrial || workTrial || otherTrip ||
                       (civicSeller && !counter) || mealAid || reliefTrial))
       throw std::runtime_error("Field, export, demand and local offer trials require --access, 30 residents, exchange, memory, private hiring, "
                                "harvest contracts, supply orders and no unrelated trials");
@@ -432,11 +479,11 @@ int main(int argc, char** argv) {
     config.seed      = seed;
     config.decisions = decide;
     if(hearth && ((*hearth!="control" && *hearth!="cook") || !access || !w.config.social.economicMemory ||
-                  !w.config.social.marketExchange || reliefTrial || priceTrial || workTrial || dutyTrial || mealTrip || shock))
+                  !w.config.social.marketExchange || reliefTrial || priceTrial || workTrial || dutyTrial || otherTrip || shock))
       throw std::runtime_error("--hearth requires control or cook, --access, exchange, memory and no unrelated trials");
     if(pantry && ((*pantry!="control" && *pantry!="solo") || !access || !w.config.social.households ||
                   !w.config.social.marketExchange || !w.config.social.economicMemory || w.npcs.size()!=30 ||
-                  reliefTrial || priceTrial || workTrial || dutyTrial || mealTrip || shock))
+                  reliefTrial || priceTrial || workTrial || dutyTrial || otherTrip || shock))
       throw std::runtime_error("--pantry requires control or solo, --access, village households, exchange and memory");
     const bool contracts = counter=="daily" || counter=="weekly" || counter=="rotate";
     if(counter && ((!contracts && *counter!="solo" && *counter!="relay") ||
@@ -457,6 +504,15 @@ int main(int argc, char** argv) {
     sim.keepExportLot = exportPolicy!="spot-open" && exportPolicy!="advance-open";
     sim.fieldShift = fieldShift;
     sim.skilledShift = skilledShift;
+    sim.depletionWork = depletionWork;
+    sim.packMeals = packMeals;
+    sim.singlePortion = singlePortion;
+    sim.productMeals = productMeals;
+    if(portionKcal)
+      sim.portionKcal = *portionKcal;
+    sim.satietyPercent = satietyPercent.value_or(100);
+    sim.planMeals = energyPlan=="meal" || energyPlan=="both";
+    sim.planLoad = energyPlan=="load" || energyPlan=="both";
     sim.mentoring = mentoring;
     if(localOffers=="single")
       sim.localOffers = Society::LocalOffers::Single;
@@ -487,7 +543,7 @@ int main(int argc, char** argv) {
       }
     sim.traceMarket = access;
     if((reliefTrial || civicSeller) && (!access || !w.config.social.marketExchange || !w.config.social.economicMemory ||
-                                       shock || dutyTrial || priceTrial || workTrial || mealTrip))
+                                       shock || dutyTrial || priceTrial || workTrial || otherTrip))
       throw std::runtime_error("civic trials require --access, exchange, economic memory and no other trials");
     if(mealAid && (!civicSeller || reliefTrial))
       throw std::runtime_error("--meal-aid requires --civic-seller and excludes --relief-trial");
@@ -508,6 +564,7 @@ int main(int argc, char** argv) {
       }
     if(counter) {
       sim.counter.shop = shopId;
+      sim.counter.eveningShift = contracts || counter=="relay";
       sim.counter.point = w.routines.point[w.npcs.routineBegin[shopId]];
       for(auto npc=firstClerk; npc<=ReliefNpc; ++npc)
         if(Society::SocialRole(sim.s.social.socialRole[npc])!=Society::SocialRole::Citizen)
@@ -515,7 +572,8 @@ int main(int argc, char** argv) {
       if(*counter=="relay")
         sim.counter.relief = ReliefNpc;
       }
-    if(mealTrip=="visit")
+    sim.earlyMeal = earlyMeal;
+    if(earlyMeal || mealTrip=="visit")
       sim.mealTrips.resize(w.npcs.size());
     std::optional<Society::BuyerReport> buyer;
     if(access && traceIdx!=Society::NoNpc) {

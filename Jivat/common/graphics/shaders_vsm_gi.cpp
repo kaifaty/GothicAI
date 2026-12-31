@@ -374,6 +374,11 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     visResolveTileLandscape = device.pipeline(Triangles, st, tileVs, lndFs);
     visResolveTileSurface   = device.pipeline(Triangles, st, tileVs, surfFs);
     visResolveTileSkinned   = device.pipeline(Triangles, st, tileVs, skinResFs);
+    if(opts.doMaterialMaps) {
+      auto shRelFs = GothicShader::get(string_frm("vis_resolve_relief", modeTok, "_orm.frag.sprv"));
+      auto relFs   = device.shader(shRelFs.data, shRelFs.len);
+      visResolveTileRelief = device.pipeline(Triangles, st, tileVs, relFs);
+      }
 
     if(historySupported) {
       auto shHfs = GothicShader::get(string_frm("vis_resolve", modeTok, ormTok, "_hist.frag.sprv"));
@@ -399,6 +404,11 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
       visResolveTileLandscapeHist = device.pipeline(Triangles, st, tileVs, lndHfs);
       visResolveTileSurfaceHist   = device.pipeline(Triangles, st, tileVs, surfHfs);
       visResolveTileSkinnedHist   = device.pipeline(Triangles, st, tileVs, skinResHfs);
+      if(opts.doMaterialMaps) {
+        auto shRelHfs = GothicShader::get(string_frm("vis_resolve_relief", modeTok, "_orm_hist.frag.sprv"));
+        auto relHfs   = device.shader(shRelHfs.data, shRelHfs.len);
+        visResolveTileReliefHist = device.pipeline(Triangles, st, tileVs, relHfs);
+        }
       }
   }
   }

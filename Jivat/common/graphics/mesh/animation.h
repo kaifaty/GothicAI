@@ -1,12 +1,14 @@
 #pragma once
 
 #include "asset/modeltypes.h"
+#include "cliparchive.h"
 
 #include <Tempest/Vec>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,6 +17,7 @@ class AnimationGroundSound;
 class AnimationSound;
 class AnimationPfx;
 class Resources;
+class ClipCache;
 
 class Animation final {
   public:
@@ -76,11 +79,25 @@ class Animation final {
       bool pfxStop = false;
       };
 
+    struct SampleLease final {
+      std::shared_ptr<const std::vector<asset::AnimationSample>> owner;
+      std::span<const asset::AnimationSample> samples;
+      bool ready = false;
+      explicit operator bool() const { return ready; }
+      };
+
     struct AnimData final {
       Tempest::Vec3                               translate={};
       Tempest::Vec3                               moveTr={};
 
       std::vector<asset::AnimationSample>        samples;
+      std::shared_ptr<ClipCache>                 cache;
+      const ClipArchive::Clip*                   clip=nullptr;
+      SampleLease                                acquire() const;
+      void                                       prefetch() const;
+      bool                                       streamed() const { return clip!=nullptr && clip->bytes!=0; }
+      bool                                       failed() const;
+      bool                                       budgetBlocked() const;
       std::vector<uint32_t>                       nodeIndex;
       std::vector<Tempest::Vec3>                  tr;
       bool                                        hasMoveTr=false;
@@ -173,6 +190,7 @@ class Animation final {
       std::shared_ptr<const XsomaClipData>   xsoma;
 
       private:
+        void                                 setupHeader(const asset::MdsAnimation& hdr);
         LogicEvent                           logicEvent(LogicEvent::Kind kind, size_t index, uint64_t frame, bool preferXsoma = false) const;
         static void                          processEvent(const asset::MdsEventTag& e, EvCount& ev, uint64_t time);
         bool                                 extractFrames(uint64_t &frameA, uint64_t &frameB, bool &invert, uint64_t barrier, uint64_t sTime, uint64_t now, bool preferXsoma = false) const;

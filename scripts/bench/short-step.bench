@@ -1,0 +1,583 @@
+# The same movements of the hero in game steps of 8, 4, 2 and 1-2 ms (#3349). A frame of the bench is 33 ms, `slowmo`
+# cuts it and `wait` counts game time, so every block lasts the same for the game. `pos` gives the place to compare
+# (`position` in events.jsonl). `slow` runs with the clip at 0.9 of its pace. A new game in NEWWORLD.ZEN.
+# @headless
+# @timeout 3000
+seed 73013
+cheat god
+set time 12 0
+overlay off
+
+slowmo 1
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+clear 6000
+wait 1500
+slowmo 4.16667
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press forward
+wait 700
+label s8-run-a
+pos
+wait 1500
+label s8-run-b
+pos
+release all
+wait 700
+walkmode walk
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press forward
+wait 700
+label s8-walk-a
+pos
+wait 1500
+label s8-walk-b
+pos
+release all
+wait 700
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press back
+wait 700
+label s8-back-a
+pos
+wait 1500
+label s8-back-b
+pos
+release all
+wait 700
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press left
+wait 700
+label s8-strafe-a
+pos
+wait 1500
+label s8-strafe-b
+pos
+release all
+wait 700
+animspeed S_RUNL 0.9
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press forward
+wait 700
+label s8-slow-a
+pos
+wait 1500
+label s8-slow-b
+pos
+release all
+wait 700
+animspeed S_RUNL 1
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+label s8-turn-a
+pos
+press turnl
+wait 1000
+label s8-turn-b
+pos
+release all
+wait 400
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+label s8-jump-a
+pos
+press forward
+wait 700
+tap jump
+wait 250
+label s8-jump-b
+pos
+wait 250
+label s8-jump-c
+pos
+wait 900
+label s8-jump-d
+pos
+release all
+wait 700
+goto NW_CITY_MERCHANT_TRADE_04
+clear 4000
+wait 600
+goto NW_CITY_MERCHANT_TRADE_04
+face 0
+wait 500
+press forward
+wait 4000
+label s8-wall0
+pos
+release all
+wait 500
+goto NW_CITY_MERCHANT_TRADE_04
+face 45
+wait 500
+press forward
+wait 4000
+label s8-wall45
+pos
+release all
+wait 500
+goto NW_CITY_MERCHANT_TRADE_04
+face 135
+wait 500
+press forward
+wait 4000
+label s8-wall135
+pos
+release all
+wait 500
+goto NW_CITY_MERCHANT_TRADE_04
+face 225
+wait 500
+press forward
+wait 4000
+label s8-wall225
+pos
+release all
+wait 500
+
+slowmo 1
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+clear 6000
+wait 1500
+slowmo 8.33333
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press forward
+wait 700
+label s4-run-a
+pos
+wait 1500
+label s4-run-b
+pos
+release all
+wait 700
+walkmode walk
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press forward
+wait 700
+label s4-walk-a
+pos
+wait 1500
+label s4-walk-b
+pos
+release all
+wait 700
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press back
+wait 700
+label s4-back-a
+pos
+wait 1500
+label s4-back-b
+pos
+release all
+wait 700
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press left
+wait 700
+label s4-strafe-a
+pos
+wait 1500
+label s4-strafe-b
+pos
+release all
+wait 700
+animspeed S_RUNL 0.9
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press forward
+wait 700
+label s4-slow-a
+pos
+wait 1500
+label s4-slow-b
+pos
+release all
+wait 700
+animspeed S_RUNL 1
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+label s4-turn-a
+pos
+press turnl
+wait 1000
+label s4-turn-b
+pos
+release all
+wait 400
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+label s4-jump-a
+pos
+press forward
+wait 700
+tap jump
+wait 250
+label s4-jump-b
+pos
+wait 250
+label s4-jump-c
+pos
+wait 900
+label s4-jump-d
+pos
+release all
+wait 700
+goto NW_CITY_MERCHANT_TRADE_04
+clear 4000
+wait 600
+goto NW_CITY_MERCHANT_TRADE_04
+face 0
+wait 500
+press forward
+wait 4000
+label s4-wall0
+pos
+release all
+wait 500
+goto NW_CITY_MERCHANT_TRADE_04
+face 45
+wait 500
+press forward
+wait 4000
+label s4-wall45
+pos
+release all
+wait 500
+goto NW_CITY_MERCHANT_TRADE_04
+face 135
+wait 500
+press forward
+wait 4000
+label s4-wall135
+pos
+release all
+wait 500
+goto NW_CITY_MERCHANT_TRADE_04
+face 225
+wait 500
+press forward
+wait 4000
+label s4-wall225
+pos
+release all
+wait 500
+
+slowmo 1
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+clear 6000
+wait 1500
+slowmo 16.66667
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press forward
+wait 700
+label s2-run-a
+pos
+wait 1500
+label s2-run-b
+pos
+release all
+wait 700
+walkmode walk
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press forward
+wait 700
+label s2-walk-a
+pos
+wait 1500
+label s2-walk-b
+pos
+release all
+wait 700
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press back
+wait 700
+label s2-back-a
+pos
+wait 1500
+label s2-back-b
+pos
+release all
+wait 700
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press left
+wait 700
+label s2-strafe-a
+pos
+wait 1500
+label s2-strafe-b
+pos
+release all
+wait 700
+animspeed S_RUNL 0.9
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press forward
+wait 700
+label s2-slow-a
+pos
+wait 1500
+label s2-slow-b
+pos
+release all
+wait 700
+animspeed S_RUNL 1
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+label s2-turn-a
+pos
+press turnl
+wait 1000
+label s2-turn-b
+pos
+release all
+wait 400
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+label s2-jump-a
+pos
+press forward
+wait 700
+tap jump
+wait 250
+label s2-jump-b
+pos
+wait 250
+label s2-jump-c
+pos
+wait 900
+label s2-jump-d
+pos
+release all
+wait 700
+goto NW_CITY_MERCHANT_TRADE_04
+clear 4000
+wait 600
+goto NW_CITY_MERCHANT_TRADE_04
+face 0
+wait 500
+press forward
+wait 4000
+label s2-wall0
+pos
+release all
+wait 500
+goto NW_CITY_MERCHANT_TRADE_04
+face 45
+wait 500
+press forward
+wait 4000
+label s2-wall45
+pos
+release all
+wait 500
+goto NW_CITY_MERCHANT_TRADE_04
+face 135
+wait 500
+press forward
+wait 4000
+label s2-wall135
+pos
+release all
+wait 500
+goto NW_CITY_MERCHANT_TRADE_04
+face 225
+wait 500
+press forward
+wait 4000
+label s2-wall225
+pos
+release all
+wait 500
+
+slowmo 1
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+clear 6000
+wait 1500
+slowmo 20
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press forward
+wait 700
+label s1-run-a
+pos
+wait 1500
+label s1-run-b
+pos
+release all
+wait 700
+walkmode walk
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press forward
+wait 700
+label s1-walk-a
+pos
+wait 1500
+label s1-walk-b
+pos
+release all
+wait 700
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press back
+wait 700
+label s1-back-a
+pos
+wait 1500
+label s1-back-b
+pos
+release all
+wait 700
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press left
+wait 700
+label s1-strafe-a
+pos
+wait 1500
+label s1-strafe-b
+pos
+release all
+wait 700
+animspeed S_RUNL 0.9
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+press forward
+wait 700
+label s1-slow-a
+pos
+wait 1500
+label s1-slow-b
+pos
+release all
+wait 700
+animspeed S_RUNL 1
+walkmode run
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+label s1-turn-a
+pos
+press turnl
+wait 1000
+label s1-turn-b
+pos
+release all
+wait 400
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 210
+wait 600
+label s1-jump-a
+pos
+press forward
+wait 700
+tap jump
+wait 250
+label s1-jump-b
+pos
+wait 250
+label s1-jump-c
+pos
+wait 900
+label s1-jump-d
+pos
+release all
+wait 700
+goto NW_CITY_MERCHANT_TRADE_04
+clear 4000
+wait 600
+goto NW_CITY_MERCHANT_TRADE_04
+face 0
+wait 500
+press forward
+wait 4000
+label s1-wall0
+pos
+release all
+wait 500
+goto NW_CITY_MERCHANT_TRADE_04
+face 45
+wait 500
+press forward
+wait 4000
+label s1-wall45
+pos
+release all
+wait 500
+goto NW_CITY_MERCHANT_TRADE_04
+face 135
+wait 500
+press forward
+wait 4000
+label s1-wall135
+pos
+release all
+wait 500
+goto NW_CITY_MERCHANT_TRADE_04
+face 225
+wait 500
+press forward
+wait 4000
+label s1-wall225
+pos
+release all
+wait 500
+slowmo 1
+wait 200

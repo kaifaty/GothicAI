@@ -83,7 +83,7 @@ Status: 1 and 2 steps are made by 2026-10-12 (results - [stage 1](#stage-1-outco
 
 - **Once each.** Every arrow of the hero gave one `damage`, one push and one stuck arrow, all to the person it hit.
 
-Limits: no bolt of the crossbow met both within one step, so for it the difference from the old order is shown on the lines of the sight and of the shot, not on a hit. The focus is looked for once a step, before the bodies move: with 5 cm between the two it was one step (33 ms) behind the poses once. Physics streaming was off (`JIVAT_PHYSICS_STREAMING=0`).
+Limits: no bolt of the crossbow met both within one step, so for it the difference from the old order is shown on the lines of the sight and of the shot, not on a hit. The focus is looked for once a step, before the bodies move: with 5 cm between the two it was one step (33 ms) behind the poses once. Physics streaming was off.
 
 ### 2026-12-26 — the zone met first (#2399)
 

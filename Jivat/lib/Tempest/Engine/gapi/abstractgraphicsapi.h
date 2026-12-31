@@ -5,6 +5,7 @@
 #include <Tempest/Matrix4x4>
 #include <Tempest/Vec>
 
+#include <initializer_list>
 #include <memory>
 #include <functional>
 #include <atomic>
@@ -619,6 +620,7 @@ namespace Tempest {
         virtual NonUniqResId  syncId() const = 0;
         };
       struct Pipeline:Shared {
+        virtual bool   prewarm(std::initializer_list<TextureFormat>, TextureFormat) { return false; }
         virtual IVec3  workGroupSize() const = 0;
         virtual size_t sizeofBuffer(size_t id, size_t arraylen) const = 0;
         };
@@ -654,6 +656,8 @@ namespace Tempest {
         virtual bool supportsBatchUpdates() const { return false; }
         virtual std::optional<size_t> update(Texture* const*, size_t, bool) { return std::nullopt; }
         virtual std::optional<size_t> update(Buffer* const*, size_t, bool) { return std::nullopt; }
+        virtual std::optional<size_t> updateSlots(const uint32_t*, Texture* const*, size_t) { return std::nullopt; }
+        virtual std::optional<size_t> updateSlots(const uint32_t*, Buffer* const*, size_t) { return std::nullopt; }
         };
       struct BarrierDesc {
         const Texture*   texture   = nullptr;

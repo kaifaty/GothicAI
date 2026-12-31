@@ -64,6 +64,7 @@ from .mods import (
     install_archive,
     install_from_url,
     remove_mod,
+    resolve_game_profile,
     toggle_mod,
 )
 from .settings import Config, Secrets, Settings, SettingsError
@@ -441,8 +442,12 @@ def mods_cmd(args: argparse.Namespace) -> int:
     mods_dir = effective_mods_dir(config.settings.mods.dir)
     match args.action:
         case "list":
+            selected = resolve_game_profile(
+                config.settings.game.profile, mods_dir, config.settings.paths.repo
+            )
             inv = inspect_mods(
-                mods_dir, config.settings.mods.disabled, master_enabled=config.settings.mods.enabled
+                mods_dir, config.settings.mods.disabled, master_enabled=config.settings.mods.enabled,
+                active_game_dir=selected[0] if selected else None,
             )
             if args.json:
                 print(json.dumps(inv.plain(), ensure_ascii=False, indent=2))

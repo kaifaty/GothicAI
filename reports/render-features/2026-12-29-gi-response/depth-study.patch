@@ -1,0 +1,87 @@
+diff --git a/Jivat/shader/ssao/ssao.comp b/Jivat/shader/ssao/ssao.comp
+index 11b02b802..76dce388f 100644
+--- a/Jivat/shader/ssao/ssao.comp
++++ b/Jivat/shader/ssao/ssao.comp
+@@ -94,26 +94,21 @@ float occlusionOf(float h, float m) {
+   return hw+m>0.0 ? hw/(hw+m) : 0.0;
+   }
+
+-// Match the top-left full resolution texel used by ssao_depth.comp.
+-bool worldPixel(ivec2 p) {
+-  uint mode = push.flags>>2u;
+-  if(mode==2u)
+-    return all(equal(floatBitsToUint(texelFetch(motion,p,0).xy),uvec2(0x80000000u)));
+-  return isWorldMesh(texelFetch(surfaceHints,p,0).a);
++// 1 = M with integer depth fetch, 2 = K with hardware nearest depth.
++bool cachedClass(uint mode) {
++  return mode==2u || mode==4u;
+   }
+
+-uint cachedSample(vec2 ndc) {
++ivec2 samplePixel(vec2 ndc) {
+   ivec2 size = textureSize(aoCache,0);
+-  ivec2 p = clamp(ivec2((ndc*0.5+0.5)*vec2(size)),ivec2(0),size-1);
+-  return texelFetch(aoCache,p,0).r;
++  return clamp(ivec2((ndc*0.5+0.5)*vec2(size)),ivec2(0),size-1);
+   }
+
+-bool worldSample(vec2 ndc) {
++bool worldSample(ivec2 p) {
+   ivec2 size = textureSize(depthHalf,0);
+   ivec2 full = textureSize(depthBuf,0);
+-  ivec2 p = clamp(ivec2((ndc*0.5+0.5)*vec2(size)),ivec2(0),size-1);
+   p = min(p*((full+size-1)/size),full-1);
+-  return worldPixel(p);
++  return isWorldMesh(texelFetch(surfaceHints,p,0).a);
+   }
+
+ void calcOcclussion(const vec3 pos0, const float f0, uint seed, uint step) {
+@@ -140,30 +135,16 @@ void calcOcclussion(const vec3 pos0, const float f0, uint seed, uint step) {
+       continue;
+       }
+
+-    bool cached = (push.flags>>2u)==4u;
+-    uint sampleBits = cached ? cachedSample(at1.xy) : 0u;
+-    float z = cached ? uintBitsToFloat(sampleBits & 0x7fffffffu) : readSampleZ(at1.xy);
+-    bool  isHit  = floor(z*32768.0+0.5) < floor(at1.z*32768.0);
++    uint mode = push.flags>>2u;
++    ivec2 p = samplePixel(at1.xy);
++    uint bits = cachedClass(mode) ? texelFetch(aoCache,p,0).r : 0u;
++    float z = mode==4u ? uintBitsToFloat(bits & 0x7fffffffu) :
++              mode==1u ? texelFetch(depthHalf,p,0).r : readSampleZ(at1.xy);
++    bool isHit = floor(z*32768.0+0.5) < floor(at1.z*32768.0);
+
+     float radius = sphereLen;
+-    uint mode = push.flags>>2u;
+-    bool eligible = mode>=1u && mode<=4u && worldReceiver;
+-    if(shortAo && eligible && (!isHit || (cached ? (sampleBits>>31u)!=0u : worldSample(at1.xy)))) {
+-      // Preserve the long sample if blocked by an instance. Otherwise
+-      // substitute a shorter world-only sample along the same direction.
+-      isHit = false;
+-      if(mode==1u || mode==2u) {
+-        radius *= 0.25;
+-        vec3 nearPos = pos0 + v*radius*r;
+-        if(nearPos.z*scene.project[2][3] + scene.project[3][3] > 0.0) {
+-          at1 = project(nearPos);
+-          if(all(lessThanEqual(abs(at1.xy),vec2(1.0)))) {
+-            z = readSampleZ(at1.xy);
+-            isHit = floor(z*32768.0+0.5) < floor(at1.z*32768.0) && worldSample(at1.xy);
+-            }
+-          }
+-        }
+-      }
++    if(shortAo && mode>=1u && mode<=4u && worldReceiver && isHit)
++      isHit = !(cachedClass(mode) ? (bits>>31u)!=0u : worldSample(p));
+     if(isHit) {
+       // distance attenuation
+       vec3  pos2  = unproject(vec3(at1.xy,z));
+@@ -232,7 +213,8 @@ void main() {
+   const vec3 pos0  = unproject(at0);
+
+   if(valid && !sky) {
+-    worldReceiver = (push.flags>>2u)==4u ? (texelFetch(aoCache,fragCoord,0).r>>31u)!=0u : worldPixel(depthPix);
++    worldReceiver = cachedClass(push.flags>>2u) ? (texelFetch(aoCache,fragCoord,0).r>>31u)!=0u :
++                    isWorldMesh(texelFetch(surfaceHints,depthPix,0).a);
+     const vec3 norm = reconstructNormal(at0, inPos.xy);
+     // Compute a tangent frame and rotate the half vector to world space
+     vec3 up   = abs(norm.z) < 0.999f ? vec3(0.0f, 0.0f, 1.0f) : vec3(1.0f, 0.0f, 0.0f);

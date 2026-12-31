@@ -104,7 +104,6 @@ class ContentRegistry;
 class ModHost;
 struct QuestRuntimeState;
 struct WaterOverrideState;
-struct WorldWaterDef;
 }
 
 struct ContainerQueryProbe final {
@@ -149,7 +148,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     World()=delete;
     World(const World&)=delete;
     World(GameSession& game, GameRules& rules, std::string_view file, bool startup, std::function<void(int)> loadProgress,
-          bool allowPair = true, std::shared_ptr<PreparedWorld> prepared = {});
+          bool allowPair = true, std::shared_ptr<PreparedWorld> prepared = {}, bool allowAddon = true);
     static std::future<std::shared_ptr<PreparedWorld>> prepare(std::string_view file,bool allowPair);
     std::string_view nearbyPortal(const Tempest::Vec3& position,float radius) const;
     ~World();
@@ -230,15 +229,22 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     RegionalSave         regionalSave() const;
     // The save and coordinate frame keep name() for the entire visit.
     const WorldRegions*  regionLayout() const { return layout; }
+    const WorldRegionLayout::Layout* regionalGraph() const { return packageRegions ? &packageRegions->graph : nullptr; }
+    const WorldRegionLayout::Region* packageRegionAt(const Tempest::Vec3& position) const {
+      return packageRegions ? packageRegions->at(position.x,position.z) : nullptr;
+      }
     Tempest::Vec3        regionOrigin() const {
       return hasJoinedPass() ? WorldRegions::find(name())->origin : Tempest::Vec3{};
       }
     std::string_view     storyWorld() const;
     std::string_view     storyWorldAt(const Tempest::Vec3& position) const;
-    bool                 inNeighbour() const { return storyInNeighbour; }
-    bool                 enterRegion(bool neighbour);
+    bool                 hasJoinedAddon() const { return joinedAddon; }
+    bool                 inAddon() const { return storyInAddon; }
+    bool                 inNeighbour() const { return storyInNeighbour || storyInAddon; }
+    bool                 inAddon(const Tempest::Vec3& pos) const;
+    bool                 enterRegion(bool neighbour,bool addon=false);
     std::string          portalTarget(const WorldRegions::Region* destination, std::string_view waypoint) const;
-    std::string          regionalTarget(std::string_view target, bool neighbour) const;
+    std::string          regionalTarget(std::string_view target, bool neighbour, bool addon=false) const;
     ChunkResidency*      chunkResidency() const { return residency.get(); }
     void                 adoptComponentThread();
     void                 updateLandscape(const Camera& camera);
@@ -411,7 +417,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     GameSession&         gameSession() const { return game; }
 
     void                 assignRoomToGuild(std::string_view room, int32_t guildId);
-    void                 assignRoomToGuild(std::string_view room, int32_t guildId, bool neighbour);
+    void                 assignRoomToGuild(std::string_view room, int32_t guildId, bool neighbour, bool addon=false);
     int32_t              guildOfRoom(const Tempest::Vec3& pos);
     int32_t              guildOfRoom(std::string_view portalName,const Tempest::Vec3& pos);
     int32_t              guildOfRoom(std::string_view portalName);
@@ -483,7 +489,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     MobReservations&     mobReservations();
     Interactive*         findInteractive(const Npc& pl);
     void                 setMobRoutine(gtime time, std::string_view scheme, int32_t state);
-    void                 setMobRoutine(gtime time, std::string_view scheme, int32_t state, bool neighbour);
+    void                 setMobRoutine(gtime time, std::string_view scheme, int32_t state, bool neighbour, bool addon=false);
 
     void                 marchInteractives(DbgPainter& p) const;
     void                 marchPoints      (DbgPainter& p) const;
@@ -535,17 +541,15 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     ClothGpuCapes        clothGpuCapes() const;
     void                 saveElementalField(SaveArchive& fout) const;
     void                 loadElementalField(SaveArchive& fin);
-    void                       hydrateWaterVolumes(const modkit::WorldWaterDef& homeDef,
-                                                   const modkit::WorldWaterDef* neighbourDef = nullptr,
-                                                   const Tempest::Vec3& neighbourShift = {});
-    modkit::WaterOverrideState exportPersistentWaterState() const;
-    void                       exportPersistentWaterStateSplit(modkit::WaterOverrideState& homeOut,
-                                                               modkit::WaterOverrideState& neighbourOut) const;
+    void                       hydrateWaterVolumes();
+    modkit::WaterOverrideState exportPersistentWaterState(uint32_t ownerTag) const;
     void                       applyWaterOverrides(const modkit::WaterOverrideState& state,
                                                    std::optional<uint32_t> ownerTag = std::nullopt);
-    std::string_view           pairedNeighbourWorld() const noexcept { return pairedNeighbourWorld_; }
-    Tempest::Vec3              pairedNeighbourShift() const noexcept { return pairedNeighbourShift_; }
-    uint32_t                   activeRegionOwnerTag() const noexcept { return storyInNeighbour ? 1u : 0u; }
+    // Stable water-state tags: primary 0, paired mainland 1, addon 2.
+    uint32_t                   waterOwnerCount() const { return joinedAddon ? 3u : pairedNeighbourWorld_.empty() ? 1u : 2u; }
+    std::string_view           waterOwnerWorld(uint32_t tag) const;
+    Tempest::Vec3              waterOwnerShift(uint32_t tag) const;
+    uint32_t                   activeRegionOwnerTag() const noexcept { return storyInAddon ? 2u : storyInNeighbour ? 1u : 0u; }
     bool                       hasBodyForOwner(std::string_view id, uint32_t ownerTag) const;
     bool                       hasPortForOwner(std::string_view id, bool isSink, uint32_t ownerTag) const;
     void                 startSpellField(int32_t spellId, const Tempest::Vec3& point, Npc* caster, Npc* target);
@@ -638,10 +642,14 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     std::vector<LevelPortal>              levelPortals;
     std::unique_ptr<WayMatrix>            wmatrix;
     ChunkTable                            chunks;
+    std::unique_ptr<const WorldRegionLayout::Catalogue> packageRegions;
     const WorldRegions*                  layout = nullptr;
     WorldRegions::Passages                passages;
     bool                                  storyInNeighbour = false;
     bool                                  visitedNeighbour = false;
+    bool                                  joinedAddon = false;
+    bool                                  storyInAddon = false;
+    bool                                  visitedAddon = false;
     std::unique_ptr<ChunkResidency>        residency;
 
     struct BspSector final {
@@ -662,7 +670,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
       std::string_view roomAt(const Tempest::Vec3& p) const;
       std::string_view roomAt(const asset::BspNode& node) const;
       BspSector* portalAt(std::string_view tag);
-      } bsp, neighbourBsp;
+      } bsp, neighbourBsp, addonBsp;
 
     Npc*                                  npcPlayer=nullptr; // Local view and legacy player()
     bool withinPlayerRange(const Tempest::Vec3& lo,const Tempest::Vec3& hi,float range) const;
@@ -778,7 +786,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void         buildBspSectorLookup() { bsp.buildBspSectorLookup(); }
     auto         roomAt(const asset::BspNode &node) -> std::string_view { return bsp.roomAt(node); }
     bool         inNeighbour(const Tempest::Vec3& pos) const;
-    int32_t      portalGuild(std::string_view portalName, bool neighbour);
+    int32_t      portalGuild(std::string_view portalName, bool neighbour, bool addon=false);
 
     void         initScripts(bool firstTime);
     void         tickSpellFields(uint64_t dt);

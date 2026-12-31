@@ -72,3 +72,14 @@ payloads use the same path for multiple records. Program symbols retain their in
 code, guarded effects and returns. Placements can carry lens flare and camera controller metadata.
 The root audit supplies game, edition, language, counts, hashes and loss details. Keys only
 resolve within that audit. This index has no ready-package consumer.
+
+- A placement with `lensFlareIndex` also links to the flare archive. The zero-based index
+  selects a matching name in `data.presets`. Each preset preserves the ordered textures,
+  types and numeric parameters. An absent upper range stays absent.
+- `fallbackTexture` identifies the verified default texture used by a material when its
+  original request is missing. Keep the requested name and the loss as well.
+- `outputLocation` records carry a script path, one-based line and byte offset plus an
+  output block reference. The selected dialogue library supplies the text.
+- The splash screen uses an uncompressed bottom-up BGR24 TGA. `ancillary` records only
+  describe source-control metadata, an empty marker and an executable patch by role,
+  length and SHA-256. The converter never applies patches to the game.

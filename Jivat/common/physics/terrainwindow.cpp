@@ -8,6 +8,7 @@
 #include <Jolt/Core/UnorderedSet.h>
 #include <Tempest/Log>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <ios>
@@ -74,6 +75,8 @@ struct Block {
       }
     }
   uint32_t id;
+  // Keep the original request time when a turn retains a pending block.
+  std::chrono::steady_clock::time_point requested=LoadProbe::now();
   TerrainWindow::Stats* account=nullptr;
   uint64_t bytes=0,decoded=0;
   std::unique_ptr<CollisionPages::Region> data;
@@ -443,8 +446,31 @@ struct TerrainWindow::Impl {
   // All slot ownership transitions happen under mutex. Jobs borrow only a
   // single slot (read) or one complete immutable batch (shape build).
   void work() {
+    // Defer logging until idle, with a fixed bound for continuous streams.
+    struct ReadSample {
+      uint32_t block;
+      double readMs,readyMs;
+      unsigned attempts;
+      uint64_t installs;
+      };
+    std::array<ReadSample,256> samples;
+    size_t count=0;
+    auto flush=[&] {
+      for(size_t i=0;i<count;++i) {
+        const auto& s=samples[i];
+        Tempest::Log::i("[physics-read] block=",s.block," read_ms=",s.readMs," ready_ms=",s.readyMs,
+                        " attempts=",s.attempts," installs=",s.installs);
+        }
+      count=0;
+      };
     std::unique_lock lock(mutex);
     while(!stopping) {
+      if(count==samples.size()) {
+        lock.unlock();
+        flush();
+        lock.lock();
+        continue;
+        }
       if(!retired.empty()) {
         auto old=std::move(retired.back());
         retired.pop_back();
@@ -501,17 +527,22 @@ struct TerrainWindow::Impl {
         if(job) {
           std::unique_ptr<CollisionPages::Region> data;
           std::string error;
+          double readMs=0;
+          unsigned attempts=0;
           // Keep the reservation across one retry, but never retry stale or invalid data.
-          for(unsigned attempt=0;attempt<2;++attempt) {
+          while(attempts<2) {
+            ++attempts;
             bool ioFailure=false;
             lock.unlock();
+            const auto start=LoadProbe::now();
             try {
               data=std::make_unique<CollisionPages::Region>(read ? read(*pages,job->id) : pages->readBlock(job->id));
               }
             catch(const std::ios_base::failure& e) { ioFailure=true; error=e.what(); }
             catch(const std::exception& e) { error=e.what(); }
+            readMs+=LoadProbe::msSince(start);
             lock.lock();
-            if(!ioFailure || attempt!=0 || !failure.empty() || !pending || pending->find(job->id)!=job)
+            if(!ioFailure || attempts!=1 || !failure.empty() || !pending || pending->find(job->id)!=job)
               break;
             ++counters.reads;
             }
@@ -529,6 +560,8 @@ struct TerrainWindow::Impl {
             counters.decodedBytes+=job->decoded;
             counters.bytesRead+=data->bytesRead;
             job->data=std::move(data);
+            if(LoadProbe::enabled())
+              samples[count++]={job->id,readMs,LoadProbe::msSince(job->requested),attempts,counters.installs};
             }
           job.reset();
           changed.notify_all();
@@ -559,8 +592,16 @@ struct TerrainWindow::Impl {
           continue;
           }
         }
-      changed.wait(lock);
+      if(count==0)
+        changed.wait(lock);
+      else {
+        lock.unlock();
+        flush();
+        lock.lock();
+        }
       }
+    lock.unlock();
+    flush();
     }
   };
 

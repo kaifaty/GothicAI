@@ -35,6 +35,9 @@ else:
 FORMAT_VERSION = 1
 GIB = 1024**3
 CANCEL_GRACE = 5.0
+# why a job was ended, for the journal
+CLIENT_GONE = "client gone"
+TIME_LIMIT = "time limit"
 TERMINAL = {"done", "cancelled", "timeout", "failed"}
 ACTIVE = {"starting", "running"}
 SCRIPT = str(Path(__file__).resolve())
@@ -607,9 +610,13 @@ class Queue:
         self.event(job, "finished", reason=reason, code=code,
                    oom_kill=job.get("oom_kill"), memory_peak=job.get("memory_peak"),
                    swap_peak=job.get("swap_peak"), wait=(job["start"] or end) - job["submitted"],
-                   duration=end - job["start"] if job["start"] else 0)
+                   duration=end - job["start"] if job["start"] else 0,
+                   **({"cancel_by": job["cancel_by"]} if job.get("cancel_by") else {}))
 
-    def cancel(self, job_id, owner, force=False, reason="cancelled", *, expected=None, queued_only=False):
+    def cancel(self, job_id, owner, force=False, reason="cancelled", *, expected=None, queued_only=False,
+               why="gq cancel"):
+        # Every client reconciles the queue, so a job can be ended by somebody else's.
+        initiator = cancel_initiator(why)
         stop = False
         found = False
         cancelled = False
@@ -624,6 +631,8 @@ class Queue:
                     continue
                 if queued_only and job["status"] != "queued":
                     continue
+                if job["status"] in ACTIVE or job["status"] == "queued":
+                    job.setdefault("cancel_by", initiator)
                 if job["status"] in ACTIVE:
                     job["cancel_reason"] = reason
                     if not job.get("cancel_since"):
@@ -644,9 +653,9 @@ class Queue:
                 raise QueueError(f"systemctl stop gq-{job_id}: код {result.returncode}: {detail}")
         return cancelled
 
-    def retry_cancel(self, job_id, owner, *, expected=None):
+    def retry_cancel(self, job_id, owner, *, expected=None, why):
         try:
-            return self.cancel(job_id, owner, expected=expected)
+            return self.cancel(job_id, owner, expected=expected, why=why)
         except QueueError as error:
             # The cancellation flag is durable; another reconcile retries the stop.
             print(f"gq: {error}", file=sys.stderr)
@@ -791,7 +800,7 @@ class Queue:
                                 current.pop("retry_pending", None)
             if (job["status"] not in TERMINAL and not job.get("cancel_reason")
                     and not alive(job.get("waiter"))):
-                self.retry_cancel(job["id"], job["owner"], expected=job)
+                self.retry_cancel(job["id"], job["owner"], expected=job, why=CLIENT_GONE)
             if job["status"] not in ACTIVE:
                 continue
             # ExecStopPost normally finalizes. Recover after reboot or failed/missing callback.
@@ -809,7 +818,7 @@ class Queue:
                 continue
             active = props.get("ActiveState", "")
             if job.get("cancel_reason") and active in {"active", "activating", "deactivating", "reloading"}:
-                self.retry_cancel(job["id"], job["owner"], expected=job)
+                self.retry_cancel(job["id"], job["owner"], expected=job, why="repeated stop")
             if active in {"inactive", "failed"} and self.now() - job.get("reserved", self.now()) > 5:
                 self.finish(job["id"], props.get("Result", "failed"),
                             "exited" if props.get("ExecMainCode") == "1" else "killed",
@@ -823,7 +832,7 @@ class Queue:
         for job in snapshot:
             if (job["status"] not in TERMINAL and not job.get("cancel_reason")
                     and not alive(job.get("waiter"))):
-                self.retry_cancel(job["id"], job["owner"], expected=job)
+                self.retry_cancel(job["id"], job["owner"], expected=job, why=CLIENT_GONE)
                 job = self.get(job["id"])
             if job["status"] not in ACTIVE:
                 continue
@@ -835,7 +844,7 @@ class Queue:
             started = job.get("start") or job.get("reserved")
             if not job.get("cancel_reason") and started and now - started >= job["max"]:
                 with contextlib.suppress(QueueError):
-                    self.cancel(job["id"], job["owner"], reason="timeout")
+                    self.cancel(job["id"], job["owner"], reason="timeout", why=TIME_LIMIT)
                 job = self.get(job["id"])
             worker = job.get("worker") or {}
             if not worker:
@@ -1119,14 +1128,14 @@ class Queue:
                 self.append_log(job["id"], result.stderr)
                 self.finish(job["id"], "failed", "exited", str(result.returncode), expected=job)
             elif self.get(job["id"]).get("cancel_reason"):
-                self.retry_cancel(job["id"], job["owner"], expected=job)
+                self.retry_cancel(job["id"], job["owner"], expected=job, why="repeated stop")
         except OSError as error:
             self.append_log(job["id"], str(error) + "\n")
             self.finish(job["id"], "failed", "exited", "127", expected=job)
         except subprocess.TimeoutExpired as error:
             # A timed-out D-Bus request may have started the unit. Stop before releasing resources.
             self.append_log(job["id"], str(error) + "\n")
-            self.retry_cancel(job["id"], job["owner"], expected=job)
+            self.retry_cancel(job["id"], job["owner"], expected=job, why="launch timed out")
         finally:
             # Only reservations still waiting for their launch call need a live launcher.
             # Once the call returns (including timeout), reconcile can recover a missing
@@ -1312,10 +1321,10 @@ def execute(queue, job_id):
             nonlocal timed_out
             if deadline is not None and time.monotonic() >= deadline:
                 if not timed_out:
-                    queue.cancel(job_id, job["owner"], reason="timeout")
+                    queue.cancel(job_id, job["owner"], reason="timeout", why=TIME_LIMIT)
                     timed_out = True
             elif not alive(job.get("waiter")):
-                queue.retry_cancel(job_id, job["owner"])
+                queue.retry_cancel(job_id, job["owner"], why=CLIENT_GONE)
 
         previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGINT)}
         try:
@@ -1341,6 +1350,7 @@ def execute(queue, job_id):
                             # Persist the observed cause before releasing the gate.
                             if not current.get("cancel_reason"):
                                 current["cancel_reason"] = "cancelled"
+                                current.setdefault("cancel_by", cancel_initiator(CLIENT_GONE))
                         elif not current.get("cancel_reason") and not interrupted:
                             with contextlib.suppress(BrokenPipeError):
                                 os.write(write_fd, b"1")
@@ -1405,7 +1415,7 @@ def execute_windows(queue, job_id):
                 break
             if time.monotonic() >= deadline:
                 with contextlib.suppress(QueueError):
-                    queue.cancel(job_id, job["owner"], reason="timeout")
+                    queue.cancel(job_id, job["owner"], reason="timeout", why=TIME_LIMIT)
                 jobobj.terminate(1)
                 break
             with contextlib.suppress(Exception):
@@ -1512,7 +1522,7 @@ def submit_job(queue, spec):
         closing = True
         try:
             if job_id is not None and (not delivered or interrupted):
-                queue.retry_cancel(job_id, spec["owner"])
+                queue.retry_cancel(job_id, spec["owner"], why="submit interrupted")
         finally:
             for sig, handler in previous.items():
                 signal.signal(sig, handler)
@@ -1562,7 +1572,7 @@ def wait_job(queue, job_id, run=False, wait_max=None, follow=True):
                     except (OSError, ValueError):
                         disconnected = True
             if disconnected:
-                queue.retry_cancel(job_id, queue.get(job_id)["owner"])
+                queue.retry_cancel(job_id, queue.get(job_id)["owner"], why="client interrupted")
             queue.tick()
             jobs = queue.jobs()
             job = next((j for j in jobs if j["id"] == job_id), None)
@@ -1571,9 +1581,13 @@ def wait_job(queue, job_id, run=False, wait_max=None, follow=True):
             if follow:
                 offset = stream_log(queue, job_id, offset)
             if job["status"] in TERMINAL:
+                if job.get("cancel_by") and not disconnected:
+                    by = job["cancel_by"]
+                    print(f"gq {job_id}: {job['status']}: {by['why']} "
+                          f"({by.get('owner', '?')}, pid {by['pid']})", file=sys.stderr, flush=True)
                 return job["code"]
             if wait_max is not None and job["status"] == "queued" and queue.now() - started >= wait_max:
-                if queue.cancel(job_id, job["owner"], queued_only=True):
+                if queue.cancel(job_id, job["owner"], queued_only=True, why="wait limit"):
                     print("Ryzen занят", file=sys.stderr)
                     return 75
                 continue  # Admission/completion won the race: return its actual result.
@@ -1616,6 +1630,14 @@ def owner():
                         return metadata.name
                 return root.name
     raise QueueError("не удалось определить worktree; задайте GQ_OWNER")
+
+
+def cancel_initiator(why):
+    """Who ends a job and why, for the journal and for the client of that job."""
+    initiator = {"why": why, "pid": os.getpid()}
+    with contextlib.suppress(QueueError, OSError):  # a worker may run outside any worktree
+        initiator["owner"] = owner()
+    return initiator
 
 
 def status(queue):

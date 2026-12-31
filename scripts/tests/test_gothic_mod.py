@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import shutil
+import struct
 import sys
 import zipfile
 from pathlib import Path
@@ -159,6 +163,121 @@ def test_pack_deterministic_and_rejects_forbidden_assets(tmp_path: Path) -> None
     (mod_dir / "content" / "stolen.vdf").write_bytes(b"VDF")
     assert gothic_mod.main(["validate", "--python-only", str(mod_dir)]) != 0
     assert gothic_mod.main(["pack", str(mod_dir), str(tmp_path / "bad.gmod")]) != 0
+
+
+def test_prepared_packages(tmp_path: Path) -> None:
+    import pytest
+
+    from build_ashvale_world import _SkinnedMeshBuilder, _pack_skinned_glb
+
+    converter = os.environ.get("GOTHIC_CONTENT_CONVERT")
+    meadow = os.environ.get("GOTHIC_TEST_MEADOW")
+    if not converter or not meadow:
+        pytest.skip("set GOTHIC_CONTENT_CONVERT and GOTHIC_TEST_MEADOW to run the compiled package contract")
+
+    def write_json(path: Path, obj: dict) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(obj), encoding="utf-8")
+
+    mods = tmp_path / "mods"
+    for package, material, color, duration in (
+        ("sample_game", "CLOTH", 0x07E0, 0.5),
+        ("mod_a", "RED", 0xF800, 1.0),
+        ("mod_b", "BLUE", 0x001F, 1.5),
+    ):
+        project = tmp_path / "sources" / package
+        game = package == "sample_game"
+        models = ["HERO", "ALIAS"] if game else ["HERO"]
+        distribution = {"profile": "jivat-1", "redistributable": True, "models": [] if game else models}
+        manifest = {
+            "id": package,
+            "version": "1.0.0",
+            "sdk_api": "^4.0",
+            "kind": "game" if game else "mod",
+            "distribution": distribution,
+        }
+        if game:
+            distribution["script_models"] = ["ALIAS", "HERO"]
+            manifest["game"] = {"entry_world": "meadow.zen", "player_archetype": "sample_game:hero"}
+            manifest["game"]["rules"] = "data/rules.json"
+            write_json(project / "data/rules.json", {"rules": {}})
+            manifest["data"] = ["data/npcs.json"]
+            manifest["scripts"] = ["scripts/main.luau"]
+            write_json(project / "data/npcs.json", {
+                "npcs": [{"id": "sample_game:hero", "name": "Hero", "model": "HERO.GLB"}],
+            })
+            (project / "scripts").mkdir()
+            (project / "scripts/main.luau").write_text(
+                'events.on("sample_game:probe", function(_) log.info("HERO.GLB") end)\n', encoding="utf-8"
+            )
+            shutil.copytree(meadow, project / "content/worlds/meadow")
+        else:
+            manifest["dependencies"] = {"sample_game": "1.0.0"}
+        write_json(project / "mod.json", manifest)
+
+        meshes = project / "content/meshes"
+        mesh = _SkinnedMeshBuilder("Box", 0)
+        mesh.add_skinned_box(0, 0.5, 0, duration, 1, 1, 0)
+        track = (0, "translation", [0.0, duration], [(0, 0, 0), (0, 0.1, 0)])
+        _pack_skinned_glb(
+            meshes / "box.glb", [{"name": material}], [mesh], [("root", -1, (0, 0, 0))], [("S_RUN", [track])]
+        )
+        write_json(meshes / "meshes.json", {name: {"glb": "box.glb"} for name in models})
+        (meshes / "unused.glb").write_bytes(b"unreferenced author data")
+
+        # A single opaque 4x4 DXT1 block with a distinct RGB565 colour per layer.
+        materials = project / "content/materials"
+        write_json(materials / "materials.json", {material + ".TGA": {"albedo": "paint.dds"}})
+        header = [0] * 32
+        header[:8] = [0x20534444, 124, 0x81007, 4, 4, 8, 0, 1]
+        header[19:22] = [32, 4, 0x31545844]
+        header[27] = 0x1000
+        (materials / "paint.dds").write_bytes(struct.pack("<32IHHI", *header, color, 0, 0))
+
+        archive = tmp_path / f"{package}.gmod"
+        assert gothic_mod.main(["pack", str(project), str(archive), "--converter", converter]) == 0
+        if game:
+            repeat = tmp_path / "repeat.gmod"
+            assert gothic_mod.main(["pack", str(project), str(repeat), "--converter", converter]) == 0
+            assert repeat.read_bytes() == archive.read_bytes()
+            undeclared = {k: v for k, v in distribution.items() if k != "script_models"}
+            write_json(project / "mod.json", {**manifest, "distribution": undeclared})
+            rejected = tmp_path / "undeclared.gmod"
+            assert gothic_mod.main(["pack", str(project), str(rejected), "--converter", converter]) != 0
+            write_json(project / "mod.json", manifest)
+        if package == "mod_a":
+            write_json(project / "mod.json", {**manifest, "load_after": ["mod_b"]})
+            reordered = tmp_path / "mod_a_last.gmod"
+            assert gothic_mod.main(["pack", str(project), str(reordered), "--converter", converter]) == 0
+            assert gothic_mod.main(["verify", str(reordered)]) == 0
+        assert gothic_mod.main(["verify", str(archive)]) == 0
+        with zipfile.ZipFile(archive) as zf:
+            prefix = f"{package}/content/meshes/"
+            names = zf.namelist()
+            assert not any(Path(name).suffix.lower() in gothic_mod.FORBIDDEN_PACK_EXTS for name in names)
+            if game:
+                assert f"{package}/data/rules.json" in names
+            assert not any(name.startswith(prefix) and name.lower().endswith(".glb") for name in names)
+            assert all(str(tmp_path).encode() not in zf.read(name) for name in names)
+            table = json.loads(zf.read(prefix + "meshes.json"))
+            assert set(table) == set(models)
+            model = table["HERO"]["glb"]
+            assert all(entry["glb"] == model for entry in table.values())
+            assert [name for name in names if name.endswith(".jsk")] == [prefix + model]
+            prepared = json.loads(zf.read(f"{package}/mod.json"))["prepared"]
+            clip = prepared["clips"][Path(model).name]["S_RUN"]
+            with zf.open(prefix + model) as stream:
+                assert zf.getinfo(prefix + model).compress_type == zipfile.ZIP_STORED
+                assert stream.read(4) == b"JSK1"
+                stream.seek(clip["offset"])
+                data = stream.read(clip["size"])
+                assert len(data) == clip["size"] > 0
+                assert hashlib.sha256(data).hexdigest() == clip["sha256"]
+        assert gothic_mod.main(["install", str(archive), str(mods)]) == 0
+    assert gothic_mod.main(["validate", "--python-only", str(mods)]) == 0
+    assert gothic_mod.main(["install", str(tmp_path / "mod_a_last.gmod"), str(mods)]) == 0
+    assert gothic_mod.main(["check", str(mods / "mod_a")]) == 0
+    assert gothic_mod.main(["install", str(tmp_path / "mod_a.gmod"), str(mods)]) == 0
 
 
 def test_inspect_save_reads_mod_sections(tmp_path: Path, capsys) -> None:
@@ -324,8 +443,6 @@ def test_pack_catalog_exclude_merge_and_validate_community_catalog(tmp_path: Pat
 
 
 def _write_test_scene_glb(path: Path) -> None:
-    import struct
-
     positions = [
         -10.0, 0.0, -10.0,
          10.0, 0.0, -10.0,

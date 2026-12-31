@@ -210,9 +210,12 @@ class Inventory final {
 
     void   applyWeaponStats(Npc &owner, const Item& weap, int sgn);
 
+    bool        isInEquipSlot(const Item* it) const noexcept;
+    void        compactNullItems() noexcept;
     void        sortItems() const;
     static bool less   (const Item &il, const Item &ir);
     static int  orderId(const Item& l);
+    static int  orderId(ItmFlags mflg, const std::vector<ItmFlags>& invCatOrder);
     uint8_t     slotId (Item*& slt) const;
 
     Item*                              readPtr(Serialize& fin);

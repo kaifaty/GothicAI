@@ -135,6 +135,7 @@ class Renderer final {
     bool prepBloodReady = false;
     bool prepShotNative = false;
     bool prepInWater    = false;
+    bool prepOverview   = false;
     bool prepWaterVisible = false;
     bool prepSunActive  = false;
     void captureTreeOcclusion(Tempest::Attachment& result, uint8_t fId, WorldView& view, const Camera& camera, bool verify);
@@ -278,6 +279,7 @@ class Renderer final {
     bool                       hasSynthesizedOrm() const {
       return (wet.activeThisFrame || worldDecals.activeThisFrame()) && !Shaders::options().doMaterialMaps;
       }
+    Tempest::TextureFormat motionFormat() const;
     Tempest::TextureFormat hdrColorFormat() const;
     Tempest::TextureFormat hdrStorageFormat() const;
     void drawTonemapping  (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
@@ -701,7 +703,6 @@ class Renderer final {
       Tempest::StorageBuffer    cacheAllocZero;
       Tempest::Vec3             nearEye;
       uint32_t                  nearTurns = 0; // refreshes left after the camera stopped
-      uint32_t                  nearTurn  = 0;
       Tempest::StorageBuffer    staticDepthStep; // VsmSunGrid::View::depthStep each static sun page was drawn at
       Tempest::StorageBuffer    nearBudget; // near static pages a frame may refresh (vsm_cache_retry.comp)
       Tempest::StorageBuffer    cacheDraw;

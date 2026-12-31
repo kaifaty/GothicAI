@@ -47,31 +47,31 @@ void runGpuAtestTests(GpuTestContext& ctx) {
   auto& frame    = ctx.frame;
   auto& step     = ctx.step;
 
-    // Phase 5.4 contract: hierarchical tile-based material binning for VisBuffer resolve (LIGHT / HEAVY / LANDSCAPE / EMPTY).
-    // Exercises pure-LIGHT (heavyCount==0), pure-HEAVY (lightCount==0), and mixed LIGHT+HEAVY scenes
+    // Phase 5.4 contract: hierarchical tile-based material binning for VisBuffer resolve (LIGHT / RELIEF / LANDSCAPE / EMPTY).
+    // Exercises pure-LIGHT (reliefCount==0), pure-RELIEF (lightCount==0), and mixed LIGHT+RELIEF scenes
     // (including Metal drawIndirect with instanceCount==0 and 2x2 SpecularAA quad boundary invariance).
     {
-      auto renderBinnedPair = [&](bool withLight, bool withHeavy, float swPx) -> std::pair<double, int> {
+      auto renderBinnedPair = [&](bool withLight, bool withRelief, float swPx) -> std::pair<double, int> {
         const uint64_t ticksBase = services.game.ticks;
         auto captureOne = [&](bool binningOn) -> Tempest::Pixmap {
           VisBuffer::setEnabledOverride(true);
           VisBuffer::setTileBinningOverride(binningOn);
           VisBuffer::setSwThresholdOverride(swPx);
-          Displacement::setEnabled(withHeavy);
+          Displacement::setEnabled(withRelief);
 
           WorldView bView(std::pair{Tempest::Vec3{-1000, -200, -1000}, Tempest::Vec3{1000, 600, 1000}}, "TILE_BIN.ZEN");
-          MeshObjects::Mesh lightObj, heavyObj;
+          MeshObjects::Mesh lightObj, reliefObj;
           if(withLight) {
             lightObj = bView.addStaticView("OWN_PROP.3DS");
             Tempest::Matrix4x4 mL = Tempest::Matrix4x4::mkIdentity();
-            mL.translate(withHeavy ? -95.f : 0.f, 20.f, 0.f);
+            mL.translate(withRelief ? -95.f : 0.f, 20.f, 0.f);
             lightObj.setObjMatrix(mL);
             }
-          if(withHeavy) {
-            heavyObj = bView.addStaticView("OWN_DISP_BLOCK.3DS");
+          if(withRelief) {
+            reliefObj = bView.addStaticView("OWN_DISP_BLOCK.3DS");
             Tempest::Matrix4x4 mH = Tempest::Matrix4x4::mkIdentity();
             mH.translate(withLight ? 95.f : 0.f, 0.f, 0.f);
-            heavyObj.setObjMatrix(mH);
+            reliefObj.setObjMatrix(mH);
             }
 
           services.game.view = &bView;
@@ -107,7 +107,7 @@ void runGpuAtestTests(GpuTestContext& ctx) {
         };
 
       const auto [lightMae, lightMax] = renderBinnedPair(true,  false, 0.f);
-      const auto [heavyMae, heavyMax] = renderBinnedPair(false, true,  0.f);
+      const auto [reliefMae, reliefMax] = renderBinnedPair(false, true,  0.f);
       const auto [mixedMae, mixedMax] = renderBinnedPair(true,  true,  64.f);
 
       VisBuffer::setTileBinningOverride(std::nullopt);
@@ -119,10 +119,10 @@ void runGpuAtestTests(GpuTestContext& ctx) {
       renderer.onWorldChanged();
 
       std::cout << "GPU VisBuffer tile binning parity: pureLightMae=" << lightMae << " (max=" << lightMax
-                << ") pureHeavyMae=" << heavyMae << " (max=" << heavyMax
+                << ") pureReliefMae=" << reliefMae << " (max=" << reliefMax
                 << ") mixedSwMae=" << mixedMae << " (max=" << mixedMax << ")\n";
-      require(lightMae <= 0.05 && heavyMae <= 0.05 && mixedMae <= 0.05,
-              "8x8 tile-binned vis_resolve must match fullscreen resolve within 0.05/255 MAE across pure-LIGHT, pure-HEAVY, and mixed HW+SW scenes");
+      require(lightMae <= 0.05 && reliefMae <= 0.05 && mixedMae <= 0.05,
+              "8x8 tile-binned vis_resolve must match fullscreen resolve within 0.05/255 MAE across pure-LIGHT, pure-RELIEF, and mixed HW+SW scenes");
     }
 
     // Phase 5.3 contract: AlphaTest + BK_HASHED_ALPHA in VisBuffer (1-sided + 2-sided, opaque SW behind AT,

@@ -31,7 +31,7 @@ void vsmPairCapRecords(Tempest::Device& device) {
     };
   static_assert(sizeof(Cluster)==48);
   struct Cmd     { uint32_t vertexCount, instanceCount, firstVertex, firstInstance, writeOffset; };
-  struct Light   { float pos[3], range, color[3], cookie, sourceSize, nearLimit, volScale, volOffsetY, shadowRange, pad[3]; }; // LightSource, scene.glsl
+  using Light = TestLightSource;
   struct Header  { // VsmHeader of vsm_common.glsl
     uint32_t pageCount, meshletCount, counterM, counterV, pagePerMip[16];
     int32_t  pageBbox[16][4];
@@ -637,7 +637,7 @@ void vsmLayoutRecords(Tempest::Device& device) {
     uint32_t pad[3];
     };
   static_assert(sizeof(Cluster)==48);
-  struct Light   { float pos[3], range, color[3], cookie, sourceSize, nearLimit, volScale, volOffsetY, shadowRange, pad[3]; }; // LightSource, scene.glsl
+  using Light = TestLightSource;
   struct Entry   { int x, y, mip, w, h; };
   const size_t headerWords = shaders.vsmClear.sizeofBuffer(0, 0)/sizeof(uint32_t);
   const size_t admitAt     = 4 + 16 + 16*4 + 8; // VsmHeader: counts, pagePerMip, pageBbox, then 8 counters
@@ -918,7 +918,7 @@ void vsmGridAlignRecords(Tempest::Device& device) {
     };
   static_assert(sizeof(Cluster)==48);
   struct Cmd { uint32_t vertexCount, instanceCount, firstVertex, firstInstance, writeOffset; };
-  struct Light { float pos[3], range, color[3], cookie, sourceSize, nearLimit, volScale, volOffsetY, shadowRange, pad[3]; };
+  using Light = TestLightSource;
   struct Header {
     uint32_t pageCount, meshletCount, counterM, counterV, pagePerMip[16];
     int32_t  pageBbox[16][4];

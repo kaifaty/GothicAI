@@ -11,6 +11,7 @@ without a story graph the plot is known by instance prefixes only.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Any
 
 from .gamedata.storygraph import StoryGraph, walk
 from .validator import PLOT_NPCS, Rules
@@ -48,6 +49,42 @@ class StoryGuard:
             Rules.of(graph, plot_npcs=self._plot_prefixes) if graph is not None else None
         )
         self.posts = set(_readers(graph, (POST_CALL,))) if graph is not None else set()
+        self._checked_graph: StoryGraph | None = None
+        self._checked_sig: Any = None
+        self._checked_items: dict[str, set[str]] | None = None
+
+    def _checked_items_now(self) -> dict[str, set[str]]:
+        graph = self.graph
+        if graph is None:
+            self._checked_graph = None
+            self._checked_sig = None
+            self._checked_items = None
+            return {}
+        if (
+            not isinstance(graph, StoryGraph)
+            or not hasattr(graph.nodes, "_version")
+            or not hasattr(graph.instances, "_version")
+        ):
+            self._checked_graph = None
+            self._checked_sig = None
+            self._checked_items = None
+            from .errands import checked_items
+
+            return checked_items(graph)
+        sig = (graph._nodes_sig_now(), graph._instances_sig_now())
+        if (
+            self._checked_items is not None
+            and self._checked_graph is graph
+            and self._checked_sig == sig
+        ):
+            return self._checked_items
+        from .errands import checked_items
+
+        items = dict(checked_items(graph))
+        self._checked_graph = graph
+        self._checked_sig = sig
+        self._checked_items = items
+        return items
 
     def plot(self, npc: str) -> bool:
         if self.rules is not None:
@@ -78,9 +115,7 @@ class StoryGuard:
         if item and self.graph is not None:
             # Same exact holder checks as errands, rather than treating ordinary bread or money as
             # plot property merely because some quest mentions them.
-            from .errands import checked_items
-
-            holders = checked_items(self.graph).get(item.upper(), set())
+            holders = self._checked_items_now().get(item.upper(), ())
             if any(who.upper() in holders for who in (npc, target) if who):
                 return f"{item.upper()}: вещь должна остаться у своего сюжетного владельца"
         return None

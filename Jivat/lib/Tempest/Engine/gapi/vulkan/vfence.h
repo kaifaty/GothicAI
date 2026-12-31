@@ -27,6 +27,7 @@ struct VFence : public AbstractGraphicsApi::Fence {
   VkFence             fence  = VK_NULL_HANDLE;
   uint32_t            id     = 0;
   VkResult            status = VK_SUCCESS;
+  uint32_t            waiters = 0; // threads in VDevice::waitFence; the pool keeps the fence until they leave
 
   std::vector<ResPtr> holdRes;
 #if defined(JIVAT_ENABLE_FRAME_PROFILE) && JIVAT_ENABLE_FRAME_PROFILE

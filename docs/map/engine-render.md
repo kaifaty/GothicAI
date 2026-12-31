@@ -1,8 +1,24 @@
 ## Engine rendering, materials and lighting
 
+[Which scenes hold 120 FPS and what stands in the way](../../reports/performance/2026-12-31-frame-120/README.md)
+
+[What stone with relief costs up close](../../reports/render-features/2026-12-31-closeup-relief/README.md)
+
+[What redraws the sun's shadow pages while nothing changes](../../reports/render-features/2026-12-31-shadow-redraw/README.md)
+
+[What limits the frame rate in a dense spruce forest](../../reports/render-features/2026-12-31-forest-cost/README.md)
+
+[What a turn of the camera costs in light, clouds and the async wait](../../reports/render-features/2026-12-31-light-turn/README.md)
+
+[The world moves in every frame: short steps and the pace above 200 FPS](../../reports/render-features/2026-12-31-short-steps/README.md)
+
+[GI frame cadence and simulation steps](../../reports/render-features/2026-12-30-gi-cadence/README.md)
+
+[Direct sunlight overlap and probe integration](../../reports/render-features/2026-12-30-gi-sun/README.md)
+
 [Probe visibility cost and async queue timing](../../reports/render-features/2026-12-30-gi-wait/README.md)
 
-[Light behind sealed partitions and the aperture control](../../reports/render-features/2026-12-29-gi-leaks/README.md)
+[Light behind sealed partitions and the aperture control](../../reports/render-features/2026-12-29-gi-leaks/README.md) · [Moving camera](../../reports/render-features/2026-12-29-gi-leaks/motion.md)
 
 [Probe update cost, integration and frame intervals](../../reports/render-features/2026-12-29-gi-cost/README.md)
 

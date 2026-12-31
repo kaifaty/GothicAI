@@ -1310,24 +1310,25 @@ void TestBench::aiHeard(std::string_view text, std::string_view to) {
 
 ChunkResidency::Stats testbench_detail::streamingStats(const World& world) {
   auto total=world.chunkResidency()->stats();
-  const auto* neighbour=world.view() ? world.view()->neighbourResidency() : nullptr;
-  if(!neighbour) return total;
-  // The primary update runs both streams on one work queue. VOBs also
-  // share a single manager. Only landscape counters and pages are separate.
-  const auto& other=neighbour->stats();
-  total.near+=other.near;
-  total.far+=other.far;
-  total.outside+=other.outside;
-  total.transitionsNear+=other.transitionsNear;
-  total.transitionsFar+=other.transitionsFar;
-  total.published+=other.published;
-  total.released+=other.released;
-  total.landscapePageUsedBytes+=other.landscapePageUsedBytes;
-  total.landscapePageFreeBytes+=other.landscapePageFreeBytes;
-  total.landscapePageRetiredBytes+=other.landscapePageRetiredBytes;
-  total.landscapePageCount+=other.landscapePageCount;
-  total.publicationTimesMs.insert(total.publicationTimesMs.end(),other.publicationTimesMs.begin(),other.publicationTimesMs.end());
-  total.farPublicationTimesMs.insert(total.farPublicationTimesMs.end(),other.farPublicationTimesMs.begin(),other.farPublicationTimesMs.end());
+  // All regions share one VOB manager. Landscape counters are per catalogue.
+  for(size_t i=0;world.view();++i) {
+    const auto* neighbour=world.view()->neighbourResidency(i);
+    if(!neighbour) break;
+    const auto& other=neighbour->stats();
+    total.near+=other.near;
+    total.far+=other.far;
+    total.outside+=other.outside;
+    total.transitionsNear+=other.transitionsNear;
+    total.transitionsFar+=other.transitionsFar;
+    total.published+=other.published;
+    total.released+=other.released;
+    total.landscapePageUsedBytes+=other.landscapePageUsedBytes;
+    total.landscapePageFreeBytes+=other.landscapePageFreeBytes;
+    total.landscapePageRetiredBytes+=other.landscapePageRetiredBytes;
+    total.landscapePageCount+=other.landscapePageCount;
+    total.publicationTimesMs.insert(total.publicationTimesMs.end(),other.publicationTimesMs.begin(),other.publicationTimesMs.end());
+    total.farPublicationTimesMs.insert(total.farPublicationTimesMs.end(),other.farPublicationTimesMs.begin(),other.farPublicationTimesMs.end());
+    }
   return total;
   }
 

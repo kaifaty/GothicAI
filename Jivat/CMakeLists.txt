@@ -118,7 +118,7 @@ endif()
 # sources
 file(GLOB_RECURSE JIVAT_SOURCES "common/*.h" "common/*.cpp")
 list(APPEND JIVAT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/content/native/common/game/definitions/nativebasecatalog.cpp")
-foreach(source worldchunksruntime worldchunkbinary worldchunkindex worldchunkcook worldchunkassemble
+foreach(source worldregionlayout worldchunksruntime worldchunkbinary worldchunkindex worldchunkcook worldchunkassemble
                worldchunkcookedsource worldchunkcatalogue worldfartilebundle worldfartilebuild
                physics/worldcloth physics/worldclothbundle physics/worldcollisionmesh physics/worldcollisionbundle
                physics/worldcollisionbuild worldentitiesauthored dmusic/dxmusicsource)
@@ -1498,6 +1498,15 @@ endif()
   add_custom_target(check-drawclusters
     COMMAND $<TARGET_FILE:gothic-drawclusters-contract>
     DEPENDS gothic-drawclusters-contract USES_TERMINAL)
+  # The bindless texture slots of DrawBuckets kept across publications (graphics/buckettextures.h) against a full rebuild; CPU only.
+  add_executable(gothic-bucket-textures-contract EXCLUDE_FROM_ALL tests/bucket_textures_contract.cpp common/graphics/buckettextures.cpp)
+  target_include_directories(gothic-bucket-textures-contract PRIVATE common)
+  if(NOT MSVC)
+    target_compile_options(gothic-bucket-textures-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-bucket-textures
+    COMMAND $<TARGET_FILE:gothic-bucket-textures-contract>
+    DEPENDS gothic-bucket-textures-contract USES_TERMINAL)
   # Compact VisualObjects::Object (<= 320 B) and cold side-pool layout (MorphState, DeformState, LevelBandState, TextureOwnerState); platform layer, CPU only.
   add_executable(gothic-visualobject-layout-contract EXCLUDE_FROM_ALL tests/visualobject_layout_contract.cpp)
   target_link_libraries(gothic-visualobject-layout-contract PRIVATE engine-platform)

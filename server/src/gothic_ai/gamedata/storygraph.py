@@ -108,7 +108,7 @@ class Var:
 
 
 _MISSING = object()
-_TRACKED_FIELDS = ("nodes", "quests", "vars")
+_TRACKED_FIELDS = ("nodes", "quests", "vars", "instances")
 
 
 class _TrackedDict(dict):
@@ -177,10 +177,10 @@ class _TrackedDict(dict):
 class StoryGraph:
     """Story graph with lazy indexed lookups for dialogs, quests, and items.
 
-    ``nodes``, ``quests``, and ``vars`` are wrapped in ``_TrackedDict`` so any dict mutation or
-    attribute reassignment automatically invalidates affected query caches. Mutating an already-indexed
-    ``Node``, ``Quest``, or ``Var`` object in place without re-inserting it or reassigning the
-    container dict is unsupported after querying.
+    ``nodes``, ``quests``, ``vars``, and ``instances`` are wrapped in ``_TrackedDict`` so any dict
+    mutation or attribute reassignment automatically invalidates affected query caches. Mutating an
+    already-indexed ``Node``, ``Quest``, or ``Var`` object in place without re-inserting it or
+    reassigning the container dict is unsupported after querying.
     """
 
     nodes: dict[str, Node]
@@ -267,6 +267,9 @@ class StoryGraph:
 
     def _nodes_sig_now(self) -> tuple[int, int]:
         return (self._nodes_rebind, self.nodes._version)
+
+    def _instances_sig_now(self) -> tuple[int, int]:
+        return (self._instances_rebind, self.instances._version)
 
     def _quests_sig_now(self) -> tuple[int, int, int, int]:
         return (self._nodes_rebind, self.nodes._version, self._quests_rebind, self.quests._version)

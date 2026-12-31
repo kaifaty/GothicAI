@@ -109,6 +109,7 @@ enum CamMode : uint8_t {
   C_Two,      // the hero and the npc from the side
   C_Arrow,    // from the side of the newest arrow's way, going along with it (overlay trail records it)
   C_Fly,      // along a straight line to a point and its target in a time, without a cut (`cam fly`)
+  C_Glide,    // ease between close and aerial views around a moving target
   };
 
 inline constexpr int Fps = 30;
@@ -329,6 +330,8 @@ struct WorldBench {
   uint64_t    perfFrame = 0;
   bool        perfArmed = false;
   bool        waitStreaming = false;
+  Tempest::Vec3 swimGoal = {};
+  uint64_t    swimDeadline = 0;
   std::chrono::steady_clock::time_point streamingDeadline;
   // `deterministic on`: a `shot` does not depend on how many frames the loading took
   // (reports/engine/2026-11-03-streaming-optimisation/deterministic-shots.md)
@@ -1342,6 +1345,7 @@ struct CameraBench {
   uint64_t    camTurnStart = 0, camTurnDuration = 0;
   Tempest::Vec3        camTarget;                // where `cam at` and `cam fly` look now
   Tempest::Vec3        flyFrom, flyFromTarget, flyTo, flyToTarget;
+  Tempest::PointF      glideStartAngles;
   uint64_t    flyStart = 0, flyDuration = 0;
 
   bool        rec       = false;

@@ -122,6 +122,9 @@ Renderer::Renderer() {
   sky.irradianceLut = device.image2d(TextureFormat::RGBA32F, 3,2);
 
   setupSettings();
+  shaders.startWarmup({hdrColorFormat(),zBufferFormat,sky.lutRGBFormat,motionFormat(),
+                       shadow.directLightPso,lights.directLightPso,
+                       settings.volumetricCloudsEnabled});
   }
 
 Renderer::~Renderer() {
@@ -206,6 +209,7 @@ void Renderer::updateCamera(const Camera& camera) {
   clipInfo.x = zNear*zFar;
   clipInfo.y = zNear-zFar;
   clipInfo.z = zFar;
+  prepOverview = zFar>Camera::DefaultFarClip;
   }
 
 bool Renderer::requiresRtScene() const {
@@ -310,11 +314,25 @@ void Renderer::prepareUniforms(WorldView& wview) {
   wview.setGbuffer(textureCast<const Texture2d&>(gbufDiffuse), textureCast<const Texture2d&>(gbufNormal),
                    temporal.outSize.w>0 ? temporal.outSize : gbufDiffuse.size());
   wview.setSceneImages(textureCast<const Texture2d&>(sceneOpaque), textureCast<const Texture2d&>(sceneDepth), zbuffer);
-  wview.setFog(sky.fogLut3D, sky.fogLut3DMs);
+  // The test camera can look down through kilometres of atmosphere. Keep
+  // the sky, but omit ground fog on both opaque and translucent surfaces.
+  const float altitude=std::clamp((camHistory.cur.origin.y-25000.f)/55000.f,0.f,1.f);
+  wview.sceneGlobals().setOverview(prepOverview ? altitude*altitude*(3.f-2.f*altitude) : 0.f);
+  if(prepOverview) {
+    wview.sceneGlobals().setFog(nullptr,nullptr);
+    wview.setFogOcclusion(nullptr);
+    } else {
+    wview.setFog(sky.fogLut3D, sky.fogLut3DMs);
+    }
   wview.setIrradianceLut(sky.irradianceLut);
   wview.setWindEnabled(settings.zWindEnabled, settings.windPeriod);
   if(auto* physics = GameServices::inst().physicsWorld())
     wview.setClothWind(physics->clothEnabled(),physics->cloth().windScale());
+  }
+
+TextureFormat Renderer::motionFormat() const {
+  return Resources::device().properties().hasAttachFormat(TextureFormat::RG16F) ? TextureFormat::RG16F
+                                                                               : TextureFormat::RGBA16F;
   }
 
 TextureFormat Renderer::hdrColorFormat() const {
@@ -649,7 +667,7 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
   // Volumetric 3D clouds, ground cloud shadows & rain/storm sky (Stage 6 / B8).
   {
     const bool  cloudsOn  = (benchVolumetricClouds>=0) ? (benchVolumetricClouds!=0) : settings.volumetricCloudsEnabled;
-    const bool  allowCld  = cloudsOn && !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr;
+    const bool  allowCld  = cloudsOn && !prepOverview && !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr;
     const float rainLevel = benchRain>=0.f ? benchRain : GameServices::inst().worldRainIntensity();
     const float covOver   = (benchVolumetricClouds>=0) ? benchCloudCoverage : -1.f;
     const auto  cp        = VolumetricClouds::evaluate(allowCld, rainLevel, wet.state.wetness, covOver, tickCount);
@@ -988,7 +1006,8 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   // run them before the async compute fork so uboGlobal[V_Main] is read-only across both queues.
   { FrameProfile::Scope timing(FrameProfile::Zone::EncodeMain), inner(FrameProfile::Zone::EncodeLightingInner, markersOn); prepareIrradiance(cmd, wview); }
   prepareExposure(cmd, wview);
-  prepareFogSkyVis(cmd, wview);
+  if(!prepOverview)
+    prepareFogSkyVis(cmd, wview);
 
   auto& device = Resources::device();
   const bool useAsyncCompute = asyncComputeEnabled() && device.properties().asyncCompute &&
@@ -1026,20 +1045,24 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   FrameProfile::Scope lightingTiming(FrameProfile::Zone::EncodeMain);
   FrameProfile::Scope lightingInnerTiming(FrameProfile::Zone::EncodeLightingInner, markersOn);
   { FrameProfile::Scope z(FrameProfile::Zone::LightingPrep);
-  prepareFog (cmd, wview);
-  prepareClouds(cmd, wview);
+  if(!prepOverview) {
+    prepareFog (cmd, wview);
+    prepareClouds(cmd, wview);
+    }
   if(!useAsyncCompute) {
     prepareGi(cmd, fId, wview);
     prepareGiAmbientHalf(cmd, wview);
     }
   prepareSurfels(cmd, wview);
     }
+  const uint32_t clouds = prepOverview ? 0u : uint32_t(ResClouds);
   if(useAsyncCompute) {
-    frameGraph.recordPass("FogAndClouds", ResGBuffer | ResSky | ResDepth | ResShadows, ResClouds, QueueKind::Graphics);
+    if(!prepOverview)
+      frameGraph.recordPass("FogAndClouds", ResGBuffer | ResSky | ResDepth | ResShadows, ResClouds, QueueKind::Graphics);
     cmd.setFramebuffer({});
     cmd.joinAsyncCompute();
     } else {
-    frameGraph.recordPass("LightingPrep", ResGBuffer | ResSky | ResDepth | ResShadows, ResClouds | ResGI, QueueKind::AsyncCompute);
+    frameGraph.recordPass("LightingPrep", ResGBuffer | ResSky | ResDepth | ResShadows, clouds | ResGI, QueueKind::AsyncCompute);
     }
 
   if(grassStudy!=GrassContact::None) {
@@ -1061,7 +1084,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   drawLights(cmd, wview);
   drawSky(cmd, wview);
   drawLightTreeDbg(sceneLinear, cmd, wview);
-  frameGraph.recordPass("DirectAndAmbient", ResGBuffer | ResDepth | ResSSAO | ResShadows | ResSky | ResClouds | ResGI, ResSceneLinear);
+  frameGraph.recordPass("DirectAndAmbient", ResGBuffer | ResDepth | ResSSAO | ResShadows | ResSky | clouds | ResGI, ResSceneLinear);
   if(sss.activeThisFrame) {
     drawSkinSss(cmd, wview);
     frameGraph.recordPass("SkinSSS", ResSceneLinear | ResGBuffer | ResDepth, ResSceneLinear);
@@ -1118,7 +1141,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     if(!prepInWater)
       cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}});
     }
-  if(!prepInWater) {
+  if(!prepInWater && !prepOverview) {
     FrameProfile::Scope fogTiming(FrameProfile::Zone::EncodePost);
     cmd.setDebugMarker("Fog");
     drawFog(cmd, wview);
@@ -1139,7 +1162,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   // the eye's meter after the opaque surfaces and the fog, before the translucent ones, particles and water: no fire or
   // effect in the measure (renderer_eye.cpp, step-2-shade.md «Замер по правилам индустрии»)
   drawEyeMeter(cmd, fId, wview);
-  if(prepInWater) {
+  if(prepInWater || prepOverview) {
     sky.fogScale = 0.f;
     } else {
     FrameProfile::Scope volTiming(FrameProfile::Zone::EncodePost);

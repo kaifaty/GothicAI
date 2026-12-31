@@ -13,7 +13,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .mod_archives import (
     DETERMINISTIC_ZIP_TIME as DETERMINISTIC_ZIP_TIME,
@@ -99,8 +99,11 @@ from .mod_patches import (
 from .mod_patches import (
     scan_patch_provenance as scan_patch_provenance,
 )
-from .settings import Config
+from .prepared import PROFILE
 from .versions import is_version_range, version_satisfies
+
+if TYPE_CHECKING:
+    from .settings import Config
 
 __all__ = [
     "ArchiveMeta",
@@ -227,6 +230,30 @@ class _ParsedManifest:
     has_content: bool
     kind: str = "mod"
     dependency_ranges: dict[str, str] = field(default_factory=dict)
+    prepared_profile: str | None = None
+
+
+def _package_dir(root: Path) -> Path:
+    """Pin one installed generation. Loose packages continue to have a top-level mod.json."""
+    pointer = root / "current"
+    if (root / "mod.json").is_file() or not pointer.exists():
+        return root
+    try:
+        if (root.is_symlink() or root.resolve().parent != root.absolute().parent.resolve()
+                or pointer.is_symlink() or not pointer.is_file()):
+            raise ValueError("invalid generation pointer")
+        with pointer.open("rb") as stream:
+            token = stream.read(33)
+        if not re.fullmatch(rb"[0-9a-f]{32}", token):
+            raise ValueError("invalid generation id")
+        generation = root / token.decode("ascii")
+        manifest = generation / "mod.json"
+        if (generation.is_symlink() or generation.resolve().parent != root.resolve()
+                or manifest.is_symlink() or not manifest.is_file()):
+            raise ValueError("missing or unsafe generation")
+        return generation
+    except (OSError, ValueError, RuntimeError) as err:
+        raise ModError(f"{root.name}/current: {err}") from None
 
 
 def ensure_mods_dir(mods_dir: Path) -> Path:
@@ -250,7 +277,10 @@ def has_installed_mods(mods_dir: Path | None) -> bool:
     if mods_dir is None or not mods_dir.is_dir():
         return False
     try:
-        return any(child.is_dir() and (child / "mod.json").is_file() for child in mods_dir.iterdir())
+        return any(
+            child.is_dir() and ((child / "mod.json").is_file() or (child / "current").is_file())
+            for child in mods_dir.iterdir()
+        )
     except OSError:
         return False
 
@@ -280,7 +310,7 @@ def resolve_game_profile(
     if not raw or raw.lower() == "gothic2":
         return None
 
-    direct = Path(raw).expanduser()
+    direct = _package_dir(Path(raw).expanduser())
     if direct.is_dir() and (direct / "mod.json").is_file():
         try:
             data = json.loads((direct / "mod.json").read_text(encoding="utf-8"))
@@ -417,6 +447,9 @@ def _parse_manifest_dict(data: Any, label: str, mod_path: Path) -> _ParsedManife
     desc_raw = data.get("description") or ""
     description = desc_raw if isinstance(desc_raw, str) else ""
     dependencies, dependency_ranges = _dependencies(data.get("dependencies"), label)
+    prepared = data.get("prepared")
+    if "prepared" in data and (not isinstance(prepared, dict) or prepared.get("profile") != PROFILE):
+        raise ModError(f"{mod_id}: incompatible prepared profile")
     return _ParsedManifest(
         id=mod_id,
         version=version.strip(),
@@ -430,6 +463,7 @@ def _parse_manifest_dict(data: Any, label: str, mod_path: Path) -> _ParsedManife
         path=mod_path,
         has_content=(mod_path / "content").is_dir(),
         kind=kind_raw,
+        prepared_profile=prepared["profile"] if prepared else None,
     )
 
 
@@ -440,9 +474,11 @@ def inspect_mods(
     master_enabled: bool = True,
     include_games: bool = False,
     active_game_dir: Path | None = None,
+    _candidate: Path | None = None,
 ) -> ModInventory:
     disabled_set = {m.strip() for m in disabled if m and m.strip()}
     discovered: dict[str, _ParsedManifest] = {}
+    games: dict[str, _ParsedManifest] = {}
     global_errors: list[str] = []
 
     if mods_dir.exists() and not mods_dir.is_dir():
@@ -457,13 +493,21 @@ def inspect_mods(
             global_errors.append(f"Не удалось прочитать папку модов {mods_dir}: {err}")
             subdirs = []
         for subdir in subdirs:
-            manifest_path = subdir / "mod.json"
-            if not manifest_path.is_file():
-                continue
             try:
+                if _candidate is not None and subdir == _candidate.parent:
+                    subdir = _candidate
+                else:
+                    subdir = _package_dir(subdir)
+                manifest_path = subdir / "mod.json"
+                if not manifest_path.is_file():
+                    continue
                 raw = json.loads(manifest_path.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
                     if raw.get("kind") == "game" and not include_games:
+                        if ("prepared" in raw and active_game_dir is not None
+                                and subdir.resolve() == active_game_dir.resolve()):
+                            game = _parse_manifest_dict(raw, subdir.name, subdir)
+                            games[game.id] = game
                         continue
                     if isinstance(raw.get("id"), str) and raw["id"] in disabled_set:
                         sdk = raw.get("sdk_api")
@@ -491,7 +535,8 @@ def inspect_mods(
     for mid in sorted(active_ids):
         m = discovered[mid]
         for dep in m.dependencies:
-            if dep not in discovered:
+            dependency = discovered.get(dep) or (games.get(dep) if m.prepared_profile else None)
+            if dependency is None:
                 msg = f"Требует отсутствующий мод '{dep}'"
                 per_mod_errors[mid].append(msg)
                 global_errors.append(f"{mid}: {msg}")
@@ -499,10 +544,17 @@ def inspect_mods(
                 msg = f"Требует отключённый мод '{dep}'"
                 per_mod_errors[mid].append(msg)
                 global_errors.append(f"{mid}: {msg}")
-            elif not version_satisfies(discovered[dep].version, m.dependency_ranges.get(dep, "*")):
+            elif m.prepared_profile and (
+                dependency.kind != "game" or dependency.prepared_profile != m.prepared_profile
+                or m.dependency_ranges.get(dep) != dependency.version
+            ):
+                msg = f"Incompatible prepared game '{dep}', requires {m.dependency_ranges.get(dep)}"
+                per_mod_errors[mid].append(msg)
+                global_errors.append(f"{mid}: {msg}")
+            elif not version_satisfies(dependency.version, m.dependency_ranges.get(dep, "*")):
                 msg = (
                     f"Требует мод '{dep}' версии {m.dependency_ranges[dep]}, "
-                    f"установлена {discovered[dep].version}"
+                    f"установлена {dependency.version}"
                 )
                 per_mod_errors[mid].append(msg)
                 global_errors.append(f"{mid}: {msg}")

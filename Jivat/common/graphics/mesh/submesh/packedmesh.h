@@ -20,6 +20,7 @@ class PackedMeshCache;
 class CookedChunk;
 struct WorldChunkMesh;
 namespace ClusterLod { struct Graph; }
+namespace SkinBlock { struct Reader; }
 
 class PackedMesh {
   public:
@@ -86,7 +87,7 @@ class PackedMesh {
       };
     std::vector<Level>    levels;
 
-    std::vector<uint32_t> verticesId; // only for morph meshes
+    std::vector<uint32_t> verticesId; // morphs and cooked skins: source position per packed vertex, UINT32_MAX for padding
     bool                  isUsingAlphaTest = true;
     float                 strandWidth      = 0;    // strands (groommesh.cpp): the mean width of a hair, cm; 0: not strands
 
@@ -102,7 +103,7 @@ class PackedMesh {
                std::span<const uint32_t> vertexIds = {}, std::span<const uint32_t> featureIds = {});
     // A cooked landscape visual, with the source triangles extracted into cloth left out.
     PackedMesh(const WorldChunkMesh& chunk, std::span<const uint32_t> materialMap);
-    PackedMesh(const asset::SoftSkinMesh& mesh);
+    PackedMesh(const asset::SoftSkinMesh& mesh, bool keepVertexIds = false);
     // Strands of a head as ribbons (graphics/mesh/groommesh.cpp): the file of groom_export.py; share<1 keeps that
     // share of the strands, wider. Throws std::runtime_error on a broken file.
     PackedMesh(const std::filesystem::path& groom, float share);
@@ -126,7 +127,8 @@ class PackedMesh {
     static TextureTail readTextureTail(PackedMeshCache& cache,std::string_view digest,uint32_t skip);
     // Offline GPA validation scans every record. Runtime openCache reads only the index.
     static void verifyCache(const std::filesystem::path& path);
-    static void cookCache(const std::filesystem::path& meshes,const std::filesystem::path& output,bool compress);
+    static void cookCache(const std::filesystem::path& meshes,const std::filesystem::path& output,bool compress,
+                          const std::filesystem::path& cookRoot={},bool author=false);
 
     void debug(std::ostream &out) const;
 
@@ -140,6 +142,7 @@ class PackedMesh {
     void dropLevels();
 
   private:
+    friend struct SkinBlock::Reader;
     static std::unique_ptr<PackedMesh> decodeCache(std::span<const uint8_t> bytes,std::string_view digest);
     PackedMesh() = default;
     Tempest::Vec3 mBbox[2];
@@ -205,7 +208,7 @@ class PackedMesh {
     void   packMeshletsLnd(const asset::WorldMesh& mesh, std::span<const uint32_t> triangles,
                           std::span<const uint32_t> materialMap,
                           std::span<const uint32_t> vertexIds = {}, std::span<const uint32_t> featureIds = {});
-    void   packMeshletsObj(const asset::StaticMesh& mesh, PkgType type,
+    void   packMeshletsObj(const asset::StaticMesh& mesh, bool keepVertexIds,
                            const std::vector<SkeletalData>* skeletal,
                            const std::vector<SkinRest>* rest = nullptr);
 

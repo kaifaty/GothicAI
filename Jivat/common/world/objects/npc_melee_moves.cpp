@@ -159,7 +159,8 @@ bool Npc::hasMeleeSuperArmor() const {
     const auto layer = pose.combatLayer(i,now);
     if(!layer.sequence->isAttackAnim() && !(downStrike && isFinishSequence(*layer.sequence)))
       continue;
-    cacheMeleeShadowWindows(layer.sequence,length,normalY);
+    if(!cacheMeleeShadowWindows(layer.sequence,length,normalY))
+      continue;
     const bool effectiveXsoma = pose.usesXsomaSidecars();
     const MeleeShadow::Window* selected = nullptr;
     const auto combo = uint32_t(pose.comboLength());

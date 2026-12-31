@@ -3250,18 +3250,18 @@
       "ru": {
         "label": "Коллизии мира",
         "title": "Подгрузка физики",
-        "now": "Режим включается через JIVAT_PHYSICS_STREAMING=1. При старте нужна полная поверхность. До включения по умолчанию остаётся совместная проверка движения, боя, воды и загрузки.",
+        "now": "В совместимых мирах стриминг физики включается автоматически. При старте нужна полная поверхность.",
         "goal": "Герой проходит стыки без провалов, предметы остаются на месте после загрузки. Проверяем расход памяти и задержки кадров на одном маршруте.",
         "task": "Сравнить задержки на границах участков Хориниса",
-        "check": "Сопоставить streaming-flythrough с JIVAT_PHYSICS_STREAMING=0 и 1 на одной сборке и базе D4. Указать оборудование, p99 времени кадра и пик памяти для 5 и 20 м/с."
+        "check": "Проверить streaming-physics-khorinis и streaming-physics-valley на общей карте. Указать оборудование, p99 времени кадра и пик памяти."
       },
       "en": {
         "label": "World collision",
         "title": "Physics streaming",
-        "now": "The mode requires JIVAT_PHYSICS_STREAMING=1. Startup needs the full surface. Movement, combat, water and reloads need a combined check before enabling it by default.",
+        "now": "Compatible worlds enable physics streaming automatically. Startup needs the full surface.",
         "goal": "The hero crosses seams without falling through. Items stay put after loading. Compare memory use and frame latency on the same route.",
         "task": "Compare frame latency at chunk boundaries in Khorinis",
-        "check": "Compare streaming-flythrough with JIVAT_PHYSICS_STREAMING=0 and 1 on the same build and D4 base. Report hardware, p99 frame time and peak memory at 5 and 20 m/s."
+        "check": "Run streaming-physics-khorinis and streaming-physics-valley on the joined map. Report hardware, p99 frame time and peak memory."
       },
       "parent": "physics",
       "issues": [

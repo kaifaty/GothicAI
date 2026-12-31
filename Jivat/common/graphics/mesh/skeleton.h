@@ -16,12 +16,14 @@
 #include "skeletonprofile.h"
 
 struct SkeletonLookupContract;
+namespace SkinRig { struct Rig; }
 
 class Skeleton final {
   public:
     size_t probeCpuBytes() const;
 
     Skeleton(const asset::ModelHierarchy& src, const Animation* anim, std::string_view name);
+    Skeleton(const SkinRig::Rig& rig, const Animation* anim, std::string_view name);
 
     struct Node final {
       size_t             parent=size_t(-1);
@@ -51,6 +53,7 @@ class Skeleton final {
     const SkeletonProfile&          skeletonProfile() const { return profile; }
     size_t                          findRootNode() const;
 
+    std::string_view                rigFingerprint() const { return fingerprint; }
     std::string_view                name() const { return fileName; }
     const Animation::Sequence*      sequence(std::string_view name) const;
     const Animation*                animation() const { return anim; }
@@ -317,6 +320,7 @@ class Skeleton final {
 
   private:
     friend struct SkeletonLookupContract;
+    Skeleton(const asset::ModelHierarchy& src, const Animation* anim, std::string_view name, const SkinRig::Rig* rig);
 
     struct NameHashSlot final {
       uint32_t hash  = 0;
@@ -324,7 +328,7 @@ class Skeleton final {
       };
     static constexpr uint32_t EmptyNode = uint32_t(-1);
 
-    std::string               fileName;
+    std::string               fileName, fingerprint;
     const Animation*          anim=nullptr;
     SkeletonProfile           profile;
     std::vector<NameHashSlot> nodeNameIndex;

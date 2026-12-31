@@ -55,7 +55,7 @@ Unless otherwise stated, the subsystems below are enabled by default.  `JIVAT_*=
 | Subsystem | Location | Disable switch | Document |
 |---|---|---|---|
 | Gothic II import baseline | [Aggregate comparison](../../scripts/content/import_baseline.py) | Manual check | [Selection, measurements and migration checks](../../reports/engine/2026-12-28-import-baseline/README.md), [migration and recovery](../../reports/engine/2026-12-29-import-migration/README.md) |
-| Gothic I coverage audit | [Standalone catalog](../../converters/gothic1/catalog.cpp) | Optional offline tool | [Coverage report](../../reports/engine/2026-12-30-gothic1-coverage/README.md) |
+| Gothic I coverage audit | [Standalone catalog](../../converters/gothic1/catalog.cpp) with [sound requests](../../converters/gothic1/soundusage.cpp) and [speech routing and client resource failures](../../converters/gothic1/full.py) | Optional offline tool | [Coverage report](../../reports/engine/2026-12-30-gothic1-coverage/README.md) |
 | Gothic I Old Camp sample | [Standalone importer](../../converters/gothic1/) | Omit the provider | [Build and scope](../asset-migration-converter.md#gothic-i-old-camp-sample) |
 | Gothic I source inventory | ZenGin archives, programs and the Old Camp sample | Manual check | [Reading matrix and contract example](../../reports/engine/2026-12-28-gothic1-sources/README.md) |
 | Standalone Gothic II importer | [C++ project](../../converters/gothic2/CMakeLists.txt), [package command](../../converters/gothic2/package.py), [native SDK](../../sdk/content/native/) | Import the combined base and videos, validate the manifest and inspect the report | [Build and replay](../asset-migration-converter.md#standalone-gothic-ii-package) |
