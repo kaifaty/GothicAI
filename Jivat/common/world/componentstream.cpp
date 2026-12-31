@@ -184,6 +184,8 @@ struct ComponentStream::Impl {
   std::map<const Block*,std::set<Target>> waiting;
   std::map<const Block*,std::shared_ptr<Job>> jobs;
   Ticket serial=0;
+  Ticket farCursor=0,farThrough=0;
+  unsigned viewFrames=0;
   Stats counters;
 
   std::mutex mutex;
@@ -388,6 +390,8 @@ struct ComponentStream::Impl {
 
   void clear(bool sameWorld) {
     ++epoch;
+    farCursor=farThrough=0;
+    viewFrames=0;
     for(auto* lane:{&background,&support})
       if(lane->batch.empty()) {
         lane->buffer.reset();
@@ -723,17 +727,61 @@ struct ComponentStream::Impl {
     changed.notify_all();
     }
 
+  // Rotate through a snapshot of the admitted far tickets. A continuous
+  // stream of new requests cannot keep a resumable cell from its next turn.
+  auto farTurn() {
+    const auto rank=tier(Reason::View);
+    auto oldest=pending.end(),next=pending.end();
+    auto it=pending.lower_bound(Order{rank,INT64_MIN,Time::min(),0});
+    for(;it!=pending.end() && std::get<0>(it->first)==rank;++it) {
+      const auto ticket=std::get<3>(it->first);
+      if(oldest==pending.end() || ticket<std::get<3>(oldest->first))
+        oldest=it;
+      if(ticket>farCursor && ticket<=farThrough && (next==pending.end() || ticket<std::get<3>(next->first)))
+        next=it;
+      }
+    if(next==pending.end()) {
+      farThrough=serial;
+      next=oldest;
+      }
+    if(next!=pending.end()) farCursor=std::get<3>(next->first);
+    return next;
+    }
+
   void pump(Frame budget) {
     sync();
     finish(support);
     finish(background);
+    bool viewStarted=false;
+    Ticket served=0;
     for(auto it=pending.begin();it!=pending.end();) {
-      const auto [order,target]=*it;
-      const bool required=budget.completeNear && std::get<0>(order)<=tier(Reason::NearView);
+      const auto resume=it->first;
+      const auto level=std::get<0>(resume);
+      const bool required=budget.completeNear && level<=tier(Reason::NearView);
       if(!required && Clock::now()>=budget.until) break;
+      // Safety and forced near publication always go first. Every eighth
+      // ordinary view pass offers one slice within the original deadline.
+      if(!viewStarted && !budget.completeNear && level>=tier(Reason::NearView)) {
+        viewStarted=true;
+        if(++viewFrames==8) {
+          viewFrames=0;
+          if(auto far=farTurn();far!=pending.end()) {
+            it=far;
+            served=std::get<3>(it->first);
+            }
+          }
+        }
+      else if(served && std::get<3>(resume)==served) {
+        ++it;
+        continue;
+        }
+      const auto [order,target]=*it;
+      const auto advance=[&] {
+        return order==resume ? pending.upper_bound(order) : pending.lower_bound(resume);
+        };
       if(!target.first) {
         dispatch(std::get<3>(order),required ? Time::max() : budget.until);
-        it=pending.upper_bound(order);
+        it=advance();
         continue;
         }
       // start() can evict lower-ranked prefetches, invalidating a saved successor.
@@ -788,7 +836,7 @@ struct ComponentStream::Impl {
                             " publish_ns=",std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count());
           }
         }
-      it=pending.upper_bound(order);
+      it=advance();
       }
     }
 

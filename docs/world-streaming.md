@@ -199,6 +199,8 @@ same consumer refreshes its ticket. Other consumers can cancel or expire
 independently. The first actual demand takes over the read and retires all
 prediction tickets for that component. A later prediction cannot pin it.
 
+[ComponentStream](../Jivat/common/world/componentstream.cpp) serves support and collision before view work. A dense near cell can use the entire remaining deadline, including the time needed to release distant models. Every eighth ordinary pass reaching view work gives one admitted view, listener or animation ticket a turn before the near cells. The rotation finishes the current set of ticket numbers before including new arrivals. It shares the frame deadline and byte limits, skips speculative reads and never overrides a forced near update. An unfinished callback can run only once in the pass. There is no separate switch. Progress still requires time after mandatory work and enough space for the requested block. Check `PROBE component_queue` in `gothic-world-catalogue-contract`.
+
 [Archive reads](../sdk/content/native/common/worldentityarchive.cpp) use independent offsets
 and at most 1 MiB per transfer. A short response can only supply fully received,
 CRC-checked blocks. Removing the last subscriber cancels that block. The owner
@@ -278,6 +280,14 @@ Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
 ## Plan and log
+
+2026-12-31 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) tested [queue progress](#component-range-reads) and shared terrain under repeated player joins and departures. Saturating each frame with near work previously left both far callbacks at zero after 40 passes. With rotation the same 40 passes served the far cell three times and the release twice, with 40 collision and 40 near calls. Adding an asynchronous listener took one read and reached publication. Both callbacks got two turns in 48 passes.
+
+For `PROBE terrain_players` run `gothic-worldcollision-chunks-contract --d4`. Two pairs of demands share two zones, dropping to three, two and one consumer. Two warmups and 12 measured rounds used a hard limit of 14 blocks (24,752 bytes). Each round read the seven returning blocks exactly once. Across the 12 rounds that was 84 reads and 148,512 bytes. At home the same seven blocks held 12,376 reserved bytes, 12,320 decoded bytes and 16,184 bytes of collision shapes. These are separate counters, not total process memory.
+
+In one offscreen process with `JIVAT_LOADPROBE=1`, run the [Meadow scenario](../sdk/v4/regions.md) with the long holds below. Append five more round trips without repositioning. For each leg face X 2 and Z 26,000 outbound or 12,000 returning. Wait 400 ms, start a new metrics-only segment, wait 100 ms, hold forward for 33,000 ms, release, wait 250 ms and stop recording. Compare the last physics sample before each return segment ends.
+
+All 12 legs crossed Z 19,200 on supported ground. The first round matched the previous 72 promotions and 292,036 bytes. Each subsequent round added 96 reads and 96,396 bytes. All 552 speculative reads were promoted. No terrain stalls occurred. The largest pending batch held 156 blocks. Peak reserved page bytes stayed at 219,980 and the surface pair at 3,254,376 bytes. At each return the decoded blocks occupied 148,952 bytes. Process RSS at return was 542.32, 542.79, 543.07, 543.23, 543.05 and 543.05 MiB. This is a short single-player plateau observation. The four-consumer fixture tests shared terrain separately. Neither run measures GPU retirement cost or rules out slower growth.
 
 2026-12-31 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) limited seam prediction by speed and preserved started reads across walking window changes. The D4 contract now passes through an intermediate window that consumes only part of the forecast. It checks that the remaining blocks are reused without a second read.
 

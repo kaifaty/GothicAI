@@ -951,6 +951,50 @@ void componentStreaming(const fs::path& root) {
   require(caught && !stream.stats().pending && stream.stats().kinds[size_t(Kind::Collision)].failed==1,
           "failed transaction escaped the barrier");
   }
+  {
+  // A dense near cell can use the entire frame on every visit. Even a
+  // low-priority release must get a turn behind the mandatory work.
+  Stream stream(game,limits,{[](const auto&,const auto&){},[](const auto&,auto*){}});
+  unsigned safety=0,nearSlices=0,farSlices=0,releases=0;
+  bool collisionDone=false;
+  const auto collision=stream.schedule(Kind::Collision,Reason::Collision,0,[&](auto){
+    collisionDone=true;
+    ++safety;
+    return false;
+    });
+  const auto nearCell=stream.schedule(Kind::Model,Reason::NearView,0,[&](auto until){
+    require(collisionDone,"near cell ran before collision");
+    ++nearSlices;
+    std::this_thread::sleep_until(until);
+    return false;
+    });
+  const auto farCell=stream.schedule(Kind::Model,Reason::View,10,[&](auto){
+    require(collisionDone,"far cell ran before collision");
+    ++farSlices;
+    return false;
+    });
+  const auto release=stream.schedule(Kind::Model,Reason::View,INT32_MIN,[&](auto){
+    require(collisionDone,"release ran before collision");
+    return ++releases==2;
+    });
+  const auto listener=stream.request(a,Kind::Sound,{Reason::Listener});
+  require(collision && nearCell && farCell && release && listener,"could not queue mixed view work");
+  waitComponent([&]{
+    collisionDone=false;
+    stream.pump({UINT64_MAX,UINT64_MAX,Clock::now()+std::chrono::milliseconds(2)});
+    return nearSlices>=48 && (stream.status(listener)==Status::Resident || nearSlices>=96);
+    });
+  std::printf("PROBE component_queue safety=%u near=%u far=%u releases=%u peak=%zu\n",
+              safety,nearSlices,farSlices,releases,stream.stats().peakConsumers);
+  require(safety>=nearSlices && farSlices>=2 && releases==2 && stream.stats().pending==3,
+          "continuous near work starved the far queue");
+  require(stream.status(listener)==Status::Resident && stream.stats().ioReads==1,"far read or publication starved");
+  stream.cancel(listener);
+  stream.cancel(farCell);
+  stream.cancel(nearCell);
+  stream.cancel(collision);
+  require(stream.stats().pending==0,"cancelled slices remained pending");
+  }
   auto drain=[&](Stream& stream) {
     waitComponent([&]{ stream.pump(frame); return !stream.stats().pending && !stream.stats().reading; });
     };
