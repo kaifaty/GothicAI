@@ -256,7 +256,23 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
                  placements=[dict(placement="yard", sound="WIND")])
     audio = [dict(kind="script_binding", source="script:SFX.DAT/" + name,
                   reason="missing resource: " + name + ".WAV") for name in ("BELL", "WIND", "RAIN", "WIND_A1", "WIND_A2")]
-    usage = audit_module["resource_usage"](tmp_path, rows, audio, trace)["files"]
+    voice = "script:SVM_7"
+    rows[voice] = row("script", voice, **{"class": "C_SVM"}, events=[
+        dict(target="C_SVM.HELLO", when="1", value='"Greeting"')])
+    rows["ou:GREETING"] = row("ou", "ou:GREETING", "sound:WELCOME.WAV")
+    rows["sound:WELCOME.WAV"] = row("speech", "sound:WELCOME.WAV")
+    rows["script:GUARD"] = row("npc", "script:GUARD", events=[
+        dict(target="C_NPC.VOICE", value="7"),
+        dict(call="B_SAY", args=["self", "other", '"$Bye"'], pc=12)])
+    audio.append(dict(kind="script_binding", source="script:SFX.DAT/SVM_7_BYE",
+                      reason="missing resource: SVM_7_BYE.WAV"))
+    result = audit_module["resource_usage"](tmp_path, rows, audio, trace)
+    table = result["voiceTables"][voice]
+    assert table["linkedToSound"] == 1 and table["npcs"] == ["script:GUARD"]
+    assert table["candidates"]["SVM_7_BYE.WAV"] == dict(
+        field=False, output=False, literalSites=[dict(script="script:GUARD", pc=12, token="$Bye")])
+    usage = result["files"]
+    assert not usage["SVM_7_BYE.WAV"]["calls"] and not usage["SVM_7_BYE.WAV"]["references"]
     assert usage["BELL.WAV"]["calls"] == [dict(case="unlock", source="script:SFX.DAT/BELL")]
     assert not usage["WIND.WAV"]["calls"] and usage["WIND.WAV"]["references"] == trace["placements"]
     assert usage["WIND_A1.WAV"]["references"] == [dict(trace["placements"][0], variantOf="script:SFX.DAT/WIND")]

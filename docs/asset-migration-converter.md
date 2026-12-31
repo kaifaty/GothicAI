@@ -310,6 +310,14 @@ runs the requested sound constructors to recover the actual filenames.
   sounds, placed sources, pickups, particles and candidate zone themes. A
   `variantOf` entry is a conditional lookup, including the first unavailable
   numbered variant. Ground material selection and dynamic names are outside this pass.
+- `voiceTables` checks missing WAVs whose names match numbered SVM sound
+  definitions. For each voice it lists explicit NPC voice assignments, direct
+  speech table entries and how many entries link through output units to audio.
+  Each candidate records whether the suffix exists as a speech field, whether
+  the full symbol has an output unit and where speech helpers receive a matching
+  literal. Sites retain the original token including any dollar prefix. These
+  comparisons do not infer the speaker at a call site. The probe rejects inherited,
+  conditional or repeated assignments in the selected speech tables.
 
 An empty list means no evidence in these checks. The command does not run the game
 client, establish quest reachability, load the requested audio or change readiness.

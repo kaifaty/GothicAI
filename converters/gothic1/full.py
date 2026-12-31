@@ -236,6 +236,55 @@ def binding_summary(rows, losses):
             for group, names in sorted(groups.items())}
 
 
+def voice_tables(rows, missing):
+    """Compare SFX names with speech routing without treating a suffix as a request."""
+    tables = {}
+    for name, record in missing.items():
+        symbol = name.removesuffix(".WAV")
+        prefix, _, member = symbol.removeprefix("SVM_").partition("_")
+        if not (name.startswith("SVM_") and name.endswith(".WAV") and prefix.isdecimal()
+                and member and "script:SFX.DAT/" + symbol in record["sources"]):
+            continue
+        key = "script:SVM_" + prefix
+        if key not in tables:
+            data = rows[key]["data"]
+            if data.get("class") != "C_SVM" or data.get("prototype"):
+                raise ValueError(f"unsupported voice table {key}")
+            lines = {}
+            for event in data["events"]:
+                target = event.get("target", "")
+                value = event.get("value", "")
+                if not (target.startswith("C_SVM.") and event["when"] == "1"
+                        and value.startswith('"') and value.endswith('"') and target not in lines):
+                    raise ValueError(f"unsupported voice assignment in {key}")
+                lines[target] = value[1:-1].upper()
+            linked = [line for line in lines.values()
+                      if any(t.startswith("sound:") and t in rows
+                             for t in rows.get("ou:" + line, {}).get("links", []))]
+            tables[key] = dict(assignments=lines, linkedToSound=len(linked), npcs=[], candidates={})
+        tables[key]["candidates"][name] = dict(field="script:C_SVM." + member in rows,
+                                               output="ou:" + symbol in rows, literalSites=[])
+
+    for key, row in rows.items():
+        if not key.startswith("script:") or "/" in key:
+            continue
+        for event in row["data"].get("events", []):
+            if row["kind"] == "npc" and event.get("target") == "C_NPC.VOICE":
+                table = tables.get("script:SVM_" + event["value"])
+                if table and key not in table["npcs"]:
+                    table["npcs"].append(key)
+            if event.get("call") in ("B_SAY", "B_SAYOVERLAY") and len(event["args"]) == 3:
+                arg = event["args"][2]
+                if arg.startswith('"') and arg.endswith('"'):
+                    token = arg[1:-1]
+                    for voice, table in tables.items():
+                        name = voice.removeprefix("script:") + "_" + token.removeprefix("$").upper() + ".WAV"
+                        if name in table["candidates"]:
+                            site = dict(script=key, pc=event["pc"], token=token)
+                            table["candidates"][name]["literalSites"].append(site)
+    return tables
+
+
 def resource_usage(base, rows, losses, trace):
     """Private, per-file evidence. Absence of a hit does not establish dead content."""
     missing = {}
@@ -307,7 +356,8 @@ def resource_usage(base, rows, losses, trace):
         if "item" in site:
             reference("script:" + site["item"], site)
 
-    return dict(cases={k: v for k, v in trace.items() if k != "placements"}, files=missing)
+    return dict(cases={k: v for k, v in trace.items() if k != "placements"}, files=missing,
+                voiceTables=voice_tables(rows, missing))
 
 
 def main():

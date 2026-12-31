@@ -193,3 +193,21 @@ calls. They do not prove that the player reaches the item, that the game client
 opens a file or that audio plays. Unobserved files remain unresolved. The probe
 does not change the catalog or the 408 diagnostics. Next, check the candidate
 animation events and spell phases in a game session with resource logging.
+
+## Speech table comparison, 31 December 2026
+
+The [usage command](../../../docs/asset-migration-converter.md#missing-resource-consumers)
+found 64 numbered speech WAV definitions among the 129 names without a confirmed
+consumer in the previous pass. All 64 belong to one voice. The catalog contains
+62 NPC definitions with an explicit assignment of that voice. All 129 entries
+in its speech table lead through output units to available audio.
+
+None of the 64 missing names has a corresponding speech field, table value or
+output unit. Seven suffixes occur in 28 dollar-prefixed literal arguments to
+speech helpers. One more occurs once as a bare literal. These sites establish
+neither the speaker's voice nor a request for the missing WAV. Direct sound
+requests and dynamic names remain possible outside this speech route.
+
+The six VM cases and all 142 per-file records match the earlier pass. The 64
+remain unresolved, along with 65 other names without a hit. Readiness stays
+false with 408 diagnostics. A client trace is still needed for actual loading.
