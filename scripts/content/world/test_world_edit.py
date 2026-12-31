@@ -122,6 +122,17 @@ def test_same_geometry_ignores_order(tmp_path):
     write_glb(tmp_path / 'c.glb', [(1, pos, ids, tris)])
     assert chunk_glb.same_geometry(tmp_path / 'a.glb', tmp_path / 'c.glb')
 
+    def against_a(pos, tris):
+        write_glb(tmp_path / 'd.glb', [(0, pos, ids, tris)])
+        return chunk_glb.same_geometry(tmp_path / 'a.glb', tmp_path / 'd.glb')
+    (x, y, z), *rest = tris
+    assert against_a(pos, [(y, z, x), *rest]) == []                                    # another first corner
+    assert against_a([(px, -0.0, pz) for px, _, pz in pos], tris) == []                # -0 is 0
+    assert against_a(pos, [(x, z, y), *rest]) == [
+        'TEST_A: 8 vs 8 triangles, 1 only in the first, 1 only in the second']         # the other winding
+    assert against_a(pos, [*tris, tris[0]]) == [
+        'TEST_A: 8 vs 9 triangles, 0 only in the first, 0 only in the second']         # a triangle twice
+
 
 def test_check_catches_a_changed_vertex_light(tmp_path):
     # two materials with their own light; the export that dropped COLOR_0 turned the second one white

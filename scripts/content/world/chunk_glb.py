@@ -372,21 +372,27 @@ def _bits(values: np.ndarray, width: int) -> np.ndarray:
     return (np.ascontiguousarray(values, np.float32) + np.float32(0)).view(np.uint32).reshape(-1, 3, width)
 
 
-def canonical_triangles(chunk: Chunk, full: bool = False) -> dict[str, list[tuple]]:
-    """Per material: sorted triangles, each as its three (position bits, uv bits) corners rotated to start at the
-    smallest corner (the winding stays). Two chunks with equal tables have the same triangles, UV and materials.
-    With full, a corner also holds its normal, colour and _VERTEX, and the material its whole record."""
-    out: dict[str, list[tuple]] = {}
+def canonical_triangles(chunk: Chunk, full: bool = False) -> dict[str, list[bytes]]:
+    """Per material: sorted triangles, each the bytes of its three (position bits, uv bits) corners rotated to start
+    at the smallest corner (the winding stays). Two chunks with equal tables have the same triangles, UV and
+    materials. With full, a corner also holds its normal, colour and _VERTEX, and the material its whole record."""
+    out: dict[str, list[bytes]] = {}
     for p in chunk.primitives:
-        parts = [position_keys(p.positions).reshape(-1, 3, 3), _bits(p.uvs, 2)]
+        parts = [_bits(p.positions, 3), _bits(p.uvs, 2)]
         if full:
             parts += [_bits(p.normals, 3), _bits(p.colors, 4), _bits(p.vertex_ids, 1)]
         name = p.material.get('name', '')
         rows = out.setdefault(json.dumps(p.material, sort_keys=True) if full else name, [])
-        for tri in zip(*parts):
-            corners = [sum((tuple(int(x) for x in part[k]) for part in tri), ()) for k in range(3)]
-            k = corners.index(min(corners))
-            rows.append(tuple(corners[k:] + corners[:k]))
+        tris = np.concatenate(parts, axis=2)
+        each = np.arange(len(tris))
+        first = np.zeros(len(tris), np.int64)
+        for k in (1, 2):           # the first word that differs decides, the earlier of equal corners stays
+            corner, smallest = tris[:, k], tris[each, first]
+            word = (corner != smallest).argmax(axis=1)
+            first = np.where(corner[each, word] < smallest[each, word], k, first)
+        tris = tris[each[:, None], (first[:, None] + np.arange(3)) % 3]
+        data, size = tris.tobytes(), tris[0].nbytes if len(tris) else 1
+        rows += [data[at:at + size] for at in range(0, len(data), size)]
     return {name: sorted(rows) for name, rows in out.items()}
 
 
