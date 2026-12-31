@@ -1,5 +1,7 @@
 ## Engine rendering, materials and lighting
 
+[Which scenes hold 120 FPS and what stands in the way](../../reports/performance/2026-12-31-frame-120/README.md)
+
 [What stone with relief costs up close](../../reports/render-features/2026-12-31-closeup-relief/README.md)
 
 [What redraws the sun's shadow pages while nothing changes](../../reports/render-features/2026-12-31-shadow-redraw/README.md)

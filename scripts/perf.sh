@@ -193,8 +193,8 @@ PERF_WARMUP_MAX=$((10#$PERF_WARMUP_MAX))
 if [[ $# == 0 ]]; then PLACES=(market harbour forest interior combat); else PLACES=("$@"); fi
 for place in "${PLACES[@]}"; do
   case "$place" in
-    market|market-walk|harbour|harbour-night|house-night|forest|interior|combat|shot|face|face-far|rock|meadow|grass|grass-track|grass-fields|grass-pack|grass-fields-pack|grass-ground|grass-ground-fields|trees|xardas|temple|fires|firerain|crops|crops-onar|crops-game|itemfx) ;;
-    *) fail "unknown place: $place (market market-walk harbour harbour-night house-night forest interior combat shot face face-far rock meadow grass grass-track grass-fields grass-pack grass-fields-pack grass-ground grass-ground-fields trees xardas temple fires firerain crops crops-onar crops-game itemfx)" ;;
+    market|market-walk|harbour|harbour-night|house-night|forest|interior|combat|player|shot|face|face-far|rock|meadow|grass|grass-track|grass-fields|grass-pack|grass-fields-pack|grass-ground|grass-ground-fields|trees|xardas|temple|fires|firerain|crops|crops-onar|crops-game|itemfx) ;;
+    *) fail "unknown place: $place (market market-walk harbour harbour-night house-night forest interior combat player shot face face-far rock meadow grass grass-track grass-fields grass-pack grass-fields-pack grass-ground grass-ground-fields trees xardas temple fires firerain crops crops-onar crops-game itemfx)" ;;
   esac
 done
 RUN_COUNT="${#PLACES[@]}"
@@ -673,6 +673,10 @@ try:
         views = (3, 4, 5) if place == 'grass-ground' else (1, 4)
         segments_expected = [f'perf-{place}/view-{view}{suffix}'
                              for view in views for suffix in ground_samples]
+    elif place == 'player':
+        segments_expected = [f'perf-{place}-{spot}/view-{view}'
+                             for spot in ('market', 'harbour-night', 'forest') for view in range(1, 5)]
+        segments_expected.append(f'perf-{place}-fight/view-1')
     else:
         segments_expected = [f'perf-{place}/view-{view}' for view in range(1, 5)]
     for segment in segments_expected:
