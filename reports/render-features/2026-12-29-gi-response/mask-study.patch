@@ -1,0 +1,52 @@
+diff --git a/Jivat/shader/ssao/ssao.comp b/Jivat/shader/ssao/ssao.comp
+index 052a93a01..8f9a38574 100644
+--- a/Jivat/shader/ssao/ssao.comp
++++ b/Jivat/shader/ssao/ssao.comp
+@@ -34,6 +34,8 @@ layout(binding  = 6) uniform sampler2D historyPrev;                  // H, M (pe
+ layout(binding  = 7, rgba16f) uniform writeonly image2D historyNext;
+ layout(binding  = 8) uniform sampler2D motion; // the objects' own motion at the depth's size (graphics plan 1b)
+
++layout(binding = 9) uniform sampler2D surfaceHints;
++
+ const uint  numSamples     = 32;
+ const uint  numIter        = 8;
+ const uint  samplesPerStep = numSamples/numIter;
+@@ -92,12 +94,19 @@ float occlusionOf(float h, float m) {
+   }
+
+ // Match the top-left full resolution texel used by ssao_depth.comp.
++bool worldPixel(ivec2 p) {
++  uint mode = push.flags>>2u;
++  if(mode==2u || mode==3u)
++    return all(equal(floatBitsToUint(texelFetch(motion,p,0).xy),uvec2(0x80000000u)));
++  return isWorldMesh(texelFetch(surfaceHints,p,0).a);
++  }
++
+ bool worldSample(vec2 ndc) {
+   ivec2 size = textureSize(depthHalf,0);
+   ivec2 full = textureSize(depthBuf,0);
+   ivec2 p = clamp(ivec2((ndc*0.5+0.5)*vec2(size)),ivec2(0),size-1);
+   p = min(p*((full+size-1)/size),full-1);
+-  return all(equal(floatBitsToUint(texelFetch(motion,p,0).xy),uvec2(0x80000000u)));
++  return worldPixel(p);
+   }
+
+ void calcOcclussion(const vec3 pos0, const float f0, uint seed, uint step) {
+@@ -129,7 +138,7 @@ void calcOcclussion(const vec3 pos0, const float f0, uint seed, uint step) {
+
+     float radius = sphereLen;
+     uint mode = push.flags>>2u;
+-    bool eligible = mode==2u || mode==3u || ((mode==1u || mode==4u) && worldReceiver);
++    bool eligible = mode>=1u && mode<=4u && worldReceiver;
+     if(shortAo && eligible && (!isHit || worldSample(at1.xy))) {
+       // Preserve the long sample if blocked by an instance. Otherwise
+       // substitute a shorter world-only sample along the same direction.
+@@ -214,7 +223,7 @@ void main() {
+   const vec3 pos0  = unproject(at0);
+
+   if(valid && !sky) {
+-    worldReceiver = all(equal(floatBitsToUint(texelFetch(motion,depthPix,0).xy),uvec2(0x80000000u)));
++    worldReceiver = worldPixel(depthPix);
+     const vec3 norm = reconstructNormal(at0, inPos.xy);
+     // Compute a tangent frame and rotate the half vector to world space
+     vec3 up   = abs(norm.z) < 0.999f ? vec3(0.0f, 0.0f, 1.0f) : vec3(1.0f, 0.0f, 0.0f);

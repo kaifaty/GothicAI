@@ -187,3 +187,17 @@ On `f43d5d35c`, repeat the preceding C and radius patch sequence, then apply [pa
 The shader checks the receiver at the actual depth texel used to start the SSAO trace. For a world receiver, mode 1 preserves an instance hit at 25 cm and otherwise tries a 6.25 cm world sample. Mode 4 turns a world hit into a miss. Other receivers keep the original trace. This still relies on the diagnostic signed-zero tag from the radius study. The mechanism does not distinguish every static object or guarantee classification on other devices.
 
 **Next step.** Verify a reliable world mask against the tagged captures. Compare both pair options in static interiors with fine contacts, camera motion, partitions and the aperture. Keep the 90% floor on both sides of each contact and recheck light response. Time only a single production candidate per build against A and C in a quiet reservation. The six-history diagnostic cannot measure the cost of a shipping implementation.
+
+## World surface mask (#3372)
+
+The two pair options reproduce the signed-zero reference exactly in the same frame. [All 40 comparisons](mask.csv) had zero differing RGB pixels across 11 room shots and nine game shots. Comparing separate runs includes small lighting differences. The last column reports the mean absolute Y difference from the earlier pair captures, including those differences.
+
+Use bits 1 and 3 of the RGBA8 diffuse hint together. The field after masking with 0x0A is 0 for ordinary instances, 2 for world geometry with the existing flat flag, 8 for the water flag, and 10 for the rest of the world mesh. Flat was already restricted to landscape geometry. Water writes the other flag separately. This preserves alpha testing and all other material bits. It identifies mesh ownership, including the room boards. Stationary instances still get the instance rule.
+
+Both the G-buffer and visibility resolve write the field. The short AO pass reads the receiver's full-resolution depth texel and maps the sampled depth back to its source texel. The extra diffuse reads reuse an existing texture. An exhaustive CPU check of the decoder covered all 256 hint values. It cannot verify every writer or replace testing water and other render paths on target hardware.
+
+### Reproduce the mask comparison
+
+Start from `38cbe6a76` with C (trace, read and integration patches above). For diagnostics apply response, radius and pair in that order, then [mask.patch](mask.patch) and [mask-study.patch](mask-study.patch). Repeat the pair scenarios in maskD-room-gi and maskD-game-gi. Run [mask.py](mask.py) alongside the readers with the earlier pairC captures present. Modes 1 and 4 use the field. Modes 2 and 3 now implement the same respective pair rules using signed zero for both surfaces. The reader checks shot names and frame clocks.
+
+For the single-pass timing candidate M, start with C alone. Apply mask.patch and [mask-run.patch](mask-run.patch). Mode 4 only counts instance-to-world, world-to-instance and instance-to-instance hits. It skips the second depth sample used by mode 1. M has one SSAO history and no diagnostic motion tag. Both patch sequences were checked against the exact built source diffs.
