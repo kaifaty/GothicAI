@@ -777,13 +777,13 @@ void ModHost::bindV2TxMethods(ModRuntime& mod, lua_State* L) {
 
 void ModHost::invalidateZoneCache() noexcept {
   ++zoneCacheEpoch;
-  cachedZoneRegistry     = nullptr;
-  cachedZoneWorldCount   = 0;
-  cachedZoneMobRevision  = 0;
+  cachedZoneRegistry      = nullptr;
+  cachedZoneWorldCount    = 0;
+  cachedZoneWorldRevision = 0;
   cachedZoneWorldId.clear();
-  cachedZoneWorldDef     = nullptr;
+  cachedZoneWorldDef      = nullptr;
   cachedZoneInside.clear();
-  cachedZoneDuplicateIds = false;
+  cachedZoneDuplicateIds  = false;
   }
 
 void ModHost::tickV2(IWorldAdapter& world, uint64_t dtMs) {
@@ -799,19 +799,19 @@ void ModHost::tickV2(IWorldAdapter& world, uint64_t dtMs) {
     return;
   const std::string_view wid = world.worldId();
   const size_t   worldCount  = activeRegistry->worldCount();
-  const uint64_t mobRev      = activeRegistry->mobRevision();
+  const uint64_t worldRev    = activeRegistry->worldRevision();
   if(cachedZoneRegistry != activeRegistry ||
      cachedZoneWorldCount != worldCount ||
-     cachedZoneMobRevision != mobRev ||
+     cachedZoneWorldRevision != worldRev ||
      cachedZoneWorldId != wid) {
     ++zoneCacheEpoch;
-    cachedZoneRegistry     = activeRegistry;
-    cachedZoneWorldCount   = worldCount;
-    cachedZoneMobRevision  = mobRev;
+    cachedZoneRegistry      = activeRegistry;
+    cachedZoneWorldCount    = worldCount;
+    cachedZoneWorldRevision = worldRev;
     cachedZoneWorldId.assign(wid);
-    cachedZoneWorldDef     = activeRegistry->findWorldByFile(wid);
+    cachedZoneWorldDef      = activeRegistry->findWorldByFile(wid);
     cachedZoneInside.clear();
-    cachedZoneDuplicateIds = false;
+    cachedZoneDuplicateIds  = false;
     if(cachedZoneWorldDef != nullptr && !cachedZoneWorldDef->zones.empty()) {
       const size_t n = cachedZoneWorldDef->zones.size();
       cachedZoneInside.resize(n, uint8_t{0});
@@ -837,6 +837,16 @@ void ModHost::tickV2(IWorldAdapter& world, uint64_t dtMs) {
 
   const uint64_t epoch = zoneCacheEpoch;
   const size_t n = wdef->zones.size();
+  auto isZoneCacheValid = [&]() noexcept -> bool {
+    return zoneCacheEpoch == epoch &&
+           activeRegistry != nullptr &&
+           cachedZoneRegistry == activeRegistry &&
+           activeRegistry->worldCount() == worldCount &&
+           activeRegistry->worldRevision() == worldRev &&
+           cachedZoneWorldDef == wdef &&
+           cachedZoneInside.size() == n;
+    };
+
   for(size_t i = 0; i < n; ++i) {
     const auto& zone  = wdef->zones[i];
     const bool inside = pointInsideZone(*pose, zone);
@@ -844,48 +854,65 @@ void ModHost::tickV2(IWorldAdapter& world, uint64_t dtMs) {
                             ? (activeHeroZones.count(zone.id) != 0)
                             : (cachedZoneInside[i] != uint8_t{0});
     if(inside && !wasIn) {
-      activeHeroZones.insert(zone.id);
+      const std::string zoneId       = zone.id;
+      const std::string zoneName     = zone.name;
+      const std::string applyStatus  = zone.applyStatus;
+      const std::string onEnterEvent = zone.onEnterEvent;
+      const std::string worldIdCopy  = cachedZoneWorldId;
+      activeHeroZones.insert(zoneId);
       if(!cachedZoneDuplicateIds)
         cachedZoneInside[i] = uint8_t{1};
-      if(!zone.applyStatus.empty())
-        world.applyStatus(hero, zone.applyStatus);
+      if(!applyStatus.empty()) {
+        world.applyStatus(hero, applyStatus);
+        if(!isZoneCacheValid())
+          return;
+        }
       ModEvent ev;
       ev.name = "modkit:zone_enter";
-      ev.payload.emplace("zone_id",   zone.id);
-      ev.payload.emplace("zone_name", zone.name);
+      ev.payload.emplace("zone_id",   zoneId);
+      ev.payload.emplace("zone_name", zoneName);
       ev.payload.emplace("entity",    int64_t(hero.raw));
-      ev.payload.emplace("world_id",  cachedZoneWorldId);
+      ev.payload.emplace("world_id",  worldIdCopy);
       emitEvent(world, ev, 0);
-      if(zoneCacheEpoch != epoch || cachedZoneWorldDef != wdef || cachedZoneInside.size() != n)
+      if(!isZoneCacheValid())
         return;
-      if(!zone.onEnterEvent.empty()) {
+      if(!onEnterEvent.empty()) {
         ModEvent custom = ev;
-        custom.name = zone.onEnterEvent;
+        custom.name = onEnterEvent;
         emitEvent(world, custom, 0);
-        if(zoneCacheEpoch != epoch || cachedZoneWorldDef != wdef || cachedZoneInside.size() != n)
+        if(!isZoneCacheValid())
           return;
         }
       }
     else if(!inside && wasIn) {
-      activeHeroZones.erase(zone.id);
+      const std::string zoneId       = zone.id;
+      const std::string zoneName     = zone.name;
+      const std::string applyStatus  = zone.applyStatus;
+      const bool        removeOnExit = zone.removeStatusOnExit;
+      const std::string onExitEvent  = zone.onExitEvent;
+      const std::string worldIdCopy  = cachedZoneWorldId;
+      activeHeroZones.erase(zoneId);
       if(!cachedZoneDuplicateIds)
         cachedZoneInside[i] = uint8_t{0};
-      if(!zone.applyStatus.empty() && zone.removeStatusOnExit)
-        world.removeStatus(hero, zone.applyStatus);
+      if(!applyStatus.empty() && removeOnExit) {
+        world.removeStatus(hero, applyStatus);
+        if(!isZoneCacheValid())
+          return;
+        }
       ModEvent ev;
       ev.name = "modkit:zone_exit";
-      ev.payload.emplace("zone_id",   zone.id);
-      ev.payload.emplace("zone_name", zone.name);
+      ev.payload.emplace("zone_id",   zoneId);
+      ev.payload.emplace("zone_name", zoneName);
       ev.payload.emplace("entity",    int64_t(hero.raw));
-      ev.payload.emplace("world_id",  cachedZoneWorldId);
+      ev.payload.emplace("world_id",  worldIdCopy);
       emitEvent(world, ev, 0);
-      if(zoneCacheEpoch != epoch || cachedZoneWorldDef != wdef || cachedZoneInside.size() != n)
+      if(!isZoneCacheValid())
         return;
-      if(!zone.onExitEvent.empty()) {
+      if(!onExitEvent.empty()) {
         ModEvent custom = ev;
-        custom.name = zone.onExitEvent;
+        custom.name = onExitEvent;
         emitEvent(world, custom, 0);
-        if(zoneCacheEpoch != epoch || cachedZoneWorldDef != wdef || cachedZoneInside.size() != n)
+        if(!isZoneCacheValid())
           return;
         }
       }

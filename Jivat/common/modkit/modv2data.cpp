@@ -6,6 +6,7 @@
 #include <rapidjson/document.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <limits>
@@ -345,6 +346,11 @@ bool parseSpellCollisionObj(const rapidjson::Value& obj, SpellCollisionDef& c, s
 
 } // namespace
 
+uint64_t ContentRegistry::nextWorldRevision() noexcept {
+  static std::atomic<uint64_t> counter{1};
+  return counter.fetch_add(1, std::memory_order_relaxed);
+  }
+
 bool ContentRegistry::registerWorld(WorldDef def, std::string& error) {
   if(frozen) {
     error = "ContentRegistry is frozen";
@@ -368,6 +374,7 @@ bool ContentRegistry::registerWorld(WorldDef def, std::string& error) {
     }
   noteDefinition(ReloadDomain::World, def.id, detail::worldPlace(def));
   worldsById.emplace(def.id, std::move(def));
+  worldDataRevision = nextWorldRevision();
   return true;
   }
 
@@ -2110,6 +2117,7 @@ void ContentRegistry::clearV2() {
   nextModNpcId   = ModNpcIdBase;
   nextModSpellId = ModSpellIdBase;
   worldsById.clear();
+  worldDataRevision = nextWorldRevision();
   npcsById.clear();
   npcByRuntime.clear();
   mobsById.clear();

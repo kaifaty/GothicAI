@@ -45,6 +45,7 @@ ModHost::ModHost(ModHostConfig cfg) : config(cfg) {
   }
 
 ModHost::~ModHost() {
+  ++runtimeEpoch;
   for(auto& m : mods)
     closeModLua(*m);
   mods.clear();
@@ -760,6 +761,11 @@ bool ModHost::loadFromDirectory(const std::filesystem::path& modsRoot,
                                 ContentRegistry& registry,
                                 std::vector<std::string>& warnings,
                                 std::string& error) {
+  if(currentMod != nullptr) {
+    error = "Cannot load mods while a mod script call is active";
+    return false;
+    }
+  ++runtimeEpoch;
   for(auto& m : mods)
     closeModLua(*m);
   mods.clear();
@@ -788,6 +794,11 @@ bool ModHost::loadGamePackage(const std::filesystem::path& gameDir,
                               bool registerGothicStockBaseFallback,
                               std::vector<std::string>& warnings,
                               std::string& error) {
+  if(currentMod != nullptr) {
+    error = "Cannot load mods while a mod script call is active";
+    return false;
+    }
+  ++runtimeEpoch;
   for(auto& m : mods)
     closeModLua(*m);
   mods.clear();
@@ -833,6 +844,11 @@ bool ModHost::loadSinglePackage(const std::filesystem::path& pkgDir,
                                 ContentRegistry& registry,
                                 std::vector<std::string>& warnings,
                                 std::string& error) {
+  if(currentMod != nullptr) {
+    error = "Cannot load mods while a mod script call is active";
+    return false;
+    }
+  ++runtimeEpoch;
   for(auto& m : mods)
     closeModLua(*m);
   mods.clear();
@@ -1081,6 +1097,10 @@ bool ModHost::setModEnabled(std::string_view modId, bool enabled) {
   }
 
 bool ModHost::reloadScripts(std::string& report) {
+  if(currentMod != nullptr) {
+    report = "Cannot reload scripts while a mod script call is active";
+    return false;
+    }
   size_t reloaded = 0;
   size_t failed   = 0;
   std::ostringstream oss;
@@ -1110,6 +1130,7 @@ bool ModHost::reloadScripts(std::string& report) {
       continue;
       }
 
+    ++runtimeEpoch;
     closeModLua(*slot);
     slot = std::move(fresh);
     ++reloaded;
@@ -1141,16 +1162,23 @@ void ModHost::emitEvent(IWorldAdapter& world, const ModEvent& evt, uint32_t dept
     return;
 
   SmallHookList targets;
+  bool anyEnabled = false;
   for(const auto& entry : it->second) {
-    if(entry.mod != nullptr && entry.mod->enabled && entry.mod->L != nullptr && entry.fnRef != LUA_NOREF)
+    if(entry.mod != nullptr && entry.mod->L != nullptr && entry.fnRef != LUA_NOREF) {
       targets.push_back(entry);
+      if(entry.mod->enabled)
+        anyEnabled = true;
+      }
     }
-  if(targets.empty())
+  if(!anyEnabled)
     return;
 
   detail::ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
   auto* payloadPtr = const_cast<std::map<std::string, ItemPropValue>*>(&evt.payload);
+  const uint64_t epoch = runtimeEpoch;
   for(const auto& entry : targets) {
+    if(runtimeEpoch != epoch)
+      break;
     if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
       continue;
     invokeProtected(
@@ -1203,7 +1231,10 @@ bool ModHost::canCraftRecipe(IWorldAdapter& world, EntityId crafter, EntityId st
   SmallHookList targets;
   collectHooksForKeys("recipe.can_craft", {rec->id, rec->stationScheme}, targets,
                       !rec->canCraftHook.empty(), rec->ownerMod);
+  const uint64_t epoch = runtimeEpoch;
   for(const auto& entry : targets) {
+    if(runtimeEpoch != epoch)
+      break;
     if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
       continue;
     CanCraftCtx ctx{crafter, station, rec, true, {}};
@@ -1262,7 +1293,10 @@ CraftResult ModHost::craftRecipe(IWorldAdapter& world, EntityId crafter, EntityI
     SmallHookList targets;
     collectHooksForKeys("recipe.compute_props", {rec->id, rec->stationScheme}, targets,
                         true, rec->ownerMod);
+    const uint64_t epoch = runtimeEpoch;
     for(const auto& entry : targets) {
+      if(runtimeEpoch != epoch)
+        break;
       if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
         continue;
       ComputePropsCtx ctx{crafter, station, rec, false, {}};
@@ -1435,7 +1469,10 @@ bool ModHost::dispatchItemUse(IWorldAdapter& world, EntityId actor, ItemUid item
 
   SmallHookList targets;
   collectHooksForKeys("item.use", {itemId}, targets);
+  const uint64_t epoch = runtimeEpoch;
   for(const auto& entry : targets) {
+    if(runtimeEpoch != epoch)
+      break;
     if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
       continue;
     ItemUseCtx ctx{actor, itemUid, &itemId, &props, false};

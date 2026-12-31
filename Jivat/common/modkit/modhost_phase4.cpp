@@ -313,7 +313,7 @@ void ModHost::rebuildFastFlags() {
   uint32_t mask = 0;
   eventIndex.clear();
   for(const auto& mod : mods) {
-    if(!mod->enabled || mod->L == nullptr)
+    if(mod->L == nullptr)
       continue;
     for(const auto& [eventName, refs] : mod->eventRefs) {
       if(refs.empty())
@@ -324,6 +324,8 @@ void ModHost::rebuildFastFlags() {
           bucket.push_back(IndexedHookRef{mod.get(), fnRef});
         }
       }
+    if(!mod->enabled)
+      continue;
     if(mod->hookRefs.find("damage.calculate") != mod->hookRefs.end())
       mask |= FlagDamageHook;
     if(mod->hookRefs.find("spell.cast") != mod->hookRefs.end())
@@ -371,7 +373,13 @@ void ModHost::rebuildFastFlags() {
     }
   auto hasActiveEvent = [&](std::string_view name) {
     const auto it = eventIndex.find(name);
-    return it != eventIndex.end() && !it->second.empty();
+    if(it == eventIndex.end())
+      return false;
+    for(const auto& e : it->second) {
+      if(e.mod != nullptr && e.mod->enabled && e.mod->L != nullptr && e.fnRef != LUA_NOREF)
+        return true;
+      }
+    return false;
     };
   if(hasActiveEvent("modkit:combat_hit"))
     mask |= FlagCombatHitListener;

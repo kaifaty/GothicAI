@@ -21,6 +21,8 @@
 #include "resources.h"
 #include "tools/mod_worldbuilder.h"
 #include "world/objects/npc.h"
+#include "world/simeventbus.h"
+#include "world/statuseffects.h"
 #include "world/world.h"
 
 #include <Tempest/Log>
@@ -995,6 +997,8 @@ end)
   }
 
 void testModHostDispatchIndexesAndReloadSafety(const std::filesystem::path& tmpRoot) {
+  const char* stage = "setup";
+  try {
   const auto modsDir = tmpRoot / "dispatch_indexes_reload";
   std::error_code ec;
   std::filesystem::remove_all(modsDir, ec);
@@ -1052,6 +1056,20 @@ events.on("test:reentrant", function(ev)
   end
 end)
 
+events.on("test:enable_sibling", function()
+  log.info("b_enable")
+  assert(world.transaction(function(tx)
+    tx:apply_status(query.hero_id(), "b_alpha:enable_c")
+  end))
+end)
+
+events.on("test:reentrant_reload", function()
+  log.info("b_try_reload")
+  assert(world.transaction(function(tx)
+    tx:apply_status(query.hero_id(), "b_alpha:try_reload")
+  end))
+end)
+
 events.on("test:after_fault", function()
   log.info("b_alive")
 end)
@@ -1082,6 +1100,14 @@ for i = 1, 5 do
   end)
 end
 
+events.on("test:enable_sibling", function()
+  log.info("c_enabled_in_flight")
+end)
+
+events.on("test:reentrant_reload", function()
+  log.info("c_still_runs")
+end)
+
 events.on("test:fault", function()
   error("boom")
 end)
@@ -1091,6 +1117,7 @@ events.on("test:after_fault", function()
 end)
 )");
 
+  stage = "loadFromDirectory";
   modkit::ContentRegistry reg;
   modkit::ModHostConfig cfg;
   cfg.quarantineFaultLimit = 2;
@@ -1108,12 +1135,22 @@ end)
   CHECK(!host.hasRoutineEnterHookFor("ZS_OTHER_STATE"));
   CHECK(!host.hasRoutineExitHookFor("ZS_TEST_STATE"));
 
+  stage = "world_init";
   modkit::HeadlessWorldAdapter world(reg);
   world.setWorldId("ARENA_DISPATCH_TEST.ZEN");
   const auto hero = world.addActor("PC_HERO", true);
   world.findActor(hero)->pose = {0.f, 0.f, 0.f, 0.f};
 
+  // Register test statuses used by mid-dispatch and applyStatus/removeStatus lifecycle checks.
+  for(const char* sid : {"b_alpha:enable_c", "b_alpha:try_reload", "b_alpha:zone_aura"}) {
+    StatusSpec sp{};
+    sp.id         = sid;
+    sp.durationMs = 60000;
+    CHECK(world.registerStatusDef(sp));
+    }
+
   // a) 10-listener SmallHookList spill preserves exact mod load order & registration order.
+  stage = "fanout_spill";
   host.clearLogs();
   host.emitEvent(world, modkit::ModEvent{"test:fanout", {}}, 0);
   const std::vector<std::string> expectedFanout = {
@@ -1123,6 +1160,7 @@ end)
   CHECK(host.logs() == expectedFanout);
 
   // b) Disabling & re-enabling preserves exact order in eventIndex.
+  stage = "toggle_mod_enabled";
   CHECK(host.setModEnabled("b_alpha", false));
   host.clearLogs();
   host.emitEvent(world, modkit::ModEvent{"test:fanout", {}}, 0);
@@ -1133,6 +1171,7 @@ end)
   CHECK(host.logs() == expectedFanout);
 
   // c) Re-entrant events.on() during emitEvent: outer snapshot skips new listener, nested & next calls see it.
+  stage = "reentrant_events_on";
   host.clearLogs();
   host.emitEvent(world, modkit::ModEvent{"test:reentrant", {}}, 0);
   const std::vector<std::string> expectedReentrant1 = {
@@ -1149,7 +1188,81 @@ end)
     };
   CHECK(host.logs() == expectedReentrant2);
 
+  // c2) Enabling a disabled sibling mod mid-dispatch preserves legacy order; re-entrant reload is rejected cleanly.
+  stage = "nested_enable_sibling";
+  bool        reentrantScriptsOk = true;
+  bool        reentrantDataOk    = true;
+  std::string reentrantScriptsRep;
+  std::string reentrantDataRep;
+  bool statusCbInvalidateOnEnter = false;
+  bool statusCbReplaceOnExit     = false;
+  int  statusCbHits              = 0;
+  auto makeReplacementWorld = [](std::string zoneId, float cx, std::string applyStatus = {}) {
+    modkit::WorldDef w{};
+    w.id        = "a_dataonly:arena";
+    w.ownerMod  = "a_dataonly";
+    w.worldFile = "ARENA_DISPATCH_TEST.ZEN";
+    modkit::WorldZoneDef z{};
+    z.id                 = std::move(zoneId);
+    z.name               = "Replaced";
+    z.shape              = "sphere";
+    z.center             = {cx, 0.f, 500.f};
+    z.radius             = 200.f;
+    z.applyStatus        = std::move(applyStatus);
+    z.removeStatusOnExit = true;
+    w.zones.push_back(std::move(z));
+    return w;
+    };
+  const auto statusSub = world.simEventBus().subscribeStatus([&](const SimEventBus::StatusChangedEvent& ev) {
+    if(ev.statusId == "b_alpha:enable_c" && ev.kind == SimEventBus::StatusChangeKind::Applied) {
+      host.setModEnabled("c_beta", true);
+      }
+    else if(ev.statusId == "b_alpha:try_reload" && ev.kind == SimEventBus::StatusChangeKind::Applied) {
+      std::vector<std::string> rw;
+      bool reqFull = true;
+      reentrantScriptsOk = host.reloadScripts(reentrantScriptsRep);
+      reentrantDataOk    = host.reloadData(reg, modsDir, rw, reentrantDataRep, &reqFull);
+      CHECK(!reqFull);
+      }
+    else if(ev.statusId == "b_alpha:zone_aura") {
+      if(statusCbInvalidateOnEnter && ev.kind == SimEventBus::StatusChangeKind::Applied) {
+        statusCbInvalidateOnEnter = false;
+        ++statusCbHits;
+        host.dispatchWorldLoaded(world);
+        }
+      else if(statusCbReplaceOnExit && ev.kind == SimEventBus::StatusChangeKind::Dispelled) {
+        statusCbReplaceOnExit = false;
+        ++statusCbHits;
+        std::string rErr;
+        reg.clear();
+        CHECK(reg.registerWorld(makeReplacementWorld("zone_after_exit", 3000.f), rErr));
+        CHECK(reg.freeze(rErr));
+        }
+      }
+    });
+
+  CHECK(host.setModEnabled("c_beta", false));
+  host.clearLogs();
+  host.emitEvent(world, modkit::ModEvent{"test:enable_sibling", {}}, 0);
+  const std::vector<std::string> expectedEnableSibling = {
+    "[info:b_alpha] b_enable",
+    "[info:c_beta] c_enabled_in_flight",
+    };
+  CHECK(host.logs() == expectedEnableSibling);
+
+  stage = "reentrant_reload_rejected";
+  host.clearLogs();
+  host.emitEvent(world, modkit::ModEvent{"test:reentrant_reload", {}}, 0);
+  CHECK(!reentrantScriptsOk && reentrantScriptsRep.find("active") != std::string::npos);
+  CHECK(!reentrantDataOk    && reentrantDataRep.find("active")    != std::string::npos);
+  const std::vector<std::string> expectedReentrantReload = {
+    "[info:b_alpha] b_try_reload",
+    "[info:c_beta] c_still_runs",
+    };
+  CHECK(host.logs() == expectedReentrantReload);
+
   // d) Quarantine auto-disables faulting mod without disrupting sibling listeners.
+  stage = "quarantine";
   host.emitEvent(world, modkit::ModEvent{"test:fault", {}}, 0);
   CHECK(host.hasEventListener("test:fault"));
   host.emitEvent(world, modkit::ModEvent{"test:fault", {}}, 0);
@@ -1161,6 +1274,7 @@ end)
   CHECK(host.hasEventListener("test:fault"));
 
   // e) Zone enter -> previewReload -> failed reloadScripts -> successful reloadScripts -> reloadData inside zone.
+  stage = "zone_enter";
   CHECK(world.teleportEntity(hero, modkit::Vec3f{500.f, 0.f, 500.f}, {}, std::nullopt));
   host.tick(world, 16);
   auto stateInt = [&](std::string_view key) -> int64_t {
@@ -1169,6 +1283,7 @@ end)
     };
   CHECK(stateInt("enter_zone_alpha") == 1);
 
+  stage = "previewReload";
   const uint64_t revBeforePreview = host.bindingsRevision();
   (void)host.previewReload(reg, modsDir);
   CHECK(host.bindingsRevision() == revBeforePreview);
@@ -1176,6 +1291,7 @@ end)
   CHECK(stateInt("enter_zone_alpha") == 1);
 
   // Failed reloadScripts keeps live eventIndex & scripts intact.
+  stage = "failed_reloadScripts";
   writeText(modsDir / "c_beta" / "scripts" / "main.luau", "this is invalid luau !!!");
   std::string reloadReport;
   CHECK(!host.reloadScripts(reloadReport));
@@ -1184,6 +1300,7 @@ end)
   CHECK(host.logs() == expectedFanout);
 
   // Successful reloadScripts updates c_beta in place while preserving mod load order & scriptless a_dataonly.
+  stage = "ok_reloadScripts";
   writeText(modsDir / "c_beta" / "scripts" / "main.luau", R"(
 events.on("test:fanout", function()
   log.info("b_reloaded")
@@ -1197,6 +1314,7 @@ end)
   CHECK(host.logs().back() == "[info:c_beta] b_reloaded");
 
   // reloadData replaces ContentRegistry while hero is INSIDE zone_alpha: no dangling WorldDef*, no spurious re-enter.
+  stage = "reloadData_inside_zone";
   writeText(modsDir / "a_dataonly" / "data" / "worlds.json", R"({
   "worlds": [
     {
@@ -1219,12 +1337,49 @@ end)
   CHECK(stateInt("enter_zone_beta") == 0);
 
   // Stepping from zone_alpha into newly added zone_beta triggers exit_zone_alpha & enter_zone_beta.
+  stage = "zone_beta_transition";
   CHECK(world.teleportEntity(hero, modkit::Vec3f{1200.f, 0.f, 500.f}, {}, std::nullopt));
   host.tick(world, 16);
   CHECK(stateInt("exit_zone_alpha") == 1);
   CHECK(stateInt("enter_zone_beta") == 1);
 
+  // e2) External reg.clear() + reg.registerWorld() with the SAME worldCount()==1 must invalidate cached WorldDef*.
+  stage = "external_clear_same_count";
+  CHECK(reg.worldCount() == 1);
+  reg.clear();
+  CHECK(reg.registerWorld(makeReplacementWorld("zone_replaced", 2000.f, "b_alpha:zone_aura"), err));
+  CHECK(reg.freeze(err));
+  CHECK(reg.worldCount() == 1);
+
+  // First entry triggers applyStatus callback BEFORE emitEvent -> dispatchWorldLoaded invalidates cache safely.
+  stage = "applyStatus_cb_before_emit";
+  statusCbInvalidateOnEnter = true;
+  CHECK(world.teleportEntity(hero, modkit::Vec3f{2000.f, 0.f, 500.f}, {}, std::nullopt));
+  host.tick(world, 16);
+  CHECK(statusCbHits == 1);
+  CHECK(stateInt("enter_zone_replaced") == 0);
+
+  // Second entry (without callback invalidation) fires zone_enter normally.
+  host.tick(world, 16);
+  CHECK(stateInt("enter_zone_replaced") == 1);
+
+  // Exit triggers removeStatus callback BEFORE emitEvent -> external reg.clear()+registerWorld invalidates cache safely.
+  stage = "removeStatus_cb_before_emit";
+  statusCbReplaceOnExit = true;
+  CHECK(world.teleportEntity(hero, modkit::Vec3f{0.f, 0.f, 0.f}, {}, std::nullopt));
+  host.tick(world, 16);
+  CHECK(statusCbHits == 2);
+  CHECK(stateInt("exit_zone_replaced") == 0);
+
+  // Newly registered replacement world from removeStatus callback is immediately active on next tick.
+  CHECK(world.teleportEntity(hero, modkit::Vec3f{3000.f, 0.f, 500.f}, {}, std::nullopt));
+  host.tick(world, 16);
+  CHECK(stateInt("enter_zone_after_exit") == 1);
+
+  world.simEventBus().unsubscribe(statusSub);
+
   // f) Zero-alloc steady-state checks for unsubscribed emitEvent, hasEventListener, and routine hook queries.
+  stage = "zero_alloc_queries";
   const modkit::ModEvent missEv{"test:unsubscribed_long_event_name_past_sso", {}};
   int hitCount = 0;
   uint64_t allocCount = 0, allocBytes = 0;
@@ -1249,6 +1404,11 @@ end)
   CHECK(allocCount == 0);
 
   std::cout << "PASS: ModHost flat indexes, SmallHookList spill, re-entrant events.on, scriptless mod & reload safety\n";
+  }
+  catch(const std::exception& ex) {
+    std::fprintf(stderr, "FAIL testModHostDispatchIndexesAndReloadSafety at stage '%s': %s\n", stage, ex.what());
+    throw;
+    }
   }
 
 } // namespace

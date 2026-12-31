@@ -280,6 +280,7 @@ class ContentRegistry final {
     size_t chapterCount()      const noexcept { return chaptersById.size(); }
     size_t triggerCount()      const noexcept { return triggersById.size(); }
     uint64_t mobRevision()     const noexcept { return mobDataRevision; }
+    uint64_t worldRevision()   const noexcept { return worldDataRevision; }
 
     const std::vector<PatchProvenanceRecord>& patchHistory() const noexcept { return patchHistoryLog; }
     std::vector<PatchProvenanceRecord>        patchConflicts() const;
@@ -373,7 +374,10 @@ class ContentRegistry final {
     std::map<std::string, QuestDef,        std::less<>> questsById;
     std::map<std::string, DialogDef,       std::less<>> dialogsById;
     std::map<std::string, FactionDef,      std::less<>> factionsById;
+    static uint64_t nextWorldRevision() noexcept;
+
     std::map<std::string, WorldDef,        std::less<>> worldsById;
+    uint64_t                                            worldDataRevision = nextWorldRevision();
     std::map<std::string, NpcArchetypeDef, std::less<>> npcsById;
     std::unordered_map<uint32_t, const NpcArchetypeDef*> npcByRuntime;
     std::map<std::string, MobDef,          std::less<>> mobsById;

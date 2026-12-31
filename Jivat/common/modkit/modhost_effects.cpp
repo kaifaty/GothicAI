@@ -236,7 +236,7 @@ void ModHost::registerModHook(ModRuntime& mod, lua_State* L) {
     const int ref = lua_ref(L, -1);
     lua_pop(L, 1);
     effectsIndex.byId[hookName][std::string(targetId)].push_back(IndexedHookRef{&mod, ref});
-    if(currentWorld != nullptr)
+    if(!loadingModScripts)
       rebuildFastFlags();
     return;
     }
@@ -247,7 +247,7 @@ void ModHost::registerModHook(ModRuntime& mod, lua_State* L) {
     const int ref = lua_ref(L, -1);
     lua_pop(L, 1);
     effectsIndex.byId[hookName][std::string(targetId)].push_back(IndexedHookRef{&mod, ref});
-    if(currentWorld != nullptr)
+    if(!loadingModScripts)
       rebuildFastFlags();
     return;
     }
@@ -258,7 +258,7 @@ void ModHost::registerModHook(ModRuntime& mod, lua_State* L) {
   lua_pop(L, 1);
   mod.hookRefs[hookName].push_back(ref);
   effectsIndex.catchAll[hookName].push_back(IndexedHookRef{&mod, ref});
-  if(currentWorld != nullptr)
+  if(!loadingModScripts)
     rebuildFastFlags();
   }
 
@@ -686,7 +686,10 @@ bool ModHost::dispatchItemUseEffect(IWorldAdapter& world, const ItemUseHookInput
 
   ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
   bool handled = false;
+  const uint64_t epoch = runtimeEpoch;
   for(const auto& entry : targets) {
+    if(runtimeEpoch != epoch)
+      break;
     if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
       continue;
     bool callRet = false;
@@ -732,7 +735,10 @@ bool ModHost::dispatchItemEquip(IWorldAdapter& world, const ItemEquipHookInput& 
 
   ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
   bool handled = false;
+  const uint64_t epoch = runtimeEpoch;
   for(const auto& entry : targets) {
+    if(runtimeEpoch != epoch)
+      break;
     if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
       continue;
     bool callRet = false;
@@ -890,7 +896,10 @@ bool ModHost::dispatchSpellExecute(IWorldAdapter& world, const SpellExecuteHookI
 
   ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
   bool handled = false;
+  const uint64_t epoch = runtimeEpoch;
   for(const auto& entry : targets) {
+    if(runtimeEpoch != epoch)
+      break;
     if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
       continue;
     bool callRet = false;
@@ -949,7 +958,10 @@ RoutineLifecycleHookResult ModHost::evaluateRoutineEnter(IWorldAdapter& world,
     return res;
 
   ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
+  const uint64_t epoch = runtimeEpoch;
   for(const auto& entry : targets) {
+    if(runtimeEpoch != epoch)
+      break;
     if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
       continue;
     struct ArgPack { const RoutineLifecycleHookInput* in; RoutineLifecycleHookResult* out; } pack{&in, &res};
@@ -1006,7 +1018,10 @@ RoutineLifecycleHookResult ModHost::evaluateRoutineExit(IWorldAdapter& world,
     return res;
 
   ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
+  const uint64_t epoch = runtimeEpoch;
   for(const auto& entry : targets) {
+    if(runtimeEpoch != epoch)
+      break;
     if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
       continue;
     struct ArgPack { const RoutineLifecycleHookInput* in; RoutineLifecycleHookResult* out; } pack{&in, &res};

@@ -512,19 +512,20 @@ class ModHost final {
     ScriptWatchdog                            watchdog;
     uint32_t                                  fastFlags       = 0;
     uint64_t                                  bindingsVersion = 0;
+    uint64_t                                  runtimeEpoch    = 0;
     uint32_t                                  activeEventDepth = 0;
     uint64_t                                  simTimeMs       = 0;
     uint64_t                                  nextTimerId = 1;
     std::vector<std::string>                  logLines;
     std::set<std::string>                     activeHeroZones;
-    const ContentRegistry*                    cachedZoneRegistry     = nullptr;
-    size_t                                    cachedZoneWorldCount   = 0;
-    uint64_t                                  cachedZoneMobRevision  = 0;
-    uint64_t                                  zoneCacheEpoch         = 0;
+    const ContentRegistry*                    cachedZoneRegistry      = nullptr;
+    size_t                                    cachedZoneWorldCount    = 0;
+    uint64_t                                  cachedZoneWorldRevision = 0;
+    uint64_t                                  zoneCacheEpoch          = 0;
     std::string                               cachedZoneWorldId;
-    const WorldDef*                           cachedZoneWorldDef     = nullptr;
+    const WorldDef*                           cachedZoneWorldDef      = nullptr;
     std::vector<uint8_t>                      cachedZoneInside;
-    bool                                      cachedZoneDuplicateIds = false;
+    bool                                      cachedZoneDuplicateIds  = false;
 
     // Built-in In-Game Mod Hub (`gothic:mod_hub`) view state (non-persistent session state).
     struct ModHubState final {
