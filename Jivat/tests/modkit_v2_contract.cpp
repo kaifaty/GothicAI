@@ -1143,7 +1143,7 @@ end)
 
   // Register test statuses used by mid-dispatch and applyStatus/removeStatus lifecycle checks.
   for(const char* sid : {"b_alpha:enable_c", "b_alpha:try_reload", "b_alpha:zone_aura"}) {
-    StatusSpec sp{};
+    modkit::StatusSpec sp{};
     sp.id         = sid;
     sp.durationMs = 60000;
     CHECK(world.registerStatusDef(sp));
