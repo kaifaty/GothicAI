@@ -359,7 +359,9 @@ ChunkResidency::State ChunkResidency::cameraDesiredAt(ChunkId id, State previous
   }
 
 bool ChunkResidency::predicts(ChunkId id,bool casting) const {
-  if(!focused || (!casting && !predicting)) return false;
+  if(!focused) return false;
+  if(!casting && arrival && cellDistance(id,*arrival)<=NearRadius) return true;
+  if(!casting && !predicting) return false;
   const auto& eye=casting ? heroPosition : predictedEye;
   return cellDistance(id,ChunkId::fromPosition(eye.x,eye.z))<=NearRadius ||
          inFarRange(id,indexOf(id),eye,farDistance);

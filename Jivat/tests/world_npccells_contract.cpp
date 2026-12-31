@@ -1009,6 +1009,21 @@ void checkSeamRoundTrip(GameSession& session, PlayerId id, uint32_t guestRoute =
   CHECK(actor && graph);
   if(!actor || !graph)
     return;
+  // The prediction uses the entry map frame, even when the target is
+  // in the third region. Reversing must drop the previous destination.
+  const auto predict=[&](float x,float z,float dz) {
+    return world->predictArrival({x,0,z},{0,0,dz},16);
+    };
+  CHECK(!predict(0,0,0));
+  CHECK(predict(0,0,10).value().z == 500.f);
+  CHECK(predict(0,0,20).value().z == 1000.f);
+  CHECK(!predict(0,0,10000));
+  CHECK(predict(0,18905,10).value().z > 25000.f);
+  CHECK(predict(0,18905,-10).value().z < 18905.f);
+  CHECK(predict(0,19405,-10).value().z < 13000.f);
+  CHECK(predict(0,38000,10).value().x == -76800.f);
+  CHECK(predict(0,38000,-10).value().x == 0.f);
+  CHECK(predict(-76800,19200,0).value().z == 38400.f);
   CHECK(world->packageRegionAt({0,0,19200}) == graph->find("empty_game:ridge"));
   CHECK(world->packageRegionAt({0,0,-19200.5f}) == nullptr);
   const auto entity = actor->entityId();
@@ -2376,6 +2391,21 @@ end)
       checkRegionalGraph(local.world()->regionalGraph());
       CHECK(local.world()->physic()->movingTerrain());
       checkSeamRoundTrip(local, PlayerId::Local);
+      auto& world=*local.world();
+      auto& window=world.physic()->terrainWindow();
+      const Tempest::Vec3 gate{2,1,38000};
+      const auto area=[](const Tempest::Vec3& p) {
+        return World::terrainDemand(p,NpcSimTiers::PhysicsRadius,0,0,0);
+        };
+      window.prime(area(gate));
+      world.player()->setPosition(gate);
+      uint64_t installed=0;
+      CHECK(world.preparePhysicsStep(16,installed));
+      const auto island=area({-76800,0,19200});
+      CHECK(window.stats().prefetched>0 && !window.coversStep(island));
+      world.player()->setPosition(gate-Tempest::Vec3{0,0,10});
+      CHECK(world.preparePhysicsStep(16,installed));
+      CHECK(window.stats().prefetched==0 && window.coversStep(area(gate)));
     }
     testServerPlayerTiers(gothic, true, true);
     testHostSeam(gothic);

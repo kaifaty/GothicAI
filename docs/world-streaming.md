@@ -99,7 +99,7 @@ Status: step 1 (streaming one `NEWWORLD` over pieces 64 m) started 2026-10-30. [
 - **Retreat at the edge.** [World::preparePhysicsStep](../Jivat/common/world/world.cpp) allows movement inside the published terrain and placement coverage. If a failed request leaves the next step outside either range, the hero returns to the previous covered position, retaining airborne vertical motion. This keeps input and simulation running. The recovery requires an installed window and a covered pose. The initial window still requires valid terrain. Teleportation uses its own return path.
 - **Changing the controlled NPC.** If the target needs additional coverage, local control waits for the physics window to be ready before releasing the previous actor. A failed preparation keeps control with the original actor.
 - **Level changes.** [World](../Jivat/common/world/world.cpp) stops its terrain window before disconnecting the component queue. Workers finish any read or shape build already in progress, discard late results and join before their dependencies are destroyed. The old surface remains available during teardown. This barrier applies whenever the moving window is active. Saving a continuing session does not close it. A blocked file operation can delay the transition.
-- **Moving physics window.** [World::terrainDemand](../Jivat/common/world/worldphysics.cpp) keeps the 128 m interaction radius. Two workers read terrain in 64 m cells with at least 16 m of prefetch. Placements follow a 4 m grid with 8 m of reserve. [TerrainWindow](../Jivat/common/physics/terrainwindow.cpp) clips placements to the installed terrain. While walking, the current surface can accept updated placements. If collision shapes in the reserve are still loading, a step can use the installed batch only while both the surface and placements cover the entire interaction radius. Teleports wait for the full destination batch and publish both together. Queries wait for placement coverage even when the terrain page is present. If mandatory terrain is late, the session clock, rules, movement and animation wait together. Rendering continues and the next frame retries. See the [stage 4 checks and limits](../reports/engine/2026-12-18-physics-streaming/stage-4.md).
+- **Moving physics window.** [Predictive reads](#predictive-reads) warm upcoming terrain and static models. [World::terrainDemand](../Jivat/common/world/worldphysics.cpp) keeps the 128 m interaction radius. Two workers read terrain in 64 m cells with at least 16 m of prefetch. Placements follow a 4 m grid with 8 m of reserve. [TerrainWindow](../Jivat/common/physics/terrainwindow.cpp) clips placements to the installed terrain. While walking, the current surface can accept updated placements. If collision shapes in the reserve are still loading, a step can use the installed batch only while both the surface and placements cover the entire interaction radius. Teleports wait for the full destination batch and publish both together. Queries wait for placement coverage even when the terrain page is present. If mandatory terrain is late, the session clock, rules, movement and animation wait together. Rendering continues and the next frame retries. See the [stage 4 checks and limits](../reports/engine/2026-12-18-physics-streaming/stage-4.md).
 
 - **Block read timing.** With `JIVAT_LOADPROBE=1`, [TerrainWindow](../Jivat/common/physics/terrainwindow.cpp) logs `[physics-read]` for each newly decoded block accepted by a pending window. Workers buffer up to 256 samples each. The [S0 route](../reports/engine/2026-10-seamless-world/s0.md) separates read and decode time from total wait until the block is available for surface construction. Publication has its own `[physics-install]` timer.
 
@@ -176,6 +176,14 @@ exit, so scenes with mostly unique assets benefit less from sharing.
 Check descriptor variants, independent overrides and page retirement with
 `gothic-world-catalogue-contract`, queued compaction with `gothic-mesh-gltf-test`
 and restored ownership and transforms with `gothic-worlddata-contract`.
+
+## Predictive reads
+
+[World](../Jivat/common/world/worldphysics.cpp) samples each player's horizontal displacement over the previous completed step. It projects 800 ms ahead, capped at one 64 m cell. Jumps over 50 m reset the direction. At an approaching SDK seam the forecast reaches one cell into the other region. Paired worlds probe the regional boundary along the direction of travel. An approached or stationary portal within 30 m takes precedence. SDK endpoints work in either direction in the entry map's frame. Joined games use enabled triggers and their actual destination waypoints. Activation and teleport readiness stay with the transfer.
+
+[TerrainWindow](../Jivat/common/physics/terrainwindow.cpp) spends spare page capacity on this union after walking. One reader can fetch ahead. A required request takes over matching reads and releases the rest. Turning away or dropping the last observer removes demand on the next step. Prediction never publishes collision. A window replacement may require rereading an unrelated forecast. The local view also offers these cells to the existing static model queue without changing residency. This follows the moving window automatically, with no separate switch.
+
+Check `prefetch_reads` and `prefetch_hits` in the physics window probe. Hits include in-flight reads. Run `gothic-worldcollision-chunks-contract --d4`, `gothic-chunkresidency-contract`, `gothic-world-npccells-contract` and `sdk-region-seam`.
 
 ## Component range reads
 
@@ -270,6 +278,10 @@ Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
 ## Plan and log
+
+2026-12-31 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) added [predictive reads](#predictive-reads) to the walking window and static model preparation. The Meadow contract covers both directions at the seam, the offset island gate and turning away before transfer.
+
+In the offscreen Meadow run, `sdk-region-seam` crossed and returned in 59 and 77 samples with zero terrain stalls. The player turned back before needing any of 48 speculative reads. With only the forward holds extended to 16,500 and 33,000 ms, the route went from Z 19,000 to 24,692 and back to 13,307 cm. The window took over 72 of 192 speculative reads with zero stalls. The next experiment should track unused reads across the seam and avoid dropping still-relevant blocks on window changes. These are functional probes, not a frame-time comparison.
 
 2026-12-31 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) starts with independent prediction tickets in the existing component queue. Run `gothic-world-catalogue-contract` to check shared reads, expiry, cancellation and promotion. No new switch. Route and portal prediction are not wired into gameplay yet.
 

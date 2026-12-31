@@ -1020,8 +1020,34 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages,const fs::path& 
     require(disconnected.active==single.active && !window.coversStep(far) &&
             !window.coversObjects(far.requiredObjectsLo(),far.requiredObjectsHi()) && support(3200),
             "disconnect retained the guest window or evicted the host");
+    const auto surface=epoch(*pair);
+    const auto extra=both.active-single.active;
+    window.prefetch(std::array{start,far,far});
+    window.prefetch(std::array{far});
+    const auto readyBy=deadline();
+    while(window.stats().prefetchReads<extra) {
+      require(Clock::now()<readyBy,"terrain forecast did not start all missing reads");
+      std::this_thread::yield();
+      }
+    const auto warm=window.stats();
+    require(extra>0 && warm.prefetched==extra && warm.prefetchReads==extra &&
+            warm.installs==disconnected.installs && epoch(*pair)==surface &&
+            !window.coversStep(far) && support(3200),"shared forecast duplicated reads or published terrain");
     require(window.tryPrime(split) && window.stats().active==both.active && support(3200) && support(28800),
             "guest terrain did not recover on return");
+    const auto promoted=window.stats();
+    require(promoted.prefetchHits==extra && promoted.prefetched==0 && promoted.reads==disconnected.reads+extra,
+            "guest return reread predicted terrain");
+    window.prefetch(std::array{back});
+    require(window.stats().prefetched>0,"turn test needs an uncached block");
+    window.prefetch({});
+    const auto releasedBy=deadline();
+    while(window.stats().reserved!=promoted.active) {
+      require(Clock::now()<releasedBy,"cancelled terrain forecast retained reservations");
+      std::this_thread::yield();
+      }
+    require(window.stats().prefetched==0 && window.installs()==promoted.installs &&
+            !window.coversStep(back) && support(3200) && support(28800),"turn changed published terrain");
     std::printf("Player terrain blocks: single=%zu overlap=%zu split=%zu disconnect=%zu return=%zu\n",
                 single.active,overlap.active,both.active,disconnected.active,window.stats().active);
     }
@@ -1099,6 +1125,8 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages,const fs::path& 
   auto& limited=narrow->terrainWindow();
   finishWindow(limited,start);
   const auto saved=epoch(*narrow);
+  limited.prefetch(std::array{far});
+  require(limited.stats().prefetched==0 && limited.stats().prefetchReads==0,"forecast exceeded block budget");
   require(limited.update(far)==State::Failed && !limited.error().empty() && epoch(*narrow)==saved &&
           limited.covers(start.lo,start.hi) && limited.stats().reads==limited.stats().active,
           "partial group installed or read over budget");
@@ -1110,6 +1138,8 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages,const fs::path& 
   auto minimal=TerrainQueries::createMoving(pages,{routeLimits.blocks,requiredBytes});
   auto& reduced=minimal->terrainWindow();
   finishWindow(reduced,start);
+  reduced.prefetch(std::array{far});
+  require(reduced.stats().prefetched==0 && reduced.stats().prefetchReads==0,"forecast exceeded page byte budget");
   require(reduced.stats().peakBytes==requiredBytes && reduced.covers(start.requiredLo,start.requiredHi) &&
           !reduced.covers(start.lo,start.hi) && reduced.update(far)==State::Failed,
           "page byte budget removed mandatory blocks or exposed the missing reserve");

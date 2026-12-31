@@ -1193,6 +1193,11 @@ static void testPrediction() {
   CHECK(r.predicts({13,0},true));
   CHECK(!r.predicts({13,0},false));
   CHECK(!r.predicts({14,0},true));
+  r.predictArrival(Vec(-76800,0,0));
+  CHECK(r.predicts({-12,0},false) && !r.predicts({-12,0},true));
+  CHECK(r.desired(ChunkId{-12,0},ChunkResidency::State::Outside)==ChunkResidency::State::Outside);
+  r.predictArrival({});
+  CHECK(!r.predicts({-12,0},false));
   sample(-64000,150);
   CHECK(!r.predicts({-13,0},false));
   r.update(Vec(),Vec(-63900,0,0),0,now+std::chrono::milliseconds(250));

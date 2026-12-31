@@ -11,7 +11,9 @@
 #include <array>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <ios>
+#include <map>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -297,6 +299,10 @@ struct TerrainWindow::Impl {
   std::vector<TerrainDemand> failedWalk;
   std::chrono::steady_clock::time_point retryAt;
   std::shared_ptr<Batch> active,pending;
+  std::vector<TerrainDemand> forecasts;
+  std::map<uint32_t,std::shared_ptr<Block>> predicted;
+  std::deque<uint32_t> readAhead;
+  bool predicting=false;
   std::vector<TerrainRange> objects,requested;
   struct Shapes {
     std::vector<TerrainRange> ranges;
@@ -350,6 +356,7 @@ struct TerrainWindow::Impl {
     if(stopping)
       return;
     stopping=true;
+    clearForecast();
     shapes.reset();
     if(pending)
       ++counters.cancelled;
@@ -362,9 +369,53 @@ struct TerrainWindow::Impl {
     }
 
   void cancel() {
+    clearForecast();
     failedWalk.clear();
     failure.clear();
     discardPending();
+    }
+
+  void clearForecast() {
+    forecasts.clear();
+    predicted.clear();
+    readAhead.clear();
+    }
+
+  void prefetch(Demands targets) {
+    if(stopping || pending || !failure.empty() || samePages(forecasts,targets))
+      return;
+    if(targets.empty()) {
+      clearForecast();
+      return;
+      }
+    // Admission follows forecast priority, while actual reservations also
+    // account for workers still finishing obsolete reads.
+    size_t count=counters.active;
+    uint64_t bytes=counters.pageBytes;
+    decltype(predicted) next;
+    readAhead.clear();
+    for(const auto& target:targets) {
+      if(count>=limits.blocks || bytes>=limits.pageBytes)
+        break;
+      for(auto id:pages->select(target.lo,target.hi)) {
+        if(count>=limits.blocks)
+          break;
+        const auto size=pages->blocks()[id].bytes;
+        if(size>limits.pageBytes-bytes || (active && active->find(id)) || next.contains(id))
+          continue;
+        auto it=predicted.find(id);
+        auto& slot=next[id];
+        slot=it==predicted.end() ? std::make_shared<Block>(id) : it->second;
+        if(!slot->account)
+          readAhead.push_back(id);
+        ++count;
+        bytes+=size;
+        }
+      }
+    forecasts.assign(targets.begin(),targets.end());
+    predicted.swap(next);
+    if(!readAhead.empty())
+      changed.notify_one();
     }
 
   void discardPending() {
@@ -430,6 +481,12 @@ struct TerrainWindow::Impl {
       auto slot=active ? active->find(id) : nullptr;
       if(!slot && pending && failure.empty())
         slot=pending->find(id);
+      if(!slot) {
+        if(auto it=predicted.find(id);it!=predicted.end()) {
+          slot=it->second;
+          if(slot->account) ++counters.prefetchHits;
+          }
+        }
       next->blocks.push_back(slot ? slot : std::make_shared<Block>(id));
       next->bytes+=pages->blocks()[id].bytes;
       }
@@ -502,29 +559,40 @@ struct TerrainWindow::Impl {
         changed.notify_all();
         continue;
         }
-      if(pending && failure.empty() && !pending->surface) {
+      // At most one speculative read. Leave the other worker available
+      // for an urgent request even while speculative I/O is blocked.
+      const bool speculative=!pending && !predicting && !readAhead.empty();
+      if(failure.empty() && (speculative || (pending && !pending->surface))) {
         bool ready=true;
         std::shared_ptr<Block> job;
-        for(auto index:pending->order) {
-          const auto& slot=pending->blocks[index];
-          if(slot->data)
-            continue;
+        if(speculative) {
           ready=false;
-          if(slot->account)
-            continue;
-          const auto bytes=pages->blocks()[slot->id].bytes;
-          if(counters.reserved>=limits.blocks || bytes>limits.pageBytes-counters.reservedBytes)
-            break; // an obsolete worker still holds part of the budget
-          slot->account=&counters;
-          slot->bytes=bytes;
+          job=predicted.at(readAhead.front());
+          }
+        else {
+          for(auto index:pending->order) {
+            const auto& slot=pending->blocks[index];
+            if(slot->data)
+              continue;
+            ready=false;
+            if(slot->account)
+              continue;
+            job=slot;
+            break;
+            }
+          }
+        if(job && counters.reserved<limits.blocks && pages->blocks()[job->id].bytes<=limits.pageBytes-counters.reservedBytes) {
+          if(speculative) {
+            predicting=true;
+            readAhead.pop_front();
+            ++counters.prefetchReads;
+            }
+          job->account=&counters;
+          job->bytes=pages->blocks()[job->id].bytes;
           ++counters.reserved;
-          counters.reservedBytes+=bytes;
+          counters.reservedBytes+=job->bytes;
           counters.peakBytes=std::max(counters.peakBytes,counters.reservedBytes);
           ++counters.reads;
-          job=slot;
-          break;
-          }
-        if(job) {
           std::unique_ptr<CollisionPages::Region> data;
           std::string error;
           double readMs=0;
@@ -546,7 +614,13 @@ struct TerrainWindow::Impl {
               break;
             ++counters.reads;
             }
-          if(!pending || pending->find(job->id)!=job)
+          if(speculative)
+            predicting=false;
+          const auto it=predicted.find(job->id);
+          const bool wanted=it!=predicted.end() && it->second==job;
+          if(wanted && !data)
+            predicted.erase(it);
+          else if(!wanted && (!pending || pending->find(job->id)!=job))
             ++counters.discarded;
           else if(!data)
             failure=error.empty() ? "terrain read failed" : error;
@@ -614,6 +688,13 @@ TerrainWindow::~TerrainWindow() = default;
 
 void TerrainWindow::stop() {
   impl->stop();
+  }
+
+void TerrainWindow::prefetch(Demands forecasts) {
+  if(!forecasts.empty())
+    validate(forecasts);
+  std::lock_guard lock(impl->mutex);
+  impl->prefetch(forecasts);
   }
 
 void TerrainWindow::prepare(Demands targets) {
@@ -821,6 +902,7 @@ void TerrainWindow::reset() {
 TerrainWindow::Stats TerrainWindow::stats() const {
   std::lock_guard lock(impl->mutex);
   auto result=impl->counters;
+  result.prefetched=impl->predicted.size();
   result.prepared=impl->pending && impl->pending->surface && impl->shapesReady();
   return result;
   }
