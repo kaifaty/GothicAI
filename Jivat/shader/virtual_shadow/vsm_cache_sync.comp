@@ -25,7 +25,6 @@ layout(push_constant, std430) uniform UboPush {
   uint  hi16;
 #ifdef NEAR_BUDGET
   float nearReach; // cm around the camera where the needles' level follows the distance to it, 0 when it is at rest
-  uint  nearTurn;
   uint  frame;
   uint  lateTurns;
   int   depthStep;
@@ -56,11 +55,11 @@ layout(binding = 10, std430) buffer           DepthStepBuf   { int       staticD
 
 #ifdef NEAR_BUDGET
 // A cached page keeps the needles chosen when it was drawn. While the camera moves, redraw the pages around it in
-// turns: a sixteenth of them a frame.
+// turns: a sixteenth of them a frame. In the order of the swaying crowns' turns, so that one redraw serves both.
 bool isNearTurn(ivec3 at, ivec2 world) {
   if(push.nearReach<=0.0 || at.z>=VSM_NEAR_MIPS)
     return false;
-  if(((world.x&3)+4*(world.y&3))!=int(push.nearTurn))
+  if(((vsmPageTurn(world) ^ push.frame) & uint(VSM_NEAR_TURNS-1))!=0u)
     return false;
   const float scale = 1.0/float(1<<at.z);
   const vec2  eye   = ((scene.viewProject*vec4(scene.camPos,1.0)).xy*(0.5*VSM_PAGE_TBL_SIZE)+vec2(scene.vsmPageOrigin))*scale;

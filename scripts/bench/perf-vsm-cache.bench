@@ -1,0 +1,78 @@
+# How much of the sun's and the lamps' shadow pages is drawn again while nothing changes (#2392): the camera stands 6 s
+# (view-1), flies 6 m aside and back in 8 s (view-2) and stands 6 s in the first place (view-3). In a forest at noon
+# and at a low sun, and in the harbour at midnight. The forest needs the set of perf-trees.bench.
+#   JIVAT_GPU_PASSES=1 for the time. The pages: a separate run with JIVAT_VSM_STATS=1, it waits for the card
+seed 73013
+cheat god
+cadence normal
+overlay off
+ui off
+view full
+cam lift off
+walkmode run
+set time 12 0
+goto pos 54140 1650 -10780
+clear 6000
+watch player
+cam at 54140 1760 -10780 60000 2060 -10780
+wait 15000
+perf sample perf-vsm-forest/view-1
+wait 6000
+perf stop
+shot forest-before
+wait 200
+perf sample perf-vsm-forest/view-2
+cam fly 54140 1760 -10180 60000 2060 -10180 4000
+wait 4000
+cam fly 54140 1760 -10780 60000 2060 -10780 4000
+wait 4000
+perf stop
+perf sample perf-vsm-forest/view-3
+wait 6000
+perf stop
+shot forest-after
+wait 200
+set time 20 30
+goto pos 54140 1650 -10780
+clear 6000
+watch player
+cam at 54140 1760 -10780 60000 2060 -10780
+wait 15000
+perf sample perf-vsm-low-sun/view-1
+wait 6000
+perf stop
+shot low-sun-before
+wait 200
+perf sample perf-vsm-low-sun/view-2
+cam fly 54140 1760 -10180 60000 2060 -10180 4000
+wait 4000
+cam fly 54140 1760 -10780 60000 2060 -10780 4000
+wait 4000
+perf stop
+perf sample perf-vsm-low-sun/view-3
+wait 6000
+perf stop
+shot low-sun-after
+wait 200
+set time 0 0
+goto pos 5391 320 -5822
+clear 6000
+watch player
+cam at 6241 620 -5822 5391 440 -5822
+wait 15000
+perf sample perf-vsm-harbour-night/view-1
+wait 6000
+perf stop
+shot harbour-night-before
+wait 200
+perf sample perf-vsm-harbour-night/view-2
+cam fly 6241 620 -5222 5391 440 -5222 4000
+wait 4000
+cam fly 6241 620 -5822 5391 440 -5822 4000
+wait 4000
+perf stop
+perf sample perf-vsm-harbour-night/view-3
+wait 6000
+perf stop
+shot harbour-night-after
+wait 200
