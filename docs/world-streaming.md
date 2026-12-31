@@ -4,6 +4,8 @@ Status: step 1 (streaming one `NEWWORLD` over pieces 64 m) started 2026-10-30. [
 
 ## How it works now
 
+- **Standalone region catalogues.** [World loading](../Jivat/common/worldbase.cpp) opens the [package graph](../sdk/v4/regions.md) before constructing the entry scene. The simulation owns the graph with or without a camera. The moving physics window reads collision blocks from every intersecting region in entry coordinates. Cell ownership is evaluated per position. Crossing a continuous floor keeps the world, session and package VM alive. A graphical client also opens each peer’s prepared landscape catalogue and streams tiles around the translated camera and hero. Gameplay objects still belong to the entry scene. Omit `regions.json` for one-map loading. The Meadow contract covers both paths.
+
 - **Actors.** [Simulation and animation](../Jivat/common/world/actorcomponents.h) share the actor's entity ID. Changing tiers retains the same action, route and accumulated time. A camera can request a logical fighter's pose without restoring its body. A detached swing can finish along the last clear segment while the target remains in place. Live collision takes priority. Before the first physics window replaces the startup scene, the game records the floor under fixed interaction anchors and clear sight lines from initial actor positions to posts across room boundaries. The RPG v65 actor table binds action targets after the roster loads. Start a new game. For full simulation use `JIVAT_NPC_SIM_TIER=full`. See [stage 9 checks and limits](../reports/engine/2026-12-20-world-components/stage-9.md).
 
 - **Pickups and dynamic groups.** Picking up a stack retires the world entity. A drop uses a fresh entity at its release pose and keeps the inventory UID for a whole stack. [Physics](../Jivat/common/physics/dynamicworld_stream.cpp) retains sleeping cargo relative to the mover part. Streamed ground uses the same friction as resident terrain. When a fixed fence breaks, buried posts and rails are released together above the ground. Loading debris preserves the saved pose. When a dormant NPC resumes full physics, its saved pose is restored before the first frame so attached arrows keep their positions. [Dynamic groups](../Jivat/common/physics/dynamicworld_fragments.cpp) restore motion, damage, bonds and pending strikes together. Use `JIVAT_NPC_SIM_TIER=full` to keep physics resident. Both modes require [v65](development.md). See [stage 8 checks and limits](../reports/engine/2026-12-20-world-components/stage-8.md).
@@ -265,6 +267,12 @@ Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
 ## Plan and log
+
+2026-12-31 — SDK peers share the landscape renderer with the stock regions. The [Meadow contract](../Jivat/tests/world_npccells_contract.cpp) also exercises host and guest input bindings, including a guest reconnect while the host is on Ridge.
+
+2026-12-31 — The Meadow contract walks across the Ridge seam and back in local and server sessions. It checks floor contact, player identity, elapsed time and a Luau closure counter.
+
+2026-12-31 — [S2](https://github.com/kaifaty/GothicAI/issues/3225) starts with shared catalogue loading and prepared headless physics in the [Meadow contract](../Jivat/tests/world_npccells_contract.cpp).
 
 2026-12-30 — [S0 regional baseline](../reports/engine/2026-10-seamless-world/s0.md) records active paths by mode, route fixtures, investigation thresholds and the first measurements on merged main.
 

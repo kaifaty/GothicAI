@@ -122,7 +122,8 @@ struct WorldBaseResult {
   std::string error;
   };
 
-void loadWorld(WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_view name,
+std::unique_ptr<const WorldRegionLayout::Catalogue> loadWorld(
+               WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_view name,
                ChunkTable* chunks = nullptr, bool paired = false, PreparedWorld* prepared = nullptr);
 std::shared_ptr<const WorldData::AttachmentGroup> loadAttachments(std::string_view name);
 

@@ -1,7 +1,11 @@
 #pragma once
 
+#include "worldchunkcookedsource.h"
+
 #include <cstdint>
+#include <filesystem>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
@@ -52,6 +56,17 @@ using Cell = std::pair<int32_t,int32_t>;
 using Cells = std::map<std::string,std::set<Cell>>; // region ID -> local XZ indices
 
 Layout parse(std::string_view json,std::string_view source);
-void validateCells(const Layout& layout,const Cells& cells,std::string_view source);
+using Owners = std::map<Cell,size_t>; // shared XZ cell -> index in Layout::regions
+Owners validateCells(const Layout& layout,const Cells& cells,std::string_view source);
+
+struct Catalogue {
+  Layout graph;
+  Owners owners;
+  std::vector<CookedSet> sets; // same order as graph.regions
+  size_t entry=0;
+  const Region* at(float x,float z) const;
+  };
+// Single-map packages omit regions.json. Read only catalogue metadata of peers.
+std::unique_ptr<const Catalogue> open(const std::filesystem::path& entryDir);
 
 }

@@ -104,6 +104,32 @@ struct WorldStreaming {
            WorldRegions::installedPassages().oreTrail;
     }
   };
+
+template<class Add>
+void forEachPeer(const WorldRegionLayout::Catalogue& catalogue,Add add) {
+  const auto& regions=catalogue.graph.regions;
+  const auto& home=regions[catalogue.entry];
+  for(size_t i=0;i<regions.size();++i) {
+    if(i==catalogue.entry)
+      continue;
+    const auto offset=home.toLocal(regions[i].origin);
+    add(catalogue.sets[i],Tempest::Vec3(float(offset.x),float(offset.y),float(offset.z)));
+    }
+  }
+
+void openRegionalLandscapes(std::vector<LandscapeRegion>& landscapes,const WorldRegionLayout::Catalogue& catalogue) {
+  forEachPeer(catalogue,[&](const CookedSet& set,Tempest::Vec3 shift) {
+    auto& region=landscapes.emplace_back();
+    region.shift=shift;
+    const auto manifest=readWorldChunkManifest(set.dir);
+    region.mesh=startWorldChunks(set.dir,{},manifest,region.chunks,true,{},true);
+    const auto& source=*region.chunks.source;
+    if(source.catalogue()->set().indexSha256!=set.indexSha256)
+      throw std::runtime_error("Regional landscape changed during load: "+set.dir.string());
+    region.chunks.source->cooked().configureClusterLod(!Settings::has("INTERNAL","clusterLod") ||
+                                                       Settings::getI("INTERNAL","clusterLod")!=0);
+    });
+  }
 }
 
 std::future<std::shared_ptr<PreparedWorld>> World::prepare(std::string_view file,bool allowPair) {
@@ -139,7 +165,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     // Existing single-world saves retain their original directory-qualified path.
     if(paired && startup)
       wname=active->world;
-    loadWorld(world,worldMesh,wname,&chunks,paired,prepared.get());
+    packageRegions=loadWorld(world,worldMesh,wname,&chunks,paired,prepared.get());
     // Launchers and level changes can pass a lower-case filename. Bind packages
     // using the same canonical world as the imported placement keys.
     simulation=std::make_unique<WorldEntities::Simulation>(world.source.world);
@@ -152,18 +178,22 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     auto worldCloth=WorldCloth::extract(worldMesh,&chunks);
     const bool clothBundle=WorldCloth::lastPath()==WorldCloth::Path::Bundle;
     // With the ray scene a chunk brings its BLAS when it is published (Landscape) and takes them when it goes
-    const bool serverPhysics=!hasLocalView(game) && ChunkResidency::enabled();
+    // A headless client may still own a camera for queries. Its simulation
+    // needs prepared terrain just as a server without a camera does.
+    const bool headlessPhysics=Resources::isHeadless() && ChunkResidency::enabled();
     const bool streamLandscape=residency && !Resources::isHeadless() && !GameHost::inst().isBenchmarkMode();
+    const bool regionalPhysics=packageRegions && packageRegions->sets.size()>1;
+    if(regionalPhysics && (!ChunkResidency::enabled() || !streaming.compatible || (cell && *cell) || !collisionMeshEnabled()))
+      throw std::runtime_error("Regional packages require moving terrain and streamed NPC physics");
+    if(regionalPhysics && !Resources::isHeadless() && !streamLandscape)
+      throw std::runtime_error("Regional packages require landscape streaming and cannot use the built-in benchmark");
     if(residency && !Resources::isHeadless() && !streamLandscape)
       Tempest::Log::i("Landscape streaming disabled: built-in benchmark requires the complete landscape");
 
     // Keep the active ZEN's coordinates for scripts, saves and live objects.
     // Neighbouring terrain and authored objects share the same translation.
-    std::unique_ptr<ChunkTable> adjacent,addon;
-    asset::WorldMesh addonMesh;
-    Tempest::Vec3 addonShift={};
-    asset::WorldMesh neighbourMesh;
-    Tempest::Vec3 shift={};
+    std::vector<LandscapeRegion> landscapes;
+    Tempest::Vec3 shift={},addonShift={};
     if(paired) {
       if(!streamLandscape ||
          !chunks.source || !chunks.source->catalogue())
@@ -171,14 +201,16 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       layout=GameHost::inst().sessionRegions(game);
       if(!layout)
         throw std::runtime_error("Cannot open the shared region index");
-      adjacent=std::make_unique<ChunkTable>();
-      neighbourMesh=layout->openNeighbour(*active,*adjacent,shift,prepared.get());
-      passages=WorldRegions::passages(chunks,*adjacent);
+      auto& peer=landscapes.emplace_back();
+      peer.mesh=layout->openNeighbour(*active,peer.chunks,shift,prepared.get());
+      peer.shift=shift;
+      passages=WorldRegions::passages(chunks,peer.chunks);
       pairedNeighbourWorld_ = std::string(layout->neighbour(*active).world);
       pairedNeighbourShift_ = shift;
       if(allowAddon && layout->addonFits()) {
-        addon=std::make_unique<ChunkTable>();
-        addonMesh=layout->openAddon(*active,*addon,addonShift);
+        auto& island=landscapes.emplace_back();
+        island.mesh=layout->openAddon(*active,island.chunks,addonShift);
+        island.shift=addonShift;
         joinedAddon=true;
         }
       }
@@ -197,10 +229,21 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
         } else {
         ret=std::make_unique<DynamicWorld>(this,std::ref(collision),&worldCloth.original,nullptr);
         probeInput=collision.probe();
-        const bool automatic=(streamLandscape || serverPhysics) && streaming.compatible &&
+        const bool automatic=(streamLandscape || headlessPhysics) && streaming.compatible &&
                              world.physicsStreaming && collisionMeshEnabled();
-        if(adjacent || automatic)
-          TerrainQueries::startGame(*ret,chunks,clothBundle,adjacent!=nullptr,probeInput,adjacent.get(),shift,addon.get(),addonShift);
+        if(paired || regionalPhysics || automatic) {
+          std::vector<TerrainQueries::Peer> peers;
+          if(regionalPhysics) {
+            forEachPeer(*packageRegions,[&](const CookedSet& set,Tempest::Vec3 offset) {
+              peers.push_back({CollisionPages::open(set),offset});
+              });
+            }
+          else {
+            for(const auto& region:landscapes)
+              peers.push_back({TerrainQueries::openPages(region.chunks,true),region.shift});
+            }
+          TerrainQueries::startGame(*ret,chunks,clothBundle,!peers.empty(),probeInput,peers);
+          }
         }
       ret->setBulletTrace(ArrowTrace::hook());
       probePhysicsMs = LoadProbe::msSince(t);
@@ -214,7 +257,9 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
         std::unique_ptr<WorldView> view;
         if(streamLandscape) {
           // Initially used materials are decoded before publishing landscape chunks.
-          view=streamingWorldView(worldMesh,chunks,wname,adjacent.get(),shift,addon.get(),addonShift);
+          if(regionalPhysics)
+            openRegionalLandscapes(landscapes,*packageRegions);
+          view=streamingWorldView(worldMesh,chunks,wname,landscapes);
           }
         else if(chunks.source && chunks.source->catalogue()) {
           // Non-streaming complete landscape (-benchmark, JIVAT_STREAMING=0) from .wcb without a whole WorldMesh (Д3 task 9).
@@ -333,14 +378,12 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     if(LoadProbe::enabled())
       LoadProbe::mark("cloth_surfaces",LoadProbe::msSince(probeT),"surfaces="+std::to_string(clothSurfaces.size()));
     probeT = LoadProbe::now();
-    const auto addonSource=addon ? addon->source : nullptr;
-    const auto neighbourSource=hasJoinedPass() ? adjacent->source : nullptr;
+    const auto addonSource=joinedAddon ? landscapes[1].chunks.source : nullptr;
+    const auto neighbourSource=hasJoinedPass() ? landscapes.front().chunks.source : nullptr;
     if(streamLandscape) {
       wview->startLandscapeStreaming(std::move(worldMesh),*residency,probeViewMs);
-      if(adjacent)
-        wview->startNeighbour(std::move(neighbourMesh),std::move(*adjacent),shift);
-      if(addon)
-        wview->startNeighbour(std::move(addonMesh),std::move(*addon),addonShift);
+      for(auto& region:landscapes)
+        wview->startNeighbour(std::move(region.mesh),std::move(region.chunks),region.shift);
       wview->startOcean(ocean);
       if(auto* grass=wview->grassField())
         grass->setItems([this](float x0, float z0, float x1, float z1, std::vector<Grass::Disc>& out) {
@@ -363,7 +406,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     decltype(world.scene) neighbour,addonScene;
     WorldEntities::Mechanisms neighbourMechanisms;
     std::shared_ptr<const WorldEntities::Catalogue> other,addonCatalogue;
-    if(adjacent) {
+    if(paired) {
       const auto dir=Resources::worldBaseDir(WorldRegions::neighbour(*active).world);
       other=WorldEntities::Simulation::loadCatalogue(dir,readWorldChunkManifest(dir));
       WorldData::Data rooms;
