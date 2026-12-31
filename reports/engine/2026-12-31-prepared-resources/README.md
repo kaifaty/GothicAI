@@ -2,6 +2,8 @@
 
 [Stage 21.10](https://github.com/kaifaty/GothicAI/issues/3309) tests the default loader separately from optional experiments.
 
+See the [final Windows comparison](#windows-verification-after-the-bow-fix) and [release decision](#release-status). The first series below records the earlier build separately.
+
 ## Protocol recorded before running
 
 Use revision `8481f910b73884ebe7978cc5a8ea285d1a9516cb` and the same executable for both profiles. Keep the same locally converted Gothic II expansion, empty overlay order, static GPA1, prepared world files, shader settings and automatic simulation. Use separate cache roots. A uses the pre-epic catalog readers with no animation or skin archive. B includes JCA1 and JSA2 with JMP1. Keep experimental pipeline warmup off in both. This isolates the runtime archive changes. It cannot attribute gains to earlier compiler, material or streaming changes shared by the two profiles.
@@ -156,9 +158,80 @@ B reduced peak working set by 82.3 and 88.0 MiB cold, 29.6 MiB in the warm pair.
 
 At the `session_end` load marker, animation CPU storage went from 55.72 to 8.49 MiB. Model, NPC model and skeleton counters held at 9.04, 6.70 and 0.77 MiB. World source storage varied between 1.71 and 4.46 MiB. All 663–666 logged static pack lookups per run were hits. B reported 1,674,708 bytes of cached clips and 0.086–0.374 ms to the first ready entry.
 
+## Windows verification after the bow fix
+
+**Decision for [#3309](https://github.com/kaifaty/GothicAI/issues/3309)** — retain the default prepared archives for converted games. B reached the streaming world check **1.55–2.58 s earlier cold** and **1.11–1.41 s earlier warm**. Its peak working set fell in all four pairs. Frame times overlap. The long pause on the first cold flight still occurs with either reader.
+
+### Matched profiles
+
+Build `4c89033f58f72c9f31f42d302ec7d2fe220f9f45` once with profiling, RelWithDebInfo and Vulkan. All measurements below used executable SHA-256 prefix `85259dd4d6bf`. The catalog and both manifest digests matched the [previous installation](#preparation). Resolving the catalog with this build reproduced the same byte counts for world files, GPA1, JCA1 and JSA2. The import times above belong to the earlier build.
+
+Use the same catalog, world files and GPA1 for A and B. Add only JCA1 and JSA2 for B. Keep a private user profile, empty content directory, no overlay mods and no explicit pipeline warmup. Run [streaming-physics-khorinis](../../../scripts/bench/streaming-physics-khorinis.bench) at 2560×1440 with seed 73030. Insert `mark stream_warm_5s` after the market and return markers. After the last 2.2 s wait, repeat the same 20 m/s flight and return, including the 10 s wait and streaming barrier. Use a distinct profile segment and return marker for the repeat. Preserve the OS and driver caches. Each cold start logged an empty application pipeline cache. Its warm partner loaded that file in a new process.
+
+The approved budget was eight starts plus four replacements and up to two hours of queue time. One exclusive reservation sufficed. Of ten starts, we excluded the original cold 2B for sustained background load (31.53% peak) and cold 2A for sustained load and a 6.76% median. Both replacements started with empty application caches. All eight accepted runs passed the [idle and background filters](#matched-runs), streaming world check, ten player snapshots, two 634.61 m flights, frame profile checks and normal exit. The largest distance from the corresponding first-run root sample was 7.52 cm with real-time directional input. The [fixed-step checks](#combat-parity) establish pose parity for the tested Linux scenes.
+
+### Startup
+
+Times in ms. World is the external launch-to-world-check proxy for control. Frame and NPC milestones use the internal clock. The NPC columns give body binding, first reported change and first sampled base skeleton. PSO gives total and maximum creation time. Background is median CPU outside the game.
+
+| Run | World | First frame | NPC body / change / sampled | PSO sum / max | Background % |
+|---|---:|---:|---|---|---:|
+| 1A cold | 32267 | 29768 | 27093.6 / 27093.8 / 29165.3 | 23876.6 / 848.3 | 2.614 |
+| 1B cold | 29688 | 27467 | 26642.1 / 26642.2 / 26948.6 | 24060.2 / 871.0 | 3.156 |
+| 2B cold | 29810 | 27513 | 26678.8 / 26678.9 / 26989.1 | 23916.5 / 855.0 | 3.067 |
+| 2A cold | 31364 | 29111 | 27374.1 / 27374.2 / 28529.3 | 24655.0 / 911.4 | 4.43 |
+| 1A warm | 7931 | 5698 | 3769.0 / 3769.1 / 5053.4 | 813.9 / 24.1 | 2.923 |
+| 1B warm | 6819 | 4535 | 3516.5 / 3516.6 / 3926.2 | 835.3 / 31.2 | 3.096 |
+| 2B warm | 6756 | 4496 | 3475.6 / 3475.8 / 3881.0 | 863.7 / 28.4 | 3.453 |
+| 2A warm | 8162 | 5862 | 3835.5 / 3835.6 / 5160.5 | 880.8 / 31.1 | 4.577 |
+
+The first sampled skeleton arrived 2.22 and 1.54 s earlier in B cold, 1.13 and 1.28 s earlier warm. The first ready JCA1 entry took 0.084–0.132 ms from request. The two measurements use different starting points. Both cold and warm starts retained the direction of the earlier startup gain. With two pairs per cache state, the exact magnitude remains uncertain.
+
+### Route timing
+
+Frame intervals in ms, p50 / p95 / p99 / maximum. Publication is the maximum per-frame sum of `bucket_publish_ns` for walking, first flight and second flight respectively.
+
+| Run | On foot | First flight | Second flight | Publication |
+|---|---|---|---|---|
+| 1A cold | 8.81 / 10.20 / 10.65 / 47.39 | 9.07 / 10.98 / 14.42 / 1184.84 | 8.97 / 10.69 / 13.51 / 42.62 | 0.240 / 0.211 / 0.060 |
+| 1B cold | 8.78 / 10.15 / 10.58 / 13.47 | 9.01 / 10.80 / 13.68 / 1168.91 | 9.10 / 10.93 / 13.83 / 17.19 | 0.164 / 0.218 / 0.068 |
+| 2B cold | 8.80 / 10.23 / 10.63 / 14.28 | 9.03 / 10.92 / 13.73 / 1153.68 | 9.05 / 10.87 / 13.86 / 22.98 | 0.232 / 0.231 / 0.080 |
+| 2A cold | 8.82 / 10.20 / 10.63 / 14.45 | 9.03 / 10.93 / 13.97 / 1211.50 | 9.09 / 10.87 / 13.84 / 17.74 | 0.214 / 0.202 / 0.064 |
+| 1A warm | 8.83 / 10.24 / 10.63 / 13.49 | 9.02 / 10.80 / 13.96 / 24.81 | 9.06 / 10.89 / 13.84 / 17.52 | 0.236 / 0.191 / 0.068 |
+| 1B warm | 8.84 / 10.26 / 10.65 / 13.71 | 9.04 / 10.92 / 14.00 / 19.92 | 9.04 / 10.89 / 13.80 / 17.52 | 0.340 / 0.224 / 0.061 |
+| 2B warm | 8.82 / 10.25 / 10.68 / 13.49 | 9.12 / 11.11 / 13.95 / 19.16 | 9.04 / 10.86 / 13.81 / 16.98 | 0.190 / 0.207 / 0.060 |
+| 2A warm | 8.82 / 10.24 / 10.64 / 13.74 | 9.09 / 11.00 / 13.91 / 17.65 | 8.99 / 10.89 / 13.66 / 17.30 | 0.196 / 0.185 / 0.065 |
+
+The largest paired increase across all p95 and p99 comparisons was 2.36%, within the 5% limit. Neither profile consistently meets the 8.33 ms frame target. On each cold start, the longest frame of the first flight spent, in table order, 1174, 1161, 1144 and 1201 ms waiting for command recording (`record_join_ns`). Run 1A cold also spent 39 and 36 ms in `finish_step_ns` on its worst walking and repeat frames.
+
+Each run logged 73 material pipeline cache misses and 104 draw-time pipeline builds. The cumulative pipeline count was 101 before flight, 104 on first return and 104 on second return. These are in-process creation events. A driver cache hit can still require a creation call. The same builds on warm starts cost far less. The traces do not identify a single pipeline responsible for the wait. Keep explicit warmup out of the default profile pending [#3399](https://github.com/kaifaty/GothicAI/issues/3399).
+
+### Memory and reuse
+
+All sizes in MiB. Reads include cached process I/O. Device is the maximum sampled engine GPU allocation counter. Triples show working set / private bytes / D3DKMT local video usage. Peaks use the Windows working set high-water mark and sampled maxima for the other two. Market and returns use the preceding one-second median at the same market location. The counters overlap and local usage does not establish per-resource residency.
+
+| Run | Reads | Device | Peaks | Market before flight | First return | Second return |
+|---|---:|---:|---|---|---|---|
+| 1A cold | 4330 | 1620 | 1409.8 / 3312.8 / 1833.7 | 1332.5 / 3200.7 / 1795.6 | 1355.8 / 3249.2 / 1821.2 | 1407.3 / 3298.9 / 1818.1 |
+| 1B cold | 4297 | 1620 | 1335.8 / 3248.0 / 1832.9 | 1257.0 / 3133.7 / 1794.6 | 1260.2 / 3159.7 / 1818.1 | 1317.1 / 3218.0 / 1818.6 |
+| 2B cold | 4316 | 1622 | 1330.0 / 3244.1 / 1835.1 | 1252.2 / 3159.5 / 1821.0 | 1245.5 / 3145.2 / 1816.0 | 1321.6 / 3224.2 / 1818.5 |
+| 2A cold | 4376 | 1620 | 1430.9 / 3333.2 / 1825.5 | 1367.5 / 3238.9 / 1790.6 | 1319.5 / 3204.3 / 1809.9 | 1392.8 / 3284.4 / 1812.5 |
+| 1A warm | 4023 | 1622 | 1368.6 / 3313.7 / 1858.5 | 1280.0 / 3186.6 / 1815.3 | 1344.0 / 3281.2 / 1845.3 | 1360.3 / 3263.9 / 1813.8 |
+| 1B warm | 3980 | 1620 | 1320.3 / 3252.3 / 1854.2 | 1225.9 / 3140.1 / 1816.1 | 1291.0 / 3230.3 / 1841.8 | 1316.5 / 3230.2 / 1814.2 |
+| 2B warm | 3982 | 1619 | 1289.6 / 3234.7 / 1852.2 | 1215.3 / 3130.3 / 1814.1 | 1269.0 / 3206.3 / 1839.7 | 1278.6 / 3187.2 / 1811.5 |
+| 2A warm | 4024 | 1621 | 1328.2 / 3279.3 / 1854.8 | 1231.9 / 3169.6 / 1838.8 | 1303.7 / 3247.5 / 1842.3 | 1232.0 / 3167.0 / 1843.9 |
+
+B reduced peak working set by 74.00 and 100.84 MiB cold, 48.32 and 38.58 MiB warm. Peak private bytes fell by 44.65–89.13 MiB. The largest increase in local video peak was 9.56 MiB, below the 64 MiB limit. Unlike peak working set, working set at the second return did not improve in every pair.
+
+- **Animation.** A held 55.72 MiB at every probe. B reported 8.49 MiB after loading, 12.50–12.54 before flight, 13.09–13.25 after the first return and 13.31–13.51 after the second. New block reads dropped from 40–45 to 10–19 on the second circuit. Sample storage peaked at 6.61 MiB or less within the 8 MiB budget. No decode failures, budget misses or evictions occurred at the probes.
+- **Geometry.** All 805–810 static pack lookups per run hit. Each run reported 213 mesh reuses, 213 pack reuses and zero discarded meshes. Landscape pages held 54,349,568 used bytes and zero retired bytes on both returns. Model, NPC model and skeleton counters stayed near 9.06, 6.70 and 0.77 MiB at the market. Bucket refreshes fell from 1,593 to 1,167 per flight. No profiled buffer growth occurred on either flight.
+- **Residual memory.** Process reads during flight and return fell from 40.4–42.7 MiB to 24.4–26.5 MiB. On cold starts working set still grew by 51–76 MiB between the two returns in both profiles. Warm runs ranged from a 72 MiB decrease to a 26 MiB increase. Reuse is visible, but two circuits cannot establish a memory plateau or exclude a leak.
+
 ## Release status
 
-Keep current defaults unchanged. The prepared profile improves cold startup and working set on Windows, with an additional 88.39 MiB on disk. One matched warm pair cannot establish repeatability. The SDK and island checks passed, as did the controlled walk, portal and dialogue. The [follow-up](#combat-parity) meets the bow limit and records a separate sampled pose on Linux. The Windows comparison predates the fix. Keep release acceptance open. These results cover the Linux engine and converter from source. They do not certify a packaged installer or a Metal build.
+Keep automatic world preparation, GPA1 and compatible JCA1 and JSA2 archives with the [reader and override rules](#resource-decisions). The measured benefit applies to the combined animation and skin archives. Keep DDS material resolution at runtime, per-device graphics caches and lazy pipeline creation. Distribute compatible standalone games and mods with the declared JSK1 and DDS profile. Retain ordinary SDK packaging for unsupported inputs.
+
+This decision combines Linux installation and gameplay checks, the corrected Linux combat comparison and the new Windows Vulkan measurements. It covers the engine and tools built from source. Retail installer packaging, Metal performance, long-session memory stability and removal of the cold flight pause remain outside this result.
 
 ## Recovery
 
