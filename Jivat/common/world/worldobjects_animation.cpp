@@ -203,8 +203,8 @@ void WorldObjects::updateAnimation(uint64_t dt) {
         }
       const auto started=std::chrono::steady_clock::now();
       i->updateAnimation(dt,false,coverageView);
-      const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-started).count();
-      FrameProfile::npcAnimation(size_t(i->simTier()),size_t(i->processPolicy()),visible,uint64_t(ns));
+      const auto stopped=std::chrono::steady_clock::now();
+      FrameProfile::npcAnimation(size_t(i->simTier()),size_t(i->processPolicy()),visible,started,stopped);
       } else {
       i->updateAnimation(dt,false,coverageView);
       }
@@ -224,6 +224,7 @@ void WorldObjects::updateAnimation(uint64_t dt) {
     // Use finer grain/step (24/4) than default (64/16): nativePoseIndices has ~400-520 NPCs with
     // heterogeneous cost (heavy full visible rigs vs fast deferred NPCs).
     DynamicWorld::ReadOnlyQueryScope readOnly(meleeBenchActive ? nullptr : owner.physic());
+    FrameProfile::Scope dispatch(FrameProfile::Zone::AnimationDispatch);
     if(persistent) {
       Workers::parallelFor(nativePoseIndices,[&](size_t i) { updateNpc(npcArr[i]); },24,4);
       } else {

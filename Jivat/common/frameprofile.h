@@ -54,6 +54,7 @@ enum class Zone : size_t {
   RecordJoin, LandscapeUpdate, PipePrepare, PipeSubmit, PipePresent,
   WaterSetup, WaterRecord, WaterContacts, WaterPrepare, WaterVisual, WaterFoam, WaterBasins, WaterImpactJobs,
   LandPublish, LandRelease, VobPublish, VobRelease,
+  AnimationDispatch, NpcUpdate, NpcSfx, NpcPfx, SoundBufferLoad,
   Count
   };
 enum class Amount : size_t { PaletteCalls, PaletteBytes, IdenticalCalls, IdenticalBytes,
@@ -106,7 +107,7 @@ enum class Amount : size_t { PaletteCalls, PaletteBytes, IdenticalCalls, Identic
   FallsPhaseExtra, FallsDetailMask, FallsResidentBytes,
   FallsSlot, PipeFrame, NpcFarTiny, NpcFarSmall, NpcFarLarge,
   NpcFarPinned, WaterSteps, WaterHits, WaterFlying, WaterTaskNs,
-  FallsSources, FallsScratchBytes, FallsOutputBytes,
+  FallsSources, FallsScratchBytes, FallsOutputBytes, NpcUpdateMaxNs,
   Count };
 enum class Outcome : uint8_t { Unfinished, Submitted, FenceBusy, Capture, Error, Simulation };
 enum class Flag : uint32_t { SubmitCompleted=1, PresentCompleted=2,
@@ -121,7 +122,7 @@ void observer(uint64_t dt, std::chrono::steady_clock::time_point now);
 void sample(std::string_view segment, uint64_t frame);
 bool hasSample();
 void add(Amount amount, uint64_t value);
-void npcAnimation(size_t tier, size_t policy, bool visible, uint64_t elapsedNs);
+void npcAnimation(size_t tier, size_t policy, bool visible, std::chrono::steady_clock::time_point start, std::chrono::steady_clock::time_point stop);
 void flush();
 // Separate timestamps preserve worker overlap across submitted-frame boundaries.
 void textureEvent(TextureActivity activity);
@@ -200,7 +201,7 @@ constexpr void observer(uint64_t, std::chrono::steady_clock::time_point) noexcep
 constexpr void sample(std::string_view, uint64_t) noexcept {}
 constexpr bool hasSample() noexcept { return false; }
 constexpr void add(Amount, uint64_t) noexcept {}
-constexpr void npcAnimation(size_t, size_t, bool, uint64_t) noexcept {}
+constexpr void npcAnimation(size_t, size_t, bool, std::chrono::steady_clock::time_point, std::chrono::steady_clock::time_point) noexcept {}
 constexpr void flush() noexcept {}
 constexpr void textureEvent(TextureActivity) noexcept {}
 class TextureWork final {

@@ -4,6 +4,8 @@
 #include <Tempest/Matrix4x4>
 #include <Tempest/UniformBuffer>
 
+#include <span>
+
 #include "graphics/visualobjects.h"
 #include "graphics/landscapeseamfield.h"
 #include "graphics/mesh/submesh/staticmesh.h"
@@ -16,7 +18,8 @@ class Landscape final {
     Landscape(VisualObjects& visual, const PackedMesh& wmesh, LandscapeSeamField* seams = nullptr);
     Landscape(VisualObjects& visual, const PackedMesh& wmesh, LandscapePages& pages, const Tempest::Vec3& texturePosition,
               LandscapeSeamField* seams = nullptr, const ChunkId* chunkId = nullptr,
-              const LandscapeSeamField::RawChunk* rawSeams = nullptr, bool immediateSeamCommit = true);
+              const LandscapeSeamField::RawChunk* rawSeams = nullptr, bool immediateSeamCommit = true,
+              std::span<const Material> materials = {});
     ~Landscape();
 
     void setVisible(bool visible);
@@ -25,7 +28,8 @@ class Landscape final {
   private:
     void init(const PackedMesh& packed, bool wholeWorld, const Tempest::Vec3* texturePosition = nullptr,
               LandscapeSeamField* seams = nullptr, const ChunkId* chunkId = nullptr,
-              const LandscapeSeamField::RawChunk* rawSeams = nullptr, bool immediateSeamCommit = true);
+              const LandscapeSeamField::RawChunk* rawSeams = nullptr, bool immediateSeamCommit = true,
+              std::span<const Material> materials = {});
     using Item = VisualObjects::Item;
 
     // The ray scene: the solid (0) and the alpha-tested (1) submeshes as a BLAS each, a geometry per submesh, built

@@ -114,14 +114,17 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
   uint64_t tickCount = world.tickCount();
   auto     pos3      = Vec3{pos.at(3,0), pos.at(3,1), pos.at(3,2)};
 
-  if(!pausePose && npc!=nullptr && pose.hasAnimSfx() && world.isInSfxRange(pos3))
+  if(!pausePose && npc!=nullptr && pose.hasAnimSfx() && world.isInSfxRange(pos3)) {
+    FrameProfile::Scope timing(FrameProfile::Zone::NpcSfx);
     pose.processSfx(*npc,tickCount,skippedAnimationSoundUntil);
+    }
   if(!pausePose && mobsi!=nullptr && pose.hasAnimSfx() && world.isInSfxRange(pos3))
     pose.processSfx(*mobsi,tickCount);
   if(!pausePose) {
     skippedAnimationSoundUntil = 0;
     if(pose.hasAnimPfx()) {
       // out of the particles' range stops and looped effects still come (World::animationPfx)
+      FrameProfile::Scope timing(FrameProfile::Zone::NpcPfx,npc!=nullptr);
       VisualAnimationPfx pfx(world,*this,world.isInPfxRange(pos3));
       pose.processPfx(pfx,tickCount);
       }

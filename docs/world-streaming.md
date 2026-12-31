@@ -187,6 +187,10 @@ Check `prefetch_reads` and `prefetch_hits` in the physics window probe. Hits inc
 
 ## Streaming resource timings
 
+Landscape packing workers resolve the material for each submesh of a streamed cell or far tile in the same texture-tail mode used at publication. The packed result owns the ordered material list until publication or cancellation. Synchronous loads still resolve materials inline. Page allocation, draw registration, texture demand and seam swaps stay on the publishing thread. This shifts CPU work and may load texture metadata for cancelled jobs. There is no separate runtime switch.
+
+To investigate NPC spikes, compare `animation_npc_pass_ns` with `animation_dispatch_ns` around the parallel loop. For a single dispatch with updates, subtract `npc_update_last_ns` from `animation_dispatch_last_ns` to bound the tail after the last timed update. This includes remaining callback work and scheduling. `npc_update_max_ns` is the longest individual update. The `npc_update`, `npc_sfx`, `npc_pfx` and `sound_buffer_load` zones sum overlapping worker intervals. The last zone measures [sound cache misses](../Jivat/common/sound/soundfx.cpp) across the frame, including resource lock acquisition, reads and decoding. Sound events still run with audio output disabled.
+
 Use a frame-profile build and [the Khorinis route](../scripts/bench/streaming-physics-khorinis.bench). Set `JIVAT_FRAME_PROFILE` to an output CSV and enable `JIVAT_LOADPROBE=1` for the terrain counters. Leave the profiler unset to disable capture. Keep ordinary running separate from the forced 20 m/s route.
 
 - [Landscape cells and tiles](../Jivat/common/graphics/worldview_landscape.cpp) use `land_publish_ns` and `land_release_ns`. A tile replacement ends publication before releasing the old cells.
@@ -289,6 +293,23 @@ Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
 ## Plan and log
+
+2027-01-01 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) moved terrain material resolution to the packing workers and added [NPC timing probes](#streaming-resource-timings). Repeated the Windows route below with the same base, settings, profiler and idle criteria. Control A used `32d266b45`. B included the new probes, so small changes in frame timing also include instrumentation overhead. Five attempts exceeded 10% background CPU and were excluded.
+
+| Metric (ms unless noted) | A3 | B5 | B7 |
+|---|---:|---:|---:|
+| Running frame p95 / p99 | 6.26 / 6.67 | 6.28 / 6.70 | 6.30 / 6.66 |
+| Forced frame p95 / p99 | 7.94 / 8.84 | 7.84 / 8.84 | 7.86 / 8.78 |
+| Forced NPC pass p99 / max | 2.71 / 7.28 | 2.71 / 6.68 | 2.73 / 7.16 |
+| Forced terrain publish p95 | 2.386 | 2.205 | 2.204 |
+| Forced terrain publish total | 42.72 | 37.92 | 39.23 |
+| Forced terrain release p95 | 0.320 | 0.325 | 0.323 |
+| Forced GPU p95 | 4.68 | 4.72 | 4.69 |
+| Peak working set (MiB) | 1,345 | 1,326 | 1,341 |
+
+Both B runs also improved on the previous 2.42 ms publication p95. Each accepted forced segment published 89 terrain cells and released 87. No near visuals were missing. The final probes showed 482 prefetch reads, 289 hits and zero stalls. Keep worker preparation for the reduction in publication time. The frame p99 still exceeds 8.33 ms on forced movement.
+
+On the longest NPC passes in B5 and B7, the slowest individual update took 6.46 and 6.37 ms, animation sound events summed to 6.40 and 6.31 ms, and sound buffer loads summed to 6.35 and 6.24 ms. Only 0.018 and 0.011 ms remained after the last update. A 32.61 ms pass with 31.55 ms of buffer loading appeared in an excluded run. The large spike needs confirmation under clean conditions. The [sound effect cache](../Jivat/common/sound/soundfx.cpp) validates variants synchronously, including reads and decoding under the resource lock. Next, measure lock wait separately and prepare upcoming animation sounds without changing playback timing, random selection or cache bounds.
 
 2027-01-01 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) measured [resource timings](#streaming-resource-timings) on Windows with an RTX 3080, Vulkan at 800×600, four physics threads, automatic NPC tiers, sound, music and external AI off. Use the linked route with seed 73030. Each process loaded Khorinis once with both neighbouring regions. A dedicated reservation required 12 consecutive three-second probes below 6% CPU and either below 10% GPU or P8 at up to 25 W, with no competing game or build. Discarded the first run at 24.03% background CPU. The next two peaked at 7.16% and 7.47% against a 10% cutoff.
 

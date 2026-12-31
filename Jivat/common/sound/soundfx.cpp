@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include "soundfx.h"
 #include "gameservices.h"
+#include "frameprofile.h"
 #include "loadprobe.h"
 #include "utils/ascii.h"
 
@@ -96,7 +97,9 @@ SoundFx::Buffer SoundFx::Cache::load(std::string_view file) {
 
   // Resource loading can call an external content provider.
   lock.unlock();
+  FrameProfile::Scope timing(FrameProfile::Zone::SoundBufferLoad);
   auto decoded=Resources::loadSoundBuffer(file);
+  timing.finish();
   if(decoded.isEmpty())
     return {};
   auto sound=std::make_shared<Tempest::Sound>(std::move(decoded));
