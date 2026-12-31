@@ -875,6 +875,79 @@ void testLiveWorldPhase4(const char* gameDir) {
   std::puts("PASS: Live NEWWORLD.ZEN Phase 4 contract (damage.calculate, combat_hit, loot.roll, tooltip, ModPanel signals at GOTHIC_AI=0)");
   }
 
+void testSmallHookListSpillAndOrder() {
+  const auto tmpDir = std::filesystem::temp_directory_path() / "gothic_modkit_phase4_spill";
+  std::error_code ec;
+  std::filesystem::remove_all(tmpDir, ec);
+  const auto modADir = tmpDir / "a_spill";
+  const auto modBDir = tmpDir / "b_spill";
+  std::filesystem::create_directories(modADir / "scripts");
+  std::filesystem::create_directories(modBDir / "scripts");
+
+  {
+    std::ofstream f(modADir / "mod.json");
+    f << R"({"id":"a_spill","version":"1.0.0","sdk_api":"^4.0","state_schema":1})";
+  }
+  {
+    std::ofstream f(modADir / "scripts" / "main.luau");
+    f << R"(
+hooks.register("damage.calculate", function(ctx) return { damage = ctx.current_damage * 3 + 1 } end)
+hooks.register("damage.calculate", function(ctx) return { damage = ctx.current_damage * 3 + 2 } end)
+hooks.register("damage.calculate", function(ctx) return { damage = ctx.current_damage * 3 + 0 } end)
+hooks.register("damage.calculate", "w_iron", function(ctx) return { damage = ctx.current_damage * 3 + 0 } end)
+hooks.register("damage.calculate", "w_iron", function(ctx) return { damage = ctx.current_damage * 3 + 1 } end)
+hooks.register("damage.calculate", "melee",  function(ctx) return { damage = ctx.current_damage * 3 + 1 } end)
+)";
+  }
+  {
+    std::ofstream f(modBDir / "mod.json");
+    f << R"({"id":"b_spill","version":"1.0.0","sdk_api":"^4.0","state_schema":1})";
+  }
+  {
+    std::ofstream f(modBDir / "scripts" / "main.luau");
+    f << R"(
+hooks.register("damage.calculate", function(ctx) return { damage = ctx.current_damage * 3 + 1 } end)
+hooks.register("damage.calculate", function(ctx) return { damage = ctx.current_damage * 3 + 2 } end)
+hooks.register("damage.calculate", "PC_HERO", function(ctx) return { damage = ctx.current_damage * 3 + 2 } end)
+hooks.register("damage.calculate", "PC_HERO", function(ctx) return { damage = ctx.current_damage * 3 + 0 } end)
+)";
+  }
+
+  modkit::ContentRegistry reg;
+  modkit::ModHost host;
+  std::vector<std::string> warnings;
+  std::string err;
+  require(host.loadFromDirectory(tmpDir, reg, warnings, err), "load spill mods failed: " + err);
+
+  modkit::HeadlessWorldAdapter world(reg);
+  const auto hero   = world.addActor("PC_HERO", true);
+  const auto target = world.addActor("BDT_1", false);
+
+  // 10 matching hooks (> SmallHookList::InlineCap=8) must spill cleanly and execute in exact order:
+  // 5 catch-all (a1,a2,a3,b4,b5) then by-key (w_iron: a6,a7; PC_HERO: b8,b9; melee: a10).
+  modkit::DamageHookInput in;
+  in.attacker       = hero;
+  in.attackerSymbol = "PC_HERO";
+  in.victim         = target;
+  in.victimSymbol   = "BDT_1";
+  in.weaponId       = "w_iron";
+  in.kind           = "melee";
+  in.baseDamage     = 1;
+  const auto res = host.evaluateDamageCalculate(world, in);
+  require(res.modified && res.damage == 93115,
+          "10-hook SmallHookList spill order mismatch: got " + std::to_string(res.damage));
+
+  // Duplicate lookup keys (weaponId == kind == "melee") must not run the targeted hook twice.
+  in.weaponId = "melee";
+  // Expected: 5 catch-all (383) -> melee a10 (383*3+1=1150) -> PC_HERO b8,b9 (1150*3+2=3452, 3452*3+0=10356).
+  const auto dedupRes = host.evaluateDamageCalculate(world, in);
+  require(dedupRes.modified && dedupRes.damage == 10356,
+          "duplicate target key dedup mismatch: got " + std::to_string(dedupRes.damage));
+
+  std::puts("PASS: Phase 4 SmallHookList >8 spill order & duplicate-key deduplication");
+  std::filesystem::remove_all(tmpDir, ec);
+  }
+
 } // namespace
 
 int main(int argc, const char** argv) {
@@ -882,6 +955,7 @@ int main(int argc, const char** argv) {
   testSharedPickupRetry();
   testSyncHookIsolationAndMicrobench();
   testProtectedPhase4ArgsAndMetamethodResults();
+  testSmallHookListSpillAndOrder();
   if(argc == 3 && std::string_view(argv[1]) == "--world") {
     testLiveWorldPhase4(argv[2]);
     }

@@ -270,6 +270,12 @@ bool ModHost::reloadData(ContentRegistry& registry,
                          std::vector<std::string>& warnings,
                          std::string& report,
                          bool* requiresFullReload) {
+  if(requiresFullReload != nullptr)
+    *requiresFullReload = false;
+  if(currentMod != nullptr) {
+    report = "Cannot reload data while a mod script call is active";
+    return false;
+    }
   ReloadPlan plan;
   const bool ready = prepareReload(registry, modsRoot, warnings, plan, /*collectAll=*/false);
   if(requiresFullReload != nullptr)
@@ -282,6 +288,7 @@ bool ModHost::reloadData(ContentRegistry& registry,
   // Commit staged registry, manifests, and Luau runtimes atomically.
   registry         = std::move(plan.staged);
   activeRegistry   = &registry;
+  invalidateZoneCache();
   orderedManifests = std::move(plan.manifests);
   gameId           = std::move(plan.gameId);
   activeGamePath   = std::move(plan.gamePath);
@@ -289,6 +296,7 @@ bool ModHost::reloadData(ContentRegistry& registry,
   loadedSources    = std::move(plan.record.sources);
   dataLoadedAt     = plan.startedAt;
 
+  ++runtimeEpoch;
   for(auto& oldMod : mods)
     closeModLua(*oldMod);
   mods = std::move(plan.mods);

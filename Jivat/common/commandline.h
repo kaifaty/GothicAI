@@ -16,6 +16,11 @@ class GothicNotFoundException : std::logic_error {
 class CommandLine {
   public:
     CommandLine(int argc,const char** argv);
+    ~CommandLine();
+    CommandLine(const CommandLine&)            = delete;
+    CommandLine& operator=(const CommandLine&) = delete;
+    CommandLine(CommandLine&&)                 = delete;
+    CommandLine& operator=(CommandLine&&)      = delete;
     static const CommandLine& inst();
     static bool hasInstance() noexcept;
     static bool renderPipelineEnabled();
@@ -61,6 +66,8 @@ class CommandLine {
     std::string         wrldDef;
 
   private:
+    CommandLine*        prevInstance = nullptr;
+    CommandLine*        nextInstance = nullptr;
     GraphicBackend      graphics = GraphicBackend::Vulkan;
     std::u16string      gpath, gmod;
     std::string         saveDef;

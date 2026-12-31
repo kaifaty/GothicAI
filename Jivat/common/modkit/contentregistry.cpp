@@ -2098,6 +2098,7 @@ bool ContentRegistry::prepareReloadPreservingRuntimeIds(ContentRegistry& staged,
   }
 
   staged.mobDataRevision = std::max(mobDataRevision, staged.mobDataRevision) + 1;
+  staged.worldDataRevision = nextWorldRevision();
   out.ok = true;
   return true;
   }

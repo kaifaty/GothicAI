@@ -311,8 +311,20 @@ bool hasActiveIndexedHook(const ModHost::EffectsHookIndex& index, std::string_vi
 
 void ModHost::rebuildFastFlags() {
   uint32_t mask = 0;
+  eventIndex.clear();
   for(const auto& mod : mods) {
-    if(!mod->enabled || mod->L == nullptr)
+    if(mod->L == nullptr)
+      continue;
+    for(const auto& [eventName, refs] : mod->eventRefs) {
+      if(refs.empty())
+        continue;
+      auto& bucket = eventIndex[eventName];
+      for(int fnRef : refs) {
+        if(fnRef != LUA_NOREF)
+          bucket.push_back(IndexedHookRef{mod.get(), fnRef});
+        }
+      }
+    if(!mod->enabled)
       continue;
     if(mod->hookRefs.find("damage.calculate") != mod->hookRefs.end())
       mask |= FlagDamageHook;
@@ -322,21 +334,10 @@ void ModHost::rebuildFastFlags() {
       mask |= FlagLootRollHook;
     if(mod->hookRefs.find("item.tooltip") != mod->hookRefs.end())
       mask |= FlagTooltipHook;
-    if(mod->eventRefs.find("modkit:combat_hit") != mod->eventRefs.end())
-      mask |= FlagCombatHitListener;
-    if(mod->eventRefs.find("modkit:spell_cast") != mod->eventRefs.end())
-      mask |= FlagSpellCastListener;
     if(mod->hookRefs.find("combat.formula") != mod->hookRefs.end())
       mask |= FlagCombatFormulaHook;
     if(mod->hookRefs.find("level.up") != mod->hookRefs.end())
       mask |= FlagLevelUpHook;
-    if(mod->eventRefs.find("status.changed") != mod->eventRefs.end())
-      mask |= FlagStatusChangedListener;
-    if(mod->eventRefs.find("sim.damage") != mod->eventRefs.end())
-      mask |= FlagSimDamageListener;
-    if(mod->eventRefs.find("sim.npc_lifecycle") != mod->eventRefs.end() ||
-       mod->eventRefs.find("modkit:npc_death") != mod->eventRefs.end())
-      mask |= FlagNpcLifecycleListener;
     if(mod->hookRefs.find("trade.quote") != mod->hookRefs.end())
       mask |= FlagTradeQuoteHook;
     if(mod->hookRefs.find("routine.enter") != mod->hookRefs.end())
@@ -353,8 +354,6 @@ void ModHost::rebuildFastFlags() {
       mask |= FlagChapterEnterHook;
     if(mod->hookRefs.find("trigger.fire") != mod->hookRefs.end())
       mask |= FlagTriggerFireHook;
-    if(mod->eventRefs.find("quest.changed") != mod->eventRefs.end())
-      mask |= FlagQuestChangedListener;
     if(mod->hookRefs.find("world.enter") != mod->hookRefs.end())
       mask |= FlagWorldEnterHook;
     if(mod->hookRefs.find("world.leave") != mod->hookRefs.end())
@@ -371,9 +370,31 @@ void ModHost::rebuildFastFlags() {
       mask |= FlagCombatDodgeHook;
     if(mod->hookRefs.find("ai.tool_call") != mod->hookRefs.end())
       mask |= FlagAiToolCallHook;
-    if(mod->eventRefs.find("modkit:tick") != mod->eventRefs.end())
-      mask |= FlagTickListener;
     }
+  auto hasActiveEvent = [&](std::string_view name) {
+    const auto it = eventIndex.find(name);
+    if(it == eventIndex.end())
+      return false;
+    for(const auto& e : it->second) {
+      if(e.mod != nullptr && e.mod->enabled && e.mod->L != nullptr && e.fnRef != LUA_NOREF)
+        return true;
+      }
+    return false;
+    };
+  if(hasActiveEvent("modkit:combat_hit"))
+    mask |= FlagCombatHitListener;
+  if(hasActiveEvent("modkit:spell_cast"))
+    mask |= FlagSpellCastListener;
+  if(hasActiveEvent("status.changed"))
+    mask |= FlagStatusChangedListener;
+  if(hasActiveEvent("sim.damage"))
+    mask |= FlagSimDamageListener;
+  if(hasActiveEvent("sim.npc_lifecycle") || hasActiveEvent("modkit:npc_death"))
+    mask |= FlagNpcLifecycleListener;
+  if(hasActiveEvent("quest.changed"))
+    mask |= FlagQuestChangedListener;
+  if(hasActiveEvent("modkit:tick"))
+    mask |= FlagTickListener;
   if(hasActiveIndexedHook(effectsIndex, "damage.calculate"))
     mask |= FlagDamageHook;
   if(hasActiveIndexedHook(effectsIndex, "spell.cast"))
@@ -434,11 +455,11 @@ bool ModHost::hasHook(std::string_view hookName) const {
   }
 
 bool ModHost::hasEventListener(std::string_view eventName) const {
-  for(const auto& mod : mods) {
-    if(!mod->enabled || mod->L == nullptr)
-      continue;
-    auto it = mod->eventRefs.find(eventName);
-    if(it != mod->eventRefs.end() && !it->second.empty())
+  const auto it = eventIndex.find(eventName);
+  if(it == eventIndex.end())
+    return false;
+  for(const auto& e : it->second) {
+    if(e.mod != nullptr && e.mod->enabled && e.mod->L != nullptr && e.fnRef != LUA_NOREF)
       return true;
     }
   return false;
@@ -554,7 +575,7 @@ DamageHookResult ModHost::evaluateDamageCalculate(IWorldAdapter& world, const Da
     bool                   outCritical = false;
     };
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectHooksForKeys("damage.calculate", {in.weaponId, in.attackerSymbol, in.victimSymbol, in.kind}, targets);
   for(const auto& entry : targets) {
     if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
@@ -763,7 +784,7 @@ std::vector<LootDropEntry> ModHost::evaluateLootRoll(IWorldAdapter& world, const
     std::vector<LootDropEntry> entries;
     };
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectHooksForKeys("loot.roll", {in.victimSymbol, in.killerSymbol}, targets);
   for(const auto& entry : targets) {
     if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
@@ -841,7 +862,7 @@ std::vector<TooltipRow> ModHost::evaluateItemTooltip(IWorldAdapter& world, Entit
     std::vector<TooltipRow>                 rows;
     };
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectHooksForKeys("item.tooltip", {itemId}, targets);
   for(const auto& entry : targets) {
     if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)

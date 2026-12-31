@@ -2486,7 +2486,10 @@ bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_vie
       else if(resolvedDomain == "quests")     questsById.erase(questIt);
       else if(resolvedDomain == "dialogs")    dialogsById.erase(dialogIt);
       else if(resolvedDomain == "factions")   factionsById.erase(factionIt);
-      else if(resolvedDomain == "worlds")     worldsById.erase(worldIt);
+      else if(resolvedDomain == "worlds") {
+        worldsById.erase(worldIt);
+        worldDataRevision = nextWorldRevision();
+        }
       else if(resolvedDomain == "npcs") {
         npcByRuntime.erase(npcIt->second.runtimeId);
         npcsById.erase(npcIt);
@@ -2520,7 +2523,10 @@ bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_vie
       else if(resolvedDomain == "quests")     questIt->second.disabled     = true;
       else if(resolvedDomain == "dialogs")    dialogIt->second.disabled    = true;
       else if(resolvedDomain == "factions")   factionIt->second.disabled   = true;
-      else if(resolvedDomain == "worlds")     worldIt->second.disabled     = true;
+      else if(resolvedDomain == "worlds") {
+        worldIt->second.disabled = true;
+        worldDataRevision = nextWorldRevision();
+        }
       else if(resolvedDomain == "npcs")       npcIt->second.disabled       = true;
       else if(resolvedDomain == "mobs") {
         mobIt->second.disabled = true;
@@ -2552,7 +2558,12 @@ bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_vie
       if(resolvedDomain == "quests")          return applyQuestPath(questIt->second, segs, op, val, fieldPath, error);
       if(resolvedDomain == "dialogs")         return applyDialogPath(dialogIt->second, segs, op, val, fieldPath, error);
       if(resolvedDomain == "factions")        return applyFactionPath(factionIt->second, segs, op, val, fieldPath, error);
-      if(resolvedDomain == "worlds")          return applyWorldPath(worldIt->second, segs, op, val, fieldPath, error);
+      if(resolvedDomain == "worlds") {
+        if(!applyWorldPath(worldIt->second, segs, op, val, fieldPath, error))
+          return false;
+        worldDataRevision = nextWorldRevision();
+        return true;
+        }
       if(resolvedDomain == "npcs")            return applyNpcPath(npcIt->second, segs, op, val, fieldPath, error);
       if(resolvedDomain == "mobs") {
         if(!applyMobPath(mobIt->second, segs, op, val, fieldPath, error))
