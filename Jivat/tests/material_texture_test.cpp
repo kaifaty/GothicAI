@@ -504,6 +504,71 @@ void census(const Fixture& fixture) {
   require(originalTextures==2,"both unlisted originals must be read through the texture loader");
   }
 
+void materialLayers(Tempest::Device& device, const Fixture& fixture) {
+  const auto low = fixture.root/"low";
+  const auto high = fixture.root/"high";
+  for(const auto& dir : {low,high})
+    std::filesystem::create_directories(dir/"materials");
+  ddsFile(low/"materials/shared.dds",false);
+  ddsFile(high/"materials/shared.dds",true);
+  textFile(low/"materials/materials.json",R"({"UNLISTED.TGA":{"albedo":"shared.dds"}})");
+  textFile(high/"materials/materials.json",R"({
+    "unlisted.tga":{"albedo":"shared.dds","normal":"shared.dds","orm":"shared.dds"},
+    "PINNED.TGA":{"albedo":"missing.dds","normal":"missing.dds"}
+  })");
+
+  Resources resources(device);
+  Shaders shaders;
+  shaders.waitCompiler();
+  const auto pipeline = [&](const Material& m) {
+    return shaders.materialPipeline(m,DrawCommands::Movable,Shaders::T_Main,false);
+    };
+  const Tempest::RenderPipeline* solid = nullptr;
+  const auto src = source("UNLISTED.TGA");
+  const auto* original = Resources::loadMaterialAlbedo(src.texture);
+  require(original!=nullptr && !Resources::loadMaterialMaps(src.texture).present,
+          "unmapped base material must use the original texture");
+  Resources::setExtraContentDirs({low});
+  {
+    const Material base(src,true);
+    solid = pipeline(base);
+    require(solid && base.tex && base.tex!=original && base.alpha==Material::Solid && !base.normal && !base.orm,
+            "albedo alone must leave optional channels empty");
+  }
+  Resources::setExtraContentDirs({low,high});
+  {
+    const Material top(src,true);
+    require(top.alpha==Material::AlphaTest && top.normal && top.orm && top.normal!=top.orm,
+            "last package must select its own DDS and preserve distinct normal and ORM roles");
+    const auto* cutout = pipeline(top);
+    require(cutout && cutout!=solid,"cutout must select a different pipeline");
+    auto plain = top;
+    plain.normal = plain.orm = nullptr;
+    require(pipeline(plain)==cutout,"optional maps must share the movable cutout pipeline");
+    require(top==Material(src,true),"repeated resolution must share the same texture bindings");
+    require(Resources::loadMaterialAlbedo("PINNED.TGA")==&Resources::fallbackTexture(),
+            "broken explicit albedo must use the fallback");
+    require(Resources::writeCensus(),"material layer census must be writable");
+    std::ifstream in(fixture.root/"census.json",std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>()};
+    require(text.find("UNLISTED.TGA")!=text.npos && text.find("PINNED.TGA")==text.npos,
+            "broken explicit albedo must not open the original");
+  }
+  ddsFile(high/"materials/missing.dds",true);
+  Resources::setExtraContentDirs({low,high});
+  const auto repaired = Resources::loadMaterialMaps("PINNED.TGA");
+  require(repaired.albedo && repaired.normal && repaired.albedo!=repaired.normal,
+          "full reload must retry missing albedo and normal bindings at the same path");
+  Resources::setExtraContentDirs({low});
+  {
+    const Material restored(src,true);
+    require(pipeline(restored)==solid && restored.alpha==Material::Solid && !restored.normal && !restored.orm,
+            "removing a package must remove its optional maps and recompute alpha");
+  }
+  Resources::setExtraContentDirs({});
+  require(Resources::loadMaterialAlbedo(src.texture)==original,"removing all layers must restore the base");
+  }
+
 void emptyTable(Tempest::Device& device, const Fixture& fixture) {
   textFile(fixture.root/"materials/materials.json","{}");
   Resources resources(device);
@@ -1022,6 +1087,15 @@ void trackRecords(Tempest::Device& device, const Fixture& fixture) {
           tracked.textureUvPerMetre(0.1f)==0.5f && tracked.textureUvPerMetre(3.f)==3.f*std::abs(tracked.uvScale),
           "a ground with a track or a border is asked no coarser than a repeat per the finest of its tiles");
   }
+
+// Shared by the lamp, light tree and virtual shadow fixtures. Matches LightSource in scene.glsl.
+struct TestLightSource {
+  float pos[3], range;
+  float color[3], cookie;
+  float sourceSize, nearLimit, volScale, volOffsetY;
+  float shadowRange, pad[3];
+  };
+
 #include "two_sided_render_test.h"
 #include "foliage_tree_test.h" // foliageTreeMaths, foliageTreeRecords
 #include "crown_light_test.h"
@@ -3513,6 +3587,7 @@ int main(int argc, char** argv) {
       }
     replacements(device,fixture);
     census(fixture);
+    materialLayers(device,fixture);
     emptyTable(device,fixture);
     projectionRecords(device,fixture);
     fringeRecords(device,fixture);

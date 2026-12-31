@@ -669,6 +669,8 @@ Inside ZenKit VM and classes of scripts no one except themselves, so after trans
 
 ## Plan and log
 
+2026-12-30 — #3306 linked [material names](asset-migration-converter.md#material-references) to packed meshes and made missing DDS bindings retryable on layer reload.
+
 2026-12-30 — #3305 added [prepared morphs](asset-migration-converter.md#prepared-morphs) for base heads and objects in JSA2.
 
 2026-12-30 — #3304 compared [static vertex layouts](../reports/engine/2026-12-30-static-vertices/README.md). GPM1 retains its 36-byte stride pending dedicated GPU measurements.

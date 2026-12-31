@@ -12,6 +12,7 @@
 #include "worldentities.h"
 #endif
 
+#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -152,6 +153,15 @@ void selfTest(const fs::path& dir) {
   fs::create_directories(meshes);
   fs::copy_file(dir/"mesh.glb",meshes/"mesh.glb");
   const auto original=gothicglb::readFile(meshes/"mesh.glb");
+  // A single 4x4 DXT1 block. The archive owns the DDS tail separately from GPM.
+  fs::create_directories(dir/"textures");
+  const auto texture=dir/"textures"/"BARREL.dds";
+  std::array<uint32_t,34> dds{0x20534444,124,0x81007,4,4,8,0,1};
+  dds[19]=32;
+  dds[20]=4;
+  dds[21]=0x31545844;
+  dds[27]=0x1000;
+  gothicglb::writeFile(texture,dds.data(),sizeof(dds));
   const auto key=BaseImport::sha256("packing fixture");
   const auto index=gothicglb::readFile(dir/"cooked"/"chunks.wci");
   WorldChunkManifest manifest;
@@ -208,7 +218,13 @@ void selfTest(const fs::path& dir) {
   const auto cooked=ResourceCook::open(cache/"resource-cook"/"meshes");
   require(cooked.records.at("mesh.glb").schema=="GPM1" && !cooked.read("mesh.glb").empty(),
           "base mesh block missing from resource manifest");
-  auto stale=gothicglb::readFile(packed);
+  const auto& mesh=cooked.records.at("mesh.glb");
+  require(mesh.references==std::vector<std::string>{"BARREL.TGA","EMPTY.TGA"} && mesh.dependencies.empty(),
+          "packed slots must reference logical materials without depending on pixels");
+  const auto before=gothicglb::readFile(packed);
+  dds[32]=0xf800;
+  gothicglb::writeFile(texture,dds.data(),sizeof(dds));
+  auto stale=before;
   // First record follows its CRC. The 12-byte footer starts with the archive tag.
   require(stale.size()>19 && stale[7]==stale[stale.size()-9],"matching GPM and GPA revisions");
   stale[stale.size()-9]='0';
@@ -216,6 +232,9 @@ void selfTest(const fs::path& dir) {
   prepare();
   require(worldCooks==1 && meshCooks==2 && gothicglb::readFile(meshes/"mesh.glb")==original,
           "a stale packing revision must rebuild only the derived mesh archive");
+  const auto reused=ResourceCook::open(cache/"resource-cook"/"meshes").records.at("mesh.glb");
+  require(gothicglb::readFile(packed)!=before && reused.key==mesh.key && reused.digest==mesh.digest &&
+          reused.references==mesh.references,"new pixels must update the tail without changing the mesh block");
   auto damaged=gothicglb::readFile(packed);
   damaged[8]^=1;
   gothicglb::writeFile(packed,damaged.data(),damaged.size());

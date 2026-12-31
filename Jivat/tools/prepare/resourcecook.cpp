@@ -262,7 +262,7 @@ Bytes Snapshot::read(const std::string& id) const {
   }
 
 Report build(const fs::path& root,const std::string& profile,const std::vector<Input>& inputs,
-             const Convert& convert,const Verify& verify) {
+             const Convert& convert,const Verify& verify,const References& references) {
   check(!profile.empty());
   const auto order=ordered(inputs);
   rejectLink(root);
@@ -301,15 +301,20 @@ Report build(const fs::path& root,const std::string& profile,const std::vector<I
              input.dependencies,input.references};
     r.key=key(input,r.sourceHash,next);
     auto& why=result.reasons[input.id];
+    // A reference extractor owns the complete list for its block. Aliases
+    // share the block, but explicit references may be different per input.
+    if(references) check(input.references.empty());
     const Record* match=nullptr;
-    if(auto it=built.find(r.key);it!=built.end()) {
-      match=it->second;
+    Bytes bytes;
+    const auto shared=built.find(r.key);
+    if(shared!=built.end()) {
+      match=shared->second;
       why="shared";
       ++totals.shared;
       }
     else if(auto old=reusable.find(r.key);old!=reusable.end()) {
       try {
-        previous.read(old->second->id);
+        bytes=previous.read(old->second->id);
         match=old->second;
         why="hit";
         ++totals.hits;
@@ -323,7 +328,7 @@ Report build(const fs::path& root,const std::string& profile,const std::vector<I
       r.size=match->size;
       } else {
       if(why.empty()) why=reason(previous,r,profile);
-      auto bytes=convert(input,source,next);
+      bytes=convert(input,source,next);
       check(bytes.size()<=maxBlock);
       r.size=bytes.size();
       r.digest=hash(bytes);
@@ -335,6 +340,16 @@ Report build(const fs::path& root,const std::string& profile,const std::vector<I
       if(!same) publish(block,bytes);
       ++totals.converted;
       ++totals.misses[why];
+      }
+    if(references) {
+      auto& links=r.references;
+      if(shared!=built.end()) {
+        links=shared->second->references;
+        } else {
+        links=references(r.sourceHash,bytes);
+        std::sort(links.begin(),links.end());
+        links.erase(std::unique(links.begin(),links.end()),links.end());
+        }
       }
     totals.bytes+=size_t(r.size);
     totals.elapsed+=Clock::now()-start;

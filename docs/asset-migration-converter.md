@@ -29,6 +29,16 @@ Use a dedicated build directory outside the sources and the distributed mod. The
 
 The SDK provides the command and input contract. The tool owns dependency resolution, compilation and the disposable cache. The game opens the existing GPA1 format and never needs the build index. Automatic runtime selection of mod archives and source-free packaging are outside this step. Existing mod overrides still use their source GLBs.
 
+#### Material references
+
+Each GPM1 submesh keeps its source material. The compiler extracts the uppercase texture name, including its extension, into the mesh record's sorted, unique `references`. StaticMesh resolves named slots even when their index range is empty. Unnamed colours contribute no link. The extractor runs on verified packed bytes even when reusing an older block. Identical blocks share the result. A converter supplying an extractor must leave `Input.references` empty. Neither the resolved file path nor the DDS bytes enter the mesh key. Repacking the archive can replace a texture tail while reusing geometry. An existing valid GPA1 needs no migration.
+
+`Resources::indexMaterialMaps` resolves package records at installation of the content layers. It visits extra roots in order and then the configured content root. The last valid entry for the same case-insensitive key wins as a whole. Paths are relative to that package's `materials` directory. An absent albedo field retains the source colour texture. An explicit but unreadable albedo uses the fallback. Missing optional maps leave their channels unbound. Reloading layers drops failed texture lookups and rebuilds the index. Replacing the bytes of a successfully loaded DDS at the same path requires a fresh resource session.
+
+For ordinary PBR materials, albedo is sRGB colour with linear coverage, DXT5nm stores tangent X in alpha and Y in green, and linear ORM stores occlusion, roughness and metalness in RGB. The manifest selects additional channel uses such as height or emission. `Material` combines these shared settings with the source alpha function, the chosen DDS format and the draw's cutout policy. A change from opaque to cutout changes the pipeline. Optional normal and ORM bindings on an ordinary movable object do not. Animation, instance parameters, mip demand, GPU bindings and pass selection stay in the renderer. The build index never creates a texture or a descriptor.
+
+Use `content-convert --self-test` to check archive repacking and `gothic-material-texture-test` for layer precedence, recovery, pipeline identity and texture streaming. The existing `JIVAT_PACKED_MESHES=0` override selects source geometry. Material resolution also applies to that path.
+
 #### Adding another resource type
 
 1. Resolve the project's logical names and assemble `ResourceCook::Input` records. A higher package priority wins. Two definitions at the same priority are an error. The mesh command takes one directory of already selected files and uses the UTF-8 filename as its local ID.

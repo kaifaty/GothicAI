@@ -6,6 +6,7 @@
 #include <map>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ResourceCook {
@@ -41,9 +42,13 @@ struct Report {
 // Converters may read only their declared dependencies from the partial snapshot.
 using Convert = std::function<Bytes(const Input&,std::span<const uint8_t>,const Snapshot&)>;
 using Verify = std::function<void(const Snapshot&)>;
+// Some logical links only exist after packing. Derive them from the checked
+// block on both a miss and a cache hit, without making pixels a build input.
+using References = std::function<std::vector<std::string>(std::string_view,std::span<const uint8_t>)>;
 
 Snapshot open(const std::filesystem::path& root);
 void selfTest(const std::filesystem::path& dir);
 Report build(const std::filesystem::path& root,const std::string& profile,
-             const std::vector<Input>& inputs,const Convert& convert,const Verify& verify = {});
+             const std::vector<Input>& inputs,const Convert& convert,const Verify& verify = {},
+             const References& references = {});
 }
