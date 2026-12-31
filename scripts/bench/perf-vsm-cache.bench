@@ -1,6 +1,6 @@
 # How much of the sun's and the lamps' shadow pages is drawn again while nothing changes (#2392): the camera stands 6 s
 # (view-1), flies 6 m aside and back in 8 s (view-2) and stands 6 s in the first place (view-3). In a forest at noon
-# and at a low sun, and in the harbour at midnight. The forest needs the set of perf-trees.bench.
+# and at a low sun, and 3 m along a street of the harbour with lit lamp posts at midnight. The forest needs the set of perf-trees.bench.
 #   JIVAT_GPU_PASSES=1 for the time. The pages: a separate run with JIVAT_VSM_STATS=1, it waits for the card
 seed 73013
 cheat god
@@ -55,10 +55,10 @@ perf stop
 shot low-sun-after
 wait 200
 set time 0 0
-goto pos 5391 320 -5822
+goto NW_CITY_HABOUR_POOR_AREA_PATH_06
 clear 6000
 watch player
-cam at 6241 620 -5822 5391 440 -5822
+cam at 2697 80 -4663 2697 0 -4163
 wait 15000
 perf sample perf-vsm-harbour-night/view-1
 wait 6000
@@ -66,9 +66,9 @@ perf stop
 shot harbour-night-before
 wait 200
 perf sample perf-vsm-harbour-night/view-2
-cam fly 6241 620 -5222 5391 440 -5222 4000
+cam fly 2697 80 -4363 2697 0 -3863 4000
 wait 4000
-cam fly 6241 620 -5822 5391 440 -5822 4000
+cam fly 2697 80 -4663 2697 0 -4163 4000
 wait 4000
 perf stop
 perf sample perf-vsm-harbour-night/view-3
