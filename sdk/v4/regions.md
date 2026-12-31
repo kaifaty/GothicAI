@@ -4,7 +4,9 @@
 
 Place `regions.json` beside the source world directories. The native SDK reads a list of regional frames and links. Region names do not need an archive extension or a corresponding Gothic world. The preparation tool validates and cooks this graph.
 
-For standalone runtime discovery, stage the successful output alongside the source data in a separate package copy under `content/worlds/`. Each region needs its `world.json` and matching `chunks.wci` in the same folder. The entry world must belong to the graph. The client and server read peer catalogues without opening peer meshes. Only the entry scene is active so far. Live crossing is part of [S2](https://github.com/kaifaty/GothicAI/issues/3225).
+For standalone runtime discovery, stage the successful output alongside the source data in a separate package copy under `content/worlds/`. Each region needs its `world.json` and matching `chunks.wci` in the same folder. The entry world must belong to the graph. Multi-region sessions require prepared terrain, moving physics and compatible NPC simulation. Stage the collision pages (`collision.wcp`) from the same cook for every region. Missing peer catalogues fail startup.
+
+Client and server translate peer collision into the entry frame and read blocks around players on demand. A continuous floor allows walking across a cell boundary and back without replacing the world, session or Luau VM. A seam link does not build a bridge or restrict movement. Region lookup uses the horizontal cell at each position. The entry scene still owns rendering and gameplay objects. Portal activation is separate from physical traversal.
 
 ### Three-region example
 

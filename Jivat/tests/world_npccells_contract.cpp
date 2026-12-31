@@ -8,6 +8,7 @@
 #include "game/gamesession.h"
 #include "game/serialize.h"
 #include "gothic.h"
+#include "modkit/worldadapter.h"
 #include "resources.h"
 #include "world/animationlod.h"
 #include "world/nearnpcspatial.h"
@@ -994,10 +995,69 @@ void checkRegionalGraph(const WorldRegionLayout::Layout* graph) {
     const auto& seam = graph->links[0];
     const auto& gate = graph->links[1];
     CHECK(seam.kind == "seam" && seam.from.region == meadow->id && seam.to.region == ridge->id);
-    CHECK(meadow->toGlobal(seam.from.position).z == 19199);
-    CHECK(ridge->toGlobal(seam.to.position).z == 19200);
+    CHECK(meadow->toGlobal(seam.from.position).z == -1);
+    CHECK(ridge->toGlobal(seam.to.position).z == 0);
     CHECK(gate.kind == "portal" && gate.from.region == ridge->id && gate.to.region == isle->id);
     CHECK(isle->toGlobal(gate.to.position).x == -76800);
+    }
+  }
+
+void checkSeamRoundTrip(GameSession& session, PlayerId id) {
+  auto* world = session.world();
+  const auto* graph = world->regionalGraph();
+  auto* actor = world->player(id);
+  CHECK(actor && graph);
+  if(!actor || !graph)
+    return;
+  CHECK(world->packageRegionAt({0,0,19200}) == graph->find("empty_game:ridge"));
+  CHECK(world->packageRegionAt({0,0,-19200.5f}) == nullptr);
+  const auto entity = actor->entityId();
+  const bool local = id == PlayerId::Local;
+  const auto step = [&] {
+    const auto before = session.tickCount();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while(local ? !session.tick(16) : session.advanceServer(16, {}) == 0) {
+      CHECK(session.tickCount() == before);
+      if(std::chrono::steady_clock::now() >= deadline)
+        throw std::runtime_error("Terrain not ready on the Meadow-Ridge seam");
+      std::this_thread::yield();
+      }
+    if(session.world() != world || &world->gameSession() != &session || world->regionalGraph() != graph ||
+       world->player(id) != actor || actor->entityId() != entity)
+      throw std::runtime_error("Session, world, graph or player replaced while crossing the seam");
+    CHECK(session.tickCount() == before + 16);
+    CHECK(!actor->logicalPhysics());
+    const auto p = actor->position();
+    const auto floor = world->physic()->floorRay(p + Tempest::Vec3{0,100,0}, 500);
+    CHECK(floor.hasCol && std::abs(floor.v.y - p.y) < 10.f);
+    CHECK(world->packageRegionAt(p) == graph->find(p.z < 19200.f ? "empty_game:meadow" : "empty_game:ridge"));
+    };
+  const auto probe = [&](int64_t expected) {
+    modkit::RealWorldAdapter adapter(*world);
+    session.modHost().dispatchInteract(adapter, entity, "empty_game:seam", "TEST", false);
+    const auto visits = session.modHost().stateStore().get("empty_game", "seam_visits");
+    CHECK(visits && std::get<int64_t>(*visits) == expected);
+    };
+
+  // Place the player once, then cross the join between two consecutive physical steps.
+  if(local)
+    configureHeadlessCamera(session, Tempest::Vec3{0,200,18905});
+  actor->setPosition(Tempest::Vec3{2,1,18905});
+  actor->updateTransform();
+  step();
+  CHECK(actor->position().z < 19000.f);
+  probe(1);
+  for(float dz : {10.f, -10.f}) {
+    for(int i = 0; i < 60; ++i) {
+      const auto z = actor->position().z;
+      CHECK(actor->tryMove(Tempest::Vec3{0,0,dz}));
+      step();
+      CHECK(std::abs(actor->position().z - z - dz) < 1.f);
+      }
+    CHECK(dz > 0 ? actor->position().z > 19400.f : actor->position().z < 19000.f);
+    probe(dz > 0 ? 2 : 3);
+    std::printf("PROBE seam mode=%s z_cm=%.1f tick=%llu\n", local ? "local" : "server",
+                double(actor->position().z), static_cast<unsigned long long>(session.tickCount()));
     }
   }
 
@@ -1122,6 +1182,7 @@ void testServerPlayerTiers(Gothic& gothic, bool stream) {
     std::sort(samples.begin(), samples.end());
     std::printf("PROBE server_step players=2 streamed=1 warmup=%zu samples=%zu p95_ms=%.6f p99_ms=%.6f max_ms=%.6f\n",
                 warmup, count, samples[(count - 1) * 95 / 100], samples[(count - 1) * 99 / 100], samples.back());
+    checkSeamRoundTrip(session, PlayerId(2));
     }
   }
 
@@ -2237,8 +2298,6 @@ int main() {
         mesh.name = dir == worlds / "ridge" ? "RIDGE.ZEN" : "ISLE.ZEN";
         writeWorldChunks(mesh, WorldChunkSource{mesh.name, 0, 0}, dir);
         }
-      std::ofstream(dir / "world-preparation.json")
-          << R"({"source_crc":0,"physics_streaming":true,"rotations_per_second":{},"landscape":[[0,100]]})";
       cookWorldChunks(dir);
       CHECK(cookCollisionBundle(dir).written);
       }
@@ -2246,18 +2305,29 @@ int main() {
     std::ofstream(worlds / "regions.json") << R"({
       "version":1,
       "regions":[
-        {"id":"empty_game:meadow","world":"meadow","origin":[0,0,0]},
-        {"id":"empty_game:ridge","world":"ridge","origin":[0,0,38400]},
+        {"id":"empty_game:ridge","world":"ridge","origin":[0,0,19200]},
+        {"id":"empty_game:meadow","world":"meadow","origin":[0,0,-19200]},
         {"id":"empty_game:isle","world":"isle","origin":[-76800,0,0]}],
       "links":[
         {"id":"empty_game:road","kind":"seam","from":{"region":"empty_game:meadow","position":[0,0,19199]},
                                                "to":{"region":"empty_game:ridge","position":[0,0,-19200]}},
         {"id":"empty_game:gate","kind":"portal","from":{"region":"empty_game:ridge","position":[0,0,0]},
                                                  "to":{"region":"empty_game:isle","position":[0,0,0]}}]})";
+    // A closure survives a crossing only if the package's live Luau runtime survives.
+    std::ofstream(tmpGuard.path / "scripts" / "main.luau", std::ios::app) << R"(
+local seamVisits = 0
+events.on("modkit:interact", function(ev)
+  if ev.mob_id == "empty_game:seam" then
+    seamVisits += 1
+    world.transaction(function(tx) tx:set_state("seam_visits", seamVisits) end)
+  end
+end)
+)";
     {
       GameSession local("meadow.zen", gothic.createStandaloneRules());
       checkRegionalGraph(local.world()->regionalGraph());
       CHECK(local.world()->physic()->movingTerrain());
+      checkSeamRoundTrip(local, PlayerId::Local);
     }
     testServerPlayerTiers(gothic, true);
     }

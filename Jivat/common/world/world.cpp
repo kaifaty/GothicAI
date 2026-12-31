@@ -104,6 +104,25 @@ struct WorldStreaming {
            WorldRegions::installedPassages().oreTrail;
     }
   };
+
+// Peer terrain has no resident WCOL body. Read its directory here and let
+// the moving window fetch geometry in the entry world's coordinate frame.
+void addRegionalTerrain(std::vector<TerrainQueries::Peer>& peers,const WorldRegionLayout::Catalogue& catalogue) {
+  const auto& regions=catalogue.graph.regions;
+  const auto& home=regions[catalogue.entry];
+  for(size_t i=0;i<regions.size();++i) {
+    if(i==catalogue.entry)
+      continue;
+    const auto offset=home.toLocal(regions[i].origin);
+    try {
+      peers.push_back({CollisionPages::open(catalogue.sets[i]),
+                       {float(offset.x),float(offset.y),float(offset.z)}});
+      }
+    catch(const std::runtime_error& e) {
+      throw std::runtime_error("Regional collision "+regions[i].id+": "+e.what());
+      }
+    }
+  }
 }
 
 std::future<std::shared_ptr<PreparedWorld>> World::prepare(std::string_view file,bool allowPair) {
@@ -156,6 +175,9 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     // needs prepared terrain just as a server without a camera does.
     const bool headlessPhysics=Resources::isHeadless() && ChunkResidency::enabled();
     const bool streamLandscape=residency && !Resources::isHeadless() && !GameHost::inst().isBenchmarkMode();
+    const bool regionalPhysics=packageRegions && packageRegions->sets.size()>1;
+    if(regionalPhysics && (!ChunkResidency::enabled() || !streaming.compatible || (cell && *cell) || !collisionMeshEnabled()))
+      throw std::runtime_error("Regional packages require moving terrain and streamed NPC physics");
     if(residency && !Resources::isHeadless() && !streamLandscape)
       Tempest::Log::i("Landscape streaming disabled: built-in benchmark requires the complete landscape");
 
@@ -201,8 +223,18 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
         probeInput=collision.probe();
         const bool automatic=(streamLandscape || headlessPhysics) && streaming.compatible &&
                              world.physicsStreaming && collisionMeshEnabled();
-        if(adjacent || automatic)
-          TerrainQueries::startGame(*ret,chunks,clothBundle,adjacent!=nullptr,probeInput,adjacent.get(),shift,addon.get(),addonShift);
+        if(adjacent || regionalPhysics || automatic) {
+          std::vector<TerrainQueries::Peer> peers;
+          if(regionalPhysics)
+            addRegionalTerrain(peers,*packageRegions);
+          const auto add=[&](const ChunkTable* table,Tempest::Vec3 offset) {
+            if(table)
+              peers.push_back({TerrainQueries::openPages(*table,table->source && table->source->catalogue()),offset});
+            };
+          add(adjacent.get(),shift);
+          add(addon.get(),addonShift);
+          TerrainQueries::startGame(*ret,chunks,clothBundle,!peers.empty(),probeInput,peers);
+          }
         }
       ret->setBulletTrace(ArrowTrace::hook());
       probePhysicsMs = LoadProbe::msSince(t);

@@ -229,7 +229,10 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     RegionalSave         regionalSave() const;
     // The save and coordinate frame keep name() for the entire visit.
     const WorldRegions*  regionLayout() const { return layout; }
-    const WorldRegionLayout::Layout* regionalGraph() const { return packageRegions.get(); }
+    const WorldRegionLayout::Layout* regionalGraph() const { return packageRegions ? &packageRegions->graph : nullptr; }
+    const WorldRegionLayout::Region* packageRegionAt(const Tempest::Vec3& position) const {
+      return packageRegions ? packageRegions->at(position.x,position.z) : nullptr;
+      }
     Tempest::Vec3        regionOrigin() const {
       return hasJoinedPass() ? WorldRegions::find(name())->origin : Tempest::Vec3{};
       }
@@ -639,7 +642,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     std::vector<LevelPortal>              levelPortals;
     std::unique_ptr<WayMatrix>            wmatrix;
     ChunkTable                            chunks;
-    std::unique_ptr<const WorldRegionLayout::Layout> packageRegions;
+    std::unique_ptr<const WorldRegionLayout::Catalogue> packageRegions;
     const WorldRegions*                  layout = nullptr;
     WorldRegions::Passages                passages;
     bool                                  storyInNeighbour = false;

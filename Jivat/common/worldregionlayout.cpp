@@ -7,6 +7,7 @@
 
 #include <rapidjson/document.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <initializer_list>
 #include <stdexcept>
@@ -158,7 +159,18 @@ Layout parse(std::string_view json,std::string_view source) {
   return layout;
   }
 
-std::unique_ptr<const Layout> open(const std::filesystem::path& entryDir) {
+const Region* Catalogue::at(float x,float z) const {
+  // Keep the fractional position in the entry frame, including just below zero.
+  const auto& origin=graph.regions[entry].origin;
+  const double cx=std::floor(double(x)/sizeCm)+origin.x/sizeCm;
+  const double cz=std::floor(double(z)/sizeCm)+origin.z/sizeCm;
+  if(!(cx>=INT32_MIN && cx<=INT32_MAX && cz>=INT32_MIN && cz<=INT32_MAX))
+    return nullptr;
+  const auto it=owners.find({int32_t(cx),int32_t(cz)});
+  return it==owners.end() ? nullptr : &graph.regions[it->second];
+  }
+
+std::unique_ptr<const Catalogue> open(const std::filesystem::path& entryDir) {
   namespace fs=std::filesystem;
   if(entryDir.empty())
     return {};
@@ -168,21 +180,34 @@ std::unique_ptr<const Layout> open(const std::filesystem::path& entryDir) {
     return {};
 
   const auto bytes=gothicglb::readFile(path);
-  auto layout=std::make_unique<Layout>(parse({reinterpret_cast<const char*>(bytes.data()),bytes.size()},path.string()));
+  auto result=std::make_unique<Catalogue>();
+  result->graph=parse({reinterpret_cast<const char*>(bytes.data()),bytes.size()},path.string());
   Cells cells;
   bool found=false;
-  for(const auto& region:layout->regions) {
+  for(const auto& region:result->graph.regions) {
     const auto dir=root/region.world;
     try {
       const auto manifest=readWorldChunkManifest(dir);
       if(manifest.chunkSize!=ChunkId::Size)
         throw std::runtime_error("expected a 6400 cm grid");
-      const auto index=CookedIndex::read(cookedIndexPath(dir,{}));
+      auto& set=result->sets.emplace_back();
+      set.dir=dir;
+      set.index=cookedIndexPath(dir,{});
+      set.source=manifest.source;
+      set.cells=manifest.cells.size();
+      const auto raw=gothicglb::readFile(set.index);
+      set.indexSha256=sha256Bytes(raw);
+      const auto index=CookedIndex::open(raw,set.index.string());
       checkCookedIndex(index,manifest);
       auto& local=cells[region.id];
       for(const auto& cell:index.cells())
         local.emplace(cell.x,cell.z);
-      found |= fs::equivalent(dir,entryDir);
+      if(fs::equivalent(dir,entryDir)) {
+        if(found)
+          throw std::runtime_error("ambiguous entry directory");
+        result->entry=result->sets.size()-1;
+        found=true;
+        }
       }
     catch(const std::exception& e) {
       throw std::runtime_error(path.string()+": "+region.id+": "+e.what());
@@ -190,13 +215,14 @@ std::unique_ptr<const Layout> open(const std::filesystem::path& entryDir) {
     }
   if(!found)
     throw std::runtime_error(path.string()+": missing entry region for "+entryDir.string());
-  validateCells(*layout,cells,path.string());
-  return layout;
+  result->owners=validateCells(result->graph,cells,path.string());
+  return result;
   }
 
-void validateCells(const Layout& layout,const Cells& cells,std::string_view source) {
-  std::map<Cell,std::string_view> owners;
-  for(const auto& region:layout.regions) {
+Owners validateCells(const Layout& layout,const Cells& cells,std::string_view source) {
+  Owners owners;
+  for(size_t i=0;i<layout.regions.size();++i) {
+    const auto& region=layout.regions[i];
     const auto found=cells.find(region.id);
     const auto path=std::string(source)+" "+region.id;
     if(found==cells.end() || found->second.empty())
@@ -210,9 +236,9 @@ void validateCells(const Layout& layout,const Cells& cells,std::string_view sour
         return index+offset/sizeCm;
         };
       Cell global{axis(x,region.origin.x),axis(z,region.origin.z)};
-      auto [it,inserted]=owners.emplace(global,region.id);
+      auto [it,inserted]=owners.emplace(global,i);
       if(!inserted)
-        throw std::runtime_error(path+" overlaps "+std::string(it->second)+" at global cell "+
+        throw std::runtime_error(path+" overlaps "+layout.regions[it->second].id+" at global cell "+
                                  std::to_string(global.first)+","+std::to_string(global.second));
       }
     }
@@ -220,6 +246,7 @@ void validateCells(const Layout& layout,const Cells& cells,std::string_view sour
     for(const auto* end:{&link.from,&link.to})
       if(!cells.at(end->region).contains({cellOf(end->position.x),cellOf(end->position.z)}))
         throw std::runtime_error(std::string(source)+" "+link.id+" missing endpoint cell in "+end->region);
+  return owners;
   }
 
 }

@@ -927,7 +927,7 @@ WorldBaseResult tryStandaloneWorldData(WorldData::Data& world, asset::WorldMesh&
 
 } // namespace
 
-std::unique_ptr<const WorldRegionLayout::Layout> loadWorld(
+std::unique_ptr<const WorldRegionLayout::Catalogue> loadWorld(
     WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_view name, ChunkTable* chunks, bool paired, PreparedWorld* prepared) {
   const bool catalogue = chunks!=nullptr;
   if(Resources::isStandaloneMode()) {
