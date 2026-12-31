@@ -1098,11 +1098,11 @@ void testHostSeam(Gothic& gothic) {
   CHECK(session.disconnectInput(host));
   }
 
-void testServerPlayerTiers(Gothic& gothic, bool stream) {
+void testServerPlayerTiers(Gothic& gothic, bool stream, bool regional = false) {
   GameSession session("meadow.zen", gothic.createStandaloneRules(), GameSession::Mode::Server);
   auto* world = session.world();
   const auto* graph = world->regionalGraph();
-  if(stream)
+  if(regional)
     checkRegionalGraph(graph);
   else
     CHECK(graph == nullptr);
@@ -1200,6 +1200,11 @@ void testServerPlayerTiers(Gothic& gothic, bool stream) {
     // Measure completed server quanta with both disjoint windows already installed.
     CHECK(world->assignPlayer(PlayerId(3), *second));
     step("split_again", 4);
+    if(regional) {
+      checkSeamRoundTrip(session, PlayerId(2));
+      return;
+      }
+
     constexpr size_t warmup = 64;
     constexpr size_t count = 1001; // Exact p95 and p99 ranks under linear interpolation.
     std::vector<double> samples(count);
@@ -1219,7 +1224,6 @@ void testServerPlayerTiers(Gothic& gothic, bool stream) {
     std::sort(samples.begin(), samples.end());
     std::printf("PROBE server_step players=2 streamed=1 warmup=%zu samples=%zu p95_ms=%.6f p99_ms=%.6f max_ms=%.6f\n",
                 warmup, count, samples[(count - 1) * 95 / 100], samples[(count - 1) * 99 / 100], samples.back());
-    checkSeamRoundTrip(session, PlayerId(2));
     }
   }
 
@@ -2338,6 +2342,13 @@ int main(int argc, char** argv) {
       cookWorldChunks(dir);
       CHECK(cookCollisionBundle(dir).written);
       }
+    // Keep the single-map automatic path separate from mandatory regional streaming.
+    const auto preparation = worlds / "meadow" / "world-preparation.json";
+    std::ofstream(preparation)
+        << R"({"source_crc":0,"physics_streaming":true,"rotations_per_second":{},"landscape":[[0,100]]})";
+    testServerPlayerTiers(gothic, true);
+    fs::remove(preparation);
+
     // The height field is even in Z, so the two 384 m grids meet at equal heights.
     std::ofstream(worlds / "regions.json") << R"({
       "version":1,
@@ -2366,7 +2377,7 @@ end)
       CHECK(local.world()->physic()->movingTerrain());
       checkSeamRoundTrip(local, PlayerId::Local);
     }
-    testServerPlayerTiers(gothic, true);
+    testServerPlayerTiers(gothic, true, true);
     testHostSeam(gothic);
     if(argc == 3 && std::string_view(argv[1]) == "--write-regions") {
       const fs::path out(argv[2]);
