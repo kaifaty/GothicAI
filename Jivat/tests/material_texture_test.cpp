@@ -1087,6 +1087,15 @@ void trackRecords(Tempest::Device& device, const Fixture& fixture) {
           tracked.textureUvPerMetre(0.1f)==0.5f && tracked.textureUvPerMetre(3.f)==3.f*std::abs(tracked.uvScale),
           "a ground with a track or a border is asked no coarser than a repeat per the finest of its tiles");
   }
+
+// Shared by the lamp, light tree and virtual shadow fixtures. Matches LightSource in scene.glsl.
+struct TestLightSource {
+  float pos[3], range;
+  float color[3], cookie;
+  float sourceSize, nearLimit, volScale, volOffsetY;
+  float shadowRange, pad[3];
+  };
+
 #include "two_sided_render_test.h"
 #include "foliage_tree_test.h" // foliageTreeMaths, foliageTreeRecords
 #include "crown_light_test.h"

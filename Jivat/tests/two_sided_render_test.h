@@ -133,8 +133,8 @@ void twoSidedPixels(Tempest::Device& device, Shaders& shaders, std::array<Materi
     }
 
   // No skylight or sunlight. The lamp lights the cards and the receiver with the game's point-light shaders.
-  const float lamp[] = {0,0,110,180, 0.95f,0.6f,0.3f,0, 0,0,0,0}; // scene.glsl LightSource
-  const auto lights = device.ssbo(lamp,sizeof(lamp));
+  const TestLightSource lamp = {{0,0,110},180, {0.95f,0.6f,0.3f},0, 0,0,0,0, 180,{}};
+  const auto lights = device.ssbo(&lamp,sizeof(lamp));
   const uint16_t face[] = {0,1,2,0,2,3};
   const auto quad = device.ibo(face,6);
   const bool traceLamp = !blas.isEmpty() && Shaders::options().doBindless;
