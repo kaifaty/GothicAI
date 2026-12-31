@@ -562,7 +562,10 @@ Tempest::Vec3 Pose::animMoveSpeed(uint64_t tickCount, uint64_t dt) const {
       continue;
     if(lx.seq->reloadAnim)
       return steps;
-    return lx.seq->speed(layerTime(lx,tickCount)-lx.sAnim,uint64_t(float(dt)*lx.speed),useXsomaSidecars) + steps;
+    // From the layer's time at both ends of the step: cutting dt*speed to a whole millisecond on its own
+    // would lose a part of the way in every step, the more the shorter the step is.
+    const uint64_t from = layerTime(lx,tickCount), to = layerTime(lx,tickCount+dt);
+    return lx.seq->speed(from-lx.sAnim,to-from,useXsomaSidecars) + steps;
     }
   return steps;
   }
