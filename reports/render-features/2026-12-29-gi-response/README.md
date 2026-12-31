@@ -250,3 +250,47 @@ then inspect queue overlap during relight and forest against M, C and A.
 Require the earlier partition, opening, response, water and moving-view
 checks before release. This series measured neither mode 1 nor visual parity
 of the single-pass build.
+
+## Caching the world flag with AO depth (#3372)
+
+K stores the world flag in bit 31 of an R32U texel alongside the remaining
+bits of nonnegative window depth. The AO depth pass reads the hint at the
+same top-left source pixel as depth. The ordinary depth copy for early depth
+and Hi-Z retains its R32F pipeline. The goal is to remove scattered full-size
+hint reads while matching M exactly before measuring performance.
+
+Start at `38cbe6a76` with the diagnostic mask sequence above. Apply
+[cache-study.patch](cache-study.patch). Mode 3 reads M's full-resolution
+hint and original depth copy. Mode 4 uses the packed texel for both.
+They use separate histories in the same frame. The normal linear capture
+is C. Use the fixed red-side room (132 triangles in four chunks) at 800×600
+and the contact sequence at 1280×720. Preserve the maskD logs for shot and
+clock checks. Store the new runs as cacheD-room-gi and cacheD-game-gi.
+Run [cache_compare.py](cache_compare.py) with argument `room` then `game`
+beside the readers. The script writes all shot deltas before failing on
+any RGB mismatch. The changed_vs_C column compares M with C. The strip counts use the regions from the pair study.
+
+The first run used a different standalone package with 360 triangles.
+All modes matched C, so this run was excluded. The corrected run used
+the same red-side package as maskD. Both room runs count against the budget.
+
+[All 11 room shots](cache-room.csv) matched exactly. In the
+[nine game shots](cache-game.csv), 879 of 8,294,400 pixels changed
+(0.0106%). Every shot had at least one difference. The largest absolute
+linear RGB channel delta was 0.001373291 on cup-day-wide. All 19 measured
+strips, including the open control, matched exactly. This covers the
+sampled contacts only. Peak coordinates are zero-based from the top left.
+
+The exact RGB check failed, so the series stopped after three process
+launches. No performance result is available for K. The single-pass
+[cache-run.patch](cache-run.patch) applies on top of M's mask-run.patch.
+Its application was checked, but only the diagnostic build was compiled
+and run. Keep M as the reference for mode 4 and C as the speed baseline.
+
+M samples depth with hardware nearest filtering and maps the hint manually.
+K computes one integer coordinate for both. Rounding near texel boundaries
+could explain the sparse differences. Test this in the same game frames
+by keeping K's cached class and replacing only its depth with M's
+readSampleZ. In a second control keep M's class and read its depth with
+the same explicit texel coordinate as K. If the first matches M and the
+second matches K, isolate sampling before changing storage or tolerances.
