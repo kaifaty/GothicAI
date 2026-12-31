@@ -169,7 +169,7 @@ void combineCrownCells(VoxelAccum& a, const VoxelAccum& b) {
     }
   }
 
-void packCrownLevel(BuildResult& result, std::vector<CrownNode>& nodes, std::map<Int3,VoxelAccum>& grid,
+void packCrownLevel(BuildResult& result, std::vector<CrownNode>& nodes, VoxelGrid& grid,
                     std::vector<BuiltBrickEntry>& bricks, const ClusterLod::Point& origin,
                     float step, float posStep, uint32_t material, uint32_t level,
                     const ClusterLod::Point& lo, const ClusterLod::Point& hi,
@@ -201,13 +201,15 @@ void packCrownLevel(BuildResult& result, std::vector<CrownNode>& nodes, std::map
     }
   result.levelMetrics[index].clusterCount = uint32_t(clusters.size()-first);
   const bool terminal = index+1==CrownLevels;
-  const auto morton = [&](uint32_t i) { return morton3D(groups[nodes[i].group].bounds.center,lo,hi); };
+  std::vector<uint32_t> mortons(nodes.size());
+  for(size_t i = 0u; i < nodes.size(); ++i)
+    mortons[i] = morton3D(groups[nodes[i].group].bounds.center, lo, hi);
   std::vector<uint32_t> order(nodes.size()), parent(nodes.size());
-  std::iota(order.begin(),order.end(),0u);
-  std::stable_sort(order.begin(),order.end(),[&](uint32_t a, uint32_t b) {
-    if(index<=1 && nodes[a].branch!=nodes[b].branch)
-      return nodes[a].branch<nodes[b].branch;
-    return morton(a)<morton(b);
+  std::iota(order.begin(), order.end(), 0u);
+  std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+    if(index <= 1 && nodes[a].branch != nodes[b].branch)
+      return nodes[a].branch < nodes[b].branch;
+    return mortons[a] < mortons[b];
     });
 
   // Never split the coarse side of a single replacement across parents.
@@ -242,14 +244,21 @@ void packCrownLevel(BuildResult& result, std::vector<CrownNode>& nodes, std::map
     return;
   // Pool the *continuous* source contributions first. Two children can
   // contribute to the same cell, including when one lost its binary bit.
-  std::map<Int3,VoxelAccum> merged;
-  while(!grid.empty()) {
-    auto entry = grid.extract(grid.begin());
-    entry.key().region = parent[entry.key().region];
+  std::vector<Int3> keys;
+  keys.reserve(grid.size());
+  for(const auto& kv : grid)
+    keys.push_back(kv.first);
+  std::sort(keys.begin(), keys.end());
+
+  VoxelGrid merged;
+  merged.reserve(grid.size());
+  for(const Int3& k : keys) {
+    auto entry = grid.extract(k);
+    entry.key().region = parent[k.region];
     entry.mapped().ownerWeight = entry.mapped().areaSum;
     auto res = merged.insert(std::move(entry));
     if(!res.inserted)
-      combineCrownCells(res.position->second,res.node.mapped());
+      combineCrownCells(res.position->second, res.node.mapped());
     }
   grid = downsampleGrid2x(merged);
   nodes = std::move(next);

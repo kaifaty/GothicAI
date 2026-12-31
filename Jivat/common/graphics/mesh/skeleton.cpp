@@ -1,15 +1,27 @@
 #include "loadprobe.h"
 #include "skeleton.h"
+#include "skinrig.h"
 
 #include <cassert>
+#include <stdexcept>
 
 #include "resources.h"
 
 using namespace Tempest;
 
 Skeleton::Skeleton(const asset::ModelHierarchy& src, const Animation* anim, std::string_view name)
+      :Skeleton(src,anim,name,nullptr) {
+  }
+
+Skeleton::Skeleton(const SkinRig::Rig& rig, const Animation* anim, std::string_view name)
+      :Skeleton(rig.hierarchy,anim,name,&rig) {
+  }
+
+Skeleton::Skeleton(const asset::ModelHierarchy& src, const Animation* anim, std::string_view name, const SkinRig::Rig* rig)
       :fileName(name), anim(anim) {
   LoadProbe::Startup::Scope startupProbe(LoadProbe::Startup::Skeleton);
+  if(rig && rig->bind.size()!=src.nodes.size())
+    throw std::runtime_error("invalid rig bind count");
   bbox   [0] = {src.bbox.min.x, src.bbox.min.y, src.bbox.min.z};
   bbox   [1] = {src.bbox.max.x, src.bbox.max.y, src.bbox.max.z};
 
@@ -17,21 +29,16 @@ Skeleton::Skeleton(const asset::ModelHierarchy& src, const Animation* anim, std:
   bboxCol[1] = {src.collision_bbox.max.x, src.collision_bbox.max.y, src.collision_bbox.max.z};
 
   nodes.resize(src.nodes.size());
-  tr.resize(src.nodes.size());
 
   for(size_t i=0;i<nodes.size();++i) {
     Node& n = nodes[i];
     auto& s = src.nodes[i];
 
     n.name   = s.name;
-    n.parent = s.parent_index == -1 ? size_t(-1) : size_t(s.parent_index);
-
-    auto transposed_transform = s.transform;
-    std::memcpy(reinterpret_cast<void*>(&n.tr),reinterpret_cast<const void*>(&transposed_transform),sizeof(n.tr));
+    n.parent = size_t(s.parent_index);
+    n.tr     = SkinRig::localTransform(s,src.root_translation);
     }
   assert(nodes.size()<=Resources::MAX_NUM_SKELETAL_NODES);
-  for(auto& i:tr)
-    i.identity();
 
   for(size_t i=0;i<nodes.size();++i) {
     if(nodes[i].parent>=i && nodes[i].parent!=size_t(-1)) {
@@ -43,13 +50,9 @@ Skeleton::Skeleton(const asset::ModelHierarchy& src, const Animation* anim, std:
     if(nodes[i].parent==size_t(-1))
       rootNodes.push_back(i);
 
-  auto tr = src.root_translation;
-  rootTr = Vec3{tr.x,tr.y,tr.z};
+  const auto& offset = src.root_translation;
+  rootTr = Vec3{offset.x,offset.y,offset.z};
 
-  for(auto& i:nodes)
-    if(i.parent==size_t(-1)) {
-      i.tr.translate(rootTr);
-      }
   for(const auto& n:nodes) {
     const float* d = n.tr.data();
     if(d[3]!=0.f || d[7]!=0.f || d[11]!=0.f || d[15]!=1.f) {
@@ -57,18 +60,18 @@ Skeleton::Skeleton(const asset::ModelHierarchy& src, const Animation* anim, std:
       break;
       }
     }
-  std::vector<std::string> nodeNames;
-  std::vector<size_t>      nodeParents;
-  nodeNames.reserve(nodes.size());
-  nodeParents.reserve(nodes.size());
-  for(const auto& n:nodes) {
-    nodeNames.push_back(n.name);
-    nodeParents.push_back(n.parent);
+  if(rig) {
+    fingerprint = rig->fingerprint;
+    profile = rig->profile;
+    tr      = rig->bind;
+    } else {
+    fingerprint = SkinRig::fingerprint(src);
+    profile = SkinRig::detectProfile(src);
+    tr.resize(nodes.size(),Matrix4x4::mkIdentity());
+    mkSkeleton();
     }
-  profile    = SkeletonProfile::detect(nodeNames, nodeParents);
   BIP01_HEAD = findRole(BoneRole::Head);
   rebuildNodeIndex();
-  mkSkeleton();
   if(LoadProbe::enabled()) LoadProbe::Startup::Scope::bytes(LoadProbe::Startup::Skeleton,probeCpuBytes());
   }
 
@@ -266,7 +269,7 @@ void Skeleton::mkSkeleton() {
 
 
 size_t Skeleton::probeCpuBytes() const {
-  return sizeof(*this)+nodes.capacity()*sizeof(Node)+rootNodes.capacity()*sizeof(size_t)+
+  return sizeof(*this)+fingerprint.capacity()+nodes.capacity()*sizeof(Node)+rootNodes.capacity()*sizeof(size_t)+
          tr.capacity()*sizeof(tr[0])+nodeNameIndex.capacity()*sizeof(NameHashSlot)+
          reachRigSlot.cachedBytes()+footIkRigSlot.cachedBytes()+
          aimWalkRigSlot.cachedBytes()+bowDrawRigSlot.cachedBytes()+

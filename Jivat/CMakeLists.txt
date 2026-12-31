@@ -118,7 +118,7 @@ endif()
 # sources
 file(GLOB_RECURSE JIVAT_SOURCES "common/*.h" "common/*.cpp")
 list(APPEND JIVAT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/content/native/common/game/definitions/nativebasecatalog.cpp")
-foreach(source worldchunksruntime worldchunkbinary worldchunkindex worldchunkcook worldchunkassemble
+foreach(source worldregionlayout worldchunksruntime worldchunkbinary worldchunkindex worldchunkcook worldchunkassemble
                worldchunkcookedsource worldchunkcatalogue worldfartilebundle worldfartilebuild
                physics/worldcloth physics/worldclothbundle physics/worldcollisionmesh physics/worldcollisionbundle
                physics/worldcollisionbuild worldentitiesauthored dmusic/dxmusicsource)
@@ -714,6 +714,18 @@ endif()
     COMMAND $<TARGET_FILE:gothic-society-paths-contract>
     DEPENDS gothic-society-paths-contract USES_TERMINAL)
 
+  # FiLM-SetPointer + minGRU SocNet (.socnet v2) parity, C2/C4 observation & privacy contracts, 0-alloc & single-core benchmark; no game data.
+  add_executable(gothic-society-policy-contract EXCLUDE_FROM_ALL
+    tests/society_policy_contract.cpp
+    common/nets/smallnet.cpp
+    common/nets/socnet.cpp)
+  target_include_directories(gothic-society-policy-contract PRIVATE common)
+  target_include_directories(gothic-society-policy-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
+  target_link_libraries(gothic-society-policy-contract PRIVATE society-core)
+  if(NOT MSVC)
+    target_compile_options(gothic-society-policy-contract PRIVATE -Wall -Wconversion -Werror -ffp-contract=off)
+  endif()
+
 # Asset-free contracts; run explicitly with their check-* targets.
   add_executable(gothic-navpolicy-contract EXCLUDE_FROM_ALL
     tests/navpolicy_contract.cpp common/navpolicy.cpp common/game/navigationmemory.cpp)
@@ -783,6 +795,14 @@ endif()
         ${CMAKE_CURRENT_BINARY_DIR}/bodypolicy-fixture/fixture.bodynet
         ${CMAKE_CURRENT_BINARY_DIR}/bodypolicy-fixture/golden.jsonl.gz
       DEPENDS gothic-bodypolicy-contract USES_TERMINAL)
+    add_custom_target(check-society-policy
+      COMMAND ${CMAKE_COMMAND} -E env
+        OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+        ${BODY_POLICY_PYTHON} -I ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/society_policy_numpy.py
+        fixture ${CMAKE_CURRENT_BINARY_DIR}/society-policy-fixture
+      COMMAND $<TARGET_FILE:gothic-society-policy-contract>
+        ${CMAKE_CURRENT_BINARY_DIR}/society-policy-fixture --benchmark
+      DEPENDS gothic-society-policy-contract USES_TERMINAL)
   endif()
   if(Python3_Interpreter_FOUND)
     add_custom_target(check-navpolicy
@@ -1478,6 +1498,15 @@ endif()
   add_custom_target(check-drawclusters
     COMMAND $<TARGET_FILE:gothic-drawclusters-contract>
     DEPENDS gothic-drawclusters-contract USES_TERMINAL)
+  # The bindless texture slots of DrawBuckets kept across publications (graphics/buckettextures.h) against a full rebuild; CPU only.
+  add_executable(gothic-bucket-textures-contract EXCLUDE_FROM_ALL tests/bucket_textures_contract.cpp common/graphics/buckettextures.cpp)
+  target_include_directories(gothic-bucket-textures-contract PRIVATE common)
+  if(NOT MSVC)
+    target_compile_options(gothic-bucket-textures-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-bucket-textures
+    COMMAND $<TARGET_FILE:gothic-bucket-textures-contract>
+    DEPENDS gothic-bucket-textures-contract USES_TERMINAL)
   # Compact VisualObjects::Object (<= 320 B) and cold side-pool layout (MorphState, DeformState, LevelBandState, TextureOwnerState); platform layer, CPU only.
   add_executable(gothic-visualobject-layout-contract EXCLUDE_FROM_ALL tests/visualobject_layout_contract.cpp)
   target_link_libraries(gothic-visualobject-layout-contract PRIVATE engine-platform)
@@ -1615,6 +1644,28 @@ endif()
 add_custom_target(check-standalone-game
   COMMAND $<TARGET_FILE:gothic-standalone-game-contract>
   DEPENDS gothic-standalone-game-contract USES_TERMINAL)
+
+if(JIVAT_ENABLE_NETWORK)
+  add_executable(jivat-coop network/coopmain.cpp network/coopworld.cpp)
+  target_link_libraries(jivat-coop PRIVATE Jivat AiBridge jivat-network)
+  if(WIN32)
+    target_link_libraries(jivat-coop PRIVATE shell32)
+  endif()
+  target_include_directories(jivat-coop SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
+  # Reuse the standalone package builder. Its output belongs to this build, never a user save.
+  file(GLOB_RECURSE coopInputs CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/../mods/examples/empty_game/*")
+  set(coopDir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+  if(CMAKE_CONFIGURATION_TYPES)
+    string(APPEND coopDir "/$<CONFIG>")
+  endif()
+  add_custom_command(OUTPUT "${coopDir}/coop-game/mod.json"
+    COMMAND $<TARGET_FILE:gothic-standalone-game-contract> --write-world "${coopDir}/coop-game"
+    COMMAND ${CMAKE_COMMAND} -E touch_nocreate "${coopDir}/coop-game/mod.json"
+    DEPENDS gothic-standalone-game-contract ${coopInputs}
+    VERBATIM)
+  add_custom_target(coop-game-data DEPENDS "${coopDir}/coop-game/mod.json")
+  add_dependencies(jivat-coop coop-game-data)
+endif()
 
 if(UNIX)
   # Post-load glibc malloc_trim(0) policy, env switches, [loadprobe-malloc] & Gothic::finishLoading contract (zero Gothic II files).
@@ -2034,6 +2085,9 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ModkitM7Tests.cmake")
 endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ModkitM8Tests.cmake")
   include(cmake/ModkitM8Tests.cmake)
+endif()
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ModkitWaterTests.cmake")
+  include(cmake/ModkitWaterTests.cmake)
 endif()
 
 install(TARGETS Gothic2Notr DESTINATION bin)

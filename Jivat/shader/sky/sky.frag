@@ -143,6 +143,8 @@ void main() {
 #if defined(SEPARABLE)
   maxFog += textureLod(fogLutMs, vec3(uv, textureSize(fogLut,0).z-1), 0).rgb;
 #endif
+  if(scene.fogQuality==0)
+    maxFog = vec3(0.0);
   // Sky
   vec3  lum;
   float tr = 1.0;
@@ -170,6 +172,7 @@ void main() {
   lum = lum * scene.GSunIntensity;
 
   lum *= scene.exposure;
+  lum = mix(lum,OverviewSea,scene.overview*smoothstep(0.12,0.55,-view.y));
   lum += dither(gl_FragCoord.xy, SKY_DITHER_TARGET_BITS);
   outColor = vec4(lum, tr);
   }

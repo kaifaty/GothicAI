@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "grasslayers.h"
+
 // The cart track's own material (reports/engine/2026-11-15-meadow-road): the `track` field of a road texture's
 // record - two layers by world position, the dry crust and the loose earth, and three small maps in the mesh's
 // own uv, the ribbon's: where the ruts, the crown and the shoulders are. What has a direction comes from the
@@ -11,16 +13,6 @@
 // `ground` is the earth of its notches by such a road: the road's loose layer, one earth on both sides of the
 // mesh's edge. Bindless textures only, and only with the grass on: without them the road keeps its paint.
 namespace Grass {
-
-struct Track final {
-  bool  on        = false;
-  float crustTile = 4.f;   // metres of the world per repeat
-  float looseTile = 3.f;
-  float wander    = 9.f;   // cm: the ribbon's drawing wanders to either side by the world's noise
-  float fade      = 0.6f;  // 0..1: how much of their depth and tone the ruts lose where they fade
-  float ragged    = 1.f;   // 0..2: the world's noise on the wear - the ruts' edges widen, narrow and stain
-  bool  operator==(const Track&) const = default;
-  };
 
 constexpr float MaxWander = 30.f;
 constexpr float MaxRagged = 2.f;

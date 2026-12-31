@@ -97,6 +97,7 @@
 #include "musicdata.h"
 #include "import/musicrender.h"
 #include "worldchunksruntime.h"
+#include "worldregionlayout.h"
 #include "worlddata.h"
 #include "worldentities.h"
 #include "world/voblayer.h"
@@ -482,6 +483,116 @@ int publishConversion(const fs::path& output,const fs::path& previous,Build buil
     }
   }
 
+void testRegionCook(const fs::path& dir) {
+  const auto worlds=dir/"worlds", mod=dir/"overlay", out=dir/"prepared";
+  const std::string graph=R"({
+    "version":1,
+    "regions":[
+      {"id":"demo:bay","world":"bay","origin":[-12800,0,0]},
+      {"id":"demo:ridge","world":"ridge","origin":[0,0,0]},
+      {"id":"demo:isle","world":"isle","origin":[64000,0,0]}],
+    "links":[
+      {"id":"demo:road","kind":"seam","from":{"region":"demo:bay","position":[12799,0,0]},
+                                      "to":{"region":"demo:ridge","position":[0,0,0]}},
+      {"id":"demo:gate","kind":"portal","from":{"region":"demo:ridge","position":[100,0,0]},
+                                        "to":{"region":"demo:isle","position":[100,0,0]}}]})";
+  const auto layout=WorldRegionLayout::parse(graph,"regions.json");
+  const auto* bay=layout.find("demo:bay");
+  using WorldRegionLayout::Point;
+  require(bay && bay->toGlobal({12799,0,0})==Point{-1,0,0} && bay->toLocal({0,0,0})==Point{12800,0,0},
+          "seam at the negative edge of the global grid");
+  const Point local{-6401,-10,-1};
+  require(bay->toLocal(bay->toGlobal(local))==local,"negative local region position");
+
+  asset::WorldMesh ground;
+  ground.materials.resize(1);
+  ground.materials[0].name="GROUND";
+  ground.vertices={{0,0,0},{0,0,500},{500,0,0},{6400,0,0},{6400,0,500},{12800,0,0}};
+  for(uint32_t i=0;i<6;++i) {
+    ground.features.push_back({{0,0},0xFFFFFFFFu,{0,1,0}});
+    ground.polygons.vertex_indices.push_back(i);
+    ground.polygons.feature_indices.push_back(i);
+    }
+  ground.polygons.material_indices.resize(2);
+  ground.polygons.lightmap_indices.resize(2,-1);
+  ground.polygons.flags.resize(2);
+  for(const auto& region:layout.regions)
+    writeWorldChunks(ground,{region.world,0,0},worlds/region.world);
+  gothicglb::writeFile(worlds/"regions.json",graph.data(),graph.size());
+  const std::vector<std::string> command={"cook-regions",FileUtil::pathToUtf8(worlds),"--out",FileUtil::pathToUtf8(out)};
+  require(WorldCook::run(command)==0,"prepare three connected regions");
+  const auto changed=out/"bay/chunks/0_0.wcb", stable=out/"bay/chunks/1_0.wcb", index=out/"ridge/chunks.wci";
+  const auto before=gothicglb::readFile(changed);
+  const auto collision=out/"bay/collision.wcol", otherCollision=out/"ridge/collision.wcol";
+  const auto originalCollision=gothicglb::readFile(collision);
+  const auto old=fs::file_time_type::clock::now()-std::chrono::hours(24);
+  for(const auto& file:{changed,stable,index,otherCollision})
+    fs::last_write_time(file,old);
+  const auto stamp=fs::last_write_time(stable);
+  require(WorldCook::run(command)==0 && gothicglb::readFile(changed)==before && fs::last_write_time(changed)==stamp,
+          "repeat region preparation must preserve the cooked cell");
+
+  ground.vertices[0].y=5;
+  writeWorldChunks(ground,{"bay",0,0},dir/"edited");
+  fs::create_directories(mod/"bay/chunks");
+  fs::copy_file(dir/"edited/chunks/0_0.glb",mod/"bay/chunks/0_0.glb");
+  auto withMod=command;
+  withMod.insert(withMod.end(),{"--content",FileUtil::pathToUtf8(mod)});
+  require(WorldCook::run(withMod)==0 && gothicglb::readFile(changed)!=before &&
+          gothicglb::readFile(collision)!=originalCollision && fs::last_write_time(otherCollision)==stamp &&
+          fs::last_write_time(stable)==stamp && fs::last_write_time(index)==stamp,
+          "overlay must update only the affected cell and its derived data");
+
+  auto pair=fixtureJson(worlds/"regions.json");
+  pair["regions"].PopBack();
+  pair["links"].PopBack();
+  rapidjson::StringBuffer json;
+  rapidjson::Writer<rapidjson::StringBuffer> writer(json);
+  pair.Accept(writer);
+  gothicglb::writeFile(mod/"regions.json",json.GetString(),json.GetSize());
+  require(WorldCook::run(withMod)==0 && fixtureJson(out/"regions.json")["regions"].Size()==2,
+          "two-region overlay must replace the base layout");
+
+  auto reject=[&](const std::string& field,const std::string& replacement,std::string_view object) {
+    auto invalid=graph;
+    if(!field.empty())
+      invalid.replace(invalid.find(field),field.size(),replacement);
+    gothicglb::writeFile(mod/"regions.json",invalid.data(),invalid.size());
+    try { WorldCook::run(withMod); }
+    catch(const std::runtime_error& e) {
+      const std::string_view why=e.what();
+      require(why.find("regions.json")!=std::string_view::npos && why.find(object)!=std::string_view::npos,e.what());
+      return;
+      }
+    throw std::runtime_error("accepted invalid region override: "+replacement);
+    };
+  reject("\"version\":1","\"version\":2","version");
+  reject("demo:gate","demo:road","demo:road");
+  reject("demo:bay","demo:unknown","demo:bay");
+  reject("64000","6400","demo:isle");
+  reject("12799","12798","demo:road");
+  reject("\"isle\"","\"missing\"","demo:isle");
+  fs::create_directories(worlds/"broken");
+  gothicglb::writeFile(worlds/"broken/world.json","{}",2);
+  reject("\"isle\"","\"broken\"","demo:isle");
+
+  // An authored collision mesh must never silently fall back to draw geometry.
+  const auto file=worlds/"isle/world.json";
+  const auto bytes=gothicglb::readFile(file);
+  std::string manifest(bytes.begin(),bytes.end());
+  const std::string draw=R"("chunks/0_0.glb")";
+  manifest.replace(manifest.find(draw),draw.size(),
+                   R"({"cell":[0,0],"meshes":[{"file":"chunks/0_0.glb","role":"draw","level":0},)"
+                   R"({"file":"custom.glb","role":"collision"}]})");
+  fs::copy_file(worlds/"isle/chunks/0_0.glb",worlds/"isle/custom.glb");
+  gothicglb::writeFile(file,manifest.data(),manifest.size());
+  reject({},{},"unsupported mesh custom.glb");
+  manifest.assign(bytes.begin(),bytes.end());
+  manifest.replace(manifest.find("6400"),4,"4294973696");
+  gothicglb::writeFile(file,manifest.data(),manifest.size());
+  reject({},{},"chunk_size_cm outside positive 32-bit range");
+  }
+
 int selfTest() {
   // NIST SHA-256 vectors: empty, one block, two padding blocks and a long message.
   const std::pair<std::string,std::string_view> vectors[] = {
@@ -567,6 +678,7 @@ int selfTest() {
   WorldCook::roundTrip(dir,{},dir/"cooked");
   WorldCook::roundTrip(dir,over,dir/"cooked-override");
   WorldCook::clothRoundTrip(dir/"cloth");
+  testRegionCook(dir/"regions");
   fs::remove(over/manifest.chunks[0]);
   fs::copy_file(dir/manifest.chunks[1],over/manifest.chunks[0]);
   bool rejected = false;
@@ -1736,6 +1848,18 @@ int main(int argc, char** argv) {
       }
     if(args.size()==3 && (args[0]=="zen" || args[0]=="verify-zen"))
       return BaseImport::convertZen(path(1),path(2),args[0]=="verify-zen");
+    if(!args.empty() && args[0]=="build-meshes") {
+      if(args.size()!=3)
+        throw std::runtime_error("usage: content-convert build-meshes <static GLB directory> <build directory>");
+      ContentPrepare::buildMeshes(path(1),path(2));
+      return 0;
+      }
+    if(!args.empty() && args[0]=="build-skin") {
+      if(args.size()!=3)
+        throw std::runtime_error("usage: content-convert build-skin <model.glb> <model.jsk>");
+      ContentPrepare::buildSkin(path(1),path(2));
+      return 0;
+      }
     if(!args.empty() && args[0]=="pack-meshes") {
       if(args.size()!=4 || (args[3]!="raw" && args[3]!="meshopt"))
         throw std::runtime_error("usage: content-convert pack-meshes <base meshes dir> <cache dir or .gpa file> raw|meshopt");
@@ -1880,9 +2004,11 @@ int main(int argc, char** argv) {
                  "       content-convert native-base <ready stock base> <new dir>\n"
                  "       content-convert native-base-v3 <ready stock base> <new dir>\n"
                  "       content-convert formats\n"
+                 "       content-convert build-skin <model.glb> <model.jsk>\n"
                  "       content-convert prepare <combined base>\n"
                  "       content-convert cook-tree-nanite <glb|firg> <materials.json> <out> [rig.json]\n" << StressBase::usage << WorldCook::usage <<
                  "       " << clusterLodCensusUsage <<
+                 "       content-convert build-meshes <static GLB directory> <build directory>\n"
                  "       content-convert --self-test\n";
     return 2;
     }

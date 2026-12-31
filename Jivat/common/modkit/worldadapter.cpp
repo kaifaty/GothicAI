@@ -2,12 +2,15 @@
 
 #include "camera.h"
 #include "game/gamehost.h"
+#include "game/gamesession.h"
 #include "game/inventory.h"
 #include "game/rpgvocabulary.h"
+#include "game/serialize.h"
 #include "gameservices.h"
 #include "modkit/modgamerules.h"
 #include "modkit/modhost.h"
 #include "modkit/rpg_story_programs.h"
+#include "physics/dynamicworld.h"
 #include "sound/soundfx.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
@@ -47,6 +50,514 @@ std::optional<Attribute> parseAttribute(std::string_view name) {
   if(name == "str")      return ATR_STRENGTH;
   if(name == "dex")      return ATR_DEXTERITY;
   return std::nullopt;
+  }
+
+bool isFiniteVec3(const Vec3f& v) noexcept {
+  return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+  }
+
+WaterBodyShape toModShape(WaterVolumes::Shape s) noexcept {
+  switch(s) {
+    case WaterVolumes::Shape::Box:      return WaterBodyShape::Box;
+    case WaterVolumes::Shape::Cylinder: return WaterBodyShape::Cylinder;
+    case WaterVolumes::Shape::Sphere:   return WaterBodyShape::Sphere;
+    }
+  return WaterBodyShape::Box;
+  }
+
+WaterBodyState toBodyState(const WaterVolumes::Body& b) {
+  WaterBodyState st;
+  st.id           = b.id;
+  st.shape        = toModShape(b.shape);
+  st.level        = b.level;
+  st.defaultLevel = b.defaultLevel;
+  st.minLevel     = b.minLevel;
+  st.maxLevel     = b.maxLevel;
+  st.viscosity    = b.viscosity;
+  st.recoveryRate = b.recoveryRate;
+  st.flow         = Vec3f{b.flow.x, b.flow.y, b.flow.z};
+  st.persistent   = b.persistent;
+  st.ownerTag     = b.ownerTag;
+  return st;
+  }
+
+WaterPortState toPortState(const WaterVolumes::Port& p) {
+  WaterPortState st;
+  st.id         = p.id;
+  st.bodyId     = p.bodyId;
+  st.pos        = Vec3f{p.pos.x, p.pos.y, p.pos.z};
+  st.radius     = p.radius;
+  st.rate       = p.rate;
+  st.flow       = Vec3f{p.flow.x, p.flow.y, p.flow.z};
+  st.enabled    = p.enabled;
+  st.persistent = p.persistent;
+  st.ownerTag   = p.ownerTag;
+  return st;
+  }
+
+WaterOverrideState exportPersistentWaterStateFrom(const WaterVolumes& vols) {
+  WaterOverrideState out;
+  for(const auto& b : vols.bodies()) {
+    if(!b.persistent)
+      continue;
+    WaterBodyOverride ov;
+    ov.id           = b.id;
+    ov.hasLevel     = true;
+    ov.level        = b.level;
+    ov.hasViscosity = true;
+    ov.viscosity    = b.viscosity;
+    ov.hasFlow      = true;
+    ov.flow         = Vec3f{b.flow.x, b.flow.y, b.flow.z};
+    ov.persistent   = true;
+    ov.reset        = false;
+    out.bodies.push_back(std::move(ov));
+    }
+  auto exportPorts = [&](const std::vector<WaterVolumes::Port>& ports, bool isSink) {
+    for(const auto& p : ports) {
+      if(!p.persistent)
+        continue;
+      WaterPortOverride ov;
+      ov.id         = p.id;
+      ov.isSink     = isSink;
+      ov.hasEnabled = true;
+      ov.enabled    = p.enabled;
+      ov.hasRate    = true;
+      ov.rate       = p.rate;
+      ov.hasFlow    = true;
+      ov.flow       = Vec3f{p.flow.x, p.flow.y, p.flow.z};
+      ov.hasRadius  = true;
+      ov.radius     = p.radius;
+      ov.persistent = true;
+      out.ports.push_back(std::move(ov));
+      }
+    };
+  exportPorts(vols.sources(), false);
+  exportPorts(vols.sinks(), true);
+  return out;
+  }
+
+void applyWaterOverridesTo(WaterVolumes& vols, const WaterOverrideState& state) {
+  for(const auto& ov : state.bodies) {
+    if(ov.reset) {
+      vols.resetBody(ov.id, /*immediate=*/true);
+      if(!ov.hasLevel && !ov.hasViscosity && !ov.hasFlow)
+        continue;
+      }
+    auto* b = vols.findBody(ov.id);
+    if(b == nullptr)
+      continue;
+    bool appliedAny = false;
+    if(ov.hasLevel && std::isfinite(ov.level)) {
+      const float clamped = std::clamp(ov.level, b->minLevel, b->maxLevel);
+      vols.setBodyLevel(ov.id, clamped, ov.persistent);
+      appliedAny = true;
+      }
+    if(ov.hasViscosity && std::isfinite(ov.viscosity) && ov.viscosity >= 0.f) {
+      vols.setBodyViscosity(ov.id, ov.viscosity, ov.persistent);
+      appliedAny = true;
+      }
+    if(ov.hasFlow && isFiniteVec3(ov.flow)) {
+      vols.setBodyFlow(ov.id, Tempest::Vec3(ov.flow.x, ov.flow.y, ov.flow.z), ov.persistent);
+      appliedAny = true;
+      }
+    if(!appliedAny)
+      vols.setBodyLevel(ov.id, b->level, ov.persistent);
+    }
+  for(const auto& ov : state.ports) {
+    std::optional<bool> en = ov.hasEnabled ? std::optional<bool>(ov.enabled) : std::nullopt;
+    std::optional<float> rt = (ov.hasRate && std::isfinite(ov.rate) && ov.rate >= 0.f)
+        ? std::optional<float>(ov.rate) : std::nullopt;
+    std::optional<Tempest::Vec3> fl = (ov.hasFlow && isFiniteVec3(ov.flow))
+        ? std::optional<Tempest::Vec3>(Tempest::Vec3(ov.flow.x, ov.flow.y, ov.flow.z))
+        : std::nullopt;
+    std::optional<float> rad = (ov.hasRadius && std::isfinite(ov.radius) && ov.radius > 0.f)
+        ? std::optional<float>(ov.radius) : std::nullopt;
+    vols.setPortState(ov.isSink, ov.id, en, rt, fl, rad, ov.persistent);
+    }
+  }
+
+void snapshotVolumesToRollback(const WaterVolumes& vols, WaterRollbackSnapshot& snap) {
+  snap.bodies.reserve(vols.bodies().size());
+  for(const auto& b : vols.bodies())
+    snap.bodies.push_back(toBodyState(b));
+  snap.sources.reserve(vols.sources().size());
+  for(const auto& p : vols.sources())
+    snap.sources.push_back(toPortState(p));
+  snap.sinks.reserve(vols.sinks().size());
+  for(const auto& p : vols.sinks())
+    snap.sinks.push_back(toPortState(p));
+  snap.valid = true;
+  }
+
+void restoreVolumesFromRollback(WaterVolumes& vols, const WaterRollbackSnapshot& snap) {
+  for(const auto& b : snap.bodies) {
+    vols.setBodyLevel(b.id, b.level, b.persistent, b.ownerTag);
+    vols.setBodyFlow(b.id, Tempest::Vec3(b.flow.x, b.flow.y, b.flow.z), b.persistent, b.ownerTag);
+    vols.setBodyViscosity(b.id, b.viscosity, b.persistent, b.ownerTag);
+    }
+  for(const auto& p : snap.sources) {
+    vols.setPortState(false, p.id, p.enabled, p.rate,
+                      Tempest::Vec3(p.flow.x, p.flow.y, p.flow.z), p.radius, p.persistent, p.ownerTag);
+    }
+  for(const auto& p : snap.sinks) {
+    vols.setPortState(true, p.id, p.enabled, p.rate,
+                      Tempest::Vec3(p.flow.x, p.flow.y, p.flow.z), p.radius, p.persistent, p.ownerTag);
+    }
+  }
+
+bool isTargetingActiveWorld(const ContentRegistry& registry,
+                            std::string_view activeWorldA,
+                            std::string_view activeWorldB,
+                            std::string_view activeWorldC,
+                            const std::optional<std::string>& opWorld) {
+  if(!opWorld.has_value())
+    return true;
+  const std::string targetKey = canonicalWorldKey(registry, *opWorld);
+  const std::string keyA      = canonicalWorldKey(registry, activeWorldA);
+  const std::string keyB      = canonicalWorldKey(registry, activeWorldB);
+  const std::string keyC      = canonicalWorldKey(registry, activeWorldC);
+  if(!targetKey.empty() &&
+     ((!keyA.empty() && targetKey == keyA) ||
+      (!keyB.empty() && targetKey == keyB) ||
+      (!keyC.empty() && targetKey == keyC)))
+    return true;
+  return *opWorld == activeWorldA ||
+         (!activeWorldB.empty() && *opWorld == activeWorldB) ||
+         (!activeWorldC.empty() && *opWorld == activeWorldC);
+  }
+
+constexpr float kMaxWaterFlowCmS   = 1.0e5f;
+constexpr float kMaxWaterRateCmS   = 1.0e5f;
+constexpr float kMaxWaterViscosity = 1.0e4f;
+constexpr float kMaxWaterCoordCm   = 1.0e6f;
+
+bool validateWaterOpCommon(const WaterVolumes* activeVols,
+                           const ContentRegistry& registry,
+                           std::string_view activeWorldA,
+                           std::string_view activeWorldB,
+                           std::string_view activeWorldC,
+                           std::optional<uint32_t> activeOwnerTag,
+                           const TxWaterOp& op,
+                           std::string& error) {
+  if(op.id.empty()) {
+    error = "water operation requires non-empty id";
+    return false;
+    }
+  if(op.hasLevel) {
+    if(!std::isfinite(op.level)) {
+      error = "set_water_level: level must be finite";
+      return false;
+      }
+    if(std::abs(op.level) > kMaxWaterCoordCm) {
+      error = "set_water_level: level magnitude exceeds max coordinate limit (1000000 cm)";
+      return false;
+      }
+    }
+  if(op.hasFlow) {
+    if(!isFiniteVec3(op.flow)) {
+      error = "water flow must be a finite vec3";
+      return false;
+      }
+    if(std::fabs(op.flow.x) > kMaxWaterFlowCmS ||
+       std::fabs(op.flow.y) > kMaxWaterFlowCmS ||
+       std::fabs(op.flow.z) > kMaxWaterFlowCmS) {
+      error = "water flow magnitude exceeds max limit (100000 cm/s)";
+      return false;
+      }
+    }
+  if(op.hasViscosity) {
+    if(!std::isfinite(op.viscosity) || op.viscosity < 0.f) {
+      error = "set_water_viscosity: viscosity must be finite and >= 0";
+      return false;
+      }
+    if(op.viscosity > kMaxWaterViscosity) {
+      error = "set_water_viscosity: viscosity exceeds max limit (10000)";
+      return false;
+      }
+    }
+  if(op.hasRate) {
+    if(!std::isfinite(op.rate) || op.rate < 0.f) {
+      error = "water port rate must be finite and >= 0";
+      return false;
+      }
+    if(op.rate > kMaxWaterRateCmS) {
+      error = "water port rate exceeds max limit (100000 cm/s)";
+      return false;
+      }
+    }
+  if(op.hasRadius) {
+    if(!std::isfinite(op.radius) || op.radius <= 0.f) {
+      error = "water port radius must be finite and > 0";
+      return false;
+      }
+    if(op.radius > kMaxWaterCoordCm) {
+      error = "water port radius exceeds max coordinate limit (1000000 cm)";
+      return false;
+      }
+    }
+  if(op.world.has_value() && op.world->empty()) {
+    error = "water operation world cannot be empty";
+    return false;
+    }
+
+  const bool activeTarget = isTargetingActiveWorld(registry, activeWorldA, activeWorldB, activeWorldC, op.world);
+  if(activeTarget) {
+    if(activeVols == nullptr) {
+      error = "water volumes unavailable on active world";
+      return false;
+      }
+    switch(op.kind) {
+      case TxWaterOp::Kind::SetLevel:
+      case TxWaterOp::Kind::SetFlow:
+      case TxWaterOp::Kind::SetViscosity:
+      case TxWaterOp::Kind::ResetBody: {
+        const auto* b = activeVols->findBody(op.id, activeOwnerTag);
+        if(b == nullptr) {
+          error = "unknown water body '" + op.id + "'";
+          return false;
+          }
+        if(op.kind == TxWaterOp::Kind::SetLevel && (op.level < b->minLevel || op.level > b->maxLevel)) {
+          error = "set_water_level: level " + std::to_string(op.level) + " outside [" +
+                  std::to_string(b->minLevel) + ", " + std::to_string(b->maxLevel) + "]";
+          return false;
+          }
+        return true;
+        }
+      case TxWaterOp::Kind::SetSource:
+        if(activeVols->findSource(op.id, activeOwnerTag) == nullptr) {
+          error = "unknown water source '" + op.id + "'";
+          return false;
+          }
+        return true;
+      case TxWaterOp::Kind::SetSink:
+        if(activeVols->findSink(op.id, activeOwnerTag) == nullptr) {
+          error = "unknown water sink '" + op.id + "'";
+          return false;
+          }
+        return true;
+      }
+    return false;
+    }
+
+  // Inactive world target: must exist in ContentRegistry and require persistent == true (except ResetBody).
+  const WorldDef* targetWorld = registry.findWorld(*op.world);
+  if(targetWorld == nullptr)
+    targetWorld = registry.findWorldByFile(*op.world);
+  if(targetWorld == nullptr) {
+    error = "unknown target world '" + *op.world + "'";
+    return false;
+    }
+  if(op.kind != TxWaterOp::Kind::ResetBody && !(op.hasPersistent && op.persistent)) {
+    error = "water mutation targeting inactive world '" + *op.world + "' requires persistent = true";
+    return false;
+    }
+
+  switch(op.kind) {
+    case TxWaterOp::Kind::SetLevel:
+    case TxWaterOp::Kind::SetFlow:
+    case TxWaterOp::Kind::SetViscosity:
+    case TxWaterOp::Kind::ResetBody: {
+      for(const auto& b : targetWorld->water.bodies) {
+        if(b.id == op.id) {
+          if(op.kind == TxWaterOp::Kind::SetLevel && (op.level < b.minLevel || op.level > b.maxLevel)) {
+            error = "set_water_level: level " + std::to_string(op.level) + " outside [" +
+                    std::to_string(b.minLevel) + ", " + std::to_string(b.maxLevel) + "]";
+            return false;
+            }
+          return true;
+          }
+        }
+      error = "unknown water body '" + op.id + "' in world '" + *op.world + "'";
+      return false;
+      }
+    case TxWaterOp::Kind::SetSource:
+      for(const auto& s : targetWorld->water.sources) {
+        if(s.id == op.id)
+          return true;
+        }
+      error = "unknown water source '" + op.id + "' in world '" + *op.world + "'";
+      return false;
+    case TxWaterOp::Kind::SetSink:
+      for(const auto& s : targetWorld->water.sinks) {
+        if(s.id == op.id)
+          return true;
+        }
+      error = "unknown water sink '" + op.id + "' in world '" + *op.world + "'";
+      return false;
+    }
+  return false;
+  }
+
+template<typename SetBodyFn, typename SetPortFn, typename ResetBodyFn, typename ClearBodyFn>
+bool applyWaterOpCommon(WaterVolumes* activeVols,
+                        const ContentRegistry& registry,
+                        std::string_view activeWorldA,
+                        std::string_view activeWorldB,
+                        std::string_view activeWorldC,
+                        std::optional<uint32_t> activeOwnerTag,
+                        std::string_view activeStorageRef,
+                        const TxWaterOp& op,
+                        SetBodyFn&& setBodyOverride,
+                        SetPortFn&& setPortOverride,
+                        ResetBodyFn&& resetBodyOverride,
+                        ClearBodyFn&& clearBodyOverride,
+                        std::string& error) {
+  if(!validateWaterOpCommon(activeVols, registry, activeWorldA, activeWorldB, activeWorldC, activeOwnerTag, op, error))
+    return false;
+
+  const bool activeTarget = isTargetingActiveWorld(registry, activeWorldA, activeWorldB, activeWorldC, op.world);
+  const std::string_view targetRef = activeTarget ? activeStorageRef : std::string_view(*op.world);
+
+  if(activeTarget) {
+    if(activeVols == nullptr) {
+      error = "water volumes unavailable";
+      return false;
+      }
+    const std::optional<bool> optPersist =
+        op.hasPersistent ? std::optional<bool>(op.persistent) : std::nullopt;
+    switch(op.kind) {
+      case TxWaterOp::Kind::SetLevel: {
+        if(!activeVols->setBodyLevel(op.id, op.level, optPersist, activeOwnerTag)) {
+          error = "failed to set water level for '" + op.id + "'";
+          return false;
+          }
+        if(const auto* b = activeVols->findBody(op.id, activeOwnerTag)) {
+          if(b->persistent) {
+            WaterBodyOverride ov;
+            ov.id         = op.id;
+            ov.hasLevel   = true;
+            ov.level      = op.level;
+            ov.persistent = true;
+            setBodyOverride(targetRef, ov);
+            } else if(op.hasPersistent && !op.persistent) {
+            clearBodyOverride(targetRef, op.id);
+            }
+          }
+        return true;
+        }
+      case TxWaterOp::Kind::SetFlow: {
+        if(!activeVols->setBodyFlow(op.id, Tempest::Vec3(op.flow.x, op.flow.y, op.flow.z), optPersist, activeOwnerTag)) {
+          error = "failed to set water flow for '" + op.id + "'";
+          return false;
+          }
+        if(const auto* b = activeVols->findBody(op.id, activeOwnerTag)) {
+          if(b->persistent) {
+            WaterBodyOverride ov;
+            ov.id         = op.id;
+            ov.hasFlow    = true;
+            ov.flow       = op.flow;
+            ov.persistent = true;
+            setBodyOverride(targetRef, ov);
+            } else if(op.hasPersistent && !op.persistent) {
+            clearBodyOverride(targetRef, op.id);
+            }
+          }
+        return true;
+        }
+      case TxWaterOp::Kind::SetViscosity: {
+        if(!activeVols->setBodyViscosity(op.id, op.viscosity, optPersist, activeOwnerTag)) {
+          error = "failed to set water viscosity for '" + op.id + "'";
+          return false;
+          }
+        if(const auto* b = activeVols->findBody(op.id, activeOwnerTag)) {
+          if(b->persistent) {
+            WaterBodyOverride ov;
+            ov.id           = op.id;
+            ov.hasViscosity = true;
+            ov.viscosity    = op.viscosity;
+            ov.persistent   = true;
+            setBodyOverride(targetRef, ov);
+            } else if(op.hasPersistent && !op.persistent) {
+            clearBodyOverride(targetRef, op.id);
+            }
+          }
+        return true;
+        }
+      case TxWaterOp::Kind::SetSource:
+      case TxWaterOp::Kind::SetSink: {
+        const bool isSink = (op.kind == TxWaterOp::Kind::SetSink);
+        const std::optional<bool> optEn =
+            op.hasEnabled ? std::optional<bool>(op.enabled) : std::nullopt;
+        const std::optional<float> optRate =
+            op.hasRate ? std::optional<float>(op.rate) : std::nullopt;
+        const std::optional<Tempest::Vec3> optFlow =
+            op.hasFlow ? std::optional<Tempest::Vec3>(Tempest::Vec3(op.flow.x, op.flow.y, op.flow.z)) : std::nullopt;
+        const std::optional<float> optRad =
+            op.hasRadius ? std::optional<float>(op.radius) : std::nullopt;
+        if(!activeVols->setPortState(isSink, op.id, optEn, optRate, optFlow, optRad, optPersist, activeOwnerTag)) {
+          error = "failed to update water port '" + op.id + "'";
+          return false;
+          }
+        const auto* p = isSink ? activeVols->findSink(op.id, activeOwnerTag)
+                               : activeVols->findSource(op.id, activeOwnerTag);
+        if(p != nullptr && (p->persistent || (op.hasPersistent && !op.persistent))) {
+          WaterPortOverride ov;
+          ov.id         = op.id;
+          ov.isSink     = isSink;
+          ov.hasEnabled = op.hasEnabled;
+          ov.enabled    = op.enabled;
+          ov.hasRate    = op.hasRate;
+          ov.rate       = op.rate;
+          ov.hasFlow    = op.hasFlow;
+          ov.flow       = op.flow;
+          ov.hasRadius  = op.hasRadius;
+          ov.radius     = op.radius;
+          ov.persistent = p->persistent;
+          setPortOverride(targetRef, ov);
+          }
+        return true;
+        }
+      case TxWaterOp::Kind::ResetBody: {
+        if(!activeVols->resetBody(op.id, /*immediate=*/false, activeOwnerTag)) {
+          error = "failed to reset water body '" + op.id + "'";
+          return false;
+          }
+        clearBodyOverride(targetRef, op.id);
+        return true;
+        }
+      }
+    return false;
+    }
+
+  // Inactive target world: update persistent override or tombstone.
+  switch(op.kind) {
+    case TxWaterOp::Kind::SetLevel:
+    case TxWaterOp::Kind::SetFlow:
+    case TxWaterOp::Kind::SetViscosity: {
+      WaterBodyOverride ov;
+      ov.id           = op.id;
+      ov.hasLevel     = op.hasLevel;
+      ov.level        = op.level;
+      ov.hasFlow      = op.hasFlow;
+      ov.flow         = op.flow;
+      ov.hasViscosity = op.hasViscosity;
+      ov.viscosity    = op.viscosity;
+      ov.persistent   = true;
+      setBodyOverride(targetRef, ov);
+      return true;
+      }
+    case TxWaterOp::Kind::SetSource:
+    case TxWaterOp::Kind::SetSink: {
+      WaterPortOverride ov;
+      ov.id         = op.id;
+      ov.isSink     = (op.kind == TxWaterOp::Kind::SetSink);
+      ov.hasEnabled = op.hasEnabled;
+      ov.enabled    = op.enabled;
+      ov.hasRate    = op.hasRate;
+      ov.rate       = op.rate;
+      ov.hasFlow    = op.hasFlow;
+      ov.flow       = op.flow;
+      ov.hasRadius  = op.hasRadius;
+      ov.radius     = op.radius;
+      ov.persistent = true;
+      setPortOverride(targetRef, ov);
+      return true;
+      }
+    case TxWaterOp::Kind::ResetBody:
+      resetBodyOverride(targetRef, op.id);
+      return true;
+    }
+  return false;
   }
 
 } // namespace
@@ -828,10 +1339,816 @@ bool RealWorldAdapter::reloadModData(std::string& report) {
   return GameHost::inst().reloadModData(report);
   }
 
+WaterQuerySample RealWorldAdapter::waterAt(float xCm, float yCm, float zCm) const {
+  WaterQuerySample out;
+  const DynamicWorld* phys = wrld.physic();
+  if(phys == nullptr || !std::isfinite(xCm) || !std::isfinite(yCm) || !std::isfinite(zCm))
+    return out;
+  const Tempest::Vec3 pos(xCm, yCm, zCm);
+  const auto vol = phys->waterVolumes().sample(pos);
+  const auto ray = phys->waterRay(pos, 0.f);
+  if(vol.insideHoriz) {
+    if(ray.hasCol && std::isfinite(ray.wdepth) && ray.wdepth > vol.surfaceY + 1e-3f) {
+      out.submerged   = (ray.wdepth >= yCm);
+      out.hasSurfaceY = true;
+      out.surfaceY    = ray.wdepth;
+      out.depth       = out.submerged ? std::max(0.f, ray.wdepth - yCm) : 0.f;
+      if(out.submerged) {
+        const auto vel = phys->waterVelocityAt(pos, out.surfaceY);
+        out.flow       = Vec3f{vel.velocityMs.x * 100.f, vel.velocityMs.y * 100.f, vel.velocityMs.z * 100.f};
+        out.viscosity  = vel.viscosity;
+        }
+      out.bodyId = vol.submerged ? std::string(phys->waterVolumes().bodyIdAt(vol.bodyIndex)) : std::string{};
+      return out;
+      }
+    out.submerged   = vol.submerged;
+    out.hasSurfaceY = true;
+    out.surfaceY    = vol.surfaceY;
+    out.depth       = vol.depth;
+    if(out.submerged) {
+      const auto vel = phys->waterVelocityAt(pos, out.surfaceY);
+      out.flow       = Vec3f{vel.velocityMs.x * 100.f, vel.velocityMs.y * 100.f, vel.velocityMs.z * 100.f};
+      out.viscosity  = vel.viscosity;
+      } else {
+      out.flow       = Vec3f{vol.flowCmS.x, vol.flowCmS.y, vol.flowCmS.z};
+      out.viscosity  = vol.viscosity;
+      }
+    out.bodyId = std::string(phys->waterVolumes().bodyIdAt(vol.bodyIndex));
+    return out;
+    }
+  if(!ray.hasCol || !std::isfinite(ray.wdepth))
+    return out;
+  out.submerged   = (ray.wdepth >= yCm);
+  out.hasSurfaceY = true;
+  out.surfaceY    = ray.wdepth;
+  out.depth       = out.submerged ? std::max(0.f, ray.wdepth - yCm) : 0.f;
+  if(out.submerged) {
+    const auto vel = phys->waterVelocityAt(pos, out.surfaceY);
+    out.flow       = Vec3f{vel.velocityMs.x * 100.f, vel.velocityMs.y * 100.f, vel.velocityMs.z * 100.f};
+    out.viscosity  = vel.viscosity;
+    }
+  return out;
+  }
+
+std::optional<WaterBodyState> RealWorldAdapter::waterBody(std::string_view bodyId) const {
+  const DynamicWorld* phys = wrld.physic();
+  if(phys == nullptr)
+    return std::nullopt;
+  const auto& vols = phys->waterVolumes();
+  const uint32_t pref = wrld.hasJoinedPass() ? wrld.activeRegionOwnerTag() : 0u;
+  if(const auto* b = vols.findBody(bodyId, pref))
+    return toBodyState(*b);
+  if(wrld.hasJoinedPass()) {
+    if(const auto* b = vols.findBody(bodyId, std::nullopt))
+      return toBodyState(*b);
+    }
+  return std::nullopt;
+  }
+
+std::optional<WaterPortState> RealWorldAdapter::waterSource(std::string_view sourceId) const {
+  const DynamicWorld* phys = wrld.physic();
+  if(phys == nullptr)
+    return std::nullopt;
+  const auto& vols = phys->waterVolumes();
+  const uint32_t pref = wrld.hasJoinedPass() ? wrld.activeRegionOwnerTag() : 0u;
+  if(const auto* p = vols.findSource(sourceId, pref))
+    return toPortState(*p);
+  if(wrld.hasJoinedPass()) {
+    if(const auto* p = vols.findSource(sourceId, std::nullopt))
+      return toPortState(*p);
+    }
+  return std::nullopt;
+  }
+
+std::optional<WaterPortState> RealWorldAdapter::waterSink(std::string_view sinkId) const {
+  const DynamicWorld* phys = wrld.physic();
+  if(phys == nullptr)
+    return std::nullopt;
+  const auto& vols = phys->waterVolumes();
+  const uint32_t pref = wrld.hasJoinedPass() ? wrld.activeRegionOwnerTag() : 0u;
+  if(const auto* p = vols.findSink(sinkId, pref))
+    return toPortState(*p);
+  if(wrld.hasJoinedPass()) {
+    if(const auto* p = vols.findSink(sinkId, std::nullopt))
+      return toPortState(*p);
+    }
+  return std::nullopt;
+  }
+
+namespace {
+
+std::optional<uint32_t> resolveRealWorldTarget(const World& wrld,
+                                                const ContentRegistry& registry,
+                                                const TxWaterOp& op) {
+  if(op.world) {
+    const auto key=canonicalWorldKey(registry,*op.world);
+    for(uint32_t tag=0;tag<wrld.waterOwnerCount();++tag) {
+      const auto name=wrld.waterOwnerWorld(tag);
+      if(*op.world==name || (!key.empty() && key==canonicalWorldKey(registry,name)))
+        return tag;
+      }
+    return std::nullopt;
+    }
+
+  const bool isSink=op.kind==TxWaterOp::Kind::SetSink;
+  const bool isPort=op.kind==TxWaterOp::Kind::SetSource || isSink;
+  const auto hasInTag=[&](uint32_t tag) {
+    return isPort ? wrld.hasPortForOwner(op.id,isSink,tag) : wrld.hasBodyForOwner(op.id,tag);
+    };
+  const auto preferred=wrld.activeRegionOwnerTag();
+  if(!hasInTag(preferred))
+    for(uint32_t tag=0;tag<wrld.waterOwnerCount();++tag)
+      if(tag!=preferred && hasInTag(tag))
+        return tag;
+  return preferred;
+  }
+
+} // namespace
+
+bool RealWorldAdapter::validateWaterOp(const TxWaterOp& op, const ContentRegistry& registry,
+                                       std::string& error) const {
+  const DynamicWorld* phys = wrld.physic();
+  const WaterVolumes* vols = phys != nullptr ? &phys->waterVolumes() : nullptr;
+  const auto ownerTag=resolveRealWorldTarget(wrld,registry,op);
+  return validateWaterOpCommon(vols,registry,wrld.name(),wrld.waterOwnerWorld(1),wrld.waterOwnerWorld(2),
+                               ownerTag,op,error);
+  }
+
+bool RealWorldAdapter::applyWaterOp(const TxWaterOp& op, const ContentRegistry& registry,
+                                    std::string& error) {
+  DynamicWorld* phys = wrld.physic();
+  WaterVolumes* vols = phys != nullptr ? &phys->waterVolumes() : nullptr;
+  auto& session = wrld.gameSession();
+  const auto ownerTag=resolveRealWorldTarget(wrld,registry,op);
+  const auto activeRef=ownerTag ? wrld.waterOwnerWorld(*ownerTag) : std::string_view{};
+  const float dy=ownerTag ? wrld.waterOwnerShift(*ownerTag).y : 0.f;
+  return applyWaterOpCommon(
+      vols,registry,wrld.name(),wrld.waterOwnerWorld(1),wrld.waterOwnerWorld(2),ownerTag,activeRef,op,
+      [&](std::string_view w, const WaterBodyOverride& ov) {
+        if(dy!=0.f && ov.hasLevel) {
+          WaterBodyOverride unshifted = ov;
+          unshifted.level -= dy;
+          session.setWaterBodyOverride(w, unshifted);
+          } else {
+          session.setWaterBodyOverride(w, ov);
+          }
+        },
+      [&](std::string_view w, const WaterPortOverride& ov) { session.setWaterPortOverride(w, ov); },
+      [&](std::string_view w, std::string_view id) { session.resetWaterBodyOverride(w, id); },
+      [&](std::string_view w, std::string_view id) { session.clearWaterBodyOverride(w, id); },
+      error);
+  }
+
+WaterRollbackSnapshot RealWorldAdapter::snapshotWaterState() const {
+  WaterRollbackSnapshot snap;
+  if(const DynamicWorld* phys = wrld.physic())
+    snapshotVolumesToRollback(phys->waterVolumes(), snap);
+  else
+    snap.valid = true;
+  snap.overrides = wrld.gameSession().allWaterOverrides();
+  return snap;
+  }
+
+void RealWorldAdapter::restoreWaterState(const WaterRollbackSnapshot& snapshot) {
+  if(!snapshot.valid)
+    return;
+  if(DynamicWorld* phys = wrld.physic())
+    restoreVolumesFromRollback(phys->waterVolumes(), snapshot);
+  wrld.gameSession().setAllWaterOverrides(snapshot.overrides);
+  }
+
 // --- HeadlessWorldAdapter ---
 
 HeadlessWorldAdapter::HeadlessWorldAdapter(const ContentRegistry& reg) : registry(reg) {
   initStatusRuntime();
+  if(!registry.worlds().empty()) {
+    const WorldDef* chosen = nullptr;
+    for(const auto& [id, w] : registry.worlds()) {
+      (void)id;
+      if(w.disabled)
+        continue;
+      if(chosen == nullptr)
+        chosen = &w;
+      if(!w.water.bodies.empty() || !w.water.sources.empty() || !w.water.sinks.empty()) {
+        chosen = &w;
+        break;
+        }
+      }
+    if(chosen != nullptr)
+      setActiveWorld(!chosen->worldFile.empty() ? chosen->worldFile : chosen->id);
+    }
+  }
+
+void HeadlessWorldAdapter::setGameTimeMs(uint64_t ms) noexcept {
+  currentTimeMs   = ms;
+  lastWaterStepMs_ = ms;
+  if(waterStepTask_ && simScheduler.active(waterStepTask_))
+    simScheduler.reschedule(waterStepTask_, currentTimeMs + 1);
+  }
+
+void HeadlessWorldAdapter::setWorldId(std::string id) {
+  if(registry.findWorld(id) != nullptr || registry.findWorldByFile(id) != nullptr) {
+    setActiveWorld(id);
+    currentWorldId = std::move(id);
+    } else {
+    currentWorldId = std::move(id);
+    activeWorldKey_ = canonicalWorldKey(registry, currentWorldId);
+    }
+  }
+
+void HeadlessWorldAdapter::hydrateWaterFromDef(const WorldWaterDef& def) {
+  std::vector<WaterVolumes::Body> bodies;
+  bodies.reserve(def.bodies.size());
+  for(const auto& src : def.bodies) {
+    WaterVolumes::Body dst;
+    dst.id = src.id;
+    switch(src.shape) {
+      case WaterBodyShape::Box:      dst.shape = WaterVolumes::Shape::Box; break;
+      case WaterBodyShape::Cylinder: dst.shape = WaterVolumes::Shape::Cylinder; break;
+      case WaterBodyShape::Sphere:   dst.shape = WaterVolumes::Shape::Sphere; break;
+      }
+    dst.center       = Tempest::Vec3(src.center.x, src.center.y, src.center.z);
+    dst.halfExtents  = Tempest::Vec3(src.halfExtents.x, src.halfExtents.y, src.halfExtents.z);
+    dst.radius       = src.radius;
+    dst.halfHeight   = src.halfHeight;
+    dst.level        = src.level;
+    dst.defaultLevel = src.defaultLevel;
+    dst.minLevel     = src.minLevel;
+    dst.maxLevel     = src.maxLevel;
+    dst.viscosity    = src.viscosity;
+    dst.recoveryRate = src.recoveryRate;
+    dst.flow         = Tempest::Vec3(src.flow.x, src.flow.y, src.flow.z);
+    dst.persistent   = src.persistent;
+    bodies.push_back(std::move(dst));
+    }
+  auto convertPorts = [](const std::vector<WaterPortDef>& in) {
+    std::vector<WaterVolumes::Port> out;
+    out.reserve(in.size());
+    for(const auto& src : in) {
+      WaterVolumes::Port dst;
+      dst.id         = src.id;
+      dst.bodyId     = src.bodyId;
+      dst.pos        = Tempest::Vec3(src.pos.x, src.pos.y, src.pos.z);
+      dst.radius     = src.radius;
+      dst.rate       = src.rate;
+      dst.flow       = Tempest::Vec3(src.flow.x, src.flow.y, src.flow.z);
+      dst.enabled    = src.enabled;
+      dst.persistent = src.persistent;
+      out.push_back(std::move(dst));
+      }
+    return out;
+    };
+  waterVolumes_.setBodiesAndPorts(std::move(bodies), convertPorts(def.sources), convertPorts(def.sinks));
+  lastWaterStepMs_ = currentTimeMs;
+  ensureWaterStepScheduled();
+  }
+
+void HeadlessWorldAdapter::ensureWaterStepScheduled() {
+  if(waterVolumes_.empty())
+    return;
+  if(!simScheduler.active(waterStepTask_))
+    waterStepTask_ = simScheduler.scheduleAtFast(currentTimeMs + 1, &HeadlessWorldAdapter::onWaterStepTask,
+                                                 this, nullptr, 0, 0);
+  }
+
+void HeadlessWorldAdapter::syncWaterToCurrentTime() const {
+  if(currentTimeMs > lastWaterStepMs_) {
+    const float dtSec = float(double(currentTimeMs - lastWaterStepMs_) * 0.001);
+    waterVolumes_.step(dtSec);
+    lastWaterStepMs_ = currentTimeMs;
+    }
+  }
+
+void HeadlessWorldAdapter::onWaterStepTask(void* ctx, void* /*arg0*/, uint64_t /*arg1*/) {
+  auto* self = static_cast<HeadlessWorldAdapter*>(ctx);
+  if(self == nullptr)
+    return;
+  self->syncWaterToCurrentTime();
+  if(!self->waterVolumes_.empty())
+    self->waterStepTask_ = self->simScheduler.scheduleAtFast(self->currentTimeMs + 1,
+                                                             &HeadlessWorldAdapter::onWaterStepTask,
+                                                             self, nullptr, 0, 0);
+  }
+
+bool HeadlessWorldAdapter::setWaterBodyOverrideLocal(std::string_view worldRef, const WaterBodyOverride& ov) {
+  const std::string key = canonicalWorldKey(registry, worldRef);
+  if(key.empty() || ov.id.empty())
+    return false;
+  if(ov.reset)
+    return resetWaterBodyOverrideLocal(key, ov.id);
+  if(!ov.persistent)
+    return clearWaterBodyOverrideLocal(key, ov.id);
+  auto& state = waterOverrides_[key];
+  for(auto& existing : state.bodies) {
+    if(existing.id == ov.id) {
+      existing.persistent = true;
+      if(ov.hasLevel)     { existing.hasLevel = true; existing.level = ov.level; }
+      if(ov.hasViscosity) { existing.hasViscosity = true; existing.viscosity = ov.viscosity; }
+      if(ov.hasFlow)      { existing.hasFlow = true; existing.flow = ov.flow; }
+      return true;
+      }
+    }
+  WaterBodyOverride copy = ov;
+  copy.reset      = false;
+  copy.persistent = true;
+  state.bodies.push_back(std::move(copy));
+  return true;
+  }
+
+bool HeadlessWorldAdapter::setWaterPortOverrideLocal(std::string_view worldRef, const WaterPortOverride& ov) {
+  const std::string key = canonicalWorldKey(registry, worldRef);
+  if(key.empty() || ov.id.empty())
+    return false;
+  if(!ov.persistent) {
+    auto it = waterOverrides_.find(key);
+    if(it == waterOverrides_.end())
+      return true;
+    auto& ports = it->second.ports;
+    ports.erase(std::remove_if(ports.begin(), ports.end(), [&](const WaterPortOverride& p) {
+      return p.id == ov.id && p.isSink == ov.isSink;
+      }), ports.end());
+    if(it->second.empty())
+      waterOverrides_.erase(it);
+    return true;
+    }
+  auto& state = waterOverrides_[key];
+  for(auto& existing : state.ports) {
+    if(existing.id == ov.id && existing.isSink == ov.isSink) {
+      existing.persistent = true;
+      if(ov.hasEnabled) { existing.hasEnabled = true; existing.enabled = ov.enabled; }
+      if(ov.hasRate)    { existing.hasRate = true; existing.rate = ov.rate; }
+      if(ov.hasFlow)    { existing.hasFlow = true; existing.flow = ov.flow; }
+      if(ov.hasRadius)  { existing.hasRadius = true; existing.radius = ov.radius; }
+      return true;
+      }
+    }
+  WaterPortOverride copy = ov;
+  copy.persistent = true;
+  state.ports.push_back(std::move(copy));
+  return true;
+  }
+
+bool HeadlessWorldAdapter::resetWaterBodyOverrideLocal(std::string_view worldRef, std::string_view bodyId) {
+  const std::string key = canonicalWorldKey(registry, worldRef);
+  if(key.empty() || bodyId.empty())
+    return false;
+  auto& state = waterOverrides_[key];
+  for(auto& existing : state.bodies) {
+    if(existing.id == bodyId) {
+      existing.hasLevel     = false;
+      existing.level        = 0.f;
+      existing.hasViscosity = false;
+      existing.viscosity    = 1.f;
+      existing.hasFlow      = false;
+      existing.flow         = Vec3f{};
+      existing.persistent   = false;
+      existing.reset        = true;
+      return true;
+      }
+    }
+  WaterBodyOverride tombstone;
+  tombstone.id    = std::string(bodyId);
+  tombstone.reset = true;
+  state.bodies.push_back(std::move(tombstone));
+  return true;
+  }
+
+bool HeadlessWorldAdapter::clearWaterBodyOverrideLocal(std::string_view worldRef, std::string_view bodyId) {
+  const std::string key = canonicalWorldKey(registry, worldRef);
+  if(key.empty() || bodyId.empty())
+    return false;
+  auto it = waterOverrides_.find(key);
+  if(it == waterOverrides_.end())
+    return true;
+  auto& bodies = it->second.bodies;
+  bodies.erase(std::remove_if(bodies.begin(), bodies.end(), [&](const WaterBodyOverride& b) {
+    return b.id == bodyId;
+    }), bodies.end());
+  if(it->second.empty())
+    waterOverrides_.erase(it);
+  return true;
+  }
+
+bool HeadlessWorldAdapter::setActiveWorld(std::string_view worldRef) {
+  const WorldDef* wdef = registry.findWorld(worldRef);
+  if(wdef == nullptr)
+    wdef = registry.findWorldByFile(worldRef);
+  if(wdef == nullptr)
+    return false;
+
+  const std::string nextWorldId = !wdef->worldFile.empty() ? wdef->worldFile : wdef->id;
+  const std::string nextKey     = canonicalWorldKey(registry, nextWorldId);
+  if(!activeWorldKey_.empty() && nextKey == activeWorldKey_) {
+    currentWorldId = nextWorldId;
+    return true;
+    }
+
+  syncWaterToCurrentTime();
+  if(!activeWorldKey_.empty()) {
+    auto outgoing = exportPersistentWaterStateFrom(waterVolumes_);
+    if(outgoing.empty()) {
+      parkedWorldWater_.erase(activeWorldKey_);
+      waterOverrides_.erase(activeWorldKey_);
+      } else {
+      parkedWorldWater_[activeWorldKey_] = std::make_pair(currentWorldId, outgoing);
+      waterOverrides_[activeWorldKey_]   = std::move(outgoing);
+      }
+    }
+
+  currentWorldId  = nextWorldId;
+  activeWorldKey_ = nextKey;
+
+  hydrateWaterFromDef(wdef->water);
+  if(auto parkedIt = parkedWorldWater_.find(activeWorldKey_); parkedIt != parkedWorldWater_.end()) {
+    applyWaterOverridesTo(waterVolumes_, parkedIt->second.second);
+    parkedWorldWater_.erase(parkedIt);
+    }
+  if(auto ovIt = waterOverrides_.find(activeWorldKey_); ovIt != waterOverrides_.end()) {
+    applyWaterOverridesTo(waterVolumes_, ovIt->second);
+    auto synced = exportPersistentWaterStateFrom(waterVolumes_);
+    if(synced.empty())
+      waterOverrides_.erase(ovIt);
+    else
+      ovIt->second = std::move(synced);
+    }
+  return true;
+  }
+
+void HeadlessWorldAdapter::saveWaterSnapshot(Serialize& fout) const {
+  syncWaterToCurrentTime();
+
+  auto writeWorldState = [&](std::string_view wName, const WaterOverrideState& st) {
+    if(st.empty())
+      return;
+    fout.setEntry("worlds/", wName, "/water-state");
+    fout.write(uint32_t(0x31545757u), uint16_t(1u), std::string(wName));
+    fout.write(uint32_t(st.bodies.size()));
+    for(const auto& b : st.bodies) {
+      fout.write(b.id, b.level, b.viscosity,
+                 Tempest::Vec3(b.flow.x, b.flow.y, b.flow.z), b.persistent);
+      }
+    fout.write(uint32_t(st.ports.size()));
+    for(const auto& p : st.ports) {
+      fout.write(p.id, uint8_t(p.isSink ? 1 : 0), p.enabled, p.rate,
+                 Tempest::Vec3(p.flow.x, p.flow.y, p.flow.z), p.radius, p.persistent);
+      }
+    };
+
+  const auto activeState = exportPersistentWaterStateFrom(waterVolumes_);
+  writeWorldState(currentWorldId, activeState);
+
+  for(const auto& [key, entry] : parkedWorldWater_) {
+    if(key != activeWorldKey_ && !entry.first.empty() && !entry.second.empty())
+      writeWorldState(entry.first, entry.second);
+    }
+
+  auto mergedOverrides = waterOverrides_;
+  if(!activeWorldKey_.empty()) {
+    if(activeState.empty())
+      mergedOverrides.erase(activeWorldKey_);
+    else
+      mergedOverrides[activeWorldKey_] = activeState;
+    }
+  if(!mergedOverrides.empty()) {
+    fout.setEntry("game/water-overrides");
+    fout.write(uint32_t(0x314F5747u), uint16_t(1u), uint32_t(mergedOverrides.size()));
+    for(const auto& [worldKey, state] : mergedOverrides) {
+      fout.write(worldKey, uint32_t(state.bodies.size()));
+      for(const auto& b : state.bodies) {
+        fout.write(b.id, b.hasLevel, b.level, b.hasViscosity, b.viscosity,
+                   b.hasFlow, Tempest::Vec3(b.flow.x, b.flow.y, b.flow.z),
+                   b.persistent, b.reset);
+        }
+      fout.write(uint32_t(state.ports.size()));
+      for(const auto& p : state.ports) {
+        fout.write(p.id, p.isSink, p.hasEnabled, p.enabled, p.hasRate, p.rate,
+                   p.hasFlow, Tempest::Vec3(p.flow.x, p.flow.y, p.flow.z),
+                   p.hasRadius, p.radius, p.persistent);
+        }
+      }
+    }
+  }
+
+bool HeadlessWorldAdapter::loadWaterSnapshot(Serialize& fin) {
+  waterOverrides_.clear();
+  parkedWorldWater_.clear();
+
+  if(const WorldDef* wdef = registry.findWorld(currentWorldId); wdef != nullptr)
+    hydrateWaterFromDef(wdef->water);
+  else if(const WorldDef* wdefFile = registry.findWorldByFile(currentWorldId); wdefFile != nullptr)
+    hydrateWaterFromDef(wdefFile->water);
+
+  constexpr size_t   kMaxWaterPortsPerWorld = kMaxWaterSourcesPerWorld + kMaxWaterSinksPerWorld;
+  constexpr size_t   kMaxAggWaterBodies     = 4096u;
+  constexpr size_t   kMaxAggWaterPorts      = 8192u;
+  constexpr size_t   kMaxWaterIdLen         = kMaxWaterIdLength;
+  constexpr uint64_t kMaxWaterEntryBytes    = 4ull * 1024ull * 1024ull;
+
+  auto readBoundedStr = [&](std::string& out, size_t maxLen) -> bool {
+    uint32_t sz = 0;
+    fin.read(sz);
+    if(size_t(sz) > maxLen || uint64_t(sz) > fin.remainingBytes())
+      return false;
+    out.resize(sz);
+    if(sz > 0)
+      fin.readBytes(&out[0], sz);
+    return true;
+    };
+
+  std::map<std::string, bool, std::less<>> knownWorlds;
+  for(const auto& [wid, wdef] : registry.worlds()) {
+    (void)wid;
+    if(const std::string k = canonicalWorldKey(registry, wdef.id); !k.empty())
+      knownWorlds.emplace(k, true);
+    }
+
+  size_t totalStateBodies = 0;
+  size_t totalStatePorts  = 0;
+  std::map<std::string, bool, std::less<>> seenStateWorlds;
+
+  auto readWorldStateEntry = [&](std::string_view entryName, std::string_view entryWorld,
+                                 std::string& outWorld, std::string& outKey, WaterOverrideState& outState) -> bool {
+    if(!fin.setEntry(entryName))
+      return true;
+    try {
+      if(fin.remainingBytes() > kMaxWaterEntryBytes)
+        return false;
+      uint32_t magic = 0;
+      uint16_t schema = 0;
+      fin.read(magic, schema);
+      if(magic != 0x31545757u || schema != 1u)
+        return false;
+      if(!readBoundedStr(outWorld, kMaxWaterIdLen))
+        return false;
+      const std::string_view worldRef = outWorld.empty() ? entryWorld : std::string_view(outWorld);
+      outKey = canonicalWorldKey(registry, worldRef);
+      if(outKey.empty() || knownWorlds.find(outKey) == knownWorlds.end() ||
+         !seenStateWorlds.emplace(outKey, true).second)
+        return false;
+
+      uint32_t bodyCount = 0;
+      fin.read(bodyCount);
+      if(size_t(bodyCount) > kMaxWaterBodiesPerWorld ||
+         size_t(bodyCount) > kMaxAggWaterBodies - totalStateBodies ||
+         uint64_t(bodyCount) * 25ull > fin.remainingBytes())
+        return false;
+      outState.bodies.reserve(bodyCount);
+      for(uint32_t i = 0; i < bodyCount; ++i) {
+        WaterBodyOverride b;
+        Tempest::Vec3 fl{};
+        if(!readBoundedStr(b.id, kMaxWaterIdLen) || b.id.empty())
+          return false;
+        fin.read(b.level, b.viscosity, fl, b.persistent);
+        b.hasLevel     = true;
+        b.hasViscosity = true;
+        b.hasFlow      = true;
+        b.flow         = Vec3f{fl.x, fl.y, fl.z};
+        outState.bodies.push_back(std::move(b));
+        }
+      totalStateBodies += bodyCount;
+
+      uint32_t portCount = 0;
+      fin.read(portCount);
+      if(size_t(portCount) > kMaxWaterPortsPerWorld ||
+         size_t(portCount) > kMaxAggWaterPorts - totalStatePorts ||
+         uint64_t(portCount) * 27ull > fin.remainingBytes())
+        return false;
+      outState.ports.reserve(portCount);
+      for(uint32_t i = 0; i < portCount; ++i) {
+        WaterPortOverride p;
+        uint8_t sinkFlag = 0;
+        Tempest::Vec3 fl{};
+        if(!readBoundedStr(p.id, kMaxWaterIdLen) || p.id.empty())
+          return false;
+        fin.read(sinkFlag, p.enabled, p.rate, fl, p.radius, p.persistent);
+        p.isSink     = (sinkFlag != 0);
+        p.hasEnabled = true;
+        p.hasRate    = true;
+        p.hasFlow    = true;
+        p.hasRadius  = true;
+        p.flow       = Vec3f{fl.x, fl.y, fl.z};
+        outState.ports.push_back(std::move(p));
+        }
+      totalStatePorts += portCount;
+      return true;
+      }
+    catch(...) {
+      return false;
+      }
+    };
+
+  const std::string activeKey = !activeWorldKey_.empty()
+      ? activeWorldKey_
+      : canonicalWorldKey(registry, currentWorldId);
+
+  for(const auto& entry : fin.entryNames()) {
+    constexpr std::string_view prefix = "worlds/";
+    constexpr std::string_view suffix = "/water-state";
+    if(entry.size() <= prefix.size() + suffix.size() ||
+       entry.compare(0, prefix.size(), prefix) != 0 ||
+       entry.compare(entry.size() - suffix.size(), suffix.size(), suffix) != 0)
+      continue;
+    const std::string_view entryWorld =
+        std::string_view(entry).substr(prefix.size(), entry.size() - prefix.size() - suffix.size());
+    std::string savedWorld;
+    std::string k;
+    WaterOverrideState st;
+    if(!readWorldStateEntry(entry, entryWorld, savedWorld, k, st))
+      return false;
+    if(savedWorld.empty())
+      savedWorld.assign(entryWorld);
+    if((!activeKey.empty() && k == activeKey) || savedWorld == currentWorldId) {
+      applyWaterOverridesTo(waterVolumes_, st);
+      } else if(!k.empty() && !st.empty()) {
+      parkedWorldWater_[k] = std::make_pair(std::move(savedWorld), std::move(st));
+      }
+    }
+
+  if(fin.setEntry("game/water-overrides")) {
+    try {
+      if(fin.remainingBytes() > kMaxWaterEntryBytes) {
+        waterOverrides_.clear();
+        return false;
+        }
+      uint32_t magic = 0;
+      uint16_t schema = 0;
+      uint32_t worldCount = 0;
+      fin.read(magic, schema, worldCount);
+      if(magic != 0x314F5747u || schema != 1u)
+        return false;
+      if(size_t(worldCount) > knownWorlds.size() ||
+         uint64_t(worldCount) * 12ull > fin.remainingBytes())
+        return false;
+      size_t totalOverrideBodies = 0;
+      size_t totalOverridePorts  = 0;
+      for(uint32_t wi = 0; wi < worldCount; ++wi) {
+        std::string worldKey;
+        if(!readBoundedStr(worldKey, kMaxWaterIdLen) || worldKey.empty()) {
+          waterOverrides_.clear();
+          return false;
+          }
+        if(knownWorlds.find(worldKey) == knownWorlds.end() ||
+           waterOverrides_.find(worldKey) != waterOverrides_.end()) {
+          waterOverrides_.clear();
+          return false;
+          }
+
+        uint32_t bodyCount = 0;
+        fin.read(bodyCount);
+        if(size_t(bodyCount) > kMaxWaterBodiesPerWorld ||
+           size_t(bodyCount) > kMaxAggWaterBodies - totalOverrideBodies ||
+           uint64_t(bodyCount) * 29ull > fin.remainingBytes()) {
+          waterOverrides_.clear();
+          return false;
+          }
+        WaterOverrideState state;
+        state.bodies.reserve(bodyCount);
+        for(uint32_t bi = 0; bi < bodyCount; ++bi) {
+          WaterBodyOverride b;
+          Tempest::Vec3 fl{};
+          if(!readBoundedStr(b.id, kMaxWaterIdLen) || b.id.empty()) {
+            waterOverrides_.clear();
+            return false;
+            }
+          fin.read(b.hasLevel, b.level, b.hasViscosity, b.viscosity,
+                   b.hasFlow, fl, b.persistent, b.reset);
+          b.flow = Vec3f{fl.x, fl.y, fl.z};
+          state.bodies.push_back(std::move(b));
+          }
+        totalOverrideBodies += bodyCount;
+
+        uint32_t portCount = 0;
+        fin.read(portCount);
+        if(size_t(portCount) > kMaxWaterPortsPerWorld ||
+           size_t(portCount) > kMaxAggWaterPorts - totalOverridePorts ||
+           uint64_t(portCount) * 31ull > fin.remainingBytes()) {
+          waterOverrides_.clear();
+          return false;
+          }
+        state.ports.reserve(portCount);
+        for(uint32_t pi = 0; pi < portCount; ++pi) {
+          WaterPortOverride p;
+          Tempest::Vec3 fl{};
+          if(!readBoundedStr(p.id, kMaxWaterIdLen) || p.id.empty()) {
+            waterOverrides_.clear();
+            return false;
+            }
+          fin.read(p.isSink, p.hasEnabled, p.enabled, p.hasRate, p.rate,
+                   p.hasFlow, fl, p.hasRadius, p.radius, p.persistent);
+          p.flow = Vec3f{fl.x, fl.y, fl.z};
+          state.ports.push_back(std::move(p));
+          }
+        totalOverridePorts += portCount;
+
+        if(!state.empty())
+          waterOverrides_.emplace(std::move(worldKey), std::move(state));
+        }
+      }
+    catch(...) {
+      waterOverrides_.clear();
+      return false;
+      }
+    }
+
+  if(!activeKey.empty()) {
+    if(auto ovIt = waterOverrides_.find(activeKey); ovIt != waterOverrides_.end()) {
+      applyWaterOverridesTo(waterVolumes_, ovIt->second);
+      auto synced = exportPersistentWaterStateFrom(waterVolumes_);
+      if(synced.empty())
+        waterOverrides_.erase(ovIt);
+      else
+        ovIt->second = std::move(synced);
+      }
+    }
+  return true;
+  }
+
+WaterQuerySample HeadlessWorldAdapter::waterAt(float xCm, float yCm, float zCm) const {
+  syncWaterToCurrentTime();
+  WaterQuerySample out;
+  if(!std::isfinite(xCm) || !std::isfinite(yCm) || !std::isfinite(zCm))
+    return out;
+  const auto vol = waterVolumes_.sample(Tempest::Vec3(xCm, yCm, zCm));
+  if(!vol.insideHoriz)
+    return out;
+  out.submerged   = vol.submerged;
+  out.hasSurfaceY = true;
+  out.surfaceY    = vol.surfaceY;
+  out.depth       = vol.depth;
+  out.flow        = Vec3f{vol.flowCmS.x, vol.flowCmS.y, vol.flowCmS.z};
+  out.viscosity   = vol.viscosity;
+  out.bodyId      = std::string(waterVolumes_.bodyIdAt(vol.bodyIndex));
+  return out;
+  }
+
+std::optional<WaterBodyState> HeadlessWorldAdapter::waterBody(std::string_view bodyId) const {
+  syncWaterToCurrentTime();
+  if(const auto* b = waterVolumes_.findBody(bodyId))
+    return toBodyState(*b);
+  return std::nullopt;
+  }
+
+std::optional<WaterPortState> HeadlessWorldAdapter::waterSource(std::string_view sourceId) const {
+  syncWaterToCurrentTime();
+  if(const auto* p = waterVolumes_.findSource(sourceId))
+    return toPortState(*p);
+  return std::nullopt;
+  }
+
+std::optional<WaterPortState> HeadlessWorldAdapter::waterSink(std::string_view sinkId) const {
+  syncWaterToCurrentTime();
+  if(const auto* p = waterVolumes_.findSink(sinkId))
+    return toPortState(*p);
+  return std::nullopt;
+  }
+
+bool HeadlessWorldAdapter::validateWaterOp(const TxWaterOp& op, const ContentRegistry& reg,
+                                           std::string& error) const {
+  syncWaterToCurrentTime();
+  return validateWaterOpCommon(&waterVolumes_, reg, currentWorldId, activeWorldKey_, {}, std::nullopt, op, error);
+  }
+
+bool HeadlessWorldAdapter::applyWaterOp(const TxWaterOp& op, const ContentRegistry& reg,
+                                        std::string& error) {
+  syncWaterToCurrentTime();
+  const bool ok = applyWaterOpCommon(
+      &waterVolumes_, reg, currentWorldId, activeWorldKey_, {}, std::nullopt, currentWorldId, op,
+      [&](std::string_view w, const WaterBodyOverride& ov) { setWaterBodyOverrideLocal(w, ov); },
+      [&](std::string_view w, const WaterPortOverride& ov) { setWaterPortOverrideLocal(w, ov); },
+      [&](std::string_view w, std::string_view id) { resetWaterBodyOverrideLocal(w, id); },
+      [&](std::string_view w, std::string_view id) { clearWaterBodyOverrideLocal(w, id); },
+      error);
+  if(ok)
+    ensureWaterStepScheduled();
+  return ok;
+  }
+
+WaterRollbackSnapshot HeadlessWorldAdapter::snapshotWaterState() const {
+  syncWaterToCurrentTime();
+  WaterRollbackSnapshot snap;
+  snapshotVolumesToRollback(waterVolumes_, snap);
+  snap.overrides = waterOverrides_;
+  for(const auto& [k, entry] : parkedWorldWater_) {
+    if(!entry.second.empty())
+      snap.parked[k] = entry.second;
+    }
+  return snap;
+  }
+
+void HeadlessWorldAdapter::restoreWaterState(const WaterRollbackSnapshot& snapshot) {
+  if(!snapshot.valid)
+    return;
+  restoreVolumesFromRollback(waterVolumes_, snapshot);
+  waterOverrides_ = snapshot.overrides;
+  for(auto it = parkedWorldWater_.begin(); it != parkedWorldWater_.end(); ) {
+    auto sIt = snapshot.parked.find(it->first);
+    if(sIt == snapshot.parked.end())
+      it = parkedWorldWater_.erase(it);
+    else {
+      it->second.second = sIt->second;
+      ++it;
+      }
+    }
   }
 
 EntityId HeadlessWorldAdapter::addActor(std::string name, bool isHero) {

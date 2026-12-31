@@ -732,6 +732,290 @@ bool applyWorldPath(WorldDef& w, const std::vector<PathSeg>& segs, std::string_v
         return false;
         });
     }
+  if(k == "water") {
+    auto patchFiniteVec3 = [](Vec3f& vec, const std::vector<PathSeg>& s, size_t idx,
+                              const rapidjson::Value& v, std::string_view fp, std::string& err) {
+      if(!patchVec3Path(vec, s, idx, v, fp, err))
+        return false;
+      if(!std::isfinite(vec.x) || !std::isfinite(vec.y) || !std::isfinite(vec.z)) {
+        err = std::string(fp) + ": must be finite";
+        return false;
+        }
+      return true;
+      };
+    auto patchBoundedFlow = [&](Vec3f& vec, const std::vector<PathSeg>& s, size_t idx,
+                                const rapidjson::Value& v, std::string_view fp, std::string& err) {
+      if(!patchFiniteVec3(vec, s, idx, v, fp, err))
+        return false;
+      if(std::abs(vec.x) > kMaxWaterFlowCmS ||
+         std::abs(vec.y) > kMaxWaterFlowCmS ||
+         std::abs(vec.z) > kMaxWaterFlowCmS) {
+        err = std::string(fp) + ": components must have |v| <= 100000";
+        return false;
+        }
+      return true;
+      };
+    auto patchBoundedCoordVec3 = [&](Vec3f& vec, const std::vector<PathSeg>& s, size_t idx,
+                                    const rapidjson::Value& v, std::string_view fp, std::string& err) {
+      if(!patchFiniteVec3(vec, s, idx, v, fp, err))
+        return false;
+      if(std::abs(vec.x) > kMaxWaterCoordCm ||
+         std::abs(vec.y) > kMaxWaterCoordCm ||
+         std::abs(vec.z) > kMaxWaterCoordCm) {
+        err = std::string(fp) + ": components must have |v| <= 1000000";
+        return false;
+        }
+      return true;
+      };
+    auto patchPortList = [&](std::vector<WaterPortDef>& ports, size_t maxCount) -> bool {
+      if(segs.size() == 2) {
+        if(op == "array_add" && ports.size() >= maxCount) {
+          error = std::string(fullPath) + ": exceeds maximum count (" + std::to_string(maxCount) + ")";
+          return false;
+          }
+        if((op == "set" || op == "merge") && val.IsArray() && val.Size() > maxCount) {
+          error = std::string(fullPath) + ": exceeds maximum count (" + std::to_string(maxCount) + ")";
+          return false;
+          }
+        }
+      return patchStructVector(
+        ports, segs, 2, op, val, fullPath, error,
+        [](const rapidjson::Value& obj, WaterPortDef& p, std::string_view fp, std::string& err) {
+          return detail::parseWaterPortDef(&obj, p, fp, {}, err);
+          },
+        [](const WaterPortDef& p) { return p.id; },
+        [&](WaterPortDef& p, const std::vector<PathSeg>& s, size_t idx, std::string_view,
+            const rapidjson::Value& v, std::string_view fp, std::string& err) {
+          if(s[idx].index.has_value()) { err = "Invalid water port field path '" + std::string(fp) + "'"; return false; }
+          const std::string& fk = s[idx].key;
+          if(fk == "pos")  return patchBoundedCoordVec3(p.pos, s, idx + 1, v, fp, err);
+          if(fk == "flow") return patchBoundedFlow(p.flow, s, idx + 1, v, fp, err);
+          if(idx + 1 != s.size()) { err = "Invalid water port field path '" + std::string(fp) + "'"; return false; }
+          if(fk == "id") {
+            if(!expectString(v, p.id, fp, err)) return false;
+            if(!detail::isValidWaterId(p.id)) { err = std::string(fp) + ": invalid water port id '" + p.id + "'"; return false; }
+            return true;
+            }
+          if(fk == "body_id") {
+            if(!expectString(v, p.bodyId, fp, err)) return false;
+            if(p.bodyId.empty()) { err = std::string(fp) + ": must be a non-empty string"; return false; }
+            if(p.bodyId.size() > kMaxWaterIdLength) { err = std::string(fp) + ": exceeds maximum length (" + std::to_string(kMaxWaterIdLength) + ")"; return false; }
+            return true;
+            }
+          if(fk == "radius") {
+            if(!expectFloat(v, p.radius, fp, err)) return false;
+            if(!(p.radius > 0.f) || p.radius > kMaxWaterCoordCm) {
+              err = std::string(fp) + (p.radius > kMaxWaterCoordCm ? ": must be <= 1000000" : ": must be > 0");
+              return false;
+              }
+            return true;
+            }
+          if(fk == "rate") {
+            if(!expectFloat(v, p.rate, fp, err)) return false;
+            if(!(p.rate >= 0.f) || p.rate > kMaxWaterRateCmS) {
+              err = std::string(fp) + (p.rate > kMaxWaterRateCmS ? ": must be <= 100000" : ": must be >= 0");
+              return false;
+              }
+            return true;
+            }
+          if(fk == "enabled")    return expectBool(v, p.enabled, fp, err);
+          if(fk == "persistent") return expectBool(v, p.persistent, fp, err);
+          err = "Unsupported water port field '" + fk + "' in '" + std::string(fp) + "'";
+          return false;
+          });
+      };
+    auto patchBodies = [&](std::vector<WaterBodyDef>& bodies) -> bool {
+      if(segs.size() == 2) {
+        if(op == "array_add" && bodies.size() >= kMaxWaterBodiesPerWorld) {
+          error = std::string(fullPath) + ": exceeds maximum count (" + std::to_string(kMaxWaterBodiesPerWorld) + ")";
+          return false;
+          }
+        if((op == "set" || op == "merge") && val.IsArray() && val.Size() > kMaxWaterBodiesPerWorld) {
+          error = std::string(fullPath) + ": exceeds maximum count (" + std::to_string(kMaxWaterBodiesPerWorld) + ")";
+          return false;
+          }
+        }
+      return patchStructVector(
+        bodies, segs, 2, op, val, fullPath, error,
+        [](const rapidjson::Value& obj, WaterBodyDef& b, std::string_view fp, std::string& err) {
+          return detail::parseWaterBodyDef(&obj, b, fp, {}, err);
+          },
+        [](const WaterBodyDef& b) { return b.id; },
+        [&](WaterBodyDef& b, const std::vector<PathSeg>& s, size_t idx, std::string_view,
+            const rapidjson::Value& v, std::string_view fp, std::string& err) {
+          if(s[idx].index.has_value()) { err = "Invalid water body field path '" + std::string(fp) + "'"; return false; }
+          const std::string& fk = s[idx].key;
+          if(fk == "center") return patchBoundedCoordVec3(b.center, s, idx + 1, v, fp, err);
+          if(fk == "flow")   return patchBoundedFlow(b.flow, s, idx + 1, v, fp, err);
+          if(fk == "half_extents") {
+            if(!patchFiniteVec3(b.halfExtents, s, idx + 1, v, fp, err))
+              return false;
+            if(!(b.halfExtents.x > 0.f && b.halfExtents.y > 0.f && b.halfExtents.z > 0.f)) {
+              err = std::string(fp) + ": components must be > 0";
+              return false;
+              }
+            if(b.halfExtents.x > kMaxWaterCoordCm ||
+               b.halfExtents.y > kMaxWaterCoordCm ||
+               b.halfExtents.z > kMaxWaterCoordCm) {
+              err = std::string(fp) + ": components must be <= 1000000";
+              return false;
+              }
+            b.hasHalfExtents = true;
+            return true;
+            }
+          if(idx + 1 != s.size()) { err = "Invalid water body field path '" + std::string(fp) + "'"; return false; }
+          if(fk == "id") {
+            if(!expectString(v, b.id, fp, err)) return false;
+            if(!detail::isValidWaterId(b.id)) { err = std::string(fp) + ": invalid water body id '" + b.id + "'"; return false; }
+            return true;
+            }
+          if(fk == "shape") {
+            std::string rawShape;
+            if(!expectString(v, rawShape, fp, err)) return false;
+            if(!detail::parseWaterBodyShape(rawShape, b.shape)) {
+              err = std::string(fp) + ": unknown water body shape '" + rawShape + "'";
+              return false;
+              }
+            return true;
+            }
+          if(fk == "radius") {
+            if(!expectFloat(v, b.radius, fp, err)) return false;
+            if(!(b.radius > 0.f) || b.radius > kMaxWaterCoordCm) {
+              err = std::string(fp) + (b.radius > kMaxWaterCoordCm ? ": must be <= 1000000" : ": must be > 0");
+              return false;
+              }
+            b.hasRadius = true;
+            return true;
+            }
+          if(fk == "half_height") {
+            if(!expectFloat(v, b.halfHeight, fp, err)) return false;
+            if(!(b.halfHeight > 0.f) || b.halfHeight > kMaxWaterCoordCm) {
+              err = std::string(fp) + (b.halfHeight > kMaxWaterCoordCm ? ": must be <= 1000000" : ": must be > 0");
+              return false;
+              }
+            b.hasHalfHeight = true;
+            return true;
+            }
+          if(fk == "default_level") {
+            if(!expectFloat(v, b.defaultLevel, fp, err)) return false;
+            if(!std::isfinite(b.defaultLevel) || std::abs(b.defaultLevel) > kMaxWaterCoordCm) {
+              err = std::string(fp) + ": must be finite and have |v| <= 1000000";
+              return false;
+              }
+            b.hasDefaultLevel = true;
+            return true;
+            }
+          if(fk == "level") {
+            if(!expectFloat(v, b.level, fp, err)) return false;
+            if(!std::isfinite(b.level) || std::abs(b.level) > kMaxWaterCoordCm) {
+              err = std::string(fp) + ": must be finite and have |v| <= 1000000";
+              return false;
+              }
+            b.hasLevel = true;
+            return true;
+            }
+          if(fk == "min_level") {
+            if(!expectFloat(v, b.minLevel, fp, err)) return false;
+            if(!std::isfinite(b.minLevel) || std::abs(b.minLevel) > kMaxWaterCoordCm) {
+              err = std::string(fp) + ": must be finite and have |v| <= 1000000";
+              return false;
+              }
+            b.hasMinLevel = true;
+            return true;
+            }
+          if(fk == "max_level") {
+            if(!expectFloat(v, b.maxLevel, fp, err)) return false;
+            if(!std::isfinite(b.maxLevel) || std::abs(b.maxLevel) > kMaxWaterCoordCm) {
+              err = std::string(fp) + ": must be finite and have |v| <= 1000000";
+              return false;
+              }
+            b.hasMaxLevel = true;
+            return true;
+            }
+          if(fk == "viscosity") {
+            if(!expectFloat(v, b.viscosity, fp, err)) return false;
+            if(!(b.viscosity >= 0.f) || b.viscosity > kMaxWaterViscosity) {
+              err = std::string(fp) + (b.viscosity > kMaxWaterViscosity ? ": must be <= 10000" : ": must be >= 0");
+              return false;
+              }
+            return true;
+            }
+          if(fk == "recovery_rate") {
+            if(!expectFloat(v, b.recoveryRate, fp, err)) return false;
+            if(!(b.recoveryRate >= 0.f) || b.recoveryRate > kMaxWaterRateCmS) {
+              err = std::string(fp) + (b.recoveryRate > kMaxWaterRateCmS ? ": must be <= 100000" : ": must be >= 0");
+              return false;
+              }
+            return true;
+            }
+          if(fk == "persistent") return expectBool(v, b.persistent, fp, err);
+          err = "Unsupported water body field '" + fk + "' in '" + std::string(fp) + "'";
+          return false;
+          });
+      };
+
+    if(segs.size() == 1) {
+      if(!val.IsObject()) {
+        error = std::string(fullPath) + ": must be an object";
+        return false;
+        }
+      WorldWaterDef next = (op == "merge") ? w.water : WorldWaterDef{};
+      if(auto it = val.FindMember("bodies"); it != val.MemberEnd()) {
+        if(!it->value.IsArray()) { error = std::string(fullPath) + ".bodies: must be an array"; return false; }
+        if(it->value.Size() > kMaxWaterBodiesPerWorld) {
+          error = std::string(fullPath) + ".bodies: exceeds maximum count (" + std::to_string(kMaxWaterBodiesPerWorld) + ")";
+          return false;
+          }
+        next.bodies.clear();
+        next.bodies.reserve(it->value.Size());
+        for(rapidjson::SizeType i = 0; i < it->value.Size(); ++i) {
+          WaterBodyDef b{};
+          if(!detail::parseWaterBodyDef(&it->value[i], b, std::string(fullPath) + ".bodies[" + std::to_string(i) + "]", {}, error))
+            return false;
+          next.bodies.push_back(std::move(b));
+          }
+        }
+      if(auto it = val.FindMember("sources"); it != val.MemberEnd()) {
+        if(!it->value.IsArray()) { error = std::string(fullPath) + ".sources: must be an array"; return false; }
+        if(it->value.Size() > kMaxWaterSourcesPerWorld) {
+          error = std::string(fullPath) + ".sources: exceeds maximum count (" + std::to_string(kMaxWaterSourcesPerWorld) + ")";
+          return false;
+          }
+        next.sources.clear();
+        next.sources.reserve(it->value.Size());
+        for(rapidjson::SizeType i = 0; i < it->value.Size(); ++i) {
+          WaterPortDef p{};
+          if(!detail::parseWaterPortDef(&it->value[i], p, std::string(fullPath) + ".sources[" + std::to_string(i) + "]", {}, error))
+            return false;
+          next.sources.push_back(std::move(p));
+          }
+        }
+      if(auto it = val.FindMember("sinks"); it != val.MemberEnd()) {
+        if(!it->value.IsArray()) { error = std::string(fullPath) + ".sinks: must be an array"; return false; }
+        if(it->value.Size() > kMaxWaterSinksPerWorld) {
+          error = std::string(fullPath) + ".sinks: exceeds maximum count (" + std::to_string(kMaxWaterSinksPerWorld) + ")";
+          return false;
+          }
+        next.sinks.clear();
+        next.sinks.reserve(it->value.Size());
+        for(rapidjson::SizeType i = 0; i < it->value.Size(); ++i) {
+          WaterPortDef p{};
+          if(!detail::parseWaterPortDef(&it->value[i], p, std::string(fullPath) + ".sinks[" + std::to_string(i) + "]", {}, error))
+            return false;
+          next.sinks.push_back(std::move(p));
+          }
+        }
+      w.water = std::move(next);
+      return true;
+      }
+    if(!segs[1].index.has_value()) {
+      if(segs[1].key == "bodies")  return patchBodies(w.water.bodies);
+      if(segs[1].key == "sources") return patchPortList(w.water.sources, kMaxWaterSourcesPerWorld);
+      if(segs[1].key == "sinks")   return patchPortList(w.water.sinks, kMaxWaterSinksPerWorld);
+      }
+    error = "Unsupported world water patch field '" + std::string(fullPath) + "'";
+    return false;
+    }
   error = "Unsupported world patch field '" + std::string(fullPath) + "'";
   return false;
   }
@@ -1908,7 +2192,8 @@ bool shouldExpandMergeSubObject(std::string_view topKey, const rapidjson::Value&
          topKey == "modifiers" || topKey == "hooks" ||
          topKey == "text" || topKey == "default_props" || topKey == "default_props.custom" ||
          topKey == "armor_set" || topKey == "item_set" || topKey == "document" ||
-         topKey == "map_preset" || topKey == "summon" || topKey == "collision";
+         topKey == "map_preset" || topKey == "summon" || topKey == "collision" ||
+         topKey == "water";
   }
 
 std::string normalizeDomainName(std::string_view raw) {
@@ -1930,7 +2215,9 @@ bool isValidDomainName(std::string_view d) {
 } // namespace
 
 bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_view jsonText,
-                                       std::vector<std::string>& warnings, std::string& error) {
+                                       std::vector<std::string>& warnings, std::string& error,
+                                       std::string_view filePath) {
+  const bool ok = [&]() -> bool {
   if(frozen) {
     error = "ContentRegistry is frozen; cannot apply patches";
     return false;
@@ -2392,6 +2679,10 @@ bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_vie
     }
 
   return true;
+  }();
+  if(!ok && !filePath.empty() && !error.empty() && error.rfind(filePath, 0) != 0)
+    error = std::string(filePath) + ": " + error;
+  return ok;
   }
 
 } // namespace modkit

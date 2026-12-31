@@ -61,3 +61,25 @@ The resource index covers the original base inventory, the videos and the aggreg
 A full package must supply every selected payload, index, locale, definition input and required extension, including any external targets omitted from a synthetic example. Include separately selected media when claiming coverage of those families. A source inventory, digest or pointer to an installation cannot replace the bytes. Record unsupported and missing inputs explicitly.
 
 On a clean worker with only the package and matching offline tools, verify digests and resolve all references. Recreate the native projection where applicable, world pages and packed meshes into an empty output directory. Compare stable keys, placements, resource and locale bindings, and counts with the same profile's baseline. Repeat after discarding derived outputs without modifying the package. This is the acceptance test for a full importer. Passing the standalone manifest check alone establishes only the checks documented in the [contract](README.md).
+
+## Gothic I diagnostic index
+
+The [optional audit](../../docs/asset-migration-converter.md#gothic-i-coverage-audit)
+keeps the sample package separate. Its sibling `base/catalog.jsonl` contains UTF-8 objects.
+Every row has a kind and source. A loss carries a reason. A record carries a unique local key,
+a relative path (empty for inline metadata), ordered links and a data object. Shared SDK
+payloads use the same path for multiple records. Program symbols retain their index and, for
+code, guarded effects and returns. Placements can carry lens flare and camera controller metadata.
+The root audit supplies game, edition, language, counts, hashes and loss details. Keys only
+resolve within that audit. This index has no ready-package consumer.
+
+- A placement with `lensFlareIndex` also links to the flare archive. The zero-based index
+  selects a matching name in `data.presets`. Each preset preserves the ordered textures,
+  types and numeric parameters. An absent upper range stays absent.
+- `fallbackTexture` identifies the verified default texture used by a material when its
+  original request is missing. Keep the requested name and the loss as well.
+- `outputLocation` records carry a script path, one-based line and byte offset plus an
+  output block reference. The selected dialogue library supplies the text.
+- The splash screen uses an uncompressed bottom-up BGR24 TGA. `ancillary` records only
+  describe source-control metadata, an empty marker and an executable patch by role,
+  length and SHA-256. The converter never applies patches to the game.

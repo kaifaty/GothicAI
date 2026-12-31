@@ -5582,7 +5582,7 @@
       "issue": 2947,
       "version": "regional-52",
       "decision": "accepted",
-      "scope": "Technical staging baseline only. Keep the 12 inventory exclusions and the five original snow slopes pending #3140.",
+      "scope": "Staging only. Retain the 12 exclusions, original snow (#3140), current canyon (#3141) and original Akil geometry and repeating layout (#3236, #3138).",
       "installed": false,
       "published": false,
       "materials_index_sha256": "54cdb45b4d59877220da33018e8994515b90492664bac3cc432748432d63c706",

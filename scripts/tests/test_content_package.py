@@ -197,3 +197,149 @@ if __name__ == "__main__":
 
     with TemporaryDirectory() as directory:
         check_providers(Path(sys.argv[1]).resolve(), Path(directory).resolve())
+
+def test_gothic1_offline_audit(tmp_path, monkeypatch):
+    import runpy
+
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    audit_module = runpy.run_path(str(CONTENT.parents[1] / "converters/gothic1/full.py"))
+    select = audit_module["select"]
+
+    def row(kind, key, *links, path="", **data):
+        return dict(kind=kind, source="fixture", key=key, links=links, path=path, data=data)
+
+    entries = [
+        row("world", "world:CAMP.ZEN"),
+        row("waypoint", "waypoint:CAMP.ZEN/GATE"),
+        row("rule", "script:STARTUP_CAMP", "script:HELPER", "waypoint:CAMP.ZEN/GATE",
+            events=[dict(call="HELPER"), dict(call="WLD_INSERTNPC", routinePoint="waypoint:CAMP.ZEN/GATE")]),
+        row("rule", "script:HELPER", "script:STARTUP_CAMP", events=[dict(call="STARTUP_CAMP")]),
+        row("rule", "script:STARTUP_TEST"), row("routine", "script:RTN_WALK"),
+        row("item", "coat", "parent", "weight", prototype="parent"),
+        row("script", "parent", "shape", events=[dict(visualField="VISUAL", resource="shape")]),
+        row("item", "hat", "parent", "cap", prototype="parent",
+            events=[dict(visualField="VISUAL", resource="cap")]),
+        row("mesh", "cap"), row("mesh", "shape", "fabric"),
+        row("zen", "zen:LENSFLARE.ZEN", presets=[{"name": "spark"}]),
+        row("placement", "lamp", "zen:LENSFLARE.ZEN", lensFlare="Spark", lensFlareIndex=0),
+        row("ou", "ou:test"), row("outputLocation", "site", "ou:test", script="test.d", line=3, offset=24),
+        row("material", "fabric", "wool", fallbackTexture="wool"), row("texture", "wool", path="absent"),
+        row("constant", "weight"), row("animation", "walk", "rig", "step"), row("model", "rig"),
+        row("animationEvent", "step", "walk"),
+        row("quest", "delivery", "offer"), row("dialogue", "offer", "giver", "effect"),
+        row("npc", "giver", "unrelated"), row("rule", "effect", "line", "coat", "prior"),
+        row("quest", "prior", "unrelated"),
+        row("ou", "line", "voice"), row("speech", "voice"), row("quest", "unrelated"),
+        row("animation", "orphan", "unknown"), row("model", "bad", binary="missing.bin"),
+        dict(kind="category", source="video", reason="no input"),
+    ]
+    catalog = tmp_path / "catalog.jsonl"
+    catalog.write_text("".join(json.dumps(r) + "\n" for r in entries))
+    rows, report = audit_module["audit"](tmp_path, {})
+    assert report["counts"]["video"] == dict(found=0, written=0, reread=0)
+    assert report["counts"]["model"] == dict(found=2, written=2, reread=1)
+    assert {e["source"] for e in report["losses"]} == {"wool", "orphan", "bad", "video"}
+
+    missing = [dict(kind="script_binding", source="script:" + source, reason="unresolved waypoint: POST")
+               for source in ("HELPER", "STARTUP_TEST", "RTN_WALK", "ABSENT")]
+    missing.extend([dict(kind="script_binding", source="script:HELPER", reason="missing resource: BELL.WAV")] * 2)
+    assert audit_module["binding_summary"](rows, missing) == {
+        ".WAV": dict(requests=2, distinct=1),
+        "unknownSource": dict(requests=1, distinct=1),
+        "routine": dict(requests=1, distinct=1),
+        "worldStartup": dict(requests=1, distinct=1),
+        "outsideStartupGraph": dict(requests=1, distinct=1),
+    }
+
+    trace = dict.fromkeys(("failure", "broken", "progress", "firstRead", "repeatRead"), [])
+    trace.update(unlock=[dict(symbol="BELL", file="BELL.WAV")],
+                 placements=[dict(placement="yard", sound="WIND")])
+    audio = [dict(kind="script_binding", source="script:SFX.DAT/" + name,
+                  reason="missing resource: " + name + ".WAV") for name in ("BELL", "WIND", "RAIN", "WIND_A1", "WIND_A2", "WIND_A4")]
+    voice = "script:SVM_7"
+    rows[voice] = row("script", voice, **{"class": "C_SVM"}, events=[
+        dict(target="C_SVM.HELLO", when="1", value='"Greeting"')])
+    rows["ou:GREETING"] = row("ou", "ou:GREETING", "sound:WELCOME.WAV")
+    rows["sound:WELCOME.WAV"] = row("speech", "sound:WELCOME.WAV")
+    rows["script:GUARD"] = row("npc", "script:GUARD", events=[
+        dict(target="C_NPC.VOICE", value="7"),
+        dict(call="B_SAY", args=["self", "other", '"$Bye"'], pc=12)])
+    audio.append(dict(kind="script_binding", source="script:SFX.DAT/SVM_7_BYE",
+                      reason="missing resource: SVM_7_BYE.WAV"))
+    result = audit_module["resource_usage"](tmp_path, rows, audio, trace)
+    table = result["voiceTables"][voice]
+    assert table["linkedToSound"] == 1 and table["npcs"] == ["script:GUARD"]
+    assert table["candidates"]["SVM_7_BYE.WAV"] == dict(
+        field=False, output=False, literalSites=[dict(script="script:GUARD", pc=12, token="$Bye")])
+    usage = result["files"]
+    assert not usage["SVM_7_BYE.WAV"]["calls"] and not usage["SVM_7_BYE.WAV"]["references"]
+    assert usage["BELL.WAV"]["calls"] == [dict(case="unlock", source="script:SFX.DAT/BELL")]
+    assert not usage["WIND.WAV"]["calls"] and usage["WIND.WAV"]["references"] == trace["placements"]
+    assert usage["WIND_A1.WAV"]["references"] == [dict(trace["placements"][0], variantOf="script:SFX.DAT/WIND")]
+    assert usage["WIND_A2.WAV"]["references"] == usage["WIND_A1.WAV"]["references"]
+    assert not usage["WIND_A4.WAV"]["references"]
+    assert not usage["RAIN.WAV"]["calls"] and not usage["RAIN.WAV"]["references"]
+    with pytest.raises(ValueError, match="unaccounted sound"):
+        audit_module["resource_usage"](tmp_path, rows, audio[1:], trace)
+
+    failures = audit_module["client_failures"]
+    rows["script:CAMP"] = row("rule", "script:CAMP", events=[
+        dict(pc=pc, call="WLD_INSERTNPC", args=[npc, '"POST"']) for pc, npc in
+        ((7, "GUARD"), (9, "GUARD"), (11, "TRADER"))])
+    rows["script:SPARK"] = row("effect", "script:SPARK", events=[
+        dict(pc=23, target="C_PARTICLEFX.SHPMESH_S", value='"Orb.3ds"')])
+    losses = [dict(kind="script_binding", source="script:CAMP", reason="unresolved waypoint: POST")] * 2
+    losses.append(dict(kind="script_binding", source="script:SPARK", reason="missing resource: ORB.MRM"))
+    warning = "-3- 00:01 Warn:  0 U: SPAWN: Spawnpoint POST not found. Npc GUARD cannot be spawned. .... <oSpawn.cpp,#1>"
+    mesh = "-3- 00:02 Warn:  0 D: z3d(zCMesh::Load): Could not load Mesh: orb.3DS .... <zMesh.cpp,#2>"
+    client = failures(rows, losses, [warning, "info POST", warning, mesh, mesh.replace("orb", "other")])
+    assert client["spawns"] == [dict(point="POST", npc="GUARD", lines=[1, 3],
+                                     sites=[dict(script="script:CAMP", pc=i) for i in (7, 9)])]
+    assert client["meshes"][0]["sites"] == [dict(script="script:SPARK", pc=23, resource="ORB.MRM")]
+    assert not client["meshes"][1]["sites"]
+    progressive = "-3- 00:01 Warn: 0 D: zProgMeshProto(::Load): Could not load Mesh: Cam.3DS .... <zProgMeshProto.cpp,#2>"
+    wave = "-3- 00:02 Warn: 0 C: zSndMSS.h(zCWaveData::zCWaveData): Wave not found: Wind.wav .... <zSndMSS.cpp,#3>"
+    model = "-2- 00:03 Fault: 0 D: zModel(zCModelProto::LoadModelScript): MDS not found: Run.mds .... <zModelProto.cpp,#4>"
+    texture = "-3- 00:04 Warn: 0 D: Texture not found 'Fog.tga', using default-texture .... <zTexture.cpp,#6>"
+    segment = ("-3- 00:05 Warn: 0 C: zCMusicSys_DirectMusic :: LoadThemeByScript(): "
+               "could not load segment: Day.sgt, using default segment .... <zMusic_DM.cpp,#5>")
+    rows["script:TOOL"] = row("item", "script:TOOL", events=[dict(pc=9, target="C_ITEM.VISUAL", value='"CAM.3DS"')])
+    rows["script:SFX.DAT/WIND"] = row("script", "script:SFX.DAT/WIND")
+    bindings = [audio[1], dict(kind="script_binding", source="script:TOOL", reason="missing resource: CAM.MRM"),
+                dict(kind="script_binding", source="script:CAMP", reason="missing resource: RUN.MDS"),
+                dict(kind="script_binding", source="script:SPARK", reason="missing resource: FOG.TGA"),
+                dict(kind="script_binding", source="script:CAMP", reason="missing resource: DAY.SGT")]
+    observed = failures(rows, bindings, [wave, progressive, wave.upper(), wave.replace("Wind", "Other"), model, texture, segment])
+    assert observed["waves"] == [dict(file="WIND.WAV", lines=[1, 3], sources=["script:SFX.DAT/WIND"]),
+                                 dict(file="OTHER.WAV", lines=[4], sources=[])]
+    assert observed["meshes"][0]["sites"] == [dict(script="script:TOOL", pc=9, resource="CAM.MRM")]
+    assert observed["models"] == [dict(file="RUN.MDS", lines=[5], sources=["script:CAMP"])]
+    assert observed["textures"] == [dict(file="FOG.TGA", lines=[6], sources=["script:SPARK"])]
+    assert observed["music"] == [dict(file="DAY.SGT", lines=[7], sources=["script:CAMP"])]
+    with pytest.raises(ValueError, match="no supported"):
+        failures(rows, losses, ["POST GUARD orb.3DS"])
+
+    def keys(key):
+        return {r["key"] for r in select(rows, key)}
+
+    assert keys("coat") == {"coat", "parent", "shape", "fabric", "wool"}
+    assert keys("hat") == {"hat", "parent", "cap"}
+    assert keys("walk") == {"walk", "rig", "step"}
+    assert keys("delivery") == {"delivery", "offer", "giver", "effect", "line", "voice", "coat", "prior"}
+    with pytest.raises(KeyError):
+        keys("orphan")
+    with catalog.open("a") as stream:
+        stream.write(json.dumps(entries[0]))
+    with pytest.raises(ValueError, match="duplicate"):
+        audit_module["audit"](tmp_path, {})
+    for bad, message in (
+        (row("rule", "script:STARTUP_OTHER", "waypoint:CAMP.ZEN/GATE",
+             events=[dict(call="WLD_INSERTNPC", routinePoint="waypoint:CAMP.ZEN/GATE")]), "routine destination"),
+        (row("placement", "lamp", "zen:LENSFLARE.ZEN", lensFlare="other", lensFlareIndex=0), "flare"),
+        (row("material", "cloth", "cap", fallbackTexture="cap"), "texture fallback"),
+        (row("outputLocation", "loc", "cap", script="test.d", line=3, offset=24), "output location"),
+    ):
+        sample = [entry for entry in entries if entry.get("key") != bad["key"]]
+        catalog.write_text("".join(json.dumps(r) + "\n" for r in [*sample, bad]))
+        with pytest.raises(ValueError, match=message):
+            audit_module["audit"](tmp_path, {})

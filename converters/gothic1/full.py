@@ -1,0 +1,489 @@
+"""Audit a private Gothic I conversion. Only import needs an installation."""
+import argparse
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check import check as check_sample
+
+
+def digest(path):
+    value = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            value.update(chunk)
+    return value.hexdigest()
+
+
+def inventory(root):
+    files = {}
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            raise ValueError(f"unexpected symlink {path}")
+        if path.is_file():
+            files[path.relative_to(root).as_posix()] = digest(path)
+    return files
+
+
+def audit(base, files):
+    rows, losses = {}, []
+    found, written, read = Counter(), Counter(), Counter()
+    with (base / "catalog.jsonl").open(encoding="utf-8") as stream:
+        for line in stream:
+            row = json.loads(line)
+            kind = row["kind"]
+            if not row["source"] or not kind:
+                raise ValueError("empty source or category")
+            if kind == "category":
+                losses.append(row)
+                found[row["source"]] += 0
+                continue
+            found[kind] += 1
+            if "reason" in row:
+                losses.append(row)
+                continue
+            key = row["key"]
+            if not key or key in rows:
+                raise ValueError(f"invalid or duplicate key {key}")
+            rows[key] = row
+            written[kind] += 1
+            for path in (row["path"], row["data"].get("binary")):
+                if path and path not in files:
+                    losses.append(dict(kind=kind, source=key, reason="missing payload " + path))
+                    break
+            else:
+                read[kind] += 1
+    graph = hashlib.sha256()
+    for key, row in sorted(rows.items()):
+        graph.update(json.dumps([key, row["kind"], row["links"]]).encode() + b"\n")
+        for target in row["links"]:
+            if target not in rows:
+                losses.append(dict(kind="link", source=key, reason="missing " + target))
+        data = row["data"]
+        for event in data.get("events", []):
+            if "routinePoint" not in event:
+                continue
+            point = event["routinePoint"]
+            prefix = "script:STARTUP_"
+            if (event.get("call") != "WLD_INSERTNPC" or not key.startswith(prefix)
+                    or point not in row["links"] or point not in rows or rows[point]["kind"] != "waypoint"
+                    or not point.startswith("waypoint:" + key[len(prefix):] + ".ZEN/")):
+                raise ValueError(f"invalid routine destination {key}")
+        if "lensFlareIndex" in data:
+            index = data["lensFlareIndex"]
+            presets = rows["zen:LENSFLARE.ZEN"]["data"]["presets"]
+            if ("zen:LENSFLARE.ZEN" not in row["links"] or type(index) is not int
+                    or not 0 <= index < len(presets)
+                    or presets[index]["name"].upper() != data["lensFlare"].upper()):
+                raise ValueError(f"invalid flare binding {key}")
+        if "fallbackTexture" in data:
+            fallback = data["fallbackTexture"]
+            if fallback not in row["links"] or rows[fallback]["kind"] != "texture":
+                raise ValueError(f"invalid texture fallback {key}")
+        if row["kind"] == "outputLocation":
+            if (len(row["links"]) != 1 or not row["links"][0].startswith("ou:")
+                    or not data["script"] or data["line"] < 1 or data["offset"] < 0):
+                raise ValueError(f"invalid output location {key}")
+        if row["data"].get("missingAudio") and row["data"]["audio"]:
+            losses.append(dict(kind="voice", source=key, reason=row["data"]["missingAudio"]))
+    counts = {k: dict(found=found[k], written=written[k], reread=read[k]) for k in sorted(found)}
+    return rows, dict(counts=counts, graph=graph.hexdigest(), losses=losses)
+
+
+def select(rows, key):
+    """Project typed dependencies without recursively importing an NPC's other quests."""
+    root = rows[key]
+    result = {key: root}
+
+    def follow(row, kinds):
+        for target in row["links"]:
+            child = rows[target]
+            if child["kind"] in kinds and target not in result:
+                result[target] = child
+                yield child
+
+    if root["kind"] == "item":
+        # Follow each visual slot to the nearest assignment. Explicit clears and
+        # unresolved overrides must not resurrect a prototype's old visual.
+        current, slots = root, {}
+        while True:
+            for event in reversed(current["data"].get("events", [])):
+                if "visualField" in event:
+                    slots.setdefault(event["visualField"], event["resource"])
+            parent = current["data"].get("prototype")
+            if not parent or len(slots) == 2:
+                break
+            if parent in result:
+                raise ValueError("cyclic prototype chain")
+            current = result[parent] = rows[parent]
+        models = [rows[k] for k in slots.values() if k]
+        result.update((r["key"], r) for r in models)
+        if not models:
+            raise ValueError("item has no resolved model")
+        for model in models:
+            for material in follow(model, {"material", "texture"}):
+                if material["kind"] == "material":
+                    list(follow(material, {"texture"}))
+    elif root["kind"] == "animation":
+        rigs = list(follow(root, {"skeleton", "model"}))
+        if len(rigs) != 1:
+            raise ValueError("expected one compatible hierarchy")
+        list(follow(root, {"animationEvent"}))
+    elif root["kind"] == "quest":
+        # Owners are the dialogue entries that can change this state. A dialogue
+        # mentioned in a guard is a prerequisite, not another entry to expand.
+        handlers = list(follow(root, {"dialogue", "rule"}))
+        for row in handlers:
+            if row["kind"] == "dialogue":
+                handlers.extend(follow(row, {"rule", "npc"}))
+            elif row["kind"] == "rule":
+                choices = {e["choice"] for e in row["data"].get("events", []) if "choice" in e}
+                for child in follow(row, {"dialogue", "rule", "npc", "item", "ou", "variable", "constant", "quest"}):
+                    if child["kind"] == "ou":
+                        list(follow(child, {"speech", "sound"}))
+                    elif child["kind"] == "rule" and child["key"] in choices:
+                        handlers.append(child)
+    else:
+        raise ValueError("select expects an item, animation or quest")
+    return [result[k] for k in sorted(result)]
+
+
+def check_examples(rows, sample):
+    story = json.loads((sample / "story_ru.json").read_bytes())
+    item, quest = story["item"], story["quest"]
+    item_key = "script:" + item["symbol"]
+    visual = "mesh:" + Path(item["visual"]).stem.upper() + ".MRM"
+    resources = select(rows, item_key)
+    if {r["key"] for r in resources if r["kind"] == "mesh"} != {visual} or (
+            Counter(r["kind"] for r in resources) != dict(item=1, mesh=1, material=2, texture=2)):
+        raise ValueError("unexpected item bindings")
+    clip = json.loads((sample / "animation.json").read_bytes())["clip"]
+    animation = select(rows, f"model:HUMANS-{clip}.MAN")
+    if {r["key"] for r in animation if r["kind"] == "skeleton"} != {"model:HUMANS.MDH"}:
+        raise ValueError("unexpected animation binding")
+    related = select(rows, "script:" + quest["state"])
+    records = {r["key"]: r for r in related}
+    required = [story["npc"]["symbol"], quest["opening"]["requires"]]
+    required.extend(choice["function"] for choice in quest["choices"])
+    if item_key not in records or any("script:" + name not in records for name in required):
+        raise ValueError("missing quest dependency")
+    for part in (quest["opening"], *quest["choices"], quest["success"], quest["failure"]):
+        for line in part["lines"]:
+            block = records["ou:" + line["name"].upper()]
+            if not block["links"] or any(line[k] != block["data"][k] for k in ("block", "text", "audio")):
+                raise ValueError("quest output differs from sample")
+    return {name: Counter(r["kind"] for r in result) for name, result in
+            (("item", resources), ("animation", animation), ("quest", related))}
+
+
+def inspect(root):
+    check_sample(root / "sample")
+    base = root / "base"
+    files = inventory(base)
+    rows, report = audit(base, files)
+    try:
+        report["examples"] = check_examples(rows, root / "sample")
+    except (KeyError, ValueError) as error:
+        report["losses"].append(dict(kind="sample", source="Old Camp", reason=str(error)))
+    # This profile has no complete representation of runtime script behavior.
+    # Never install a diagnostic tree in the coordinator's ready cache.
+    report.update(game="gothic1", edition="steam-classic", language="ru",
+                  ready=False, files=files)
+    return rows, report
+
+
+def binding_summary(rows, losses):
+    """Count absent requests, keeping static startup calls separate from runtime reachability."""
+    pending = ["script:STARTUP_" + key[len("world:"):-4] for key, row in rows.items()
+               if row["kind"] == "world" and key.startswith("world:") and key.endswith(".ZEN")]
+    startup = set()
+    while pending:
+        key = pending.pop()
+        if key in startup or key not in rows:
+            continue
+        startup.add(key)
+        for event in rows[key]["data"].get("events", []):
+            if "call" in event:
+                target = "script:" + event["call"].upper()
+                if target in rows[key]["links"]:
+                    pending.append(target)
+
+    groups = {}
+    for loss in losses:
+        if loss["kind"] != "script_binding":
+            continue
+        reason, _, name = loss["reason"].partition(": ")
+        source = loss["source"]
+        if reason == "missing resource":
+            group = Path(name).suffix.upper()
+        elif reason == "unresolved waypoint":
+            if source not in rows:
+                group = "unknownSource"
+            elif rows[source]["kind"] == "routine":
+                group = "routine"
+            elif source in startup:
+                group = "worldStartup"
+            else:
+                group = "outsideStartupGraph"
+        else:
+            continue
+        groups.setdefault(group, []).append(name)
+    return {group: dict(requests=len(names), distinct=len(set(names)))
+            for group, names in sorted(groups.items())}
+
+
+def voice_tables(rows, missing):
+    """Compare SFX names with speech routing without treating a suffix as a request."""
+    tables = {}
+    for name, record in missing.items():
+        symbol = name.removesuffix(".WAV")
+        prefix, _, member = symbol.removeprefix("SVM_").partition("_")
+        if not (name.startswith("SVM_") and name.endswith(".WAV") and prefix.isdecimal()
+                and member and "script:SFX.DAT/" + symbol in record["sources"]):
+            continue
+        key = "script:SVM_" + prefix
+        if key not in tables:
+            data = rows[key]["data"]
+            if data.get("class") != "C_SVM" or data.get("prototype"):
+                raise ValueError(f"unsupported voice table {key}")
+            lines = {}
+            for event in data["events"]:
+                target = event.get("target", "")
+                value = event.get("value", "")
+                if not (target.startswith("C_SVM.") and event["when"] == "1"
+                        and value.startswith('"') and value.endswith('"') and target not in lines):
+                    raise ValueError(f"unsupported voice assignment in {key}")
+                lines[target] = value[1:-1].upper()
+            linked = [line for line in lines.values()
+                      if any(t.startswith("sound:") and t in rows
+                             for t in rows.get("ou:" + line, {}).get("links", []))]
+            tables[key] = dict(assignments=lines, linkedToSound=len(linked), npcs=[], candidates={})
+        tables[key]["candidates"][name] = dict(field="script:C_SVM." + member in rows,
+                                               output="ou:" + symbol in rows, literalSites=[])
+
+    for key, row in rows.items():
+        if not key.startswith("script:") or "/" in key:
+            continue
+        for event in row["data"].get("events", []):
+            if row["kind"] == "npc" and event.get("target") == "C_NPC.VOICE":
+                table = tables.get("script:SVM_" + event["value"])
+                if table and key not in table["npcs"]:
+                    table["npcs"].append(key)
+            if event.get("call") in ("B_SAY", "B_SAYOVERLAY") and len(event["args"]) == 3:
+                arg = event["args"][2]
+                if arg.startswith('"') and arg.endswith('"'):
+                    token = arg[1:-1]
+                    for voice, table in tables.items():
+                        name = voice.removeprefix("script:") + "_" + token.removeprefix("$").upper() + ".WAV"
+                        if name in table["candidates"]:
+                            site = dict(script=key, pc=event["pc"], token=token)
+                            table["candidates"][name]["literalSites"].append(site)
+    return tables
+
+
+def resource_usage(base, rows, losses, trace):
+    """Private, per-file evidence. Absence of a hit does not establish dead content."""
+    missing = {}
+    owners = {}
+    for loss in losses:
+        if loss["kind"] == "script_binding" and loss["reason"].startswith("missing resource: "):
+            name = loss["reason"].split(": ", 1)[1]
+            record = missing.setdefault(name, dict(sources=[], calls=[], references=[]))
+            record["sources"].append(loss["source"])
+            owners.setdefault(loss["source"], set()).add(name)
+
+    def reference(key, site):
+        for name in owners.get(key, ()):
+            missing[name]["references"].append(site)
+
+    def variants(key, site):
+        # Classic tries consecutive definitions even when an earlier WAV is
+        # absent. A gap in the definitions still ends the candidate sequence.
+        for index in range(1, 100):
+            variant = f"{key}_A{index}"
+            if variant in owners:
+                reference(variant, dict(site, variantOf=key))
+                continue
+            if not any(t.startswith("sound:") and t in rows for t in rows.get(variant, {}).get("links", [])):
+                break
+
+    def sound_reference(symbol, site):
+        key = "script:SFX.DAT/" + symbol
+        reference(key, site)
+        variants(key, site)
+
+    for case in ("failure", "broken", "progress", "unlock", "firstRead", "repeatRead"):
+        for call in trace[case]:
+            key = "script:SFX.DAT/" + call["symbol"]
+            name = call["file"]
+            variants(key, dict(case=case))
+            if name in owners.get(key, ()):
+                missing[name]["calls"].append(dict(case=case, source=key))
+            elif "sound:" + name not in rows:
+                raise ValueError(f"unaccounted sound request {key}")
+
+    for key, row in rows.items():
+        for target in row["links"]:
+            reference(target, dict(link=key))
+        if key.startswith("script:VISUALFX.DAT/"):
+            for event in row["data"].get("events", []):
+                if event.get("target") in ("CFX_BASE.SFXID", "C_PARTICLEFXEMITKEY.SFXID"):
+                    value = event["value"]
+                    if value.startswith('"') and value.endswith('"'):
+                        sound_reference(value[1:-1].upper(), dict(effect=key, pc=event["pc"]))
+
+    for path in sorted((base / "models").glob("*.MDS.json")):
+        model = json.loads(path.read_bytes())
+        for animation in model["data"]["animations"]:
+            for sound in animation["sfx"]:
+                sound_reference(sound["name"].upper(),
+                                dict(model=path.name, animation=animation["name"], frame=sound["frame"]))
+
+    for site in trace["placements"]:
+        if "zone" in site:
+            zone = site["zone"].split("_", 1)[-1]
+            for day in ("DAY", "NGT"):
+                for mode in ("STD", "THR", "FGT"):
+                    reference(f"script:MUSIC.DAT/{zone}_{day}_{mode}", site)
+        if "sound" in site:
+            sound_reference(site["sound"], site)
+        if "particle" in site:
+            reference("script:PARTICLEFX.DAT/" + site["particle"].removesuffix(".PFX"), site)
+        if "item" in site:
+            reference("script:" + site["item"], site)
+
+    return dict(cases={k: v for k, v in trace.items() if k != "placements"}, files=missing,
+                voiceTables=voice_tables(rows, missing))
+
+
+def client_failures(rows, losses, lines):
+    """Match Classic zSpy warnings to candidate script sites, never to individual executions."""
+    spawns, meshes = {}, {}
+    waves, models, textures, music = {}, {}, {}, {}
+    spawn = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ U:\s+SPAWN: Spawnpoint (\w+) not found\. "
+                       r"Npc (\w+) cannot be spawned\. \.{4} <oSpawn\.cpp,#\d+>$")
+    mesh = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ D:\s+z3d\(zCMesh::Load\): Could not load Mesh: "
+                      r"([\w.-]+\.3ds) \.{4} <zMesh\.cpp,#\d+>$", re.IGNORECASE)
+    progressive = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ D:\s+zProgMeshProto\(::Load\): Could not load Mesh: "
+                             r"([\w.-]+\.3ds) \.{4} <zProgMeshProto\.cpp,#\d+>$", re.IGNORECASE)
+    wave = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ C:\s+zSndMSS\.h\(zCWaveData::zCWaveData\): "
+                      r"Wave not found: ([\w.-]+\.wav) \.{4} <zSndMSS\.cpp,#\d+>$", re.IGNORECASE)
+    model = re.compile(r"^-\d+-\s+\d+:\d+ Fault:\s+\d+ D:\s+zModel\(zCModelProto::LoadModelScript\): "
+                       r"MDS not found: ([\w.-]+\.mds) \.{4} <zModelProto\.cpp,#\d+>$", re.IGNORECASE)
+    texture = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ D:\s+Texture not found '([\w.-]+\.tga)', "
+                         r"using default-texture \.{4} <zTexture\.cpp,#\d+>$", re.IGNORECASE)
+    segment = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ C:\s+zCMusicSys_DirectMusic :: LoadThemeByScript\(\): "
+                         r"could not load segment: ([\w.-]+\.sgt), using default segment \.{4} <zMusic_DM\.cpp,#\d+>$",
+                         re.IGNORECASE)
+    loaders = ((wave, waves), (model, models), (texture, textures), (segment, music))
+    for number, line in enumerate(lines, 1):
+        line = line.strip()
+        if hit := spawn.fullmatch(line):
+            point, actor = (value.upper() for value in hit.groups())
+            record = spawns.setdefault((point, actor), dict(point=point, npc=actor, lines=[], sites=[]))
+            record["lines"].append(number)
+        elif hit := mesh.fullmatch(line) or progressive.fullmatch(line):
+            name = hit[1].upper()
+            record = meshes.setdefault(name, dict(mesh=name, lines=[], sites=[]))
+            record["lines"].append(number)
+        else:
+            for pattern, group in loaders:
+                if hit := pattern.fullmatch(line):
+                    name = hit[1].upper()
+                    record = group.setdefault(name, dict(file=name, lines=[], sources=[]))
+                    record["lines"].append(number)
+                    break
+    if not spawns and not meshes and not any(group for _, group in loaders):
+        raise ValueError("no supported client failures in log")
+
+    bindings = {(loss["source"], loss["reason"]) for loss in losses if loss["kind"] == "script_binding"}
+    for source, reason in sorted(bindings):
+        if not reason.startswith("missing resource: "):
+            continue
+        name = reason.removeprefix("missing resource: ")
+        for _, group in loaders:
+            if name in group:
+                group[name]["sources"].append(source)
+    for source in sorted({key for key, _ in bindings}):
+        for event in rows[source]["data"].get("events", []):
+            args = event.get("args", [])
+            if event.get("call") == "WLD_INSERTNPC" and len(args) == 2 and "routinePoint" not in event:
+                actor, point = args[0].upper(), args[1].upper()
+                if point.startswith('"') and point.endswith('"'):
+                    name = point[1:-1]
+                    match = spawns.get((name, actor))
+                    if match and (source, "unresolved waypoint: " + name) in bindings:
+                        match["sites"].append(dict(script=source, pc=event["pc"]))
+            if event.get("target") in ("C_PARTICLEFX.SHPMESH_S", "C_ITEM.VISUAL", "C_ITEM.VISUAL_CHANGE"):
+                value = event["value"].upper()
+                if value.startswith('"') and value.endswith('"'):
+                    name = value[1:-1]
+                    resource = name.removesuffix(".3DS") + ".MRM"
+                    if name in meshes and (source, "missing resource: " + resource) in bindings:
+                        meshes[name]["sites"].append(dict(script=source, pc=event["pc"], resource=resource))
+    return dict(spawns=list(spawns.values()), meshes=list(meshes.values()),
+                waves=list(waves.values()), models=list(models.values()), textures=list(textures.values()),
+                music=list(music.values()))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("import", "check", "select", "usage", "client"):
+        command = commands.add_parser(name)
+        if name in ("import", "usage"):
+            command.add_argument("tool", type=Path)
+        if name == "import":
+            command.add_argument("install", type=Path)
+        command.add_argument("directory", type=Path)
+        if name == "client":
+            command.add_argument("log", type=Path)
+        if name == "select":
+            command.add_argument("key")
+    args = parser.parse_args()
+    root = args.directory
+    report_path = root / "audit.json"
+    if args.command == "import":
+        root.mkdir(mode=0o700)
+        for action, folder in (("package", "sample"), ("scan", "base")):
+            (root / folder).mkdir()
+            subprocess.run([args.tool.resolve(), action, args.install, root / folder],
+                           check=True, stdout=sys.stderr)
+        rows, report = inspect(root)
+        with report_path.open("x", encoding="utf-8") as stream:
+            json.dump(report, stream, indent=2)
+    else:
+        expected = json.loads(report_path.read_bytes())
+        rows, report = inspect(root)
+        if report != expected:
+            raise ValueError("catalog, payloads or coverage differ from import")
+        if args.command == "check" and "examples" not in report:
+            raise ValueError("sample queries failed, see audit.json")
+        if args.command == "client":
+            with args.log.open(encoding="cp1251", errors="replace") as log:
+                print(json.dumps(client_failures(rows, report["losses"], log)))
+            return 0
+        if args.command == "usage":
+            base = root / "base"
+            trace = json.loads(subprocess.check_output([args.tool.resolve(), "sound-usage", base]))
+            print(json.dumps(resource_usage(base, rows, report["losses"], trace)))
+            return 0
+        if args.command == "select":
+            print(json.dumps(select(rows, args.key)))
+            return 0
+    print(json.dumps(dict(ready=False, graph=report["graph"], counts=report["counts"],
+                          missingBindings=binding_summary(rows, report["losses"]),
+                          losses=Counter(r["kind"] for r in report["losses"]))))
+    return 2 if args.command == "import" else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Gothic I audit failed: {error}")

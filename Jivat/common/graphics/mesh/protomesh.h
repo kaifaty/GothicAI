@@ -22,6 +22,8 @@ class PackedMesh;
 class PhysicMeshShape;
 struct GltfHeadMesh;
 struct FaceProfile;
+namespace SkinBlock { struct Mesh; }
+namespace MorphBlock { struct Data; Data prepare(asset::MorphMesh source); }
 
 class ProtoMesh {
   public:
@@ -32,9 +34,11 @@ class ProtoMesh {
     // collision=false: a mesh that is only drawn (strands of a head): no hull, no physic shape, no hit points
     ProtoMesh(PackedMesh&&  pm, std::string_view fname, bool collision = true, const PackedMesh* visual = nullptr);
     ProtoMesh(PackedMesh&&  pm, const std::vector<asset::MorphAnimation>& aniList, std::string_view fname);
+    ProtoMesh(MorphBlock::Data&& data, std::string_view fname);
     ProtoMesh(const asset::ModelHierarchy& hierarchy, const asset::ModelMesh& lib, std::unique_ptr<Skeleton>&& sk, std::string_view fname, bool explicitAlphaTest = false);
     ProtoMesh(const asset::ModelHierarchy& lib, std::unique_ptr<Skeleton>&& sk, std::string_view fname);
     ProtoMesh(const asset::ModelMesh& lib, std::unique_ptr<Skeleton>&& sk, std::string_view fname, bool explicitAlphaTest = false);
+    ProtoMesh(SkinBlock::Mesh&& lib, std::unique_ptr<Skeleton>&& sk, std::string_view fname);
     ProtoMesh(const Material& mat, std::vector<ResourceTypes::Vertex> vbo, std::vector<uint32_t> ibo); //decals
     ProtoMesh(ProtoMesh&&)=delete;
     ProtoMesh& operator=(ProtoMesh&&)=delete;
@@ -109,6 +113,7 @@ class ProtoMesh {
     // characters.json "face": the old face anim names as weights of the head's shapes (graphics/mesh/facerig)
     std::unique_ptr<FaceProfile>    face;
 
+    bool                           fitsSkin(const Skeleton& target) const;
     size_t                         skinedNodesCount() const;
     size_t                         findNode(std::string_view name,size_t def=size_t(-1)) const;
     const Tempest::Vec3*           bbox() const;
@@ -124,6 +129,8 @@ class ProtoMesh {
 
   private:
     friend struct ProtoMeshContractAccess;
+    friend MorphBlock::Data MorphBlock::prepare(asset::MorphMesh source);
+    void bindMorph();
 
     struct VertIdIndex {
       explicit VertIdIndex(const std::vector<uint32_t>& vertId);
@@ -143,7 +150,8 @@ class ProtoMesh {
     uint64_t                       cacheUid = nextCacheId();
     std::vector<Vertex>            skinVertices;
     void                           setupScheme(std::string_view s);
-    std::vector<std::vector<Tempest::Vec3>> buildAttachments(const asset::ModelMesh& library, bool explicitAlphaTest);
+    template<class Attachments, class Skins>
+    void                           initModel(Attachments& attachments, const Skins& skins, bool explicitAlphaTest);
     void                           initNodesAndSubmeshes();
     void                           shapeOfAttach(std::vector<std::vector<Tempest::Vec3>>&& attachPoints);
     void                           shapeOfSkin(const PackedMesh& pkg);
@@ -160,5 +168,5 @@ class ProtoMesh {
                                          std::vector<Tempest::Vec4>& samples,
                                          size_t idOffset);
 
-    Morph                          mkAnimation(const asset::MorphAnimation& a);
+    static Morph                   mkAnimation(const asset::MorphAnimation& a);
   };

@@ -11,6 +11,7 @@ on:
       - "society-sim/**"
       - "scripts/engine_link_census.py"
       - "scripts/engine_layers.py"
+      - "scripts/society_policy_numpy.py"
       - "mods/fixtures/solar_clock/**"
       - "mods/fixtures/beacon_relay/**"
       - "assets/engine-core/**"
@@ -24,6 +25,7 @@ on:
       - "society-sim/**"
       - "scripts/engine_link_census.py"
       - "scripts/engine_layers.py"
+      - "scripts/society_policy_numpy.py"
       - "mods/fixtures/solar_clock/**"
       - "mods/fixtures/beacon_relay/**"
       - "assets/engine-core/**"
@@ -176,6 +178,48 @@ jobs:
           path: ${{ runner.temp }}/fetchcontent/ixwebsocket-src
           key: ixwebsocket-src-v1-${{ hashFiles('Jivat/ai_bridge/CMakeLists.txt') }}
 
+      - name: Identify Linux Release shader inputs
+        id: shader-inputs
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib, os, re, shutil
+          from pathlib import Path
+
+          root = Path('Jivat/shader').resolve()
+          digest = hashlib.sha256()
+          # Hash filenames too. A rename can change which file a GLSL include resolves to.
+          for path in sorted(root.rglob('*')):
+              if path.is_symlink():
+                  print(f'Bypassing shader cache for symlink {path}')
+                  raise SystemExit(0)
+              if not path.is_file():
+                  continue
+              data = path.read_bytes()
+              for include in re.findall(rb'^\s*#\s*include\b(.*)$', data, re.M):
+                  name = re.match(rb'\s*"([^"]+)"', include)
+                  # glslang searches relative to the including file, then the -I root.
+                  target = (path.parent / name[1].decode()).resolve() if name else None
+                  if target and not target.is_file():
+                      target = (root / name[1].decode()).resolve()
+                  if not target or not target.is_relative_to(root):
+                      print(f'Bypassing shader cache for include {include!r} in {path}')
+                      raise SystemExit(0)
+              digest.update(os.fsencode(path.relative_to(root)) + b'\0' + hashlib.sha256(data).digest())
+          compiler = Path(os.environ['VULKAN_SDK']) / 'bin/glslangValidator'
+          for path in (Path('Jivat/CMakeLists.txt'), Path(shutil.which('cmake')), compiler):
+              digest.update(hashlib.sha256(path.read_bytes()).digest())
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print(f'digest={digest.hexdigest()}', file=out)
+          PYTHON
+
+      - name: Restore generated shaders
+        id: shader-cache
+        if: steps.shader-inputs.outputs.digest != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/jivat-shaders
+          key: shaders-linux-release-v1-${{ env.VULKAN_SDK_LINUX_SHA256 }}-${{ steps.shader-inputs.outputs.digest }}
+
       - name: Restore ccache
         id: compiler-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -201,7 +245,12 @@ jobs:
             -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
             -DJIVAT_ENABLE_LTO=OFF
           )
-          jivat_flags=("${flags[@]}")
+          jivat_flags=("${flags[@]}" "-DGLSLANGVALIDATOR=$VULKAN_SDK/bin/glslangValidator" -DGOTHIC_SHADER_DEBUG=OFF)
+          if [[ "${{ steps.shader-cache.outputs.cache-hit }}" == "true" ]] &&
+             (cd "$RUNNER_TEMP/jivat-shaders" && test -s shader.h && test -s shader.cpp &&
+              sha256sum shader.h shader.cpp | cmp -s - SHA256SUMS); then
+            jivat_flags+=("-DJIVAT_CI_SHADER_CACHE=$RUNNER_TEMP/jivat-shaders")
+          fi
           if [[ "${{ steps.ixwebsocket-cache.outputs.cache-hit }}" == "true" ]]; then
             jivat_flags+=("-DFETCHCONTENT_SOURCE_DIR_IXWEBSOCKET=$RUNNER_TEMP/fetchcontent/ixwebsocket-src")
           else
@@ -283,11 +332,13 @@ jobs:
             gothic-society-social-contract \
             gothic-society-queue-contract \
             gothic-society-paths-contract \
+            gothic-society-policy-contract \
             gothic-placeindex-contract \
             gothic-npc-deeds-contract \
             gothic-npc-server-deed-contract \
             gothic-instance-storage-contract \
             gothic-drawclusters-contract \
+            gothic-bucket-textures-contract \
             gothic-settings-test \
             gothic-bump-contract \
             gothic-reach-contract \
@@ -320,6 +371,7 @@ jobs:
             gothic-scene-contract \
             gothic-interest-cells-contract \
             gothic-worlddata-read-contract \
+            gothic-portalrooms-contract \
             gothic-npc-logical-state-contract \
             gothic-hot-path-contract \
             gothic-package-contract \
@@ -333,8 +385,11 @@ jobs:
             gothic-modkit-status-contract \
             gothic-modkit-assets-contract \
             gothic-modkit-patches-contract \
+            gothic-modkit-m6a-contract \
             gothic-modkit-m6c-contract \
             gothic-modkit-upgrade-contract \
+            gothic-modkit-water-contract \
+            gothic-mod-runner \
             gothic-bodyimpact-contract \
             gothic-healing-contract \
             gothic-meleestamina-contract \
@@ -396,6 +451,9 @@ jobs:
           parkour_fixture="Jivat/build/parkour-fixture"
           OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
             uv run --no-project --with numpy python -I scripts/parkour_net.py fixture "$parkour_fixture"
+          society_policy_fixture="Jivat/build/society-policy-fixture"
+          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+            uv run --no-project --with numpy python -I scripts/society_policy_numpy.py fixture "$society_policy_fixture"
           tests=(
             gothic-island-program-test
             gothic-standalone-game-contract
@@ -443,6 +501,7 @@ jobs:
             gothic-npc-server-deed-contract
             gothic-instance-storage-contract
             gothic-drawclusters-contract
+            gothic-bucket-textures-contract
             gothic-settings-test
             gothic-bump-contract
             gothic-reach-contract
@@ -471,6 +530,7 @@ jobs:
             gothic-scene-contract
             gothic-interest-cells-contract
             gothic-worlddata-read-contract
+            gothic-portalrooms-contract
             gothic-npc-logical-state-contract
             gothic-hot-path-contract
             gothic-package-contract
@@ -484,8 +544,10 @@ jobs:
             gothic-modkit-status-contract
             gothic-modkit-assets-contract
             gothic-modkit-patches-contract
+            gothic-modkit-m6a-contract
             gothic-modkit-m6c-contract
             gothic-modkit-upgrade-contract
+            gothic-modkit-water-contract
             gothic-bodyimpact-contract
             gothic-healing-contract
             gothic-meleestamina-contract
@@ -534,6 +596,17 @@ jobs:
             run_contract "$t" || failed=$((failed + 1))
           done
 
+          echo "=== Running gothic-mod-runner --validate-package mods/examples/sluice_gate_demo ==="
+          start=$(date +%s)
+          if "$out/gothic-mod-runner" --validate-package mods/examples/sluice_gate_demo; then
+            elapsed=$(( $(date +%s) - start ))
+            echo "PASS gothic-mod-runner --validate-package mods/examples/sluice_gate_demo (${elapsed}s)"
+          else
+            elapsed=$(( $(date +%s) - start ))
+            echo "FAIL gothic-mod-runner --validate-package mods/examples/sluice_gate_demo (${elapsed}s)" >&2
+            failed=$((failed + 1))
+          fi
+
           # Keep the full benchmark samples. Only serial runs give comparable timings.
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             run_contract gothic-world-npcid-contract > "$RUNNER_TEMP/npcid.log" 2>&1 &
@@ -565,6 +638,16 @@ jobs:
           else
             elapsed=$(( $(date +%s) - start ))
             echo "FAIL gothic-parkour-contract (${elapsed}s)" >&2
+            failed=$((failed + 1))
+          fi
+          echo "=== Running gothic-society-policy-contract --benchmark ==="
+          start=$(date +%s)
+          if "$out/gothic-society-policy-contract" "$society_policy_fixture" --benchmark; then
+            elapsed=$(( $(date +%s) - start ))
+            echo "PASS gothic-society-policy-contract (${elapsed}s)"
+          else
+            elapsed=$(( $(date +%s) - start ))
+            echo "FAIL gothic-society-policy-contract (${elapsed}s)" >&2
             failed=$((failed + 1))
           fi
           # Without --d4 this contract also needs an installed game.
@@ -635,6 +718,13 @@ jobs:
           echo "=== Running Release-ASan gothic-parkour-contract ==="
           ASAN_OPTIONS=abort_on_error=1 Jivat/build-asan/jivat/gothic-parkour-contract "$parkour_fixture"
 
+      - name: Build society-sim and run Python vector tests
+        run: |
+          venv="$RUNNER_TEMP/society-sim-venv"
+          uv venv --python 3.12 "$venv"
+          uv pip install --python "$venv/bin/python" -e ./society-sim pytest
+          "$venv/bin/python" -m pytest -q society-sim/tests
+
       - name: Show ccache statistics
         id: stats
         if: always()
@@ -658,3 +748,18 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+
+      - name: Stage generated shaders
+        if: steps.shader-inputs.outputs.digest != '' && steps.shader-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/jivat-shaders"
+          cp Jivat/build/shader/sprv/shader.{h,cpp} "$RUNNER_TEMP/jivat-shaders/"
+          cd "$RUNNER_TEMP/jivat-shaders"
+          sha256sum shader.h shader.cpp > SHA256SUMS
+
+      - name: Save generated shaders
+        if: steps.shader-inputs.outputs.digest != '' && steps.shader-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/jivat-shaders
+          key: ${{ steps.shader-cache.outputs.cache-primary-key }}

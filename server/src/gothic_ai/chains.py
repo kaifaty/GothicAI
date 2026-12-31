@@ -16,6 +16,7 @@ from .attitudes import non_hostile
 from .authoring import ATTEMPTS, Author, Spot
 from .authoring import Brief as AuthorBrief
 from .casting import KINDS, Casting
+from .chronicle import Chronicle, Fact
 from .game import GameError
 from .gamedata import speech_instruction
 from .llm import LLMBackend, LLMError, Message, Tool, ToolCall, open_ahead
@@ -24,7 +25,6 @@ from .places import Place
 from .protocol import NpcSpec
 
 if TYPE_CHECKING:
-    from .chronicle import Fact
     from .crimes import Crimes
 
 log = logging.getLogger(__name__)
@@ -36,6 +36,107 @@ NEW_PEOPLE = (
     "Этой цепочке нужен новый человек или лагерь бандитов: хотя бы одна роль в cast, и квесты на неё "
     "опираются (у кого вещь, с кем говорить, кого убить)."
 )
+
+
+def _can_index(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and getattr(type(chronicle), "facts", None) is Chronicle.facts
+        and getattr(type(chronicle), "entries_since", None) is Chronicle.entries_since
+    )
+
+
+def _hashable(value: Any) -> bool:
+    try:
+        hash(value)
+        return True
+    except TypeError:
+        return False
+
+
+@dataclass
+class _ChainsIndex:
+    branch: str | None = None
+    seq: int = 0
+    npc_crimes_by_id: dict[Any, Fact] = field(default_factory=dict)
+    hero_crime_npcs_by_crime: dict[Any, set[str]] = field(default_factory=dict)
+    testimonies: list[Fact] = field(default_factory=list)
+    blamed_by_crime_npc: dict[tuple[Any, str], Fact] = field(default_factory=dict)
+    refuted_blamed_ids: set[Any] = field(default_factory=set)
+    npc_suspected_by_crime_npc: dict[tuple[Any, str], list[Fact]] = field(default_factory=dict)
+    npc_crime_relevant_npcs: dict[Any, set[str]] = field(default_factory=dict)
+    mentioned_by_upper: dict[str, set[str]] = field(default_factory=dict)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.npc_crimes_by_id.clear()
+        self.hero_crime_npcs_by_crime.clear()
+        self.testimonies.clear()
+        self.blamed_by_crime_npc.clear()
+        self.refuted_blamed_ids.clear()
+        self.npc_suspected_by_crime_npc.clear()
+        self.npc_crime_relevant_npcs.clear()
+        self.mentioned_by_upper.clear()
+
+    def ingest(self, fact: Fact) -> None:
+        kind = fact.get("fact")
+        if not isinstance(kind, str):
+            return
+        raw_any = fact.get("npc") or fact.get("to")
+        if raw_any:
+            text = str(raw_any)
+            self.mentioned_by_upper.setdefault(text.upper(), set()).add(text)
+        if kind == "npc_crime":
+            cid = fact.get("id")
+            if _hashable(cid):
+                self.npc_crimes_by_id.setdefault(cid, fact)
+            return
+        if kind == "npc_crime_seen":
+            cid = fact.get("crime")
+            raw = fact.get("npc") or fact.get("to")
+            if _hashable(cid) and raw:
+                self.npc_crime_relevant_npcs.setdefault(cid, set()).add(str(raw))
+            return
+        if kind == "npc_crime_suspected":
+            cid = fact.get("crime")
+            npc = fact.get("npc")
+            if _hashable(cid) and isinstance(npc, str):
+                self.npc_suspected_by_crime_npc.setdefault((cid, npc), []).append(fact)
+                if npc:
+                    self.npc_crime_relevant_npcs.setdefault(cid, set()).add(npc)
+            return
+        if kind.startswith("npc_crime"):
+            return
+        if kind == "blamed":
+            cid = fact.get("crime")
+            npc = fact.get("npc")
+            if _hashable(cid) and isinstance(npc, str):
+                self.blamed_by_crime_npc[(cid, npc)] = fact
+                if npc:
+                    self.npc_crime_relevant_npcs.setdefault(cid, set()).add(npc)
+        elif kind == "blame_refuted":
+            bid = fact.get("blamed")
+            if _hashable(bid):
+                self.refuted_blamed_ids.add(bid)
+        if kind == "rumor":
+            quest = fact.get("quest")
+            if isinstance(quest, str) and quest.startswith("npc_crime_seen:"):
+                cid = quest.removeprefix("npc_crime_seen:")
+                raw = fact.get("npc") or fact.get("to")
+                if raw:
+                    self.npc_crime_relevant_npcs.setdefault(cid, set()).add(str(raw))
+            if rumor_subject(fact) != "PLAYER":
+                return
+        if kind == "testimony" or fact.get("crime_told") or fact.get("crime_saw"):
+            self.testimonies.append(fact)
+        cid = fact.get("crime")
+        if cid is not None and _hashable(cid):
+            npcs = self.hero_crime_npcs_by_crime.setdefault(cid, set())
+            for key in ("npc", "to"):
+                if (val := fact.get(key)) and isinstance(val, str):
+                    npcs.add(val)
+
 
 INSTRUCTIONS = """Write {assignment} for one Gothic II quest giver. Quests unlock in order after hand-in.
 The code sets after and id. Follow the premise and the giver's character. Avoid repeating earlier jobs.
@@ -261,6 +362,35 @@ class ChainAuthor:
         self.crimes = crimes
         self.npc_crimes = npc_crimes
 
+    def _sync_index(self) -> _ChainsIndex | None:
+        if not _can_index(self.chronicle):
+            return None
+        idx = getattr(self, "_index", None)
+        if idx is None:
+            idx = self._index = _ChainsIndex()
+        if idx.branch != self.chronicle.branch:
+            idx.reset(self.chronicle.branch)
+        branch, head, entries = self.chronicle.entries_since(idx.seq)
+        if branch != idx.branch or head < idx.seq:
+            idx.reset(branch)
+            branch, head, entries = self.chronicle.entries_since(0)
+            idx.branch = branch
+        if entries:
+            try:
+                for _, fact in entries:
+                    idx.ingest(fact)
+            except BaseException:
+                idx.reset(None)
+                raise
+        idx.seq = head
+        return idx
+
+    def _knowledge_view(self) -> PeopleKnowledge:
+        knowledge = getattr(self, "_knowledge", None)
+        if knowledge is None or knowledge.chronicle is not self.chronicle:
+            knowledge = self._knowledge = PeopleKnowledge(self.chronicle)
+        return knowledge
+
     async def brief(
         self,
         npc: str,
@@ -272,7 +402,10 @@ class ChainAuthor:
     ) -> Brief | None:
         deed = self.crimes.crime(crime) if self.crimes is not None and crime else None
         if deed is None and self.crimes is not None and crime and self.npc_crimes:
-            deed = next((f for f in self.chronicle.facts("npc_crime") if f.get("id") == crime), None)
+            if _hashable(crime) and (idx := self._sync_index()) is not None:
+                deed = idx.npc_crimes_by_id.get(crime)
+            else:
+                deed = next((f for f in self.chronicle.facts("npc_crime") if f.get("id") == crime), None)
         if crime and deed is None:
             log.info("chain: unavailable crime %s", crime)
             return None
@@ -346,13 +479,19 @@ class ChainAuthor:
         candidates = set(nearby) | set(deed.get("witnesses", []))
         if victim:
             candidates.add(victim)
-        for fact in self.chronicle.facts():
-            if str(fact.get("fact", "")).startswith("npc_crime"):
-                continue  # NPC evidence is never a reader of the hero's deed id namespace
-            if fact.get("fact") == "rumor" and rumor_subject(fact) != "PLAYER":
-                continue
-            if fact.get("crime") == crime or crime in self.crimes.testimony_crimes(fact):
-                candidates.update(npc for key in ("npc", "to") if (npc := fact.get(key)))
+        if _hashable(crime) and (idx := self._sync_index()) is not None:
+            candidates.update(idx.hero_crime_npcs_by_crime.get(crime, ()))
+            for fact in idx.testimonies:
+                if crime in self.crimes.testimony_crimes(fact):
+                    candidates.update(npc for key in ("npc", "to") if (npc := fact.get(key)))
+        else:
+            for fact in self.chronicle.facts():
+                if str(fact.get("fact", "")).startswith("npc_crime"):
+                    continue  # NPC evidence is never a reader of the hero's deed id namespace
+                if fact.get("fact") == "rumor" and rumor_subject(fact) != "PLAYER":
+                    continue
+                if fact.get("crime") == crime or crime in self.crimes.testimony_crimes(fact):
+                    candidates.update(npc for key in ("npc", "to") if (npc := fact.get(key)))
         for npc in sorted(candidates):
             known = [k for k in self.crimes.known(npc) if k.crime["id"] == crime]
             if not known and npc != victim and npc not in deed.get("witnesses", []):
@@ -397,22 +536,49 @@ class ChainAuthor:
             "Награда законна, а отсутствие вещи у обвинённого позже может раскрыть ложь.",
             "Кто что знает:",
         ]
-        facts = self.chronicle.facts()
-        candidates = set(nearby) | set(deed.get("witnesses", [])) | {victim}
-        candidates.update(str(f.get("npc") or f.get("to") or "") for f in facts)
-        knowledge = PeopleKnowledge(self.chronicle)
+        idx = self._sync_index() if _hashable(crime) else None
+        if idx is not None:
+            relevant = idx.npc_crime_relevant_npcs.get(crime, ())
+            candidates = (
+                set(nearby)
+                | set(deed.get("witnesses", []))
+                | {victim}
+                | set(relevant)
+            )
+            identities = getattr(getattr(self.chronicle, "memory", None), "identities", None)
+            if identities is not None and relevant:
+                for npc in relevant:
+                    aliases = identities.names(npc)
+                    if len(aliases) > 1:
+                        for alias in aliases:
+                            candidates.update(idx.mentioned_by_upper.get(alias, ()))
+            facts = None
+        else:
+            facts = self.chronicle.facts()
+            candidates = set(nearby) | set(deed.get("witnesses", [])) | {victim}
+            candidates.update(str(f.get("npc") or f.get("to") or "") for f in facts)
+        knowledge = self._knowledge_view()
         for npc in sorted(candidates - {"", culprit}):
             entries = [k for k in knowledge.of(npc) if k.key == f"npc_crime_seen:{crime}"]
-            beliefs = [f for f in facts if f.get("fact") == "blamed" and f.get("crime") == crime
-                       and f.get("npc") == npc]
-            active_belief = beliefs[-1] if beliefs else None
-            if active_belief is not None and any(
-                r.get("blamed") == active_belief.get("id") for r in facts
-                if r.get("fact") == "blame_refuted"
-            ):
-                active_belief = None
-            suspects = [f for f in facts if f.get("fact") == "npc_crime_suspected"
-                        and f.get("crime") == crime and f.get("npc") == npc]
+            if idx is not None:
+                active_belief = idx.blamed_by_crime_npc.get((crime, npc))
+                if active_belief is not None:
+                    bid = active_belief.get("id")
+                    if _hashable(bid) and bid in idx.refuted_blamed_ids:
+                        active_belief = None
+                suspects = list(idx.npc_suspected_by_crime_npc.get((crime, npc), ()))
+            else:
+                assert facts is not None
+                beliefs = [f for f in facts if f.get("fact") == "blamed" and f.get("crime") == crime
+                           and f.get("npc") == npc]
+                active_belief = beliefs[-1] if beliefs else None
+                if active_belief is not None and any(
+                    r.get("blamed") == active_belief.get("id") for r in facts
+                    if r.get("fact") == "blame_refuted"
+                ):
+                    active_belief = None
+                suspects = [f for f in facts if f.get("fact") == "npc_crime_suspected"
+                            and f.get("crime") == crime and f.get("npc") == npc]
             if not entries and not suspects and active_belief is None and npc != victim:
                 continue
             prefix = f"- {npc} — {self.crimes.names(npc)}; "

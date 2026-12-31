@@ -56,6 +56,80 @@ struct DocumentOpenSpec final {
   std::vector<DocumentPageSpec> pages;
   };
 
+struct WaterQuerySample final {
+  bool        submerged   = false;
+  bool        hasSurfaceY = false;
+  float       surfaceY    = 0.f;
+  float       depth       = 0.f;
+  Vec3f       flow{};
+  float       viscosity   = 1.f;
+  std::string bodyId;
+  };
+
+struct WaterBodyState final {
+  std::string    id;
+  WaterBodyShape shape        = WaterBodyShape::Box;
+  float          level        = 0.f;
+  float          defaultLevel = 0.f;
+  float          minLevel     = 0.f;
+  float          maxLevel     = 0.f;
+  float          viscosity    = 1.f;
+  float          recoveryRate = 25.f;
+  Vec3f          flow{};
+  bool           persistent   = false;
+  uint32_t       ownerTag     = 0;
+  };
+
+struct WaterPortState final {
+  std::string id;
+  std::string bodyId;
+  Vec3f       pos{};
+  float       radius     = 0.f;
+  float       rate       = 0.f;
+  Vec3f       flow{};
+  bool        enabled    = true;
+  bool        persistent = false;
+  uint32_t    ownerTag   = 0;
+  };
+
+struct TxWaterOp final {
+  enum class Kind : uint8_t {
+    SetLevel,
+    SetFlow,
+    SetViscosity,
+    SetSource,
+    SetSink,
+    ResetBody,
+    };
+
+  Kind                       kind = Kind::SetLevel;
+  std::string                id;
+  std::optional<std::string> world;
+  bool                       hasLevel      = false;
+  float                      level         = 0.f;
+  bool                       hasFlow       = false;
+  Vec3f                      flow{};
+  bool                       hasViscosity  = false;
+  float                      viscosity     = 1.f;
+  bool                       hasEnabled    = false;
+  bool                       enabled       = true;
+  bool                       hasRate       = false;
+  float                      rate          = 0.f;
+  bool                       hasRadius     = false;
+  float                      radius        = 0.f;
+  bool                       hasPersistent = false;
+  bool                       persistent    = false;
+  };
+
+struct WaterRollbackSnapshot final {
+  std::vector<WaterBodyState>                            bodies;
+  std::vector<WaterPortState>                            sources;
+  std::vector<WaterPortState>                            sinks;
+  std::map<std::string, WaterOverrideState, std::less<>> overrides;
+  std::map<std::string, WaterOverrideState, std::less<>> parked;
+  bool                                                   valid = false;
+  };
+
 // Abstract world interface implemented by both RealWorldAdapter (Gothic2Notr)
 // and HeadlessWorldAdapter (gothic-mod-runner / unit tests).
 class IWorldAdapter {
@@ -247,6 +321,36 @@ class IWorldAdapter {
     virtual bool                 reloadModData(std::string& report) {
       (void)report; return false;
       }
+
+    // Water volume queries & transactional mutation helpers (SDK v4).
+    virtual WaterQuerySample              waterAt(float xCm, float yCm, float zCm) const {
+      (void)xCm; (void)yCm; (void)zCm; return {};
+      }
+    virtual std::optional<WaterBodyState> waterBody(std::string_view bodyId) const {
+      (void)bodyId; return std::nullopt;
+      }
+    virtual std::optional<WaterPortState> waterSource(std::string_view sourceId) const {
+      (void)sourceId; return std::nullopt;
+      }
+    virtual std::optional<WaterPortState> waterSink(std::string_view sinkId) const {
+      (void)sinkId; return std::nullopt;
+      }
+    virtual bool                          validateWaterOp(const TxWaterOp& op, const ContentRegistry& registry,
+                                                          std::string& error) const {
+      (void)op; (void)registry;
+      error = "water operations are not supported on this world adapter";
+      return false;
+      }
+    virtual bool                          applyWaterOp(const TxWaterOp& op, const ContentRegistry& registry,
+                                                       std::string& error) {
+      (void)op; (void)registry;
+      error = "water operations are not supported on this world adapter";
+      return false;
+      }
+    virtual WaterRollbackSnapshot         snapshotWaterState() const { return {}; }
+    virtual void                          restoreWaterState(const WaterRollbackSnapshot& snapshot) {
+      (void)snapshot;
+      }
   };
 
 // Atomic transaction plan collected during `world.transaction(function(tx) ... end)`.
@@ -330,6 +434,34 @@ class TxPlan final {
                         std::vector<int32_t> intArgs = {}, std::string npcSymbol = {});
     void addKillNpc(EntityId entity);
 
+    // SDK v4 water mutations.
+    void addSetWaterLevel(std::string bodyId, float level,
+                          std::optional<bool> persistent = std::nullopt,
+                          std::optional<std::string> world = std::nullopt);
+    void addSetWaterFlow(std::string bodyId, Vec3f flow,
+                         std::optional<bool> persistent = std::nullopt,
+                         std::optional<std::string> world = std::nullopt);
+    void addSetWaterViscosity(std::string bodyId, float viscosity,
+                              std::optional<bool> persistent = std::nullopt,
+                              std::optional<std::string> world = std::nullopt);
+    void addSetWaterSource(std::string sourceId,
+                           std::optional<bool> enabled,
+                           std::optional<float> rate,
+                           std::optional<Vec3f> flow,
+                           std::optional<float> radius,
+                           std::optional<bool> persistent,
+                           std::optional<std::string> world);
+    void addSetWaterSink(std::string sinkId,
+                         std::optional<bool> enabled,
+                         std::optional<float> rate,
+                         std::optional<Vec3f> flow,
+                         std::optional<float> radius,
+                         std::optional<bool> persistent,
+                         std::optional<std::string> world);
+    void addResetWaterBody(std::string bodyId, std::optional<std::string> world = std::nullopt);
+
+    std::vector<TxWaterOp> waterOps;
+
     bool hasPendingOnceKey(std::string_view key) const;
     std::vector<EntityId> xpTargets() const;
     const std::string& modId() const noexcept { return ownerMod; }
@@ -397,6 +529,7 @@ class TxPlan final {
       PlayVideo,
       CallStoryIr,
       KillNpc,
+      WaterOp,
       };
 
     struct Op final {

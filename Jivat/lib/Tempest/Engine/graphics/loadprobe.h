@@ -15,6 +15,10 @@ struct Counter {
   };
 inline std::array<Counter,Count> pipelines;
 inline std::atomic<int64_t> loadEndNs{0};
+// Graphics instances only. Draw time includes any wait for a concurrent builder.
+inline std::atomic<uint64_t> drawRequests{0}, drawBuilds{0}, drawSlowNs{0}, drawWaitNs{0};
+inline std::atomic<uint64_t> warmBuilds{0}, warmBuildNs{0};
+inline std::atomic<uint64_t> materialHits{0}, materialMisses{0};
 inline int64_t clockNs() {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(
            std::chrono::steady_clock::now().time_since_epoch()).count();

@@ -1,0 +1,92 @@
+# How much of the sun's and the lamps' shadow pages is drawn again while nothing changes (#2392): the camera stands 6 s
+# (view-1), flies 6 m aside and back in 8 s (view-2) and stands 6 s in the first place (view-3). In a forest at noon
+# and at a low sun, where a run through the spruces follows (view-4), and 3 m along a street of the harbour with lit
+# lamp posts at midnight. The forest needs the set of perf-trees.bench.
+#   JIVAT_GPU_PASSES=1 for the time. The pages: a separate run with JIVAT_VSM_STATS=frames
+seed 73013
+cheat god
+cadence normal
+overlay off
+ui off
+view full
+cam lift off
+walkmode run
+set time 12 0
+goto pos 54140 1650 -10780
+clear 6000
+watch player
+cam at 54140 1760 -10780 60000 2060 -10780
+wait 15000
+perf sample perf-vsm-forest/view-1
+wait 6000
+perf stop
+shot forest-before
+wait 200
+perf sample perf-vsm-forest/view-2
+cam fly 54140 1760 -10180 60000 2060 -10180 4000
+wait 4000
+cam fly 54140 1760 -10780 60000 2060 -10780 4000
+wait 4000
+perf stop
+perf sample perf-vsm-forest/view-3
+wait 6000
+perf stop
+shot forest-after
+wait 200
+set time 20 30
+goto pos 54140 1650 -10780
+clear 6000
+watch player
+cam at 54140 1760 -10780 60000 2060 -10780
+wait 15000
+perf sample perf-vsm-low-sun/view-1
+wait 6000
+perf stop
+shot low-sun-before
+wait 200
+perf sample perf-vsm-low-sun/view-2
+cam fly 54140 1760 -10180 60000 2060 -10180 4000
+wait 4000
+cam fly 54140 1760 -10780 60000 2060 -10780 4000
+wait 4000
+perf stop
+perf sample perf-vsm-low-sun/view-3
+wait 6000
+perf stop
+shot low-sun-after
+wait 200
+# the hero runs through the spruces as in view-5 of perf-trees.bench, the game's camera
+cam game
+goto pos 54500 1640 -12700
+clear 5000
+face 110
+wait 15000
+press forward
+wait 500
+perf sample perf-vsm-low-sun/view-4
+wait 9000
+perf stop
+release forward
+wait 500
+set time 0 0
+goto NW_CITY_HABOUR_POOR_AREA_PATH_06
+clear 6000
+watch player
+cam at 2697 80 -4663 2697 0 -4163
+wait 15000
+perf sample perf-vsm-harbour-night/view-1
+wait 6000
+perf stop
+shot harbour-night-before
+wait 200
+perf sample perf-vsm-harbour-night/view-2
+cam fly 2697 80 -4363 2697 0 -3863 4000
+wait 4000
+cam fly 2697 80 -4663 2697 0 -4163 4000
+wait 4000
+perf stop
+perf sample perf-vsm-harbour-night/view-3
+wait 6000
+perf stop
+shot harbour-night-after
+wait 200

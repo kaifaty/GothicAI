@@ -349,7 +349,7 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
 #if defined(MAT_NORMAL)
   // Shading follows the bones like the position. The fatness offset above keeps the rest normal, as the shadow
   // passes do, so the surface stays where they put it.
-  if(v.color==0u) {
+  if(v.color<=0xFFFFu) {
     if(useDqs) {
       const vec3 n = dqsRotate(dqsQuat, v.normal);
       if(dot(n,n)>1e-12)
@@ -391,12 +391,17 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
 
 #if (MESH_TYPE==T_OBJ || MESH_TYPE==T_LANDSCAPE)
   vec3 aquaticCurOff = vec3(0.0);
+  vec3 aquaticWater  = vec3(0.0); // the part of the solver's water, in the previous frame the same
+  bool aquaticFloats = false;
   uint aquaticCls    = AquaticNone;
   if((scene.viewFlags2 & VF2_AQUATIC_FLORA)!=0u) {
     aquaticCls = aquaticFloraClass(bucket[bucketId].extraFlags);
     if(aquaticCls != AquaticNone) {
       const float aqTime = float(scene.tickCount32 % 3600000u) * 0.001;
-      aquaticCurOff = evalAquaticVertexOffset(aquaticCls, pos, normal, aqTime, scene.grassBender);
+#if defined(AQUATIC_WATER)
+      aquaticWater  = aquaticWaterOffset(aquaticCls, pos, aqTime, aquaticFloats);
+#endif
+      aquaticCurOff = aquaticWater + evalAquaticVertexOffset(aquaticCls, pos, aquaticFloats, aqTime, scene.grassBender);
       pos += aquaticCurOff;
       }
     }
@@ -709,7 +714,7 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
     if(aquaticCls != AquaticNone) {
       const float aqTimePrev = float((scene.tickCount32 >= 16u ? scene.tickCount32 - 16u : 0u) % 3600000u) * 0.001;
       const vec3  basePos    = pos - aquaticCurOff;
-      const vec3  aqPrevOff  = evalAquaticVertexOffset(aquaticCls, basePos, normal, aqTimePrev, scene.grassBenderPrev);
+      const vec3  aqPrevOff  = aquaticWater + evalAquaticVertexOffset(aquaticCls, basePos, aquaticFloats, aqTimePrev, scene.grassBenderPrev);
       shOut.prevDelta += (aqPrevOff - aquaticCurOff);
       }
 #endif
@@ -722,7 +727,7 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
   if(scene.motionVectors!=0u && aquaticCls != AquaticNone) {
     const float aqTimePrev = float((scene.tickCount32 >= 16u ? scene.tickCount32 - 16u : 0u) % 3600000u) * 0.001;
     const vec3  basePos    = pos - aquaticCurOff;
-    const vec3  aqPrevOff  = evalAquaticVertexOffset(aquaticCls, basePos, normal, aqTimePrev, scene.grassBenderPrev);
+    const vec3  aqPrevOff  = aquaticWater + evalAquaticVertexOffset(aquaticCls, basePos, aquaticFloats, aqTimePrev, scene.grassBenderPrev);
     shOut.prevDelta = aqPrevOff - aquaticCurOff;
     }
 #endif

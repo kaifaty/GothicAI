@@ -6,10 +6,12 @@
 #include "physics/livewater.h"
 #include "physics/waterimpact.h"
 #include "physics/watervelocityfield.h"
+#include "physics/watervolumes.h"
 #include "physics/charactervirtualdiagnostics.h"
 #include "physics/navmesh.h"
 #include "physics/fracture.h"
 #include "physics/staticcollision.h"
+#include <span>
 
 #include <span>
 
@@ -29,6 +31,7 @@ class TerrainQueries;
 class TerrainWindow;
 class WaterMap;
 struct TerrainRange;
+struct OceanPatch;
 class Serialize;
 class SaveArchive;
 
@@ -203,6 +206,7 @@ class DynamicWorld final {
     // The world's water, for every height query of this scene. Set while the world loads, before the first query.
     // With live its rivers carry bodies, and near the camera the solver moves the level.
     void           setWaterMap(std::shared_ptr<const WaterMap> map, std::shared_ptr<LiveWater> live=nullptr);
+    void           setOcean(std::span<const OceanPatch> patches);
     // The solver's water around the point is needed from the next frames on. Any thread.
     void           askWater(const Tempest::Vec3& pos) const;
     // Changes when the level there may, 0 where only the map knows it.
@@ -214,6 +218,8 @@ class DynamicWorld final {
                                 std::span<const WaterImpact> impacts);
     void           setWaterVelocityField(std::shared_ptr<const WaterVelocityField> field);
     WaterVelocityField::Sample waterVelocityAt(const Tempest::Vec3& posCm, float levelCm) const;
+    WaterVolumes&       waterVolumes() { return waterVolumes_; }
+    const WaterVolumes& waterVolumes() const { return waterVolumes_; }
     void           setItemWakeEnabled(bool enabled);
     void           setItemDeepestContactEnabled(bool enabled);
     void           setRagdollBirthGuardEnabled(bool enabled);
@@ -529,7 +535,7 @@ class DynamicWorld final {
     bool mayMeetWater(float x, float z, float minY) const;
     friend class ClothBulletBenchDriver;
     void           moveBullet(BulletBody& b, const Tempest::Vec3& dir, uint64_t dt);
-    CollisionQueryResult bulletObstacle(bool isSpell, const Tempest::Vec3& from, const Tempest::Vec3& to) const;
+    CollisionQueryResult bulletObstacle(const BulletBody& b, const Tempest::Vec3& from, const Tempest::Vec3& to) const;
     RayWaterResult implWaterRay(const Tempest::Vec3& from, float stepHeight, uint32_t solidMask = 0) const;
     bool           hasCollision(const NpcItem &it, CollisionTest& out, bool worldEmpty=false);
     void           prepareMovableVobShape(BodyData& body);
@@ -563,6 +569,7 @@ class DynamicWorld final {
     void           emitBreakNoise(const BodyData& body, const Tempest::Vec3& center);
     void           syncFragments(BodyData& body);
     void           cleanupFragments(BodyData& body);
+    WaterVolumes                      waterVolumes_;
     std::unique_ptr<CollisionWorld>    world;
     std::unique_ptr<ItemTrace>         itemTrace;
     std::unique_ptr<Cloth>             clothWorld;

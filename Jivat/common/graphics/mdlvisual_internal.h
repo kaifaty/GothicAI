@@ -4,6 +4,7 @@
 #include <Tempest/Vec>
 
 #include "mdlvisual.h"
+#include "graphics/bodywetness.h"
 #include "graphics/hair/hairrenderer.h"
 #include "graphics/mesh/eyeblink.h"
 #include "graphics/mesh/eyes.h"
@@ -15,6 +16,11 @@
 #include "graphics/mesh/pose.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/xsoma_pose.h"
+
+struct MdlVisual::WetBody final {
+  BodyWetness::State state;
+  uint64_t           tick = 0; // of the last step: it dries by the time that passed, however rarely it is updated
+  };
 
 struct MdlVisual::QuiverState final {
   struct Ground {

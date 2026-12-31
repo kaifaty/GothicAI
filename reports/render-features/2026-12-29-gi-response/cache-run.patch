@@ -1,0 +1,183 @@
+diff --git a/Jivat/common/graphics/renderer.h b/Jivat/common/graphics/renderer.h
+index 0220fba..e902abd 100644
+--- a/Jivat/common/graphics/renderer.h
++++ b/Jivat/common/graphics/renderer.h
+@@ -526,7 +526,7 @@ class Renderer final {
+       Tempest::TextureFormat    aoFormat = Tempest::TextureFormat::R8;
+       Tempest::StorageImage     ssaoBuf;
+       Tempest::StorageImage     ssaoBlur;
+-      Tempest::StorageImage     depthHalf; // R32F depth at half size for the samples of ssao.comp, ssao_depth.comp
++      Tempest::StorageImage     depthHalf; // R32U depth bits and world class for ssao.comp
+       // the occlusion over frames (ssao.comp): two histories in turn, H and M per sample, linear depth, frames
+       Tempest::StorageImage     history[2];
+       uint8_t                   cur       = 0;     // history[cur] is written this frame, the other one read
+diff --git a/Jivat/common/graphics/renderer_lighting.cpp b/Jivat/common/graphics/renderer_lighting.cpp
+index 19f83a2..3a750e8 100644
+--- a/Jivat/common/graphics/renderer_lighting.cpp
++++ b/Jivat/common/graphics/renderer_lighting.cpp
+@@ -197,7 +197,7 @@ void Renderer::prepareSSAO(Encoder<CommandBuffer>& cmd, WorldView& wview) {
+       Device::AsyncComputeSharingScope asyncShared(true);
+       ssao.ssaoBuf    = device.image2d(ssao.aoFormat, aoSize);
+       ssao.ssaoBlur   = device.image2d(ssao.aoFormat, zbuffer.size());
+-      ssao.depthHalf  = device.image2d(TextureFormat::R32F, aoSize);
++      ssao.depthHalf  = device.image2d(TextureFormat::R32U, aoSize);
+       ssao.history[0] = device.image2d(TextureFormat::RGBA16F, aoSize);
+       ssao.history[1] = device.image2d(TextureFormat::RGBA16F, aoSize);
+     }
+@@ -210,7 +210,8 @@ void Renderer::prepareSSAO(Encoder<CommandBuffer>& cmd, WorldView& wview) {
+   cmd.setDebugMarker("SSAO-depth");
+   cmd.setBinding(0, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+   cmd.setBinding(1, ssao.depthHalf);
+-  cmd.setPipeline(shaders.ssaoDepth);
++  cmd.setBinding(2, gbufDiffuse, Sampler::nearest(ClampMode::ClampToEdge));
++  cmd.setPipeline(shaders.ssaoCache);
+   cmd.dispatchThreads(ssao.depthHalf.size());
+
+   cmd.setDebugMarker("SSAO");
+@@ -222,7 +223,6 @@ void Renderer::prepareSSAO(Encoder<CommandBuffer>& cmd, WorldView& wview) {
+   cmd.setBinding(6, ssao.history[ssao.cur^1], Sampler::nearest(ClampMode::ClampToEdge));
+   cmd.setBinding(7, ssao.history[ssao.cur]);
+   cmd.setBinding(8, gbufMotion, Sampler::nearest(ClampMode::ClampToEdge));
+-  cmd.setBinding(9, gbufDiffuse, Sampler::nearest(ClampMode::ClampToEdge));
+   cmd.setPushData(&push, sizeof(push));
+   cmd.setPipeline(shaders.ssao);
+   cmd.dispatchThreads(ssao.ssaoBuf.size());
+diff --git a/Jivat/common/graphics/shaders.cpp b/Jivat/common/graphics/shaders.cpp
+index a941672..e558c9a 100644
+--- a/Jivat/common/graphics/shaders.cpp
++++ b/Jivat/common/graphics/shaders.cpp
+@@ -213,6 +213,7 @@ void Shaders::compileClusterAndVisibilityShaders(bool historySupported) {
+ void Shaders::compileSsaoAndSubsystemsShaders(bool historySupported) {
+   ssao                = computeShader("ssao.comp.sprv");
+   ssaoBlur            = computeShader("ssao_blur.comp.sprv");
++  ssaoCache           = computeShader("ssao_cache.comp.sprv");
+   ssaoDepth           = computeShader("ssao_depth.comp.sprv");
+
+   bloodDecal       = bloodDecalShader(opts.doMaterialMaps);
+diff --git a/Jivat/common/graphics/shaders.h b/Jivat/common/graphics/shaders.h
+index e7f6454..8402189 100644
+--- a/Jivat/common/graphics/shaders.h
++++ b/Jivat/common/graphics/shaders.h
+@@ -75,7 +75,7 @@ class Shaders {
+     Tempest::RenderPipeline  stash;
+     Tempest::RenderPipeline  bink;
+
+-    Tempest::ComputePipeline ssao, ssaoBlur, ssaoDepth;
++    Tempest::ComputePipeline ssao, ssaoBlur, ssaoDepth, ssaoCache;
+
+     Tempest::ComputePipeline irradiance;
+
+diff --git a/Jivat/shader/CMakeLists.txt b/Jivat/shader/CMakeLists.txt
+index 7c76fa1..5d85cd9 100644
+--- a/Jivat/shader/CMakeLists.txt
++++ b/Jivat/shader/CMakeLists.txt
+@@ -787,6 +787,7 @@ add_shader(patch_copy.comp           patch_copy.comp)
+ add_shader(ssao.comp                 ssao/ssao.comp)
+ add_shader(ssao_blur.comp            ssao/ssao_blur.comp)
+ add_shader(ssao_depth.comp           ssao/ssao_depth.comp)
++add_shader(ssao_cache.comp           ssao/ssao_depth.comp -DSSAO_CACHE)
+
+ # GPU-driven: HiZ
+ if(IOS)
+diff --git a/Jivat/shader/ssao/ssao.comp b/Jivat/shader/ssao/ssao.comp
+index 31abd40..742a0cb 100644
+--- a/Jivat/shader/ssao/ssao.comp
++++ b/Jivat/shader/ssao/ssao.comp
+@@ -29,13 +29,11 @@ layout(binding  = 1, std140) uniform UboScene {
+   };
+
+ layout(binding  = 4) uniform sampler2D depthBuf;
+-layout(binding  = 5) uniform sampler2D depthHalf; // ssao_depth.comp, the depth at this pass's size
++layout(binding  = 5) uniform usampler2D aoCache; // ssao_depth.comp, the depth at this pass's size
+ layout(binding  = 6) uniform sampler2D historyPrev;                  // H, M (per sample), linear depth, frames
+ layout(binding  = 7, rgba16f) uniform writeonly image2D historyNext;
+ layout(binding  = 8) uniform sampler2D motion; // the objects' own motion at the depth's size (graphics plan 1b)
+
+-layout(binding = 9) uniform sampler2D surfaceHints;
+-
+ const uint  numSamples     = 32;
+ const uint  numIter        = 8;
+ const uint  samplesPerStep = numSamples/numIter;
+@@ -80,8 +78,10 @@ float readZ(in vec2 posf) {
+
+ // The depth under a sample. The samples scatter over the screen, and on the full depth buffer the trace waited on
+ // cache misses; the copy at this pass's size is a quarter as large.
+-float readSampleZ(in vec2 posf) {
+-  return textureLod(depthHalf, posf.xy*0.5+vec2(0.5), 0).r;
++uint cachedSample(vec2 ndc) {
++  ivec2 size = textureSize(aoCache,0);
++  ivec2 p = clamp(ivec2((ndc*0.5+0.5)*vec2(size)),ivec2(0),size-1);
++  return texelFetch(aoCache,p,0).r;
+   }
+
+ float sampleRadius(uint i, uint maxSmp) {
+@@ -117,16 +117,12 @@ void calcOcclussion(const vec3 pos0, const float f0, uint seed, uint step) {
+       continue;
+       }
+
+-    float z      = readSampleZ(at1.xy);
++    uint sampleBits = cachedSample(at1.xy);
++    float z = uintBitsToFloat(sampleBits & 0x7fffffffu);
+     bool  isHit  = floor(z*32768.0+0.5) < floor(at1.z*32768.0);
+
+-    if(isHit && worldReceiver) {
+-      ivec2 size = textureSize(depthHalf,0);
+-      ivec2 full = textureSize(depthBuf,0);
+-      ivec2 p = clamp(ivec2((at1.xy*0.5+0.5)*vec2(size)),ivec2(0),size-1);
+-      p = min(p*((full+size-1)/size),full-1);
+-      isHit = !isWorldMesh(texelFetch(surfaceHints,p,0).a);
+-      }
++    if(worldReceiver && (sampleBits>>31u)!=0u)
++      isHit = false;
+     if(isHit) {
+       // distance attenuation
+       vec3  pos2  = unproject(vec3(at1.xy,z));
+@@ -195,7 +191,7 @@ void main() {
+   const vec3 pos0  = unproject(at0);
+
+   if(valid && !sky) {
+-    worldReceiver = shortAo && isWorldMesh(texelFetch(surfaceHints,depthPix,0).a);
++    worldReceiver = shortAo && (texelFetch(aoCache,fragCoord,0).r>>31u)!=0u;
+     const vec3 norm = reconstructNormal(at0, inPos.xy);
+     // Compute a tangent frame and rotate the half vector to world space
+     vec3 up   = abs(norm.z) < 0.999f ? vec3(0.0f, 0.0f, 1.0f) : vec3(1.0f, 0.0f, 0.0f);
+diff --git a/Jivat/shader/ssao/ssao_depth.comp b/Jivat/shader/ssao/ssao_depth.comp
+index 0721b11..9eed73b 100644
+--- a/Jivat/shader/ssao/ssao_depth.comp
++++ b/Jivat/shader/ssao/ssao_depth.comp
+@@ -1,4 +1,8 @@
+ #version 450
++#ifdef SSAO_CACHE
++#extension GL_GOOGLE_include_directive : enable
++#include "common.glsl"
++#endif
+
+ // Depth for the SSAO trace at its own size: each texel holds the depth of the pixel the texel traces from, the
+ // top-left one of its block, as ssao.comp reads it. The trace's scattered samples read this copy instead of the
+@@ -8,7 +12,12 @@
+ layout(local_size_x = 8, local_size_y = 8) in;
+
+ layout(binding = 0)       uniform sampler2D         depthBuf;
++#ifdef SSAO_CACHE
++layout(binding = 1, r32ui) uniform writeonly uimage2D result;
++layout(binding = 2) uniform sampler2D surfaceHints;
++#else
+ layout(binding = 1, r32f) uniform writeonly image2D result;
++#endif
+
+ void main() {
+   const ivec2 at   = ivec2(gl_GlobalInvocationID.xy);
+@@ -18,5 +27,13 @@ void main() {
+
+   const ivec2 depthSize  = textureSize(depthBuf, 0);
+   const ivec2 depthRatio = (depthSize + size - 1)/size;
++#ifdef SSAO_CACHE
++  // Window depth is nonnegative. Store the class in its unused sign bit.
++  ivec2 p = min(at*depthRatio, depthSize-1);
++  uint z = floatBitsToUint(texelFetch(depthBuf,p,0).r) & 0x7fffffffu;
++  uint tag = isWorldMesh(texelFetch(surfaceHints,p,0).a) ? 0x80000000u : 0u;
++  imageStore(result, at, uvec4(z | tag));
++#else
+   imageStore(result, at, vec4(texelFetch(depthBuf, min(at*depthRatio, depthSize-1), 0).r));
++#endif
+   }

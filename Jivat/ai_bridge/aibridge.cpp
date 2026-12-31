@@ -725,6 +725,18 @@ bool AiBridge::Impl::onConsoleCommand(std::string_view cmd, std::string& reply) 
     return true;
     }
 
+  if((sub=="follow" || sub=="stop") && args.size()>2) {
+    // ai follow|stop <npc>: the attached one goes with the hero, or stays, as the server's npc_act tells it
+    rapidjson::Document msg(rapidjson::kObjectType);
+    auto& alloc = msg.GetAllocator();
+    msg.AddMember("id","console",alloc);
+    msg.AddMember("npc",rapidjson::Value(args[2].c_str(),alloc),alloc);
+    msg.AddMember("action",rapidjson::Value(sub.c_str(),alloc),alloc);
+    ctrl.action(*world,msg);
+    reply = sub + " " + args[2] + "; " + ctrl.status(world);
+    return true;
+    }
+
   if(sub=="necro" && args.size()>2) {
     // ai necro <npc> [spell] [picture]: the necromancer's answer without the server (docs/xardas-wrath.md)
     Npc* npc = npcBySymbol(*world,AiNpc::upper(args[2]));
@@ -824,7 +836,7 @@ bool AiBridge::Impl::onConsoleCommand(std::string_view cmd, std::string& reply) 
     return true;
     }
 
-  reply = "usage: ai status | ai attach <npc> | ai detach [npc] | ai dialogs <npc> | ai skip <npc> | ai ptt start [<wav>]|stop|cancel"
+  reply = "usage: ai status | ai attach <npc> | ai detach [npc] | ai follow|stop <npc> | ai dialogs <npc> | ai skip <npc> | ai ptt start [<wav>]|stop|cancel"
           " | ai cue <npc> <gesture> [L|R] | ai leak <npc> <felt> <upper|lower>";
   return true;
   }

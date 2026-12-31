@@ -89,30 +89,38 @@ void VDescriptorArray::setTexture(size_t index, AbstractGraphicsApi::Texture* te
     textures[index] = AbstractGraphicsApi::PTexture(texture);
   }
 
+template<class Resource>
+std::optional<size_t> VDescriptorArray::retain(std::vector<DSharedPtr<Resource*>>& retained, Resource* const* src) {
+  if(!retained.empty())
+    return std::nullopt;
+  retained.reserve(cnt);
+  for(size_t i=0; i<cnt; ++i)
+    retained.emplace_back(src[i]);
+  return 0;
+  }
+
+// src[i] goes to slots[i], or to slot i without a list
 template<class Resource, class Describe>
-std::optional<size_t> VDescriptorArray::updateSlots(std::vector<DSharedPtr<Resource*>>& retained, Resource* const* src,
-                                                    bool initialize, VkDescriptorType type, Describe describe) {
-  if(initialize) {
-    if(!retained.empty())
-      return std::nullopt;
-    retained.reserve(cnt);
-    for(size_t i=0; i<cnt; ++i)
-      retained.emplace_back(src[i]);
-    return 0;
-    }
+std::optional<size_t> VDescriptorArray::writeSlots(std::vector<DSharedPtr<Resource*>>& retained, const uint32_t* slots,
+                                                   Resource* const* src, size_t count, VkDescriptorType type, Describe describe) {
   if(retained.size()!=cnt)
     return std::nullopt;
 
   using Info = std::invoke_result_t<Describe,Resource*>;
-  std::vector<Info> values;
+  std::vector<Info>              values;
+  std::vector<Resource*>         written;
   std::vector<VPoolCache::Range> ranges;
-  for(uint32_t i=0; i<cnt; ++i) {
-    if(retained[i].handler==src[i])
+  for(size_t at=0; at<count; ++at) {
+    const uint32_t i = slots!=nullptr ? slots[at] : uint32_t(at);
+    if(i>=cnt)
+      throw std::out_of_range("descriptor array index");
+    if(retained[i].handler==src[at])
       continue;
     if(ranges.empty() || ranges.back().first+ranges.back().count!=i)
       ranges.push_back({i,0});
     ++ranges.back().count;
-    values.push_back(describe(src[i]));
+    values.push_back(describe(src[at]));
+    written.push_back(src[at]);
     }
   if(values.empty())
     return 0;
@@ -135,27 +143,56 @@ std::optional<size_t> VDescriptorArray::updateSlots(std::vector<DSharedPtr<Resou
     }
   vkUpdateDescriptorSets(dev.device.impl,uint32_t(writes.size()),writes.data(),0,nullptr);
   dev.descPool.notifyUpdate(*this,ranges);
+  offset = 0;
   for(const auto& range : ranges)
     for(uint32_t i=range.first; i<range.first+range.count; ++i)
-      retained[i] = DSharedPtr<Resource*>(src[i]);
+      retained[i] = DSharedPtr<Resource*>(written[offset++]);
   return values.size();
+  }
+
+std::optional<size_t> VDescriptorArray::writeTextures(const uint32_t* slots, AbstractGraphicsApi::Texture* const* tex, size_t count) {
+  const auto type = sampler!=VK_NULL_HANDLE ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+  return writeSlots(textures,slots,tex,count,type,[this](auto* value) { return imageBinding(value,sampler,mipLevel); });
+  }
+
+std::optional<size_t> VDescriptorArray::writeBuffers(const uint32_t* slots, AbstractGraphicsApi::Buffer* const* buf, size_t count) {
+  return writeSlots(buffers,slots,buf,count,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,[this](auto* value) { return bufferBinding(dev,value); });
   }
 
 std::optional<size_t> VDescriptorArray::update(AbstractGraphicsApi::Texture* const* tex, size_t count, bool initialize) {
   if(!textureArray || count!=cnt)
     return std::nullopt;
-  const auto type = sampler!=VK_NULL_HANDLE ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-  return updateSlots(textures,tex,initialize,type,[this](auto* value) { return imageBinding(value,sampler,mipLevel); });
+  return initialize ? retain(textures,tex) : writeTextures(nullptr,tex,count);
   }
 
 std::optional<size_t> VDescriptorArray::update(AbstractGraphicsApi::Buffer* const* buf, size_t count, bool initialize) {
   if(textureArray || count!=cnt)
     return std::nullopt;
-  const auto changed = updateSlots(buffers,buf,initialize,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                                   [this](auto* value) { return bufferBinding(dev,value); });
+  if(initialize)
+    return retain(buffers,buf);
+  const auto changed = writeBuffers(nullptr,buf,count);
   if(changed && *changed!=0) {
     nonUniqId = NonUniqResId::I_None;
     for(size_t i=0; i<cnt; ++i)
+      if(buf[i]!=nullptr)
+        nonUniqId |= static_cast<VBuffer*>(buf[i])->nonUniqId;
+    }
+  return changed;
+  }
+
+std::optional<size_t> VDescriptorArray::updateSlots(const uint32_t* slots, AbstractGraphicsApi::Texture* const* tex, size_t count) {
+  if(!textureArray)
+    return std::nullopt;
+  return writeTextures(slots,tex,count);
+  }
+
+std::optional<size_t> VDescriptorArray::updateSlots(const uint32_t* slots, AbstractGraphicsApi::Buffer* const* buf, size_t count) {
+  if(textureArray)
+    return std::nullopt;
+  const auto changed = writeBuffers(slots,buf,count);
+  if(changed && *changed!=0) {
+    // the ids of the replaced buffers stay: at worst one barrier more until the next whole update
+    for(size_t i=0; i<count; ++i)
       if(buf[i]!=nullptr)
         nonUniqId |= static_cast<VBuffer*>(buf[i])->nonUniqId;
     }

@@ -1,0 +1,215 @@
+diff --git a/Jivat/common/graphics/renderer.cpp b/Jivat/common/graphics/renderer.cpp
+index 631c33749..354afe586 100644
+--- a/Jivat/common/graphics/renderer.cpp
++++ b/Jivat/common/graphics/renderer.cpp
+@@ -1059,6 +1059,17 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
+     frameGraph.recordPass("LightingPrep", ResGBuffer | ResSky | ResDepth | ResShadows, clouds | ResGI, QueueKind::AsyncCompute);
+     }
+
++  if(taa.shot && (shelfIndex==1 || shelfIndex==11 || shelfIndex==12) && gi.halfPreparedThisFrame) {
++    for(shelfMode=0; shelfMode<16; ++shelfMode) {
++      if(shelfMode>0 && shelfMode<8)
++        prepareGiAmbientHalf(cmd, wview);
++      cmd.setFramebuffer({{shelfShot[shelfMode], Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++      drawAmbient(cmd, wview);
++      }
++    shelfMode = 0;
++    prepareGiAmbientHalf(cmd, wview);
++    }
++
+   if(grassStudy!=GrassContact::None) {
+     // Capture the shader's classes directly, before any exposure, fog or antialiasing.
+     grassContactDiagnostic = Resources::device().attachment(TextureFormat::RGBA8, uint32_t(zbuffer.w()), uint32_t(zbuffer.h()));
+@@ -1594,6 +1605,12 @@ Tempest::Attachment Renderer::screenshoot(uint8_t frameId, Tempest::Attachment&&
+   {
+   auto enc = cmd.startEncoding(device);
+   taa.shot = true;
++  if(std::getenv("JIVAT_LINEAR_SHOT")!=nullptr) {
++    ++shelfIndex;
++    for(auto& target:shelfShot)
++      if(target.size()!=sceneLinear.size())
++        target = device.attachment(TextureFormat::RGBA16F, sceneLinear.size());
++    }
+   if(std::getenv("JIVAT_LINEAR_SHOT")!=nullptr && linearProbeShot.size()!=sceneLinear.size())
+     linearProbeShot = device.attachment(TextureFormat::RGBA16F, sceneLinear.size());
+   if(std::getenv("JIVAT_LINEAR_SHOT")!=nullptr && directShot.size()!=sceneLinear.size())
+@@ -1619,9 +1636,16 @@ Tempest::Attachment Renderer::screenshoot(uint8_t frameId, Tempest::Attachment&&
+       std::ofstream d("direct-"+std::to_string(id)+".rgba16f",std::ios::binary);
+       d.write(reinterpret_cast<const char*>(direct.data()),direct.dataSize());
+       Log::i("lamp: shot ",id," frame ",gi.frame," time ",gi.dayTime);
++      if((id==1 || id==11 || id==12) && gi.halfPreparedThisFrame) {
++        for(uint32_t m=0;m<16;++m) {
++          const auto shot = device.readPixels(shelfShot[m]);
++          std::ofstream s("shelf-"+std::to_string(id)+"-"+std::to_string(m)+".rgba16f",std::ios::binary);
++          s.write(reinterpret_cast<const char*>(shot.data()),shot.dataSize());
++          }
++        }
+       if(testLamp!=nullptr && std::getenv("LAMP_EVENTS")!=nullptr) {
+         if(id==1) testLamp->setPosition(115.f,150.f,135.f);
+-        if(id==11) testLamp->setEnabled(false);
++        if(id==12) testLamp->setEnabled(false);
+         }
+       }
+     }
+diff --git a/Jivat/common/graphics/renderer.h b/Jivat/common/graphics/renderer.h
+index af9e0ba1f..feba92022 100644
+--- a/Jivat/common/graphics/renderer.h
++++ b/Jivat/common/graphics/renderer.h
+@@ -450,6 +450,9 @@ class Renderer final {
+     RenderGraph::FrameGraph    frameGraph;
+
+     Tempest::Attachment       linearProbeShot, directShot;
++    Tempest::Attachment       shelfShot[16];
++    uint32_t                  shelfMode = 0;
++    uint32_t                  shelfIndex = 0;
+     Tempest::Attachment       sceneLinear;
+     // bloom chain (6 levels: half..1/64): acquired transiently from transientPool in drawBloom;
+     // level 0 stays in bloomOutput until tonemapping mixes it in, levels 1..5 alias immediately.
+diff --git a/Jivat/common/graphics/renderer_gi.cpp b/Jivat/common/graphics/renderer_gi.cpp
+index e4ad72c33..342d5d417 100644
+--- a/Jivat/common/graphics/renderer_gi.cpp
++++ b/Jivat/common/graphics/renderer_gi.cpp
+@@ -778,6 +778,7 @@ void Renderer::prepareGiAmbientHalf(Encoder<CommandBuffer>& cmd, const WorldView
+     cmd.setBinding(10, activeGbufOrm(),  Sampler::nearest());
+     cmd.setBinding(11, gi.halfFolCrown);
+     }
++  cmd.setPushData(shelfMode);
+   cmd.setPipeline(wetOrm ? shaders.probeAmbientHalfWet : shaders.probeAmbientHalf);
+   cmd.dispatchThreads(halfSize);
+   gi.halfPreparedThisFrame = true;
+@@ -989,7 +990,8 @@ void Renderer::drawAmbient(Encoder<CommandBuffer>& cmd, const WorldView& view) {
+       cmd.setBinding(3, Resources::fallbackBlack(), Sampler::nearest());
+     cmd.setBinding(4, zbuffer,       Sampler::nearest());
+     const Size halfSize((zbuffer.w()+1)/2, (zbuffer.h()+1)/2);
+-    const bool useHalf = gi.halfPreparedThisFrame && canUseHalfResGiAmbient() &&
++    cmd.setPushData(shelfMode);
++    const bool useHalf = (shelfMode & 8u)==0 && gi.halfPreparedThisFrame && canUseHalfResGiAmbient() &&
+                          gi.halfDiffSky.size()==halfSize;
+     if(useHalf) {
+       cmd.setBinding(5, gi.halfDiffSky, Sampler::nearest(ClampMode::ClampToEdge));
+diff --git a/Jivat/shader/lighting/rt/probe_ambient.frag b/Jivat/shader/lighting/rt/probe_ambient.frag
+index 11ccfa710..38da98fef 100644
+--- a/Jivat/shader/lighting/rt/probe_ambient.frag
++++ b/Jivat/shader/lighting/rt/probe_ambient.frag
+@@ -11,6 +11,7 @@
+ #extension GL_KHR_shader_subgroup_shuffle : enable
+
+ #include "lighting/rt/probe_common.glsl"
++layout(push_constant) uniform ShelfControl { uint mode; } shelf;
+ #include "lighting/tonemapping.glsl"
+ #include "lighting/purkinje_shift.glsl"
+ #include "scene.glsl"
+@@ -117,6 +118,8 @@ void main() {
+     ao = 1.0;
+ #endif
+
++  if((shelf.mode & 4u)!=0u)
++    ao = 1.0;
+   vec3 color = linear;
+   color *= luminance * ao;
+ #if defined(MATERIAL_MAPS)
+diff --git a/Jivat/shader/lighting/rt/probe_ambient_apply.frag b/Jivat/shader/lighting/rt/probe_ambient_apply.frag
+index 49c6c0a27..5f0ebdd2f 100644
+--- a/Jivat/shader/lighting/rt/probe_ambient_apply.frag
++++ b/Jivat/shader/lighting/rt/probe_ambient_apply.frag
+@@ -5,6 +5,7 @@
+ #extension GL_EXT_control_flow_attributes : enable
+
+ #include "lighting/rt/probe_common.glsl"
++layout(push_constant) uniform ShelfControl { uint mode; } shelf;
+ #include "lighting/tonemapping.glsl"
+ #include "lighting/purkinje_shift.glsl"
+ #include "scene.glsl"
+@@ -157,6 +158,8 @@ void main() {
+     ao = 1.0;
+ #endif
+
++  if((shelf.mode & 4u)!=0u)
++    ao = 1.0;
+   vec3 color = linear;
+   color *= ambient * ao;
+ #if defined(MATERIAL_MAPS)
+diff --git a/Jivat/shader/lighting/rt/probe_ambient_common.glsl b/Jivat/shader/lighting/rt/probe_ambient_common.glsl
+index 75fd365de..5cb0a604e 100644
+--- a/Jivat/shader/lighting/rt/probe_ambient_common.glsl
++++ b/Jivat/shader/lighting/rt/probe_ambient_common.glsl
+@@ -50,6 +50,48 @@ struct ProbeGatherResult {
+   vec3  throughSum;
+   };
+
++// Diagnostic only. Coordinates from room.py, in cm after the X reflection.
++bool roomBoxBlocked(vec3 origin, vec3 delta, vec3 lo, vec3 hi) {
++  // Ignore grazing contacts and surface reconstruction errors up to 0.1 mm.
++  lo += vec3(0.01);
++  hi -= vec3(0.01);
++  float enter = 0.0;
++  float leave = 1.0;
++  for(int axis=0; axis<3; ++axis) {
++    if(abs(delta[axis])<1e-6) {
++      if(origin[axis]<=lo[axis] || origin[axis]>=hi[axis])
++        return false;
++      continue;
++      }
++    float a = (lo[axis]-origin[axis])/delta[axis];
++    float b = (hi[axis]-origin[axis])/delta[axis];
++    enter = max(enter,min(a,b));
++    leave = min(leave,max(a,b));
++    if(enter>=leave)
++      return false;
++    }
++  // An endpoint inside a solid leaves a positive interval even without an exit.
++  return true;
++  }
++
++bool roomBlocked(vec3 pixelPos, vec3 wpos) {
++  vec3 d = wpos-pixelPos;
++  if(roomBoxBlocked(pixelPos,d,vec3(-300,-20,-300),vec3(300,0,300)) ||
++     roomBoxBlocked(pixelPos,d,vec3(-300,300,-300),vec3(300,320,300)) ||
++     roomBoxBlocked(pixelPos,d,vec3(-300,0,-300),vec3(300,300,-280)) ||
++     roomBoxBlocked(pixelPos,d,vec3(-300,0,280),vec3(300,300,300)) ||
++     roomBoxBlocked(pixelPos,d,vec3(-300,0,-300),vec3(-280,300,300)) ||
++     roomBoxBlocked(pixelPos,d,vec3(280,0,-300),vec3(300,300,300)))
++    return true;
++  const float heights[5] = float[5](65,105,125,165,185);
++  for(int i=0; i<5; ++i) {
++    float h = heights[i];
++    if(roomBoxBlocked(pixelPos,d,vec3(-280,h-2,220),vec3(-10,h+2,280)))
++      return true;
++    }
++  return false;
++  }
++
+ bool behindPlane(uint plane, vec3 ldir) {
+   if(plane==0u)
+     return false;
+@@ -68,8 +110,16 @@ void addProbe(vec3 wpos, uint probeId, uint bits, uint planes, vec3 pixelPos, ve
+   if((bits & TRACED_BIT) == 0u)
+     return;
+
+-  if(planes!=0u && dot(ldir,ldir)<4.0*probeGridStep*probeGridStep &&
+-     (behindPlane(planes&0xFFFFu,ldir) || behindPlane(planes>>16u,ldir))) {
++  bool blocked = planes!=0u && dot(ldir,ldir)<4.0*probeGridStep*probeGridStep &&
++     (behindPlane(planes&0xFFFFu,ldir) || behindPlane(planes>>16u,ldir));
++  uint mode = shelf.mode & 3u;
++  if(mode==1u)
++    blocked = false;
++  else if(mode==2u)
++    blocked = blocked && roomBlocked(pixelPos,wpos);
++  else if(mode==3u)
++    blocked = roomBlocked(pixelPos,wpos);
++  if(blocked) {
+     res.blocked = true;
+     return;
+     }
+diff --git a/Jivat/shader/lighting/rt/probe_ambient_half.comp b/Jivat/shader/lighting/rt/probe_ambient_half.comp
+index 6bede17c8..b3c23991a 100644
+--- a/Jivat/shader/lighting/rt/probe_ambient_half.comp
++++ b/Jivat/shader/lighting/rt/probe_ambient_half.comp
+@@ -10,6 +10,7 @@
+ #extension GL_KHR_shader_subgroup_shuffle : enable
+
+ #include "lighting/rt/probe_common.glsl"
++layout(push_constant) uniform ShelfControl { uint mode; } shelf;
+ #include "scene.glsl"
+ #include "common.glsl"
+ #include "lighting/material_brdf.glsl"

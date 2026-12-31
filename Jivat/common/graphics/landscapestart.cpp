@@ -37,13 +37,14 @@ LandscapeStart landscapeStart(const asset::WorldMesh& landscape, const ChunkTabl
   }
 
 std::unique_ptr<WorldView> streamingWorldView(const asset::WorldMesh& landscape, const ChunkTable& chunks,
-                                              std::string_view skyPreset,const ChunkTable* neighbour,Tempest::Vec3 shift) {
+                                              std::string_view skyPreset, std::span<const LandscapeRegion> peers) {
   auto start=landscapeStart(landscape,chunks);
-  if(neighbour) {
-    const auto [lo,hi]=neighbour->source->catalogue()->landscapeBounds();
+  for(const auto& region:peers) {
+    const auto offset=region.shift;
+    const auto [lo,hi]=region.chunks.source->catalogue()->landscapeBounds();
     auto& [a,b]=start.bounds;
-    a={std::min(a.x,lo.x+shift.x),std::min(a.y,lo.y+shift.y),std::min(a.z,lo.z+shift.z)};
-    b={std::max(b.x,hi.x+shift.x),std::max(b.y,hi.y+shift.y),std::max(b.z,hi.z+shift.z)};
+    a={std::min(a.x,lo.x+offset.x),std::min(a.y,lo.y+offset.y),std::min(a.z,lo.z+offset.z)};
+    b={std::max(b.x,hi.x+offset.x),std::max(b.y,hi.y+offset.y),std::max(b.z,hi.z+offset.z)};
     }
   {
   Resources::TextureLoadScope textureLoadScope(true);

@@ -576,6 +576,30 @@ void antiFlickerCap() {
           "anti-flicker static helpers must clamp strength at 1");
   }
 
+// What the anti-flicker may hold where nothing moves (historyApart, temporal_common.glsl): a needle that this frame's
+// samples have missed, but neither the figure that has left the point nor the light before a shadow came over it
+void antiFlickerApart() {
+  // the variance box of a 3x3 with `n` texels of `b` among those of `a`, inside its min-max
+  struct Box { Vec3 mid, ext; };
+  auto box = [](float a, float b, int n) {
+    const float mean = (a*float(9-n) + b*float(n))/9.f, sigma = std::abs(a-b)*std::sqrt(float(n*(9-n)))/9.f;
+    const float lo = std::max(mean-sigma, std::min(a,b)), hi = std::min(mean+sigma, std::max(a,b));
+    return Box{Vec3((hi+lo)*0.5f,0,0), Vec3((hi-lo)*0.5f,0,0)};
+    };
+  auto apart = [](const Box& b, float p) { return Taa::historyApart(Taa::boxDistance(b.mid, b.ext, Vec3(p,0,0))); };
+
+  const float sky = 1.f, needle = 0.2f;
+  // the needle is missed: all nine texels are sky; the history beside the needle's pixel is sky within a few per cent
+  const Box missed = box(sky, sky, 0);
+  require(apart(missed, needle)==1.f, "a needle's own colour is taken for the sky's");
+  require(apart(missed, 0.95f)==0.f,  "the sky beside a missed needle no longer holds it");
+
+  // cobbles, a third of them dark joints, before and after a shadow has come over them
+  const Box lit = box(1.f, 0.5f, 3), shaded = box(0.25f, 0.125f, 3);
+  require(apart(shaded, 1.f)==1.f && apart(shaded, 0.5f)==1.f, "the light stays under a shadow");
+  require(apart(lit, 0.25f)==1.f, "the shadow stays where it has left");
+  }
+
 // Normal-variance specular AA (specularaa.h / specular_aa.glsl)
 void specularAaMath() {
   // Zero variance preserves roughness exactly (flat surfaces and flat normal maps unchanged).
@@ -2277,8 +2301,14 @@ void aquaticFloraMath() {
   require(AquaticFlora::classify("ITFO_WATER", "IT_FOOD_01.TGA") == C::None,
           "water bottle item excluded");
 
+  // Grass baked into the world mesh stands in the water; on objects the same texture is dry grass
+  require(AquaticFlora::classifyWorldMesh("NW_NATURE_GRASS_DECAL_01", "NW_NATURE_GRASS_DECAL_01.TGA") == C::WaterGrass,
+          "grass of the world mesh bends with the stream");
+  require(AquaticFlora::classify("NW_NATURE_GRASS_DECAL_01", "NW_NATURE_GRASS_DECAL_01.TGA") == C::None,
+          "grass of an object stays dry");
+
   // ExtraFlags bit packing leaves the other bits alone
-  for(uint8_t c = 0; c <= uint8_t(C::WaterReed); ++c) {
+  for(uint8_t c = 0; c <= uint8_t(C::WaterGrass); ++c) {
     const uint32_t bits = 0x1u | AquaticFlora::packExtraFlags(static_cast<C>(c));
     require((bits & 0x1u) == 0x1u, "the bit below the class is preserved");
     require(AquaticFlora::unpackClass(bits) == static_cast<C>(c), "AquaticFlora class round-trips");
@@ -2775,6 +2805,7 @@ int main() {
     motionResidual();
     reactiveWeights();
     antiFlickerCap();
+    antiFlickerApart();
     specularAaMath();
     tonemapMath();
     reflectionsMath();

@@ -8,6 +8,7 @@
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/grass/grassparams.h"
+#include "graphics/grass/grasstrack.h"
 #include "graphics/foliageactorselection.h"
 #include "graphics/hizoccluders.h"
 #include "graphics/mdlvisual.h"
@@ -32,6 +33,7 @@
 #include <Tempest/Device>
 #include <Tempest/Fence>
 #include <Tempest/MemReader>
+#include <Tempest/RenderState>
 #ifdef __APPLE__
 #include <Tempest/MetalApi>
 #else
@@ -48,6 +50,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <iterator>
 #include <numeric>
@@ -501,6 +504,123 @@ void census(const Fixture& fixture) {
     }
   require(materialReplacements==6,"all four city textures, base and selected variant must be counted");
   require(originalTextures==2,"both unlisted originals must be read through the texture loader");
+  }
+
+void pipelinePrewarm(Tempest::Device& device) {
+  using namespace Tempest;
+  constexpr auto rgba=TextureFormat::RGBA8;
+  require(!RenderPipeline().prewarm({rgba}),"an empty pipeline must skip warmup");
+
+  // Fresh pipelines, independent of the order in which the startup catalogue runs.
+  const auto shader=[&](const char* name) {
+    const auto src=GothicShader::get(name);
+    return device.shader(src.data,src.len);
+    };
+  RenderState state;
+  state.setZWriteEnabled(false);
+  state.setZTestMode(RenderState::ZTestMode::Always);
+  state.setCullFaceMode(RenderState::CullMode::NoCull);
+  const auto vs=shader("triangle.vert.sprv");
+  const auto copy=device.pipeline(Triangles,state,vs,shader("copy.frag.sprv"));
+  auto worker=std::async(std::launch::async,[&] { return copy.prewarm({rgba}); });
+  const bool local=copy.prewarm({rgba});
+  const bool remote=worker.get();
+  if(!local && !remote) {
+    std::cerr << "pipeline prewarm unavailable on this device\n";
+    return;
+    }
+  require(local!=remote && !copy.prewarm({rgba}),"concurrent warmup must publish one native pipeline");
+  if(device.properties().hasAttachFormat(TextureFormat::RGBA16F))
+    require(copy.prewarm({TextureFormat::RGBA16F}) && !copy.prewarm({rgba}),
+            "a second color format must preserve the original variant");
+  const auto downscale=device.pipeline(Triangles,state,vs,shader("downscale.frag.sprv"));
+  require(downscale.prewarm({rgba}),"a different fragment shader must have its own pipeline");
+
+  // Item vertices supply position, normal, UV and color instead of gl_VertexIndex.
+  const auto item=device.pipeline(Triangles,state,shader("item.vert.sprv"),shader("item.frag.sprv"));
+  require(item.prewarm({rgba}) && !item.prewarm({rgba}),"a different vertex layout needs its own instance");
+
+  Pixmap pixel(1,1,rgba);
+  std::memset(pixel.data(),127,4);
+  const auto input=device.texture(pixel,false);
+  auto target=device.attachment(rgba,1,1);
+  auto command=device.commandBuffer();
+  {
+    auto encoder=command.startEncoding(device);
+    encoder.setFramebuffer({{target,Vec4(),Preserve}});
+    encoder.setBinding(0,input,Sampler::nearest());
+    encoder.setPipeline(copy);
+    encoder.draw(nullptr,0,3);
+  }
+  device.submit(command).wait();
+  const auto result=device.readPixels(target);
+  require(result.dataSize()==4 && std::memcmp(result.data(),pixel.data(),4)==0,
+          "the warmed copy pipeline must reproduce its input pixel");
+  }
+
+void materialLayers(Tempest::Device& device, const Fixture& fixture) {
+  const auto low = fixture.root/"low";
+  const auto high = fixture.root/"high";
+  for(const auto& dir : {low,high})
+    std::filesystem::create_directories(dir/"materials");
+  ddsFile(low/"materials/shared.dds",false);
+  ddsFile(high/"materials/shared.dds",true);
+  textFile(low/"materials/materials.json",R"({"UNLISTED.TGA":{"albedo":"shared.dds"}})");
+  textFile(high/"materials/materials.json",R"({
+    "unlisted.tga":{"albedo":"shared.dds","normal":"shared.dds","orm":"shared.dds"},
+    "PINNED.TGA":{"albedo":"missing.dds","normal":"missing.dds"}
+  })");
+
+  Resources resources(device);
+  Shaders shaders;
+  shaders.waitCompiler();
+  const auto pipeline = [&](const Material& m) {
+    return shaders.materialPipeline(m,DrawCommands::Movable,Shaders::T_Main,false);
+    };
+  const Tempest::RenderPipeline* solid = nullptr;
+  const auto src = source("UNLISTED.TGA");
+  const auto* original = Resources::loadMaterialAlbedo(src.texture);
+  require(original!=nullptr && !Resources::loadMaterialMaps(src.texture).present,
+          "unmapped base material must use the original texture");
+  Resources::setExtraContentDirs({low});
+  {
+    const Material base(src,true);
+    solid = pipeline(base);
+    require(solid && base.tex && base.tex!=original && base.alpha==Material::Solid && !base.normal && !base.orm,
+            "albedo alone must leave optional channels empty");
+  }
+  Resources::setExtraContentDirs({low,high});
+  {
+    const Material top(src,true);
+    require(top.alpha==Material::AlphaTest && top.normal && top.orm && top.normal!=top.orm,
+            "last package must select its own DDS and preserve distinct normal and ORM roles");
+    const auto* cutout = pipeline(top);
+    require(cutout && cutout!=solid,"cutout must select a different pipeline");
+    auto plain = top;
+    plain.normal = plain.orm = nullptr;
+    require(pipeline(plain)==cutout,"optional maps must share the movable cutout pipeline");
+    require(top==Material(src,true),"repeated resolution must share the same texture bindings");
+    require(Resources::loadMaterialAlbedo("PINNED.TGA")==&Resources::fallbackTexture(),
+            "broken explicit albedo must use the fallback");
+    require(Resources::writeCensus(),"material layer census must be writable");
+    std::ifstream in(fixture.root/"census.json",std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>()};
+    require(text.find("UNLISTED.TGA")!=text.npos && text.find("PINNED.TGA")==text.npos,
+            "broken explicit albedo must not open the original");
+  }
+  ddsFile(high/"materials/missing.dds",true);
+  Resources::setExtraContentDirs({low,high});
+  const auto repaired = Resources::loadMaterialMaps("PINNED.TGA");
+  require(repaired.albedo && repaired.normal && repaired.albedo!=repaired.normal,
+          "full reload must retry missing albedo and normal bindings at the same path");
+  Resources::setExtraContentDirs({low});
+  {
+    const Material restored(src,true);
+    require(pipeline(restored)==solid && restored.alpha==Material::Solid && !restored.normal && !restored.orm,
+            "removing a package must remove its optional maps and recompute alpha");
+  }
+  Resources::setExtraContentDirs({});
+  require(Resources::loadMaterialAlbedo(src.texture)==original,"removing all layers must restore the base");
   }
 
 void emptyTable(Tempest::Device& device, const Fixture& fixture) {
@@ -1021,6 +1141,15 @@ void trackRecords(Tempest::Device& device, const Fixture& fixture) {
           tracked.textureUvPerMetre(0.1f)==0.5f && tracked.textureUvPerMetre(3.f)==3.f*std::abs(tracked.uvScale),
           "a ground with a track or a border is asked no coarser than a repeat per the finest of its tiles");
   }
+
+// Shared by the lamp, light tree and virtual shadow fixtures. Matches LightSource in scene.glsl.
+struct TestLightSource {
+  float pos[3], range;
+  float color[3], cookie;
+  float sourceSize, nearLimit, volScale, volOffsetY;
+  float shadowRange, pad[3];
+  };
+
 #include "two_sided_render_test.h"
 #include "foliage_tree_test.h" // foliageTreeMaths, foliageTreeRecords
 #include "crown_light_test.h"
@@ -3279,11 +3408,14 @@ void textureBudgetLevels(Tempest::Device& device, const Fixture& fixture) {
   const auto targetMb=std::to_string(stats.stageBytes0/MiB+2);
   setenv("JIVAT_TEXTURE_TARGET_MB",targetMb.c_str(),1);
   Resources::configureTextures();
-  tick();
+  // Creating the first placeholder can consume the whole update budget. Check ordering on every tick.
+  waitFor([&] {
+    const auto now=Resources::textureStats();
+    require(now.demoted==0 && now.loadsInFlight==0 && now.stage==0,
+            "above the target the unrequested textures must leave before any lowering starts");
+    return now.evicted==stats.evicted+2 && idle0.tex->w()==1 && idle1.tex->w()==1;
+    },"both unrequested textures must leave");
   const auto first=Resources::textureStats();
-  require(first.evicted==stats.evicted+2 && first.demoted==0 && first.loadsInFlight==0 && first.stage==0 &&
-          idle0.tex->w()==1 && idle1.tex->w()==1,
-          "above the target the unrequested textures must leave before any lowering starts");
   tick();
   require(Resources::textureStats().loadsInFlight==1,"with the unrequested gone, the lowering must start");
   // An evaluation every frame while the lowering loads run: their payloads, live from the worker's upload on, are not
@@ -3439,7 +3571,8 @@ int main(int argc, char** argv) {
     const bool giHashOnly = argc==2 && std::string_view(argv[1])=="--gi-probe-hash";
     const bool d5BucketsOnly = argc==2 && std::string_view(argv[1])=="--d5-buckets";
     const bool vsmOnly = argc==2 && std::string_view(argv[1])=="--vsm";
-    if(!projectedOnly && !crownOnly && !grassHintOnly && !sidesOnly && !giHashOnly && !d5BucketsOnly && !vsmOnly) {
+    const bool residencyOnly = argc==2 && std::string_view(argv[1])=="--texture-residency";
+    if(!projectedOnly && !crownOnly && !grassHintOnly && !sidesOnly && !giHashOnly && !d5BucketsOnly && !vsmOnly && !residencyOnly) {
       ddsMipTails();
       textureLevelMaths();
       textureFlowMaths();
@@ -3471,7 +3604,16 @@ int main(int argc, char** argv) {
       }
     if(d5BucketsOnly) {
       drawBuckets32BitO1(device);
+      gpuTablePatches(device);
+      drawBucketsIncremental(device);
       std::cout << "{\"test\":\"d5_buckets\",\"passed\":true,\"assertions\":" << assertions << "}\n";
+      return 0;
+      }
+    if(residencyOnly) {
+      textureResidency(device,fixture);
+      textureMipResidency(device,fixture);
+      device.waitIdle();
+      std::cout << "{\"test\":\"texture_residency\",\"passed\":true,\"assertions\":" << assertions << "}\n";
       return 0;
       }
     if(vsmOnly) {
@@ -3502,6 +3644,8 @@ int main(int argc, char** argv) {
       }
     replacements(device,fixture);
     census(fixture);
+    pipelinePrewarm(device);
+    materialLayers(device,fixture);
     emptyTable(device,fixture);
     projectionRecords(device,fixture);
     fringeRecords(device,fixture);
@@ -3512,6 +3656,8 @@ int main(int argc, char** argv) {
     grassHintPixels(device,fixture);
     vsmRecords(device);
     drawBuckets32BitO1(device);
+    gpuTablePatches(device);
+    drawBucketsIncremental(device);
     lightsBvhRecords(device);
     giProbeHashRecords(device);
     grassRecords(device,fixture);

@@ -1,5 +1,6 @@
 #include "staticmesh.h"
 #include "resources.h"
+#include "graphics/treeboughasset.h"
 #include "graphics/treeboughdraw.h"
 #include "loadprobe.h"
 

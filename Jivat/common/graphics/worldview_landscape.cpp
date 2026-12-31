@@ -15,6 +15,7 @@
 #include "graphics/riverflow.h"
 #include "graphics/waterfallstream.h"
 #include "loadprobe.h"
+#include "ocean.h"
 #include "resources.h"
 #include "utils/workers.h"
 #include "world/chunkresidency.h"
@@ -597,15 +598,61 @@ WorldView::Neighbour::Neighbour(WorldView& view,asset::WorldMesh&& mesh,ChunkTab
 WorldView::Neighbour::~Neighbour() { primary.unsubscribe(subscription); }
 
 void WorldView::startNeighbour(asset::WorldMesh&& mesh,ChunkTable&& chunks,Vec3 shift) {
-  neighbour=std::make_unique<Neighbour>(*this,std::move(mesh),std::move(chunks),shift);
+  neighbours.push_back(std::make_unique<Neighbour>(*this,std::move(mesh),std::move(chunks),shift));
   }
 
-const ChunkResidency* WorldView::neighbourResidency() const {
-  return neighbour ? &neighbour->cells : nullptr;
+void WorldView::startOcean(std::span<const OceanPatch> sheets) {
+  if(sheets.empty())
+    return;
+
+  // Keep the connection independent of either coast's residency. Small cells
+  // give the normal landscape culler local bounds even over the open sea.
+  asset::WorldMesh mesh;
+  mesh.materials.resize(2);
+  // The water shader still generates wave normals. Keep vertex displacement
+  // off so differently subdivided edges meet at the same height.
+  mesh.materials[0].group=asset::MaterialGroup::WATER;
+  mesh.materials[0].color={255,255,255,255};
+  mesh.materials[1].group=asset::MaterialGroup::EARTH;
+  mesh.materials[1].color={69,75,68,255};
+
+  auto& polygons=mesh.polygons;
+  for(const auto& patch:sheets) {
+    const auto nx=uint32_t(std::ceil((patch.x1-patch.x0)/ChunkId::Size));
+    const auto nz=uint32_t(std::ceil((patch.z1-patch.z0)/ChunkId::Size));
+    for(uint32_t layer=0;layer<2;++layer) {
+      const auto begin=uint32_t(mesh.vertices.size());
+      const float y=layer==0 ? patch.y : patch.y-OceanPatch::Depth;
+      for(uint32_t z=0;z<=nz;++z)
+        for(uint32_t x=0;x<=nx;++x) {
+          const float px=std::lerp(patch.x0,patch.x1,float(x)/float(nx));
+          const float pz=std::lerp(patch.z0,patch.z1,float(z)/float(nz));
+          mesh.vertices.emplace_back(px,y,pz);
+          mesh.features.push_back({{px/256.f,pz/256.f},0xffffffffu,{0,1,0}});
+          }
+      for(uint32_t z=0;z<nz;++z)
+        for(uint32_t x=0;x<nx;++x) {
+          const uint32_t a=begin+z*(nx+1)+x, b=a+1, c=a+nx+1, d=c+1;
+          polygons.vertex_indices.insert(polygons.vertex_indices.end(),{a,b,c,c,b,d});
+          // A diver sees the underside of the same sheet.
+          if(layer==0)
+            polygons.vertex_indices.insert(polygons.vertex_indices.end(),{a,c,b,c,d,b});
+          }
+      polygons.material_indices.resize(polygons.vertex_indices.size()/3,layer);
+      }
+    }
+  polygons.feature_indices=polygons.vertex_indices;
+  ocean=std::make_unique<Landscape>(visuals,PackedMesh(mesh,PackedMesh::PK_VisualLnd));
   }
 
-size_t WorldView::residentLandscapeCells(bool adjacent) const {
-  const auto* stream=adjacent ? (neighbour ? &neighbour->stream : nullptr) : streaming.get();
+const ChunkResidency* WorldView::neighbourResidency(size_t index) const {
+  return index<neighbours.size() ? &neighbours[index]->cells : nullptr;
+  }
+
+size_t WorldView::residentLandscapeCells(size_t region) const {
+  if(region>neighbours.size())
+    return 0;
+  const auto* stream=region==0 ? streaming.get() : &neighbours[region-1]->stream;
   if(!stream)
     return 0;
   size_t count=0;

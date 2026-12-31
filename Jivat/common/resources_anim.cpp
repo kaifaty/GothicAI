@@ -361,8 +361,14 @@ std::unique_ptr<Animation> Resources::implLoadAnimation(std::string name) {
         uint32_t oldFrames = hdr.last_frame >= hdr.first_frame
                                  ? uint32_t(hdr.last_frame - hdr.first_frame + 1)
                                  : 1u;
-        if(isOriginalMds && loadAnimationData(stem + "-" + hdr.name + ".MAN", baseMan) && baseMan.frame_count > 0)
-          oldFrames = baseMan.frame_count;
+        if(isOriginalMds) {
+          std::shared_ptr<ClipCache> cache;
+          const auto file=stem + "-" + hdr.name + ".MAN";
+          if(const auto* clip=animationClip(file,cache))
+            oldFrames=clip->frameCount;
+          else if(loadAnimationData(file,baseMan) && baseMan.frame_count > 0)
+            oldFrames=baseMan.frame_count;
+          }
 
         const bool hasOverrideEvents =
             (srcClipIdx < lib.headers.size() && !lib.headers[srcClipIdx].events.empty());
@@ -785,7 +791,8 @@ void Resources::indexMeshOverrides() {
           const std::string path(value.GetString(),value.GetStringLength());
           const std::filesystem::path relative(path);
           const auto meshFile=(root/relative).lexically_normal();
-          if(!contentGlbPath(path) || !isContainedInRoot(meshFile, meshRootCanon)) {
+          if((!contentGlbPath(path) && !ResourcesInternal::contentPath(path,"JSK")) ||
+             !isContainedInRoot(meshFile, meshRootCanon)) {
             Log::e("meshes: invalid glb path for \"",key,"\"");
             continue;
             }

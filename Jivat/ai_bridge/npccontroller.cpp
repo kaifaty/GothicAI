@@ -44,7 +44,6 @@ constexpr size_t   InventoryLimit   = 40;
 constexpr float    FollowNear       = 400;   // stop closing in
 constexpr float    FollowCatchUp    = 800;   // farther than this it runs, whatever the leader does
 constexpr float    FollowLost       = 6000;  // give up
-constexpr uint64_t FollowStepMs     = 500;
 constexpr uint64_t FollowStuckMs    = 2000;  // walking, but it has not moved FollowMovedCm in this long: stuck
 constexpr uint64_t WalkStartMs      = 3000;  // arm stuck detection even if it cannot take its first step
 constexpr float    FollowMovedCm    = 75;
@@ -893,35 +892,10 @@ void NpcController::updateFollow(World& world, Controlled& c, Npc& npc, uint64_t
                                     : target->walkMode() & (WalkBit::WM_Walk | WalkBit::WM_Sneak);
   if((npc.walkMode() & (WalkBit::WM_Walk | WalkBit::WM_Sneak))!=pace)
     npc.setWalkMode(pace);
-  // a walk to an npc goes straight at him: past a cave's bend or a tower's wall it runs into the rock and
-  // stays there. Got nowhere for a while: by the waynet, to the point nearest him that he can see from where
-  // he is (as the engine's own fights do), then straight at him again
-  const auto pos = npc.position();
-  if(f.movedAt==0 || (pos-f.movedFrom).quadLength()>=FollowMovedCm*FollowMovedCm) {
-    f.movedFrom = pos;
-    f.movedAt   = now;
-    }
-  if(npc.isAiBusy() && !npc.haveOutput() && d>FollowNear && now>=f.movedAt+FollowStuckMs) {
-    npc.clearAiQueue();
-    npc.clearGoTo();
-    f.movedAt = now;
-    if(!f.byWay) {
-      auto wp = world.findWayPoint(target->position(),[&](const WayPoint& w) {
-        return target->canRayHitPoint(w.position(),true);
-        });
-      if(wp!=nullptr) {
-        f.byWay = true;
-        npc.aiPush(AiQueue::aiGoToPoint(*wp));
-        return;
-        }
-      }
-    f.byWay = false;  // stuck on the waynet too: straight again
-    }
-  if(d<=FollowNear || (now<f.nextStep && f.nextStep<=now+FollowStepMs) || npc.isAiBusy())
-    return;
-  f.nextStep = now + FollowStepMs;
-  f.byWay    = false;
-  npc.aiPush(AiQueue::aiGoToNpc(target));
+  const auto was = f.way.state();
+  f.way.update(world,npc,*target,d,FollowNear,now);
+  if(f.way.state()!=was && f.way.state()!=FollowWay::State::Straight)
+    Tempest::Log::i("[ai] ",c.symbol," after its leader: ",f.way.text());
   }
 
 void NpcController::stopFollow(Npc* npc, Controlled& c, std::string_view reason) {
@@ -1094,6 +1068,9 @@ std::string NpcController::status(World* world) const {
     s += c.symbol;
     if(c.act)
       s += " [" + c.act->type + " " + c.act->id + "]"; else
+    if(c.follow)
+      s += c.follow->way.state()==FollowWay::State::Straight ? std::string(" [follow]")
+                                                             : std::string(" [follow: ")+c.follow->way.text()+"]"; else
       s += " [idle]";
     if(world!=nullptr) {
       if(Npc* npc = world->findNpcByEntityId(c.npcId)) {

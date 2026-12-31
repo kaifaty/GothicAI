@@ -41,6 +41,77 @@ delivers one ordered reliable hello (36 bytes of fields) and one decision (two b
 Refusals distinguish protocol, package set and capacity before world access.
 Transport failure is separate. No game messages are allowed during admission.
 
+### Launcher menu
+
+Build `jivat-coop` with `JIVAT_ENABLE_NETWORK=ON` on both machines.
+The target prepares the standalone Meadow package in `coop-game` next
+to the executable. Keep those together beside the configured game
+binary. Use the launcher from a checkout with `assets/engine-core`.
+Complete the launcher setup wizard before opening the main menu.
+A network-disabled build omits the helper. Normal single-player launch
+does not open a port.
+
+1. Choose **Совместная игра** in the launcher's main menu. On **Открыть
+   мир**, select a character and type the computer's LAN IPv4 address
+   and a free UDP port. For a routed connection expand **Прямой вход
+   через интернет** and enter the public endpoint separately. Choose
+   **Создать игру**.
+2. Select **Пригласить** for another character. Send the displayed
+   address and private code directly to that player. The code grants
+   control of that character. Treat a replacement code as a new
+   invitation, not revocation of a previously issued code.
+3. On the other machine choose **Войти по адресу**, enter both fields
+   and press **Войти**. Confirm that the same two characters appear
+   online on both computers. There are four places including the host.
+4. Disconnect the guest. After the slot goes offline use **Новый код**
+   for that character. Paste the new code on the guest and choose
+   **Вернуться**. The host keeps advancing one world and binds the
+   original actor to a new input source. No level change is involved.
+5. On the host choose **Сохранить и выйти**. Verify the displayed
+   save under the configured game home's `coop` directory and the
+   guest's disconnect notice. A failed manual save keeps the host
+   running for a retry. Preserve the save's companion region directory.
+
+The [menu](../launcher/app/src/screens/Coop.svelte) calls the launcher's
+[control methods](../launcher/core/src/gothic_launcher/coop.py).
+Each launcher owns one [helper](../Jivat/network/coopmain.cpp) via
+private pipes. The host runs [one server GameSession](../Jivat/network/coopworld.cpp)
+without a renderer. Guests receive periodic roster snapshots over UDP.
+The package fingerprint covers the relative paths and contents of
+the prepared game. The AI Bridge protocol is independent.
+
+**Scope.** This is session management for the standalone Meadow game.
+The lobby displays presence and connection state. It has no 3D client,
+movement input, campaign selection, or saved-world browser. Re-entry
+works during the host's session. There is no live host handover.
+Closing the transport alone does not certify that a save was committed.
+
+### Joining a private game
+
+On a LAN, use the host's reachable IPv4 address and UDP port. The host
+must allow incoming traffic on that port. The invitation must advertise
+the address the guest will actually use. The address alone grants no
+access. Request a fresh invitation for the same participant to reconnect.
+
+For direct Internet play the host needs a reachable public IPv4 endpoint.
+Behind a router, forward the advertised UDP port to the listening computer.
+Double NAT can require forwarding on both routers. Behind carrier-grade NAT
+the player may have no control over the outer mapping. There is no built-in
+relay, hole punching, automatic port forwarding or host migration.
+
+The guest constructor rejects an invalid invitation with `std::invalid_argument`.
+A local client startup failure raises `std::runtime_error`. After startup,
+`Guest::tick` retains its terminal result so the menu can explain the outcome.
+
+| Result | Meaning |
+|---|---|
+| `InvalidInvitation` | The transport reported an invalid or expired invitation. Request a new one. |
+| `WrongProtocol`, `WrongPackages` | Match the game protocol and ordered package set before retrying. |
+| `Full` | The host has no free connection slot. |
+| `DisconnectedByHost` | The host closed this connection. The transport cannot confirm a world save or distinguish removal from shutdown. |
+| `TimedOut` | No response arrived in time. A missed shutdown packet can also cause this result. |
+| `Disconnected` | Another transport failure ended the connection. |
+
 ### Entity snapshots
 
 Use a fresh [Publisher and Replica](../Jivat/network/replication.h) for each admitted
@@ -137,7 +208,7 @@ crash recovery inside the adapter commit.
 
 ### Limitations
 
-This milestone does not define invitation delivery UI, host discovery, NAT traversal,
+The transport does not provide host discovery, NAT traversal,
 package digest generation or player persistence. The host supplies trusted IDs
 and compatibility data. No player authority comes from the compatibility check.
 The bounded view is for small scenes. Selection scans the supplied candidates.
@@ -145,7 +216,7 @@ Larger worlds need spatial preselection by the caller. The test command format
 is private to the fixture. The fixture uses static scenery, synchronized clocks and
 a single jump per guest. Its short input numbers are specific to this scenario.
 At 120 FPS the 60 Hz owner repeats every other pose. Release protocol versioning
-and interactive multiplayer windows remain outside this contract.
+and 3D multiplayer windows remain outside this contract.
 
 ### Check
 
@@ -254,3 +325,7 @@ acknowledged pose replication and synchronized capture from two Island client pr
 M6 (#2797) adds owner reconciliation, buffered remote poses, a motion matrix and two-client capture.
 
 M8 (#2799) checks shared pickup, private replies and trade retries over UDP.
+
+M13a (#2806) distinguishes terminal guest outcomes locally. The two-bit admission decision stays unchanged.
+
+M13a (#2806) connects the launcher to a private Meadow session, rebinds players and publishes the host save before shutdown.

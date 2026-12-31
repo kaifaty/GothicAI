@@ -1256,7 +1256,8 @@ void VisBuffer::classifyTiles(Encoder<CommandBuffer>& cmd,
   const uint32_t flags            = (swActive32 ? 1u : 0u) |
                                     (Displacement::enabled() ? 2u : 0u) |
                                     (foliageBinActive ? 4u : 0u) |
-                                    (surfaceBinActive ? 8u : 0u);
+                                    (surfaceBinActive ? 8u : 0u) |
+                                    (!shaders.visResolveTileRelief.isEmpty() ? 16u : 0u);
   const uint32_t groupsX    = (width_  + 63u) / 64u;
   const uint32_t groupsY    = (height_ + 63u) / 64u;
 
@@ -1286,6 +1287,7 @@ void VisBuffer::classifyTiles(Encoder<CommandBuffer>& cmd,
     }
   cmd.setBinding(6, tileCoords_);
   cmd.setBinding(7, tileIndirect_);
+  cmd.setBinding(8, !visDispPatches_.isEmpty() ? visDispPatches_ : dummySsbo_);
   cmd.setPushData(push);
   cmd.setPipeline(shaders.visTileClassify);
   cmd.dispatch(size_t(groupsX), size_t(groupsY), 1u);
@@ -1363,6 +1365,9 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
     const auto& psoSurf  = (withHistoryOwner && !shaders.visResolveTileSurfaceHist.isEmpty())
                                ? shaders.visResolveTileSurfaceHist
                                : shaders.visResolveTileSurface;
+    const auto& psoRel   = (withHistoryOwner && !shaders.visResolveTileReliefHist.isEmpty())
+                               ? shaders.visResolveTileReliefHist
+                               : shaders.visResolveTileRelief;
     const bool foliageBinActive = foliageBinEnabled() && !shaders.visResolveTileFoliage.isEmpty() && !psoFol.isEmpty();
     const bool surfaceBinActive = surfaceBinEnabled() && !shaders.visResolveTileSurface.isEmpty() && !psoSurf.isEmpty();
     cmd.setBinding(18, tileCoords_);
@@ -1383,9 +1388,17 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
       }
 
     cmd.setBinding(16, scene.landscapeSeams != nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
-    // Bin 1: TILE_HEAVY (displacement & rare surface+foliage / fallback tiles).
     if(Shaders::options().doMaterialMaps)
       cmd.setBinding(13, !visDispPatches_.isEmpty() ? visDispPatches_ : dummySsbo_);
+    // Bin 6: TILE_RELIEF (displacement & projected relief: SURFACE plus displacement, zero tree/voxel VGPRs).
+    if(!psoRel.isEmpty()) {
+      push.tileOffset = tileMaxCount_ * 6u;
+      cmd.setPushData(push);
+      cmd.setPipeline(psoRel);
+      cmd.drawIndirect(tileIndirect_, 96u);
+      }
+
+    // Bin 1: TILE_HEAVY (rare materials that need the tree and the surface or displacement code / fallback tiles).
     cmd.setBinding(14, *pb.treePoseMeta);
     cmd.setBinding(15, *pb.treePoses);
     push.tileOffset = tileMaxCount_;

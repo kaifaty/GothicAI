@@ -470,8 +470,19 @@ class FarWorld:
         culprit, cid = crime["culprit"], crime["id"]
         action = f"far:{cid}:{fighter}:{role}:{culprit}:{crime.get('blamed', '')}"
         chronicle = self.will.chronicle
-        previous = next((f for f in chronicle.facts("npc_crime_defense")
-                         if f.get("act") == action and f.get("crime") == cid), None)
+        deeds = self.will.npc_crimes
+        previous = (
+            deeds.defense_by_act(cid, action)
+            if deeds.chronicle is chronicle
+            else next(
+                (
+                    f
+                    for f in chronicle.facts("npc_crime_defense")
+                    if f.get("act") == action and f.get("crime") == cid
+                ),
+                None,
+            )
+        )
         if previous is not None:
             return previous
         if self._fight_generation != generation:
@@ -546,9 +557,11 @@ class FarWorld:
         wins = result.winner == fighter
         returned = 0
         outcome = "timeout" if result.winner is None else "defeated" if wins else "defender_down"
-        already_returned = any(f.get("crime") == cid
-                               for f in chronicle.facts("npc_crime_restitution"))
-        deeds = self.will.npc_crimes
+        already_returned = (
+            deeds.restituted(cid)
+            if deeds.chronicle is chronicle
+            else any(f.get("crime") == cid for f in chronicle.facts("npc_crime_restitution"))
+        )
         restitution = (deeds._generation, cid)
         if wins and theft:
             returned = min(max(0, int(crime.get("count", 0))), max(0, pending.goods))

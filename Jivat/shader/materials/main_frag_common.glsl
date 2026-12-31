@@ -50,6 +50,7 @@ layout(push_constant, std430) uniform Push {
 #endif
 #if defined(MAT_WRINKLE)
 layout(location = 6) in flat uint wrinkleIn;
+layout(location = 12) in float bodyWetIn;
 #endif
 #if DEBUG_DRAW
 layout(location = DEBUG_DRAW_LOC) in flat uint debugId;

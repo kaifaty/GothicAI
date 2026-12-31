@@ -1,0 +1,22 @@
+cmake_minimum_required(VERSION 3.21)
+project(VertexPilot LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(root "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
+set(mesh "${root}/Jivat/lib/meshoptimizer/src")
+find_package(ZLIB REQUIRED)
+find_package(Vulkan REQUIRED)
+add_executable(archive archive.cpp ${mesh}/indexcodec.cpp ${mesh}/vertexcodec.cpp)
+target_include_directories(archive PRIVATE ${mesh} ${root}/Jivat/common ${root}/Jivat/lib/Tempest/Engine/include
+  ${root}/Jivat/lib/Tempest/Engine ${root}/sdk/content/native/lib/rapidjson/include)
+target_link_libraries(archive PRIVATE ZLIB::ZLIB)
+add_executable(codec codec.cpp)
+add_executable(pilot pilot.cpp)
+target_link_libraries(pilot PRIVATE Vulkan::Vulkan)
+foreach(shader object.vert lit.frag ray.comp)
+  add_custom_command(OUTPUT ${shader}.spv
+    COMMAND Vulkan::glslangValidator -V --target-env vulkan1.2 -o ${shader}.spv ${CMAKE_CURRENT_SOURCE_DIR}/${shader}
+    DEPENDS ${shader} vertex.glsl shade.glsl VERBATIM)
+  list(APPEND shaders ${shader}.spv)
+endforeach()
+add_custom_target(shaders ALL DEPENDS ${shaders})
+add_dependencies(pilot shaders)

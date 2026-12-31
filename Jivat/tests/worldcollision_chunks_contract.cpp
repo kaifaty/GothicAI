@@ -460,6 +460,94 @@ asset::WorldMesh makeDenseD4World() {
   return m;
   }
 
+// Builds a 3x3-cell (192 m x 192 m) synthetic world spanning x, z in [0, 19200] cm so
+// simplifyDomain() exercises all 3 passes of simplifyTiledPass(), material seams across
+// 64 m and 128 m tile boundaries, disable_collision filtering, open outer borders, and
+// interior non-manifold edges (via a vertical fin reusing exact ground vertices).
+asset::WorldMesh makeMultiPassD4World() {
+  asset::WorldMesh m;
+  auto makeMat = [](const char* name, asset::MaterialGroup grp, bool noCol=false) {
+    asset::Material mat {};
+    mat.name              = name;
+    mat.texture           = "GROUND.TGA";
+    mat.group             = grp;
+    mat.disable_collision = noCol;
+    return mat;
+    };
+  m.materials = {
+    makeMat("MAT_EARTH",   asset::MaterialGroup::EARTH, false),
+    makeMat("MAT_STONE",   asset::MaterialGroup::STONE, false),
+    makeMat("MAT_WATER",   asset::MaterialGroup::WATER, false),
+    makeMat("S:CELLAR",    asset::MaterialGroup::STONE, false),
+    makeMat("MAT_NOCOL",   asset::MaterialGroup::WOOD,  true),
+    };
+  m.features.push_back({{0.f,0.f},0xFFFFFFFFu,{0.f,1.f,0.f}});
+  constexpr int N = 48; // 48x48 quads across 3x3 cells (400 cm per step)
+  constexpr float step = 400.f;
+  m.vertices.reserve(size_t(N+1)*size_t(N+1) + 7u);
+  for(int iz=0; iz<=N; ++iz)
+    for(int ix=0; ix<=N; ++ix) {
+      const float x = float(ix)*step;
+      const float z = float(iz)*step;
+      const bool border = (ix==0 || ix==N || iz==0 || iz==N || ix%16==0 || iz%16==0);
+      const float ripple = border ? 0.f : 1.5f * std::sin(float(ix)*0.9f) * std::cos(float(iz)*0.9f);
+      const float y = (ix<32 ? 0.f : 0.05f*(x - 12800.f)) + ripple;
+      m.vertices.push_back({x,y,z});
+      }
+  auto addTri = [&](uint32_t a, uint32_t b, uint32_t c, uint32_t mat) {
+    m.polygons.vertex_indices.push_back(a);
+    m.polygons.vertex_indices.push_back(b);
+    m.polygons.vertex_indices.push_back(c);
+    m.polygons.feature_indices.push_back(0);
+    m.polygons.feature_indices.push_back(0);
+    m.polygons.feature_indices.push_back(0);
+    m.polygons.material_indices.push_back(mat);
+    m.polygons.lightmap_indices.push_back(-1);
+    m.polygons.flags.push_back({});
+    };
+  for(int iz=0; iz<N; ++iz)
+    for(int ix=0; ix<N; ++ix) {
+      uint32_t mat = 0u; // MAT_EARTH
+      if(ix>=24 && iz<24)
+        mat = 1u; // MAT_STONE
+      else if(ix<24 && iz>=24)
+        mat = 2u; // MAT_WATER
+      else if(ix>=24 && iz>=24)
+        mat = 3u; // S:CELLAR
+      const uint32_t v00 = uint32_t(iz*(N+1)+ix);
+      const uint32_t v10 = uint32_t(iz*(N+1)+ix+1);
+      const uint32_t v01 = uint32_t((iz+1)*(N+1)+ix);
+      const uint32_t v11 = uint32_t((iz+1)*(N+1)+ix+1);
+      addTri(v00,v10,v01,mat);
+      addTri(v10,v11,v01,mat);
+      }
+  // Interior vertical fin inside cell (1,1) along x=8000 (ix=20), z in [8000,8800] (iz=20..22).
+  // Reuses exact ground vertices along x=8000 so base edges share 3 distinct faces.
+  const uint32_t finTopBase = uint32_t(m.vertices.size());
+  for(int iz=20; iz<=22; ++iz) {
+    const uint32_t g = uint32_t(iz*(N+1)+20);
+    const auto& gv = m.vertices[g];
+    m.vertices.push_back({gv.x, gv.y + 200.f, gv.z});
+    }
+  for(uint32_t k=0; k<2u; ++k) {
+    const uint32_t b0 = uint32_t((20u+k)*uint32_t(N+1) + 20u);
+    const uint32_t b1 = uint32_t((21u+k)*uint32_t(N+1) + 20u);
+    const uint32_t t0 = finTopBase + k;
+    const uint32_t t1 = finTopBase + k + 1u;
+    addTri(b0,b1,t0,1u);
+    addTri(b1,t1,t0,1u);
+    }
+  // Non-collidable overhang quad crossing the (6400, 6400) tile junction.
+  const uint32_t base = uint32_t(m.vertices.size());
+  m.vertices.push_back({5000.f,500.f,5000.f});
+  m.vertices.push_back({7800.f,500.f,5000.f});
+  m.vertices.push_back({5000.f,500.f,7800.f});
+  m.vertices.push_back({7800.f,500.f,7800.f});
+  addTri(base+0u,base+1u,base+2u,4u);
+  addTri(base+1u,base+3u,base+2u,4u);
+  return m;
+  }
+
 const CookedSet& sourceSet(const Loaded& loaded) {
   const auto* set=loaded.table.source->cooked().cookedSet();
   require(set!=nullptr,"pages need a verified chunk index");
@@ -1243,7 +1331,568 @@ void d4Pages(const Loaded& loaded,const CookedCollisionStats& stats,bool exact) 
     }
   }
 
+namespace {
+
+struct ContactsMeshBuilder {
+  asset::WorldMesh mesh;
+  ChunkTable       table;
+
+  explicit ContactsMeshBuilder(size_t cellCount) {
+    table.entries.resize(cellCount);
+    for(size_t i = 0; i < cellCount; ++i)
+      table.entries[i].id = {static_cast<int32_t>(i), 0};
+    }
+
+  uint32_t addVertex(float x, float y, float z) {
+    const uint32_t id = static_cast<uint32_t>(mesh.vertices.size());
+    mesh.vertices.push_back({x, y, z});
+    return id;
+    }
+
+  void addTri(uint32_t cell, uint32_t a, uint32_t b, uint32_t c) {
+    mesh.polygons.vertex_indices.push_back(a);
+    mesh.polygons.vertex_indices.push_back(b);
+    mesh.polygons.vertex_indices.push_back(c);
+    mesh.polygons.material_indices.push_back(0);
+    table.triangleChunks.push_back(cell);
+    ++table.entries[cell].triangleCount;
+    }
+
+  // Closed tetrahedron: all 6 edges have count==2, distinctFaces==2, winding==0 (isInterior() == true).
+  void addClosedTet(uint32_t cell, uint32_t u, uint32_t v, uint32_t a, uint32_t b) {
+    addTri(cell, u, v, a);
+    addTri(cell, v, u, b);
+    addTri(cell, u, a, b);
+    addTri(cell, v, b, a);
+    }
+
+  // Closed octahedron around apex/bot: all 12 edges have isInterior() == true.
+  void addClosedOctahedron(uint32_t cell, uint32_t apex, uint32_t bot, const std::array<uint32_t, 4>& ring) {
+    for(size_t i = 0; i < 4; ++i) {
+      const uint32_t r0 = ring[i];
+      const uint32_t r1 = ring[(i + 1u) % 4u];
+      addTri(cell, apex, r0, r1);
+      addTri(cell, bot, r1, r0);
+      }
+    }
+  };
+
+wcb::Position makeWcbPos(const asset::Vec3& v, uint32_t source = wcb::None) {
+  return {v.x, v.y, v.z, source};
+  }
+
+void worldChunkContactsContract() {
+  // 1. Multi-cell shared seams: 2-cell and 3-cell T-junction / corner contacts.
+  {
+    ContactsMeshBuilder b(3);
+    const uint32_t p0 = b.addVertex(0.f, 0.f, 0.f);     // shared by cells 0, 1, 2 (3-cell corner)
+    const uint32_t p1 = b.addVertex(10.f, 0.f, 0.f);    // shared by cells 0, 1 (2-cell seam {0,1})
+    const uint32_t p2 = b.addVertex(0.f, 10.f, 0.f);    // shared by cells 0, 2 (2-cell seam {0,2})
+    const uint32_t p3 = b.addVertex(0.f, 0.f, 10.f);    // shared by cells 0, 1, 2 (3-cell seam {0,3})
+    const uint32_t p4 = b.addVertex(5.f, 5.f, 20.f);    // isolated vertex shared by cells 1, 2
+    const uint32_t c0a = b.addVertex(-10.f, -5.f, 5.f);
+    const uint32_t c0b = b.addVertex(-10.f,  0.f, -5.f);
+    const uint32_t c0c = b.addVertex(-10.f,  5.f, 5.f);
+    const uint32_t c1a = b.addVertex(5.f, -10.f, 5.f);
+    const uint32_t c1b = b.addVertex(15.f, -10.f, 5.f);
+    const uint32_t c1c = b.addVertex(10.f, 10.f, 25.f);
+    const uint32_t c2a = b.addVertex(-5.f, 15.f, 5.f);
+    const uint32_t c2b = b.addVertex(5.f, 15.f, 5.f);
+    const uint32_t c2c = b.addVertex(0.f, 15.f, 25.f);
+    const uint32_t c2d = b.addVertex(-5.f, 5.f, 25.f);
+    const uint32_t c2e = b.addVertex(10.f, 15.f, 30.f);
+    const uint32_t c2f = b.addVertex(15.f, 5.f, 30.f);
+    const uint32_t c2g = b.addVertex(5.f, 0.f, 30.f);
+
+    b.addClosedTet(0, p0, p1, c0a, c0b);
+    b.addClosedTet(0, p0, p3, c0c, p2);
+    b.addClosedTet(1, p0, p1, c1a, c1b);
+    b.addClosedTet(1, p0, p3, p4, c1c);
+    b.addClosedTet(2, p0, p2, c2a, c2b);
+    b.addClosedTet(2, p0, p3, c2c, c2d);
+    b.addClosedTet(2, p4, c2e, c2f, c2g);
+
+    const auto contacts = worldChunkContacts(b.mesh, b.table);
+    require(contacts.positionBits.size() == b.mesh.vertices.size(), "contacts S1: unexpected positionBits count");
+    for(uint32_t i = 0; i < static_cast<uint32_t>(b.mesh.vertices.size()); ++i) {
+      const auto& v = b.mesh.vertices[i];
+      const std::array<uint32_t, 3> expectedBits = {bits(v.x), bits(v.y), bits(v.z)};
+      require(contacts.positionBits[i] == expectedBits, "contacts S1: positionBits first-seen order mismatch");
+      require(contacts.vertexPositions[i] == i, "contacts S1: vertexPositions mismatch");
+      }
+    require(contacts.cells.size() == 3, "contacts S1: expected 3 cells");
+    require(contacts.cells[0].edges == std::vector<ClusterLod::Edge>{{0, 1}, {0, 2}, {0, 3}},
+            "contacts S1: cell 0 edges mismatch");
+    require(contacts.cells[0].positions.empty(), "contacts S1: cell 0 positions must be empty");
+    require(contacts.cells[1].edges == std::vector<ClusterLod::Edge>{{0, 1}, {0, 3}},
+            "contacts S1: cell 1 edges mismatch");
+    require(contacts.cells[1].positions == std::vector<uint32_t>{4},
+            "contacts S1: cell 1 positions mismatch");
+    require(contacts.cells[2].edges == std::vector<ClusterLod::Edge>{{0, 2}, {0, 3}},
+            "contacts S1: cell 2 edges mismatch");
+    require(contacts.cells[2].positions == std::vector<uint32_t>{4},
+            "contacts S1: cell 2 positions mismatch");
+
+    const std::vector<wcb::Position> local0 = {
+      makeWcbPos(b.mesh.vertices[p3], 0),
+      makeWcbPos(b.mesh.vertices[p1], 1),
+      makeWcbPos(b.mesh.vertices[p0], 2),
+      makeWcbPos(b.mesh.vertices[p2], 3),
+      };
+    require(contacts.localPins(0, local0) == std::vector<wcb::ContactPin>{{0, 2}, {1, 2}, {2, 3}},
+            "contacts S1: cell 0 localPins mismatch");
+
+    const std::vector<wcb::Position> local1 = {
+      makeWcbPos(b.mesh.vertices[p4], 0),
+      makeWcbPos(b.mesh.vertices[p3], 1),
+      makeWcbPos(b.mesh.vertices[p1], 2),
+      makeWcbPos(b.mesh.vertices[p0], 3),
+      };
+    require(contacts.localPins(1, local1) == std::vector<wcb::ContactPin>{{0, wcb::None}, {1, 3}, {2, 3}},
+            "contacts S1: cell 1 localPins mismatch");
+  }
+
+  // 2. Two-sided / non-manifold shared edges.
+  {
+    // 2a. 4-face balanced interior two-sided sheet edge across two cells -> pinned in both cells.
+    ContactsMeshBuilder b(2);
+    const uint32_t u = b.addVertex(0.f, 0.f, 0.f);
+    const uint32_t v = b.addVertex(10.f, 0.f, 0.f);
+    const uint32_t a0 = b.addVertex(5.f, 10.f, 0.f);
+    const uint32_t b0 = b.addVertex(5.f, -10.f, 0.f);
+    const uint32_t a1 = b.addVertex(5.f, 0.f, 10.f);
+    const uint32_t b1 = b.addVertex(5.f, 0.f, -10.f);
+    b.addTri(0, u, v, a0);
+    b.addTri(0, v, u, a0);
+    b.addTri(0, v, u, b0);
+    b.addTri(0, u, v, b0);
+    b.addTri(1, u, v, a1);
+    b.addTri(1, v, u, a1);
+    b.addTri(1, v, u, b1);
+    b.addTri(1, u, v, b1);
+
+    const auto contacts = worldChunkContacts(b.mesh, b.table);
+    require(contacts.cells[0].edges == std::vector<ClusterLod::Edge>{{0, 1}},
+            "contacts S2a: 4-face two-sided interior edge must pin in cell 0");
+    require(contacts.cells[1].edges == std::vector<ClusterLod::Edge>{{0, 1}},
+            "contacts S2a: 4-face two-sided interior edge must pin in cell 1");
+    require(contacts.cells[0].positions.empty() && contacts.cells[1].positions.empty(),
+            "contacts S2a: covered two-sided sheet vertices must not emit in positions");
+    const std::vector<wcb::Position> local = {makeWcbPos(b.mesh.vertices[v], 0), makeWcbPos(b.mesh.vertices[u], 1)};
+    require(contacts.localPins(0, local) == std::vector<wcb::ContactPin>{{0, 1}},
+            "contacts S2a: cell 0 localPins mismatch");
+    require(contacts.localPins(1, local) == std::vector<wcb::ContactPin>{{0, 1}},
+            "contacts S2a: cell 1 localPins mismatch");
+  }
+  {
+    // 2b. 3-face non-manifold junction -> isInterior() == false -> open boundary in both cells.
+    ContactsMeshBuilder b(2);
+    const uint32_t u = b.addVertex(0.f, 0.f, 0.f);
+    const uint32_t v = b.addVertex(10.f, 0.f, 0.f);
+    const uint32_t a0 = b.addVertex(5.f, 10.f, 0.f);
+    const uint32_t b0 = b.addVertex(5.f, -10.f, 0.f);
+    const uint32_t c0 = b.addVertex(5.f, 0.f, 10.f);
+    const uint32_t a1 = b.addVertex(5.f, 10.f, 5.f);
+    const uint32_t b1 = b.addVertex(5.f, -10.f, 5.f);
+    const uint32_t c1 = b.addVertex(5.f, 0.f, -10.f);
+    b.addTri(0, u, v, a0);
+    b.addTri(0, v, u, b0);
+    b.addTri(0, u, v, c0);
+    b.addTri(1, u, v, a1);
+    b.addTri(1, v, u, b1);
+    b.addTri(1, u, v, c1);
+
+    const auto contacts = worldChunkContacts(b.mesh, b.table);
+    require(contacts.cells[0].edges.empty() && contacts.cells[1].edges.empty(),
+            "contacts S2b: 3-face non-manifold edge must not pin");
+    require(contacts.cells[0].positions.empty() && contacts.cells[1].positions.empty(),
+            "contacts S2b: endpoints of 3-face open junction must be excluded from positions");
+    const std::vector<wcb::Position> local = {makeWcbPos(b.mesh.vertices[u], 0), makeWcbPos(b.mesh.vertices[v], 1)};
+    require(contacts.localPins(0, local).empty() && contacts.localPins(1, local).empty(),
+            "contacts S2b: localPins must be empty");
+  }
+  {
+    // 2c. Mixed interior-in-A / open-in-B shared edges in both cell orders.
+    for(bool interiorFirst : {true, false}) {
+      ContactsMeshBuilder b(2);
+      const uint32_t u = b.addVertex(0.f, 0.f, 0.f);
+      const uint32_t v = b.addVertex(10.f, 0.f, 0.f);
+      const uint32_t a0 = b.addVertex(5.f, 10.f, 5.f);
+      const uint32_t b0 = b.addVertex(5.f, -10.f, 5.f);
+      const uint32_t a1 = b.addVertex(5.f, 0.f, -10.f);
+      const uint32_t intCell  = interiorFirst ? 0u : 1u;
+      const uint32_t openCell = interiorFirst ? 1u : 0u;
+      b.addClosedTet(intCell, u, v, a0, b0);
+      b.addTri(openCell, u, v, a1);
+
+      const auto contacts = worldChunkContacts(b.mesh, b.table);
+      require(contacts.cells[intCell].edges == std::vector<ClusterLod::Edge>{{0, 1}},
+              "contacts S2c: edge must be pinned in interior cell");
+      require(contacts.cells[intCell].positions.empty(),
+              "contacts S2c: interior cell positions must be empty");
+      require(contacts.cells[openCell].edges.empty(),
+              "contacts S2c: edge must NOT be pinned in open cell");
+      require(contacts.cells[openCell].positions.empty(),
+              "contacts S2c: open vertices must be excluded from positions in open cell");
+      const std::vector<wcb::Position> local = {makeWcbPos(b.mesh.vertices[u], 0), makeWcbPos(b.mesh.vertices[v], 1)};
+      require(contacts.localPins(intCell, local) == std::vector<wcb::ContactPin>{{0, 1}},
+              "contacts S2c: localPins must emit edge in interior cell");
+      require(contacts.localPins(openCell, local).empty(),
+              "contacts S2c: localPins must be empty in open cell");
+      }
+  }
+
+  // 3. Open boundary edges & isolated interior shared vertices.
+  {
+    ContactsMeshBuilder b(2);
+    const uint32_t apexA = b.addVertex(0.f, 10.f, 0.f);   // pos 0: isolated interior in cell 0, open in cell 1
+    const uint32_t r0 = b.addVertex(-5.f, 0.f, -5.f);
+    const uint32_t r1 = b.addVertex( 5.f, 0.f, -5.f);
+    const uint32_t r2 = b.addVertex( 5.f, 0.f,  5.f);
+    const uint32_t r3 = b.addVertex(-5.f, 0.f,  5.f);
+    const uint32_t botA = b.addVertex(0.f, -10.f, 0.f);
+    const uint32_t openV = b.addVertex(100.f, 0.f, 0.f);  // pos 6: on open boundary edge in both cells
+    const uint32_t o0a = b.addVertex(110.f, 0.f, 0.f);
+    const uint32_t o0b = b.addVertex(100.f, 0.f, 10.f);
+    const uint32_t apexB = b.addVertex(50.f, 10.f, 0.f);  // pos 9: isolated interior in cell 0, added first
+    const uint32_t b0a = b.addVertex(45.f, 0.f, -5.f);
+    const uint32_t b0b = b.addVertex(55.f, 0.f, -5.f);
+    const uint32_t b0c = b.addVertex(50.f, 0.f,  5.f);
+    const uint32_t c1a = b.addVertex(0.f, 20.f, 5.f);
+    const uint32_t c1b = b.addVertex(5.f, 20.f, 0.f);
+    const uint32_t c1c = b.addVertex(100.f, 20.f, 5.f);
+    const uint32_t c1d = b.addVertex(105.f, 20.f, 0.f);
+    const uint32_t c1e = b.addVertex(50.f, 20.f, 5.f);
+    const uint32_t c1f = b.addVertex(55.f, 20.f, 0.f);
+
+    // Add apexB before apexA in cell 0 so cellSharedList sees 9 before 0, verifying ascending sort.
+    b.addClosedTet(0, apexB, b0a, b0b, b0c);
+    b.addClosedOctahedron(0, apexA, botA, {r0, r1, r2, r3});
+    b.addTri(0, openV, o0a, o0b);
+
+    b.addTri(1, apexA, c1a, c1b);
+    b.addTri(1, openV, c1c, c1d);
+    b.addTri(1, apexB, c1e, c1f);
+
+    const auto contacts = worldChunkContacts(b.mesh, b.table);
+    require(contacts.cells[0].edges.empty(), "contacts S3: cell 0 edges must be empty");
+    require(contacts.cells[0].positions == std::vector<uint32_t>{0, 9},
+            "contacts S3: cell 0 positions must keep sorted isolated interior shared vertices and drop open vertex");
+    require(contacts.cells[1].edges.empty() && contacts.cells[1].positions.empty(),
+            "contacts S3: cell 1 open shared vertices must be excluded");
+
+    const std::vector<wcb::Position> local0 = {
+      makeWcbPos(b.mesh.vertices[apexB], 0),
+      makeWcbPos(b.mesh.vertices[openV], 1),
+      makeWcbPos(b.mesh.vertices[apexA], 2),
+      };
+    require(contacts.localPins(0, local0) == std::vector<wcb::ContactPin>{{0, wcb::None}, {2, wcb::None}},
+            "contacts S3: localPins must emit sorted {localIdx, wcb::None} for isolated interior vertices");
+    require(contacts.localPins(1, local0).empty(), "contacts S3: cell 1 localPins must be empty");
+  }
+
+  // 4. Duplicate / identical vertex coordinates & -0.f normalization.
+  {
+    ContactsMeshBuilder b(2);
+    const uint32_t zNegA = b.addVertex(-0.f,  0.f, -0.f);  // pos 0
+    const uint32_t zPosB = b.addVertex(+0.f, -0.f, +0.f);  // -> pos 0
+    const uint32_t x10A  = b.addVertex(10.f, -0.f,  0.f);  // pos 1
+    const uint32_t x10B  = b.addVertex(10.f, +0.f, -0.f);  // -> pos 1
+    const uint32_t a0    = b.addVertex(0.f,  10.f, 0.f);   // pos 2
+    const uint32_t b0    = b.addVertex(0.f, -10.f, 0.f);   // pos 3
+    const uint32_t a1    = b.addVertex(20.f,  10.f, 0.f);  // pos 4
+    const uint32_t b1    = b.addVertex(20.f, -10.f, 0.f);  // pos 5
+    const uint32_t isoA  = b.addVertex(30.f, 30.f, 30.f);  // pos 6
+    const uint32_t isoB  = b.addVertex(30.f, 30.f, 30.f);  // -> pos 6
+    const uint32_t t0a   = b.addVertex(35.f, 30.f, 30.f);  // pos 7
+    const uint32_t t0b   = b.addVertex(30.f, 35.f, 30.f);  // pos 8
+    const uint32_t t0c   = b.addVertex(30.f, 30.f, 35.f);  // pos 9
+    const uint32_t t1a   = b.addVertex(25.f, 30.f, 30.f);  // pos 10
+    const uint32_t t1b   = b.addVertex(30.f, 25.f, 30.f);  // pos 11
+    const uint32_t t1c   = b.addVertex(30.f, 30.f, 25.f);  // pos 12
+
+    // Cell 0 uses indices {zNegA, x10A, isoA}; cell 1 uses completely distinct indices {zPosB, x10B, isoB}.
+    b.addClosedTet(0, zNegA, x10A, a0, b0);
+    b.addClosedTet(0, isoA, t0a, t0b, t0c);
+    b.addClosedTet(1, zPosB, x10B, a1, b1);
+    b.addClosedTet(1, isoB, t1a, t1b, t1c);
+
+    const auto contacts = worldChunkContacts(b.mesh, b.table);
+    require(contacts.positionBits.size() == 13, "contacts S4: duplicate coordinates must collapse");
+    require(contacts.positionBits[0] == std::array<uint32_t, 3>{0u, 0u, 0u},
+            "contacts S4: -0.f must normalize to 0u bits");
+    require(contacts.positionBits[1] == std::array<uint32_t, 3>{bits(10.f), 0u, 0u},
+            "contacts S4: -0.f in y/z must normalize to 0u bits");
+    require(contacts.vertexPositions == std::vector<uint32_t>{0, 0, 1, 1, 2, 3, 4, 5, 6, 6, 7, 8, 9, 10, 11, 12},
+            "contacts S4: vertexPositions canonical mapping mismatch");
+    require(contacts.cells[0].edges == std::vector<ClusterLod::Edge>{{0, 1}},
+            "contacts S4: distinct duplicate vertex indices across cells must produce shared edge in cell 0");
+    require(contacts.cells[1].edges == std::vector<ClusterLod::Edge>{{0, 1}},
+            "contacts S4: distinct duplicate vertex indices across cells must produce shared edge in cell 1");
+    require(contacts.cells[0].positions == std::vector<uint32_t>{6} &&
+            contacts.cells[1].positions == std::vector<uint32_t>{6},
+            "contacts S4: duplicate isolated coordinates must produce shared position pin");
+
+    const std::vector<wcb::Position> localDup = {
+      {99.f, 99.f, 99.f, 0u},
+      {+0.f, -0.f, +0.f, 1u}, // first match for pos 0
+      {-0.f, +0.f, -0.f, 2u}, // duplicate for pos 0
+      {10.f, -0.f, +0.f, 3u}, // first match for pos 1
+      {10.f, +0.f, -0.f, 4u}, // duplicate for pos 1
+      {30.f, 30.f, 30.f, 5u}, // first match for pos 6
+      {30.f, 30.f, 30.f, 6u}, // duplicate for pos 6
+      };
+    require(contacts.localPins(0, localDup) == std::vector<wcb::ContactPin>{{1u, 3u}, {5u, wcb::None}},
+            "contacts S4: duplicate local positions must keep first matching index");
+
+    const std::vector<wcb::Position> localMissing = {{30.f, 30.f, 30.f, 0u}, {0.f, 0.f, 0.f, 1u}};
+    require(contacts.localPins(0, localMissing) == std::vector<wcb::ContactPin>{{0u, wcb::None}},
+            "contacts S4: edge with missing local endpoint must be skipped cleanly");
+
+    WorldChunkContacts deg;
+    deg.positionBits = {{0u, 0u, 0u}};
+    deg.cells.resize(1);
+    deg.cells[0].edges = {{0u, 0u}};
+    deg.cells[0].positions = {0u};
+    const std::vector<wcb::Position> degPos = {{-0.f, 0.f, -0.f, 0u}, {0.f, 0.f, 0.f, 1u}};
+    require(deg.localPins(0, degPos) == std::vector<wcb::ContactPin>{{0u, wcb::None}},
+            "contacts S4: degenerate ia==ib edge must be skipped without covering position");
+  }
+
+  // 5. Empty inputs & degenerate triangles.
+  {
+    asset::WorldMesh emptyMesh;
+    ChunkTable emptyTable;
+    const auto cEmpty = worldChunkContacts(emptyMesh, emptyTable);
+    require(cEmpty.positionBits.empty() && cEmpty.vertexPositions.empty() && cEmpty.cells.empty(),
+            "contacts S5: empty mesh/table must produce empty contacts");
+    require(cEmpty.localPins(0, {}).empty(), "contacts S5: out-of-range cell on empty contacts must return empty");
+
+    ContactsMeshBuilder zeroTris(2);
+    zeroTris.addVertex(1.f, 2.f, 3.f);
+    zeroTris.addVertex(4.f, 5.f, 6.f);
+    const auto cZero = worldChunkContacts(zeroTris.mesh, zeroTris.table);
+    require(cZero.positionBits.size() == 2 && cZero.vertexPositions == std::vector<uint32_t>{0, 1} &&
+            cZero.cells.size() == 2 &&
+            cZero.cells[0].edges.empty() && cZero.cells[0].positions.empty() &&
+            cZero.cells[1].edges.empty() && cZero.cells[1].positions.empty(),
+            "contacts S5: 0-triangle cells must produce empty cell contacts");
+  }
+  {
+    // Empty middle cell + degenerate triangle (p0 == p1) recording Shared vertices while skipping edges.
+    ContactsMeshBuilder b(3);
+    const uint32_t p0 = b.addVertex(0.f, 0.f, 0.f);
+    const uint32_t p1 = b.addVertex(10.f, 0.f, 0.f);
+    const uint32_t p0Dup = b.addVertex(-0.f, 0.f, 0.f); // maps to pos 0
+    const uint32_t c2a = b.addVertex(0.f, 10.f, 0.f);
+    const uint32_t c2b = b.addVertex(0.f, 0.f, 10.f);
+
+    // Cell 0 has degenerate triangles (p0 == p1 via p0Dup, and p1 == p2).
+    b.addTri(0, p0, p0Dup, p1);
+    b.addTri(0, p0, p1, p1);
+    // Cell 1 intentionally has 0 triangles.
+    // Cell 2 uses p0 and p1 on open edges.
+    b.addTri(2, p0, c2a, c2b);
+    b.addTri(2, p1, c2a, c2b);
+
+    const auto contacts = worldChunkContacts(b.mesh, b.table);
+    require(contacts.cells.size() == 3, "contacts S5: expected 3 cells");
+    require(contacts.cells[0].edges.empty(),
+            "contacts S5: degenerate triangles must skip edge emission (no self-loop)");
+    require(contacts.cells[0].positions == std::vector<uint32_t>{0, 1},
+            "contacts S5: degenerate triangles must still record Shared vertices");
+    require(contacts.cells[1].edges.empty() && contacts.cells[1].positions.empty(),
+            "contacts S5: 0-triangle cell 1 must have empty contacts");
+    require(contacts.cells[2].edges.empty() && contacts.cells[2].positions.empty(),
+            "contacts S5: cell 2 open shared vertices must be excluded");
+
+    const std::vector<wcb::Position> local0 = {
+      makeWcbPos(b.mesh.vertices[p0], 0),
+      makeWcbPos(b.mesh.vertices[p1], 1),
+      };
+    require(contacts.localPins(0, {}) .empty(), "contacts S5: localPins with empty positions must be empty");
+    require(contacts.localPins(3, local0).empty(), "contacts S5: localPins with cell==cells.size() must be empty");
+    require(contacts.localPins(99, local0).empty(), "contacts S5: localPins with out-of-range cell must be empty");
+    require(contacts.localPins(0, local0) == std::vector<wcb::ContactPin>{{0u, wcb::None}, {1u, wcb::None}},
+            "contacts S5: localPins must emit pins for degenerate-triangle Shared vertices");
+  }
+
+  // 6. Larger 4x4 (16-cell) multi-cell grid: exercises FlatHashMap power-of-2 growth and generation stamps.
+  {
+    constexpr uint32_t Grid = 4;
+    constexpr uint32_t Cells = Grid * Grid;
+    constexpr uint32_t Rings = 51; // 50 segments * 20 cm = 1000 cm per cell
+    constexpr float CellSize = 1000.f;
+    constexpr float StepZ = 20.f;
+    constexpr float Height = 100.f;
+
+    ContactsMeshBuilder b(Cells);
+    constexpr uint32_t UnsetPos = std::numeric_limits<uint32_t>::max();
+    std::vector<uint32_t> gridCanon((Grid + 1u) * 2u * (Grid * (Rings - 1u) + 1u), UnsetPos);
+    const auto gridIndex = [&](uint32_t gx, uint32_t gy, uint32_t gz) -> size_t {
+      return (static_cast<size_t>(gx) * 2u + static_cast<size_t>(gy)) *
+             static_cast<size_t>(Grid * (Rings - 1u) + 1u) + static_cast<size_t>(gz);
+      };
+
+    uint32_t nextCanon = 0;
+    std::vector<std::vector<uint32_t>> cellMeshVerts(Cells);
+    std::vector<std::vector<uint32_t>> cellPrismCanon(Cells);
+
+    for(uint32_t cz = 0; cz < Grid; ++cz)
+      for(uint32_t cx = 0; cx < Grid; ++cx) {
+        const uint32_t ci = cz * Grid + cx;
+        auto& verts = cellMeshVerts[ci];
+        auto& canons = cellPrismCanon[ci];
+        verts.reserve(Rings * 4u + 8u);
+        canons.reserve(Rings * 4u);
+
+        for(uint32_t r = 0; r < Rings; ++r) {
+          const uint32_t gz = cz * (Rings - 1u) + r;
+          const float z = static_cast<float>(gz) * StepZ;
+          for(uint32_t k = 0; k < 4u; ++k) {
+            const uint32_t gx = cx + ((k == 1u || k == 2u) ? 1u : 0u);
+            const uint32_t gy = (k == 2u || k == 3u) ? 1u : 0u;
+            const float x = static_cast<float>(gx) * CellSize;
+            const float y = static_cast<float>(gy) * Height;
+            verts.push_back(b.addVertex(x, y, z));
+            uint32_t& c = gridCanon[gridIndex(gx, gy, gz)];
+            if(c == UnsetPos)
+              c = nextCanon++;
+            canons.push_back(c);
+            }
+          }
+
+        const auto vAt = [&](uint32_t r, uint32_t k) { return verts[r * 4u + k]; };
+        for(uint32_t r = 0; r + 1u < Rings; ++r)
+          for(uint32_t k = 0; k < 4u; ++k) {
+            const uint32_t kn = (k + 1u) % 4u;
+            b.addTri(ci, vAt(r, k), vAt(r, kn), vAt(r + 1u, kn));
+            b.addTri(ci, vAt(r, k), vAt(r + 1u, kn), vAt(r + 1u, k));
+            }
+        b.addTri(ci, vAt(0, 0), vAt(0, 2), vAt(0, 1));
+        b.addTri(ci, vAt(0, 0), vAt(0, 3), vAt(0, 2));
+        const uint32_t top = Rings - 1u;
+        b.addTri(ci, vAt(top, 0), vAt(top, 1), vAt(top, 2));
+        b.addTri(ci, vAt(top, 0), vAt(top, 2), vAt(top, 3));
+        }
+
+    // Add 16 isolated interior shared apex vertices (each shared between cell ci and cell (ci-1)%16)
+    // plus disjoint private tet vertices per cell so every cell has 2 sorted positions.
+    std::array<uint32_t, Cells> apexVert {};
+    std::array<uint32_t, Cells> apexCanon {};
+    for(uint32_t ci = 0; ci < Cells; ++ci) {
+      apexVert[ci] = b.addVertex(static_cast<float>(ci) * 10.f, 250.f, -500.f);
+      apexCanon[ci] = nextCanon++;
+      }
+    for(uint32_t ci = 0; ci < Cells; ++ci) {
+      const float bx = static_cast<float>(ci) * 10.f;
+      const uint32_t pB1 = b.addVertex(bx + 4.f, 210.f, -700.f); nextCanon++;
+      const uint32_t pB2 = b.addVertex(bx + 5.f, 220.f, -700.f); nextCanon++;
+      const uint32_t pB3 = b.addVertex(bx + 6.f, 230.f, -700.f); nextCanon++;
+      const uint32_t pA1 = b.addVertex(bx + 1.f, 210.f, -600.f); nextCanon++;
+      const uint32_t pA2 = b.addVertex(bx + 2.f, 220.f, -600.f); nextCanon++;
+      const uint32_t pA3 = b.addVertex(bx + 3.f, 230.f, -600.f); nextCanon++;
+      const uint32_t nextApex = apexVert[(ci + 1u) % Cells];
+      const uint32_t selfApex = apexVert[ci];
+      // Add nextApex before selfApex to verify ascending sort of cell.positions when ci < 15.
+      b.addClosedTet(ci, nextApex, pB1, pB2, pB3);
+      b.addClosedTet(ci, selfApex, pA1, pA2, pA3);
+      cellMeshVerts[ci].insert(cellMeshVerts[ci].end(), {nextApex, pB1, pB2, pB3, selfApex, pA1, pA2, pA3});
+      }
+
+    const auto contacts = worldChunkContacts(b.mesh, b.table);
+    require(contacts.positionBits.size() == nextCanon, "contacts S6: unexpected canonical position count");
+    require(contacts.cells.size() == Cells, "contacts S6: expected 16 cells");
+
+    std::vector<uint32_t> canonToLocal(nextCanon, UnsetPos);
+    for(uint32_t cz = 0; cz < Grid; ++cz)
+      for(uint32_t cx = 0; cx < Grid; ++cx) {
+        const uint32_t ci = cz * Grid + cx;
+        const auto& canons = cellPrismCanon[ci];
+        const auto pAt = [&](uint32_t r, uint32_t k) { return canons[r * 4u + k]; };
+
+        std::vector<ClusterLod::Edge> expectedEdges;
+        auto pushEdge = [&](uint32_t a, uint32_t c) {
+          expectedEdges.push_back({std::min(a, c), std::max(a, c)});
+          };
+        if(cx > 0) {
+          for(uint32_t r = 0; r < Rings; ++r)
+            pushEdge(pAt(r, 0), pAt(r, 3));
+          for(uint32_t r = 0; r + 1u < Rings; ++r) {
+            pushEdge(pAt(r, 0), pAt(r + 1u, 0));
+            pushEdge(pAt(r, 3), pAt(r + 1u, 3));
+            }
+          }
+        if(cx + 1u < Grid) {
+          for(uint32_t r = 0; r < Rings; ++r)
+            pushEdge(pAt(r, 1), pAt(r, 2));
+          for(uint32_t r = 0; r + 1u < Rings; ++r) {
+            pushEdge(pAt(r, 1), pAt(r + 1u, 1));
+            pushEdge(pAt(r, 2), pAt(r + 1u, 2));
+            }
+          }
+        if(cz > 0) {
+          pushEdge(pAt(0, 0), pAt(0, 1));
+          pushEdge(pAt(0, 1), pAt(0, 2));
+          pushEdge(pAt(0, 2), pAt(0, 3));
+          pushEdge(pAt(0, 3), pAt(0, 0));
+          pushEdge(pAt(0, 0), pAt(0, 2));
+          }
+        if(cz + 1u < Grid) {
+          const uint32_t top = Rings - 1u;
+          pushEdge(pAt(top, 0), pAt(top, 1));
+          pushEdge(pAt(top, 1), pAt(top, 2));
+          pushEdge(pAt(top, 2), pAt(top, 3));
+          pushEdge(pAt(top, 3), pAt(top, 0));
+          pushEdge(pAt(top, 0), pAt(top, 2));
+          }
+        std::sort(expectedEdges.begin(), expectedEdges.end());
+        expectedEdges.erase(std::unique(expectedEdges.begin(), expectedEdges.end()), expectedEdges.end());
+        require(contacts.cells[ci].edges == expectedEdges,
+                "contacts S6: cell " + std::to_string(ci) + " edges mismatch");
+
+        std::vector<uint32_t> expectedPositions = {apexCanon[ci], apexCanon[(ci + 1u) % Cells]};
+        std::sort(expectedPositions.begin(), expectedPositions.end());
+        require(contacts.cells[ci].positions == expectedPositions,
+                "contacts S6: cell " + std::to_string(ci) + " positions mismatch");
+
+        // Build reversed localPositions for cell ci and verify localPins parity.
+        const auto& mv = cellMeshVerts[ci];
+        std::vector<wcb::Position> localPos;
+        localPos.reserve(mv.size());
+        for(size_t rev = mv.size(); rev > 0; --rev) {
+          const uint32_t vIdx = mv[rev - 1u];
+          const uint32_t cId = contacts.vertexPositions[vIdx];
+          canonToLocal[cId] = static_cast<uint32_t>(localPos.size());
+          localPos.push_back(makeWcbPos(b.mesh.vertices[vIdx], vIdx));
+          }
+
+        std::vector<wcb::ContactPin> expectedPins;
+        expectedPins.reserve(expectedEdges.size() + expectedPositions.size());
+        for(const auto& e : expectedEdges) {
+          const uint32_t la = canonToLocal[e[0]];
+          const uint32_t lb = canonToLocal[e[1]];
+          expectedPins.push_back({std::min(la, lb), std::max(la, lb)});
+          }
+        for(const uint32_t p : expectedPositions)
+          expectedPins.push_back({canonToLocal[p], wcb::None});
+        std::sort(expectedPins.begin(), expectedPins.end(), [](const wcb::ContactPin& x, const wcb::ContactPin& y) {
+          return x.a < y.a || (x.a == y.a && x.b < y.b);
+          });
+        require(contacts.localPins(ci, localPos) == expectedPins,
+                "contacts S6: cell " + std::to_string(ci) + " localPins mismatch");
+        for(const uint32_t vIdx : mv)
+          canonToLocal[contacts.vertexPositions[vIdx]] = UnsetPos;
+        }
+  }
+
+  std::puts("worldChunkContacts and localPins contract passed");
+  }
+
+} // namespace
+
 void d4CollisionContract(const fs::path& root) {
+  worldChunkContactsContract();
   const auto dir = root/"d4-dense";
   const auto mesh = makeDenseD4World();
   const WorldChunkSource src{"D4TEST.ZEN",12345,0xD4D4D4D4u};
@@ -1436,6 +2085,139 @@ void d4CollisionContract(const fs::path& root) {
     require(r11.hasHit && r11.sector!=nullptr && std::string(r11.sector)=="S:CELLAR",
             "D4 role=collision: cell 1_1 without collision GLB must fall back to draw mesh (S:CELLAR)");
     std::puts("D4 role=collision GLB (partial + draw fallback) passed");
+  }
+
+  // 6. 3x3 (192 m) multi-pass simplification: 3-pass simplifyTiledPass(), material seams,
+  //    non-manifold fin edges, bit-exact determinism, lockChunkBorders, pages, and 64m/128m seam rays.
+  {
+    const auto mesh3x3 = makeMultiPassD4World();
+    CollisionBuildOptions coarseOpts;
+    coarseOpts.simplify      = true;
+    coarseOpts.targetErrorCm = 5.0f;
+
+    const auto a = buildWorldCollisionMesh(mesh3x3,coarseOpts);
+    const auto b = buildWorldCollisionMesh(mesh3x3,coarseOpts);
+    require(a.outputTriangles < a.inputTriangles/4 && a.maxErrorCm <= 5.0f,
+            "D4 multi-pass: coarse build must reduce triangles >4x within 5 cm error (got "+
+            std::to_string(a.inputTriangles)+" -> "+std::to_string(a.outputTriangles)+
+            ", err="+std::to_string(a.maxErrorCm)+")");
+    require(a.outputTriangles==b.outputTriangles && a.outputVertices==b.outputVertices &&
+            bits(a.maxErrorCm)==bits(b.maxErrorCm),
+            "D4 multi-pass: repeated buildWorldCollisionMesh stats or maxErrorCm differ");
+    const auto directDiff = compareInput(a.mesh,b.mesh);
+    require(directDiff.empty(),"D4 multi-pass: repeated buildWorldCollisionMesh differs: "+directDiff);
+
+    const auto dir3x3 = root/"d4-multipass";
+    const WorldChunkSource src3x3{"D4MULTIPASS.ZEN",54321,0xD4333333u};
+    writeWorldChunks(mesh3x3,src3x3,dir3x3,ChunkId::Size);
+    cookWorldChunks(dir3x3);
+    const auto stats = cookCollisionBundle(dir3x3,{},{},coarseOpts);
+    require(stats.written && stats.outputTriangles < stats.inputTriangles/4 && stats.maxErrorCm <= 5.0f,
+            "D4 multi-pass: cooked collision.wcol must reduce triangles >4x within 5 cm error (got "+
+            std::to_string(stats.inputTriangles)+" -> "+std::to_string(stats.outputTriangles)+
+            ", err="+std::to_string(stats.maxErrorCm)+")");
+    const auto loaded = load(dir3x3,{});
+    require(loaded.input.mesh.has_value() && loaded.input.source==WorldCollisionInput::Source::CollisionBundle,
+            "D4 multi-pass: worldCollisionInput must select CollisionBundle");
+
+    require(loaded.table.triangleChunks.size()==loaded.landscape.polygons.material_indices.size(),
+            "D4 multi-pass: triangleChunks size must match landscape triangle count");
+    CollisionBuildOptions lockedOpts;
+    lockedOpts.simplify         = true;
+    lockedOpts.targetErrorCm    = 5.0f;
+    lockedOpts.lockChunkBorders = true;
+    const auto la = buildWorldCollisionMesh(loaded.landscape,lockedOpts,&loaded.table);
+    const auto lb = buildWorldCollisionMesh(loaded.landscape,lockedOpts,&loaded.table);
+    require(la.outputTriangles < la.inputTriangles/4 && la.maxErrorCm <= 5.0f,
+            "D4 multi-pass locked: coarse build must reduce triangles >4x within 5 cm error (got "+
+            std::to_string(la.inputTriangles)+" -> "+std::to_string(la.outputTriangles)+
+            ", err="+std::to_string(la.maxErrorCm)+")");
+    require(la.outputTriangles==lb.outputTriangles && la.outputVertices==lb.outputVertices &&
+            bits(la.maxErrorCm)==bits(lb.maxErrorCm),
+            "D4 multi-pass locked: repeated buildWorldCollisionMesh stats or maxErrorCm differ");
+    const auto lockedDiff = compareInput(la.mesh,lb.mesh);
+    require(lockedDiff.empty(),"D4 multi-pass locked: repeated buildWorldCollisionMesh differs: "+lockedDiff);
+
+    const auto full = CollisionPages::open(sourceSet(loaded),&stats.sourceSha256).readAll();
+    const auto pageDiff = compareInput(*loaded.input.mesh,full.mesh);
+    require(pageDiff.empty(),"D4 multi-pass: CollisionPages round trip differs: "+pageDiff);
+    const auto pagePacked = comparePacked(*loaded.input.mesh,full.mesh);
+    require(pagePacked.difference.empty(),
+            "D4 multi-pass: CollisionPages PackedMesh PK_Physic differs: "+pagePacked.difference);
+
+    DynamicWorld dwDraw(nullptr,loaded.landscape,&loaded.cloth.original);
+    DynamicWorld dwCoarse(nullptr,*loaded.input.mesh,&loaded.cloth.original);
+    constexpr uint32_t landMask  = 1u<<DynamicWorld::C_Landscape;
+    constexpr uint32_t waterMask = 1u<<DynamicWorld::C_Water;
+    float maxHeightErr = 0.f;
+    size_t checkedRays = 0, landHits = 0, waterHits = 0, sectorHits = 0;
+
+    auto checkRay = [&](float x, float z, uint32_t mask, const char* context) -> bool {
+      const auto d = StaticCollisionProbe::rayCast(dwDraw,{x,2000.f,z},{x,-500.f,z},mask);
+      const auto c = StaticCollisionProbe::rayCast(dwCoarse,{x,2000.f,z},{x,-500.f,z},mask);
+      require(d.hasHit==c.hasHit,
+              std::string("D4 multi-pass (")+context+"): ray hit mismatch at ("+
+              std::to_string(x)+","+std::to_string(z)+")");
+      if(d.hasHit) {
+        const float dy = std::abs(d.point.y - c.point.y);
+        maxHeightErr = std::max(maxHeightErr,dy);
+        require(dy<=5.1f,
+                std::string("D4 multi-pass (")+context+"): ray height error "+
+                std::to_string(dy)+" cm exceeds 5 cm at ("+std::to_string(x)+","+std::to_string(z)+")");
+        require(d.material==c.material,
+                std::string("D4 multi-pass (")+context+"): ray material differs at ("+
+                std::to_string(x)+","+std::to_string(z)+")");
+        const std::string sd = d.sector ? d.sector : "";
+        const std::string sc = c.sector ? c.sector : "";
+        require(sd==sc,
+                std::string("D4 multi-pass (")+context+"): ray sector differs ('"+sd+"' vs '"+sc+"')");
+        ++checkedRays;
+        landHits   += size_t(mask==landMask);
+        waterHits  += size_t(mask==waterMask);
+        sectorHits += size_t(!sd.empty());
+        return true;
+        }
+      return false;
+      };
+
+    for(float x=200.f; x<=19000.f; x+=800.f)
+      for(float z=200.f; z<=19000.f; z+=800.f) {
+        if(std::abs(x-8000.f)<5.f ||
+           std::abs(x-6400.f)<5.f || std::abs(x-12800.f)<5.f ||
+           std::abs(z-6400.f)<5.f || std::abs(z-12800.f)<5.f ||
+           std::abs(x-9600.f)<5.f || std::abs(z-9600.f)<5.f)
+          continue;
+        checkRay(x,z,landMask,"interior-land");
+        checkRay(x,z,waterMask,"interior-water");
+        }
+
+    for(float boundary:{6400.f,12800.f}) {
+      for(float z=400.f; z<=18800.f; z+=800.f) {
+        if(std::abs(z-6400.f)<5.f || std::abs(z-9600.f)<5.f || std::abs(z-12800.f)<5.f)
+          continue;
+        const uint32_t mask = (boundary==6400.f && z>9600.f) ? waterMask : landMask;
+        for(float off:{-0.1f,0.f,0.1f})
+          require(checkRay(boundary+off,z,mask,"x-boundary"),
+                  "D4 multi-pass: seam crack or missing hit on X boundary");
+        }
+      for(float x=400.f; x<=18800.f; x+=800.f) {
+        if(std::abs(x-6400.f)<5.f || std::abs(x-8000.f)<5.f || std::abs(x-9600.f)<5.f || std::abs(x-12800.f)<5.f)
+          continue;
+        const uint32_t mask = (boundary==12800.f && x<9600.f) ? waterMask : landMask;
+        for(float off:{-0.1f,0.f,0.1f})
+          require(checkRay(x,boundary+off,mask,"z-boundary"),
+                  "D4 multi-pass: seam crack or missing hit on Z boundary");
+        }
+      }
+
+    require(checkedRays>=500 && landHits>0 && waterHits>0 && sectorHits>0,
+            "D4 multi-pass: expected >=500 checked rays covering land, water and S:CELLAR");
+    std::printf("D4 multi-pass (3x3, 192 m): %llu -> %llu tris (locked %llu), err<=%.2f cm "
+                "(ray max dy=%.2f cm across %zu rays)\n",
+                static_cast<unsigned long long>(stats.inputTriangles),
+                static_cast<unsigned long long>(stats.outputTriangles),
+                static_cast<unsigned long long>(la.outputTriangles),
+                double(stats.maxErrorCm),double(maxHeightErr),checkedRays);
   }
   }
 

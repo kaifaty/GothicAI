@@ -32,7 +32,7 @@
 #include "game/constants.h"
 #include "game/meleedodge.h"
 #include "game/ragdollsave.h"
-#include "graphics/clusterpagepool.h"
+#include "graphics/clusterpagepoolstats.h"
 #include "graphics/objvisual.h"
 #include "graphics/mesh/hitzones.h"
 #include "graphics/mesh/aim.h"
@@ -109,6 +109,7 @@ enum CamMode : uint8_t {
   C_Two,      // the hero and the npc from the side
   C_Arrow,    // from the side of the newest arrow's way, going along with it (overlay trail records it)
   C_Fly,      // along a straight line to a point and its target in a time, without a cut (`cam fly`)
+  C_Glide,    // ease between close and aerial views around a moving target
   };
 
 inline constexpr int Fps = 30;
@@ -329,6 +330,8 @@ struct WorldBench {
   uint64_t    perfFrame = 0;
   bool        perfArmed = false;
   bool        waitStreaming = false;
+  Tempest::Vec3 swimGoal = {};
+  uint64_t    swimDeadline = 0;
   std::chrono::steady_clock::time_point streamingDeadline;
   // `deterministic on`: a `shot` does not depend on how many frames the loading took
   // (reports/engine/2026-11-03-streaming-optimisation/deterministic-shots.md)
@@ -340,7 +343,7 @@ struct WorldBench {
   uint64_t streamingVobCreatedBefore = 0, streamingVobReleasedBefore = 0;
   double streamingVobMissingBefore = 0;
   uint64_t streamingNpcTransitionsBefore = 0;
-  ClusterPagePool::Stats streamingPoolBefore;
+  ClusterPagePoolStats streamingPoolBefore;
 #ifdef JIVAT_ENABLE_APP_CADENCE
   bool        cadenceVerified=false,cadenceWait=false;
   uint32_t    cadenceDown=0;
@@ -723,6 +726,60 @@ struct ItemTable {
   size_t   bodyless=0,queries=0,stepQueries=0,stepBodies=0,mostQueries=0,mostBodies=0,blows=0;
   float    speed=0;
   std::vector<float> steps; // ms
+  };
+
+// One blow in frames of a given length (testbench_long_frame.cpp).
+struct LongFrame {
+  struct Blow {
+    std::string   frames;
+    uint32_t      hits=0,damages=0;
+    int32_t       hp=0;
+    uint64_t      ms=0; // the end of the frame that shows it, from the shot or the start of the swing
+    size_t        bone=size_t(-1);
+    float         body=0; // cm from the axis of the target
+    Tempest::Vec3 point,impulse;
+    };
+  Npc*          target=nullptr;
+  const void*   arrow=nullptr; // a key only: the arrow may be gone
+  Tempest::Vec3 way,last,from,arrowAt;
+  bool     sword=false,across=false,even=false,running=false,fired=false,failed=false;
+  size_t   after=0;
+  uint64_t tick=0,start=0,step=0,steps=0,longest=0;
+  uint32_t hits=0;
+  int32_t  hp=0;
+  float    speed=0; // cm/ms
+  Blow     now;
+  std::map<std::string,Blow> reference; // by weapon: the last one in even short frames
+  std::chrono::steady_clock::time_point wall;
+  };
+
+// A stock crate stretched to a wall, a canopy or a shut door (testbench_getup_room.cpp).
+struct BenchBox {
+  Tempest::Vec3 at,along,size; // the middle of the bottom; the x axis; cm
+  std::unique_ptr<PhysicMesh> mesh;
+  std::unique_ptr<ObjVisual>  visual;
+  };
+bool  addBenchBox(std::vector<BenchBox>& boxes,World& world,const Tempest::Vec3& at,const Tempest::Vec3& along,
+                  const Tempest::Vec3& size);
+float benchBoxDepth(const std::vector<BenchBox>& boxes,const Tempest::Vec3& p); // how deep a point is in them, cm
+
+// Somebody gets up in a tight place (testbench_getup_room.cpp).
+struct GetupRoom {
+  std::vector<BenchBox> boxes;
+  Npc*          npc=nullptr;
+  std::string   place;
+  Tempest::Vec3 way,pelvis,up,from; // of the fall; the last one of the body; where they stood up; where they walked off
+  bool     back=false,onBack=false,down=false,returned=false,failed=false;
+  uint64_t asked=0,released=0,walkAt=0; // ms
+  int32_t  hp=0,hpLost=0;
+  uint32_t faints=0,returns=0;
+  float    floor=0,inside=0,insideBlend=0,walked=0,head=0,insideLying=0; // cm
+  const char* insidePart=""; // the part that went the deepest, and when after the body was let go, ms
+  uint64_t insideAt=0;
+  Tempest::Vec3 hips; // as shown in the last frame
+  float    jump=0; // the longest way of the hips in a frame of the rise, cm, and when
+  uint64_t jumpAt=0;
+  float    feetLow=1e6f,feetHigh=-1e6f;
   };
 
 struct Living {
@@ -1288,6 +1345,7 @@ struct CameraBench {
   uint64_t    camTurnStart = 0, camTurnDuration = 0;
   Tempest::Vec3        camTarget;                // where `cam at` and `cam fly` look now
   Tempest::Vec3        flyFrom, flyFromTarget, flyTo, flyToTarget;
+  Tempest::PointF      glideStartAngles;
   uint64_t    flyStart = 0, flyDuration = 0;
 
   bool        rec       = false;
@@ -1925,6 +1983,29 @@ void itemTableWoken(ItemTable& table,World& world,size_t budget,bool weapon,std:
 void itemTableFields(ItemTable& table,World& world);
 bool itemTableCommand(ItemTable& table,const std::vector<std::string>& a,World& w,Npc& pl); // testbench_item_table.cpp: a full table on the way of a weapon
 
+// Somebody goes with the hero through a door that may be taken or shut (testbench_follow.cpp).
+struct FollowCheck {
+  std::vector<BenchBox> doors;
+  Npc*          npc=nullptr;
+  std::vector<Npc*> block;     // who stand in the way
+  Tempest::Vec3 last,from;     // in the last frame; where they last were a step away from
+  Tempest::Vec3 jumpAt;
+  uint64_t      begun=0,movedAt=0,arrivedAt=0,caughtAt=0,seen=0,traced=0; // ms
+  uint64_t      stood=0,longest=0; // ms without a step while far from the hero
+  uint32_t      stops=0;
+  float         way=0,jump=0,inside=0,nearest=1e6f; // cm
+  bool          standing=false,failed=false;
+  };
+void followCheckFields(FollowCheck& state,World& world,Npc& hero);
+bool followCheckCommand(FollowCheck& state,const std::vector<std::string>& a,World& w,Npc& pl);
+
+void getupRoomFields(GetupRoom& room,World& world);
+bool getupRoomCommand(GetupRoom& room,const std::vector<std::string>& a,World& w,Npc& pl); // testbench_getup_room.cpp
+
+void longFrameArrow(LongFrame& state,const void* arrow,const Tempest::Vec3& at);
+void longFrameFields(LongFrame& state,ItemWake& wake,size_t left,World& world,Npc& player);
+bool longFrameCommand(LongFrame& state,std::deque<uint64_t>& frames,const std::vector<std::string>& a,World& w); // testbench_long_frame.cpp
+
 const char* leanLineName(Aim::LeanLine line);
 bool aimPoint(Npc& n, HitZones::Zone z, bool leg, Tempest::Vec3& out);
 void arrowShot(World& w, Npc& pl, Tempest::Vec3& org, Tempest::Vec3& tgt);
@@ -2040,7 +2121,7 @@ struct Bench : OverlayBench, CameraBench {
     size_t npcFull = 0, npcSimplified = 0;
     uint64_t npcTierTransitions = 0;
     double npcFullTickMs = 0, npcSimplifiedTickMs = 0;
-    ClusterPagePool::Stats pool{};
+    ClusterPagePoolStats pool{};
     };
   std::FILE* streamingFile = nullptr;
   bool streamingFailed = false;
@@ -2091,6 +2172,10 @@ struct Bench : OverlayBench, CameraBench {
 
   ItemWake itemWake;
   ItemTable itemTable;
+  LongFrame longFrame;
+  GetupRoom getupRoom;
+  FollowCheck followCheck;
+  std::deque<uint64_t> gameFrames; // ms: the lengths of the next frames of the game, instead of the even ones
 
   WaterFilm waterFilm;
   Ice ice;

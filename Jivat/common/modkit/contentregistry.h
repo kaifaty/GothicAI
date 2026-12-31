@@ -149,11 +149,13 @@ class ContentRegistry final {
     bool loadUiDataStringsJson(const std::string& modId, std::string_view jsonText, std::string& error);
 
     // Data Stage Pass 1 JSON loader (`data/*.json`: {"items", "recipes", "quests", "dialogs", "factions"}).
-    bool loadDataJson(const std::string& modId, std::string_view jsonText, std::string& error);
+    bool loadDataJson(const std::string& modId, std::string_view jsonText, std::string& error,
+                      std::string_view filePath = {});
 
     // Data Stage Pass 2 JSON patches (`patches/*.json`: {"patches": [...]}).
     bool applyPatchesJson(const std::string& modId, std::string_view jsonText,
-                          std::vector<std::string>& warnings, std::string& error);
+                          std::vector<std::string>& warnings, std::string& error,
+                          std::string_view filePath = {});
     // UI-scoped Pass 2 patches (applies ui_screens, ui_themes, strings; skips unloaded RPG domains).
     bool applyUiPatchesJson(const std::string& modId, std::string_view jsonText,
                             std::vector<std::string>& warnings, std::string& error);
@@ -325,7 +327,8 @@ class ContentRegistry final {
       size_t operator()(const char* s) const noexcept { return std::hash<std::string_view>{}(s); }
       };
 
-    bool loadV2DataDoc(const std::string& modId, const void* docPtr, std::string& error);
+    bool loadV2DataDoc(const std::string& modId, const void* docPtr, std::string& error,
+                       std::string_view filePath = {});
     bool validateV2Freeze(std::string& error) const;
     void clearV2();
 
@@ -445,7 +448,22 @@ class ContentRegistry final {
     MobPlacementWorldBucket   frozenMobPlacementsAnyWorld;
   };
 
+std::string canonicalWorldKey(const ContentRegistry& reg, std::string_view worldRef);
+
 namespace detail {
+bool isValidWaterId(std::string_view id) noexcept;
+bool parseWaterBodyShape(std::string_view raw, WaterBodyShape& out) noexcept;
+std::string formatWaterError(std::string_view filePath, std::string_view fieldPath, std::string_view reason);
+bool parseWaterBodyDef(const void* jsonValPtr, WaterBodyDef& out, std::string_view fieldPrefix,
+                       std::string_view filePath, std::string& error);
+bool parseWaterPortDef(const void* jsonValPtr, WaterPortDef& out, std::string_view fieldPrefix,
+                       std::string_view filePath, std::string& error);
+bool validateWaterBodyDef(const WaterBodyDef& b, std::string_view fieldPrefix,
+                          std::string_view filePath, std::string& error);
+bool validateWaterPortDef(const WaterPortDef& p, std::string_view fieldPrefix,
+                          std::string_view filePath, std::string& error);
+bool validateWorldWaterDef(const WorldWaterDef& w, size_t worldIdx,
+                           std::string_view filePath, std::string& error);
 bool applyItemEffectField(ItemArchetype& item, std::string_view fieldPath, std::string_view op,
                           const void* jsonValPtr, std::string& error);
 bool applySpellField(SpellDef& sp, std::string_view fieldPath, std::string_view op,

@@ -9,12 +9,13 @@
 
 // Permutation capability flags (Nanite Phase 5.2 + 5.4 + 6.1 + Stage 2B):
 //   - VIS_RESOLVE_LIGHT     (Bin 0): plain rigid objects & architectural landscape (no disp/tree/pom/antitile/proj/emissive/natural-landscape)
-//   - VIS_RESOLVE_HEAVY     (Bin 1): displaced geometry & rare surface+foliage / fallback tiles (disp + surface + tree; no natural-landscape)
+//   - VIS_RESOLVE_HEAVY     (Bin 1): materials that need tree and surface or disp code / fallback tiles (disp + surface + tree; no natural-landscape)
 //   - VIS_RESOLVE_LANDSCAPE (Bin 2): natural terrain landscape only (landscape_blend + grass_ground/track; no obj/disp/tree/pom/antitile/proj/motion)
 //   - VIS_RESOLVE_FOLIAGE   (Bin 3): rigged tree wind, Nanite voxels, foliage translucency, crown, SSS & AlphaTest (no disp/pom/antitile/proj/emissive/natural-landscape)
 //   - VIS_RESOLVE_SURFACE   (Bin 4): buildings/walls/cobblestones (antitile, triplanar proj, POM, window/hearth emissive; zero tree/voxel/disp/landscape VGPR)
+//   - VIS_RESOLVE_RELIEF    (Bin 6): displaced geometry & projected relief (SURFACE + disp; zero tree/voxel/landscape VGPR)
 //   - (none defined)        (fullscreen fallback when JIVAT_VIS_TILE_BINNING=0): all features enabled
-#if !defined(VIS_RESOLVE_LIGHT) && !defined(VIS_RESOLVE_LANDSCAPE) && !defined(VIS_RESOLVE_SURFACE)
+#if !defined(VIS_RESOLVE_LIGHT) && !defined(VIS_RESOLVE_LANDSCAPE) && !defined(VIS_RESOLVE_SURFACE) && !defined(VIS_RESOLVE_RELIEF)
 #define VIS_HAS_TREE_DEFORM 1
 #endif
 #if !defined(VIS_RESOLVE_LIGHT) && !defined(VIS_RESOLVE_LANDSCAPE) && !defined(VIS_RESOLVE_FOLIAGE) && !defined(VIS_RESOLVE_SURFACE)
@@ -24,7 +25,7 @@
 #define VIS_HAS_SURFACE_MAPS 1
 #define VIS_HAS_EMISSIVE 1
 #endif
-#if !defined(VIS_RESOLVE_LIGHT) && !defined(VIS_RESOLVE_HEAVY) && !defined(VIS_RESOLVE_FOLIAGE) && !defined(VIS_RESOLVE_SURFACE)
+#if !defined(VIS_RESOLVE_LIGHT) && !defined(VIS_RESOLVE_HEAVY) && !defined(VIS_RESOLVE_FOLIAGE) && !defined(VIS_RESOLVE_SURFACE) && !defined(VIS_RESOLVE_RELIEF)
 #define VIS_HAS_LANDSCAPE_BLEND 1
 #define VIS_HAS_GRASS 1
 #endif
@@ -356,7 +357,7 @@ void main() {
 #endif
 
   const uvec4 cl = isDisplaced ? uvec4(0u) : visPayload[visClusterIdx];
-#if defined(VIS_RESOLVE_LANDSCAPE) || defined(VIS_RESOLVE_LIGHT) || defined(VIS_RESOLVE_HEAVY) || defined(VIS_RESOLVE_FOLIAGE) || defined(VIS_RESOLVE_SURFACE)
+#if defined(VIS_RESOLVE_LANDSCAPE) || defined(VIS_RESOLVE_LIGHT) || defined(VIS_RESOLVE_HEAVY) || defined(VIS_RESOLVE_FOLIAGE) || defined(VIS_RESOLVE_SURFACE) || defined(VIS_RESOLVE_RELIEF)
   bool isNaturalLandscape = false;
   bool isFoliagePixel     = false;
   if(!isDisplaced && !isVoxel) {
@@ -366,7 +367,7 @@ void main() {
                            (bChk.landscapeMeta != 0u &&
                             (scene.viewFlags2 & (VF2_LANDSCAPE_BLEND | VF2_LANDSCAPE_CLIFF)) != 0u);
       }
-#if defined(VIS_RESOLVE_LIGHT) || defined(VIS_RESOLVE_SURFACE) || defined(VIS_RESOLVE_FOLIAGE)
+#if defined(VIS_RESOLVE_LIGHT) || defined(VIS_RESOLVE_SURFACE) || defined(VIS_RESOLVE_FOLIAGE) || defined(VIS_RESOLVE_RELIEF)
     isFoliagePixel = (cl.x != 0xFFFFFFFFu && (cl.w >> 8u) != 0u) ||
                      ((bChk.flags & (BK_FOLIAGE | BK_CROWN | BK_SSS)) != 0u) ||
                      ((bChk.extraFlags & BK2_ALPHA_TEST) != 0u);
@@ -377,6 +378,8 @@ void main() {
   pixelActive = !isVoxel && isNaturalLandscape;
 #elif defined(VIS_RESOLVE_LIGHT) || defined(VIS_RESOLVE_SURFACE)
   pixelActive = !isDisplaced && !isVoxel && !isNaturalLandscape && !isFoliagePixel;
+#elif defined(VIS_RESOLVE_RELIEF)
+  pixelActive = isDisplaced || (!isVoxel && !isNaturalLandscape && !isFoliagePixel);
 #elif defined(VIS_RESOLVE_FOLIAGE)
   pixelActive = isVoxel || (!isDisplaced && !isNaturalLandscape && isFoliagePixel);
 #elif defined(VIS_RESOLVE_HEAVY)
@@ -404,11 +407,7 @@ void main() {
     } else {
 #endif
   const uvec3 tri = pagedProcessPrimitive(pagedMeshletId, primId);
-#if !defined(VIS_HAS_TREE_DEFORM)
-  Vertex v0 = pagedPullVertex(pagedMeshletId, tri.x);
-  Vertex v1 = pagedPullVertex(pagedMeshletId, tri.y);
-  Vertex v2 = pagedPullVertex(pagedMeshletId, tri.z);
-#elif defined(MATERIAL_MAPS) && defined(VIS_HAS_DISP)
+#if defined(MATERIAL_MAPS) && defined(VIS_HAS_DISP)
   const uint rigPoseRef = (clAct.w >> 8u);
   uint sk0 = 0xFFFFFFFFu, sk1 = 0xFFFFFFFFu, sk2 = 0xFFFFFFFFu;
   const Bucket bMeta = bucket[bucketId];
@@ -421,6 +420,10 @@ void main() {
   Vertex v0 = pagedPullVertexAll(pagedMeshletId, tri.x, sn0Local, sk0);
   Vertex v1 = pagedPullVertexAll(pagedMeshletId, tri.y, sn1Local, sk1);
   Vertex v2 = pagedPullVertexAll(pagedMeshletId, tri.z, sn2Local, sk2);
+#elif !defined(VIS_HAS_TREE_DEFORM)
+  Vertex v0 = pagedPullVertex(pagedMeshletId, tri.x);
+  Vertex v1 = pagedPullVertex(pagedMeshletId, tri.y);
+  Vertex v2 = pagedPullVertex(pagedMeshletId, tri.z);
 #else
   const uint rigPoseRef = (clAct.w >> 8u);
   uint sk0 = 0xFFFFFFFFu, sk1 = 0xFFFFFFFFu, sk2 = 0xFFFFFFFFu;

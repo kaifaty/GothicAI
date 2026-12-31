@@ -143,7 +143,7 @@ WorldObjects::~WorldObjects() {
 
 void WorldObjects::load(Serialize &fin) {
   // The item array and interactive indices describe the complete loaded tree.
-  // Never restore a two-region array into a single region or vice versa.
+  // The number and order of installed regions must match the saved tree.
   if(fin.setEntry("worlds/",fin.worldName(),"/regional-vobs")!=hasNeighbourObjects)
     throw std::runtime_error("Saved object layout does not match the loaded regions");
   if(hasNeighbourObjects) {
@@ -274,18 +274,27 @@ void WorldObjects::load(Serialize &fin) {
   containerIndex.invalidate();
 
   routines.clear();
-  const auto loadRoutines=[&](bool neighbour) {
+  const auto loadRoutines=[&](bool neighbour,bool addon=false) {
     fin.read(sz);
     for(uint32_t j=0;j<sz;++j) {
       auto& routine=routines.emplace_back();
       routine.neighbour=neighbour;
+      routine.addon=addon;
       routine.load(fin);
       }
     };
   fin.setEntry("worlds/",fin.worldName(),"/routines");
   loadRoutines(false);
-  if(hasNeighbourObjects && fin.setEntry("worlds/",fin.worldName(),"/regional-routines"))
+  if(hasNeighbourObjects) {
+    if(!fin.setEntry("worlds/",fin.worldName(),"/regional-routines"))
+      throw std::runtime_error("Missing regional object routines");
     loadRoutines(true);
+    }
+  if(owner.hasJoinedAddon()) {
+    if(!fin.setEntry("worlds/",fin.worldName(),"/addon-routines"))
+      throw std::runtime_error("Missing addon object routines");
+    loadRoutines(true,true);
+    }
   mobRoutinesDirty = true;
 
   for(auto& i:interactiveObj)
@@ -349,8 +358,8 @@ void WorldObjects::save(Serialize &fout) {
   owner.components().saveSession(fout);
 
   // Keep the original routine format and give each region its own entry.
-  const auto saveRoutines=[&](bool neighbour) {
-    const auto belongs=[&](const MobStates& r) { return r.neighbour==neighbour; };
+  const auto saveRoutines=[&](bool neighbour,bool addon=false) {
+    const auto belongs=[&](const MobStates& r) { return r.neighbour==neighbour && r.addon==addon; };
     fout.write(uint32_t(std::count_if(routines.begin(),routines.end(),belongs)));
     for(auto& i:routines)
       if(belongs(i)) i.save(fout);
@@ -360,6 +369,10 @@ void WorldObjects::save(Serialize &fout) {
   if(hasNeighbourObjects) {
     fout.setEntry("worlds/",fout.worldName(),"/regional-routines");
     saveRoutines(true);
+    }
+  if(owner.hasJoinedAddon()) {
+    fout.setEntry("worlds/",fout.worldName(),"/addon-routines");
+    saveRoutines(true,true);
     }
 
   saveEntityIds(fout);
@@ -568,7 +581,7 @@ void WorldObjects::registerInteractiveEntity(Interactive& obj) {
     owner.observeEntityId(obj.entityId());
   mobsiByEntityId[obj.entityId().raw] = &obj;
   if(obj.logic && (obj.isDoor() || obj.logic->interaction->type==WorldEntities::Interaction::Switch))
-    owner.components().bindInteraction(owner.regionalTarget(obj.vobNameStr(),obj.fromNeighbour()),obj.entityId());
+    owner.components().bindInteraction(owner.regionalTarget(obj.vobNameStr(),obj.fromNeighbour(),obj.fromAddon()),obj.entityId());
   }
 
 void WorldObjects::registerItemEntity(Item& item) {
@@ -1198,7 +1211,7 @@ bool WorldObjects::triggerOnStart(bool firstTime) {
   TriggerEvent evt("","",firstTime ? TriggerEvent::T_StartupFirstTime : TriggerEvent::T_Startup);
   for(auto& i:triggers) {
     if(auto ts = dynamic_cast<TriggerWorldStart*>(i)) {
-      if(ts->fromNeighbour()!=owner.inNeighbour())
+      if(ts->fromNeighbour()!=owner.inNeighbour() || ts->fromAddon()!=owner.inAddon())
         continue;
       ts->processEvent(evt);
       ret = true;
@@ -1695,7 +1708,7 @@ void WorldObjects::resetPositionToTA(bool restoringWorld) {
       for(auto& r:routines) {
         if(mobStateProbe != nullptr)
           ++mobStateProbe->resetRoutineComparisons;
-        if(i->fromNeighbour()==r.neighbour && i->schemeName()==r.scheme) {
+        if(r.matches(*i) && i->schemeName()==r.scheme) {
           state = r.curState;
           matched = true;
           }
@@ -1724,7 +1737,8 @@ void WorldObjects::resetPositionToTA(bool restoringWorld) {
       const size_t h = std::hash<std::string_view>{}(r.scheme);
       size_t idx = h & mask;
       while(slots[idx].routine != nullptr) {
-        if(slots[idx].hash == h && slots[idx].routine->neighbour == r.neighbour && slots[idx].routine->scheme == r.scheme)
+        if(slots[idx].hash == h && slots[idx].routine->neighbour == r.neighbour &&
+           slots[idx].routine->addon == r.addon && slots[idx].routine->scheme == r.scheme)
           break;
         idx = (idx + 1) & mask;
         }
@@ -1739,7 +1753,7 @@ void WorldObjects::resetPositionToTA(bool restoringWorld) {
       while(slots[idx].routine != nullptr) {
         if(mobStateProbe != nullptr)
           ++mobStateProbe->resetRoutineComparisons;
-        if(slots[idx].hash == h && slots[idx].routine->neighbour == i->fromNeighbour() && slots[idx].routine->scheme == sc) {
+        if(slots[idx].hash == h && slots[idx].routine->matches(*i) && slots[idx].routine->scheme == sc) {
           state = slots[idx].routine->curState;
           matched = true;
           break;

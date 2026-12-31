@@ -47,6 +47,8 @@ def evidence(folder):
     (folder / 'clip.mp4').write_bytes(b'fixture')
     with gzip.open(folder / 'strace.log.gz', 'wt') as trace:
         trace.write('100 execve("/task/build/engine-island", ["/task/build/engine-island", "--script", "/not-a-file-operand"], 0x0) = 0\n'
+                    '100 readlink("/task", 0x1234, 1023) = -1 EINVAL (Invalid argument)\n'
+                    '100 mkdir("/task", 0700) = -1 EEXIST (File exists)\n'
                     '100 openat(AT_FDCWD, "data/sand.dds", O_RDONLY) = 3</task/run/data/sand.dds>\n'
                     '100 openat(AT_FDCWD, "/usr/lib/libc.so", O_RDONLY) = 4</usr/lib/libc.so>\n'
                     '100 +++ exited with 0 +++\n')
@@ -114,6 +116,10 @@ def test_motion_failures(tmp_path, defect, reason):
 
 
 @pytest.mark.parametrize('syscall', [
+    'openat(AT_FDCWD, "/task", O_RDONLY) = -1 EACCES (Permission denied)',
+    'readlink("/task", "/other", 1023) = 6',
+    'mkdir("/task", 0700) = 0',
+    'readlink("/task/other", 0x1234, 1023) = -1 EINVAL (Invalid argument)',
     'openat(AT_FDCWD, "/home/player/game/system/Gothic.ini", O_RDONLY) = 3</home/player/game/system/Gothic.ini>',
     'openat(AT_FDCWD, "/home/player/game/system/Gothic.ini", O_RDONLY) = -1 ENOENT (No such file or directory)',
     'openat(7</task/run/data>, "../../../home/player/Gothic.ini", O_RDONLY) = -1 ENOENT',

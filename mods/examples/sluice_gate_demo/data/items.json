@@ -1,0 +1,14 @@
+{
+  "items": [
+    {
+      "id": "sluice_demo:cargo_crate",
+      "name": "Canal Cargo Crate",
+      "description": "A buoyant wooden supply crate resting on the dry lower canal floor.",
+      "category": "misc",
+      "base_value": 15,
+      "value": 15,
+      "stackable": false,
+      "ai_tags": ["crate", "cargo", "buoyant"]
+    }
+  ]
+}

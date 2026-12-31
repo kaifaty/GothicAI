@@ -8,6 +8,7 @@
 #include "frameprofile.h"
 #include "game/gamehost.h"
 #include "game/gamerules.h"
+#include "game/gamesession.h"
 #include "game/gametime.h"
 #include "game/globaleffects.h"
 #include "game/guildtraits.h"
@@ -25,6 +26,7 @@
 #include "graphics/worldview.h"
 #include "loadprobe.h"
 #include "modkit/contentregistry.h"
+#include "modkit/modv2schemas.h"
 #include "modkit/worldadapter.h"
 #include "objects/attachmentgroup.h"
 #include "physics/cloth.h"
@@ -91,7 +93,6 @@ static bool hasLocalView(GameSession& session) {
 
 namespace {
 struct WorldStreaming {
-  const char* flag=std::getenv("JIVAT_PHYSICS_STREAMING");
   const char* cell=std::getenv("JIVAT_TERRAIN_QUERY_CELL");
   NpcSimTiers::Mode tier=NpcSimTiers::mode();
   bool compatible=tier==NpcSimTiers::Mode::Auto || tier==NpcSimTiers::Mode::Physics;
@@ -99,10 +100,36 @@ struct WorldStreaming {
   bool canPair() const {
     return !Resources::isStandaloneMode() && !Resources::isHeadless() && !GameHost::inst().isBenchmarkMode() &&
            ChunkResidency::enabled() && worldCatalogueEnabled() && compatible &&
-           (!flag || std::string_view(flag)=="1") && (!cell || !*cell) && collisionMeshEnabled() &&
+           (!cell || !*cell) && collisionMeshEnabled() &&
            WorldRegions::installedPassages().oreTrail;
     }
   };
+
+template<class Add>
+void forEachPeer(const WorldRegionLayout::Catalogue& catalogue,Add add) {
+  const auto& regions=catalogue.graph.regions;
+  const auto& home=regions[catalogue.entry];
+  for(size_t i=0;i<regions.size();++i) {
+    if(i==catalogue.entry)
+      continue;
+    const auto offset=home.toLocal(regions[i].origin);
+    add(catalogue.sets[i],Tempest::Vec3(float(offset.x),float(offset.y),float(offset.z)));
+    }
+  }
+
+void openRegionalLandscapes(std::vector<LandscapeRegion>& landscapes,const WorldRegionLayout::Catalogue& catalogue) {
+  forEachPeer(catalogue,[&](const CookedSet& set,Tempest::Vec3 shift) {
+    auto& region=landscapes.emplace_back();
+    region.shift=shift;
+    const auto manifest=readWorldChunkManifest(set.dir);
+    region.mesh=startWorldChunks(set.dir,{},manifest,region.chunks,true,{},true);
+    const auto& source=*region.chunks.source;
+    if(source.catalogue()->set().indexSha256!=set.indexSha256)
+      throw std::runtime_error("Regional landscape changed during load: "+set.dir.string());
+    region.chunks.source->cooked().configureClusterLod(!Settings::has("INTERNAL","clusterLod") ||
+                                                       Settings::getI("INTERNAL","clusterLod")!=0);
+    });
+  }
 }
 
 std::future<std::shared_ptr<PreparedWorld>> World::prepare(std::string_view file,bool allowPair) {
@@ -113,7 +140,7 @@ std::future<std::shared_ptr<PreparedWorld>> World::prepare(std::string_view file
   }
 
 World::World(GameSession& game, GameRules& rules, std::string_view file, bool startup,
-             std::function<void(int)> loadProgress, bool allowPair, std::shared_ptr<PreparedWorld> prepared)
+             std::function<void(int)> loadProgress, bool allowPair, std::shared_ptr<PreparedWorld> prepared, bool allowAddon)
   :wname(std::move(file)), game(game), tickCountPtr(GameHost::inst().sessionTickCountPtr(game)), gameRules(&rules), guildKinds(rules.guildTraits()),
    wsound(game,*this), objectStorage(*this) {
   const auto loadStarted = std::chrono::steady_clock::now();
@@ -132,15 +159,13 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     asset::WorldMesh worldMesh;
     const auto* active=WorldRegions::find(wname);
     const WorldStreaming streaming;
-    const auto* flag=streaming.flag;
     const auto* cell=streaming.cell;
-    const bool compatible=streaming.compatible;
     const bool paired=allowPair && active && streaming.canPair();
     // Keep active and parked snapshots under the same name as regional-story.
     // Existing single-world saves retain their original directory-qualified path.
     if(paired && startup)
       wname=active->world;
-    loadWorld(world,worldMesh,wname,&chunks,paired,prepared.get());
+    packageRegions=loadWorld(world,worldMesh,wname,&chunks,paired,prepared.get());
     // Launchers and level changes can pass a lower-case filename. Bind packages
     // using the same canonical world as the imported placement keys.
     simulation=std::make_unique<WorldEntities::Simulation>(world.source.world);
@@ -153,16 +178,22 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     auto worldCloth=WorldCloth::extract(worldMesh,&chunks);
     const bool clothBundle=WorldCloth::lastPath()==WorldCloth::Path::Bundle;
     // With the ray scene a chunk brings its BLAS when it is published (Landscape) and takes them when it goes
-    const bool serverPhysics=!hasLocalView(game) && ChunkResidency::enabled();
+    // A headless client may still own a camera for queries. Its simulation
+    // needs prepared terrain just as a server without a camera does.
+    const bool headlessPhysics=Resources::isHeadless() && ChunkResidency::enabled();
     const bool streamLandscape=residency && !Resources::isHeadless() && !GameHost::inst().isBenchmarkMode();
+    const bool regionalPhysics=packageRegions && packageRegions->sets.size()>1;
+    if(regionalPhysics && (!ChunkResidency::enabled() || !streaming.compatible || (cell && *cell) || !collisionMeshEnabled()))
+      throw std::runtime_error("Regional packages require moving terrain and streamed NPC physics");
+    if(regionalPhysics && !Resources::isHeadless() && !streamLandscape)
+      throw std::runtime_error("Regional packages require landscape streaming and cannot use the built-in benchmark");
     if(residency && !Resources::isHeadless() && !streamLandscape)
       Tempest::Log::i("Landscape streaming disabled: built-in benchmark requires the complete landscape");
 
     // Keep the active ZEN's coordinates for scripts, saves and live objects.
     // Neighbouring terrain and authored objects share the same translation.
-    std::unique_ptr<ChunkTable> adjacent;
-    asset::WorldMesh neighbourMesh;
-    Tempest::Vec3 shift={};
+    std::vector<LandscapeRegion> landscapes;
+    Tempest::Vec3 shift={},addonShift={};
     if(paired) {
       if(!streamLandscape ||
          !chunks.source || !chunks.source->catalogue())
@@ -170,10 +201,20 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       layout=GameHost::inst().sessionRegions(game);
       if(!layout)
         throw std::runtime_error("Cannot open the shared region index");
-      adjacent=std::make_unique<ChunkTable>();
-      neighbourMesh=layout->openNeighbour(*active,*adjacent,shift,prepared.get());
-      passages=WorldRegions::passages(chunks,*adjacent);
+      auto& peer=landscapes.emplace_back();
+      peer.mesh=layout->openNeighbour(*active,peer.chunks,shift,prepared.get());
+      peer.shift=shift;
+      passages=WorldRegions::passages(chunks,peer.chunks);
+      pairedNeighbourWorld_ = std::string(layout->neighbour(*active).world);
+      pairedNeighbourShift_ = shift;
+      if(allowAddon && layout->addonFits()) {
+        auto& island=landscapes.emplace_back();
+        island.mesh=layout->openAddon(*active,island.chunks,addonShift);
+        island.shift=addonShift;
+        joinedAddon=true;
+        }
       }
+    const auto ocean=joinedAddon ? layout->oceanIn(*active) : std::vector<OceanPatch>{};
     const bool probeSerial = LoadProbe::serial();
     const auto probeLaunch = probeSerial ? std::launch::deferred : std::launch::async;
     double probePhysicsMs = 0, probeViewMs = 0;
@@ -183,20 +224,26 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       const auto t = LoadProbe::now();
       WorldCollisionSource collision(chunks,clothBundle,worldMesh); // read and built only if the collision cache misses
       std::unique_ptr<DynamicWorld> ret;
-      const bool required=adjacent || (ChunkResidency::enabled() && flag && std::string_view(flag)=="1");
-      const bool automatic=!flag && (streamLandscape || serverPhysics) && compatible && world.physicsStreaming &&
-                           !Resources::isStandaloneMode() && collisionMeshEnabled();
-      if(required && !compatible)
-        throw std::runtime_error("physics streaming requires NPC simulation tier auto or physics");
-      if(required && cell && *cell)
-        throw std::runtime_error("cannot combine fixed terrain query bench and physics streaming");
       if(cell && *cell) {
         ret=TerrainQueries::createBench(*this,chunks,clothBundle,worldCloth.original,cell,probeInput);
         } else {
         ret=std::make_unique<DynamicWorld>(this,std::ref(collision),&worldCloth.original,nullptr);
         probeInput=collision.probe();
-        if(required || automatic)
-          TerrainQueries::startGame(*ret,chunks,clothBundle,required,probeInput,adjacent.get(),shift);
+        const bool automatic=(streamLandscape || headlessPhysics) && streaming.compatible &&
+                             world.physicsStreaming && collisionMeshEnabled();
+        if(paired || regionalPhysics || automatic) {
+          std::vector<TerrainQueries::Peer> peers;
+          if(regionalPhysics) {
+            forEachPeer(*packageRegions,[&](const CookedSet& set,Tempest::Vec3 offset) {
+              peers.push_back({CollisionPages::open(set),offset});
+              });
+            }
+          else {
+            for(const auto& region:landscapes)
+              peers.push_back({TerrainQueries::openPages(region.chunks,true),region.shift});
+            }
+          TerrainQueries::startGame(*ret,chunks,clothBundle,!peers.empty(),probeInput,peers);
+          }
         }
       ret->setBulletTrace(ArrowTrace::hook());
       probePhysicsMs = LoadProbe::msSince(t);
@@ -210,7 +257,9 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
         std::unique_ptr<WorldView> view;
         if(streamLandscape) {
           // Initially used materials are decoded before publishing landscape chunks.
-          view=streamingWorldView(worldMesh,chunks,wname,adjacent.get(),shift);
+          if(regionalPhysics)
+            openRegionalLandscapes(landscapes,*packageRegions);
+          view=streamingWorldView(worldMesh,chunks,wname,landscapes);
           }
         else if(chunks.source && chunks.source->catalogue()) {
           // Non-streaming complete landscape (-benchmark, JIVAT_STREAMING=0) from .wcb without a whole WorldMesh (Д3 task 9).
@@ -296,6 +345,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     wdynamic->setDestructionEnabled(Settings::physicsFlags().destruction);
     wdynamic->setBuoyancyEnabled(Settings::physicsFlags().buoyancy);
     wdynamic->setWaterVelocityField(currents);
+    hydrateWaterVolumes();
     {
     const auto waited=LoadProbe::now();
     auto water=waterFut.get();
@@ -308,6 +358,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     if(wview)
       wview->setWaterMap(water,simulated,live,riverState);
     wdynamic->setWaterMap(std::move(water),live);
+    wdynamic->setOcean(ocean);
     }
     auto streams = std::make_shared<WaterfallStream>();
     streams->load(Resources::worldOverrideDir(wname));
@@ -327,11 +378,13 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     if(LoadProbe::enabled())
       LoadProbe::mark("cloth_surfaces",LoadProbe::msSince(probeT),"surfaces="+std::to_string(clothSurfaces.size()));
     probeT = LoadProbe::now();
-    const auto neighbourSource=hasJoinedPass() ? adjacent->source : nullptr;
+    const auto addonSource=joinedAddon ? landscapes[1].chunks.source : nullptr;
+    const auto neighbourSource=hasJoinedPass() ? landscapes.front().chunks.source : nullptr;
     if(streamLandscape) {
       wview->startLandscapeStreaming(std::move(worldMesh),*residency,probeViewMs);
-      if(adjacent)
-        wview->startNeighbour(std::move(neighbourMesh),std::move(*adjacent),shift);
+      for(auto& region:landscapes)
+        wview->startNeighbour(std::move(region.mesh),std::move(region.chunks),region.shift);
+      wview->startOcean(ocean);
       if(auto* grass=wview->grassField())
         grass->setItems([this](float x0, float z0, float x1, float z1, std::vector<Grass::Disc>& out) {
           for(size_t i=0; i<wobj().itmCount(); ++i)
@@ -350,15 +403,22 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     loadProgress(70);
 
     globFx.reset(new GlobalEffects(*this));
-    decltype(world.scene) neighbour;
+    decltype(world.scene) neighbour,addonScene;
     WorldEntities::Mechanisms neighbourMechanisms;
-    std::shared_ptr<const WorldEntities::Catalogue> other;
-    if(adjacent) {
+    std::shared_ptr<const WorldEntities::Catalogue> other,addonCatalogue;
+    if(paired) {
       const auto dir=Resources::worldBaseDir(WorldRegions::neighbour(*active).world);
       other=WorldEntities::Simulation::loadCatalogue(dir,readWorldChunkManifest(dir));
       WorldData::Data rooms;
       neighbour=layout->neighbourObjects(*active,world,passages,*other,neighbourMechanisms,&rooms,prepared.get());
       neighbourBsp.init(rooms);
+      }
+    if(joinedAddon) {
+      const auto dir=Resources::worldBaseDir(WorldRegions::addon().world);
+      addonCatalogue=WorldEntities::Simulation::loadCatalogue(dir,readWorldChunkManifest(dir));
+      WorldData::Data rooms;
+      addonScene=layout->addonObjects(*active,world,*addonCatalogue,neighbourMechanisms,&rooms);
+      addonBsp.init(rooms);
       }
     wmatrix.reset(new WayMatrix(*this, *world.waynet));
     if(LoadProbe::enabled())
@@ -372,6 +432,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     if(!world.scene.empty() || other) {
       const auto& catalogue=simulation->openCatalogue(Resources::worldBaseDir(wname));
       if(stream && other) simulation->attachNeighbour(WorldRegions::neighbour(*active).world,other);
+      if(stream && addonCatalogue) simulation->attachNeighbour(WorldRegions::addon().world,addonCatalogue);
       if(stream && wview) wsound.enableComponentStream();
       staticParts=std::make_unique<WorldEntities::StaticObjects>(catalogue,bool(wview),wsound.streamSources()!=nullptr);
       }
@@ -394,6 +455,12 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       wobj().installScene(neighbour,startup,PlacedObject::Neighbour);
       neighbour.clear();
       other.reset();
+      }
+    if(addonCatalogue) {
+      staticParts->addCatalogue(*addonCatalogue,bool(wview),wsound.streamSources()!=nullptr);
+      wobj().installScene(addonScene,startup,PlacedObject::Neighbour | PlacedObject::Addon);
+      addonScene.clear();
+      addonCatalogue.reset();
       }
     scene().addPackagePlacements();
     if(staticParts) staticParts->report();
@@ -425,7 +492,8 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       }
 
     probeT = LoadProbe::now();
-    wmatrix->buildIndex(neighbourSource ? neighbourSource->cooked().cookedSet() : nullptr,shift);
+    wmatrix->buildIndex(neighbourSource ? neighbourSource->cooked().cookedSet() : nullptr,shift,
+                        addonSource ? addonSource->cooked().cookedSet() : nullptr,addonShift);
     if(auto* terrain=wdynamic->collision().terrainQueries()) {
       if(terrain->starting())
         for(size_t i=0;i<wobj().mobsiCount();++i)
@@ -586,6 +654,7 @@ World::~World() {
   if(societyProjection)
     societyProjection->wakeAll(*this);
   wobj().wakeAllFarIdle();
+  Resources::resetAnimationReads();
   if(componentStream) {
     if(wview) wview->detachVisualQueue();
     if(auto* terrain=wdynamic->collision().terrainQueries())
@@ -659,6 +728,15 @@ void World::updateLandscape(const Camera& camera) {
       const bool touch  = wet && was!=waterActors.end() && sinceLast>0.f && !npc.hasRagdoll();
       if(touch && !was->wet)
         impacts.push_back({{p.x,level,p.z},was->speed.y<speed.y ? was->speed : speed,WaterImpact::ActorRadius,ActorMass});
+      // Out of the water it drips off the clothes, less and less.
+      if(const auto soaked = npc.bodyWetness(); !wet && soaked.x>0.3f && sinceLast>0.f) {
+        const float rate = 25.f*(soaked.x-0.3f)*std::min(soaked.y/100.f,1.f); // drops a second
+        const auto  rnd  = [&] { return float(waterDrips()&0xFFFFu)/65536.f; };
+        if(rnd()<rate*sinceLast) {
+          const float a = rnd()*6.2832f;
+          wview->dripWater(p+Tempest::Vec3(std::cos(a)*18.f,10.f+rnd()*std::min(soaked.y,90.f),std::sin(a)*18.f));
+          }
+        }
       // Who wades splashes with each foot that goes under. In deeper water the feet stay below.
       if(wet && level-p.y<WadeDepth && !npc.isSwim()) {
         const std::array feet = {npc.mapBone("BIP01 L FOOT"),npc.mapBone("BIP01 R FOOT")};
@@ -898,11 +976,21 @@ void World::load(Serialize &fin) {
     };
   loadRooms(bsp);
   if(hasJoinedPass()) {
-    if(fin.setEntry("worlds/",wname,"/regional-rooms"))
-      loadRooms(neighbourBsp);
+    if(!fin.setEntry("worlds/",wname,"/regional-rooms"))
+      throw std::runtime_error("Missing regional rooms");
+    loadRooms(neighbourBsp);
     const auto saved=RegionalSave::read(fin,*WorldRegions::find(wname));
     if(saved.pair!=passages)
       throw std::runtime_error("Regional save does not match the loaded terrain pair");
+    if(saved.addon!=joinedAddon || (joinedAddon && saved.ocean!=layout->hasOcean()))
+      throw std::runtime_error("Regional save requires matching portal terrain");
+    if(joinedAddon) {
+      if(!fin.setEntry("worlds/",wname,"/addon-rooms"))
+        throw std::runtime_error("Missing portal rooms");
+      loadRooms(addonBsp);
+      }
+    storyInAddon=saved.inAddon;
+    visitedAddon=saved.visitedAddon;
     storyInNeighbour=saved.other;
     visitedNeighbour=saved.visited;
     }
@@ -923,6 +1011,7 @@ void World::load(Serialize &fin) {
   wdynamic->setTraceTime(gameMinute());
   wdynamic->loadDynamicGroups(fin);
   loadElementalField(fin);
+  loadWaterState(fin);
   clearClothGpu();
   loadStuckArrows(fin);
   loadBloodStains(fin);
@@ -966,6 +1055,10 @@ void World::saveSnapshot(Serialize& fout) {
   if(hasJoinedPass()) {
     fout.setEntry("worlds/",wname,"/regional-rooms");
     saveRooms(neighbourBsp);
+    if(joinedAddon) {
+      fout.setEntry("worlds/",wname,"/addon-rooms");
+      saveRooms(addonBsp);
+      }
     }
 
   wobj().save(fout);
@@ -973,6 +1066,7 @@ void World::saveSnapshot(Serialize& fout) {
   saveTeleport(fout);
   wdynamic->saveDynamicGroups(fout);
   saveElementalField(fout);
+  saveWaterState(fout);
   saveStuckArrows(fout);
   wobj().savePlacedItems(fout);
   saveBodyTraces(fout);
@@ -1226,4 +1320,336 @@ void World::probeMemory(std::string_view stage) const {
   Tempest::Log::i("[loadprobe-owner] stage=",stage," name=vob_objects_cpu bytes=",wobj().probeVobBytes());
   Tempest::Log::i("[loadprobe-owner] stage=",stage," name=script_state_payload_cpu bytes=",
                  rules().scriptStatePayloadSize());
+  }
+
+bool World::hasBodyForOwner(std::string_view id, uint32_t ownerTag) const {
+  if(wdynamic == nullptr)
+    return false;
+  return wdynamic->waterVolumes().findBody(id, ownerTag) != nullptr;
+  }
+
+bool World::hasPortForOwner(std::string_view id, bool isSink, uint32_t ownerTag) const {
+  if(wdynamic == nullptr)
+    return false;
+  const auto& vols = wdynamic->waterVolumes();
+  return isSink ? (vols.findSink(id, ownerTag) != nullptr)
+                : (vols.findSource(id, ownerTag) != nullptr);
+  }
+
+std::string_view World::waterOwnerWorld(uint32_t tag) const {
+  if(tag==0)
+    return name();
+  if(tag==1)
+    return pairedNeighbourWorld_;
+  return tag==2 && joinedAddon ? layout->addonFrame().world : std::string_view{};
+  }
+
+Tempest::Vec3 World::waterOwnerShift(uint32_t tag) const {
+  if(tag==1)
+    return pairedNeighbourShift_;
+  if(tag==2 && joinedAddon)
+    return layout->addonFrame().origin-regionOrigin();
+  return {};
+  }
+
+void World::hydrateWaterVolumes() {
+  if(wdynamic == nullptr)
+    return;
+
+  std::vector<WaterVolumes::Body> bodies;
+  std::vector<WaterVolumes::Port> sources;
+  std::vector<WaterVolumes::Port> sinks;
+
+  auto appendWater = [&](const modkit::WorldWaterDef& def, const Tempest::Vec3& shift, uint32_t ownerTag) {
+    bodies.reserve(bodies.size() + def.bodies.size());
+    for(const auto& src : def.bodies) {
+      WaterVolumes::Body dst;
+      dst.id = src.id;
+      switch(src.shape) {
+        case modkit::WaterBodyShape::Box:      dst.shape = WaterVolumes::Shape::Box; break;
+        case modkit::WaterBodyShape::Cylinder: dst.shape = WaterVolumes::Shape::Cylinder; break;
+        case modkit::WaterBodyShape::Sphere:   dst.shape = WaterVolumes::Shape::Sphere; break;
+        }
+      dst.center       = Tempest::Vec3(src.center.x, src.center.y, src.center.z) + shift;
+      dst.halfExtents  = Tempest::Vec3(src.halfExtents.x, src.halfExtents.y, src.halfExtents.z);
+      dst.radius       = src.radius;
+      dst.halfHeight   = src.halfHeight;
+      dst.level        = src.level + shift.y;
+      dst.defaultLevel = src.defaultLevel + shift.y;
+      dst.minLevel     = src.minLevel + shift.y;
+      dst.maxLevel     = src.maxLevel + shift.y;
+      dst.viscosity    = src.viscosity;
+      dst.recoveryRate = src.recoveryRate;
+      dst.flow         = Tempest::Vec3(src.flow.x, src.flow.y, src.flow.z);
+      dst.persistent   = src.persistent;
+      dst.ownerTag     = ownerTag;
+      bodies.push_back(std::move(dst));
+      }
+
+    auto appendPorts = [&](const std::vector<modkit::WaterPortDef>& in,
+                           std::vector<WaterVolumes::Port>& out) {
+      out.reserve(out.size() + in.size());
+      for(const auto& src : in) {
+        WaterVolumes::Port dst;
+        dst.id         = src.id;
+        dst.bodyId     = src.bodyId;
+        dst.pos        = Tempest::Vec3(src.pos.x, src.pos.y, src.pos.z) + shift;
+        dst.radius     = src.radius;
+        dst.rate       = src.rate;
+        dst.flow       = Tempest::Vec3(src.flow.x, src.flow.y, src.flow.z);
+        dst.enabled    = src.enabled;
+        dst.persistent = src.persistent;
+        dst.ownerTag   = ownerTag;
+        out.push_back(std::move(dst));
+        }
+      };
+
+    appendPorts(def.sources, sources);
+    appendPorts(def.sinks,   sinks);
+    };
+
+  for(uint32_t tag=0;tag<waterOwnerCount();++tag)
+    if(const auto* def=game.contentRegistry().findWorldByFile(waterOwnerWorld(tag)))
+      appendWater(def->water,waterOwnerShift(tag),tag);
+
+  wdynamic->waterVolumes().setBodiesAndPorts(
+      std::move(bodies), std::move(sources), std::move(sinks));
+  }
+
+modkit::WaterOverrideState World::exportPersistentWaterState(uint32_t ownerTag) const {
+  modkit::WaterOverrideState out;
+  if(wdynamic == nullptr)
+    return out;
+  const auto& vols = wdynamic->waterVolumes();
+  for(const auto& b : vols.bodies()) {
+    if(!b.persistent || b.ownerTag!=ownerTag)
+      continue;
+    modkit::WaterBodyOverride ov;
+    ov.id           = b.id;
+    ov.hasLevel     = true;
+    ov.level        = b.level-waterOwnerShift(ownerTag).y;
+    ov.hasViscosity = true;
+    ov.viscosity    = b.viscosity;
+    ov.hasFlow      = true;
+    ov.flow         = modkit::Vec3f{b.flow.x, b.flow.y, b.flow.z};
+    ov.persistent   = true;
+    ov.reset        = false;
+    out.bodies.push_back(std::move(ov));
+    }
+  auto exportPorts = [&](const std::vector<WaterVolumes::Port>& ports, bool isSink) {
+    for(const auto& p : ports) {
+      if(!p.persistent || p.ownerTag!=ownerTag)
+        continue;
+      modkit::WaterPortOverride ov;
+      ov.id         = p.id;
+      ov.isSink     = isSink;
+      ov.hasEnabled = true;
+      ov.enabled    = p.enabled;
+      ov.hasRate    = true;
+      ov.rate       = p.rate;
+      ov.hasFlow    = true;
+      ov.flow       = modkit::Vec3f{p.flow.x, p.flow.y, p.flow.z};
+      ov.hasRadius  = true;
+      ov.radius     = p.radius;
+      ov.persistent = true;
+      out.ports.push_back(std::move(ov));
+      }
+    };
+  exportPorts(vols.sources(), false);
+  exportPorts(vols.sinks(), true);
+  return out;
+  }
+
+void World::applyWaterOverrides(const modkit::WaterOverrideState& state,
+                                std::optional<uint32_t> ownerTag) {
+  if(wdynamic == nullptr)
+    return;
+  auto& vols = wdynamic->waterVolumes();
+  for(const auto& ov : state.bodies) {
+    if(ov.reset) {
+      vols.resetBody(ov.id, /*immediate=*/true, ownerTag);
+      if(!ov.hasLevel && !ov.hasViscosity && !ov.hasFlow)
+        continue;
+      }
+    auto* b = vols.findBody(ov.id, ownerTag);
+    if(b == nullptr)
+      continue;
+    bool appliedAny = false;
+    if(ov.hasLevel && std::isfinite(ov.level)) {
+      const float clamped = std::clamp(ov.level, b->minLevel, b->maxLevel);
+      vols.setBodyLevel(ov.id, clamped, ov.persistent, ownerTag);
+      appliedAny = true;
+      }
+    if(ov.hasViscosity && std::isfinite(ov.viscosity) && ov.viscosity >= 0.f) {
+      vols.setBodyViscosity(ov.id, ov.viscosity, ov.persistent, ownerTag);
+      appliedAny = true;
+      }
+    if(ov.hasFlow && std::isfinite(ov.flow.x) && std::isfinite(ov.flow.y) && std::isfinite(ov.flow.z)) {
+      vols.setBodyFlow(ov.id, Tempest::Vec3(ov.flow.x, ov.flow.y, ov.flow.z), ov.persistent, ownerTag);
+      appliedAny = true;
+      }
+    if(!appliedAny)
+      vols.setBodyLevel(ov.id, b->level, ov.persistent, ownerTag);
+    }
+  for(const auto& ov : state.ports) {
+    std::optional<bool> en = ov.hasEnabled ? std::optional<bool>(ov.enabled) : std::nullopt;
+    std::optional<float> rt = (ov.hasRate && std::isfinite(ov.rate) && ov.rate >= 0.f)
+        ? std::optional<float>(ov.rate) : std::nullopt;
+    std::optional<Tempest::Vec3> fl = (ov.hasFlow && std::isfinite(ov.flow.x) &&
+                                       std::isfinite(ov.flow.y) && std::isfinite(ov.flow.z))
+        ? std::optional<Tempest::Vec3>(Tempest::Vec3(ov.flow.x, ov.flow.y, ov.flow.z))
+        : std::nullopt;
+    std::optional<float> rad = (ov.hasRadius && std::isfinite(ov.radius) && ov.radius > 0.f)
+        ? std::optional<float>(ov.radius) : std::nullopt;
+    vols.setPortState(ov.isSink, ov.id, en, rt, fl, rad, ov.persistent, ownerTag);
+    }
+  }
+
+void World::saveWaterState(SaveArchive& fout) const {
+  if(wdynamic == nullptr)
+    return;
+  const auto& vols = wdynamic->waterVolumes();
+  std::vector<const WaterVolumes::Body*> bodies;
+  for(const auto& b : vols.bodies()) {
+    if(b.persistent)
+      bodies.push_back(&b);
+    }
+  struct PortRef {
+    const WaterVolumes::Port* port = nullptr;
+    bool isSink = false;
+    };
+  std::vector<PortRef> ports;
+  for(const auto& p : vols.sources()) {
+    if(p.persistent)
+      ports.push_back({&p, false});
+    }
+  for(const auto& p : vols.sinks()) {
+    if(p.persistent)
+      ports.push_back({&p, true});
+    }
+  if(bodies.empty() && ports.empty())
+    return;
+
+  fout.setEntry("worlds/", wname, "/water-state");
+  fout.write(uint32_t(0x31545757u), uint16_t(2u), wname); // "WWT1", schema 2
+  fout.write(uint32_t(bodies.size()));
+  for(const auto* b : bodies) {
+    fout.write(b->id, b->ownerTag, b->level, b->viscosity, b->flow, b->persistent);
+    }
+  fout.write(uint32_t(ports.size()));
+  for(const auto& pr : ports) {
+    const auto* p = pr.port;
+    fout.write(p->id, p->ownerTag, uint8_t(pr.isSink ? 1 : 0), p->enabled, p->rate,
+               p->flow, p->radius, p->persistent);
+    }
+  }
+
+void World::loadWaterState(SaveArchive& fin) {
+  hydrateWaterVolumes();
+  if(!fin.setEntry("worlds/", wname, "/water-state"))
+    return;
+  try {
+    const size_t       kMaxWorldStateBodies = modkit::kMaxWaterBodiesPerWorld * waterOwnerCount();
+    const size_t       kMaxWorldStatePorts  = (modkit::kMaxWaterSourcesPerWorld + modkit::kMaxWaterSinksPerWorld) * waterOwnerCount();
+    constexpr size_t   kMaxWaterIdLen       = modkit::kMaxWaterIdLength;
+    constexpr uint64_t kMaxWaterEntryBytes  = 4ull * 1024ull * 1024ull;
+    if(fin.remainingBytes() > kMaxWaterEntryBytes) {
+      Tempest::Log::e("water state load: entry exceeds budget");
+      return;
+      }
+
+    auto readBoundedStr = [&](std::string& out, size_t maxLen) -> bool {
+      uint32_t sz = 0;
+      fin.read(sz);
+      if(size_t(sz) > maxLen || uint64_t(sz) > fin.remainingBytes())
+        return false;
+      out.resize(sz);
+      if(sz > 0)
+        fin.readBytes(&out[0], sz);
+      return true;
+      };
+
+    uint32_t magic = 0;
+    uint16_t schema = 0;
+    std::string savedWorld;
+    fin.read(magic, schema);
+    if(magic != 0x31545757u || (schema != 1u && schema != 2u))
+      return;
+    if(!readBoundedStr(savedWorld, kMaxWaterIdLen)) {
+      Tempest::Log::e("water state load: invalid world name");
+      return;
+      }
+
+    const uint64_t minBodyBytes = (schema >= 2u) ? 29ull : 25ull;
+    const uint64_t minPortBytes = (schema >= 2u) ? 31ull : 27ull;
+
+    std::vector<modkit::WaterOverrideState> states(waterOwnerCount());
+    uint32_t bodyCount = 0;
+    fin.read(bodyCount);
+    if(size_t(bodyCount) > kMaxWorldStateBodies ||
+       uint64_t(bodyCount) * minBodyBytes > fin.remainingBytes()) {
+      Tempest::Log::e("water state load: invalid body count");
+      return;
+      }
+    for(uint32_t i = 0; i < bodyCount; ++i) {
+      modkit::WaterBodyOverride b;
+      uint32_t ownerTag = 0;
+      Tempest::Vec3 fl{};
+      if(!readBoundedStr(b.id, kMaxWaterIdLen) || b.id.empty()) {
+        Tempest::Log::e("water state load: invalid body id");
+        return;
+        }
+      if(schema >= 2u)
+        fin.read(ownerTag, b.level, b.viscosity, fl, b.persistent);
+      else
+        fin.read(b.level, b.viscosity, fl, b.persistent);
+      b.hasLevel     = true;
+      b.hasViscosity = true;
+      b.hasFlow      = true;
+      b.flow         = modkit::Vec3f{fl.x, fl.y, fl.z};
+      if(ownerTag>=states.size()) {
+        Tempest::Log::e("water state load: invalid owner");
+        return;
+        }
+      states[ownerTag].bodies.push_back(std::move(b));
+      }
+    uint32_t portCount = 0;
+    fin.read(portCount);
+    if(size_t(portCount) > kMaxWorldStatePorts ||
+       uint64_t(portCount) * minPortBytes > fin.remainingBytes()) {
+      Tempest::Log::e("water state load: invalid port count");
+      return;
+      }
+    for(uint32_t i = 0; i < portCount; ++i) {
+      modkit::WaterPortOverride p;
+      uint32_t ownerTag = 0;
+      uint8_t sinkFlag = 0;
+      Tempest::Vec3 fl{};
+      if(!readBoundedStr(p.id, kMaxWaterIdLen) || p.id.empty()) {
+        Tempest::Log::e("water state load: invalid port id");
+        return;
+        }
+      if(schema >= 2u)
+        fin.read(ownerTag, sinkFlag, p.enabled, p.rate, fl, p.radius, p.persistent);
+      else
+        fin.read(sinkFlag, p.enabled, p.rate, fl, p.radius, p.persistent);
+      p.isSink     = (sinkFlag != 0);
+      p.hasEnabled = true;
+      p.hasRate    = true;
+      p.hasFlow    = true;
+      p.hasRadius  = true;
+      p.flow       = modkit::Vec3f{fl.x, fl.y, fl.z};
+      if(ownerTag>=states.size()) {
+        Tempest::Log::e("water state load: invalid owner");
+        return;
+        }
+      states[ownerTag].ports.push_back(std::move(p));
+      }
+    for(uint32_t tag=0;tag<states.size();++tag)
+      if(!states[tag].empty())
+        applyWaterOverrides(states[tag],schema>=2u ? std::optional<uint32_t>(tag) : std::nullopt);
+    }
+  catch(const std::exception& e) {
+    Tempest::Log::e("water state load: ", e.what());
+    }
   }

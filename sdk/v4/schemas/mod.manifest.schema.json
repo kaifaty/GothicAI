@@ -40,6 +40,28 @@
       "type": "string",
       "pattern": "^\\^?4\\.0(?:\\.0)?$"
     },
+    "distribution": {
+      "type": "object",
+      "required": ["profile", "redistributable"],
+      "additionalProperties": false,
+      "properties": {
+        "profile": {"const": "jivat-1"},
+        "redistributable": {"const": true},
+        "models": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "script_models": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "prepared": {
+      "type": "object",
+      "required": ["profile", "files", "models", "script_models", "clips"],
+      "properties": {
+        "profile": {"const": "jivat-1"},
+        "files": {"type": "object"},
+        "models": {"type": "object"},
+        "script_models": {"type": "array", "items": {"type": "string"}},
+        "clips": {"type": "object"}
+      }
+    },
     "state_schema": {
       "type": "integer",
       "minimum": 0

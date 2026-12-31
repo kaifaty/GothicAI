@@ -144,6 +144,11 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
         drops.speedMax *= 0.6f + 0.7f * strong;
         gpuPfx->emit(drops);
         }
+      for(const auto& p : debris.update(camera.originLwc(), tickCount, solver.active())) {
+        auto piece = GpuPfx::preset(p.twig ? GpuPfx::Kind::Twig : GpuPfx::Kind::Leaf, p.pos, 1u);
+        piece.lifeMin = piece.lifeMax = p.life;
+        gpuPfx->emit(piece);
+        }
       }
     envMap.update(elemField, camera.originLwc());
     const auto& ep = envMap.params();
@@ -239,6 +244,7 @@ void WorldView::prepareGlobals(Tempest::Encoder<Tempest::CommandBuffer>& cmd, ui
   sGlobal.prepareGlobals(cmd, fId);
   gLights.prepareGlobals(cmd, fId);
   visuals.prepareGlobals(cmd, fId);
+  landscapeSeams.upload(cmd, fId, sGlobal);
   }
 
 void WorldView::updateFrustrum(const Frustrum fr[]) {

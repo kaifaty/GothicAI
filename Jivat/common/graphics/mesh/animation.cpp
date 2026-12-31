@@ -1,6 +1,7 @@
 #include <unordered_set>
 #include "utils/ascii.h"
 #include "animation.h"
+#include "clipcache.h"
 #include "xsoma_sidecar.h"
 #include "bowdraw.h"
 
@@ -576,11 +577,7 @@ void Animation::setupIndex() {
   }
 
 
-Animation::Sequence::Sequence(const asset::MdsAnimation& hdr, std::string_view fname) {
-  asset::ModelAnimation p;
-  if(!Resources::loadAnimationData(fname,p))
-    return;
-
+void Animation::Sequence::setupHeader(const asset::MdsAnimation& hdr) {
   data = std::make_shared<AnimData>();
   askName    = hdr.name;
   layer      = hdr.layer;
@@ -592,33 +589,37 @@ Animation::Sequence::Sequence(const asset::MdsAnimation& hdr, std::string_view f
 
   data->firstFrame = uint32_t(hdr.first_frame);
   data->lastFrame  = uint32_t(hdr.last_frame);
+  }
 
-
-  name  = p.name;
-  layer = p.layer;
-
-  data->fpsRate   = p.fps;
-  data->numFrames = p.frame_count;
-  data->nodeIndex = p.node_indices;
-  data->samples   = p.samples;
-
+Animation::Sequence::Sequence(const asset::MdsAnimation& hdr, std::string_view fname) {
+  std::shared_ptr<ClipCache> cache;
+  if(const auto* clip=Resources::animationClip(fname,cache)) {
+    setupHeader(hdr);
+    name            = clip->name;
+    layer           = clip->layer;
+    data->fpsRate   = clip->fps;
+    data->numFrames = clip->frameCount;
+    data->nodeIndex = clip->nodeIndex;
+    data->clip      = clip;
+    data->cache     = std::move(cache);
+    } else {
+    asset::ModelAnimation p;
+    if(!Resources::loadAnimationData(fname,p))
+      return;
+    setupHeader(hdr);
+    name            = std::move(p.name);
+    layer           = p.layer;
+    data->fpsRate   = p.fps;
+    data->numFrames = p.frame_count;
+    data->nodeIndex = std::move(p.node_indices);
+    data->samples   = std::move(p.samples);
+    }
   data->setupMoveTr();
   data->sparse = AnimSample::sparse(data->fpsRate,data->numFrames);
   }
 
 Animation::Sequence::Sequence(const asset::MdsAnimation& hdr, const asset::ModelAnimation& p) {
-  data = std::make_shared<AnimData>();
-  askName    = hdr.name;
-  layer      = hdr.layer;
-  flags      = hdr.flags;
-  blendIn    = uint64_t(1000*hdr.blend_in);
-  blendOut   = uint64_t(1000*hdr.blend_out);
-  next       = hdr.next;
-  reverse    = hdr.direction != asset::AnimationDirection::FORWARD;
-
-  data->firstFrame = uint32_t(hdr.first_frame);
-  data->lastFrame  = uint32_t(hdr.last_frame);
-
+  setupHeader(hdr);
   name  = p.name;
   layer = p.layer;
 
@@ -1100,47 +1101,49 @@ void Animation::Sequence::schemeName(char scheme[64]) const {
     }
   }
 
+Animation::SampleLease Animation::AnimData::acquire() const {
+  if(!streamed()) return {{},samples,true};
+  auto owner=cache->acquire(*clip);
+  if(!owner) return {};
+  const std::span<const asset::AnimationSample> view=*owner;
+  return {std::move(owner),view,true};
+  }
+
+void Animation::AnimData::prefetch() const {
+  if(streamed()) cache->acquire(*clip);
+  }
+
+bool Animation::AnimData::failed() const {
+  return streamed() && cache->failed(*clip);
+  }
+
+bool Animation::AnimData::budgetBlocked() const {
+  return streamed() && cache->budgetBlocked(*clip);
+  }
+
 void Animation::AnimData::setupMoveTr() {
-  size_t sz = nodeIndex.size();
-  if(sz==0)
-    return;
-
-  if(nodeIndex[0]!=0)
-    return;
-
-  if(0<samples.size() && sz<=samples.size()) {
-    auto& a = samples[0].position;
-    auto& b = samples[samples.size()-sz].position;
-    moveTr.x = b.x-a.x;
-    moveTr.y = b.y-a.y;
-    moveTr.z = b.z-a.z;
-
-    tr.resize(samples.size()/sz - 1);
-    for(size_t i=0, r=0; r<tr.size(); i+=sz,++r) {
-      auto& p  = tr[r];
-      auto& bi = samples[i].position;
-      p.x = bi.x-a.x;
-      p.y = bi.y-a.y;
-      p.z = bi.z-a.z;
-      }
-    std::vector<std::array<float,2>> way(tr.size());
-    for(size_t i=0; i<tr.size(); ++i)
-      way[i] = {tr[i].x,tr[i].z};
-    restFrame = StopFoot::restFrame(way,moveTr.x,moveTr.z,fpsRate);
-    static const float eps = 0.4f;
-    for(auto& i:tr) {
-      if(std::fabs(i.x)<eps && std::fabs(i.y)<eps && std::fabs(i.z)<eps)
-        continue;
-      hasMoveTr = true;
-      break;
-      }
+  const size_t sz=nodeIndex.size();
+  if(sz==0 || nodeIndex[0]!=0) return;
+  const size_t count=clip ? clip->roots.size() : samples.size()/sz;
+  if(count==0) return;
+  const auto root=[&](size_t frame) -> const asset::Vec3& {
+    return clip ? clip->roots[frame] : samples[frame*sz].position;
+    };
+  const auto& a=root(0);
+  const auto& b=root(count-1);
+  translate={a.x,a.y,a.z};
+  moveTr={b.x-a.x,b.y-a.y,b.z-a.z};
+  tr.resize(count-1);
+  std::vector<std::array<float,2>> way(tr.size());
+  for(size_t i=0;i<tr.size();++i) {
+    const auto& p=root(i);
+    tr[i]={p.x-a.x,p.y-a.y,p.z-a.z};
+    way[i]={tr[i].x,tr[i].z};
+    constexpr float eps=0.4f;
+    if(std::fabs(tr[i].x)>=eps || std::fabs(tr[i].y)>=eps || std::fabs(tr[i].z)>=eps)
+      hasMoveTr=true;
     }
-
-  if(0<samples.size()){
-    translate.x = samples[0].position.x;
-    translate.y = samples[0].position.y;
-    translate.z = samples[0].position.z;
-    }
+  restFrame=StopFoot::restFrame(way,moveTr.x,moveTr.z,fpsRate);
   }
 
 uint32_t Animation::AnimData::loopFrames() const {

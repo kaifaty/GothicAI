@@ -157,6 +157,37 @@ const Animation::Sequence* AnimationSolver::solveAnim(AnimationSolver::Anim a, W
   return implSolveAnim(a,st,wlkMode,pose,npc);
   }
 
+void AnimationSolver::prefetchWeapon(WeaponState st, const Pose& pose) const {
+  const auto request=[&](std::string_view format) {
+    const auto* seq=solveFrm(format,st);
+    if(seq && seq->data && !(pose.usesXsomaSidecars() && seq->xsoma))
+      seq->data->prefetch();
+    };
+  if(st==WeaponState::Bow || st==WeaponState::CBow) {
+    // Pose::startAnim resolves the entry transition before the aim loop.
+    request("T_%sRUN_2_%sAIM");
+    request("T_%sWALK_2_%sAIM");
+    request("S_%sAIM");
+    request("S_%sSHOOT");
+    request("T_%sRELOAD");
+    return;
+    }
+  if(st!=WeaponState::Fist && st!=WeaponState::W1H && st!=WeaponState::W2H)
+    return;
+  // The actual stance and random block variant are only known at input time.
+  // Resolving AttackBlock here would consume a gameplay RNG draw.
+  request("S_%sATTACK");
+  request("T_%sATTACKMOVE");
+  request("T_%sPARADE_0");
+  if(st!=WeaponState::Fist) {
+    request("T_%sATTACKL");
+    request("T_%sATTACKR");
+    request("T_%sSFINISH");
+    request("T_%sPARADE_0_A2");
+    request("T_%sPARADE_0_A3");
+    }
+  }
+
 const Animation::Sequence* AnimationSolver::implSolveAnim(AnimationSolver::Anim a, WeaponState st, WalkBit wlkMode, const Pose& pose, const Npc* npc) const {
   // Attack
   if(st==WeaponState::Fist) {

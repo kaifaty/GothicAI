@@ -245,8 +245,100 @@ function Get-PerfRunInspection {
 
     $frameProfilePath = Join-Path $outResolved 'frameprofile.csv'
     $frameProfileReady = (Test-Path -LiteralPath $frameProfilePath -PathType Leaf) -and ((Get-Item -LiteralPath $frameProfilePath).Length -gt 0)
+    $frameProfileHasRows = $false
+    if ($frameProfileReady) {
+        $frameProfileLines = @(Get-Content -LiteralPath $frameProfilePath -TotalCount 5 -ErrorAction SilentlyContinue | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        $frameProfileHasRows = ($frameProfileLines.Count -ge 2)
+    }
     $gpuProfilePath = Join-Path $outResolved 'frameprofile.csv.gpu.csv'
     $gpuProfileReady = (Test-Path -LiteralPath $gpuProfilePath -PathType Leaf) -and ((Get-Item -LiteralPath $gpuProfilePath).Length -gt 0)
+    $gpuProfileHasRows = $false
+    if ($gpuProfileReady) {
+        $gpuProfileLines = @(Get-Content -LiteralPath $gpuProfilePath -TotalCount 5 -ErrorAction SilentlyContinue | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        $gpuProfileHasRows = ($gpuProfileLines.Count -ge 2)
+    }
+
+    $preFirstFrameFailure = (
+        (-not $timedOut) -and
+        (-not $benchDone) -and
+        ($drawableHistory.Count -eq 0) -and
+        (-not $frameProfileHasRows) -and
+        (-not $gpuProfileHasRows)
+    )
+
+    # Inspect run logs and nvidia-smi stdout/stderr for explicit GPU loss
+    $smiCsvPath = Join-Path $outResolved 'nvidia-smi.csv'
+    $smiErrPath = Join-Path $outResolved 'nvidia-smi.err.txt'
+    $gpuLostExplicitRegex = '\bGPU is lost\b|VK_ERROR_DEVICE_LOST|\bDeviceLostException\b'
+    $noDevicesRegex = '\bNo devices were found\b'
+    $gpuLostExplicitMatches = New-Object System.Collections.Generic.List[string]
+    $gpuLostExplicitSummaries = New-Object System.Collections.Generic.List[string]
+    $gpuLostCorroboratingMatches = New-Object System.Collections.Generic.List[string]
+    $gpuLostCorroboratingSummaries = New-Object System.Collections.Generic.List[string]
+
+    foreach ($inspectFile in @($outLogPath, $benchLogPath, $smiCsvPath, $smiErrPath)) {
+        if (Test-Path -LiteralPath $inspectFile -PathType Leaf) {
+            $lines = Get-Content -LiteralPath $inspectFile -ErrorAction SilentlyContinue
+            if ($null -ne $lines) {
+                $inspectLeaf = Split-Path -Leaf $inspectFile
+                foreach ($line in @($lines)) {
+                    if ($null -eq $line) { continue }
+                    $trimmed = ([string]$line).Trim()
+                    if ([string]::IsNullOrWhiteSpace($trimmed)) { continue }
+                    if ($trimmed -match $gpuLostExplicitRegex) {
+                        $entry = "${inspectLeaf}: $trimmed"
+                        if (-not $gpuLostExplicitMatches.Contains($entry)) {
+                            $gpuLostExplicitMatches.Add($entry)
+                        }
+                        if (-not $gpuLostExplicitSummaries.Contains($trimmed)) {
+                            $gpuLostExplicitSummaries.Add($trimmed)
+                        }
+                    } elseif ($trimmed -match $noDevicesRegex) {
+                        $entry = "${inspectLeaf}: $trimmed"
+                        if (-not $gpuLostCorroboratingMatches.Contains($entry)) {
+                            $gpuLostCorroboratingMatches.Add($entry)
+                        }
+                        if (-not $gpuLostCorroboratingSummaries.Contains($trimmed)) {
+                            $gpuLostCorroboratingSummaries.Add($trimmed)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    $gpuLostDetected = $preFirstFrameFailure -and ($gpuLostExplicitMatches.Count -gt 0)
+    $gpuLostReasons = New-Object System.Collections.Generic.List[string]
+    $gpuLostSummary = ''
+    if ($gpuLostDetected -eq $true) {
+        $uniqueGpuSummaryLines = New-Object System.Collections.Generic.List[string]
+        foreach ($entry in $gpuLostExplicitMatches) {
+            if (-not $gpuLostReasons.Contains($entry)) {
+                $gpuLostReasons.Add($entry)
+            }
+        }
+        foreach ($entry in $gpuLostCorroboratingMatches) {
+            if (-not $gpuLostReasons.Contains($entry)) {
+                $gpuLostReasons.Add($entry)
+            }
+        }
+        foreach ($summaryLine in $gpuLostExplicitSummaries) {
+            if (-not [string]::IsNullOrWhiteSpace($summaryLine) -and -not $uniqueGpuSummaryLines.Contains($summaryLine)) {
+                $uniqueGpuSummaryLines.Add($summaryLine)
+            }
+        }
+        foreach ($summaryLine in $gpuLostCorroboratingSummaries) {
+            if (-not [string]::IsNullOrWhiteSpace($summaryLine) -and -not $uniqueGpuSummaryLines.Contains($summaryLine)) {
+                $uniqueGpuSummaryLines.Add($summaryLine)
+            }
+        }
+        $gpuLostSummary = if ($uniqueGpuSummaryLines.Count -gt 0) {
+            $uniqueGpuSummaryLines -join '; '
+        } else {
+            'GPU is lost'
+        }
+    }
+
     $postBenchExitAllowed = (
         ($exitCode -ne 0) -and
         ($null -ne $AllowedPostBenchExitCodes) -and
@@ -255,13 +347,13 @@ function Get-PerfRunInspection {
         $drawableVerified -and
         (-not $oomDetected) -and
         (-not $ragdollErrorDetected) -and
+        (-not $gpuLostDetected) -and
         (-not $timedOut) -and
         $frameProfileReady -and
         $gpuProfileReady
     )
 
     # Summarize nvidia-smi.csv if present
-    $smiCsvPath = Join-Path $outResolved 'nvidia-smi.csv'
     $smiSamples = 0
     $smiPeakUsed = $null
     $smiSumUsed = 0.0
@@ -301,6 +393,10 @@ function Get-PerfRunInspection {
         ragdoll_error_detected = $ragdollErrorDetected
         ragdoll_error_reasons = [string[]]$ragdollErrorReasons.ToArray()
         ragdoll_error_summary = $ragdollErrorSummary
+        pre_first_frame_failure = [bool]$preFirstFrameFailure
+        gpu_lost_detected = [bool]$gpuLostDetected
+        gpu_lost_reasons = [string[]]$gpuLostReasons.ToArray()
+        gpu_lost_summary = $gpuLostSummary
         frame_profile_ready = $frameProfileReady
         gpu_profile_ready = $gpuProfileReady
         post_bench_exit_allowed = [bool]$postBenchExitAllowed
@@ -351,6 +447,8 @@ function Complete-PerfRun {
     $expectedDrawable = "${Width}x${Height}"
     $oomDetected = [bool]$Inspection.oom_detected
     $ragdollErrorDetected = [bool]$Inspection.ragdoll_error_detected
+    $gpuLostDetected = [bool]$Inspection.gpu_lost_detected
+    $gpuLostReasonSummary = [string]$Inspection.gpu_lost_summary
     $postBenchExitAllowed = [bool]$Inspection.post_bench_exit_allowed
     $smiPeakUsed = $Inspection.smi_peak_used_mib
 
@@ -365,6 +463,10 @@ function Complete-PerfRun {
     $ragdollErrorReasonsArr = [string[]]@()
     if ($null -ne $Inspection.ragdoll_error_reasons) {
         $ragdollErrorReasonsArr = [string[]]@($Inspection.ragdoll_error_reasons)
+    }
+    $gpuLostReasonsArr = [string[]]@()
+    if ($null -ne $Inspection.gpu_lost_reasons) {
+        $gpuLostReasonsArr = [string[]]@($Inspection.gpu_lost_reasons)
     }
 
     $meta = [ordered]@{
@@ -399,6 +501,8 @@ function Complete-PerfRun {
         oom_reasons = $oomReasonsArr
         ragdoll_error_detected = $ragdollErrorDetected
         ragdoll_error_reasons = $ragdollErrorReasonsArr
+        gpu_lost_detected = $gpuLostDetected
+        gpu_lost_reasons = $gpuLostReasonsArr
         peak_working_set_bytes = $PeakWorkingSet
         peak_private_bytes = $PeakPrivateBytes
         nvidia_smi_samples = $Inspection.smi_samples
@@ -412,7 +516,7 @@ function Complete-PerfRun {
     }
     Write-Utf8NoBom $metaPath (($meta | ConvertTo-Json -Depth 6) + "`n")
 
-    Write-Host "run_perf_1440p: exit=$exitCode duration=${durationSec}s drawable=$finalDrawable done=$benchDone oom=$oomDetected ragdoll_error=$ragdollErrorDetected post_bench_exit_allowed=$postBenchExitAllowed smi_peak_mib=$smiPeakUsed out=$outResolved"
+    Write-Host "run_perf_1440p: exit=$exitCode duration=${durationSec}s drawable=$finalDrawable done=$benchDone oom=$oomDetected gpu_lost=$gpuLostDetected ragdoll_error=$ragdollErrorDetected post_bench_exit_allowed=$postBenchExitAllowed smi_peak_mib=$smiPeakUsed out=$outResolved"
 
     if ($timedOut) {
         throw "Gothic2Notr.exe timed out after ${TimeoutSec}s (artifacts preserved in $outResolved)"
@@ -429,6 +533,13 @@ function Complete-PerfRun {
         }
         [Console]::Error.WriteLine("ragdoll_error detected during run (exit=$exitCode, bench_done=$benchDone): $ragdollReasonSummary. Artifacts preserved in $outResolved")
         throw "TestBench aborted with ragdoll_error: $ragdollReasonSummary (exit_code=$exitCode, bench_done=$benchDone). Inspect $outResolved"
+    }
+    if ($gpuLostDetected) {
+        if ([string]::IsNullOrWhiteSpace($gpuLostReasonSummary)) {
+            $gpuLostReasonSummary = 'GPU is lost'
+        }
+        [Console]::Error.WriteLine("Confirmed GPU loss detected before first frame (exit=$exitCode, bench_done=$benchDone): $gpuLostReasonSummary. Artifacts preserved in $outResolved")
+        throw "Run failed before first frame due to confirmed GPU loss: $gpuLostReasonSummary (exit_code=$exitCode, bench_done=$benchDone). Inspect $outResolved"
     }
     if (-not $drawableVerified) {
         throw "[bench] drawable $expectedDrawable not found as final drawable in log.txt (found: $finalDrawable)"

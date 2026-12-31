@@ -1,0 +1,290 @@
+# Two standing views of a crowd while people out of sight take the world past VisBuffer::MaxSkinnedClusters:
+# the limit counts every loaded person, seen or not. 12,177, 15,585 and 18,993 clusters of 16,384. The crowd walks
+# off with time, so compare the two paths at one step, not the steps with each other.
+# Compare JIVAT_SKIN_VISBUFFER=0 and 1. Counts and results: reports/engine/2026-12-30-skinned-limit/README.md
+# @timeout 1500
+seed 73013
+cheat god
+set time 12 0
+cadence normal
+overlay off
+ui off
+view full
+cam lift off
+goto pos 41001 3440 -507
+clear 3000
+streaming wait
+watch player
+cam look 120
+# 192 people in the view.
+goto pos 40476 3440 -1032
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 40826 3440 -1032
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 41176 3440 -1032
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 41526 3440 -1032
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 40476 3440 -682
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 40826 3440 -682
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 41176 3440 -682
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 41526 3440 -682
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 40476 3440 -332
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 40826 3440 -332
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 41176 3440 -332
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 41526 3440 -332
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 40476 3440 18
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 40826 3440 18
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 41176 3440 18
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 41526 3440 18
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 40476 3440 -972
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 40826 3440 -972
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 41176 3440 -972
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 41526 3440 -972
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 40476 3440 -622
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 40826 3440 -622
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 41176 3440 -622
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 41526 3440 -622
+insert PAL_233_RITTER
+insert VLK_451_BUERGER
+insert MIL_309_STADTWACHE
+insert BAU_904_BAUER
+insert SLD_801_TORLOF
+insert NOV_600_PEDRO
+insert MIL_309_STADTWACHE
+insert VLK_452_BUERGER
+goto pos 41001 3440 -507
+cam world 900 500 0
+wait 6000
+cam world 900 500 0
+wait 200
+cam hold
+perf sample skin-limit/below-1
+wait 5000
+perf stop
+shot below-1
+wait 200
+cam world 900 500 180
+wait 200
+cam hold
+perf sample skin-limit/below-2
+wait 5000
+perf stop
+shot below-2
+wait 200
+npcscale 240
+wait 1500
+cam world 900 500 0
+wait 200
+cam hold
+perf sample skin-limit/near-1
+wait 5000
+perf stop
+shot near-1
+wait 200
+cam world 900 500 180
+wait 200
+cam hold
+perf sample skin-limit/near-2
+wait 5000
+perf stop
+shot near-2
+wait 200
+npcscale 240
+wait 1500
+cam world 900 500 0
+wait 200
+cam hold
+perf sample skin-limit/above-1
+wait 5000
+perf stop
+shot above-1
+wait 200
+cam world 900 500 180
+wait 200
+cam hold
+perf sample skin-limit/above-2
+wait 5000
+perf stop
+shot above-2
+wait 200

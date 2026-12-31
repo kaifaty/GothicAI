@@ -1,0 +1,44 @@
+# Standalone Meadow fixture only. See sdk/v4/regions.md for launch instructions.
+seed 42
+overlay off
+ui off
+wait 500
+goto pos 2 50 19000
+wait 800
+face pos 2 20800
+wait 200
+cam at 600 750 18300 0 0 19350
+streaming wait 60000
+wait 350
+shot 01_meadow
+wait 150
+cam game
+wait 150
+rec crossing novideo
+wait 100
+press forward
+wait 1600
+release forward
+wait 250
+stop
+cam at -600 750 20100 0 0 19050
+streaming wait 60000
+wait 350
+shot 02_return_view
+wait 150
+cam at 0 900 20000 0 0 20600
+streaming wait 60000
+wait 350
+shot 03_ridge
+wait 150
+cam game
+wait 200
+face pos 2 17200
+wait 400
+rec returning novideo
+wait 100
+press forward
+wait 2200
+release forward
+wait 250
+stop

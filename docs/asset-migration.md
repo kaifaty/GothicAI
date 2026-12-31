@@ -14,6 +14,10 @@ The goal is to first transfer all Gothic resources to their open formats, and im
 
 [Reading, importing and preparing caches](asset-migration-converter.md#reading-importing-and-preparing-caches) describes the compatibility rules, checks and rollback.
 
+For a clean local installation, run `content-convert resolve <game>` with the engine tools build. Keep the printed base and its matching cache together. Run the same command after an update. A second resolve can reuse valid generations. The [release check](../reports/engine/2026-12-31-prepared-resources/README.md) explains how to verify the selected readers and isolate a damaged cache without changing the installation.
+
+[Prepared skeletons and skins](asset-migration-converter.md#prepared-skeletons-and-skins) let the runtime share rig tables and publish packed models without parsing GLB attributes.
+
 [World preparation](#world-preparation) binds motion rates, terrain classes, streaming eligibility and cape profiles during import. Rebuild the base and repack waterfall effects to pick up these hints.
 
 The publication profile specifies the encoding of the displayed fields when importing. The v10 directory links the profile to the GOTHIC.DAT and MENU.DAT programs and the selected line library OU. Russian profile uses Windows-1251, Polish profile Gothic II: Noc Kruka from Steam — Windows-1250. Menu, NPC names, items, books, magazine and subtitles are recorded in the UTF-8.  WAV and DAT characters retain the original bytes. The game also opens Russian projections of v8 and v9 verified versions of the importer. For v8, the reader restores old lines to the recorded version.
@@ -113,7 +117,7 @@ Do P6 BSPSectors, portals, subjects and a network of paths are still read from `
 The base fingerprint covers both import classifiers. These derived files are private to the prepared installation. SDK v4, world component blocks, source materials and save records keep their existing layouts.
 
 - `converters/zengin/baseimport.cpp` writes `world-preparation.json` beside each world. The loader checks the source CRC and material count. A placement key supplies the angular rate for each motion. Only the five harbour placements get the sevenfold correction. For displacements up to and including 0.01 cm, the simulation uses that angular rate. Longer segments always use the source linear speed.
-- The importer marks only the previously enabled stock world for automatic collision streaming. The existing residency, landscape, collision mesh and NPC tier checks still apply. Use `JIVAT_PHYSICS_STREAMING=0` to disable it. Before adding worlds, compare cell boundary contacts, teleportation, memory and p99 frame time.
+- The importer marks only the previously enabled stock world for automatic collision streaming. The existing residency, landscape, collision mesh and NPC tier checks still apply. Use `JIVAT_NPC_SIM_TIER=full` to disable it. Before adding worlds, compare cell boundary contacts, teleportation, memory and p99 frame time.
 - The landscape renderer and seam builder use class and tile size by source material index. Texture overrides keep that classification. Without preparation, automatic physics streaming and landscape blending stay off and movers use their ordinary rates.
 - `definitions/armor-capes.json` binds item IDs to cloth presets, dimensions and colours. Unmapped armour has no cape. Use `JIVAT_CLOTH_GPU=0` to disable capes. Both cape and quiver attachments use skeleton roles.
 - The waterfall packer writes optional `site_order` and `seed_base` into the existing effect descriptor. Rename the secondary descriptor and its companion files together. Unannotated secondary effects use a hash of the descriptor and may change phase on upgrade. Repack from the original site ID to preserve the historical phase.
@@ -666,6 +670,20 @@ Inside ZenKit VM and classes of scripts no one except themselves, so after trans
 - **Size.** Mesh Khorinis – hundreds of thousands of triangles. The 64 m pieces keep each `.glb` small for the Blender.
 
 ## Plan and log
+
+2026-12-31 — #3413 requests ranged aim transitions at draw time and distinguishes a sampled NPC skeleton from a reported pose change. See [combat parity](../reports/engine/2026-12-31-prepared-resources/README.md#combat-parity).
+
+2026-12-31 — #3309 added first NPC body and reported pose change timestamps to the existing load probe and compared [prepared resource profiles](../reports/engine/2026-12-31-prepared-resources/README.md).
+
+2026-12-31 — #3307 added a bounded [Vulkan pipeline catalogue](../reports/engine/2026-12-31-pipeline-warmup/README.md) for the first scene and nearby transitions. The release comparison remains in #3309.
+
+2026-12-30 — #3306 linked [material names](asset-migration-converter.md#material-references) to packed meshes and made missing DDS bindings retryable on layer reload.
+
+2026-12-30 — #3305 added [prepared morphs](asset-migration-converter.md#prepared-morphs) for base heads and objects in JSA2.
+
+2026-12-30 — #3304 compared [static vertex layouts](../reports/engine/2026-12-30-static-vertices/README.md). GPM1 retains its 36-byte stride pending dedicated GPU measurements.
+
+2026-12-30 — #3303 added [JSA1 and JSK1](asset-migration-converter.md#prepared-skeletons-and-skins) for base models and authored skins.
 
 2026-12-28 — #2912 routes [launcher preparation](asset-migration-converter.md#launcher-import) through separate import processes and validates ready packages.
 

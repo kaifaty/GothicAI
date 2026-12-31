@@ -12,15 +12,19 @@ class World;
 class GameSession;
 class Serialize;
 
-// One snapshot owns both regions. The entry path identifies its coordinate
+// One snapshot owns all joined regions. The entry path identifies its coordinate
 // frame. The story side can change without moving any objects between entries.
 struct RegionalSave final {
   const WorldRegions::Region* frame = nullptr;
   WorldRegions::Passages      pair;
   bool                        other = false;
   bool                        visited = false;
+  bool                        addon = false;
+  bool                        inAddon = false;
+  bool                        visitedAddon = false;
+  bool                        ocean = false;
 
-  uint8_t             layout() const { return pair.mine ? 5 : pair.oreTrail ? 4 : 1; }
+  uint8_t             layout() const { return addon ? 6 : pair.mine ? 5 : pair.oreTrail ? 4 : 1; }
   static RegionalSave read(Serialize& fin, const WorldRegions::Region& frame);
   static RegionalSave checkSlot(Serialize& fin);
   static void         checkBlocks(Serialize& fin,bool verify);

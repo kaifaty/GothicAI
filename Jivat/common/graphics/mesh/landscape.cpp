@@ -4,6 +4,7 @@
 #include <Tempest/Log>
 #include <cstddef>
 
+#include "graphics/aquaticflora.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/grass/grassauto.h"
 #include "graphics/landscapeseamfield.h"
@@ -51,6 +52,8 @@ void Landscape::init(const PackedMesh& packed, bool wholeWorld, const Vec3* text
     if(material.alpha==Material::AdditiveLight || sub.iboLength==0) {
       continue;
       }
+    if(material.alpha==Material::AlphaTest && material.aquaticFlora==0)
+      material.aquaticFlora = uint8_t(AquaticFlora::classifyWorldMesh(sub.material.name, sub.material.texture));
 
     LandscapeBlend::Class lsCls    = LandscapeBlend::Class::None;
     uint16_t              lsMatKey = 0u;

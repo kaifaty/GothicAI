@@ -1,0 +1,10 @@
+scene,shot,changed_vs_M,max_rgb_delta,changed_vs_C,peak_x,peak_y,strips,strip_pixels_changed
+game,shade-feet,42,6.1035156e-05,49582,644,160,3,0
+game,turn1,30,6.1035156e-05,50604,645,159,1,0
+game,turn2,86,6.866455e-05,49480,540,436,4,0
+game,turn3,49,6.1035156e-05,49066,541,440,4,0
+game,turn4,36,6.1035156e-05,48287,528,452,1,0
+game,table-day,98,0.0010375977,61046,678,310,2,0
+game,cup-day,185,0.001159668,3697,450,416,2,0
+game,cup-day-wide,188,0.001373291,112581,842,236,0,0
+game,tower-feet,165,0.00015258789,11648,500,55,2,0

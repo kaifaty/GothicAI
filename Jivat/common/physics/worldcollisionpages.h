@@ -35,18 +35,18 @@ class CollisionPages final {
     // The set carries the index hash already checked at world load. A caller
     // pinned to a particular D4 build can also require the exact WCOL hash.
     static CollisionPages open(const CookedSet& set, const Digest* expectedSource = nullptr);
-    // Both files stay independently seekable. IDs of the active file keep their values.
+    // Files stay independently seekable. Appending a region preserves all previous IDs.
     void attach(CollisionPages neighbour, asset::Vec3 translation);
     bool fromNeighbour(uint32_t face) const {
-      return face>=secondary.firstFace && face<triangleCount;
+      return sources.size()>1 && face>=sources[1].firstFace && face<triangleCount;
       }
     bool neighbourCovers(float x,float z) const {
-      if(secondary.firstBlock==UINT32_MAX)
+      if(sources.size()<2)
         return false;
       const auto cell=ChunkId::fromPosition(x,z);
       const auto it=coverage.find({cell.x,cell.z});
       // attach() appends translated blocks after all primary blocks in each cell.
-      return it!=coverage.end() && it->second.back()>=secondary.firstBlock;
+      return it!=coverage.end() && it->second.back()>=sources[1].firstBlock;
       }
     std::span<const Block> blocks() const { return entries; }
     const asset::Aabb& bounds() const { return worldBounds; }
@@ -66,12 +66,12 @@ class CollisionPages final {
   private:
     Region decode(std::span<const uint32_t> selection) const;
     static CollisionPages openFile(const std::filesystem::path& path, const CookedSet& set, const Digest* expectedSource);
-    std::filesystem::path file;
-    struct {
+    struct Source {
       std::filesystem::path file;
       asset::Vec3 shift {};
-      uint32_t firstBlock=UINT32_MAX, firstVertex=UINT32_MAX, firstFace=UINT32_MAX, firstMaterial=UINT32_MAX;
-      } secondary;
+      uint32_t firstBlock=0, firstVertex=0, firstFace=0, firstMaterial=0;
+      };
+    std::vector<Source> sources;
     std::vector<Block> entries;
     std::map<std::pair<int32_t,int32_t>,std::vector<uint32_t>> coverage;
     std::vector<asset::Material> materials;

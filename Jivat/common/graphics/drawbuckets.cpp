@@ -7,6 +7,7 @@
 #include <bit>
 #include <cassert>
 #include <cstdlib>
+#include <numeric>
 #include <unordered_set>
 
 #include "graphics/mesh/submesh/staticmesh.h"
@@ -20,8 +21,11 @@
 #include "graphics/eyeshader.h"
 #include "graphics/foliagetree.h"
 #include "graphics/grass/grassdiag.h"
+#include "graphics/grass/grassground.h"
 #include "graphics/grass/grassparams.h"
+#include "graphics/grass/grasstrack.h"
 #include "graphics/hizoccluders.h"
+#include "graphics/skinwrinkle.h"
 #include "graphics/treeboughasset.h"
 #include "graphics/watermaterial.h"
 
@@ -365,137 +369,139 @@ static void publishArray(DescriptorArray& array, const std::vector<const T*>& sl
 
 void DrawBuckets::updateTextureArrays(uint8_t fId, FrameProfile::Scope& timing) {
   auto& bank=textureDesc[fId];
-  for(size_t i=0;i<textureSlots.size();++i) {
+  for(size_t i=0;i<BucketTextures::Count;++i) {
     if(textureSlots[i].empty())
       Resources::recycle(std::move(bank.arrays[i]));
     else
       publishArray(bank.arrays[i],textureSlots[i],timing,FrameProfile::Amount::BindlessTextureSlots);
+    bank.pending[i].clear();
     }
   bank.updateBuffers = bank.arrays[0].supportsBatchUpdates();
-  bank.pending.clear();
   bank.rebuild=false;
   rebuiltTextureBank = true;
   }
 
+std::array<const StorageBuffer*,4> DrawBuckets::bufferSlots(const Bucket& bucket) {
+  if(bucket.staticMesh!=nullptr)
+    return {&bucket.vboBuffer(),&bucket.iboBuffer(),bucket.staticMesh->morph.index,bucket.staticMesh->morph.samples};
+  if(bucket.animMesh!=nullptr)
+    return {&bucket.vboBuffer(),&bucket.iboBuffer(),nullptr,nullptr};
+  return {};
+  }
+
 void DrawBuckets::updateBufferArrays(uint8_t fId, FrameProfile::Scope& timing) {
-  std::vector<const StorageBuffer*> vbo, ibo, morphId, morph;
-  const auto capacity = roundup(bucketsCpu.size());
-  for(auto* slots : {&vbo,&ibo,&morphId,&morph})
-    slots->reserve(capacity);
-  for(const auto& bucket : bucketsCpu) {
-    if(bucket.staticMesh!=nullptr) {
-      ibo    .push_back(&bucket.iboBuffer());
-      vbo    .push_back(&bucket.vboBuffer());
-      morphId.push_back(bucket.staticMesh->morph.index);
-      morph  .push_back(bucket.staticMesh->morph.samples);
-      } else if(bucket.animMesh!=nullptr) {
-      ibo    .push_back(&bucket.animMesh->ibo8);
-      vbo    .push_back(&bucket.animMesh->vbo);
-      morphId.push_back(nullptr);
-      morph  .push_back(nullptr);
-      } else {
-      ibo    .push_back(nullptr);
-      vbo    .push_back(nullptr);
-      morphId.push_back(nullptr);
-      morph  .push_back(nullptr);
-      }
+  std::array<std::vector<const StorageBuffer*>,4> slots;
+  for(auto& i:slots)
+    i.resize(bufferCapacity);
+  for(size_t id=0;id<bucketsCpu.size();++id) {
+    const auto buffers = bufferSlots(bucketsCpu[id]);
+    for(size_t i=0;i<slots.size();++i)
+      slots[i][id] = buffers[i];
     }
-  for(auto* slots : {&vbo,&ibo,&morphId,&morph})
-    slots->resize(capacity);
 
   auto& bank = textureDesc[fId];
   auto& dst  = bank.updateBuffers ? bank.buffers : desc;
-  publishArray(dst.vbo,    vbo,    timing,FrameProfile::Amount::BindlessBufferSlots);
-  publishArray(dst.ibo,    ibo,    timing,FrameProfile::Amount::BindlessBufferSlots);
-  publishArray(dst.morphId,morphId,timing,FrameProfile::Amount::BindlessBufferSlots);
-  publishArray(dst.morph,  morph,  timing,FrameProfile::Amount::BindlessBufferSlots);
+  publishArray(dst.vbo,    slots[0],timing,FrameProfile::Amount::BindlessBufferSlots);
+  publishArray(dst.ibo,    slots[1],timing,FrameProfile::Amount::BindlessBufferSlots);
+  publishArray(dst.morphId,slots[2],timing,FrameProfile::Amount::BindlessBufferSlots);
+  publishArray(dst.morph,  slots[3],timing,FrameProfile::Amount::BindlessBufferSlots);
+  bank.pendingBuckets.clear();
   }
 
-void DrawBuckets::updateBindlessArrays(bool updateBuffers, uint8_t fId) {
-  if(!Shaders::options().doBindless)
-    return;
-  if(!updateBuffers) {
-    FrameProfile::Scope timing(FrameProfile::Zone::BindlessPatch);
-    if(textureGeneration!=Resources::textureGeneration()) {
-      for(const auto* texture:Resources::textureChanges(textureGeneration)) {
-        const auto found=textureUsers.find(texture);
-        if(found==textureUsers.end())
-          continue;
-        for(auto& bank:textureDesc)
-          if(!bank.rebuild)
-            bank.pending.insert(bank.pending.end(),found->second.begin(),found->second.end());
-        }
-      }
-    auto& bank=textureDesc[fId];
-    if(bank.rebuild) {
-      timing.finish();
-      FrameProfile::Scope rebuildTiming(FrameProfile::Zone::BindlessRebuild);
-      updateTextureArrays(fId,rebuildTiming);
-      if(bank.updateBuffers)
-        updateBufferArrays(fId,rebuildTiming);
-      return;
-      }
-    std::sort(bank.pending.begin(),bank.pending.end());
-    bank.pending.erase(std::unique(bank.pending.begin(),bank.pending.end()),bank.pending.end());
-    // commit runs after this frame slot's fence. Other banks retain their
-    // previous descriptors until their own fence completes and they are used.
-    for(const auto& [array,index]:bank.pending)
-      bank.arrays[array].set(index,textureSlots[array][index]);
-    timing.add(FrameProfile::Amount::BindlessPatchedSlots,bank.pending.size());
-    bank.pending.clear();
-    return;
-    }
-  FrameProfile::Scope timing(FrameProfile::Zone::BindlessRebuild);
+static void sortUnique(std::vector<uint32_t>& v) {
+  std::sort(v.begin(),v.end());
+  v.erase(std::unique(v.begin(),v.end()),v.end());
+  }
 
-  for(auto& slots:textureSlots)
-    slots.clear();
-  auto& tex=textureSlots[0];
-  auto& normal=textureSlots[1];
-  auto& orm=textureSlots[2];
-  auto& waterVat=textureSlots[3];
-  for(auto& i:bucketsCpu) {
-    tex.push_back(i.mat.tex);
-    if(Shaders::options().doMaterialMaps) {
-      normal.push_back(i.mat.normal!=nullptr ? i.mat.normal : &Resources::fallbackTexture());
-      orm.push_back(i.mat.orm!=nullptr ? i.mat.orm : &Resources::fallbackTexture());
-      waterVat.push_back(i.mat.waterVat!=nullptr ? i.mat.waterVat : &Resources::fallbackTexture());
+// commit runs after this frame slot's fence. Other banks retain their previous descriptors until their own fence
+// completes and they are used.
+void DrawBuckets::patchArrays(TextureArrays& bank, FrameProfile::Scope& timing) {
+  auto&  device  = Resources::device();
+  size_t patched = 0;
+  for(size_t i=0;i<bank.pending.size();++i) {
+    auto& pending = bank.pending[i];
+    if(pending.empty())
+      continue;
+    sortUnique(pending);
+    std::vector<const Texture2d*> maps;
+    maps.reserve(pending.size());
+    for(const uint32_t index:pending)
+      maps.push_back(textureSlots[i][index]);
+    if(const auto count = device.updateDescriptors(bank.arrays[i],pending,maps)) {
+      patched += *count;
+      } else {
+      for(size_t at=0;at<pending.size();++at)
+        bank.arrays[i].set(pending[at],maps[at]);
+      patched += pending.size();
       }
+    pending.clear();
     }
 
-  // The first slots retain bucket IDs for RT and nonanimated materials.
-  // Landscape animations select their frame in the fragment shader so chunks
-  // with the same pipeline share one indirect command.
-  for(const auto& bucket:bucketsCpu)
-    if(bucket.mat.hasFrameAnimation())
-      tex.insert(tex.end(),bucket.mat.frames.begin(),bucket.mat.frames.end());
-  // The fringes' maps follow at one index in all three arrays (commit gave the buckets their fringeTex)
-  if(Shaders::options().doMaterialMaps && !fringeMaps.empty()) {
-    normal.resize(tex.size());
-    orm   .resize(tex.size());
-    for(const auto& f:fringeMaps) {
-      tex   .push_back(f[0]);
-      normal.push_back(f[1]);
-      orm   .push_back(f[2]);
+  if(!bank.pendingBuckets.empty()) {
+    sortUnique(bank.pendingBuckets);
+    std::array<std::vector<const StorageBuffer*>,4> slots;
+    for(const uint32_t id:bank.pendingBuckets) {
+      const auto buffers = bufferSlots(bucketsCpu[id]);
+      for(size_t i=0;i<slots.size();++i)
+        slots[i].push_back(buffers[i]);
       }
+    DescriptorArray* arrays[] = {&bank.buffers.vbo,&bank.buffers.ibo,&bank.buffers.morphId,&bank.buffers.morph};
+    for(size_t i=0;i<slots.size();++i)
+      patched += device.updateDescriptors(*arrays[i],bank.pendingBuckets,slots[i]).value_or(0);
+    bank.pendingBuckets.clear();
+    }
+  timing.add(FrameProfile::Amount::BindlessPatchedSlots,patched);
+  }
+
+bool DrawBuckets::updateBindlessArrays(uint8_t fId) {
+  const auto generation     = Resources::textureGeneration();
+  const bool payloadChanged = textureGeneration!=generation;
+  const bool edited         = !dirtyRecords.empty();
+  if(!Shaders::options().doBindless) {
+    textureGeneration = generation;
+    textureSlots.changed.clear();
+    return payloadChanged;
     }
 
+  auto& bank = textureDesc[fId];
   // avoid shader linking stutter in vulkan
-  tex     .resize(roundup(tex.size()));
-  normal  .resize(roundup(normal.size()));
-  orm     .resize(roundup(orm.size()));
-  waterVat.resize(roundup(waterVat.size()));
-
-  textureUsers.clear();
-  for(uint8_t array=0;array<textureSlots.size();++array)
-    for(uint32_t i=0;i<textureSlots[array].size();++i)
-      if(const auto* texture=textureSlots[array][i])
-        textureUsers[texture].emplace_back(array,i);
-  for(auto& bank:textureDesc) {
-    bank.pending.clear();
-    bank.rebuild=true;
+  if(const auto capacity = roundup(bucketsCpu.size()); bufferCapacity!=capacity) {
+    bufferCapacity = capacity;
+    for(auto& i:textureDesc)
+      i.rebuild = true;
     }
-  updateTextureArrays(fId,timing);
-  updateBufferArrays(fId,timing);
+  if(payloadChanged) {
+    for(const auto* texture:Resources::textureChanges(textureGeneration)) {
+      const auto& users = textureSlots.users(texture);
+      textureSlots.changed.insert(textureSlots.changed.end(),users.begin(),users.end());
+      }
+    textureGeneration = generation;
+    }
+  for(auto& i:textureDesc) {
+    // without batch updates an edited array is made anew; `set` only follows the payload of a texture
+    i.rebuild |= edited && !i.updateBuffers;
+    if(i.rebuild)
+      continue;
+    for(const auto& [array,index]:textureSlots.changed)
+      i.pending[array].push_back(index);
+    i.pendingBuckets.insert(i.pendingBuckets.end(),dirtyRecords.begin(),dirtyRecords.end());
+    }
+  textureSlots.changed.clear();
+  dirtyRecords.clear();
+
+  if(bank.rebuild) {
+    FrameProfile::Scope timing(FrameProfile::Zone::BindlessRebuild);
+    updateTextureArrays(fId,timing);
+    if(bank.updateBuffers || edited)
+      updateBufferArrays(fId,timing);
+    return true;
+    }
+  const auto hasSlots = [](const auto& v) { return !v.empty(); };
+  if(bank.pendingBuckets.empty() && std::none_of(bank.pending.begin(),bank.pending.end(),hasSlots))
+    return payloadChanged;
+  FrameProfile::Scope timing(FrameProfile::Zone::BindlessPatch);
+  patchArrays(bank,timing);
+  return true;
   }
 
 void DrawBuckets::updatePrimitiveCounts(Encoder<CommandBuffer>& cmd) {
@@ -538,39 +544,92 @@ void DrawBuckets::updatePrimitiveCounts(Encoder<CommandBuffer>& cmd) {
 bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   rebuiltTextureBank = false;
   currentFrame=fId;
+  dirtyRecords.assign(dirtyPubBuckets.begin(),dirtyPubBuckets.end());
   publishBuckets();
   spheres.commit(cmd,fId);
-  const auto generation=Resources::textureGeneration();
-  if(!bucketsDurtyBit) {
-    const auto& bank=textureDesc[fId];
-    if(textureGeneration==generation &&
-       (!Shaders::options().doBindless || (!bank.rebuild && bank.pending.empty())))
-      return false;
-    updateBindlessArrays(false,fId);
-    textureGeneration=generation;
-    return true;
-    }
+  if(!bucketsDurtyBit)
+    return updateBindlessArrays(fId);
   bucketsDurtyBit = false;
-  textureGeneration=generation;
 
-  std::vector<BucketGpu> bucket;
-  std::vector<StaticMesh::TreeHiZBounds> treeBounds;
-  std::vector<WaterMaterial::GpuParams> waterParamsList;
-  waterParamsList.emplace_back(); // entry 0: default/legacy water parameters
-  uint32_t diffuseFrames=uint32_t(bucketsCpu.size());
-  for(auto& i:bucketsCpu)
-    if(i.mat.hasFrameAnimation())
-      diffuseFrames+=uint32_t(i.mat.frames.size());
-  const uint32_t fringeBase=diffuseFrames;
-  diffuseFrames=uint32_t(bucketsCpu.size());
-  fringeMaps.clear();
-  for(auto& i:bucketsCpu) {
+  const RecordSwitches now = {FoliageWind::enabled(), Grass::enabled().mode, Displacement::enabled(), SkinWrinkle::enabled()};
+  if(!(now==switches) || !textureSlots.fits(bucketsCpu.size())) {
+    switches = now;
+    resetRecords();
+    }
+  updateRecords();
+  if(!textureSlots.fits(bucketsCpu.size())) {
+    // the runs did not fit: larger arrays move every one of them
+    resetRecords();
+    updateRecords();
+    }
+
+  // the spheres of the meshes placed above, in this frame's commands before its shadow pages
+  spheres.commit(cmd,fId);
+
+  bucketsGpu.commit(cmd,fId,records);
+  treeHiZBoundsGpu.commit(cmd,fId,treeBounds);
+  waterParamsGpu.commit(cmd,fId,waterParamsList);
+
+  updateBindlessArrays(fId);
+  if(MeshLevels::vsmFrameStatsEnabled() && Shaders::isVsmSupported())
+    updatePrimitiveCounts(cmd);
+  return true;
+  }
+
+void DrawBuckets::resetRecords() {
+  records.clear();
+  owned.clear();
+  treeRows  = RangeAllocator();
+  waterRows = RangeAllocator();
+  treeBounds.assign(1,{});      // binding for views without trees
+  waterParamsList.assign(1,{}); // entry 0: default/legacy water parameters
+  waterRows.alloc(1);
+  textureSlots.reset(bucketsCpu.size(),Shaders::options().doMaterialMaps);
+  dirtyRecords.resize(bucketsCpu.size());
+  std::iota(dirtyRecords.begin(),dirtyRecords.end(),0u);
+  for(auto& bank:textureDesc)
+    bank.rebuild = true;
+  }
+
+// The records, the texture slots and the rows of the side tables of the buckets in dirtyRecords
+void DrawBuckets::updateRecords() {
+  std::sort(dirtyRecords.begin(),dirtyRecords.end());
+  dirtyRecords.erase(std::unique(dirtyRecords.begin(),dirtyRecords.end()),dirtyRecords.end());
+  records.resize(bucketsCpu.size());
+  owned  .resize(bucketsCpu.size());
+
+  // Everything goes back first: a run of a dropped bucket must not be found by the address of a texture that is gone
+  for(const uint32_t id:dirtyRecords) {
+    auto& own = owned[id];
+    for(auto* run:own.runs)
+      textureSlots.release(run);
+    treeRows.free(records[id].treeHiZFirst,records[id].treeHiZCount);
+    if(own.waterRow!=0)
+      waterRows.free(own.waterRow,1);
+    own = Owned();
+    }
+
+  for(const uint32_t id:dirtyRecords) {
+    const auto& i   = bucketsCpu[id];
+    auto&       own = owned[id];
+    const auto  run = [&](std::vector<BucketTextures::Maps> maps) {
+      own.runs.push_back(textureSlots.acquire(std::move(maps)));
+      return textureSlots.firstSlot(own.runs.back());
+      };
+    const auto* noMap = Shaders::options().doMaterialMaps ? &Resources::fallbackTexture() : nullptr;
+    const auto  map   = [&](const Texture2d* t) { return t!=nullptr ? t : noMap; };
+    textureSlots.setBucket(id,{i.mat.tex,map(i.mat.normal),map(i.mat.orm),map(i.mat.waterVat)});
+
     BucketGpu bx;
     if(i.mat.hasFrameAnimation()) {
-      bx.diffuseFrames=diffuseFrames;
-      bx.frameCount=uint32_t(i.mat.frames.size());
+      // The first slots retain bucket IDs for RT and nonanimated materials. Landscape animations select their frame in
+      // the fragment shader so chunks with the same pipeline share one indirect command.
+      std::vector<BucketTextures::Maps> frames;
+      for(const auto* frame:i.mat.frames)
+        frames.push_back({frame,nullptr,nullptr});
+      bx.frameCount=uint32_t(frames.size());
+      bx.diffuseFrames=run(std::move(frames));
       bx.frameDuration=uint32_t(i.mat.texAniFPSInv);
-      diffuseFrames+=bx.frameCount;
       }
     bx.texAniMapDirPeriod = i.mat.texAniMapDirPeriod;
     bx.waveMaxAmplitude   = i.mat.waveMaxAmplitude;
@@ -637,11 +696,7 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
         // slots without them (DrawCommands::setBindings)
         if(i.mat.hasFringe()) {
           const auto& f = i.mat.fringe;
-          const std::array<const Tempest::Texture2d*,3> set = {f.albedo,f.normal,f.orm};
-          auto at = std::find(fringeMaps.begin(),fringeMaps.end(),set);
-          if(at==fringeMaps.end())
-            at = fringeMaps.insert(fringeMaps.end(),set);
-          bx.fringeTex     = fringeBase+uint32_t(at-fringeMaps.begin());
+          bx.fringeTex     = run({{f.albedo,f.normal,f.orm}});
           bx.fringeScale   = i.mat.projectionTile/f.tile;
           bx.fringeTop0    = f.top[0];
           bx.fringeTop1    = f.top[1];
@@ -698,32 +753,25 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
           const auto& l      = i.mat.layers;
           const bool  ground = l.present(), track = l.hasTrack() && !i.mat.grass.on;
           const bool  carpet = ground && (l.verge.on || i.mat.grass.on) && l.hasCarpet() && !Grass::carpetOff();
-          std::vector<std::array<const Tempest::Texture2d*,3>> run;
+          std::vector<BucketTextures::Maps> maps;
           if(ground) {
-            run.push_back({l.sward[0],l.sward[1],l.sward[2]});
-            run.push_back({l.earth[0],l.earth[1],l.earth[2]});
+            maps.push_back({l.sward[0],l.sward[1],l.sward[2]});
+            maps.push_back({l.earth[0],l.earth[1],l.earth[2]});
             }
           if(ground && !l.verge.on && l.hasBorder())
-            run.push_back(l.border);
+            maps.push_back(l.border);
           if(track) {
-            run.push_back(l.crust);
-            run.push_back(l.loose);
-            run.push_back(l.ribbon);
+            maps.push_back(l.crust);
+            maps.push_back(l.loose);
+            maps.push_back(l.ribbon);
             }
           uint32_t carpetOffset = 0u;
           if(carpet) {
-            carpetOffset = uint32_t(run.size());
+            carpetOffset = uint32_t(maps.size());
             for(uint8_t s=0; s<l.carpetCount; ++s)
-              run.push_back({l.carpetAlbedo[s], l.carpetNormal[s], l.sward[2]});
+              maps.push_back({l.carpetAlbedo[s], l.carpetNormal[s], l.sward[2]});
             }
-          size_t at = 0;
-          while(at+run.size()<=fringeMaps.size() && !std::equal(run.begin(),run.end(),fringeMaps.begin()+ptrdiff_t(at)))
-            ++at;
-          if(at+run.size()>fringeMaps.size()) {
-            at = fringeMaps.size();
-            fringeMaps.insert(fringeMaps.end(),run.begin(),run.end());
-            }
-          bx.fringeTex = fringeBase+uint32_t(at);
+          bx.fringeTex = run(std::move(maps));
           if(ground) {
             bx.fringeScale = 1.f/(l.ground.swardTile*100.f);
             bx.fringeTop0  = 1.f/(l.ground.earthTile*100.f);
@@ -835,13 +883,7 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
         bx.extraFlags |= BK2_PROJECTED_RELIEF;
       if(texOk && Displacement::enabled()) {
         if(useHeightTex) {
-          const std::array<const Tempest::Texture2d*,3> set = {
-            &Resources::fallbackTexture(), &Resources::fallbackTexture(), d.height
-            };
-          auto at = std::find(fringeMaps.begin(),fringeMaps.end(),set);
-          if(at==fringeMaps.end())
-            at = fringeMaps.insert(fringeMaps.end(),set);
-          bx.fringeTex   = fringeBase+uint32_t(at-fringeMaps.begin());
+          bx.fringeTex   = run({{&Resources::fallbackTexture(),&Resources::fallbackTexture(),d.height}});
           bx.extraFlags |= BK2_DISPLACEMENT_TEX;
           } else if(d.params.source==Displacement::Source::OrmAo) {
           bx.extraFlags |= BK2_DISPLACEMENT_AO;
@@ -856,38 +898,26 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
         bx.extraFlags    |= BK2_DISPLACEMENT | (uint32_t(i.mat.reliefKey) << 16u);
         }
       }
-    // Dynamic facial wrinkle maps (graphics/skinwrinkle.h): reuses fringeMaps/fringeTex on skin buckets
+    // Dynamic facial wrinkle maps (graphics/skinwrinkle.h): reuses fringeTex on skin buckets
     if(i.mat.hasWrinkle() && SkinWrinkle::enabled() &&
        (bx.flags & (BK_SSS | BK_MATERIAL_MAPS))==(BK_SSS | BK_MATERIAL_MAPS) &&
        (bx.flags & (BK_MORPH | BK_FRINGE | BK_GROUND | BK_VERGE | BK_TRACK))==0 &&
        (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest)) {
       const auto& w = i.mat.wrinkle;
-      const std::array<const Tempest::Texture2d*,3> set = {
-        w.mask, w.normal, w.orm!=nullptr ? w.orm : &Resources::fallbackTexture()
-        };
-      auto at = std::find(fringeMaps.begin(),fringeMaps.end(),set);
-      if(at==fringeMaps.end())
-        at = fringeMaps.insert(fringeMaps.end(),set);
-      bx.fringeTex   = fringeBase+uint32_t(at-fringeMaps.begin());
+      bx.fringeTex   = run({{w.mask,w.normal,w.orm!=nullptr ? w.orm : &Resources::fallbackTexture()}});
       bx.fringeScale = w.params.strength;
       bx.fringeTop0  = w.params.cavity;
       bx.fringeTop1  = w.orm!=nullptr ? 1.f : 0.f;
       bx.flags      |= BK_WRINKLE;
       }
-    // Tiled micro-detail normal map (BK2_DETAIL_NORMAL): reuses fringeMaps/fringeTex on static and skinned buckets
+    // Tiled micro-detail normal map (BK2_DETAIL_NORMAL): reuses fringeTex on static and skinned buckets
     if(i.mat.hasDetailNormal() && (bx.flags & BK_MATERIAL_MAPS)!=0 &&
        (bx.flags & (BK_MORPH | BK_FRINGE | BK_GROUND | BK_VERGE | BK_TRACK | BK_WRINKLE |
                     BK_ANTITILE | BK_PROJECTION | BK_HAIR | BK_EYE))==0 &&
        (bx.extraFlags & BK2_DISPLACEMENT_TEX)==0 &&
        (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest)) {
       const auto& dn = i.mat.detailNormal;
-      const std::array<const Tempest::Texture2d*,3> set = {
-        &Resources::fallbackTexture(), dn.normal, &Resources::fallbackTexture()
-        };
-      auto at = std::find(fringeMaps.begin(),fringeMaps.end(),set);
-      if(at==fringeMaps.end())
-        at = fringeMaps.insert(fringeMaps.end(),set);
-      bx.fringeTex     = fringeBase+uint32_t(at-fringeMaps.begin());
+      bx.fringeTex     = run({{&Resources::fallbackTexture(),dn.normal,&Resources::fallbackTexture()}});
       bx.fringeBottom0 = dn.scale;
       bx.fringeBottom1 = dn.strength;
       bx.extraFlags   |= BK2_DETAIL_NORMAL;
@@ -902,8 +932,10 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     if(i.mat.alpha==Material::Water)
       bx.flags |= BK_WATER;
     if(i.mat.water.on && (i.mat.alpha==Material::Water || i.mat.alpha==Material::Waterfall)) {
-      bx.emberAuto = uint32_t(waterParamsList.size());
-      waterParamsList.push_back(WaterMaterial::packGpu(i.mat.water, i.mat.normal!=nullptr, i.mat.orm!=nullptr, i.mat.waterVat!=nullptr));
+      own.waterRow = waterRows.alloc(1);
+      bx.emberAuto = own.waterRow;
+      waterParamsList.resize(std::max<size_t>(waterParamsList.size(),waterRows.end()));
+      waterParamsList[own.waterRow] = WaterMaterial::packGpu(i.mat.water, i.mat.normal!=nullptr, i.mat.orm!=nullptr, i.mat.waterVat!=nullptr);
       }
     if(i.mat.isWaterfallBody())
       bx.flags |= BK_WATERFALL;
@@ -912,9 +944,10 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     if(i.staticMesh!=nullptr && i.boughPage==nullptr && (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest) &&
        (bx.flags & (BK_MORPH|BK_STRAND|BK_GRASS|BK_VERGE|BK_TRACK))==0 && FoliageTree::isFading(i.mat.foliage)) {
       const auto bounds = i.staticMesh->treeHiZBounds();
-      bx.treeHiZFirst = uint32_t(treeBounds.size());
       bx.treeHiZCount = uint32_t(bounds.size());
-      treeBounds.insert(treeBounds.end(),bounds.begin(),bounds.end());
+      bx.treeHiZFirst = treeRows.alloc(bx.treeHiZCount);
+      treeBounds.resize(std::max<size_t>(treeBounds.size(),treeRows.end()));
+      std::copy(bounds.begin(),bounds.end(),treeBounds.begin()+ptrdiff_t(bx.treeHiZFirst));
       }
     if(i.staticMesh!=nullptr && i.mat.landscapeMeta!=0u && i.mat.isSolid() &&
        (bx.flags & (BK_MORPH|BK_ANTITILE|BK_PROJECTION|BK_FRINGE|BK_PARALLAX|BK_HAIR|BK_EYE|BK_SSS|BK_FOLIAGE|BK_WINDOW))==0)
@@ -923,27 +956,6 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
       bx.extraFlags |= AquaticFlora::packExtraFlags(static_cast<AquaticFlora::Class>(i.mat.aquaticFlora));
     if(i.mat.alpha==Material::AlphaTest)
       bx.extraFlags |= BK2_ALPHA_TEST;
-    bucket.push_back(bx);
+    records[id] = bx;
     }
-
-  // the spheres of the meshes placed above, in this frame's commands before its shadow pages
-  spheres.commit(cmd,fId);
-
-  auto& device = Resources::device();
-  Resources::recycle(std::move(bucketsGpu));
-  bucketsGpu = device.ssbo(Uninitialized,bucket.size()*sizeof(bucket[0]));
-  bucketsGpu.updateAsync(bucket.data(),0,bucket.size()*sizeof(bucket[0]));
-  if(treeBounds.empty())
-    treeBounds.emplace_back(); // binding for views without trees
-  Resources::recycle(std::move(treeHiZBoundsGpu));
-  treeHiZBoundsGpu = device.ssbo(Uninitialized,treeBounds.size()*sizeof(treeBounds[0]));
-  treeHiZBoundsGpu.updateAsync(treeBounds.data(),0,treeBounds.size()*sizeof(treeBounds[0]));
-  Resources::recycle(std::move(waterParamsGpu));
-  waterParamsGpu = device.ssbo(Uninitialized,waterParamsList.size()*sizeof(waterParamsList[0]));
-  waterParamsGpu.updateAsync(waterParamsList.data(),0,waterParamsList.size()*sizeof(waterParamsList[0]));
-
-  updateBindlessArrays(true,fId);
-  if(MeshLevels::vsmFrameStatsEnabled() && Shaders::isVsmSupported())
-    updatePrimitiveCounts(cmd);
-  return true;
   }

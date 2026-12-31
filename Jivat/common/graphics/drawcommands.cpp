@@ -485,7 +485,22 @@ void DrawCommands::setBindingsImpl(Tempest::Encoder<CommandBuffer>& cmd, const B
      (cx.alpha==Material::Water || (cx.alpha==Material::Transparent && cx.type!=DrawCommands::Pfx)) && !st.waterfallBound) {
     bindWaterfallMaps(cmd, scene);
     st.waterfallBound = true;
+    st.plantBound     = false; // shares slots 28 and 29
     st.landscapeBound = false; // shares slot 26 (L_GrassBorder)
+    }
+
+  if((cx.alpha==Material::Solid || cx.alpha==Material::AlphaTest) &&
+     (cx.type==Landscape || cx.type==Static || cx.type==Movable) && !st.plantBound) {
+    const bool on = scene.waterSurfaceTex!=nullptr && scene.waterFlowTex!=nullptr;
+    if(on) {
+      cmd.setBinding(L_PlantSurface, *scene.waterSurfaceTex, Sampler::nearest());
+      cmd.setBinding(L_PlantFlow,    *scene.waterFlowTex,    Sampler::nearest());
+      } else {
+      cmd.setBinding(L_PlantSurface, Resources::fallbackBlack(), Sampler::nearest());
+      cmd.setBinding(L_PlantFlow,    Resources::fallbackBlack(), Sampler::nearest());
+      }
+    st.plantBound     = true;
+    st.waterfallBound = false; // shares slots 28 and 29
     }
 
   if(v==SceneGlobals::V_Main && cx.alpha==Material::Water && !st.riverBound) {

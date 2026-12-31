@@ -1,0 +1,285 @@
+# Gothic I coverage audit, 30 December 2026
+
+[Reproduce the audit](../../../docs/asset-migration-converter.md#gothic-i-coverage-audit)
+for [#2916](https://github.com/kaifaty/GothicAI/issues/2916). Status **incomplete**.
+This report contains aggregate counts only.
+
+## Linux archive and script pass
+
+The standalone build had no engine sources. The input included 16 archives and the compiled
+script tree, without loose music and video. Two imports produced the same graph over 114,024
+keys. No emitted link pointed outside that graph. Unresolved source requests were recorded
+separately before edge insertion.
+
+Each number below is the count found, written and read back for that type. Counts describe
+selected logical records, not every copy in overlapping archives. The native pass uses SDK
+readers and comparisons. The offline pass reads the catalog, checks payload paths and hashes
+the entire output tree. Several keys may share a file.
+
+| Area | Equal counts across the three stages |
+| --- | --- |
+| Source | 16 archives, 8 programs, 1 dialogue library |
+| Levels | 5 worlds, 8 auxiliary scenes or presets, 504 terrain chunks, 20,746 placements |
+| Components | 6,258 collisions, 1,646 interactions, 272 triggers, 3,643 waypoints, 5,046 edges |
+| Geometry | 779 meshes, 7 static meshes, 2,043 materials, 1,800 textures |
+| Models | 110 combined models, 130 skins, 92 skeletons, 52 morph meshes, 206 morph animations |
+| Motion | 92 scripts, 2,859 clips, 2,167 events, 3,912 transitions |
+| Actors and rules | 706 NPC definitions, 887 routines, 526 items, 31 spells, 549 effects, 5,487 rules |
+| Story | 42 quest states, 2 mission instances, 1,533 dialogues, 48 guild symbols, 2 chapter symbols |
+| Other symbols | 1,460 constants, 165 variables, 34,450 other symbols |
+| Presentation | 243 interface definitions, 8 fonts, 7,360 output blocks, 7,344 speech files, 779 sounds |
+| Missing inputs | 0 music tracks and 0 videos in this pass |
+
+### Offline queries
+
+- One item returned one mesh, two materials and two textures. One clip returned one hierarchy.
+- One quest returned two actors, two items, five dialogue entries, 16 rules, one variable,
+  eight constants, 19 output blocks and their 19 voices. All 16 direct lines from the independent
+  sample matched by block, text and audio. The larger projection includes three more lines from
+  another writer of the same state.
+- The sample checker also verified the opening gate, three choices and 12 combinations of
+  elapsed days, state and item availability. These checks cover one task, not all script paths.
+
+### Limitations
+
+This pass recorded 273 missing script resources (including music), 171 unresolved locations,
+55 missing material textures, ten requested voices without a match, nine unresolved world
+targets and two missing destination levels. Five other selected names had no reader. Music and
+video were absent as families. Each diagnostic in the private audit carries its source and reason.
+A failed lookup alone cannot distinguish absent stock data from an unsupported alias.
+
+Counts of script symbols describe definitions. The importer retains programs and indexes guarded
+calls, writes and returns. It does not execute the VM or reconstruct every dynamic inventory,
+camp, journal, reward and overlay decision. Static quest detection uses named status assignments.
+The catalog is for inspection only. Keep the issue open until missing coverage and dependencies
+are resolved and the full result is verified.
+
+## Full Windows installation
+
+The same standalone sources built with MSVC and read the complete Russian Steam Classic
+installation, including loose files. The offline check reproduced all three projections above.
+The catalog contains 114,055 records. The following counts replace the corresponding rows
+of the Linux pass. Other successful record counts were unchanged.
+
+| Input | Found | Written | Read back |
+| --- | ---: | ---: | ---: |
+| Playable worlds | 5 | 5 | 5 |
+| Auxiliary scenes and presets | 11 | 9 | 9 |
+| Music | 23 | 23 | 23 |
+| Video | 7 | 7 | 7 |
+
+The raw audit groups two failed auxiliary reads under `world` because decoding stopped before
+classification. One camera preset archive carried the save-game flag and one flare archive
+used version zero. All five playable worlds passed. The music reader verified 22 distinct
+payloads for 23 tracks. The video reader compared every decoded plane and PCM sample.
+
+The full pass logged 415 unresolved requests or input failures. This includes the two archive
+failures, 332 script bindings, 55 material textures, ten voice requests, nine world targets,
+two destination levels and five unclassified names. These are occurrences, not necessarily
+distinct missing files. The script count dropped by 112 with the additional inputs.
+The result remains diagnostic and did not update a ready base.
+
+## Classic source locations and presets, 31 December 2026
+
+The first location reader recognized 661 of 5,605 calls. It expected the opening
+parenthesis immediately after the function name. Allowing spaces and tabs recovered
+the other 4,944 calls. On Linux an independent comparison matched all 5,605 tuples
+of script path, line number, byte offset and dialogue block, including multiplicity.
+Every target was an output block. A separate six-row scan accepted three literal
+calls and rejected a different function, a variable followed by a quoted comment
+and a string in the wrong argument. It recovered the valid row after the errors.
+
+The partial Linux input lacks the flare archive. The importer now reports all 382
+unbound placement requests in that case, even when the entire archive is absent.
+
+The full Windows scan and offline check reproduced all three sample queries. The
+catalog grew from 114,055 records in the original audit to 114,722 in the first
+location pass and 119,666 after the parser fix. All emitted links resolved.
+
+| Full installation | Found | Written | Read back |
+| --- | ---: | ---: | ---: |
+| Playable worlds | 5 | 5 | 5 |
+| Auxiliary scenes and presets | 11 | 11 | 11 |
+| Dialogue source locations | 5,605 | 5,605 | 5,605 |
+| Splash screen | 1 | 1 | 1 |
+| Ancillary metadata only | 3 | 3 | 3 |
+| Music | 23 | 23 | 23 |
+| Video | 7 | 7 | 7 |
+
+The two recovered archives supplied eight cameras with 16 keys and seven flare
+presets with 13 components. All 382 placement references matched. The scan indexed
+16 routine destinations and five global effect operations. It retained 55 missing
+texture requests alongside verified defaults.
+
+The original 415 diagnostics became 5,353 in the first location pass and 409 after
+the fix. The last count includes 155 missing script resources, 155 unresolved
+waypoints, 23 missing particle effects, 55 textures, ten voice requests, nine world
+targets and two destination levels. These are source occurrences. The catalog
+remains diagnostic (`ready=false`). Next, trace the two largest groups against
+the selected resource names and per-world point tables before adding any aliases.
+
+## Resource and waypoint requests, 31 December 2026
+
+The 155 script resource requests in the full scan refer to 142 distinct normalized
+names. An independent directory scan read the file tables of all 16 stock VDFs
+and checked loose filenames without relying on the mounted index. None of the
+142 names was present. The launcher also contains an example mod outside the
+stock data directory. It is excluded from the conversion.
+
+| Requested resource | Occurrences | Distinct names |
+| --- | ---: | ---: |
+| WAV sound | 133 | 128 |
+| MRM mesh | 10 | 7 |
+| TGA texture | 10 | 5 |
+| MDS animation script | 1 | 1 |
+| SGT music segment | 1 | 1 |
+
+The comparison also found no matching OGG, 3DS or MSH, compiled texture or MSB
+alternative for the corresponding requests. Similar spelling alone does not
+establish an alias. These counts describe the selected installation. They do
+not establish which requests are used at runtime.
+
+The original 155 waypoint requests included a spawn with an exact destination
+in every entry of its daily routine. The assignment preceded inventory setup.
+The importer now checks the item constructors and possible equipment callbacks
+before following that assignment. The partial Linux scan gained one dependency
+and retained all previous links. The original spawn argument is still visible.
+
+| Remaining waypoint group | Occurrences | Distinct names within group |
+| --- | ---: | ---: |
+| Daily routines | 100 | 37 |
+| Direct call graph from the five world startup functions | 2 | 1 |
+| Outside that graph | 52 | 25 |
+
+Of the 52 outside the graph, 51 belong to a test-level startup helper. Static
+analysis cannot rule out indirect invocation. All unresolved occurrences remain
+in the audit. The two requests in the world startup graph share one absent name.
+
+A negative check on a private copy substituted an item with a script handler
+in the armor argument. The scan kept the spawn unresolved and retained the
+other 16 routine bindings. On the unmodified Windows installation all 17
+bindings passed offline verification. All 119,666 records and the three sample
+queries passed again, with no dangling emitted links. The 415 diagnostics in the
+original full scan fell to 409 in the previous pass and 408 in this one. The
+result remains diagnostic. Trace the repeated startup request against the
+level's point definitions and the spawning NPC's initialization next.
+
+## Missing resource consumers, 31 December 2026
+
+[Reproduce the private usage report](../../../docs/asset-migration-converter.md#missing-resource-consumers).
+The Windows audit still has 155 file requests for 142 distinct names. Count each
+name once, giving an executed request precedence over a reference.
+
+| Strongest evidence in this pass | Distinct files |
+| --- | ---: |
+| Sound requested by an executed game script | 2 |
+| Reference or conditional lookup only | 11 |
+| No matching consumer in this sample | 129 |
+
+The standalone SDK VM ran the original Classic game and sound programs on Linux and
+Windows. One missing WAV was requested on the final successful lock step. Failure,
+a broken pick and partial success requested other sounds. A second missing WAV was
+requested on first use of a quest document. Invoking its item callback again in the
+same VM produced no sound. Repeating the Linux probe in a fresh process reproduced
+the trace. An altered program hash stopped the probe before execution.
+
+The eleven other candidates comprise four meshes and two textures linked from
+definitions, two sounds named by six animation events, one conditional sound
+variant, one sound used by eight effect fields and one music segment matching
+four zones under a specific time and threat combination.
+
+These are isolated script executions with a synthetic actor and intercepted host
+calls. They do not prove that the player reaches the item, that the game client
+opens a file or that audio plays. Unobserved files remain unresolved. The probe
+does not change the catalog or the 408 diagnostics. Next, check the candidate
+animation events and spell phases in a game session with resource logging.
+
+## Speech table comparison, 31 December 2026
+
+The [usage command](../../../docs/asset-migration-converter.md#missing-resource-consumers)
+found 64 numbered speech WAV definitions among the 129 names without a confirmed
+consumer in the previous pass. All 64 belong to one voice. The catalog contains
+62 NPC definitions with an explicit assignment of that voice. All 129 entries
+in its speech table lead through output units to available audio.
+
+None of the 64 missing names has a corresponding speech field, table value or
+output unit. Seven suffixes occur in 28 dollar-prefixed literal arguments to
+speech helpers. One more occurs once as a bare literal. These sites establish
+neither the speaker's voice nor a request for the missing WAV. Direct sound
+requests and dynamic names remain possible outside this speech route.
+
+The six VM cases and all 142 per-file records match the earlier pass. The 64
+remain unresolved, along with 65 other names without a hit. Readiness stays
+false with 408 diagnostics. A client trace is still needed for actual loading.
+
+## Original client startup, 31 December 2026
+
+The Classic mod executable started the base game with the original scripts in
+a private copy. During world loading it reported two failed spawns for the
+same NPC type and waypoint. The [client comparison](../../../docs/asset-migration-converter.md#classic-client-warnings)
+found two candidate insertion sites in one startup helper. The log also showed
+three failed attempts to load one particle shape mesh under different spellings.
+The earlier audit had no missing file diagnostic for this shape.
+
+Including shape meshes in the importer accounted for 17 nonempty assignments.
+On identical partial Linux inputs, 14 links to five existing meshes were added
+and three definitions referenced the missing mesh. The 119,633 records, earlier
+links and three sample queries were preserved. The new comparison associates
+the three load failures with three candidate definitions. It cannot attribute
+a warning to a specific instruction or establish that a spell was cast.
+
+The client crashed in the virtual file system after these warnings. The trace
+does not establish the crash cause, playable world entry, swimming, attacks,
+spell phases or audio playback. A separate launch of the standard executable
+produced no trace. The next check needs a stable gameplay session.
+
+The full Windows reimport passed offline verification, including five worlds,
+23 music tracks and seven videos. Missing file requests increased from 155 to
+158 because the audit now includes the three shape assignments. The two spawn
+failures were already represented in the 154 unresolved waypoint occurrences.
+There are 411 diagnostics in total, up from 408. Readiness remains false.
+
+## Original client resource checks, 31 December 2026
+
+### Getting past the startup crash
+
+On this Classic installation, two window sizes failed in the virtual file
+system just after world initialization. The next startup script call plays
+the introduction. A private copy with an empty video search directory got
+past that point. With the original video directory restored, changing only
+`FixBink` from 1 to 0 in the copy's SystemPack configuration also got past
+that point. The ordinary startup reached dialogue camera loading. Subsequent
+developer runs reached the starting conversation with sound and music enabled.
+
+This isolates the crash to the video playback path on the tested setup.
+It does not establish a defect in the DLL itself. The converter changes no
+installation settings. The test copy's SystemPack configuration was restored.
+
+### What the client actually requested
+
+The [offline comparison](../../../docs/asset-migration-converter.md#classic-client-warnings)
+matched all 143 distinct missing script resource names across ten private
+logs. The comparison used the catalog verified against the Windows audit.
+Counts below give precedence to observations outside direct sound commands.
+
+| How the lookup was triggered | Distinct files | Result |
+| --- | ---: | --- |
+| World loading | 1 | Three failed attempts to load a particle shape mesh |
+| Triggered swimming animation | 3 | The wave loader tried all three consecutive variants |
+| Nighttime encounter in a music zone | 1 | The music system selected its default segment |
+| Explicitly started particle effects | 5 | The texture loader substituted the default texture |
+| Inserted items and an NPC | 8 | Seven missing meshes and one missing animation script |
+| Direct sound commands without a matching event in this sample | 125 | Failed WAV lookups |
+
+Direct requests establish loader behavior only. They do not prove that all
+these sounds occur during a playthrough. The isolated lock and document
+callbacks remain separate evidence. An ice creature attacked in a separate
+session without a matching attack WAV warning. The spell sound was tested
+directly, without establishing that its charge phase requested it.
+
+The camera loader also reported missing visuals for eight cameras and sixteen
+keys. These warnings are outside the 143 script filenames. One item test
+ended in a separate collision-related crash. Its earlier warnings were
+retained and the remaining items were tested in shorter sessions. Neither
+the new log evidence nor the additional variant reference removes a loss.
+The audit remains unready with 411 diagnostics and 119,666 records.

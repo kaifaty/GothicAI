@@ -1,8 +1,13 @@
 #include "asset/modeltypes.h"
 #include "asset/staticmesh.h"
+#include "graphics/mesh/morphblock.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/skeleton.h"
+#include "graphics/mesh/skinblock.h"
+#include "graphics/mesh/skinrig.h"
 #include "graphics/mesh/submesh/packedmesh.h"
+#include "graphics/treeboughasset.h"
+#include "graphics/visualobjectslayout.h"
 #include "physics/physicmeshshape.h"
 #include "resources.h"
 
@@ -23,6 +28,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -808,7 +814,7 @@ RigSpec buildSyntheticRig(size_t numNodes,
                           size_t numAttachments,
                           size_t numSkins,
                           bool   includeEdgeCases) {
-  RigSpec spec;
+  RigSpec spec{};
   spec.hierarchy.bbox     = {{-50.f, 0.f, -50.f}, {50.f, 180.f, 50.f}};
   spec.hierarchy.collision_bbox = {{-30.f, 0.f, -30.f}, {30.f, 175.f, 30.f}};
   spec.hierarchy.nodes.reserve(numNodes);
@@ -925,8 +931,10 @@ size_t computeExpectedProbeCpuBytes(const ProtoMesh& pm) {
                  pm.pos.capacity() * sizeof(pm.pos[0]) +
                  pm.points.capacity() * sizeof(pm.points[0]) +
                  pm.skinVertexData().capacity() * sizeof(pm.skinVertexData()[0]);
+  for(const auto& channel : pm.morph)
+    bytes += channel.name.size() + channel.strength.capacity() * sizeof(float);
   for(const auto& skin : pm.skined)
-    bytes += skin.sub.capacity() * sizeof(skin.sub[0]);
+    bytes += skin.sub.capacity() * sizeof(skin.sub[0]) + skin.rigFingerprint.size();
   for(const auto& part : pm.attach)
     bytes += part.hullVertices.capacity() * sizeof(part.hullVertices[0]);
   for(const auto* lists : {&pm.nodePoints, &pm.attachPoints}) {
@@ -1242,6 +1250,221 @@ void testRemapAndVertIdIndexParity() {
 // ============================================================================
 // Section 3: ProtoMesh Constructor & Helper Parity vs Baseline Oracle
 // ============================================================================
+
+void testPreparedMorph() {
+  constexpr std::string_view id = "HEAD.MMB";
+  asset::MorphMesh source;
+  source.mesh = makeStaticMesh(16, 2, true);
+  // Both layers affect source vertex zero, split at a UV seam and across materials.
+  source.animations.push_back(makeMorphAnim("M_MOUTH", 2, {0, 3, 0}, 0, 200.f));
+  source.animations.push_back(makeMorphAnim("R_EYESBLINK", 2, {7, 0}, 2, 0.f, 0.02f));
+  source.animations[0].samples = {{}, {}, {}, {4,0,0}, {1,0,0}, {2,0,0}};
+  source.animations[1].samples = {{}, {}, {0,1,0}, {0,3,0}};
+  source.animations[1].layer = 2;
+  auto bytes = MorphBlock::encode(source, id);
+  auto data = MorphBlock::decode(bytes, id);
+  const PackedMesh original(source.mesh, PackedMesh::PK_VisualMorph);
+  require(data.mesh.verticesId == original.verticesId && data.mesh.indices == original.indices,
+          "prepared morph topology");
+  require(std::count(original.verticesId.begin(), original.verticesId.end(), 0u) >= 4, "missing seam copies");
+  require(data.channels.size() == 2 && data.indices.size() == 2 * original.verticesId.size(),
+          "prepared morph table sizes");
+  size_t offset = 0;
+  for(size_t i = 0; i < source.animations.size(); ++i) {
+    const auto& a = source.animations[i];
+    auto expected = baselineMkAnimation(a);
+    expected.index = i * original.verticesId.size();
+    const auto& p = source.mesh.positions[0];
+    expected.peakAt = Tempest::Vec3(p.x, p.y, p.z);
+    expected.peakMove = i == 0 ? Tempest::Vec3(4,0,0) : Tempest::Vec3(0,3,0);
+    checkMorphEqual(data.channels[i], expected, "prepared morph timeline, strength and bounds");
+    std::vector<int32_t> indices;
+    std::vector<Tempest::Vec4> samples;
+    baselineRemap(a, original.verticesId, indices, samples, offset);
+    for(size_t j = 0; j < indices.size(); ++j)
+      require(data.indices.at(expected.index + j) == indices[j], "prepared morph index and seam parity");
+    for(size_t j = 0; j < samples.size(); ++j)
+      require(vec4BitsEqual(data.samples.at(offset + j), samples[j]), "prepared morph sample parity");
+    offset += samples.size();
+    }
+  require(data.samples.size() == offset, "unexpected trailing morph samples");
+
+  // Mirror morphOffset in vertex_process.glsl with independent per-instance layer weights.
+  const auto displacement = [&](size_t vertex, const VisualObjectsLayout::MorphState& state) {
+    Tempest::Vec4 sum;
+    for(const auto& layer : state.morphAnim) {
+      if(layer.intensity == 0.f)
+        continue;
+      const auto& channel = data.channels.at(layer.id);
+      const int32_t base = data.indices.at(channel.index + vertex);
+      if(base < 0)
+        continue;
+      const auto& a = data.samples.at(size_t(base) + layer.frame0 * channel.samplesPerFrame);
+      const auto& b = data.samples.at(size_t(base) + layer.frame1 * channel.samplesPerFrame);
+      const auto unorm = [](float x) { return float(uint16_t(x * 65535.f)) / 65535.f; };
+      const float t = unorm(layer.alpha);
+      sum += (a * (1.f - t) + b * t) * unorm(layer.intensity);
+      }
+    return sum;
+    };
+  VisualObjectsLayout::MorphState neutral{}, speaking{};
+  speaking.morphAnim[0] = {0,0,0,0,1,1.f,1.f,true};
+  const size_t seam = size_t(std::find(original.verticesId.begin(), original.verticesId.end(), 0u) -
+                             original.verticesId.begin());
+  require(displacement(seam, speaking) == Tempest::Vec4(4,0,0,0), "mouth at full weight");
+  speaking.morphAnim[1] = {1,0,0,0,1,0.5f,0.5f,true};
+  const float half = 32767.f / 65535.f;
+  for(size_t v = 0; v < original.verticesId.size(); ++v) {
+    const auto src = original.verticesId[v];
+    const float mouth = src == 0 ? 4.f : src == 3 ? 1.f : 0.f;
+    const float blink = src == 0 ? 3.f : src == 7 ? 1.f : 0.f;
+    require(displacement(v, neutral) == Tempest::Vec4{}, "neutral instance changed");
+    require(displacement(v, speaking) == Tempest::Vec4(mouth, blink * half * half, 0, 0),
+            "mixed mouth and eyelid displacement");
+    }
+  speaking.morphAnim[0].intensity = speaking.morphAnim[1].intensity = 0.f;
+  require(displacement(seam, speaking) == Tempest::Vec4{}, "back to neutral");
+  {
+    ProtoMesh published(std::move(data), id);
+    require(published.attach.at(0).morph.anim == &published.morph, "prepared morph owner");
+  }
+  ProtoMesh reloaded(MorphBlock::decode(bytes, id), id);
+  require(reloaded.morph.size() == 2 && reloaded.attach.at(0).morph.index == &reloaded.morphIndex &&
+          reloaded.attach.at(0).morph.samples == &reloaded.morphSamples, "prepared morph after reload");
+  const auto reject = [&](std::string_view name, const char* message) {
+    try { MorphBlock::decode(bytes, name); }
+    catch(const std::runtime_error&) { return; }
+    require(false, message);
+    };
+  reject("OTHER.MMB", "morph for a different head");
+  bytes.at(12) ^= 1; // JMP1 sample count
+  reject(id, "sample count inconsistent with channels");
+  bytes.at(12) ^= 1;
+  bytes.at(16) ^= 1; // JMP1 topology digest
+  reject(id, "wrong topology with matching counts");
+  bytes.at(16) ^= 1;
+  const uint8_t last = bytes.back();
+  bytes.pop_back();
+  reject(id, "truncated morph block");
+  bytes.push_back(last);
+  const int32_t bad = INT32_MAX;
+  std::memcpy(bytes.data() + bytes.size() - sizeof(bad), &bad, sizeof(bad));
+  reject(id, "out-of-range morph index");
+  }
+
+void testPreparedModel() {
+  auto spec = buildSyntheticRig(12, 4, 2, false);
+  spec.hierarchy.root_translation = {3.f, -2.f, 7.f};
+  spec.hierarchy.nodes[1].name = spec.mesh.attachments[1].first = "ZS_POS_RIGHTHAND";
+  spec.hierarchy.nodes[2].name = spec.mesh.attachments[2].first = "BIP01 HEAD";
+  auto& weights = spec.mesh.meshes[0].weights[0];
+  const auto point = weights.front().position;
+  weights = {{0.4f,point,0}, {0.3f,point,1}, {0.2f,point,2}, {0.1f,point,3}};
+
+  const size_t count = spec.hierarchy.nodes.size();
+  auto rigBytes = SkinRig::encode(spec.hierarchy);
+  const auto rig = SkinRig::decode(rigBytes);
+  require(rig.fingerprint == SkinRig::fingerprint(spec.hierarchy), "rig fingerprint");
+  require(rig.bind.size() == count && rig.inverseBind.size() == count, "bind matrix count");
+  auto bytes = SkinBlock::encode(spec.mesh, rig.fingerprint, count, true);
+  auto block = SkinBlock::decode(bytes, rig.fingerprint, count);
+  require(block.skins.size() == spec.mesh.meshes.size(), "prepared skin count");
+  for(size_t i = 0; i < block.skins.size(); ++i) {
+    const auto& skin = block.skins[i];
+    const PackedMesh original(spec.mesh.meshes[i], true);
+    require(skin.indices == original.indices && skin.indices8 == original.indices8, "skin indices");
+    require(skin.meshletBounds.size() == original.meshletBounds.size(), "skin meshlet count");
+    for(size_t j = 0; j < skin.meshletBounds.size(); ++j)
+      require(vec3BitsEqual(skin.meshletBounds[j].pos, original.meshletBounds[j].pos) &&
+              floatBitsEqual(skin.meshletBounds[j].r, original.meshletBounds[j].r), "skin meshlet bounds");
+    require(skin.verticesId == original.verticesId && skin.verticesId.size() == skin.verticesA.size(),
+            "logical vertex map including seams");
+    for(size_t j = 0; j < skin.verticesId.size(); ++j) {
+      const auto id = skin.verticesId[j];
+      if(id == UINT32_MAX)
+        continue;
+      require(id < spec.mesh.meshes[i].weights.size(), "logical source index");
+      const auto& w = spec.mesh.meshes[i].weights[id].front();
+      const auto& v = skin.verticesA[j];
+      require(w.node_index == v.boneId[0] && std::abs(w.weight - v.weights[0]) <= 1.e-6f &&
+              w.position.x == v.pos[0][0] && w.position.y == v.pos[0][1] && w.position.z == v.pos[0][2],
+              "logical source influence");
+      }
+    }
+
+  BaselineProtoMesh base;
+  base.buildFromModel(&spec.mesh, std::make_unique<Skeleton>(spec.hierarchy, nullptr, "HUM.MDH"), "HUM.MDL", true);
+  ProtoMesh cooked(std::move(block), std::make_unique<Skeleton>(rig, nullptr, "HUM.MDH"), "HUM.MDL");
+  for(const auto& skin : cooked.skined)
+    require(skin.rigFingerprint == rig.fingerprint, "published rig identity");
+  checkProtoMeshParity(cooked, base, "prepared skin, attachments and hit zones");
+  for(size_t i = 0; i < SkeletonProfile::RoleCount; ++i)
+    require(cooked.skeleton->findRole(BoneRole(i)) == base.skeleton->findRole(BoneRole(i)), "bone role");
+  const auto identity = Tempest::Matrix4x4::mkIdentity();
+  for(size_t i = 0; i < count; ++i) {
+    require(cooked.skeleton->findNode(spec.hierarchy.nodes[i].name) == i, "prepared bone lookup");
+    require(mat4BitsEqual(cooked.skeleton->tr[i], base.skeleton->tr[i]), "bind pose");
+    auto product = rig.bind[i];
+    product.mul(rig.inverseBind[i]);
+    for(size_t j = 0; j < 16; ++j)
+      require(std::abs(product.data()[j] - identity.data()[j]) <= 1.e-4f, "inverse bind pose");
+    }
+  for(size_t i = 0; i < 2; ++i) {
+    require(vec3BitsEqual(cooked.bbox()[i], base.skeleton->bbox[i]), "model bounds");
+    require(vec3BitsEqual(cooked.skeleton->bboxCol[i], base.skeleton->bboxCol[i]), "collision bounds");
+    }
+
+  ProtoMesh source(spec.mesh, std::make_unique<Skeleton>(spec.hierarchy, nullptr, "HUM.MDH"), "HUM.MDL", true);
+  for(float angle : {0.f, 35.f, -70.f}) {
+    auto pose = [&](ProtoMesh& model) {
+      auto& transforms = model.skeleton->tr;
+      transforms[1].rotateOY(angle);
+      transforms[2].translate(0.f, angle, 0.f);
+      std::vector<Tempest::Vec3> points;
+      model.appendItemVertices(points);
+      Tempest::Vec3 low;
+      require(model.minSkinnedVertex(transforms.data(), count, identity, 0.5f, low), "posed support point");
+      points.push_back(low);
+      return points;
+      };
+    const auto actual = pose(cooked);
+    const auto expected = pose(source);
+    require(actual.size() == expected.size() && actual.size() > 1, "posed point count");
+    for(size_t j = 0; j < expected.size(); ++j)
+      require(vec3BitsEqual(actual[j], expected[j]), "posed attachment and weighted skin geometry");
+    }
+
+  auto reject = [](auto action, const char* message) {
+    try { action(); }
+    catch(const std::runtime_error&) { return; }
+    require(false, message);
+    };
+  spec.hierarchy.nodes[1].name = "OTHER_HAND";
+  const auto otherRig = SkinRig::fingerprint(spec.hierarchy);
+  reject([&] { SkinBlock::decode(bytes, otherRig, count); }, "wrong rig with matching palette size");
+  reject([&] { SkinBlock::decode(bytes, rig.fingerprint, count - 1); }, "bone outside palette");
+  const auto standalone = SkinBlock::encode(spec.mesh, {}, count);
+  ProtoMesh body(SkinBlock::decode(standalone, {}, count), nullptr, "BODY.MDM");
+  Skeleton other(spec.hierarchy, nullptr, "OTHER.MDH");
+  require(!cooked.fitsSkin(other) && cooked.fitsSkin(*cooked.skeleton), "bound rig identity");
+  require(body.fitsSkin(other), "deferred binding");
+  other.nodes.pop_back();
+  require(!body.fitsSkin(other) && body.fitsSkin(*cooked.skeleton), "rebind standalone skin");
+  BaselineProtoMesh detached;
+  detached.buildFromModel(&spec.mesh, nullptr, "BODY.MDM", false);
+  checkProtoMeshParity(body, detached, "standalone skin awaiting a skeleton");
+  spec.hierarchy.nodes[1].parent_index = 3;
+  reject([&] { SkinRig::encode(spec.hierarchy); }, "cyclic hierarchy");
+  weights.push_back({0.1f, point, 4});
+  reject([&] { SkinBlock::encode(spec.mesh, rig.fingerprint, count); }, "too many influences");
+  weights.pop_back();
+  weights[0].weight = std::numeric_limits<float>::quiet_NaN();
+  reject([&] { SkinBlock::encode(spec.mesh, rig.fingerprint, count); }, "non-finite weight");
+  bytes.pop_back();
+  rigBytes.pop_back();
+  reject([&] { SkinBlock::decode(bytes, rig.fingerprint, count); }, "truncated skin");
+  reject([&] { SkinRig::decode(rigBytes); }, "truncated rig");
+  }
 
 void testConstructorAndHelperParity() {
   // 1) Small rig (attach <= 8) via (ModelHierarchy, ModelMesh, ...) and (ModelMesh, ...)
@@ -1945,6 +2168,8 @@ int main() {
 
   testRemapAndVertIdIndexParity();
   testConstructorAndHelperParity();
+  testPreparedMorph();
+  testPreparedModel();
   testScopedAllocInvariants();
   runMicrobenchmarks();
 

@@ -26,6 +26,63 @@ export type Vec3 = { x: number, y: number, z: number }
 export type EntityPose = { x: number, y: number, z: number, yaw: number }
 export type TimeOfDay = { day: number, hour: number, minute: number }
 
+export type WaterSample = {
+  submerged: boolean,
+  surface_y: number?,
+  depth: number,
+  flow: Vec3,
+  viscosity: number,
+  body_id: string?,
+}
+
+export type WaterBodyState = {
+  id: string,
+  shape: "box" | "cylinder" | "sphere",
+  level: number,
+  default_level: number,
+  min_level: number,
+  max_level: number,
+  viscosity: number,
+  recovery_rate: number,
+  flow: Vec3,
+  persistent: boolean,
+}
+
+export type WaterPortState = {
+  id: string,
+  body_id: string,
+  pos: Vec3,
+  radius: number,
+  rate: number,
+  flow: Vec3,
+  enabled: boolean,
+  persistent: boolean,
+}
+
+export type WaterLevelOptions = {
+  persistent: boolean?,
+  world: string?,
+}
+
+export type WaterFlowOptions = {
+  persistent: boolean?,
+  world: string?,
+}
+
+export type WaterViscosityOptions = {
+  persistent: boolean?,
+  world: string?,
+}
+
+export type WaterPortOptions = {
+  enabled: boolean?,
+  rate: number?,
+  flow: Vec3?,
+  radius: number?,
+  persistent: boolean?,
+  world: string?,
+}
+
 export type ItemInstanceProps = {
   quality: number?,
   durability: number?,
@@ -299,6 +356,12 @@ export type TxContext = {
   play_video: (self: TxContext, video_name: string) -> boolean,
   call_story_ir: (self: TxContext, steps_json_or_fn: string, npc_symbol_or_self: (string | EntityId)?, other: EntityId?, int_args: { number }?) -> boolean,
   kill_npc: (self: TxContext, entity: EntityId) -> boolean,
+  set_water_level: (self: TxContext, body_id: string, level: number, opts: (WaterLevelOptions | boolean)?) -> boolean,
+  set_water_flow: (self: TxContext, body_id: string, flow: Vec3, opts: (WaterFlowOptions | boolean)?) -> boolean,
+  set_water_viscosity: (self: TxContext, body_id: string, viscosity: number, opts: (WaterViscosityOptions | boolean)?) -> boolean,
+  set_water_source: (self: TxContext, source_id: string, opts: WaterPortOptions | boolean) -> boolean,
+  set_water_sink: (self: TxContext, sink_id: string, opts: WaterPortOptions | boolean) -> boolean,
+  reset_water_body: (self: TxContext, body_id: string, world: string?) -> boolean,
 }
 
 -- Read-only synchronous hook (<= 0.25 ms CPU budget; world.transaction / state.set forbidden).
@@ -707,6 +770,10 @@ declare query: {
   string: (id: string) -> string,
   story_const: (name: string) -> number?,
   npc_alive: (symbol: string) -> boolean,
+  water_at: ((pos: Vec3) -> WaterSample) & ((x: number, y: number, z: number) -> WaterSample),
+  water_body: (body_id: string) -> WaterBodyState?,
+  water_source: (source_id: string) -> WaterPortState?,
+  water_sink: (sink_id: string) -> WaterPortState?,
 }
 
 declare bridge: {
@@ -840,6 +907,12 @@ Executes an atomic world mutation plan (`TxContext`). All checks run before comm
 - `tx:play_video(video_name) -> boolean` — plays a named cutscene video
 - `tx:call_story_ir(steps_json [, npc_symbol]) -> boolean` — executes a declarative StoryIR JSON step array against the unified `ModStateStore` story state
 - `tx:kill_npc(entity) -> boolean` — kills a non-hero NPC cleanly through the world adapter
+- `tx:set_water_level(body_id, level [, opts]) -> boolean` — sets a water body's surface level in cm (`opts?: { persistent?, world? } | boolean`); targeting an inactive `world` requires `persistent = true`, and out-of-range levels fail cleanly without clamping
+- `tx:set_water_flow(body_id, flow [, opts]) -> boolean` — sets ambient flow `{ x, y, z }` in cm/s on a water body (`opts?: { persistent?, world? } | boolean`)
+- `tx:set_water_viscosity(body_id, viscosity [, opts]) -> boolean` — sets non-negative viscosity scalar on a water body (`opts?: { persistent?, world? } | boolean`)
+- `tx:set_water_source(source_id, opts) -> boolean` — configures a water flow/level source port (`opts: { enabled?, rate?, flow?, radius?, persistent?, world? } | boolean`)
+- `tx:set_water_sink(sink_id, opts) -> boolean` — configures a water drain/suction sink port (`opts: { enabled?, rate?, flow?, radius?, persistent?, world? } | boolean`)
+- `tx:reset_water_body(body_id [, world]) -> boolean` — clears persistent overrides and restores data defaults so the body relaxes back toward `default_level` (or resets immediately when targeting an inactive `world`)
 
 ### `events.on(event_name, handler)`
 Subscribes to engine events:
@@ -917,7 +990,7 @@ end)
 
 For compatibility with imported Gothic rules, `query.rules().crime.beliar_penalty` exposes the patched `hp_num`, `hp_den`, `min_hp` and `vfx` settings.
 
-Read-only queries: `query.hero_id()`, `query.item_count(entity, item_id)`, `query.gold(entity)`, `query.attr(entity, attr_name)`, `query.item_props(entity, item_uid)`, `query.item_id(entity, item_uid)`, `query.active_weapon(entity)`, `query.quest_status(quest_id)`, `query.reputation(faction_id)`, `query.has_fact(fact_id)`, `query.npc_by_symbol(symbol)`, `query.npc_symbol(entity)`, `query.entity_pos(entity)`, `query.entities_in_radius(x, y, z, radius)`, `query.time_of_day()`, `query.world_id()`, `query.level(entity)`, `query.rules()`, `query.spell(id)`, `query.npc_archetype(id)`, `query.guild(entity)`, `query.is_player(entity)`, `query.is_dead(entity)`, `query.is_unconscious(entity)`, `query.talent(entity, talent_name)`, `query.npc_flag(entity [, flag_name])` (`boolean` for named flag, integer bitmask if omitted), `query.has_transform(entity)`, `query.chapter()`, `query.flag(flag_name)`, `query.knows_dialog([npc_symbol,] dialog_id)`, `query.string(id)`, `query.story_const(name)`, `query.npc_alive(symbol)`.
+Read-only queries: `query.hero_id()`, `query.item_count(entity, item_id)`, `query.gold(entity)`, `query.attr(entity, attr_name)`, `query.item_props(entity, item_uid)`, `query.item_id(entity, item_uid)`, `query.active_weapon(entity)`, `query.quest_status(quest_id)`, `query.reputation(faction_id)`, `query.has_fact(fact_id)`, `query.npc_by_symbol(symbol)`, `query.npc_symbol(entity)`, `query.entity_pos(entity)`, `query.entities_in_radius(x, y, z, radius)`, `query.time_of_day()`, `query.world_id()`, `query.level(entity)`, `query.rules()`, `query.spell(id)`, `query.npc_archetype(id)`, `query.guild(entity)`, `query.is_player(entity)`, `query.is_dead(entity)`, `query.is_unconscious(entity)`, `query.talent(entity, talent_name)`, `query.npc_flag(entity [, flag_name])` (`boolean` for named flag, integer bitmask if omitted), `query.has_transform(entity)`, `query.chapter()`, `query.flag(flag_name)`, `query.knows_dialog([npc_symbol,] dialog_id)`, `query.string(id)`, `query.story_const(name)`, `query.npc_alive(symbol)`, `query.water_at(pos | x, y, z)`, `query.water_body(body_id)`, `query.water_source(source_id)`, `query.water_sink(sink_id)`.
 
 ### `bridge.*` (Optional G2 Coexistence Bridge)
 `bridge.get_int(symbol)`, `bridge.set_int(symbol, value)`, and `bridge.get_text(symbol)` read/write G2 legacy symbol state when running with `base_gothic` (no-op / `nil` in standalone games).

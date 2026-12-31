@@ -291,6 +291,10 @@ add_shader(vis_resolve_surface_att.frag          materials/vis_resolve.frag -DVI
 add_shader(vis_resolve_surface_att_orm.frag      materials/vis_resolve.frag -DVIS_RESOLVE_SURFACE -DVISBUF_ATT -DMATERIAL_MAPS)
 add_shader(vis_resolve_surface_att_hist.frag     materials/vis_resolve.frag -DVIS_RESOLVE_SURFACE -DVISBUF_ATT -DHISTORY_OWNER)
 add_shader(vis_resolve_surface_att_orm_hist.frag materials/vis_resolve.frag -DVIS_RESOLVE_SURFACE -DVISBUF_ATT -DMATERIAL_MAPS -DHISTORY_OWNER)
+add_shader(vis_resolve_relief_orm.frag           materials/vis_resolve.frag -DVIS_RESOLVE_RELIEF -DMATERIAL_MAPS)
+add_shader(vis_resolve_relief_orm_hist.frag      materials/vis_resolve.frag -DVIS_RESOLVE_RELIEF -DMATERIAL_MAPS -DHISTORY_OWNER)
+add_shader(vis_resolve_relief_att_orm.frag       materials/vis_resolve.frag -DVIS_RESOLVE_RELIEF -DVISBUF_ATT -DMATERIAL_MAPS)
+add_shader(vis_resolve_relief_att_orm_hist.frag  materials/vis_resolve.frag -DVIS_RESOLVE_RELIEF -DVISBUF_ATT -DMATERIAL_MAPS -DHISTORY_OWNER)
 # Stage A2 (Nanite Skinned Meshes) — GPU-skinned Animated VisBuffer + dedicated Bin 5 Resolve
 add_shader(vis_skin_prepare.comp                 materials/vis_skin_prepare.comp)
 add_shader(vis_skin_deform.comp                  materials/vis_skin_deform.comp)
@@ -970,13 +974,19 @@ add_shader(cloth_gpu_orm_hist.frag     cloth/cloth_gpu.frag -DMATERIAL_MAPS -DHI
 add_shader(cloth_gpu_shadow.vert       cloth/cloth_gpu_shadow.vert)
 add_shader(cloth_gpu_shadow.frag       cloth/cloth_gpu_shadow.frag)
 
-add_custom_command(
-  OUTPUT     ${HEADER} ${CPP}
-  DEPENDS    ${JIVAT_SHADERS_SPRV} "${CMAKE_SOURCE_DIR}/shader/link_shaders.cmake"
-  COMMAND    ${CMAKE_COMMAND} -E make_directory "${PROJECT_BINARY_DIR}/sprv/"
-  COMMAND    ${CMAKE_COMMAND} -P "${CMAKE_SOURCE_DIR}/shader/link_shaders.cmake"
-  WORKING_DIRECTORY "${PROJECT_BINARY_DIR}"
-  )
+if(JIVAT_CI_SHADER_CACHE)
+  # Only the Linux Release job supplies a verified pair. Keep the same target and include path.
+  configure_file("${JIVAT_CI_SHADER_CACHE}/shader.h" "${HEADER}" COPYONLY)
+  configure_file("${JIVAT_CI_SHADER_CACHE}/shader.cpp" "${CPP}" COPYONLY)
+else()
+  add_custom_command(
+    OUTPUT     ${HEADER} ${CPP}
+    DEPENDS    ${JIVAT_SHADERS_SPRV} "${CMAKE_SOURCE_DIR}/shader/link_shaders.cmake"
+    COMMAND    ${CMAKE_COMMAND} -E make_directory "${PROJECT_BINARY_DIR}/sprv/"
+    COMMAND    ${CMAKE_COMMAND} -P "${CMAKE_SOURCE_DIR}/shader/link_shaders.cmake"
+    WORKING_DIRECTORY "${PROJECT_BINARY_DIR}"
+    )
+endif()
 
 add_custom_target(shader
   DEPENDS ${HEADER} ${CPP}

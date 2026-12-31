@@ -30,15 +30,13 @@ Material::Material(const asset::Material& m, bool enableAlphaTest, bool requireA
 
   Resources::MaterialMaps maps;
   bool mapsChecked=false;
-  const bool waterV2       = WaterMaterial::enabled();
-  const bool hasWaterEntry = waterV2 && Resources::hasWaterMaterial(m.texture);
-  // Water reads its maps too: our pot water has an albedo and a turbidity of its own; with waterV2, entries with
-  // a `water` section load even when the base material carries UV/frame animation or wave_mode.
-  if(hasWaterEntry ||
-     (!hasFrameAnimation() &&
-      m.wave_mode==asset::WaveMode::NONE &&
-      (m.texture_anim_map_mode==asset::AnimationMapping::NONE ||
-       (m.texture_anim_map_dir.x==0.f && m.texture_anim_map_dir.y==0.f)))) {
+  const bool waterV2 = WaterMaterial::enabled();
+  // Ordinary static surfaces need only one index lookup. Animated surfaces
+  // still need the explicit water override before requesting any maps.
+  const bool staticSurface = !hasFrameAnimation() && m.wave_mode==asset::WaveMode::NONE &&
+                             (m.texture_anim_map_mode==asset::AnimationMapping::NONE ||
+                              (m.texture_anim_map_dir.x==0.f && m.texture_anim_map_dir.y==0.f));
+  if(staticSurface || (waterV2 && Resources::hasWaterMaterial(m.texture))) {
     maps = Resources::loadMaterialMaps(m.texture);
     mapsChecked=true;
     // Our colour also determines alpha classification; consulting the original

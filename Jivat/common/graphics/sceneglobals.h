@@ -176,6 +176,7 @@ class SceneGlobals final {
     const Tempest::Vec3       clipInfo() const;
     // the eye of the main view and the size of the frame it is drawn into (the levels of strands, VisualObjects)
     Tempest::Vec3             camPos()    const { return uboGlobalCpu.camPos;    }
+    void setOverview(float weight) { uboGlobalCpu.overview=weight; }
     float                     verticalProjection() const { return std::abs(uboGlobalCpu.project[1][1]); }
     // SceneDesc::foliageFade.x of the frame (commitUbo): the scale of the tree's wind fade, 0 without it
     bool                      motionVectorsEnabled() const { return uboGlobalCpu.motionVectors!=0; }
@@ -360,7 +361,8 @@ class SceneGlobals final {
       Tempest::Vec4                   foliageActors[FoliageActors::MaxActors];
       Tempest::Vec4                   foliageActorsPrev[FoliageActors::MaxActors];
       alignas(16) uint32_t            wetZoneCount          = 0;
-      uint32_t                        wetZonePad[3]         = {};
+      float                           overview              = 0.f;
+      uint32_t                        wetZonePad[2]         = {};
       Tempest::Vec4                   wetZone[2*WetZones::MaxZones];
       Tempest::Vec4                   waterSurface          = {}; // the solver's: xy: corner XZ, z: side (cm), w: active 0|1
       Tempest::Vec4                   waterRain             = {}; // x: strength 0..1, zw: the shelter map's corner in cells

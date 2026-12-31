@@ -154,18 +154,18 @@ vec3 randomizeRay(vec3 ray, float off, inout Random rngState) {
 #endif
   }
 
-float sampleDirectLight(vec3 norm, vec3 rayOrigin, vec3 rayDirection, bool shadowed, float softAngle, inout Random rngState) {
+float sampleDirectLight(vec3 norm, vec3 geom, vec3 rayOrigin, vec3 rayDirection, bool shadowed, float softAngle, inout Random rngState) {
   vec3  shRay = randomizeRay(rayDirection, tan(0.5*M_PI/180.0), rngState);
   float lamb  = max(dot(norm, rayDirection), 0);
   if(!shadowed || lamb==0)
     return lamb;
 
-  float shadow = rayQueryProceedShadow(rayOrigin, shRay, rngState);
+  float shadow = rayQueryProceedShadow(rayOrigin, geom, shRay, rngState);
   // float shadow = shadowFactor(rayOrigin);
   return (lamb * shadow);
   }
 
-float samplePointLight(vec3 norm, vec3 rayOrigin, vec3 lightPos, float range, bool shadowed, float softAngle, inout Random rngState) {
+float samplePointLight(vec3 norm, vec3 geom, vec3 rayOrigin, vec3 lightPos, float range, bool shadowed, float softAngle, inout Random rngState) {
   const vec3    ldir         = lightPos - rayOrigin;
   const float   dirLength    = length(ldir);
   const vec3    rayDirection = ldir/dirLength;
@@ -179,11 +179,11 @@ float samplePointLight(vec3 norm, vec3 rayOrigin, vec3 lightPos, float range, bo
   if(rayDistance<=0)
     return intensity;
 
-  float shadow = rayQueryProceedShadow(rayOrigin, shRay, rayDistance, rngState);
+  float shadow = rayQueryProceedShadow(rayOrigin, geom, shRay, rayDistance, rngState);
   return (intensity * shadow);
   }
 
-vec3 sampleLocalLight(vec3 norm, vec3 rayOrigin, inout Random rngState) {
+vec3 sampleLocalLight(vec3 norm, vec3 geom, vec3 rayOrigin, inout Random rngState) {
   float pdf  = 1.0;
   float key  = randf(rngState);
   uint  node = 0 | BVH_BoxNode;
@@ -218,7 +218,7 @@ vec3 sampleLocalLight(vec3 norm, vec3 rayOrigin, inout Random rngState) {
   // light
   PTreeNode n         = bvhData.node[node & 0x0FFFFFFF];
   vec3      color     = n.centerR;
-  float     intensity = samplePointLight(norm, rayOrigin, n.centerL, n.weightR, true, 0, rngState);
+  float     intensity = samplePointLight(norm, geom, rayOrigin, n.centerL, n.weightR, true, 0, rngState);
   if(pdf < 0.001)
     return vec3(0); // numerically unstable + fireflys
   return (intensity * color) / pdf;
@@ -291,10 +291,10 @@ vec4 pathtrace(vec3 rayOrigin, vec3 rayDirection) {
     //  thruput    *= textureAlbedo(hit.diff.rgb);
 
     vec3  direct = vec3(0);
-    direct += sampleDirectLight(hit.norm, rayOrigin, scene.sunDir, true, 0.54*M_PI/180.0, rngState) * scene.sunColor;
-    //direct += sampleDirectLight(hit.norm, rayOrigin, normalize(vec3(-1,1,0)), false, 0.56*M_PI/180.0, rngState) * (vec3(0.3, 0.26, 1)*GMoonIntensity);
+    direct += sampleDirectLight(hit.norm, hit.geom, rayOrigin, scene.sunDir, true, 0.54*M_PI/180.0, rngState) * scene.sunColor;
+    //direct += sampleDirectLight(hit.norm, hit.geom, rayOrigin, normalize(vec3(-1,1,0)), false, 0.56*M_PI/180.0, rngState) * (vec3(0.3, 0.26, 1)*GMoonIntensity);
 #if defined(LOCAL_LIGHTS)
-    direct += sampleLocalLight(hit.norm, rayOrigin, rngState) * (max(1.0, scene.exposure) / scene.exposure);
+    direct += sampleLocalLight(hit.norm, hit.geom, rayOrigin, rngState) * (max(1.0, scene.exposure) / scene.exposure);
 #endif
 
     //if(bounce==0)

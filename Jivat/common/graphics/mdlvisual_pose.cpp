@@ -192,6 +192,7 @@ void MdlVisual::pushBodyPose() {
     }
   const Matrix4x4* source = (!aux || aux->renderedPose.empty()) ? skInst->transform() : aux->renderedPose.data();
   if(bodyRig==nullptr) {
+    if(!skeleton && view.protoMesh() && !view.protoMesh()->skined.empty()) return;
     view.setPose(pos,source);
     return;
     }

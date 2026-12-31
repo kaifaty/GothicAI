@@ -1,4 +1,5 @@
 #include "resources.h"
+#include "graphics/mesh/clipcache.h"
 #include "resources_texturereload_internal.h"
 #include "gamebasecontent.h"
 #include "gameservices.h"
@@ -41,16 +42,18 @@
 #include "graphics/mesh/submesh/pfxemittermesh.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/meshlevels.h"
+#include "graphics/treeboughasset.h"
 #include "graphics/mesh/facerig.h"
 #include "graphics/mesh/animretarget.h"
 #include "graphics/mesh/gltfskin.h"
+#include "graphics/mesh/cookedglb.h"
+#include "graphics/mesh/skinarchive.h"
 #include "graphics/mesh/renderrig.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/hair/hairasset.h"
 #include "graphics/mesh/animation.h"
 #include "graphics/mesh/attachbinder.h"
-#include "graphics/mesh/bowdraw.h"
 #include "graphics/clusterpagepool.h"
 #include "graphics/visbuffer.h"
 #include "graphics/rtproxyblas.h"
@@ -179,98 +182,6 @@ Tempest::Device& Resources::device() {
 
 const char* Resources::renderer() {
   return hasGraphicsDevice() ? device().properties().name : "headless-cpu";
-  }
-
-// A bow's string drawn straight back (graphics/mesh/bowdraw): G2 draws the string's middle up and to the
-// side, to the arrow its animations hold high over the hand. Copies of the drawn string (S_READY) and of
-// its release (S_RELAX) where the middle goes square to the limbs, back as far, to the side only as far as
-// the arrow passes the bow; the limbs bend as they do. On a layer of their own: they blend with G2's
-static void straightenString(asset::MorphMesh& zmm) {
-  const asset::MorphAnimation* ready = nullptr;
-  const asset::MorphAnimation* relax = nullptr;
-  int32_t                       layer = 0;
-  for(auto& a:zmm.animations) {
-    if(a.name=="S_READY")
-      ready = &a;
-    if(a.name=="S_RELAX")
-      relax = &a;
-    layer = std::max(layer,a.layer);
-    }
-  const auto& pos = zmm.mesh.positions;
-  if(ready==nullptr || ready->vertices.empty() || ready->samples.size()<ready->vertices.size() || pos.empty())
-    return;
-
-  // the bow's axes: along the limbs (the longest), across it (the thinnest), back from the grip
-  Vec3 lo = Vec3(pos[0].x,pos[0].y,pos[0].z), hi = lo;
-  for(auto& p:pos) {
-    lo = Vec3(std::min(lo.x,p.x),std::min(lo.y,p.y),std::min(lo.z,p.z));
-    hi = Vec3(std::max(hi.x,p.x),std::max(hi.y,p.y),std::max(hi.z,p.z));
-    }
-  const float ext[3] = {hi.x-lo.x, hi.y-lo.y, hi.z-lo.z};
-  int along = 0, across = 0;
-  for(int i=1; i<3; ++i) {
-    if(ext[i]>ext[along])
-      along = i;
-    if(ext[i]<ext[across])
-      across = i;
-    }
-  const int back = 3-along-across;
-  if(along==across)
-    return;
-  auto comp = [](const asset::Vec3& v, int i) { return i==0 ? v.x : (i==1 ? v.y : v.z); };
-
-  // the string's middle: the vertices drawn the farthest
-  const size_t per  = ready->vertices.size();
-  float        peak = 0;
-  size_t       top  = 0;
-  for(size_t k=0; k<per; ++k) {
-    auto&       m = ready->samples[k];
-    const float d = std::sqrt(m.x*m.x + m.y*m.y + m.z*m.z);
-    if(d>peak) {
-      peak = d;
-      top  = k;
-      }
-    }
-  if(peak<1.f)
-    return;
-  const float drawn = comp(ready->samples[top],back);
-  const float side  = comp(ready->samples[top],across)<0.f ? -BowDraw::StringSide : BowDraw::StringSide;
-  if(std::abs(drawn)<1.f)
-    return;
-  std::unordered_map<uint32_t,float> middle;
-  for(size_t k=0; k<per; ++k) {
-    auto&       m = ready->samples[k];
-    const float d = std::sqrt(m.x*m.x + m.y*m.y + m.z*m.z)/peak;
-    const float w = std::clamp((d-0.5f)/0.3f,0.f,1.f);
-    if(w>0.f)
-      middle[ready->vertices[k]] = w*w*(3.f-2.f*w);
-    }
-
-  auto straight = [&](asset::MorphAnimation a, const char* name) {
-    a.name  = name;
-    a.layer = layer+1;
-    const size_t n = a.vertices.size();
-    for(size_t i=0; n>0 && i<a.samples.size(); ++i) {
-      auto it = middle.find(a.vertices[i%n]);
-      if(it==middle.end())
-        continue;
-      auto&       m  = a.samples[i];
-      const float b  = comp(m,back);
-      float       to[3] = {};
-      to[back]   = b;
-      to[across] = side*(b/drawn);
-      const float w  = it->second;
-      m.x += (to[0]-m.x)*w;
-      m.y += (to[1]-m.y)*w;
-      m.z += (to[2]-m.z)*w;
-      }
-    return a;
-    };
-  auto drawnStr = straight(*ready,BowDraw::StringDrawn);
-  auto loose    = relax!=nullptr ? std::make_optional(straight(*relax,BowDraw::StringLoose)) : std::nullopt;
-  zmm.animations.push_back(std::move(drawnStr));
-  if(loose)
-    zmm.animations.push_back(std::move(*loose));
   }
 
 static Sampler implShadowSampler() {
@@ -697,6 +608,11 @@ ProtoMesh* Resources::implLoadMesh(std::string_view name) {
     return nullptr;
 
   auto cname = std::string(name);
+  // Scripts use both the source and compiled extension for a single morph visual.
+  if(FileExt::hasExt(cname,"MMS") || FileExt::hasExt(cname,"MMB")) {
+    cname=modelKey(cname);
+    FileExt::exchangeExt(cname,"MMS","MMB");
+    }
   auto it    = aniMeshCache.find(cname);
   if(LoadProbe::enabled())
     LoadProbe::Vobs::mesh(cname,it!=aniMeshCache.end());
@@ -705,13 +621,54 @@ ProtoMesh* Resources::implLoadMesh(std::string_view name) {
 
   probe.rename("mesh_miss");
   LoadProbe::Startup::Scope startupProbe(LoadProbe::Startup::Model);
-  auto  t   = implLoadMeshMain(cname);
+  std::unique_ptr<ProtoMesh> t;
+  try {
+    t=implLoadMeshMain(cname);
+    }
+  catch(const SkinArchive::Cancelled&) {
+    // A world reset is neither a missing model nor an archive failure.
+    return nullptr;
+    }
   auto  ret = t.get();
   if(LoadProbe::enabled() && ret) LoadProbe::Startup::Scope::bytes(LoadProbe::Startup::Model,ret->probeCpuBytes());
   aniMeshCache[cname] = std::move(t);
   if(ret==nullptr)
     Log::e("unable to load mesh \"",cname,"\"");
   return ret;
+  }
+
+std::unique_ptr<ProtoMesh> Resources::preparedSkin(std::string_view visual,std::string_view mesh,
+                                                   std::string_view hierarchy,const Animation* anim) {
+  if(!skinArchive) return {};
+  const auto id=modelKey(mesh), key=modelKey(hierarchy);
+  // A package can override only one half of the source pair or replace rigid
+  // attachments by name. Keep the existing transactional loader for these cases.
+  if(contentModels.contains(id) || contentModels.contains(key) ||
+     meshOverrides.contains(modelKey(visual.substr(0,visual.find_last_of('.'))))) return {};
+  const auto rigId=key.ends_with(".MDL") ? SkinArchive::binding(key) : key;
+  if(!key.empty() && !skinArchive->contains(rigId)) return {};
+  const bool haveMesh=skinArchive->contains(id);
+  if(!haveMesh && (key.empty() || !baseModelFile(id).empty())) return {};
+
+  std::shared_ptr<const SkinRig::Rig> rig;
+  SkinBlock::Mesh data;
+  try {
+    if(!key.empty()) rig=skinArchive->rig(rigId);
+    if(haveMesh) data=skinArchive->mesh(id,rig.get());
+    }
+  catch(const std::exception& e) {
+    Log::e("Skin archive: ",e.what(),", using source for ",visual);
+    return {};
+    }
+  if(LoadProbe::enabled()) Log::i("[skin-cache] visual=",visual," rig=",rigId," mesh=",id);
+  if(census) {
+    if(!key.empty()) census->replaced(key,"base/models/"+baseModelFile(key).filename().string());
+    if(haveMesh && id!=key) census->replaced(id,"base/models/"+baseModelFile(id).filename().string());
+    }
+  std::unique_ptr<Skeleton> sk;
+  if(rig) sk=std::make_unique<Skeleton>(*rig,anim,visual);
+  if(!haveMesh) return std::make_unique<ProtoMesh>(rig->hierarchy,std::move(sk),visual);
+  return std::make_unique<ProtoMesh>(std::move(data),std::move(sk),visual);
   }
 
 bool Resources::replaceModelMesh(asset::ModelMesh& model, std::unique_ptr<Skeleton>& skeleton,
@@ -988,33 +945,28 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name, bool co
   if(FileExt::hasExt(name,"MMS") || FileExt::hasExt(name,"MMB")) {
     FileExt::exchangeExt(name,"MMS","MMB");
 
-    auto zmm = loadMorphData(name);
-
-    if(zmm.mesh.sub_meshes.empty())
-      return nullptr;
-    straightenString(zmm);
-
-    PackedMesh packed(zmm.mesh,PackedMesh::PK_VisualMorph);
-    std::unique_ptr<ProtoMesh> ret{new ProtoMesh(std::move(packed),zmm.animations,name)};
-    // the vertex each morph moves the most, where it rests: the string's middle of a bow
-    for(size_t i=0; i<ret->morph.size() && i<zmm.animations.size(); ++i) {
-      auto&       a    = zmm.animations[i];
-      auto&       m    = ret->morph[i];
-      const auto  per  = a.vertices.size();
-      float       best = -1;
-      for(size_t k=0; per>0 && k<a.samples.size(); ++k) {
-        auto&       sm = a.samples[k];
-        const float d  = sm.x*sm.x + sm.y*sm.y + sm.z*sm.z;
-        const auto  id = a.vertices[k%per];
-        if(d<=best || id>=zmm.mesh.positions.size())
-          continue;
-        best       = d;
-        auto& at   = zmm.mesh.positions[id];
-        m.peakAt   = Tempest::Vec3(at.x,at.y,at.z);
-        m.peakMove = Tempest::Vec3(sm.x,sm.y,sm.z);
+    const auto id=modelKey(name);
+    std::optional<MorphBlock::Data> packet;
+    if(skinArchive && skinArchive->contains(id) && !contentModels.contains(id)) {
+      try {
+        LoadProbe::Vobs::Scope probe("mesh_read");
+        packet.emplace(skinArchive->morph(id));
+        if(census) census->replaced(name,"base/models/"+baseModelFile(name).filename().string());
+        }
+      catch(const std::exception& e) {
+        Log::e("Morph archive: ",e.what(),", using source for ",name);
         }
       }
-    return ret;
+    if(!packet) {
+      auto source=loadMorphData(name);
+      if(source.mesh.sub_meshes.empty()) return nullptr;
+      packet.emplace(MorphBlock::prepare(std::move(source)));
+      } else if(LoadProbe::enabled()) {
+      Log::i("[morph-cache] visual=",id," channels=",packet->channels.size(),
+             " index_bytes=",packet->indices.size()*sizeof(int32_t),
+             " sample_bytes=",packet->samples.size()*sizeof(Vec4));
+      }
+    return std::make_unique<ProtoMesh>(std::move(*packet),name);
     }
 
   if(FileExt::hasExt(name,"GLB")) {
@@ -1025,7 +977,8 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name, bool co
     if(it==meshOverrides.end())
       return nullptr;
     try {
-      auto loaded = loadGltfSkinnedModel(it->second.file);
+      const auto& file=it->second.file;
+      auto loaded = CookedGlb::matches(file) ? CookedGlb::read(file) : loadGltfSkinnedModel(file);
       if(AnimRetarget::enabled()) {
         ResourcesInternal::applyGltfMeshAnimations(
             loaded, key, it->second.animations, it->second.useDefaultAnimations,
@@ -1058,6 +1011,7 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name, bool co
       mdhName = name;
     FileExt::assignExt(mdhName,"MDH");
 
+    if(auto cooked=preparedSkin(name,mesh,mdhName,anim)) return cooked;
     asset::ModelHierarchy hierarchy {};
     if(loadHierarchyData(mdhName,hierarchy)) {
       // Find a MDH hirarchy file and separate mesh
@@ -1077,6 +1031,7 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name, bool co
 
     // MDL files contain both the hirarchy and mesh, try to find one as a fallback
     FileExt::exchangeExt(mdhName,"MDH","MDL");
+    if(auto cooked=preparedSkin(name,mdhName,mdhName,anim)) return cooked;
     asset::Model model {};
     if(loadModelData(mdhName,model)) {
       std::unique_ptr<Skeleton> sk{new Skeleton(model.hierarchy,anim,name)};
@@ -1089,6 +1044,7 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name, bool co
   if(FileExt::hasExt(name,"MDM") || FileExt::hasExt(name,"ASC")) {
     FileExt::exchangeExt(name,"ASC","MDM");
 
+    if(auto cooked=preparedSkin(name,name,{},nullptr)) return cooked;
     asset::ModelMesh own {};
     if(!loadModelMeshData(name,own))
       return nullptr;
@@ -1100,6 +1056,7 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name, bool co
     }
 
   if(FileExt::hasExt(name,"MDL")) {
+    if(auto cooked=preparedSkin(name,name,name,nullptr)) return cooked;
     asset::Model model {};
     if(!loadModelData(name,model))
       return nullptr;
@@ -1357,6 +1314,23 @@ bool Resources::loadModelData(std::string_view name, asset::Model& out) {
 bool Resources::loadAnimationData(std::string_view name, asset::ModelAnimation& out) {
   LoadProbe::Requests::add(1,name);
   return loadModelRecord(name,out,ModelData::readAnimation);
+  }
+
+const ClipArchive::Clip* Resources::animationClip(std::string_view name,std::shared_ptr<ClipCache>& cache) {
+  if(!inst->clipCache) return nullptr;
+  const auto key=modelKey(name);
+  if(inst->contentModels.contains(key)) return nullptr;
+  const auto* clip=inst->clipCache->find(key);
+  if(!clip) return nullptr;
+  cache=inst->clipCache;
+  LoadProbe::Requests::add(1,name);
+  if(inst->census) inst->census->replaced(name,"base/models/"+baseModelFile(name).filename().string());
+  return clip;
+  }
+
+void Resources::resetAnimationReads() {
+  if(inst && inst->clipCache) inst->clipCache->reset();
+  if(inst && inst->skinArchive) inst->skinArchive->reset();
   }
 
 asset::MorphMesh Resources::loadMorphData(std::string_view name) {
@@ -1639,6 +1613,16 @@ void Resources::probeMemory(std::string_view stage) {
     if(mesh) models+=mesh->probeCpuBytes();
   for(const auto& [name,animation]:inst->animCache)
     if(animation) animations+=animation->probeCpuBytes();
+  if(inst->clipCache) {
+    animations+=inst->clipCache->cpuBytes();
+    const auto s=inst->clipCache->stats();
+    Tempest::Log::i("[animation-cache] stage=",stage," reads=",s.reads," bytes=",s.bytesRead," decodes=",s.decodes,
+                    " hits=",s.hits," misses=",s.misses," failures=",s.failures," cancellations=",s.cancellations,
+                    " evictions=",s.evictions," budget_misses=",s.budgetMisses," pending=",s.pending);
+    Tempest::Log::i("[animation-cache] stage=",stage," peak_bytes=",s.peakBytes," resident_bytes=",s.residentBytes,
+                    " first_pose_ns=",s.firstPoseNs," read_ns=",s.readNs,
+                    " lock_wait_ns=",s.lockWaitNs," max_lock_wait_ns=",s.maxLockWaitNs);
+    }
   for(const auto& [name,bytes]:{std::pair{"model_cpu",models},std::pair{"npc_model_cpu",npcModels},std::pair{"skeleton_cpu",skeletons},std::pair{"animation_cpu",animations}})
     Tempest::Log::i("[loadprobe-owner] stage=",stage," name=",name," bytes=",bytes);
   }

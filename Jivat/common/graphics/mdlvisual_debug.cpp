@@ -14,7 +14,8 @@
 using namespace Tempest;
 
 // the bones of the model at a frame of the animation (f past its end: the bind pose), in the model's frame
-static void modelFrame(const Skeleton& skeleton, const Animation::AnimData& d, uint32_t f,
+static void modelFrame(const Skeleton& skeleton, const Animation::AnimData& d,
+                       std::span<const asset::AnimationSample> samples, uint32_t f,
                        std::vector<Tempest::Matrix4x4>& world) {
   auto& nodes = skeleton.nodes;
   std::vector<Tempest::Matrix4x4> local(nodes.size());
@@ -23,7 +24,7 @@ static void modelFrame(const Skeleton& skeleton, const Animation::AnimData& d, u
     local[i] = nodes[i].tr;
   for(size_t i=0; i<d.nodeIndex.size() && f<d.numFrames; ++i)
     if(d.nodeIndex[i]<nodes.size())
-      local[d.nodeIndex[i]] = mkMatrix(d.samples[size_t(f)*d.nodeIndex.size()+i]);
+      local[d.nodeIndex[i]] = mkMatrix(samples[size_t(f)*d.nodeIndex.size()+i]);
   std::vector<bool> done(nodes.size(),false);
   for(size_t i=0; i<nodes.size(); ++i) {
     size_t chain[MaxSkeletalNodes];
@@ -80,7 +81,10 @@ std::string MdlVisual::animInfo(std::string_view name) const {
     const float dz = m[lt].at(3,2)-m[rt].at(3,2);
     return std::atan2(dz,dx)*180.f/float(M_PI);
     };
-  auto pose = [&](uint32_t f) { modelFrame(*skeleton,d,f,world); };
+  const auto lease = d.acquire();
+  if(!lease || lease.samples.size()<size_t(d.numFrames)*d.nodeIndex.size())
+    return out+"; pose unavailable";
+  auto pose = [&](uint32_t f) { modelFrame(*skeleton,d,lease.samples,f,world); };
   pose(uint32_t(-1));
   std::snprintf(buf,sizeof(buf),"; hips bind %.0f, at frames",double(yaw(world.data())));
   out += buf;
@@ -120,9 +124,12 @@ std::string MdlVisual::bladePath(std::string_view name, float length) const {
       out += " " + std::to_string(f);
     }
   std::vector<Tempest::Matrix4x4> world;
+  const auto lease = d.acquire();
+  if(!lease || lease.samples.size()<size_t(d.numFrames)*d.nodeIndex.size())
+    return out+"; pose unavailable";
   Tempest::Vec3 previous;
   for(uint32_t f=0; f<d.numFrames; ++f) {
-    modelFrame(*skeleton,d,f,world);
+    modelFrame(*skeleton,d,lease.samples,f,world);
     Tempest::Vec3 tip(-length,0,0), grip;
     world[hand].project(tip);
     world[hand].project(grip);

@@ -19,13 +19,17 @@ DynamicWorld::BBoxBody DynamicWorld::bboxObj(BBoxCallback* cb, const Tempest::Ve
   }
 
 // What stops a flight: the world, for an arrow the Items and the remnants too. An arrow stops at a remnant before the
-// world behind it; single pieces it passes.
-CollisionWorld::QueryResult DynamicWorld::bulletObstacle(bool isSpell, const Tempest::Vec3& from, const Tempest::Vec3& to) const {
+// world behind it; single pieces it passes. After a glance it starts on the body it has met, which has not moved yet if
+// the frame gave no physics step: it leaves that body and does not meet it again.
+CollisionWorld::QueryResult DynamicWorld::bulletObstacle(const BulletBody& b, const Tempest::Vec3& from, const Tempest::Vec3& to) const {
+  const bool isSpell    = b.isSpell();
+  const bool solid      = b.hitCount()==0;
   const bool meetsItems = !isSpell && world->itemWakeEnabled();
-  auto       ret        = world->rayCast(from,to,visualMask | (meetsItems ? 1u<<C_Item : 0u),false);
+  const auto site       = PhysicsDemand::Site::current();
+  auto       ret        = world->rayCast(from,to,visualMask | (meetsItems ? 1u<<C_Item : 0u),false,nullptr,nullptr,nullptr,site,solid);
   if(!isSpell && movableVobs->destructionEnabled) {
     std::vector<CollisionWorld::QueryResult> debris;
-    world->rayCast(from,to,fragmentMask,false,&debris);
+    world->rayCast(from,to,fragmentMask,false,&debris,nullptr,nullptr,site,solid);
     uint32_t group=0;
     for(const auto& entry:debris)
       if((!ret.hasHit || entry.fraction<ret.fraction) && remnantOf(reinterpret_cast<uintptr_t>(entry.body),group)!=nullptr)
@@ -52,14 +56,14 @@ void DynamicWorld::moveBullet(BulletBody &b, const Tempest::Vec3& dir, uint64_t 
   if(!isSpell && world->itemWakeEnabled()) {
     // Bodyless resting Items must become queryable before the projectile ray.
     // Stop the wake volume at the solid world hit, so walls shield Items too.
-    const auto solid=world->rayCast(pos,to,visualMask,false);
+    const auto solid=world->rayCast(pos,to,visualMask,false,nullptr,nullptr,nullptr,PhysicsDemand::Site::current(),b.hitCount()==0);
     const auto end=solid.hasHit ? solid.point : to;
     const Tempest::Vec3 min(std::min(pos.x,end.x)-50.f,std::min(pos.y,end.y)-50.f,std::min(pos.z,end.z)-50.f);
     const Tempest::Vec3 max(std::max(pos.x,end.x)+50.f,std::max(pos.y,end.y)+50.f,std::max(pos.z,end.z)+50.f);
     const ItemWakeStroke way{pos,end,0};
     world->wakeItemsInBounds(min,max,{&way,1});
     }
-  const auto hit   = bulletObstacle(isSpell,pos,to);
+  const auto hit   = bulletObstacle(b,pos,to);
   const auto matId = hit.hasHit ? hit.material : asset::MaterialGroup::NONE;
   if(bulletTrace!=nullptr)
     bulletTrace->write(b,b.cb,"world_query",dt,nullptr,hit.hasHit,hit.fraction,hit.point,hit.normal,
@@ -112,7 +116,7 @@ void DynamicWorld::moveBullet(BulletBody &b, const Tempest::Vec3& dir, uint64_t 
     float      npcDistance = 0;
     const bool ends  = matId!=asset::MaterialGroup::NONE;
     const auto clear = [&](const Tempest::Vec3& from, const Tempest::Vec3& body) {
-      return !bulletObstacle(isSpell,from,body).hasHit;
+      return !bulletObstacle(b,from,body).hasHit;
       };
     if(auto ptr = npcList->firstOnFlight(pos,ends ? pos+(to-pos)*hit.fraction : to,b.targetRange(),
                                          b.cb!=nullptr ? b.cb->origin() : nullptr,ends,clear,npcDistance)) {
@@ -190,8 +194,9 @@ void DynamicWorld::moveBullet(BulletBody &b, const Tempest::Vec3& dir, uint64_t 
 
         float a = hit.fraction;
         b.pos = pos + (to-pos)*a;
-        // Every touch is a glance, also one at the very start of a step: the ray ignores back faces, so the
-        // reflected flight does not meet this face again, and hitCount()>3 stops the arrow after four glances.
+        // Every touch is a glance, also one at the very start of a step: the ray ignores back faces and leaves a
+        // convex body, so the reflected flight does not meet this face again, and hitCount()>3 stops the arrow after
+        // four glances.
         b.setDirection(reflected);
         b.addPathLen((to-pos).length()*a);
         b.addHit();

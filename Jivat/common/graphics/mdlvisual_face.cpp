@@ -2,6 +2,7 @@
 #include "mdlvisual_internal.h"
 
 #include "graphics/mesh/ikmath.h"
+#include "graphics/mesh/lipsynctrack.h"
 #include "graphics/mesh/skeleton.h"
 #include "world/objects/npc.h"
 #include "world/world.h"

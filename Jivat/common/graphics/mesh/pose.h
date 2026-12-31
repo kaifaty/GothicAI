@@ -76,6 +76,8 @@ class Pose final {
       }
     bool               hasStateFlag(BodyState f) const;
     void               setSkeleton(const Skeleton *sk);
+    void               releaseSamples();
+    bool               pinAttack(const Animation::Sequence& seq);
     void               setUseXsomaSidecars(bool enable);
     bool               usesXsomaSidecars() const { return useXsomaSidecars; }
     void               setXsomaShadowRig(const RenderRig* rig, const Skeleton* xsomaSkel);
@@ -91,13 +93,14 @@ class Pose final {
     void               stopAllAnim();
 
     void               setObjectMatrix(const Tempest::Matrix4x4& obj, bool sync);
-    void               beginSkeletonBatch() { deferSkeleton = true; skeletonDirty = false; }
+    void               beginSkeletonBatch() { deferSkeleton = true; skeletonDirty = false; sampledLayers = false; }
     // Evaluates only the leg-chain ancestor bones into tr[] and captures FootIk pre-IK leg metrics
     // while keeping skeletonDirty set so endSkeletonBatch() builds the full skeleton once.
     void               prepareFootIkCapture();
     void               flushSkeleton();
     void               endSkeletonBatch();
-    bool               update(uint64_t tickCount, bool force);
+    bool               update(uint64_t tickCount, bool force, const AnimationSolver* solver = nullptr);
+    bool               hasSampledPose() const { return sampledLayers && !deferSkeleton && !skeletonDirty && numBones>0; }
     bool               needsLayerPoseUpdate() const { return pendingLayerPose || blendingLayerPose; }
     bool               needsPoseUpdate() const { return lastUpdate==0 || needToUpdate || pendingLayerPose || blendingLayerPose; }
     bool               isSettledStatic() const;
@@ -115,6 +118,8 @@ class Pose final {
     const Animation::Sequence* haltSequence() const { return haltSeq; }
 
     Tempest::Vec3      animMoveSpeed(uint64_t tickCount, uint64_t dt) const;
+    // the clip that moves the body has not advanced within this step (it plays slower than the game)
+    bool               isMoveHeld(uint64_t tickCount, uint64_t dt) const;
     void               processSfx(AnimationGroundSound &npc, uint64_t tickCount, uint64_t notBefore=0);
     void               processSfx(AnimationSound& mob, uint64_t tickCount);
     void               processPfx(AnimationPfx& world, uint64_t tickCount);
@@ -338,6 +343,12 @@ class Pose final {
       uint64_t                   dueStart = 0;  // the start it keeps to at its own speed, without the hold
       uint8_t                    comb     = 0;
       BodyState                  bs       = BS_NONE;
+
+      const Animation::Sequence* sampleSequence() const {
+        if(comb>0 && comb<=seq->comb.size() && seq->comb[comb-1]!=nullptr)
+          return seq->comb[comb-1];
+        return seq;
+        }
       };
 
     struct LayerVec final {
@@ -565,6 +576,7 @@ class Pose final {
 
     // the layer's own clock at the time t: its animation plays `speed` times as fast from its start
     static uint64_t layerTime(const Layer& l, uint64_t t);
+    const Layer*    rootLayer() const; // the upper layer whose clip moves the body
     // the transition out of a moving loop from its right foot (stopfoot.h); null: the usual one
     const Animation::Sequence* footTransition(const AnimationSolver& solver, const Layer& l,
                                               const Animation::Sequence& to, uint64_t tickCount) const;
@@ -605,6 +617,13 @@ class Pose final {
     // rootShift from this frame's root; true if it changed
     bool settleRootShift(uint64_t now);
     bool applyHalt(uint64_t now);
+    struct SampleState {
+      bool retry = false;
+      bool fallback = false;
+      };
+    SampleState prepareSamples(const AnimationSolver* solver);
+    const Animation::SampleLease* pinnedSamples(const Animation::AnimData& data) const;
+    Animation::SampleLease samplesFor(const Animation::AnimData& data) const;
 
     const Animation::Sequence* solveNext(const AnimationSolver& solver, const Layer& lay);
 
@@ -644,6 +663,7 @@ class Pose final {
     bool                            blendingLayerPose = false;
     bool                            deferSkeleton = false;
     bool                            skeletonDirty = false;
+    bool                            sampledLayers = false;
     enum CachedStateBit : uint8_t {
       StateMobInteract = 1u<<0,
       StateClimb       = 1u<<1,
@@ -664,6 +684,11 @@ class Pose final {
     BodyState                       cachedBodyState = BS_NONE;
     LazyBox<SpeedVec>               speeds; // setAnimSpeed
     LazyBox<LogicalInputVec>        logicalInputQueue;
+    struct SamplePin final {
+      const Animation::AnimData* data;
+      Animation::SampleLease     lease;
+      };
+    LazyBox<std::vector<SamplePin>> samplePins;
 
     float                           headRotX = 0, headRotY = 0;
     RootDriver                      rootNow, rootShown;  // sampled this frame; the one rootShift was made from

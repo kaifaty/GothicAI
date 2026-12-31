@@ -55,6 +55,54 @@ log = logging.getLogger(__name__)
 Token = tuple[int, int, str | None, str | None]
 
 
+def _can_index(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and getattr(type(chronicle), "facts", None) is Chronicle.facts
+        and getattr(type(chronicle), "entries", None) is Chronicle.entries
+        and getattr(type(chronicle), "entries_since", None) is Chronicle.entries_since
+    )
+
+
+def _hashable(value: Any) -> bool:
+    try:
+        hash(value)
+        return True
+    except TypeError:
+        return False
+
+
+@dataclass
+class _AmendsIndex:
+    branch: str | None = None
+    seq: int = 0
+    died_npcs: set[str] = field(default_factory=set)
+    latest_claim_reward_by_quest: dict[Any, str] = field(default_factory=dict)
+    forgive_entries: list[tuple[int, Fact]] = field(default_factory=list)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.died_npcs.clear()
+        self.latest_claim_reward_by_quest.clear()
+        self.forgive_entries.clear()
+
+    def ingest(self, seq: int, fact: Fact) -> None:
+        kind = fact.get("fact")
+        if not isinstance(kind, str):
+            return
+        if kind == "died":
+            raw_npc = fact.get("npc", "")
+            if isinstance(raw_npc, str):
+                self.died_npcs.add(raw_npc.upper())
+        elif kind == "claim":
+            q = fact.get("quest")
+            if _hashable(q):
+                self.latest_claim_reward_by_quest[q] = str(fact.get("reward", ""))
+        elif kind == "forgiven" or (kind == "deal" and fact.get("forgive")):
+            self.forgive_entries.append((seq, fact))
+
+
 def _link_closed(link: Any) -> bool:
     closed = getattr(link, "closed", None)
     return bool(closed is not None and closed.is_set())
@@ -514,13 +562,42 @@ class Amends:
             crime["id"], victim, self.crimes.names(victim), self.crimes.describe(crime), crime["kind"]
         )
 
+    def _sync_index(self) -> _AmendsIndex | None:
+        if not _can_index(self.chronicle):
+            return None
+        idx = getattr(self, "_index", None)
+        if idx is None:
+            idx = self._index = _AmendsIndex()
+        if idx.branch != self.chronicle.branch:
+            idx.reset(self.chronicle.branch)
+        branch, head, entries = self.chronicle.entries_since(idx.seq)
+        if branch != idx.branch or head < idx.seq:
+            idx.reset(branch)
+            branch, head, entries = self.chronicle.entries_since(0)
+            idx.branch = branch
+        if entries:
+            try:
+                for seq, fact in entries:
+                    idx.ingest(seq, fact)
+            except BaseException:
+                idx.reset(None)
+                raise
+        idx.seq = head
+        return idx
+
     def _crime_knowledge(self, npc: str, crime_id: str) -> CrimeKnowledge | None:
         if self.crimes is None:
             return None
         npc = npc.upper()
         if self.crimes.blamed(npc, crime_id):
             return None
-        if any(f.get("npc", "").upper() == npc for f in self.chronicle.facts("died")):
+        if (idx := self._sync_index()) is not None:
+            if npc in idx.died_npcs:
+                return None
+        elif any(
+            isinstance(f.get("npc", ""), str) and f.get("npc", "").upper() == npc
+            for f in self.chronicle.facts("died")
+        ):
             return None
         return next(
             (
@@ -1341,7 +1418,12 @@ class Amends:
             if not self._valid(token):
                 return
             await self._withdraw_crimes_locked(token)
-            for seq, f in self.chronicle.entries():
+            entries = (
+                tuple(idx.forgive_entries)
+                if (idx := self._sync_index()) is not None
+                else self.chronicle.entries()
+            )
+            for seq, f in entries:
                 if not self._valid(token):
                     return
                 if (f.get("fact") == "deal" and f.get("forgive")) or (
@@ -1414,6 +1496,8 @@ class Amends:
 
     def _reward(self, quest: str) -> str:
         """What the hero took for the lie, from the chronicle."""
+        if _hashable(quest) and (idx := self._sync_index()) is not None:
+            return idx.latest_claim_reward_by_quest.get(quest, "")
         for f in reversed(self.chronicle.facts("claim")):
             if f.get("quest") == quest:
                 return str(f.get("reward", ""))

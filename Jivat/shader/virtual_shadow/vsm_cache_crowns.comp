@@ -195,20 +195,22 @@ void main() {
       // slot. Untracked edits and changes of material still force a draw.
       int flag = handoff && member && (!had || history[i].key.xy==cur.key.xy)
                  ? VSM_CROWN_LATE : VSM_CROWN_DIRTY;
-      if(had && history[i].key.xy==cur.key.xy &&
+      // A lull or the distance has stopped the needles, or they move again: the picture goes on from the old one.
+      const uint same = push.windTurns!=0u ? 0x7fffffffu : 0xffffffffu;
+      if(had && history[i].key.x==cur.key.x && ((history[i].key.y ^ cur.key.y) & same)==0u &&
          history[i].a==cur.a && history[i].b==cur.b && history[i].c==cur.c) {
-        // Only the levels at hand have changed. The old picture will do until the page's turn.
+        // Only the levels at hand or the sway have changed. The old picture will do until the page's turn.
         if(push.windTurns!=0u)
           flag = VSM_CROWN_LATE;
         // A trunk lies on the pages of its crown, which refreshes them for both.
-        if((tail.z & VsmSkinnedCrown)==0u && history[i].key.zw==cur.key.zw)
+        if((tail.z & VsmSkinnedCrown)==0u && history[i].key==cur.key)
           return;
         // The light's space turns with the sun: keep the crown's place in it. The pages follow the sun by their own
         // epoch. Marking them here too redrew a page of a thick forest once for every crown above it.
         history[i].box = worldBox(cur,sphere);
         if(sways)
           dirtyTurn(history[i].box,windPeriod(tail.w-1u));
-        if(history[i].key.zw==cur.key.zw)
+        if(history[i].key==cur.key)
           return;
         }
       cur.box = worldBox(cur,sphere);

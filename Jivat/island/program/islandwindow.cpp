@@ -15,8 +15,11 @@
 #include <Tempest/SystemApi>
 
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
+#include <thread>
 
 using namespace Tempest;
 
@@ -37,6 +40,16 @@ Window::Window(Device& device, const Flags& flags, Services& services, World& wo
     swapchain(SystemApi::isOffscreen() || !flags.capture.empty() ? Swapchain() : Swapchain(device, hwnd())),
     events(flags.events) {
   setWindowTitle("engine-island");
+  if(SystemApi::isOffscreen()) {
+    if(const char* limit = std::getenv("GQ_OFFSCREEN_FPS")) {
+      const auto end = limit+std::char_traits<char>::length(limit);
+      unsigned fps = 0;
+      const auto result = std::from_chars(limit,end,fps);
+      if(result.ec!=std::errc{} || result.ptr!=end || fps==0 || fps>1000)
+        throw std::runtime_error("Invalid GQ_OFFSCREEN_FPS");
+      frameInterval = std::chrono::microseconds((1000000u+fps-1)/fps);
+      }
+    }
   if(!flags.capture.empty())
     std::filesystem::create_directories(flags.capture);
   if(!flags.capture.empty() || SystemApi::isOffscreen())
@@ -177,6 +190,11 @@ void Window::render() {
     auto& sync = fence[cmdId];
     sync.wait();
 
+    // Pace the GPU on shared runners without changing the fixed capture steps.
+    if(frameInterval.count()>0) {
+      std::this_thread::sleep_until(nextFrame);
+      nextFrame = std::chrono::steady_clock::now()+frameInterval;
+      }
     const uint64_t now = Application::tickCount();
     if(frames==0) {
       started = lastFrame = now;

@@ -469,6 +469,7 @@ void release(Sim& sim, uint32_t npc) {
     // One reserved portion. An interruption loses the uncollected fraction.
     const auto span = act->end-act->begin;
     const auto worked = std::min<Time>(span,s.now-act->begin);
+    consumeEnergy(sim,npc,worked,span);
     adjustNeedLevel(sim,npc,findNeedIndex(w,"food"),0.75*double(worked)/span);
     if(!sim.flows.empty()) {
       if(worked==span)
@@ -477,8 +478,10 @@ void release(Sim& sim, uint32_t npc) {
         sim.flows[npc].foragePartialSec += worked;
       }
     }
-  if(act->kind==sim.hearthKind && !sim.cooking.empty())
+  if(act->kind==sim.hearthKind && !sim.cooking.empty()) {
+    updateEnergy(sim,npc);
     finishCooking(sim,npc,act->begin>=0 && s.now-act->begin>=3600 && s.now>=act->end);
+    }
   auto& h = holders(s,OptionType(act->type),act->object,act->point);
   if(h==0)
     throw std::logic_error("society core: a reservation is released twice");
@@ -734,6 +737,8 @@ bool forageAvailable(const Sim& sim, uint32_t point) {
 // The menu of one row: the routine, then the options within the travel limit (docs/society-sim.md, «Меню»).
 // Populates `memo` (when needCount <= 8) so buildBatchInPlace can hand precomputed (now, decay, under) to teacherScores.
 void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
+  if(sim.planMeals || sim.planLoad || sim.packMeals)
+    updateEnergy(sim,npc);
   memo.forecastRun = -1;
   memo.valid       = false;
   memo.hasUnder    = false;
@@ -1123,6 +1128,12 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
       if(b.mask[at+j] && !socialAllowsObjectOption(sim,npc,b.menu[at+j]))
         b.mask[at+j] = 0;
     appendSocialOptions(sim,npc,b,at,count,origin,ahead,h!=Hold::Free,memo.valid ? &memo : nullptr);
+    if(sim.packMeals && h==Hold::Free)
+      for(size_t j=1; j<count; ++j) {
+        auto& o = b.menu[at+j];
+        if(b.mask[at+j] && o.socialAction==SocialAction::TradeBuyFood)
+          o.packForShift = canPackForShift(sim,npc,o);
+        }
     }
 
   // The walk back from each option's place to the routine's point (Option::back), as walk() counts the routine's own
@@ -1171,6 +1182,7 @@ void sizeDecisions(Sim& sim) {
   s.actHandle.resize(n);
   s.recheckHandle.resize(n);
   s.forecastFor.resize(n);
+  s.lastDecisionAt.resize(n,NoSimTime);
   s.routineTarget.resize(n);
   s.routineKind.resize(n);
   s.routineWait.resize(n);
@@ -1192,6 +1204,7 @@ void resetDecisions(Sim& sim) {
   std::fill(s.actHandle.begin(),s.actHandle.end(),0);
   std::fill(s.recheckHandle.begin(),s.recheckHandle.end(),0);
   std::fill(s.forecastFor.begin(),s.forecastFor.end(),NoSimTime);
+  std::fill(s.lastDecisionAt.begin(),s.lastDecisionAt.end(),NoSimTime);
   std::fill(s.routineTarget.begin(),s.routineTarget.end(),NoObject);
   std::fill(s.routineKind.begin(),s.routineKind.end(),NoKind);
   std::fill(s.routineWait.begin(),s.routineWait.end(),0);
@@ -1209,6 +1222,7 @@ void clearDecisionsForSync(Sim& sim, uint32_t npc) {
   cancelActivity(s,npc);
   cancelRecheck(s,npc);
   s.forecastFor[npc] = NoSimTime;
+  s.lastDecisionAt[npc] = NoSimTime;
   if(s.routineWait[npc]) {
     stopWaiting(sim,npc);
     s.routineWait[npc] = 0;
@@ -1521,12 +1535,15 @@ void arrivedChosen(Sim& sim, uint32_t npc) {
       sim.jobObservations.push_back({s.now-sim.world->startTime(),meal.payee,npc,"ration_eaten",0,0,
                                      s.social.gold[meal.payee]});
     --stock;
+    consumeEnergy(sim,npc,1,1,meal.kcal);
     if(!sim.flows.empty())
       ++sim.flows[npc].foodEaten;
     s.social.dutyFlags[npc] |= DutyPaidMeal;
     if(sim.world->config.social.strictEconomy)
       adjustNeedLevel(sim,npc,findNeedIndex(*sim.world,"food"),0.75);
     }
+  if(act->kind==sim.hearthKind && !sim.cooking.empty())
+    updateEnergy(sim,npc); // the hearth shares its state with ordinary rest
   act->begin = toSimTime(s.now);
   thread_local std::vector<double> levels;
   levelsNow(sim,npc,levels);
@@ -1648,11 +1665,13 @@ size_t buildBatchInPlace(Sim& sim) {
         stopChosen(sim,npc,FinishReason::Switched);
       applySocialChoice(sim,npc,sole,cause);
       decided(sim,npc);
+      s.lastDecisionAt[npc] = toSimTime(s.now);
       continue;
       }
     emit(sim,EventKind::ActionChosen,npc,uint8_t(Chooser::Routine),NoKind,NoPoint,NoObject);
     routine(sim,npc);
     decided(sim,npc);
+    s.lastDecisionAt[npc] = toSimTime(s.now);
     }
   asked.clear();
   return b.size();
@@ -1737,6 +1756,7 @@ void applyChoices(Sim& sim, std::span<const Choice> choices) {
   for(size_t r=0; r<choices.size(); ++r) {
     apply(r);
     decided(sim,rows.npc[r]);
+    s.lastDecisionAt[rows.npc[r]] = toSimTime(s.now);
     }
   rows.clear();
   if(rows.menu.capacity()>4096*MenuSize)
@@ -2024,7 +2044,34 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
     const size_t socialNeed = socialEnabled(sim) ? detail::cachedNeedIndex(w,w.socialIdx.needSocial,"social") : n;
     const int talk = socialNeed<n ? detail::cachedTraitScale(w,npc,w.socialIdx.scaleTalk,"talk")-w.config.middle : 0;
     const auto plan = detail::householdPlan(sim,npc);
-    const double routinePriority = urgency(r0.state==NoState || w.followState[r0.state]==NoState ?
+    // Use only the resident's schedule, own reserve and offers already in the menu.
+    const auto foodNeed = w.socialIdx.needFood;
+    const auto* energy = (sim.planMeals || sim.planLoad) && npc<s.energy.size() && foodNeed<n ?
+                         &s.energy[npc] : nullptr;
+    double mealValue = 0.0, finishShift = 0.0, conserve = 0.0;
+    if(energy && now[foodNeed]>w.config.needs.critical[foodNeed]) {
+      const auto reserve = energy->reserve;
+      if(!anchored) {
+        if(sim.planMeals) {
+          // Budget one hour of physical work or the interval to the end of imminent duty.
+          Time budget = 3600*205;
+          detail::AnchorRun run;
+          if(detail::nextAnchorRun(sim,npc,run) && run.begin-s.now<=3600)
+            budget = (run.begin-s.now)*160+(run.end-run.begin)*110;
+          if(reserve<budget || (energy->depletion() && reserve<=2400*Energy::Scale))
+            mealValue = 1.0;
+          }
+        if(sim.planLoad && energy->depletion() && now[foodNeed]>w.config.needs.low[foodNeed] &&
+           !s.social.privateJobs.count(npc))
+          conserve = double(energy->depletion())/7.0;
+        } else if(sim.planLoad && !energy->depletion() && reserve>2400*Energy::Scale &&
+                  now[foodNeed]<=w.config.needs.low[foodNeed] &&
+                  now[foodNeed]-1800*decay[foodNeed]>w.config.needs.critical[foodNeed] &&
+                  isOnDutyShift(sim,npc,s.now) && !isOnDutyShift(sim,npc,s.now+1800)) {
+        finishShift = 0.5;
+        }
+      }
+    const double routinePriority = finishShift+urgency(r0.state==NoState || w.followState[r0.state]==NoState ?
                                             r0.state : w.followState[r0.state],r0.travel);
     for(size_t j=0; j<K; ++j) {
       auto& out = scoreRow[j];
@@ -2043,7 +2090,13 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
                               sim.s.social.proposals.end();
         const bool offeredWork = proposal!=sim.s.social.proposals.end() &&
                                  proposal->second.action==SocialAction::TaskDelegate;
-        out = float(plan.adjust(o,offeredWork)+detail::scoreSocialOption(sim,npc,o,now,n,decay)+(restores ? urgency(o.state,o.travel) : 0.0));
+        double meal = 0.0;
+        if(mealValue && o.socialAction==SocialAction::TradeBuyMeal) {
+          const auto funds = s.social.mealFunds(npc);
+          if(funds>=-o.goldDelta)
+            meal = mealValue/(1.0+double(o.travel)/3600.0-double(o.goldDelta)/std::max(1,int(funds)));
+          }
+        out = float(meal+plan.adjust(o,offeredWork)+detail::scoreSocialOption(sim,npc,o,now,n,decay)+(restores ? urgency(o.state,o.travel) : 0.0));
         continue;
         }
       const bool current = act!=nullptr && OptionType(act->type)==o.type && act->kind==o.kind &&
@@ -2125,6 +2178,10 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
           }
         }
       double score = baseScore+urgency(o.state,o.travel);
+      if(mealValue && detail::consumesMeal(w,o.kind))
+        score += mealValue/(1.0+double(o.travel)/3600.0);
+      if(conserve && !current && o.state<w.socialIdx.stateIsFoodProd.size() && w.socialIdx.stateIsFoodProd[o.state])
+        score -= conserve;
       // A talkative resident also seeks company at shared gathering places.
       if(talk!=0 && detail::fills(w,o.state,socialNeed))
         score += 0.25*double(talk)*(1.0-now[socialNeed]);

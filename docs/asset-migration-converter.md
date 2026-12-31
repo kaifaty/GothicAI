@@ -14,6 +14,106 @@ Use `content-convert formats` to inspect the keys. `cmake -DPRINT_BASE_IMPORT=ON
 
 Implementation inputs contribute sorted pairs of basename and file digest. Moving directories while updating the source list preserves the key. Renaming a file conservatively invalidates it. If two files with the same basename exchange roles, bump the profile. Reconfigure after source moves. The fast pointer compares the importer and a metadata snapshot. As before, changes to loose bytes that preserve all observed metadata require a fresh identification. Keep the existing file verification and publication checks.
 
+### Incremental resource compilation
+
+Static GPM1 keeps the 36-byte vertex for both raster and ray access. The [28-byte layout comparison](../reports/engine/2026-12-30-static-vertices/README.md) records the storage savings, image tolerances and remaining GPU checks. It requires no changes to authoring or published archives.
+
+The engine build of `content-convert` uses [ResourceCook](../Jivat/tools/prepare/resourcecook.h) to produce static GPM1 blocks. When a base archive needs rebuilding, `prepare` and `resolve` share the last mesh index under `<base cache>/resource-cook/meshes`. A valid GPA1 still takes the existing fast path. For a project containing standalone static GLBs, run either command from the project root.
+
+```sh
+python3 scripts/gothic_mod.py build-meshes content/meshes --out build/models --converter /path/to/content-convert
+content-convert build-meshes content/meshes build/models
+```
+
+Use a dedicated build directory outside the sources and the distributed mod. The command processes the immediate `.glb` files in name order. Use the supported static glTF subset with embedded geometry and named materials. Converted base meshes use a separate profile with converter-specific metadata. Both paths validate the codec round trip on a miss and verify the assembled archive. The project command publishes `meshes.gpa` after verification and keeps its private cache in `.resource-cook`. Rebuilding still checks sources and assembles the archive, including eligible DDS tails from the sibling textures directory. Only GPM1 conversion is incremental here.
+
+The SDK provides the command and input contract. The tool owns dependency resolution, compilation and the disposable cache. The game opens the existing GPA1 format and never needs the build index. Automatic runtime selection of mod archives and source-free packaging are outside this step. Existing mod overrides still use their source GLBs.
+
+#### Material references
+
+Each GPM1 submesh keeps its source material. The compiler extracts the uppercase texture name, including its extension, into the mesh record's sorted, unique `references`. StaticMesh resolves named slots even when their index range is empty. Unnamed colours contribute no link. The extractor runs on verified packed bytes even when reusing an older block. Identical blocks share the result. A converter supplying an extractor must leave `Input.references` empty. Neither the resolved file path nor the DDS bytes enter the mesh key. Repacking the archive can replace a texture tail while reusing geometry. An existing valid GPA1 needs no migration.
+
+`Resources::indexMaterialMaps` resolves package records at installation of the content layers. It visits extra roots in order and then the configured content root. The last valid entry for the same case-insensitive key wins as a whole. Paths are relative to that package's `materials` directory. An absent albedo field retains the source colour texture. An explicit but unreadable albedo uses the fallback. Missing optional maps leave their channels unbound. Reloading layers drops failed texture lookups and rebuilds the index. Replacing the bytes of a successfully loaded DDS at the same path requires a fresh resource session.
+
+For ordinary PBR materials, albedo is sRGB colour with linear coverage, DXT5nm stores tangent X in alpha and Y in green, and linear ORM stores occlusion, roughness and metalness in RGB. The manifest selects additional channel uses such as height or emission. `Material` combines these shared settings with the source alpha function, the chosen DDS format and the draw's cutout policy. A change from opaque to cutout changes the pipeline. Optional normal and ORM bindings on an ordinary movable object do not. Animation, instance parameters, mip demand, GPU bindings and pass selection stay in the renderer. The build index never creates a texture or a descriptor.
+
+Use `content-convert --self-test` to check archive repacking and `gothic-material-texture-test` for layer precedence, recovery, pipeline identity and texture streaming. The existing `JIVAT_PACKED_MESHES=0` override selects source geometry. Material resolution also applies to that path.
+
+#### Adding another resource type
+
+1. Resolve the project's logical names and assemble `ResourceCook::Input` records. A higher package priority wins. Two definitions at the same priority are an error. The mesh command takes one directory of already selected files and uses the UTF-8 filename as its local ID.
+2. Supply canonical options, tool revision, schema and target profile. List byte-affecting inputs under `dependencies` and late-bound names under `references`. Only dependencies require a local record. They are sorted and evaluated before the consumer. Runtime references may point to other packages.
+3. Call `ResourceCook::build` with a dedicated cache directory and a deterministic converter. For example, a clip compiler can read a previously compiled skeleton through `partial.read("rig")` when `"rig"` is a declared dependency. Include any identity baked into the output in the options. Do not derive bytes from the absolute path, timestamp, priority, undeclared inputs or late-bound references.
+4. The key hashes length-prefixed type, tool, schema, options, profile, source SHA-256 and ordered dependency IDs with their output digests. A change that produces identical dependency bytes need not invalidate its consumers. Bump the tool revision for changed cooking rules and the schema for changed encodings. Incompatible GPA readers also require a new packing revision.
+
+The returned report maps each ID to `hit`, `shared`, `new`, `source`, `dependencies`, `options`, `version`, `profile` or `damaged`. The converter prints per-type counters and rebuild reasons such as `miss_source=1` to stderr. Logical byte totals include aliases. Times cover source reads, lookup and conversion, excluding archive assembly.
+
+#### Cache layout and recovery
+
+`manifest.bin` contains a length-prefixed `resource-cook-1` tag, profile, record count and records sorted by ID. Every number is unsigned little-endian 32-bit. Strings carry a byte count and lists an element count. Records contain ID, type, tool, schema, options, source hash, build key, output digest, size, dependencies and references. The final 64 lowercase hexadecimal characters are the SHA-256 of all preceding bytes. The digest addresses one whole file at `blocks/<digest>` from offset zero. Limits are 64 MiB per index, 256 MiB per source or block, 4096 bytes per string, 100000 records or list entries and 128 dependency levels.
+
+Writers hold the cache lock through validation and atomic replacement of the manifest. A failed build can leave unreferenced blocks, but the prior index stays readable. Snapshots retain their index and read immutable blocks by digest. Old blocks remain available until the cache is cleaned offline with no readers or writers. A corrupt index forces a fresh build. A corrupt referenced block is rejected on read and regenerated at the next build. The cache and the verified runtime archive are separate publication units.
+
+Run `content-convert --self-test` for graph invalidation, relocation, concurrent writers, interrupted publication, malformed data and BaseStore archive repair. For a project, repeat the command above, compare archive bytes and check that the second report shows `converted=0`.
+
+### Animation pose archives
+
+The [pose codec comparison](../reports/engine/2026-12-30-animation-codecs/README.md) explains why the runtime keeps decoded float32 poses in JCA1. Compact keys reduce storage but cost more CPU during playback. The offline experiment adds no dependency to the converter or player.
+
+The engine converter prepares `<base cache>/animations/<fingerprint>.jca` alongside the mesh archive. Run `content-convert resolve <game>` to prepare a missing archive. Run `content-convert prepare <full base>` to verify every block and repair damaged data. [ClipCook](../Jivat/tools/prepare/clipcook.cpp) keys each MAN record on its JSON and the digest of its binary sibling. The offline cache under `resource-cook/animations` can reuse unchanged records across bases.
+
+JCA1 keeps the existing seven float32 values per sample. Blocks are contiguous in MAN key order. The trailing index stores the base fingerprint, sorted keys, names, layers, frame counts, frame rates, node indices, root positions and a SHA-256 per block. Each block contains exactly one sample per frame and indexed node. The footer stores the index length, its SHA-256 and the tag `JCA1`. The reader bounds the index to 64 MiB, each pose block to 256 MiB and the library to 100,000 clips. Opening a generation reads the footer and index. The model script still supplies transitions, aliases and events, so the logical clock and root travel can run without pose reads. Clips with no bones retain their timing.
+
+Visible layers request the current clip and its next transition. One worker verifies each requested block and shares its sample array between consumers. Cold layers retain the previous pose until the next sample at the current clock time. The 8 MiB sample budget includes live references across world changes. Unpinned entries are evicted in least recently used order. Requests retry when pins prevent allocation. A bad block fails for the current generation. Changing the world or content set discards pending publications. An absent or invalid index leaves the source reader available. To use it explicitly, omit the derived archive when launching directly against a prepared base. Mod records and retargeted clips keep their existing precedence and storage.
+
+When drawing a bow or crossbow, the solver requests the run and walk transitions into aim, the aim and shot clips and the reload. Direct equips use the same requests when entering a physical fighting stance. These hints use the existing asynchronous queue and sample budget. They do not delay input or guarantee residency.
+
+Drawing a melee weapon or entering a physical fighting stance requests standing and running attacks and the possible parries. This also covers direct equips. Only the actual block chooses a random variant. A physical attack needs the hand trajectory before it can start. Player input retains one cold strike for up to the tap threshold (200 ms), including retries under temporary memory pressure. A new command, an interruption or a change of world, actor, weapon or target cancels it. Damage windows start only after the pose is ready. Logical actors continue to use event times. When a block fails or cannot fit, bones without an available driver return to the bind pose and other layers keep moving.
+
+With `JIVAT_LOADPROBE=1`, distinguish the first available sample block from the first reported pose change (`npc_pose`) and the first NPC skeleton published after successful layer sampling (`npc_sampled_pose`). The last marker excludes pending reads, fallback poses, retargeted rigs and sidecar animation. These process-wide milestones can belong to different actors. None measures display latency.
+
+Check with `content-convert --self-test`, the animation, skeleton and pose contracts, then `hero-walk-startstop`, `melee-parry` and [fixed parries](../scripts/bench/melee-parry-fixed.bench). With `JIVAT_LOADPROBE=1`, compare `[animation-cache]` index bytes, reads, first pose latency, failed requests, lock contention and sample high-water mark with the session's `animation_cpu` total. The budget covers decoded base poses only. The session total includes the animation index, scripts, root tracks and package-owned poses.
+
+### Prepared skeletons and skins
+
+The engine build of `content-convert resolve <game>` creates `skins/<base fingerprint>.jsa2` in the base cache. Direct launches can omit this derivative. Run `content-convert prepare <full base>` to verify every payload and rebuild a damaged archive. The converter stages and checks the replacement before switching generations. A running reader keeps its file open. A missing or damaged native record falls back to the source loader. Indexed package overrides and rigid GLB replacements still take precedence.
+
+[SkinCook](../Jivat/tools/prepare/skincook.cpp) uses the model catalog and keys each record on the JSON, its binary sibling and the format revision. The compiler splits MDL into a rig and a dependent mesh. A same-name MDH supplies the dependency for MDM when present. Its digest participates in the mesh key. JSA2 stores contiguous blocks and a trailing index with the base fingerprint, keys, sizes and SHA-256 digests. The footer stores the index digest, length and magic. The index is limited to 16 MiB and read once. Each block is checked on demand.
+
+* JSR1 preserves the original node order used by JCA1, names including equipment sockets, parent indices, local transforms, root offset, bounds, bind and inverse bind matrices and detected roles. The ordered hierarchy and local pose determine the compatibility fingerprint. A MAN track uses original indices within its base. It has no separate rig signature.
+* SKB1 stores draw ranges, material references, texel densities, meshlets, both index streams, skin weights, local positions, source vertex IDs, bounds and named rigid attachments. It uses little-endian 32-bit floats and the current packed vertex layout. Bump the compiler schema and archive revision when changing this layout. No device handle crosses the file boundary.
+* A separate equipment MDM may lack a target hierarchy. The compiler checks all four indices against the engine limit. The visual checks the selected palette again when equipping or changing skeleton. Only a known binding can verify bone order. A character can also use its package's explicit render rig. Selection, pose, animation overlays, dynamic retargeting, attachment matching, physics shapes, material and GPU resource creation stay in the game.
+
+For an authored skinned GLB, run `content-convert build-skin hero.glb hero.jsk`. Set the existing `glb` field of the `HERO` entry in `meshes/meshes.json` to `hero.jsk`. Keep the logical visual name `HERO.GLB`. JSK1 contains the rig, mesh and embedded float32 clips with one SHA-256. It opens without the GLB and with no attribute conversion or skin packing. Rebuild it explicitly after editing the source. Point the entry back to the GLB for authoring. Remove the override and reload content to restore the base selection. JSK1 covers one skinned model up to 512 MiB. It does not replace static meshes, head morphs or external animation libraries.
+
+`Resources` shares a published prototype by visual name. Characters own their poses, equipment and mutable draw buffers. A world reset releases decoded rig tables. The ordinary resource cache retains published prototypes until a content reset. Use `JIVAT_LOADPROBE=1` to check `[skin-cache]` selections. Run `content-convert --self-test`, `gothic-protomesh-contract`, `gothic-gltf-skin-test` and the UNIX `gothic-mesh-gltf-test`. Compare the side views of the weapon hand in `melee-parry` and check armour changes.
+
+### Prepared morphs
+
+[SkinCook](../Jivat/tools/prepare/skincook.cpp) also compiles each base MMB into a [JMP1 block](../Jivat/common/graphics/mesh/morphblock.cpp) in JSA2. The archive has a separate filename so old tools can use the original JSA1 cache. Rebuild with the same converter as the game. A direct launch without JSA2 uses the catalog. An indexed package override takes priority and uses the source path. No new runtime switch is needed.
+
+Keep a model's geometry and channels together. Vertex numbers refer to the original positions before packing. Every wedge on a material or UV seam inherits that position's delta. Changing the topology, material layout, vertex order or channel samples requires rebuilding the block. The topology digest covers the canonical MMB identifier and packed geometry, including the source mapping. A channel carries its name, layer, frame counts, timing, fades, movement bounds and strengths for speech. Supply one delta per listed source position per frame. A missing optional channel contributes no displacement. A model without channels needs no morph buffers. Use the existing names and layers for speech, blinking and bow animations.
+
+The reader checks the digest, dimensions, finite bounds and signed sample indices before upload. A dense row of int32 indices per channel addresses float4 deltas in frame order. The converter uses meshoptimizer to store the float4 stream losslessly. The reader decodes it directly into the upload array. A value of -1 leaves that vertex unchanged. MMS and MMB refer to the same prototype. The prototype owns the two GPU buffers and immutable channel metadata. The visual owns the current phase, weights, speech input and skeletal pose. Replacing a head binds the new model's tables. World reset cancels outstanding reads before publication. A cancelled request can retry. Published prototypes remain in the resource cache across world changes. A full package reload drops cached MMB prototypes once the previous session has ended. A data-only reload keeps live models. Temporary CPU arrays expire after upload. Generated cloth and package models can still build their own mappings.
+
+Run `content-convert --self-test` and `gothic-protomesh-contract`. With `JIVAT_LOADPROBE=1`, check `[morph-cache]` for the expected identifier, channel count and upload sizes. Compare a spoken line, blink, rest and bow draw with a source run.
+
+#### Morph storage decision (#3305)
+
+The Gothic II catalog at base `c946f567302f` contains 61 MMB records with 255 source channels and 26 extra bow channels. The following figures cover the morph payloads only. The index and other kinds of models are excluded.
+
+| Representation | Payload bytes | First sweep peak heap bytes | Allocations on a repeat sweep |
+| --- | ---: | ---: | ---: |
+| Source JSON and binary | 4,057,101 | 3,733,856 | 958,108 |
+| Prepared with raw float4 | 5,697,482 | 4,018,224 | 3,407 |
+| Prepared with lossless float4 | 2,755,014 | 2,658,368 | 3,407 |
+
+The CPU probe read each model and constructed a headless prototype, kept all 61 alive, then released them. It counted usable sizes of C++ allocations on that thread, excluding the open archive, device and driver. File requests dropped from 122 to 61 per sweep. The first read of one small model can still cost more memory. For example, HUM_HEAD_BALD peaked at 196,816 bytes versus 171,904 from source. The morph buffers for the entire corpus hold 4,659,808 bytes, excluding driver overhead. The 60 animated models each need two uploads.
+
+Keep dense indices. Aligned sparse pairs of uint32 slot and int32 sample, including 8-byte channel ranges and 16-byte row alignment, took 309,536 bytes versus 364,800 dense. They saved 55,264 bytes but required filling and scattering into the same dense GPU layout. In a CPU microbenchmark (13 batches of 40 copies), median expansion took 15.03 µs for all models versus 3.87 µs for a direct copy. The shader and mixing cost stay independent of the disk codec.
+
+The probe compared 1,532,672 displacements against the source mapping, including meshlet padding. It covered neutral, individual and combined layers, transitions and extreme weights. The maximum error was zero against a 0.0001 cm tolerance for all positions including lips, eyelids and seams. To check motion, record `DIA_Addon_Xardas_Hello_14_00` on Xardas with audio loopback at 48 kHz, trigger `R_EYESBLINK` after the line and fire two arrows with `ItRw_Bow_L_01`. Compare the speech clock and mouth inputs at 30 Hz, allow at most one frame of timing difference and check the return to rest.
+
 ### Transition and rollback
 
 Use an explicit compatible base or fingerprint for offline reads. Existing v2 data can lack the importer field. An automatic preparation from the originals with this converter needs a matching importer field and may create a new fingerprint on the first run. Use a separate cache for migration, retain the previous base, tools and lock, and compare the [baseline](../reports/engine/2026-12-28-import-baseline/README.md) before publishing. To roll back, reselect the previous tools, cache and pin. Never edit stored digests to make a mismatch pass.
@@ -136,8 +236,130 @@ returned directory to bypass conversion. Omit the provider to disable import.
 - The script check covers the prior-conversation gate, three responses, 16 direct output calls
   and 12 combinations of task state, elapsed days and item availability. It extracts direct effects
   from the stock handlers. It does not execute the game, simulate combat, apply log updates or
-  reproduce every branch. The completion report refers to this sample. Full installation coverage
-  belongs to [#2916](https://github.com/kaifaty/GothicAI/issues/2916).
+  reproduce every branch. The completion report refers to this sample. Use the separate [coverage audit](#gothic-i-coverage-audit) to inspect the rest of the installation.
+
+## Gothic I coverage audit
+
+Build the [same standalone importer](#gothic-i-old-camp-sample). The optional audit requires
+Python 3.9+ and the Russian Steam Classic profile. Use a new directory outside the installation,
+the package cache and the source tree. Keep it private, including its logs.
+
+```sh
+set -e
+python3 -I converters/gothic1/full.py import build/gothic1/gothic1-import "$INSTALL" "$AUDIT" || test "$?" = 2
+python3 -I converters/gothic1/full.py check "$AUDIT"
+python3 -I converters/gothic1/full.py select "$AUDIT" "$KEY"
+```
+
+Import first verifies the pinned sample, then scans the runtime VDF winners and loose work tree
+without mods. It writes the SDK payloads and a private index under `base/`. The diagnostic
+exit is 2 with `ready=false` and an `audit.json`. Errors can leave a partial directory. Retry
+in a new one. There is no root package manifest, cache update or change to the sample provider.
+Omit the audit command to disable it.
+
+The Classic reader accepts an idle dialogue camera preset in save layout only under the
+dedicated preset name. It rejects active playback and save archives in the world reader.
+It decodes version-zero lens flares and checks placement references by index and name.
+The [index mapping](../sdk/content/mapping.md#gothic-i-diagnostic-index) describes
+fallbacks, source locations and non-game inputs. Built-in global effects keep their
+operation names. Particle references require matching particle definitions.
+
+The import and offline check print `missingBindings` with request and distinct-name
+counts per extension and waypoint group. `worldStartup` follows direct calls from
+the imported worlds' startup functions, including guarded calls. Routine requests
+are counted separately. `outsideStartupGraph` does not prove that code is unused.
+An interrupted script pass can leave a loss with an unknown source. The private
+audit retains each occurrence even if the same name is requested several times.
+
+A missing NPC spawn point can link to a single verified destination in the same
+world when every routine entry agrees. The importer also recognizes a literal
+routine assignment followed by simple inventory setup. It rejects uncertain item
+constructors and equipment changes that could run equip or unequip callbacks. The original
+spawn argument stays in the event. The offline check verifies the destination's
+world, type and link.
+
+Copy the output, checker scripts and SDK validator to repeat the last two commands offline.
+Check reads every payload, compares its SHA-256 with the inventory and retries the three
+sample queries. Success means the diagnostics are reproducible. It does not certify completeness.
+Compare the `graph` fields of independent imports for identical keys, kinds and ordered links.
+
+Use a key from `base/catalog.jsonl` for `select`. Items follow model, material and texture
+links. Clips follow a checksum and track-compatible hierarchy and their own events. Quest
+states follow their writers, owning dialogues, conditions, response handlers, direct helper
+references, actors, items and voiced lines. Other dialogues of an actor and the internals of
+shared helpers are outside this projection. The returned records keep their original links and
+paths relative to `base/`. Shared files can contain additional records. See the
+[coverage and limitations](../reports/engine/2026-12-30-gothic1-coverage/README.md).
+
+### Missing resource consumers
+
+Run this optional command on a private audit with the standalone executable.
+Write the result outside the audit directory. It contains original identifiers.
+
+```sh
+python3 -I converters/gothic1/full.py usage build/gothic1/gothic1-import "$AUDIT" > "$AUDIT.usage.json"
+```
+
+The command verifies the inventory first. It accepts the pinned Classic game and
+sound program records. The SDK VM executes four lock outcomes and reads a quest
+document twice through the item's state callback. A synthetic hero supplies the
+actor context. Document rendering, journal updates, screen output and spawns
+are stubbed. Sound playback is intercepted at the script boundary. A second VM
+runs the requested sound constructors to recover the actual filenames.
+
+- `cases` lists all intercepted sound requests, including available files.
+- `files` groups the audit's missing script resources by filename and keeps their
+  source definitions. `calls` records a VM request for the matching symbol and file.
+- `references` covers direct catalog links, animation sound events, literal effect
+  sounds, placed sources, pickups, particles and candidate zone themes. A
+  `variantOf` entry is a conditional lookup. Follow consecutive numbered
+  definitions even when an earlier definition names a missing WAV. Stop at a
+  gap in the definitions. Ground material selection and dynamic names are
+  outside this pass.
+- `voiceTables` checks missing WAVs whose names match numbered SVM sound
+  definitions. For each voice it lists explicit NPC voice assignments, direct
+  speech table entries and how many entries link through output units to audio.
+  Each candidate records whether the suffix exists as a speech field, whether
+  the full symbol has an output unit and where speech helpers receive a matching
+  literal. Sites retain the original token including any dollar prefix. These
+  comparisons do not infer the speaker at a call site. The probe rejects inherited,
+  conditional or repeated assignments in the selected speech tables.
+
+An empty list means no evidence in these checks. The command does not run the game
+client, establish quest reachability, load the requested audio or change readiness.
+Omit `usage` to skip this step.
+
+### Classic client warnings
+
+The importer checks literal particle shape meshes as well as particle visuals.
+Reimport into a new directory to include these links and diagnostics. Older
+catalogs retain the assignments but may lack the corresponding losses.
+
+To compare a private Classic zSpy log with a verified audit of the same installation,
+run the following command. Keep the log and output outside the audit and Git.
+
+```sh
+python3 -I converters/gothic1/full.py client "$AUDIT" "$ZSPY_LOG" > "$AUDIT.client.json"
+```
+
+The command reads Windows-1251 logs and recognizes specific English Classic
+loader diagnostics. Each group lists one-based log line numbers.
+
+- `spawns` matches NPC and waypoint names to literal unresolved spawn sites.
+- `meshes` combines mesh and progressive mesh warnings for the same bare 3DS
+  name. Candidate sites are particle shapes and item visuals with a missing
+  MRM binding in that script.
+- `waves` and `models` record failed WAV and MDS loads. An unknown sound symbol
+  or a line mentioning a file does not establish a failed lookup.
+- `textures` and `music` record explicit substitutions of a default texture or
+  music segment. These four file lists retain all missing script bindings for
+  the filename. A warning can have no matching source.
+
+Repeated warnings do not identify which instruction ran. Verify log provenance
+and separate ordinary play, triggered events and direct console commands. A
+failed lookup during a direct command cannot establish that normal gameplay
+uses that resource. Other messages are ignored. A log without supported failures
+raises an error. This optional comparison never changes readiness.
 
 ## Standalone Gothic II package
 

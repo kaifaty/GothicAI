@@ -686,7 +686,10 @@ double needDecay(const Sim& sim, uint32_t npc, size_t k) {
     return base*(1.0+w.config.noise*spread);
     }
   const size_t i = size_t(npc)*needCount(w)+k;
-  const double base = w.npcDecay[i];
+  double base = w.npcDecay[i];
+  if(sim.satietyPercent>100 && k==w.socialIdx.needFood && npc<sim.s.energy.size() &&
+     sim.s.energy[npc].intake>=sim.portionKcal*Energy::Scale)
+    base *= 100.0/sim.satietyPercent;
   if(base==0.0 || w.config.noise==0.0)
     return base;
   const double u      = seedUnit(sim.seed,i);
@@ -706,6 +709,97 @@ double needLevel(const Sim& sim, uint32_t npc, size_t k) {
   const auto& s = sim.s;
   const size_t i = size_t(npc)*needCount(*sim.world)+k;
   return needLevelAt(s.needLevel[i],needRate(sim,npc,k),s.needSince[npc],s.now);
+  }
+
+void startEnergy(Sim& sim) {
+  if(!sim.s.energy.empty())
+    return; // resume a checkpoint
+  Energy initial;
+  initial.last = sim.s.now;
+  sim.s.energy.assign(sim.world->npcs.size(),initial);
+  }
+
+// Use the open needs segment, not the destination or the state that just replaced it.
+// At 1500 kcal/day one tenth of the basal rate is 5 units per second.
+void updateEnergy(Sim& sim, uint32_t npc) {
+  auto& s = sim.s;
+  const auto& w = *sim.world;
+  if(npc>=s.energy.size() || !w.npcNeeds[npc] || !w.npcs.person[npc])
+    return;
+  auto& e = s.energy[npc];
+  const Time dt = s.now-e.last;
+  e.last = s.now;
+  if(dt==0 || (s.flags[npc]&NeedInactive))
+    return;
+  const auto state = s.needState[npc];
+  const auto row = state==NoState ? NoState : w.stateRow[state];
+  const auto& idx = w.socialIdx;
+  const auto* act = sim.hearthKind==NoKind ? nullptr : chosenActivity(s,npc);
+  int ratio = 12; // quiet rest
+  if(s.flags[npc]&NeedMoving)
+    ratio = 32;
+  else if(row!=NoState && w.config.states.asleep[row])
+    ratio = 10;
+  else if(state<w.statePost.size() && w.statePost[state])
+    ratio = 14;
+  else if(act && act->kind==sim.hearthKind && act->begin>=0)
+    ratio = 21;
+  else if(state==w.forageState && state!=NoState)
+    ratio = 41;
+  else if(row!=NoState && idx.needWork<needCount(w) &&
+          w.config.states.fill[size_t(row)*needCount(w)+idx.needWork]>0)
+    ratio = state<idx.stateIsFoodProd.size() && idx.stateIsFoodProd[state] ? 41 : 22;
+
+  const Time rate = ratio*5;
+  const auto cost = dt*rate;
+  // Charge whole seconds in chronological order. Ignore the second straddling a
+  // boundary so extra observations cannot change the result.
+  const Time recovery = std::min(dt,std::max<Time>(0,e.reserve-2400*Energy::Scale)/rate);
+  const Time empty = std::max<Time>(0,dt-(e.reserve+rate-1)/rate);
+  e.depletionTicks = std::min(Energy::MaxTicks,std::max<Time>(0,e.depletionTicks-recovery)+4*empty);
+  e.spent += cost;
+  e.unmet += std::max<int64_t>(0,cost-e.reserve);
+  e.reserve = std::max<int64_t>(0,e.reserve-cost);
+  e.minimum = std::min(e.minimum,e.reserve);
+  e.maxGap = std::max(e.maxGap,s.now-(e.lastMeal<0 ? w.startTime() : e.lastMeal));
+  if(idx.needFood<needCount(w) && getNeedZone(s,needCount(w),npc,idx.needFood)>0)
+    e.lowSeconds += dt;
+  }
+
+// Village pack weights and sources are documented in docs/society-food-variety.md.
+int detail::productKcal(const Sim& sim,int index) {
+  if(!sim.productMeals)
+    return 0;
+  constexpr auto rye = [](int grams) { return grams*91/35; };
+  constexpr auto salami = [](int grams) { return grams*185/50; };
+  switch(index) {
+    case 0: return rye(500);
+    case 1: return salami(400);
+    case 2: return rye(250)+salami(150)+202+155; // 50 g cheddar and 250 ml milk
+    default: throw std::invalid_argument("unknown village food product");
+    }
+  }
+
+void consumeEnergy(Sim& sim, uint32_t npc, Time worked, Time span, int kcal) {
+  if(npc>=sim.s.energy.size())
+    return;
+  updateEnergy(sim,npc);
+  auto& e = sim.s.energy[npc];
+  const auto portion = sim.portionKcal*Energy::Scale;
+  const auto amount = kcal ? kcal*Energy::Scale : portion*worked/span;
+  if(kcal && !sim.consumedProducts.empty()) {
+    auto& products = sim.consumedProducts.at(npc);
+    ++products.count;
+    products.kcal += kcal;
+    }
+  // Close the old needs segment before the first full ration equivalent changes
+  // the decay rate. The meal's usual appetite adjustment opens the slower segment.
+  if(sim.satietyPercent>100 && e.intake<portion && e.intake+amount>=portion)
+    detail::adjustNeedLevel(sim,npc,sim.world->socialIdx.needFood,0.0);
+  e.intake += amount;
+  e.lastMeal = sim.s.now;
+  e.overflow += std::max<int64_t>(0,e.reserve+amount-Energy::Capacity);
+  e.reserve = std::min(Energy::Capacity,e.reserve+amount);
   }
 
 // --- Rules: routine only -----------------------------------------------------------------------------------
@@ -738,6 +832,8 @@ void crossingsWith(Sim& sim, uint32_t npc, std::span<const double> decay, double
   auto& s = sim.s;
   const auto& w = *sim.world;
   const size_t n = needCount(w);
+  if(!s.energy.empty())
+    updateEnergy(sim,npc);
   const bool asks = deciding(sim) && decides(sim,npc);
   const bool inactive = (s.flags[npc] & NeedInactive)!=0;
   const bool nMoving  = (s.flags[npc] & NeedMoving)!=0;
@@ -804,6 +900,8 @@ void segmentWith(Sim& sim, uint32_t npc, std::span<const double> decay, const do
   auto& s = sim.s;
   const auto& w = *sim.world;
   const size_t n = needCount(w);
+  if(!s.energy.empty())
+    updateEnergy(sim,npc);
   const bool walking = moving(s,npc);
   const size_t base = size_t(npc)*n;
   if(preLevels) {
@@ -1206,6 +1304,10 @@ void setState(Sim& sim, uint32_t npc, uint16_t state, ActivityReason reason, uin
                              : Time(s.stateStart[npc]);
   if(socialEnabled(sim) && prevState!=NoState && !moving(s,npc) && s.now>prevStart)
     socialOnNeedFilled(sim,npc,prevState,s.now-prevStart);
+  if(npc<s.energy.size()) {
+    updateEnergy(sim,npc);
+    s.energy[npc].workLevel = s.energy[npc].depletion();
+    }
   if(socialEnabled(sim))
     s.social.dutyFlags[npc] &= uint8_t(~DutyPaidMeal);
   s.state[npc]      = state;
@@ -1321,6 +1423,7 @@ void reset(Sim& sim, uint64_t seed) {
   sim.seed    = seed;
   sim.drained = 0;
   s.now       = w.startTime();
+  s.energy.clear();
   s.seq       = 0;
   s.queueSeq  = 0;
   s.processed = 0;
@@ -1518,7 +1621,8 @@ void restore(Sim& sim, const Snapshot& snapshot) {
     throw std::invalid_argument("society core: the snapshot is of another world");
   if(snapshot.configHash!=sim.world->config.resolvedHash ||
      snapshot.state.needSince.empty()!=sim.s.needSince.empty() ||
-     snapshot.state.mode.empty()!=sim.s.mode.empty())
+     snapshot.state.mode.empty()!=sim.s.mode.empty() ||
+     (!sim.s.mode.empty() && snapshot.state.lastDecisionAt.size()!=total))
     throw std::invalid_argument("society core: the snapshot is of a run with other needs or decisions");
   sim.s       = snapshot.state;
   rebuildGuestSlotIndex(sim.s,sim.world->npcs.size());
@@ -1556,6 +1660,7 @@ void syncActor(Sim& sim, uint32_t npc, const ActorSync& sync) {
     clearDecisionsForSync(sim,npc);
   socialClearForSync(sim,npc,sync.dead);
   const uint32_t prevPlace = s.place[npc];
+  updateEnergy(sim,npc);
   const bool     wasOff    = (s.flags[npc] & (Dead | Absent))!=0;
   const SimTime  prevEnd   = s.stateEnd[npc];
   if(w.config.social.strictEconomy && moving(s,npc) && npc<s.social.workLastTick.size())
@@ -1718,6 +1823,7 @@ Traveler exportTraveler(Sim& sim, uint32_t npc, uint32_t residentId) {
   s.stateEntry[npc] = NoEntry;
   s.stateEnd[npc]   = NeverSimTime;
   s.stateStart[npc] = toSimTime(s.now);
+  updateEnergy(sim,npc);
   s.flags[npc]      = uint8_t((s.needSince.empty() ? 0 : NeedInactive) | (npc<w.npcs.size() ? Absent : 0));
   socialOnPlaceChange(sim,npc,prevPlace,NoPoint);
   if(!s.needSince.empty()) {
@@ -1787,6 +1893,7 @@ uint32_t importTraveler(Sim& sim, const Traveler& traveler, uint32_t entryPoint,
       s.routineKind.push_back(NoKind);
       s.routineWait.push_back(0);
       s.forecastFor.push_back(NoSimTime);
+      s.lastDecisionAt.push_back(NoSimTime);
       }
     }
 

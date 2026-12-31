@@ -21,8 +21,8 @@ void lightsBvhRecords(Tempest::Device& device) {
     return;
     }
 
-  struct Light { float pos[3], range, color[3], cookie, sourceSize, nearLimit, padding[2]; }; // LightSource, scene.glsl
-  struct Node  {                                                                            // BVHNode, lights_common.glsl
+  using Light = TestLightSource;
+  struct Node { // BVHNode, lights_common.glsl
     float lmin[3]; uint32_t padd0;
     float lmax[3]; uint32_t ptrL;
     float rmin[3]; uint32_t padd1;
@@ -33,7 +33,7 @@ void lightsBvhRecords(Tempest::Device& device) {
   require(sizeof(uint32_t)==shaders.lightsBvh.sizeofBuffer(2, 1), "the test's BVHAlux follows bvh_build_common.glsl");
 
   const auto lamp = [](float x, float y, float z, float range, float r, float g, float b) {
-    return Light{{x,y,z}, range, {r,g,b}, 0, 6, 0, {}};
+    return Light{{x,y,z}, range, {r,g,b}, 0, 6, 0, 1, 0, range, {}};
     };
   const Light arrow[3] = { // a few cm apart: one key of the 1024^3 grid over these lamps' box (400 m wide)
     lamp(30020, 1010, 10020, 400, 1.0f, 0.60f, 0.2f),

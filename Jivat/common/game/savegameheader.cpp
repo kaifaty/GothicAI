@@ -108,8 +108,11 @@ SaveGameHeader SaveGameHeader::load(Serialize& fin,const NativeBaseCatalog::Prof
   SaveGameHeader header(fin);
   header.stockProgramMatches=matches;
   header.regionError=std::move(error);
-  if(region.frame)
-    header.world=region.other ? WorldRegions::neighbour(*region.frame).world : region.frame->world;
+  if(region.frame) {
+    header.addon=region.addon;
+    header.world=region.inAddon ? WorldRegions::addon().world :
+                 region.other ? WorldRegions::neighbour(*region.frame).world : region.frame->world;
+    }
   return header;
   }
 

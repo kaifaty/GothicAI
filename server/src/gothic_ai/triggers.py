@@ -19,9 +19,10 @@ load or a lost connection the code reads the counts (story_state).
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 from typing import Any
 
-from .chronicle import Chronicle
+from .chronicle import Chronicle, Fact
 from .game import GameLink
 from .gamedata import script_symbol
 from .gamedata.storygraph import Expr
@@ -118,6 +119,40 @@ def all_of(*exprs: Expr) -> Expr:
     return flat[0] if len(flat) == 1 else ["&&", *flat]
 
 
+def _can_index(chronicle: Any) -> bool:
+    return (
+        isinstance(chronicle, Chronicle)
+        and getattr(type(chronicle), "facts", None) is Chronicle.facts
+        and getattr(type(chronicle), "entries_since", None) is Chronicle.entries_since
+    )
+
+
+@dataclass
+class _TriggersIndex:
+    branch: str | None = None
+    seq: int = 0
+    max_count_by_id: dict[str, int] = field(default_factory=dict)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.max_count_by_id.clear()
+
+    def ingest(self, fact: Fact) -> None:
+        if fact.get("fact") != "triggered":
+            return
+        tid = fact.get("id")
+        if not isinstance(tid, str):
+            return
+        try:
+            count = int(fact.get("count", 0))
+        except (TypeError, ValueError, OverflowError):
+            return
+        prev = self.max_count_by_id.get(tid)
+        if prev is None or count > prev:
+            self.max_count_by_id[tid] = count
+
+
 class Triggers:
     """What the server does when a trigger fires: a fact of the chronicle, for the director and the npc's."""
 
@@ -125,6 +160,29 @@ class Triggers:
         self.link = link
         self.chronicle = chronicle
         link.listeners.append(self._on_message)
+
+    def _sync_index(self) -> _TriggersIndex | None:
+        if not _can_index(self.chronicle):
+            return None
+        idx = getattr(self, "_index", None)
+        if idx is None:
+            idx = self._index = _TriggersIndex()
+        if idx.branch != self.chronicle.branch:
+            idx.reset(self.chronicle.branch)
+        branch, head, entries = self.chronicle.entries_since(idx.seq)
+        if branch != idx.branch or head < idx.seq:
+            idx.reset(branch)
+            branch, head, entries = self.chronicle.entries_since(0)
+            idx.branch = branch
+        if entries:
+            try:
+                for _, fact in entries:
+                    idx.ingest(fact)
+            except BaseException:
+                idx.reset(None)
+                raise
+        idx.seq = head
+        return idx
 
     def _on_message(self, msg: GameMessage) -> None:
         if isinstance(msg, TriggerFired):
@@ -141,5 +199,7 @@ class Triggers:
     def fired(self, id: str) -> int:
         """How many times the trigger fired, as the branch's chronicle has it (the save has the truth)."""
         id = id.upper()
+        if (idx := self._sync_index()) is not None:
+            return idx.max_count_by_id.get(id, 0)
         counts = [int(f.get("count", 0)) for f in self.chronicle.facts("triggered") if f.get("id") == id]
         return max(counts, default=0)

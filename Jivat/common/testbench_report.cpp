@@ -540,6 +540,8 @@ void finish() {
   }
   bench.movables.movableFixtures.clear();
   bench.itemTable=ItemTable();
+  bench.getupRoom=GetupRoom();
+  bench.followCheck=FollowCheck();
   bench.itemWake.itemWakeTable.reset();bench.itemWake.itemWakeTableVisual.reset();
   if(ragdollPerf) {
     std::FILE* perf=std::fopen((outDir+"/ragdoll-performance.csv").c_str(),"w");
@@ -583,6 +585,7 @@ void finish() {
   if(auto c = Gothic::inst().camera()) {
     c->setMarvinMode(Camera::M_Normal);
     c->setNearClip(10);
+    c->setFarClip(0);
     }
   say("done");
   if(!keepRunning && !Resources::isHeadless())

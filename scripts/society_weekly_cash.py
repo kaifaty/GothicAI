@@ -15,12 +15,19 @@ BUDGET = ("shift_pay", "work_pay", "public_reward", "clearing")
 FLOWS = SALES + BUDGET + ("tax", "sales_tax", "shift_miss", "work_miss", "meals_bought", "cargo_sold",
                           "harvested", "cargo_spoiled")
 BALANCES = ("gold", "home_gold", "order_escrow", "treasury")
+PORT = ("port_advanced", "port_returned", "port_offset", "port_loss")
 SECONDS = ("critical_person_sec", "work_sec", "forage_sec", "covered_sec")
 # Wallet entries in SocialFlows::goldDelta. A zero net movement alone does not imply idle cash.
 IN = SALES + ("shift_pay", "work_pay", "public_reward", "reward_in", "job_coin_in", "home_gold_in",
               "help_gold_in", "theft_gold_in", "debt_in", "subsidy", "order_refund", "order_paid")
 OUT = ("tax", "goods_cost", "food_cost", "peer_cost", "reward_out", "job_coin_out", "home_gold_out",
        "help_gold_out", "theft_gold_out", "debt_out", "order_locked")
+
+
+def external_cash(row):
+    # Export revenue is gross. A written-off advance is already in the village.
+    return (int(row.get("export_revenue", 0)) + int(row.get("port_advanced", 0))
+            - int(row.get("port_returned", 0)) - int(row.get("port_offset", 0)))
 
 
 def net(row):
@@ -34,7 +41,8 @@ def report(folder):
         world = [{k: int(r[k]) for k in BALANCES + FLOWS + SECONDS +
                   ("day", "people", "food", "merchant_food", "home_food", "reserve_food", "poor_7d",
                    "order_locked", "order_paid", "order_refund")} | {
-                      "gini": float(r["gini"]), "export_revenue": int(r.get("export_revenue", 0))}
+                      "gini": float(r["gini"]), "export_revenue": int(r.get("export_revenue", 0)),
+                      **{k: int(r[k]) for k in PORT if k in r}}
                  for r in csv.DictReader(stream) if r["scope"] == "world"]
 
     with (folder / "society-residents.csv").open(newline="") as stream:
@@ -43,11 +51,14 @@ def report(folder):
             people = [{k: int(v) for k, v in r.items()} for r in group]
             if (index != day or row["day"] != day or row["people"] != 30 or
                     [r["npc"] for r in people] != list(range(30)) or
-                    sum(row[k] for k in BALANCES) != 10900 + row["export_revenue"] or
+                    sum(row[k] for k in BALANCES) != 10900 + external_cash(row) or
                     row["export_revenue"] != sum(r.get("export_revenue", 0) for r in people)):
                 raise ValueError(f"{folder}: inconsistent days, population or money on day {day}")
             for key in ("gold", "poor_7d", "critical_person_sec", "work_sec", "forage_sec", *FLOWS):
                 if row[key] != sum(r[key] for r in people):
+                    raise ValueError(f"{folder}: {key} mismatch on day {day}")
+            for key in PORT:
+                if row.get(key, 0) != sum(r.get(key, 0) for r in people):
                     raise ValueError(f"{folder}: {key} mismatch on day {day}")
             # Never sum resident home_gold. Partners see the same balance.
             if not day:
@@ -68,6 +79,9 @@ def report(folder):
             for r, p in zip(people, previous):
                 receipts = sum(r[k] - p[k] for k in IN)
                 expenses = sum(r[k] - p[k] for k in OUT)
+                if "port_advanced" in r:
+                    receipts += r["port_advanced"] - p["port_advanced"] - (r["port_offset"] - p["port_offset"])
+                    expenses += r["port_returned"] - p["port_returned"]
                 if r["gold"] - p["gold"] != receipts - expenses:
                     raise ValueError(f"{folder}: wallet mismatch on day {day} for NPC {r['npc']}")
                 # Funded wages offset job_coin_out with order_paid without touching the wallet.

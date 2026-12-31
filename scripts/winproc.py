@@ -20,6 +20,9 @@ PROCESS_TERMINATE = 0x0001
 PROCESS_SET_QUOTA = 0x0100
 SYNCHRONIZE = 0x00100000
 STILL_ACTIVE = 259
+ERROR_ACCESS_DENIED = 5
+SystemProcessInformation = 5
+STATUS_INFO_LENGTH_MISMATCH = 0xC0000004
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
 CREATE_SUSPENDED = 0x00000004
 JobObjectBasicAccountingInformation = 1
@@ -30,6 +33,9 @@ if os.name == "nt":
     _ntdll = ctypes.WinDLL("ntdll")
     _ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
     _ntdll.NtResumeProcess.restype = ctypes.c_long
+    _ntdll.NtQuerySystemInformation.argtypes = [
+        ctypes.c_int, ctypes.c_void_p, wintypes.ULONG, ctypes.POINTER(wintypes.ULONG)]
+    _ntdll.NtQuerySystemInformation.restype = ctypes.c_long
     _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     _k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     _k32.OpenProcess.restype = wintypes.HANDLE
@@ -111,6 +117,24 @@ class _JOBOBJECT_BASIC_ACCOUNTING_INFORMATION(ctypes.Structure):
         ("TotalProcesses", wintypes.DWORD),
         ("ActiveProcesses", wintypes.DWORD),
         ("TotalTerminatedProcesses", wintypes.DWORD),
+    ]
+
+
+class _SYSTEM_PROCESS_INFORMATION(ctypes.Structure):
+    """The head of a record; the threads and the image name follow it."""
+
+    _fields_ = [
+        ("NextEntryOffset", wintypes.ULONG),
+        ("NumberOfThreads", wintypes.ULONG),
+        ("Reserved", ctypes.c_byte * 24),
+        ("CreateTime", ctypes.c_longlong),
+        ("UserTime", ctypes.c_longlong),
+        ("KernelTime", ctypes.c_longlong),
+        ("ImageNameLength", wintypes.USHORT),
+        ("ImageNameMaximumLength", wintypes.USHORT),
+        ("ImageNameBuffer", ctypes.c_void_p),
+        ("BasePriority", wintypes.LONG),
+        ("UniqueProcessId", ctypes.c_void_p),
     ]
 
 
@@ -223,11 +247,41 @@ def _token_for_handle(handle) -> str | None:
     return f"{creation.dwHighDateTime:08x}{creation.dwLowDateTime:08x}"
 
 
+def _listed_creation_token(pid: int) -> str | None:
+    """The token from the system's process list, which needs no access to the process."""
+    size = 1 << 20
+    while True:
+        buffer = ctypes.create_string_buffer(size)
+        needed = wintypes.ULONG()
+        status = _ntdll.NtQuerySystemInformation(SystemProcessInformation, buffer, size,
+                                                 ctypes.byref(needed)) & 0xFFFFFFFF
+        if status != STATUS_INFO_LENGTH_MISMATCH:
+            break
+        size = max(size * 2, needed.value + (1 << 16))  # processes start between the calls
+    if status:
+        raise OSError(f"NtQuerySystemInformation failed: 0x{status:08x}")
+    offset = 0
+    while True:
+        record = _SYSTEM_PROCESS_INFORMATION.from_buffer(buffer, offset)
+        if (record.UniqueProcessId or 0) == pid:
+            # an exited process stays listed without threads while somebody holds its handle
+            return f"{record.CreateTime:016x}" if record.NumberOfThreads else None
+        if not record.NextEntryOffset:
+            return None
+        offset += record.NextEntryOffset
+
+
 def process_creation_token(pid: int) -> str | None:
-    """Return a stable creation token for a live process, or None if absent/exited."""
+    """Return a stable creation token for a live process, or None if absent/exited.
+
+    A client on the desktop runs without the administrators' rights and may not open
+    the processes of an SSH session.  Refused access does not mean that a process is gone.
+    """
     _require_windows()
     handle = _k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
     if not handle:
+        if ctypes.get_last_error() == ERROR_ACCESS_DENIED:
+            return _listed_creation_token(int(pid))
         return None
     try:
         code = wintypes.DWORD()
@@ -242,17 +296,7 @@ def process_alive(pid: int | None, token: str | None) -> bool:
     """True only for a live process with the exact creation token we recorded."""
     if os.name != "nt" or not pid or not token:
         return False
-    _require_windows()
-    handle = _k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
-    if not handle:
-        return False
-    try:
-        code = wintypes.DWORD()
-        if not _k32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != STILL_ACTIVE:
-            return False
-        return _token_for_handle(handle) == str(token)
-    finally:
-        _k32.CloseHandle(handle)
+    return process_creation_token(pid) == str(token)
 
 
 def terminate_process(pid: int | None, token: str | None, exit_code: int = 1) -> bool:

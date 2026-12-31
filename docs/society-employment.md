@@ -59,3 +59,28 @@ Use the accepted `current` as the matched control and report cumulative changes 
 Use the same six development seeds and both layouts, with 7/30/365-day cuts. If natural orders are too scarce, label the controlled demand test separately. Compare the same paid hours and feasible outside options. Record repeat hires after day two, completed and idle hours, time to replace, accepted lots per paid hour, cash margin, wage coverage of meals, displaced local sales, meals lost to export, spoilage and time to recovery. Follow workers, non-hired households, buyers and owners including free 1/26. Separate changes in worker mix from changes for the same worker.
 
 Require exact accounting, deterministic replay, no duplicate labor and no unpaid earned wages. Predeclare acceptable losses before each run. Reject gains that depend on unlimited demand or serious hunger displacement. Promote a rule only after showing who paid for the benefit and whether it survived the shock.
+
+## Retention decision for #2963
+
+[Matched orders and village results](society-village.md#retention-and-replacement-3166)
+give two different reasons to renew. A skilled worker completes a lot sooner.
+An available worker avoids a vacancy. An equally productive replacement who
+can start now removes both advantages. Track staffing gaps separately from
+skills when comparing reassignment and layoffs.
+
+For the next financed order horizon, subtract the best attainable alternative's
+expected cash margin from renewal margin at the base wage. Include a pause
+among the alternatives. Divide a positive difference by expected attended
+shifts for a per-shift premium ceiling. Check the cash balance before each
+opening and the worker's net alternative separately. Recompute if the premium
+changes attendance. Under limited demand compare fewer visits against shorter
+visits. Count savings once, through lower payroll or through actual extra sales.
+Keep past tuition out of the decision.
+
+## Local outside options
+
+The [vacancy experiment](society-village.md#local-employers-3167)
+separates access to a second employer from hearing about a distant opening.
+Check the residual order first. When a master fills the shelf, the owner
+can release the second wage. Skill transfers to the next farm, but the
+first farm has no reason to bid for another hour without further demand.

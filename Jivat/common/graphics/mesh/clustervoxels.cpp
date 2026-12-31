@@ -5,11 +5,14 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <limits>
-#include <map>
 #include <numeric>
 #include <stdexcept>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace ClusterVoxels {
 
@@ -22,6 +25,20 @@ float srgbToLinear(float c) {
   c = std::clamp(c, 0.f, 1.f);
   return (c <= 0.04045f) ? (c / 12.92f) : std::pow((c + 0.055f) / 1.055f, 2.4f);
   }
+
+} // namespace
+
+float srgbToLinearU8(uint8_t c) {
+  static const std::array<float, 256> lut = [] {
+    std::array<float, 256> table {};
+    for(uint32_t i = 0; i < 256u; ++i)
+      table[i] = srgbToLinear(float(i) / 255.f);
+    return table;
+    }();
+  return lut[c];
+  }
+
+namespace {
 
 float linearToSrgb(float c) {
   c = std::clamp(c, 0.f, 1.f);
@@ -184,9 +201,9 @@ std::array<float, 4> sampleTextureLinear(const TextureSample& tex, float u, floa
     const uint32_t wy = uint32_t(((y % h) + h) % h);
     const size_t off = (size_t(wy) * size_t(tex.width) + size_t(wx)) * 4u;
     return {
-      srgbToLinear(float(tex.rgba8[off + 0u]) / 255.f),
-      srgbToLinear(float(tex.rgba8[off + 1u]) / 255.f),
-      srgbToLinear(float(tex.rgba8[off + 2u]) / 255.f),
+      srgbToLinearU8(tex.rgba8[off + 0u]),
+      srgbToLinearU8(tex.rgba8[off + 1u]),
+      srgbToLinearU8(tex.rgba8[off + 2u]),
       float(tex.rgba8[off + 3u]) / 255.f,
       };
     };
@@ -213,6 +230,29 @@ struct Int3 {
     return z < o.z;
     }
   bool operator==(const Int3& o) const = default;
+  };
+
+struct Int3Hash {
+  size_t operator()(const Int3& k) const noexcept {
+    uint64_t h = uint64_t(uint32_t(k.x)) | (uint64_t(uint32_t(k.y)) << 32u);
+    h = (h ^ (h >> 30u)) * 0xbf58476d1ce4e5b9ull;
+    h ^= uint64_t(uint32_t(k.z)) | (uint64_t(k.region) << 32u);
+    h = (h ^ (h >> 27u)) * 0x94d049bb133111ebull;
+    h ^= h >> 31u;
+    return static_cast<size_t>(h);
+    }
+  };
+
+using ColKey = std::pair<int32_t, int32_t>;
+
+struct ColKeyHash {
+  size_t operator()(const ColKey& k) const noexcept {
+    uint64_t h = uint64_t(uint32_t(k.first)) | (uint64_t(uint32_t(k.second)) << 32u);
+    h = (h ^ (h >> 30u)) * 0xbf58476d1ce4e5b9ull;
+    h = (h ^ (h >> 27u)) * 0x94d049bb133111ebull;
+    h ^= h >> 31u;
+    return static_cast<size_t>(h);
+    }
   };
 
 int32_t floorDiv4(int32_t v) {
@@ -242,6 +282,12 @@ struct VoxelAccum {
   double boneWeight   = 0.0;
   };
 
+using VoxelGrid    = std::unordered_map<Int3, VoxelAccum, Int3Hash>;
+using BrickCellMap = std::unordered_map<Int3, std::array<const VoxelAccum*, 64>, Int3Hash>;
+using BrickMaskMap = std::unordered_map<Int3, uint64_t, Int3Hash>;
+template<class V>
+using ColMap       = std::unordered_map<ColKey, V, ColKeyHash>;
+
 double isotropicCov(const VoxelAccum& v) {
   return std::max({v.covX, v.covY, v.covZ});
   }
@@ -259,7 +305,7 @@ struct PorosityEval {
   float linearToneDiffPct = 0.f;
   };
 
-PorosityEval evaluateLevelQuality(const std::map<Int3, VoxelAccum>& continuousGrid,
+PorosityEval evaluateLevelQuality(const VoxelGrid& continuousGrid,
                                   std::span<const BuiltBrickEntry> bricks,
                                   double refLinearLumaMean) {
   PorosityEval res {};
@@ -267,11 +313,19 @@ PorosityEval evaluateLevelQuality(const std::map<Int3, VoxelAccum>& continuousGr
     return res;
 
   // Map 2D column coordinates (u, v) -> transmittance (1 - cov) for continuous vs binary hit flag.
-  std::map<std::pair<int32_t, int32_t>, double> contTrans[3];
-  std::map<std::pair<int32_t, int32_t>, uint8_t> binHit[3];
+  ColMap<double>  contTrans[3];
+  ColMap<uint8_t> binHit[3];
 
-  for(const auto& [coord, acc] : continuousGrid) {
-    const std::pair<int32_t, int32_t> k[3] = {
+  std::vector<std::pair<Int3, const VoxelAccum*>> sortedGrid;
+  sortedGrid.reserve(continuousGrid.size());
+  for(const auto& kv : continuousGrid)
+    sortedGrid.emplace_back(kv.first, &kv.second);
+  std::sort(sortedGrid.begin(), sortedGrid.end(),
+            [](const auto& a, const auto& b) { return a.first < b.first; });
+
+  for(const auto& [coord, accPtr] : sortedGrid) {
+    const VoxelAccum& acc = *accPtr;
+    const ColKey k[3] = {
       {coord.y, coord.z},
       {coord.x, coord.z},
       {coord.x, coord.y},
@@ -292,7 +346,7 @@ PorosityEval evaluateLevelQuality(const std::map<Int3, VoxelAccum>& continuousGr
     // Measure packed color as decoded in pagedPullVoxelAttr, not the original samples.
     std::array<float,3> base {};
     for(size_t ch=0; ch<3; ++ch)
-      base[ch] = srgbToLinear(float(brick.baseAlbedo[ch])/255.f);
+      base[ch] = srgbToLinearU8(brick.baseAlbedo[ch]);
     const float luma = std::max(linearLuma(base), 1e-4f);
     size_t rank = 0;
     for(uint32_t vIdx = 0; vIdx < VoxelsPerBrick; ++vIdx) {
@@ -323,9 +377,15 @@ PorosityEval evaluateLevelQuality(const std::map<Int3, VoxelAccum>& continuousGr
   for(size_t a = 0; a < 3; ++a) {
     if(contTrans[a].empty())
       continue;
+    std::vector<std::pair<ColKey, double>> sortedCols;
+    sortedCols.reserve(contTrans[a].size());
+    for(const auto& kv : contTrans[a])
+      sortedCols.push_back(kv);
+    std::sort(sortedCols.begin(), sortedCols.end(),
+              [](const auto& x, const auto& y) { return x.first < y.first; });
     double contCovSum = 0.0;
     double binCovSum  = 0.0;
-    for(const auto& [col, trans] : contTrans[a]) {
+    for(const auto& [col, trans] : sortedCols) {
       contCovSum += (1.0 - trans);
       if(binHit[a].contains(col))
         binCovSum += 1.0;
@@ -366,13 +426,13 @@ PorosityEval fitVisibleTone(std::span<BuiltBrickEntry> bricks, const FoliageProj
       }
     };
   using Ends = std::array<Surface,2>;
-  std::map<std::pair<int32_t,int32_t>,Ends> columns[3];
+  ColMap<Ends> columns[3];
   for(auto& entry : bricks) {
     auto& b = entry.brick;
     const auto& p = entry.brickCoord;
     std::array<float,3> rgb;
     for(size_t k=0; k<3; ++k)
-      rgb[k] = srgbToLinear(float(b.baseAlbedo[k])/255.f);
+      rgb[k] = srgbToLinearU8(b.baseAlbedo[k]);
     const double base = linearLuma(rgb);
     // Flat bricks otherwise round the entire delta range to zero. One unit
     // gives them the smallest representable adjustment without changing RGB.
@@ -419,13 +479,22 @@ PorosityEval fitVisibleTone(std::span<BuiltBrickEntry> bricks, const FoliageProj
       }
     }
 
+  std::vector<std::pair<ColKey, Ends>> sortedCols[3];
+  for(size_t d = 0; d < 3u; ++d) {
+    sortedCols[d].reserve(columns[d].size());
+    for(const auto& kv : columns[d])
+      sortedCols[d].push_back(kv);
+    std::sort(sortedCols[d].begin(), sortedCols[d].end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    }
+
   PorosityEval result;
   // Alternate the constraints since a corner can be visible in several views.
   // Diffuse rounding residuals along each view instead of brightening all tips.
   for(size_t pass=0; pass<=6; ++pass) {
     for(size_t view=0; view<6; ++view) {
       const size_t d = view/2, side = view%2;
-      const auto& cols = columns[d];
+      const auto& cols = sortedCols[d];
       const double size = double(cols.size());
       const double goal = ref.tone[view];
       if(cols.empty()) {
@@ -433,8 +502,8 @@ PorosityEval fitVisibleTone(std::span<BuiltBrickEntry> bricks, const FoliageProj
         continue;
         }
       double sum = 0;
-      for(const auto& [key,ends] : cols)
-        sum += ends[side].luma();
+      for(const auto& kv : cols)
+        sum += kv.second[side].luma();
       if(pass==6) {
         const double diff = std::fabs(size*faceArea-ref.area[d])/ref.box[d];
         result.maxAxisDiffPp = std::max(result.maxAxisDiffPp,float(100*diff));
@@ -444,8 +513,8 @@ PorosityEval fitVisibleTone(std::span<BuiltBrickEntry> bricks, const FoliageProj
         }
       const double change = goal-sum/size;
       double carry = 0;
-      for(const auto& [key,ends] : cols) {
-        const auto& s = ends[side];
+      for(const auto& kv : cols) {
+        const auto& s = kv.second[side];
         if(s.step==0)
           continue;
         const double desired = std::clamp(s.luma()+change+carry,0.,1.);
@@ -463,7 +532,7 @@ PorosityEval fitVisibleTone(std::span<BuiltBrickEntry> bricks, const FoliageProj
 
 // Independent bricks round in the same direction on thin shoots. Reconcile overlapping
 // projections across the whole crown before packing, starting with the least certain cells.
-void balanceCoverage(const std::map<Int3, VoxelAccum>& grid, std::map<Int3, uint64_t>& masks,
+void balanceCoverage(const VoxelGrid& grid, BrickMaskMap& masks,
                      const FoliageProjection::Reference* ref, const FoliageProjection& projection,
                      const ClusterLod::Point& origin, double edge) {
   struct Column {
@@ -476,10 +545,18 @@ void balanceCoverage(const std::map<Int3, VoxelAccum>& grid, std::map<Int3, uint
     uint64_t bit;
     double cost;
     };
-  std::map<std::pair<int32_t,int32_t>,Column> columns[3];
+  std::vector<std::pair<Int3, const VoxelAccum*>> sortedGrid;
+  sortedGrid.reserve(grid.size());
+  for(const auto& kv : grid)
+    sortedGrid.emplace_back(kv.first, &kv.second);
+  std::sort(sortedGrid.begin(), sortedGrid.end(),
+            [](const auto& a, const auto& b) { return a.first < b.first; });
+
+  ColMap<Column> columns[3];
   std::vector<Cell> cells;
-  cells.reserve(grid.size());
-  for(const auto& [p,v] : grid) {
+  cells.reserve(sortedGrid.size());
+  for(const auto& [p, vp] : sortedGrid) {
+    const VoxelAccum& v = *vp;
     const Int3 b = {floorDiv4(p.x), floorDiv4(p.y), floorDiv4(p.z), p.region};
     const auto bit = 1ull << ((p.x & 3) + 4*(p.y & 3) + 16*(p.z & 3));
     auto& mask = masks.at(b);
@@ -495,15 +572,21 @@ void balanceCoverage(const std::map<Int3, VoxelAccum>& grid, std::map<Int3, uint
     }
   double excess[3] = {};
   for(size_t a=0; a<3; ++a) {
+    std::vector<std::pair<ColKey, Column*>> sortedCols;
+    sortedCols.reserve(columns[a].size());
+    for(auto& kv : columns[a])
+      sortedCols.emplace_back(kv.first, &kv.second);
+    std::sort(sortedCols.begin(), sortedCols.end(),
+              [](const auto& x, const auto& y) { return x.first < y.first; });
     if(ref) {
       excess[a] = -ref->area[a]/(edge*edge);
-      for(auto& [key,col] : columns[a]) {
+      for(auto& [key,col] : sortedCols) {
         const auto [u,v] = key;
-        col.trans = 1.-projection.coverage(a,a==1 ? v : u,a==1 ? u : v,origin,edge);
+        col->trans = 1.-projection.coverage(a,a==1 ? v : u,a==1 ? u : v,origin,edge);
         }
       }
-    for(const auto& [key,col] : columns[a])
-      excess[a] += double(col.hits>0) - (ref ? 0. : 1.-col.trans);
+    for(const auto& kv : sortedCols)
+      excess[a] += double(kv.second->hits>0) - (ref ? 0. : 1.-kv.second->trans);
     }
   if(ref) {
     // Prefer opening columns that are truly empty in the original silhouette.
@@ -615,8 +698,10 @@ uint64_t chooseMask(const std::array<const VoxelAccum*, 64>& cells) {
 
 void buildBrickFromCellMap(const Int3& bCoord, const std::array<const VoxelAccum*, 64>& cells,
                            uint64_t bestMask, float baseRoughness, BuiltBrickEntry& out) {
-  std::map<uint32_t, double> ownerWeights;
-  std::map<uint16_t, double> boneWeights;
+  std::array<std::pair<uint32_t, double>, 64> ownerWeights {};
+  size_t ownerCount = 0u;
+  std::array<std::pair<uint16_t, double>, 64> boneWeights {};
+  size_t boneCount = 0u;
   double totalCovSum = 0.0;
 
   size_t numCells = 0;
@@ -628,9 +713,24 @@ void buildBrickFromCellMap(const Int3& bCoord, const std::array<const VoxelAccum
     sourceArea += acc->areaSum;
     sourceLight += 0.2126*acc->albedoLin[0] + 0.7152*acc->albedoLin[1] + 0.0722*acc->albedoLin[2];
     totalCovSum += isotropicCov(*acc);
-    ownerWeights[acc->ownerHint] += acc->areaSum;
-    if(acc->boneId != NoBone)
-      boneWeights[acc->boneId] += acc->boneWeight;
+    {
+      size_t idx = 0u;
+      while(idx < ownerCount && ownerWeights[idx].first != acc->ownerHint)
+        ++idx;
+      if(idx < ownerCount)
+        ownerWeights[idx].second += acc->areaSum;
+      else
+        ownerWeights[ownerCount++] = {acc->ownerHint, acc->areaSum};
+    }
+    if(acc->boneId != NoBone) {
+      size_t idx = 0u;
+      while(idx < boneCount && boneWeights[idx].first != acc->boneId)
+        ++idx;
+      if(idx < boneCount)
+        boneWeights[idx].second += acc->boneWeight;
+      else
+        boneWeights[boneCount++] = {acc->boneId, acc->boneWeight};
+      }
     }
   // Compute brick-level base albedo (linear average), normal + Toksvig roughness, openness, bone.
   double areaTotal = 0.0;
@@ -705,16 +805,18 @@ void buildBrickFromCellMap(const Int3& bCoord, const std::array<const VoxelAccum
   // Dominant owner group and dominant tree bone (deterministic tie-break by lowest id).
   uint32_t bestOwner = 0u;
   double   bestOwnerW = -1.0;
-  for(const auto& [gid, w] : ownerWeights) {
-    if(w > bestOwnerW) {
+  for(size_t i = 0u; i < ownerCount; ++i) {
+    const auto [gid, w] = ownerWeights[i];
+    if(w > bestOwnerW || (w == bestOwnerW && gid < bestOwner)) {
       bestOwnerW = w;
       bestOwner  = gid;
       }
     }
   uint16_t bestBone = NoBone;
   double   bestBoneW = 0.0;
-  for(const auto& [bid, w] : boneWeights) {
-    if(w > bestBoneW) {
+  for(size_t i = 0u; i < boneCount; ++i) {
+    const auto [bid, w] = boneWeights[i];
+    if(w > bestBoneW || (w == bestBoneW && bestBone != NoBone && bid < bestBone)) {
       bestBoneW = w;
       bestBone  = bid;
       }
@@ -749,11 +851,12 @@ void buildBrickFromCellMap(const Int3& bCoord, const std::array<const VoxelAccum
   }
 
 // Downsample continuous voxel grid 2x2x2 -> 1 using exact Beer-Lambert 3-axis optical composition.
-std::map<Int3, VoxelAccum> downsampleGrid2x(const std::map<Int3, VoxelAccum>& fine) {
+VoxelGrid downsampleGrid2x(const VoxelGrid& fine) {
   struct ParentCell {
     const VoxelAccum* ch[8] = {};
     };
-  std::map<Int3, ParentCell> grouped;
+  std::unordered_map<Int3, ParentCell, Int3Hash> grouped;
+  grouped.reserve(fine.size() / 2u + 1u);
   for(const auto& [c, acc] : fine) {
     const Int3 p {floorDiv2(c.x), floorDiv2(c.y), floorDiv2(c.z), c.region};
     const uint32_t dx = uint32_t(c.x - p.x * 2);
@@ -762,7 +865,8 @@ std::map<Int3, VoxelAccum> downsampleGrid2x(const std::map<Int3, VoxelAccum>& fi
     grouped[p].ch[dx | (dy << 1u) | (dz << 2u)] = &acc;
     }
 
-  std::map<Int3, VoxelAccum> coarse;
+  VoxelGrid coarse;
+  coarse.reserve(grouped.size());
   for(const auto& [pCoord, pc] : grouped) {
     VoxelAccum out {};
     auto getCov = [&](uint32_t dx, uint32_t dy, uint32_t dz, int axis) -> double {
@@ -784,7 +888,8 @@ std::map<Int3, VoxelAccum> downsampleGrid2x(const std::map<Int3, VoxelAccum>& fi
     out.covY = std::clamp(cy * 0.25, 0.0, 1.0);
     out.covZ = std::clamp(cz * 0.25, 0.0, 1.0);
 
-    std::map<uint16_t, double> boneW;
+    std::array<std::pair<uint16_t, double>, 8> boneW {};
+    size_t boneCount = 0u;
     for(const VoxelAccum* a : pc.ch) {
       if(!a) continue;
       out.areaSum     += a->areaSum;
@@ -806,11 +911,19 @@ std::map<Int3, VoxelAccum> downsampleGrid2x(const std::map<Int3, VoxelAccum>& fi
         out.ownerHint = a->ownerHint;
         out.ownerWeight = a->areaSum;
         }
-      if(a->boneId != NoBone)
-        boneW[a->boneId] += a->boneWeight;
+      if(a->boneId != NoBone) {
+        size_t idx = 0u;
+        while(idx < boneCount && boneW[idx].first != a->boneId)
+          ++idx;
+        if(idx < boneCount)
+          boneW[idx].second += a->boneWeight;
+        else
+          boneW[boneCount++] = {a->boneId, a->boneWeight};
+        }
       }
-    for(const auto& [bid, w] : boneW) {
-      if(w > out.boneWeight) {
+    for(size_t i = 0u; i < boneCount; ++i) {
+      const auto [bid, w] = boneW[i];
+      if(w > out.boneWeight || (w == out.boneWeight && out.boneId != NoBone && bid < out.boneId)) {
         out.boneWeight = w;
         out.boneId     = bid;
         }
@@ -846,39 +959,47 @@ void packBricksIntoClusters(std::vector<BuiltBrickEntry>& entries,
   if(entries.empty())
     return;
 
-  std::sort(entries.begin(), entries.end(), [&](const BuiltBrickEntry& a, const BuiltBrickEntry& b) {
-    const ClusterLod::Point pa = {
-      gridOriginCm[0] + (float(a.brickCoord.x) * 4.f + 2.f) * voxelSizeCm,
-      gridOriginCm[1] + (float(a.brickCoord.y) * 4.f + 2.f) * voxelSizeCm,
-      gridOriginCm[2] + (float(a.brickCoord.z) * 4.f + 2.f) * voxelSizeCm,
+  struct BrickSortKey {
+    uint32_t morton = 0u;
+    size_t   index  = 0u;
+    };
+  std::vector<BrickSortKey> order(entries.size());
+  for(size_t i = 0u; i < entries.size(); ++i) {
+    const auto& bc = entries[i].brickCoord;
+    const ClusterLod::Point p = {
+      gridOriginCm[0] + (float(bc.x) * 4.f + 2.f) * voxelSizeCm,
+      gridOriginCm[1] + (float(bc.y) * 4.f + 2.f) * voxelSizeCm,
+      gridOriginCm[2] + (float(bc.z) * 4.f + 2.f) * voxelSizeCm,
       };
-    const ClusterLod::Point pb = {
-      gridOriginCm[0] + (float(b.brickCoord.x) * 4.f + 2.f) * voxelSizeCm,
-      gridOriginCm[1] + (float(b.brickCoord.y) * 4.f + 2.f) * voxelSizeCm,
-      gridOriginCm[2] + (float(b.brickCoord.z) * 4.f + 2.f) * voxelSizeCm,
-      };
-    const uint32_t ma = morton3D(pa, meshBMin, meshBMax);
-    const uint32_t mb = morton3D(pb, meshBMin, meshBMax);
-    if(ma != mb) return ma < mb;
-    return a.brickCoord < b.brickCoord;
+    order[i] = {morton3D(p, meshBMin, meshBMax), i};
+    }
+  std::sort(order.begin(), order.end(), [&](const BrickSortKey& a, const BrickSortKey& b) {
+    if(a.morton != b.morton)
+      return a.morton < b.morton;
+    if(entries[a.index].brickCoord != entries[b.index].brickCoord)
+      return entries[a.index].brickCoord < entries[b.index].brickCoord;
+    return a.index < b.index;
     });
 
   size_t idx = 0;
-  while(idx < entries.size()) {
+  while(idx < order.size()) {
     std::vector<size_t> batch;
     batch.reserve(MaxBricksPerCluster);
-    int32_t minBx = entries[idx].brickCoord.x * 4;
-    int32_t minBy = entries[idx].brickCoord.y * 4;
-    int32_t minBz = entries[idx].brickCoord.z * 4;
+    const size_t firstIdx = order[idx].index;
+    int32_t minBx = entries[firstIdx].brickCoord.x * 4;
+    int32_t minBy = entries[firstIdx].brickCoord.y * 4;
+    int32_t minBz = entries[firstIdx].brickCoord.z * 4;
     int32_t maxBx = minBx;
     int32_t maxBy = minBy;
     int32_t maxBz = minBz;
-    batch.push_back(idx++);
+    batch.push_back(firstIdx);
+    ++idx;
 
-    while(idx < entries.size() && batch.size() < MaxBricksPerCluster) {
-      const int32_t vx = entries[idx].brickCoord.x * 4;
-      const int32_t vy = entries[idx].brickCoord.y * 4;
-      const int32_t vz = entries[idx].brickCoord.z * 4;
+    while(idx < order.size() && batch.size() < MaxBricksPerCluster) {
+      const size_t ei = order[idx].index;
+      const int32_t vx = entries[ei].brickCoord.x * 4;
+      const int32_t vy = entries[ei].brickCoord.y * 4;
+      const int32_t vz = entries[ei].brickCoord.z * 4;
       const int32_t nMinX = std::min(minBx, vx), nMaxX = std::max(maxBx, vx);
       const int32_t nMinY = std::min(minBy, vy), nMaxY = std::max(maxBy, vy);
       const int32_t nMinZ = std::min(minBz, vz), nMaxZ = std::max(maxBz, vz);
@@ -889,7 +1010,8 @@ void packBricksIntoClusters(std::vector<BuiltBrickEntry>& entries,
       minBx = nMinX; maxBx = nMaxX;
       minBy = nMinY; maxBy = nMaxY;
       minBz = nMinZ; maxBz = nMaxZ;
-      batch.push_back(idx++);
+      batch.push_back(ei);
+      ++idx;
       }
 
     VoxelCluster vc {};
@@ -1099,18 +1221,30 @@ BuildResult buildFoliageVoxels(const ClusterLod::Graph& graph, const BuildOption
       };
 
     // 2. Partition frontier foliage triangle clusters into Morton-ordered spatial transition groups G_v0_k.
-    std::sort(terminalClusters.begin(), terminalClusters.end(), [&](uint32_t a, uint32_t b) {
-      if(crownBake) {
-        const auto ka = crownBranch(config,a), kb = crownBranch(config,b);
-        if(ka!=kb) return ka<kb;
-        }
-      const uint32_t ma = morton3D(result.graph.clusters[a].bounds.center, meshBMin, meshBMax);
-      const uint32_t mb = morton3D(result.graph.clusters[b].bounds.center, meshBMin, meshBMax);
-      if(ma != mb) return ma < mb;
-      if(!config.shootIds.empty() && config.shootIds[a]!=config.shootIds[b])
-        return config.shootIds[a]<config.shootIds[b];
-      return a < b;
+    struct TerminalSortKey {
+      uint32_t branch     = 0u;
+      uint32_t morton     = 0u;
+      uint32_t shootId    = 0u;
+      uint32_t clusterIdx = 0u;
+      };
+    std::vector<TerminalSortKey> keys(terminalClusters.size());
+    for(size_t i = 0u; i < terminalClusters.size(); ++i) {
+      const uint32_t ci = terminalClusters[i];
+      keys[i] = {
+        crownBake ? crownBranch(config, ci) : 0u,
+        morton3D(result.graph.clusters[ci].bounds.center, meshBMin, meshBMax),
+        !config.shootIds.empty() ? config.shootIds[ci] : 0u,
+        ci,
+        };
+      }
+    std::sort(keys.begin(), keys.end(), [](const TerminalSortKey& a, const TerminalSortKey& b) {
+      if(a.branch != b.branch) return a.branch < b.branch;
+      if(a.morton != b.morton) return a.morton < b.morton;
+      if(a.shootId != b.shootId) return a.shootId < b.shootId;
+      return a.clusterIdx < b.clusterIdx;
       });
+    for(size_t i = 0u; i < keys.size(); ++i)
+      terminalClusters[i] = keys[i].clusterIdx;
 
     const uint32_t firstV0Group = uint32_t(result.graph.groups.size());
     std::vector<GroupCenter> v0Centers;
@@ -1150,7 +1284,7 @@ BuildResult buildFoliageVoxels(const ClusterLod::Graph& graph, const BuildOption
     const TextureSample* matTex = (mat < options.materialTextures.size() && !options.materialTextures[mat].rgba8.empty())
                                     ? &options.materialTextures[mat]
                                     : nullptr;
-    std::map<Int3, VoxelAccum> v0Grid;
+    VoxelGrid v0Grid;
     double l0AreaSum = 0.0;
     double l0LumaAreaSum = 0.0;
 
@@ -1227,9 +1361,9 @@ BuildResult buildFoliageVoxels(const ClusterLod::Graph& graph, const BuildOption
           if(matTex && matTex->vertexRgbIsWind) {
             linRgb = {1.f, 1.f, 1.f};
             } else {
-            linRgb[0] = srgbToLinear(float(rgba & 0xFFu) / 255.f);
-            linRgb[1] = srgbToLinear(float((rgba >> 8u) & 0xFFu) / 255.f);
-            linRgb[2] = srgbToLinear(float((rgba >> 16u) & 0xFFu) / 255.f);
+            linRgb[0] = srgbToLinearU8(uint8_t(rgba & 0xFFu));
+            linRgb[1] = srgbToLinearU8(uint8_t((rgba >> 8u) & 0xFFu));
+            linRgb[2] = srgbToLinearU8(uint8_t((rgba >> 16u) & 0xFFu));
             }
           alpha     = float((rgba >> 24u) & 0xFFu) / 255.f;
           };
@@ -1408,7 +1542,7 @@ BuildResult buildFoliageVoxels(const ClusterLod::Graph& graph, const BuildOption
     const double refLinearLuma = (l0AreaSum > 0.0) ? (l0LumaAreaSum / l0AreaSum) : 0.0;
 
     // 4. Build hierarchical voxel levels V0 .. V_{levelCount-1}.
-    std::map<Int3, VoxelAccum> curGrid = std::move(v0Grid);
+    VoxelGrid curGrid = std::move(v0Grid);
     std::vector<uint32_t> prevLevelClusterIndices;
 
     if(crownBake)
@@ -1421,7 +1555,8 @@ BuildResult buildFoliageVoxels(const ClusterLod::Graph& graph, const BuildOption
       const uint32_t clusterLevel = maxTriLevel + 1u + lvl;
 
       // Group voxels into 4x4x4 bricks.
-      std::map<Int3, std::array<const VoxelAccum*, 64>> brickCells;
+      BrickCellMap brickCells;
+      brickCells.reserve(curGrid.size() / 4u + 1u);
       for(const auto& [gc, acc] : curGrid) {
         const Int3 bc {floorDiv4(gc.x), floorDiv4(gc.y), floorDiv4(gc.z), gc.region};
         const uint32_t lx = uint32_t(gc.x - bc.x * 4);
@@ -1433,13 +1568,21 @@ BuildResult buildFoliageVoxels(const ClusterLod::Graph& graph, const BuildOption
       // Build binarized bricks and collect binary mask map for quality telemetry.
       std::vector<BuiltBrickEntry> levelBricks;
       levelBricks.reserve(brickCells.size());
-      std::map<Int3, uint64_t> binaryMasks;
+      BrickMaskMap binaryMasks;
+      binaryMasks.reserve(brickCells.size());
       for(const auto& [bc, cells] : brickCells)
         binaryMasks.emplace(bc, chooseMask(cells));
       const double faceArea = double(voxelSizeCm)*voxelSizeCm;
       balanceCoverage(curGrid, binaryMasks, ref, projection, gridOrigin, voxelSizeCm);
+      std::vector<Int3> sortedBricks;
+      sortedBricks.reserve(brickCells.size());
+      for(const auto& kv : brickCells)
+        sortedBricks.push_back(kv.first);
+      std::sort(sortedBricks.begin(), sortedBricks.end());
+
       uint32_t occupiedSum = 0u;
-      for(const auto& [bc, cells] : brickCells) {
+      for(const Int3& bc : sortedBricks) {
+        const auto& cells = brickCells.at(bc);
         auto mask = binaryMasks.at(bc);
         // The binary projection can discard the entire front layer of a
         // shoot. Keep additional samples where a partial surface is visible.
@@ -1479,12 +1622,14 @@ BuildResult buildFoliageVoxels(const ClusterLod::Graph& graph, const BuildOption
           byGroup[be.ownerGroup].push_back(std::move(be));
         } else {
         constexpr size_t stride = 8u;
-        std::sort(prevLevelClusterIndices.begin(), prevLevelClusterIndices.end(), [&](uint32_t a, uint32_t b) {
-          const uint32_t ma = morton3D(result.voxelClusters[a].bounds.center, meshBMin, meshBMax);
-          const uint32_t mb = morton3D(result.voxelClusters[b].bounds.center, meshBMin, meshBMax);
-          if(ma != mb) return ma < mb;
-          return a < b;
-          });
+        std::vector<std::pair<uint32_t, uint32_t>> keys(prevLevelClusterIndices.size());
+        for(size_t i = 0u; i < prevLevelClusterIndices.size(); ++i) {
+          const uint32_t ci = prevLevelClusterIndices[i];
+          keys[i] = {morton3D(result.voxelClusters[ci].bounds.center, meshBMin, meshBMax), ci};
+          }
+        std::sort(keys.begin(), keys.end());
+        for(size_t i = 0u; i < keys.size(); ++i)
+          prevLevelClusterIndices[i] = keys[i].second;
 
         std::vector<GroupCenter> parentGroupCenters;
         for(size_t start = 0; start < prevLevelClusterIndices.size(); start += stride) {

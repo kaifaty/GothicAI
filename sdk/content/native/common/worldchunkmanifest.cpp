@@ -38,7 +38,8 @@ const Json* find(const Json& object, const char* name) {
 
 std::string chunkPath(std::string file) {
   const std::filesystem::path rel(file);
-  if(rel.is_absolute() || rel.empty())
+  // On Windows a rooted path without a drive can replace the catalogue directory.
+  if(rel.has_root_path() || rel.empty() || file.find('\0')!=std::string::npos)
     fail("chunk path must be relative: " + file);
   for(const auto& part:rel)
     if(part=="..")
@@ -175,7 +176,10 @@ WorldCellManifest readWorldChunkManifest(const std::filesystem::path& dir) {
   m.source.world = jsonToString(member(s,"world"),"world");
   m.source.size  = uint64_t(jsonToInt(member(s,"size"),"size"));
   m.source.crc32 = uint32_t(jsonToInt(member(s,"crc32"),"crc32"));
-  m.chunkSize    = int32_t(jsonToInt(member(doc,"chunk_size_cm"),"chunk_size_cm"));
+  const auto chunkSize=jsonToInt(member(doc,"chunk_size_cm"),"chunk_size_cm");
+  if(chunkSize<=0 || chunkSize>INT32_MAX)
+    fail("chunk_size_cm outside positive 32-bit range");
+  m.chunkSize    = int32_t(chunkSize);
   m.triangles    = uint64_t(jsonToInt(member(doc,"triangles"),"triangles"));
   const auto& c  = member(doc,"chunks");
   if(!c.IsArray())

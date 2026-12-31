@@ -12,6 +12,7 @@
 #include <numeric>
 #include <set>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace ClusterLod {
 namespace {
@@ -112,6 +113,18 @@ Sphere mergeSpheres(std::span<const Sphere> spheres) {
   return {center, enclosingRadius(radius + 8 * std::numeric_limits<float>::epsilon() * std::max(1.0, radius))};
   }
 
+struct WedgeKeyHash {
+  size_t operator()(const std::array<uint32_t, 10>& key) const noexcept {
+    uint64_t h = 0x9e3779b97f4a7c15ull;
+    for(uint32_t word : key) {
+      h ^= word;
+      h *= 0xbf58476d1ce4e5b9ull;
+      h ^= h >> 30;
+      }
+    return static_cast<size_t>(h);
+    }
+  };
+
 class Builder {
   public:
     Builder(std::span<const Vertex> vertices, std::span<const Triangle> triangles,
@@ -133,6 +146,23 @@ class Builder {
     BuildStats* stats;
     CensusVariant variant;
     Profile profile;
+    std::vector<uint8_t> scratchGroupLocks;
+    std::vector<uint8_t> scratchPosLocks;
+    Indices scratchTouchedGroupLocks;
+    Indices scratchTouchedPosLocks;
+    mutable Indices scratchLockStamp;
+    mutable uint32_t scratchLockGen = 0;
+    Indices scratchChartStamp;
+    Indices scratchChartWedge;
+    uint32_t scratchChartGen = 0;
+    struct ChartSlot {
+      uint32_t stamp = 0;
+      uint32_t pos = 0;
+      uint32_t mat = 0;
+      uint32_t wedge = 0;
+      };
+    std::vector<ChartSlot> scratchMixedCharts;
+    uint32_t scratchMixedChartGen = 0;
 
     void clusterize(const Indices& indices, uint32_t level, uint32_t refinedGroup, Indices& output);
     void appendIndices(Indices& target, const Cluster& cluster, bool remapPositions) const;
@@ -179,7 +209,8 @@ Builder::Builder(std::span<const Vertex> vertices, std::span<const Triangle> tri
   Indices vertexWedge(vertices.size(), NoGroup);
   uint32_t foliageMaterial = NoGroup;
   indices.reserve(triangles.size() * 3);
-  std::map<std::array<uint32_t, 10>, uint32_t> unique;
+  std::unordered_map<std::array<uint32_t, 10>, uint32_t, WedgeKeyHash> unique;
+  unique.reserve(std::min(triangles.size() * 3, vertices.size()));
   for(const auto& triangle : triangles) {
     const uint32_t material = variant == CensusVariant::NoMaterials && !triangle.locked ? 0 : triangle.material;
     if(profile != Profile::World && !triangle.locked) {
@@ -414,13 +445,37 @@ SheetBoundary Builder::sheetBoundary(const Indices& indices) const {
   }
 
 bool Builder::retainsLocks(const Indices& original, const Indices& simplified, const std::vector<uint8_t>& locks) const {
-  std::set<uint32_t> required;
-  for(uint32_t wedge : original)
-    if(locks[wedge] & meshopt_SimplifyVertex_Lock)
-      required.insert(positions[wedge]);
-  for(uint32_t wedge : simplified)
-    required.erase(positions[wedge]);
-  return required.empty();
+  if(scratchLockStamp.size() < wedges.size())
+    scratchLockStamp.resize(wedges.size(), 0);
+  if(scratchLockGen == std::numeric_limits<uint32_t>::max()) {
+    std::fill(scratchLockStamp.begin(), scratchLockStamp.end(), uint32_t(0));
+    scratchLockGen = 1;
+    }
+  else {
+    ++scratchLockGen;
+    }
+
+  size_t remaining = 0;
+  for(uint32_t wedge : original) {
+    if(locks[wedge] & meshopt_SimplifyVertex_Lock) {
+      const uint32_t pos = positions[wedge];
+      if(scratchLockStamp[pos] != scratchLockGen) {
+        scratchLockStamp[pos] = scratchLockGen;
+        ++remaining;
+        }
+      }
+    }
+  if(remaining == 0)
+    return true;
+  for(uint32_t wedge : simplified) {
+    const uint32_t pos = positions[wedge];
+    if(scratchLockStamp[pos] == scratchLockGen) {
+      scratchLockStamp[pos] = 0;
+      if(--remaining == 0)
+        return true;
+      }
+    }
+  return false;
   }
 
 bool Builder::retainsPinnedEdges(const Indices& original, const Indices& simplified) const {
@@ -814,39 +869,138 @@ void Builder::finishGroup(const Indices& clusters, const std::vector<uint8_t>& l
   const auto material = wedges[original.front()].material;
   const bool mixed = std::ranges::any_of(original, [&](uint32_t id) { return wedges[id].material != material; });
   const auto contours = mixed ? materialContours(original, open) : MaterialContours{};
-  auto groupLocks = locks;
-  groupLocks.resize(wedges.size());
-  auto positionLocks = std::vector<uint8_t>(wedges.size());
+  if(scratchGroupLocks.size() < wedges.size())
+    scratchGroupLocks.resize(wedges.size(), 0);
+  if(scratchPosLocks.size() < wedges.size())
+    scratchPosLocks.resize(wedges.size(), 0);
+  struct ScratchLockGuard {
+    std::vector<uint8_t>& groupLocks;
+    std::vector<uint8_t>& posLocks;
+    const std::vector<uint8_t>& roundLocks;
+    Indices& touchedGroupLocks;
+    Indices& touchedPosLocks;
+
+    ScratchLockGuard(std::vector<uint8_t>& groupLocks, std::vector<uint8_t>& posLocks,
+                     const std::vector<uint8_t>& roundLocks,
+                     Indices& touchedGroupLocks, Indices& touchedPosLocks) noexcept
+      : groupLocks(groupLocks), posLocks(posLocks), roundLocks(roundLocks),
+        touchedGroupLocks(touchedGroupLocks), touchedPosLocks(touchedPosLocks) {}
+    ScratchLockGuard(const ScratchLockGuard&) = delete;
+    ScratchLockGuard& operator=(const ScratchLockGuard&) = delete;
+    ScratchLockGuard(ScratchLockGuard&&) = delete;
+    ScratchLockGuard& operator=(ScratchLockGuard&&) = delete;
+    ~ScratchLockGuard() noexcept {
+      for(uint32_t idx : touchedGroupLocks)
+        groupLocks[idx] = idx < roundLocks.size() ? roundLocks[idx] : uint8_t(0);
+      touchedGroupLocks.clear();
+      for(uint32_t idx : touchedPosLocks)
+        posLocks[idx] = 0;
+      touchedPosLocks.clear();
+      }
+    };
+  ScratchLockGuard lockGuard(scratchGroupLocks, scratchPosLocks, locks,
+                             scratchTouchedGroupLocks, scratchTouchedPosLocks);
+  const auto touchPosLock = [&](uint32_t idx, uint8_t mask) {
+    if(mask != 0 && (scratchPosLocks[idx] & mask) != mask) {
+      if(scratchPosLocks[idx] == 0)
+        scratchTouchedPosLocks.push_back(idx);
+      scratchPosLocks[idx] |= mask;
+      }
+    };
+  const auto touchGroupLock = [&](uint32_t idx, uint8_t mask) {
+    if((scratchGroupLocks[idx] & mask) != mask) {
+      scratchTouchedGroupLocks.push_back(idx);
+      scratchGroupLocks[idx] |= mask;
+      }
+    };
+
   if(keepOpen)
     for(const auto& [edge, state] : open)
       for(uint32_t position : edge)
-        positionLocks[position] = meshopt_SimplifyVertex_Lock;
+        touchPosLock(position, meshopt_SimplifyVertex_Lock);
 
   // Keep contour junctions. Degree-two bends can move along their own seam.
   for(const auto& [id, edges] : contours)
     for(const auto& [position, links] : contourPoints(edges))
       if(links.incoming != 1 || links.outgoing != 1)
-        positionLocks[position] = meshopt_SimplifyVertex_Lock;
+        touchPosLock(position, meshopt_SimplifyVertex_Lock);
   if(foliage)
     for(const auto& [position, links] : contourPoints(foliageOpen))
       if(links.incoming != 1 || links.outgoing != 1)
-        positionLocks[position] = meshopt_SimplifyVertex_Lock;
+        touchPosLock(position, meshopt_SimplifyVertex_Lock);
 
   // Preserve attribute splits within each material. Across materials, the
   // tag check pairs wedges without requiring the two charts to share attributes.
-  std::map<std::pair<uint32_t, uint32_t>, uint32_t> charts;
   if(variant != CensusVariant::NoAttributeSeams) {
-    for(uint32_t wedge : original) {
-      const auto [it, inserted] = charts.try_emplace({positions[wedge], materials[wedge]}, wedge);
-      if(!inserted && wedges[wedge].attributes != wedges[it->second].attributes)
-        positionLocks[positions[wedge]] |= foliage ? meshopt_SimplifyVertex_Lock : meshopt_SimplifyVertex_Protect;
+    const uint8_t lockFlag = foliage ? uint8_t(meshopt_SimplifyVertex_Lock) : uint8_t(meshopt_SimplifyVertex_Protect);
+    if(!mixed) {
+      if(scratchChartStamp.size() < wedges.size()) {
+        scratchChartStamp.resize(wedges.size(), 0);
+        scratchChartWedge.resize(wedges.size(), 0);
+        }
+      if(scratchChartGen == std::numeric_limits<uint32_t>::max()) {
+        std::fill(scratchChartStamp.begin(), scratchChartStamp.end(), uint32_t(0));
+        scratchChartGen = 1;
+        }
+      else {
+        ++scratchChartGen;
+        }
+      for(uint32_t wedge : original) {
+        const uint32_t pos = positions[wedge];
+        if(scratchChartStamp[pos] != scratchChartGen) {
+          scratchChartStamp[pos] = scratchChartGen;
+          scratchChartWedge[pos] = wedge;
+          }
+        else if(wedges[wedge].attributes != wedges[scratchChartWedge[pos]].attributes) {
+          touchPosLock(pos, lockFlag);
+          }
+        }
+      }
+    else {
+      const size_t minSlots = std::max<size_t>(16, original.size() * 2);
+      const size_t cap = std::bit_ceil(minSlots);
+      if(scratchMixedCharts.size() < cap)
+        scratchMixedCharts.resize(cap);
+      if(scratchMixedChartGen == std::numeric_limits<uint32_t>::max()) {
+        for(auto& slot : scratchMixedCharts)
+          slot.stamp = 0;
+        scratchMixedChartGen = 1;
+        }
+      else {
+        ++scratchMixedChartGen;
+        }
+      const size_t mask = scratchMixedCharts.size() - 1;
+      for(uint32_t wedge : original) {
+        const uint32_t pos = positions[wedge];
+        const uint32_t mat = materials[wedge];
+        uint64_t h = (uint64_t(pos) << 32) | uint64_t(mat);
+        h ^= h >> 30;
+        h *= 0xbf58476d1ce4e5b9ull;
+        h ^= h >> 27;
+        h *= 0x94d049bb133111ebull;
+        h ^= h >> 31;
+        size_t idx = static_cast<size_t>(h) & mask;
+        while(true) {
+          auto& slot = scratchMixedCharts[idx];
+          if(slot.stamp != scratchMixedChartGen) {
+            slot = {scratchMixedChartGen, pos, mat, wedge};
+            break;
+            }
+          if(slot.pos == pos && slot.mat == mat) {
+            if(wedges[wedge].attributes != wedges[slot.wedge].attributes)
+              touchPosLock(pos, lockFlag);
+            break;
+            }
+          idx = (idx + 1) & mask;
+          }
+        }
       }
     }
   for(uint32_t wedge : original)
-    groupLocks[wedge] |= positionLocks[positions[wedge]];
+    touchGroupLock(wedge, scratchPosLocks[positions[wedge]]);
   if(foliage)
     for(uint32_t wedge : original)
-      groupLocks[positions[wedge]] |= groupLocks[wedge];
+      touchGroupLock(positions[wedge], scratchGroupLocks[wedge]);
 
   Indices simplified(original.size());
   float error = 0, positionError = 0;
@@ -857,7 +1011,7 @@ void Builder::finishGroup(const Indices& clusters, const std::vector<uint8_t>& l
   simplified.resize(meshopt_simplifyWithAbsoluteAttributes(simplified.data(), original.data(), original.size(),
                       wedges.front().position.data(), wedges.size(), sizeof(Wedge),
                       wedges.front().attributes.data(), sizeof(Wedge), weights.data(), weights.size(),
-                      groupLocks.data(), mixed ? materials.data() : nullptr, (original.size() / 6) * 3,
+                      scratchGroupLocks.data(), mixed ? materials.data() : nullptr, (original.size() / 6) * 3,
                       options, &error, &positionError));
 
   StopReason stop = StopReason::Count;
@@ -873,9 +1027,9 @@ void Builder::finishGroup(const Indices& clusters, const std::vector<uint8_t>& l
     if(!std::isfinite(seamError))
       stop = StopReason::Material;
     else if(!retainsLocks(original, simplified, locks) ||
-            !retainsFoliageBoundary(original, simplified, foliageOpen, replacementOpen, groupLocks))
+            !retainsFoliageBoundary(original, simplified, foliageOpen, replacementOpen, scratchGroupLocks))
       stop = StopReason::Boundary;
-    else if(!dilateBorders(original, simplified, foliageOpen, replacementOpen, groupLocks,
+    else if(!dilateBorders(original, simplified, foliageOpen, replacementOpen, scratchGroupLocks,
                            std::max({error, positionError, seamError}), moves, dilation))
       stop = StopReason::Area;
     }
@@ -951,6 +1105,8 @@ Graph Builder::finish() {
   while(!live.empty()) {
     const auto partitions = partition();
     const auto locks = lockBoundary(partitions);
+    scratchGroupLocks = locks;
+    scratchPosLocks.assign(wedges.size(), 0);
     Indices pending;
     // Keep both simplification and boundary validation on the same round's locks.
     nextFixed = fixed;

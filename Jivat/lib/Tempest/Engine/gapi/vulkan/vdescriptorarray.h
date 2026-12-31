@@ -22,6 +22,8 @@ class VDescriptorArray : public AbstractGraphicsApi::DescArray {
     bool supportsBatchUpdates() const override { return true; }
     std::optional<size_t> update(AbstractGraphicsApi::Texture* const* tex, size_t count, bool initialize) override;
     std::optional<size_t> update(AbstractGraphicsApi::Buffer* const* buf, size_t count, bool initialize) override;
+    std::optional<size_t> updateSlots(const uint32_t* slots, AbstractGraphicsApi::Texture* const* tex, size_t count) override;
+    std::optional<size_t> updateSlots(const uint32_t* slots, AbstractGraphicsApi::Buffer* const* buf, size_t count) override;
     auto   set() const -> VkDescriptorSet { return dset; }
 
     NonUniqResId     nonUniqId = NonUniqResId::I_None;
@@ -31,8 +33,12 @@ class VDescriptorArray : public AbstractGraphicsApi::DescArray {
     void populate(VDevice &dev, AbstractGraphicsApi::Texture **tex, size_t cnt, uint32_t mipLevel, const Sampler *smp);
     void populate(VDevice &dev, AbstractGraphicsApi::Buffer  **buf, size_t cnt);
     template<class Resource, class Describe>
-    std::optional<size_t> updateSlots(std::vector<DSharedPtr<Resource*>>& retained, Resource* const* src,
-                                      bool initialize, VkDescriptorType type, Describe describe);
+    std::optional<size_t> writeSlots(std::vector<DSharedPtr<Resource*>>& retained, const uint32_t* slots,
+                                     Resource* const* src, size_t count, VkDescriptorType type, Describe describe);
+    template<class Resource>
+    std::optional<size_t> retain(std::vector<DSharedPtr<Resource*>>& retained, Resource* const* src);
+    std::optional<size_t> writeTextures(const uint32_t* slots, AbstractGraphicsApi::Texture* const* tex, size_t count);
+    std::optional<size_t> writeBuffers (const uint32_t* slots, AbstractGraphicsApi::Buffer*  const* buf, size_t count);
 
     VDevice&         dev;
     size_t           cnt  = 0;
