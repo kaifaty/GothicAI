@@ -281,6 +281,24 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="unaccounted sound"):
         audit_module["resource_usage"](tmp_path, rows, audio[1:], trace)
 
+    failures = audit_module["client_failures"]
+    rows["script:CAMP"] = row("rule", "script:CAMP", events=[
+        dict(pc=pc, call="WLD_INSERTNPC", args=[npc, '"POST"']) for pc, npc in
+        ((7, "GUARD"), (9, "GUARD"), (11, "TRADER"))])
+    rows["script:SPARK"] = row("effect", "script:SPARK", events=[
+        dict(pc=23, target="C_PARTICLEFX.SHPMESH_S", value='"Orb.3ds"')])
+    losses = [dict(kind="script_binding", source="script:CAMP", reason="unresolved waypoint: POST")] * 2
+    losses.append(dict(kind="script_binding", source="script:SPARK", reason="missing resource: ORB.MRM"))
+    warning = "-3- 00:01 Warn:  0 U: SPAWN: Spawnpoint POST not found. Npc GUARD cannot be spawned. .... <oSpawn.cpp,#1>"
+    mesh = "-3- 00:02 Warn:  0 D: z3d(zCMesh::Load): Could not load Mesh: orb.3DS .... <zMesh.cpp,#2>"
+    client = failures(rows, losses, [warning, "info POST", warning, mesh, mesh.replace("orb", "other")])
+    assert client["spawns"] == [dict(point="POST", npc="GUARD", lines=[1, 3],
+                                     sites=[dict(script="script:CAMP", pc=i) for i in (7, 9)])]
+    assert client["meshes"][0]["sites"] == [dict(script="script:SPARK", pc=23, resource="ORB.MRM")]
+    assert not client["meshes"][1]["sites"]
+    with pytest.raises(ValueError, match="no supported"):
+        failures(rows, losses, ["POST GUARD orb.3DS"])
+
     def keys(key):
         return {r["key"] for r in select(rows, key)}
 
