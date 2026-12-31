@@ -122,9 +122,6 @@ Renderer::Renderer() {
   sky.irradianceLut = device.image2d(TextureFormat::RGBA32F, 3,2);
 
   setupSettings();
-  shaders.startWarmup({hdrColorFormat(),zBufferFormat,sky.lutRGBFormat,motionFormat(),
-                       shadow.directLightPso,lights.directLightPso,
-                       settings.volumetricCloudsEnabled});
   }
 
 Renderer::~Renderer() {

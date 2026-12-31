@@ -821,6 +821,7 @@ class Renderer final {
     Tempest::CommandBuffer    asyncComputeCmd[ResourceTypes::MaxFramesInFlight];
 
     Shaders&                  shaders = Shaders::inst(false);
+    bool                      lightingWarmupStarted = false;
     BloodDecals               blood;
     WorldDecals               worldDecals;
   };

@@ -28,7 +28,7 @@ With `JIVAT_LOADPROBE=1`, search the game log for `[loadprobe-ready]`. The NPC t
 | Animation | Keep float32 samples and shared JCA1 blocks in the prepared profile | [Compact and ACL decoders](../2026-12-30-animation-codecs/README.md) missed the CPU gate. Both remain offline. |
 | Models and morphs | JSA2 contains JSR1 rigs, SKB1 skins and JMP1 morphs | The archive is a single deployment unit. This comparison cannot split its effects from JCA1. Retain source readers for catalog-only launches and loose overrides. |
 | Materials | Keep logical names and resolve DDS from the winning layer | [Material study](../2026-12-30-material-inputs/README.md) and the overlay swap below. Baking a physical path would break overrides. |
-| Shaders | Keep automatic per-device disk caching and lazy creation | [Pipeline warmup](../2026-12-31-pipeline-warmup/README.md) remains opt-in for [#3399](https://github.com/kaifaty/GothicAI/issues/3399). Check cold draws separately from repeated ones. |
+| Shaders | Keep per-device disk caching. Prepare three lighting variants in the background on Vulkan. | [#3399 follow-up](../2026-12-31-pipeline-warmup/README.md) covers the cold flight pause observed below. Other pipelines remain lazy. |
 | SDK games and mods | Use JSK1 and DDS for the declared distribution profile | Keep ordinary SDK packages for inputs outside its [limits](../../../docs/modding.md#prepared-game-and-mod-packages). |
 
 ## Installation
