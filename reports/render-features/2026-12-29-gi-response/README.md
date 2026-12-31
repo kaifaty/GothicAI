@@ -361,3 +361,36 @@ resources in the diagnostic build. For the next single-pass candidate,
 test nearest sampling of the packed depth while retaining the explicit
 class coordinate. Check parity with layer 2 in the room and game before
 comparing cost against A, C and M on a matched revision.
+
+## Packed nearest depth and explicit class (#3372)
+
+The new layer 1 matched M and layer 2 exactly at all 13,574,400 pixels in
+[11 room frames](packed-room.csv) and [nine game frames](packed-game.csv).
+K still differed from M at the same 879 game pixels as in #3415. The
+selective AO changed the baseline C in every frame. This tests the linear
+RGB output on one Windows RTX 3080. It does not measure frame cost.
+
+Layer 1 obtains both values from the same R32U AO texture. It samples
+depth with hardware nearest filtering at LOD 0 and clears the class bit
+before converting the word back to float. For the class it fetches the
+explicit integer texel as in K. The two lookups can address different
+texels. Layer 2 retains the separate R32F depth reference. Layers 3 and 4
+retain M and K. The diagnostic build still needs all reference resources.
+
+Apply [packed-study.patch](packed-study.patch) after depth-study.patch on
+the diagnostic sequence at `d429b1bf0`. Run the fixed red-side room at
+800×600 and the contact sequence at 1280×720 into packedD-room-gi and
+packedD-game-gi. Keep cacheD-room-gi and cacheD-game-gi from #3415. Run
+[packed_compare.py](packed_compare.py) with argument `room` and then
+`game` beside the readers. The script checks geometry in the room, shot
+names, clocks, pairwise RGB differences and the previous M/K difference
+locations. The peak column reports the largest absolute channel difference
+from M. Pair columns count pixels and same_locations counts the intersection
+of the current and previous M/K differences.
+
+For timing, start from single-pass K on the same revision and apply
+[packed-run.patch](packed-run.patch) after cache-run.patch. It keeps
+the nearest depth lookup and only requests the explicit class for a hit
+on a world receiver. Only patch application was checked for this build.
+Compare it with A, C and M in one exclusive reservation, including relight
+and forest. Repeat C to estimate spread.

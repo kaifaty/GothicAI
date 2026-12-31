@@ -1,0 +1,26 @@
+diff --git a/Jivat/shader/ssao/ssao.comp b/Jivat/shader/ssao/ssao.comp
+index 76dce388f..4831eaaf2 100644
+--- a/Jivat/shader/ssao/ssao.comp
++++ b/Jivat/shader/ssao/ssao.comp
+@@ -94,9 +94,9 @@ float occlusionOf(float h, float m) {
+   return hw+m>0.0 ? hw/(hw+m) : 0.0;
+   }
+
+-// 1 = M with integer depth fetch, 2 = K with hardware nearest depth.
++// 1 = packed nearest depth, 2 = R32F nearest depth. Both use the explicit class address.
+ bool cachedClass(uint mode) {
+-  return mode==2u || mode==4u;
++  return mode==1u || mode==2u || mode==4u;
+   }
+
+ ivec2 samplePixel(vec2 ndc) {
+@@ -139,7 +139,8 @@ void calcOcclussion(const vec3 pos0, const float f0, uint seed, uint step) {
+     ivec2 p = samplePixel(at1.xy);
+     uint bits = cachedClass(mode) ? texelFetch(aoCache,p,0).r : 0u;
+     float z = mode==4u ? uintBitsToFloat(bits & 0x7fffffffu) :
+-              mode==1u ? texelFetch(depthHalf,p,0).r : readSampleZ(at1.xy);
++              mode==1u ? uintBitsToFloat(textureLod(aoCache,at1.xy*0.5+vec2(0.5),0).r & 0x7fffffffu) :
++                         readSampleZ(at1.xy);
+     bool isHit = floor(z*32768.0+0.5) < floor(at1.z*32768.0);
+
+     float radius = sphereLen;
