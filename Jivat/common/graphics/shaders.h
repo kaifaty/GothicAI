@@ -187,8 +187,8 @@ class Shaders {
     Tempest::RenderPipeline  visSkinHw, visSkinHwMesh;
     Tempest::RenderPipeline  visDispHwRaster, visDispHwRasterMesh, visDispHwRasterMeshMp4;
     Tempest::RenderPipeline  visResolve, visResolveHist, visResolveSkinned, visResolveSkinnedHist;
-    Tempest::RenderPipeline  visResolveTileLight, visResolveTileHeavy, visResolveTileFoliage, visResolveTileLandscape, visResolveTileSurface, visResolveTileSkinned;
-    Tempest::RenderPipeline  visResolveTileLightHist, visResolveTileHeavyHist, visResolveTileFoliageHist, visResolveTileLandscapeHist, visResolveTileSurfaceHist, visResolveTileSkinnedHist;
+    Tempest::RenderPipeline  visResolveTileLight, visResolveTileHeavy, visResolveTileFoliage, visResolveTileLandscape, visResolveTileSurface, visResolveTileRelief, visResolveTileSkinned;
+    Tempest::RenderPipeline  visResolveTileLightHist, visResolveTileHeavyHist, visResolveTileFoliageHist, visResolveTileLandscapeHist, visResolveTileSurfaceHist, visResolveTileReliefHist, visResolveTileSkinnedHist;
     Tempest::ComputePipeline visibilityPassSh, visibilityPassHiZ, visibilityPassHiZCr;
     Tempest::ComputePipeline visibilityPassShOrd, visibilityPassHiZOrd, visibilityPassHiZCrOrd;
     Tempest::ComputePipeline visibilityPassHiZProbe, visibilityPassHiZProbeOrd;

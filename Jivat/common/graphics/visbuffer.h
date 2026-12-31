@@ -196,7 +196,7 @@ class VisBuffer final {
                         bool useBinned);
     void resetSkinned();
 
-    static constexpr uint32_t MaxTileBins = 6u;
+    static constexpr uint32_t MaxTileBins = 7u;
 
     uint32_t               width_                      = 0;
     uint32_t               height_                     = 0;
