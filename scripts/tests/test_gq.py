@@ -1221,6 +1221,8 @@ def test_dead_waiter_is_removed_but_detached_submit_is_preserved(gq, host, monke
     assert q.get(detached)["status"] == "queued"
     assert records(q)[-1]["id"] == dead
     assert records(q)[-1]["reason"] == "cancelled"
+    assert records(q)[-1]["cancel_by"]["why"] == "client gone"
+    assert records(q)[-1]["cancel_by"]["pid"] == os.getpid()
 
 
 def systemd_state(host, ident, **overrides):
