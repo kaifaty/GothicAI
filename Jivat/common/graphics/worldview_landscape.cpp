@@ -1,6 +1,8 @@
 #include "worldview.h"
 #include "worldview_internal.h"
 
+#include "frameprofile.h"
+
 #include "asset/worldmesh.h"
 #include "graphics/foliageauto.h"
 #include "graphics/forestfield.h"
@@ -156,6 +158,7 @@ void WorldView::LandscapeStreaming::releaseChunk(size_t i, bool immediateSeamCom
   chunk.queuedRelease = false;
   if(!chunk.gpu)
     return;
+  FrameProfile::Scope timing(FrameProfile::Zone::LandRelease);
   const auto id = residency.table().entries[i].id;
   chunk.gpu.reset();
   residency.recordRelease();
@@ -435,6 +438,7 @@ std::unique_ptr<WorldView::LandscapeStreaming::PackedChunk> WorldView::Landscape
   }
 
 void WorldView::LandscapeStreaming::publish(size_t i, const PackedChunk& packed, bool immediateSeamCommit) {
+  FrameProfile::Scope timing(FrameProfile::Zone::LandPublish);
   const auto t=ChunkResidency::Clock::now();
   const auto id=residency.table().entries[i].id;
   const Vec3 texturePosition((float(id.x)+0.5f)*ChunkId::Size,0,(float(id.z)+0.5f)*ChunkId::Size);
@@ -463,6 +467,7 @@ void WorldView::LandscapeStreaming::publish(size_t i, const PackedChunk& packed,
   }
 
 void WorldView::LandscapeStreaming::publishTile(size_t ti, const LandscapeFarTiles::PackedTile& packed) {
+  FrameProfile::Scope timing(FrameProfile::Zone::LandPublish);
   const auto t = ChunkResidency::Clock::now();
   const auto& m = farTiles->meta(ti);
   const auto seamId = LandscapeFarTiles::seamChunkId(m.tileX,m.tileZ);
@@ -473,6 +478,7 @@ void WorldView::LandscapeStreaming::publishTile(size_t ti, const LandscapeFarTil
                                          translated ? nullptr : &view.landscapeSeams,&seamId,
                                          &packed.seams,false);
   tile.meshlets = packed.mesh->meshletBounds.size();
+  timing.finish(); // Replaced chunks have their own release scope.
   for(const uint32_t c : farTiles->cellsOf(ti)) {
     {
     std::lock_guard guard(mutex);

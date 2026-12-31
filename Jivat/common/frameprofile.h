@@ -53,6 +53,7 @@ enum class Zone : size_t {
   FallsUpload, FallsWake, ShoreMap, RiverMap, NpcFaces,
   RecordJoin, LandscapeUpdate, PipePrepare, PipeSubmit, PipePresent,
   WaterSetup, WaterRecord, WaterContacts, WaterPrepare, WaterVisual, WaterFoam, WaterBasins, WaterImpactJobs,
+  LandPublish, LandRelease, VobPublish, VobRelease,
   Count
   };
 enum class Amount : size_t { PaletteCalls, PaletteBytes, IdenticalCalls, IdenticalBytes,

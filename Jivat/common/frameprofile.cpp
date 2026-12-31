@@ -42,7 +42,8 @@ const char* names[]={"tick","finish_step","camera","observations","bench","fence
   "falls_skin","falls_wait","falls_miss","falls_discard","falls_allocate",
   "falls_upload","falls_wake","shore_map","river_map","npc_faces",
   "record_join","landscape_update","pipe_prepare","pipe_submit","pipe_present",
-  "water_setup","water_record","water_contacts","water_prepare","water_visual","water_foam","water_basins","water_impact_jobs"};
+  "water_setup","water_record","water_contacts","water_prepare","water_visual","water_foam","water_basins","water_impact_jobs",
+  "land_publish","land_release","vob_publish","vob_release"};
 static_assert(sizeof(names)/sizeof(names[0])==Zones,"FrameProfile::Zone names mismatch");
 const char* amountNames[Amounts]={"palette_calls","palette_bytes","identical_calls","identical_bytes",
   "patch_calls","patch_bytes","patch_blocks","grow_bytes","upload_execution_bytes","draw_calls","dispatch_calls",

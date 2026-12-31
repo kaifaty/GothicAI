@@ -185,6 +185,15 @@ and restored ownership and transforms with `gothic-worlddata-contract`.
 
 Check `prefetch_reads` and `prefetch_hits` in the physics window probe. Hits include in-flight reads. Run `gothic-worldcollision-chunks-contract --d4`, `gothic-chunkresidency-contract`, `gothic-world-npccells-contract` and `sdk-region-seam`.
 
+## Streaming resource timings
+
+Use a frame-profile build and [the Khorinis route](../scripts/bench/streaming-physics-khorinis.bench). Set `JIVAT_FRAME_PROFILE` to an output CSV and enable `JIVAT_LOADPROBE=1` for the terrain counters. Leave the profiler unset to disable capture. Keep ordinary running separate from the forced 20 m/s route.
+
+- [Landscape cells and tiles](../Jivat/common/graphics/worldview_landscape.cpp) use `land_publish_ns` and `land_release_ns`. A tile replacement ends publication before releasing the old cells.
+- [Visual cells](../Jivat/common/graphics/worldview_visuals.cpp) use `vob_publish_ns` and `vob_release_ns`. These CPU intervals include resumable work and batch activation. A call may process multiple objects or yield before creating one. Count completed objects with `streaming.csv`.
+- `recycle_ns` covers the frame's CPU cleanup after the fence, including unrelated objects. A release can defer destruction. `fence_poll_ns` measures polling separately.
+- For a separate diagnostic capture, enable `JIVAT_GPU_PASSES=1` and `JIVAT_GLOBALS_PROFILE_MARKERS=1`. Inspect valid `Globals-*` intervals in the [GPU profile](performance.md). These cover scene-wide GPU updates. They can overlap and include updates unrelated to streaming. GPU frame time requires `gpu_done=1`. There is no dedicated GPU pass for destroying a resource.
+
 ## Component range reads
 
 [ComponentStream](../Jivat/common/world/componentstream.cpp) shares a single decoded
@@ -280,6 +289,38 @@ Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
 ## Plan and log
+
+2027-01-01 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) measured [resource timings](#streaming-resource-timings) on Windows with an RTX 3080, Vulkan at 800×600, four physics threads, automatic NPC tiers, sound, music and external AI off. Use the linked route with seed 73030. Each process loaded Khorinis once with both neighbouring regions. A dedicated reservation required 12 consecutive three-second probes below 6% CPU and either below 10% GPU or P8 at up to 25 W, with no competing game or build. Discarded the first run at 24.03% background CPU. The next two peaked at 7.16% and 7.47% against a 10% cutoff.
+
+Times in ms, one column per accepted ordinary capture. Frame intervals use consecutive submitted frame starts within a segment. CPU cell statistics include only frames with calls to the specified operation, summed per frame. GPU times cover the graphics queue.
+
+| Metric | Run 1 | Run 2 |
+|---|---:|---:|
+| Running, frame p95 / p99 | 8.30 / 8.70 | 6.11 / 6.57 |
+| Running, cell CPU p95 (9 frames each) | 0.191 | 0.157 |
+| Running, GPU p95 | 4.18 | 4.12 |
+| Forced, frame p95 / p99 | 8.33 / 9.01 | 7.96 / 8.83 |
+| Forced, terrain publish CPU p95 (27 frames each) | 2.417 | 2.423 |
+| Forced, terrain release CPU p95 (12 frames each) | 0.319 | 0.311 |
+| Forced, visual publish CPU p95 (12 frames each) | 0.190 | 0.187 |
+| Forced, visual release CPU p95 (57 / 55 frames) | 0.220 | 0.213 |
+| Forced, recycle CPU p95 / max, all frames | 0.0008 / 2.685 | 0.0009 / 2.363 |
+| Forced, GPU p95 with / without cell work | 6.70 / 4.44 | 6.68 / 4.64 |
+
+Both runs released one terrain cell and 154 visuals while running, then published 89 terrain cells and released 87 cells and 1,240 visuals at 20 m/s. Neither segment recorded new visual creations, pending visuals or missing near visuals. Visual publication therefore measures processing already warm cells. Peak retired page storage reached 4,113,408 bytes on the forced route. Peak process working sets were 1,357 and 1,348 MiB. Both final physics probes reported 482 prefetch reads, 289 hits, one cancellation and zero stalls. The two repositionings and settlement periods are outside the timed segments.
+
+The separate GPU marker capture peaked at 8.97% background CPU. Join valid GPU samples to the forced segment by `attempt`, grouping by the four nonzero CPU call counts. Each row gives p95 in ms, except for the two release-only terrain frames where it gives maxima. The graphics column includes rendering the whole scene. The sample groups differ in view and workload, so their differences cannot isolate driver retirement cost.
+
+| Cell work | Frames | Graphics | Clusters | Instances | Draw commands | Buckets |
+|---|---:|---:|---:|---:|---:|---:|
+| Terrain publish | 17 | 7.405 | 0.026 | 0.035 | 0.005 | 0.016 |
+| Terrain publish and release | 10 | 6.108 | 0.022 | 0.033 | 0.004 | 0.030 |
+| Terrain release, max | 2 | 4.734 | 0.001 | 0.027 | 0.000 | 0.016 |
+| Visual publish | 12 | 4.313 | <0.001 | 0.039 | 0.001 | 0.001 |
+| Visual release | 56 | 5.652 | 0.001 | 0.043 | 0.001 | 0.017 |
+| None | 5,600 | 4.700 | 0.001 | 0.042 | 0.001 | 0.001 |
+
+Both ordinary runs completed the same 634.61 m forced route. Their longest submitted frame intervals (27.76 and 43.16 ms) included 23.75 and 39.25 ms in `animation_npc_pass`. The diagnostic run reproduced this pattern (21.49 of 24.67 ms). The longest running intervals included 7.98 and 8.31 ms in the bench itself. Next, separate NPC worker execution from waiting at the animation join and recheck terrain publication against the same route. These samples cover warm traversal and leave cold visual creation and isolated device memory retirement unmeasured.
 
 2026-12-31 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) tested [queue progress](#component-range-reads) and shared terrain under repeated player joins and departures. Saturating each frame with near work previously left both far callbacks at zero after 40 passes. With rotation the same 40 passes served the far cell three times and the release twice, with 40 collision and 40 near calls. Adding an asynchronous listener took one read and reached publication. Both callbacks got two turns in 48 passes.
 

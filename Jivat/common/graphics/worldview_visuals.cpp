@@ -1,6 +1,8 @@
 #include "worldview.h"
 #include "worldview_internal.h"
 
+#include "frameprofile.h"
+
 #include "componentqueue.h"
 #include "graphics/streamedvisual.h"
 #include "loadprobe.h"
@@ -101,6 +103,7 @@ bool WorldView::VisualStreaming::publishCell(Key id, Queue::Time deadline) {
   // placements only, and include activation in the publication timer.
   auto& chunk=chunks.at(id);
   const bool hiding=chunk.state==ChunkResidency::State::Outside;
+  FrameProfile::Scope timing(hiding ? FrameProfile::Zone::VobRelease : FrameProfile::Zone::VobPublish);
   if((hiding ? chunk.keepModels : deadline==Queue::Time::max()) &&
      id.component && chunk.size()-chunk.cursor>=2) {
     VisualObjects::StaticBatch batch(visuals,chunk.size()-chunk.cursor);
