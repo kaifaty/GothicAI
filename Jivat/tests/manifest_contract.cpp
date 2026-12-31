@@ -1,11 +1,81 @@
 #include "modkit/manifest.h"
+#include "modkit/modversion.h"
+
+#include <rapidjson/document.h>
+#include <rapidjson/stringbuffer.h>
+#include <rapidjson/writer.h>
 
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <set>
 
 using namespace modkit;
+
+namespace {
+
+// The launcher repeats these rules in Python. launcher/core/tests/test_mods.py reads the same file.
+int checkSharedRules() {
+  std::ifstream in(std::filesystem::path(MODKIT_REPO_ROOT) / "Jivat/tests/mod_rules.json", std::ios::binary);
+  const std::string json{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+  rapidjson::Document rules;
+  rules.Parse(json.data(), json.size());
+  if(rules.HasParseError() || !rules.IsObject()) {
+    std::cerr << "Cannot read mod_rules.json\n";
+    return 1;
+    }
+
+  int failures = 0;
+  auto fail = [&](const std::string& what) {
+    std::cerr << "mod_rules.json: " << what << '\n';
+    ++failures;
+    };
+  for(const auto& r : rules["ranges"].GetArray()) {
+    const std::string version = r[0].GetString(), range = r[1].GetString();
+    if(!isVersionRange(range) || versionSatisfies(version, range) != r[2].GetBool())
+      fail("'" + version + "' for '" + range + "'");
+    }
+  for(const auto& r : rules["invalid_ranges"].GetArray())
+    if(isVersionRange(r.GetString()))
+      fail(std::string("accepted range '") + r.GetString() + "'");
+
+  for(const auto& set : rules["sets"].GetArray()) {
+    const std::string name = set["name"].GetString();
+    std::set<std::string> disabled;
+    if(set.HasMember("disabled"))
+      for(const auto& id : set["disabled"].GetArray())
+        disabled.insert(id.GetString());
+    std::string error;
+    std::vector<ModManifest> mods, ordered;
+    for(const auto& source : set["mods"].GetArray()) {
+      rapidjson::StringBuffer text;
+      rapidjson::Writer<rapidjson::StringBuffer> writer(text);
+      source.Accept(writer);
+      ModManifest m;
+      if(!parseManifestJson({text.GetString(), text.GetSize()}, m, error))
+        fail(name + ": " + error);
+      else if(disabled.count(m.id) == 0)
+        mods.push_back(std::move(m));
+      }
+    const bool ok = resolveLoadOrder(mods, ordered, error, "base_gothic");
+    if(set.HasMember("engine")) {
+      if(ok || error != set["engine"].GetString())
+        fail(name + ": " + (ok ? "accepted" : error));
+      continue;
+      }
+    std::vector<std::string> order, expected;
+    for(const auto& m : ordered)
+      order.push_back(m.id);
+    for(const auto& id : set["order"].GetArray())
+      expected.emplace_back(id.GetString());
+    if(!ok || order != expected)
+      fail(name + ": " + (ok ? "another order" : error));
+    }
+  return failures;
+  }
+
+} // namespace
 
 int main() {
   std::string error;
@@ -39,5 +109,5 @@ int main() {
     std::cerr << "Accepted incompatible SDK\n";
     return 1;
     }
-  return 0;
+  return checkSharedRules() == 0 ? 0 : 1;
   }
