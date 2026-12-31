@@ -1031,7 +1031,7 @@ void VisBuffer::rasterizeAlphaTest(Encoder<CommandBuffer>& cmd,
     uint32_t screenW;
     uint32_t screenH;
     uint32_t clusterCount;
-    } push1 = { pb.visPayloadCapacity * 4u, width_, height_, 33u | flagBits };
+    } push1 = { pb.visPayloadCapacity, width_, height_, 33u | flagBits };
 
   cmd.setDebugMarker("VisBuffer-HW-AlphaTest");
   if(use64) {
@@ -1068,7 +1068,7 @@ void VisBuffer::rasterizeAlphaTest(Encoder<CommandBuffer>& cmd,
 
   if(!pso2.isEmpty()) {
     RasterPush push2 = push1;
-    push2.clusterOffset = pb.visPayloadCapacity * 5u;
+    push2.clusterOffset = pb.visPayloadCapacity * 2u;
     push2.clusterCount  = 41u | flagBits;
     cmd.setPushData(push2);
     cmd.setPipeline(pso2);

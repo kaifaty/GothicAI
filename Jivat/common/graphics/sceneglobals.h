@@ -178,6 +178,7 @@ class SceneGlobals final {
     Tempest::Vec3             camPos()    const { return uboGlobalCpu.camPos;    }
     float                     verticalProjection() const { return std::abs(uboGlobalCpu.project[1][1]); }
     // SceneDesc::foliageFade.x of the frame (commitUbo): the scale of the tree's wind fade, 0 without it
+    bool                      motionVectorsEnabled() const { return uboGlobalCpu.motionVectors!=0; }
     float                     foliageFade() const { return uboGlobalCpu.foliageFade.x; }
     Tempest::Vec4             foliageWind() const { return uboGlobalCpu.foliageWind; }
     Tempest::Vec4             foliageWindPrev() const { return uboGlobalCpu.foliageWindPrev; }

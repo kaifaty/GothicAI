@@ -3,6 +3,7 @@
 #extension GL_ARB_separate_shader_objects : enable
 #extension GL_GOOGLE_include_directive : enable
 
+#include "materials/vis_queue.glsl"
 #include "common.glsl"
 #include "scene.glsl"
 #include "materials/cluster_bvh_common.glsl"
@@ -20,8 +21,7 @@ layout(binding = 4, std430) readonly  buffer  PoolWordsBuf    { uint          pa
 layout(binding = 5, std430) buffer            VisIndPass1Buf  { uint          visDrawIndirect[];   };
 layout(binding = 6, std430) buffer            VisIndPass2Buf  { uint          visDrawIndirectP2[]; };
 layout(binding = 7, std430) writeonly buffer  VisPayBuf       { uvec4         visPayload[];        };
-layout(binding = 8, std430) writeonly buffer  VisIdxBuf       { uint          visIndexLists[];     };
-layout(binding = 9, std430) readonly  buffer  VisDisocBuf     { uvec4         visDisoccluded[];    };
+layout(binding = 8, std430) buffer            VisIdxBuf       { uint          visIndexLists[];     };
 layout(binding = 10)        uniform sampler2D hiZ;
 layout(binding = 11, std430) writeonly buffer SsboGlob        { uvec4         payload[];           };
 layout(binding = 12, std430) buffer           IndirectBuf     { IndirectCmd   cmd[];               };
@@ -122,16 +122,21 @@ bool hiZTest(vec4 sbbox, float depthMin) {
   }
 
 void main() {
-  const uint disocCount = min(visDrawIndirect[13], visDisoccluded.length());
+  const uint disocCount = min(visDrawIndirect[13], visPayload.length());
   const uint stride     = gl_NumWorkGroups.x * 64u;
   const uint visCap     = visPayload.length();
 
   for(uint idx = gl_GlobalInvocationID.x; idx < disocCount; idx += stride) {
-    const uvec4 rec = visDisoccluded[idx];
-    const uint pagedInstIdx   = rec.x;
-    const uint clWord         = rec.y;
-    const uint pagedMeshletId = rec.z;
-    const uint debugLevel     = rec.w;
+    const uint base = visRetestIndex(visCap, idx);
+    const uint pagedInstIdx = visIndexLists[base];
+    const uint meshRef = visIndexLists[base + 1u];
+    // Both producers queue only paged clusters. The page flag carries
+    // the LOD debug switch until we restore it here. Pool slots stay
+    // resident across the two visibility passes.
+    const uint pagedMeshletId = meshRef | CLUSTER_PAGE_FLAG_BIT;
+    const uint pageBaseWord   = ((meshRef >> 10u) & 0x1FFFFFu) * CLUSTER_PAGE_WORDS;
+    const uint clWord         = pageBaseWord + pageWords[pageBaseWord + 3u] + (meshRef & 0x3FFu) * 16u;
+    const uint debugLevel     = (meshRef & CLUSTER_PAGE_FLAG_BIT)!=0u ? (pageWords[clWord + 9u] >> 25u) + 1u : 0u;
 
     const PagedInstance inst = pagedInstances[pagedInstIdx];
     uint clBucketId  = inst.bucketId;
@@ -192,7 +197,7 @@ void main() {
     if((cFlags & 8u) != 0u) {
       if((push.flags & 65536u) != 0u) {
         const uint voxIdx = atomicAdd(visDrawIndirectP2[55], 1u);
-        visIndexLists[visCap * 7u + voxIdx] = visSlot;
+        visIndexLists[visVoxelIndex(visCap, voxIdx)] = visSlot;
         atomicMax(visDrawIndirectP2[52], min(voxIdx + 1u, push.maxGroupsX));
         }
       continue;
@@ -207,17 +212,17 @@ void main() {
                            (max(atPxSize.x, atPxSize.y) <= min(push.atSwThresholdPx, 3072.0));
       if(useSwAt) {
         const uint swAtIdx = atomicAdd(visDrawIndirect[51], 1u);
-        visIndexLists[visCap * 6u + swAtIdx] = visSlot;
+        visIndexLists[visSwAtIndex(visCap, swAtIdx)] = visSlot;
         atomicMax(visDrawIndirect[48], min(swAtIdx + 1u, push.maxGroupsX));
         } else if((bDisp.flags & BK_TWO_SIDED) != 0u) {
         const uint at2Idx = atomicAdd(visDrawIndirect[41], 1u);
-        visIndexLists[visCap * 5u + at2Idx] = visSlot;
+        visIndexLists[visAtTwoIndex(visCap, at2Idx)] = visSlot;
         const uint at2Cnt = at2Idx + 1u;
         atomicMax(visDrawIndirect[44], min(at2Cnt, 32768u));
         atomicMax(visDrawIndirect[45], (at2Cnt + 32767u) >> 15u);
         } else {
         const uint at1Idx = atomicAdd(visDrawIndirect[33], 1u);
-        visIndexLists[visCap * 4u + at1Idx] = visSlot;
+        visIndexLists[visAtIndex(visCap, at1Idx)] = visSlot;
         const uint at1Cnt = at1Idx + 1u;
         atomicMax(visDrawIndirect[36], min(at1Cnt, 32768u));
         atomicMax(visDrawIndirect[37], (at1Cnt + 32767u) >> 15u);
@@ -232,7 +237,7 @@ void main() {
       }
     if(routeDisp) {
       const uint dIdx = atomicAdd(visDrawIndirectP2[14], 1u);
-      visIndexLists[visCap * 2u + dIdx] = visSlot;
+      visIndexLists[visDispIndex(visCap, dIdx)] = visSlot;
       atomicMax(visDrawIndirectP2[20], min(dIdx + 1u, push.maxGroupsX));
       continue;
       }
@@ -243,11 +248,11 @@ void main() {
                        (max(pxSize.x, pxSize.y) <= maxSwPx);
     if(useSw) {
       const uint swIdx = atomicAdd(visDrawIndirectP2[11], 1u);
-      visIndexLists[visCap + swIdx] = visSlot;
+      visIndexLists[visSwIndex(visCap, swIdx)] = visSlot;
       atomicMax(visDrawIndirectP2[8], min(swIdx + 1u, push.maxGroupsX));
       } else if((bDisp.flags & BK_TWO_SIDED) != 0u) {
       const uint hw2Idx = atomicAdd(visDrawIndirectP2[25], 1u);
-      visIndexLists[visCap * 3u + hw2Idx] = visSlot;
+      visIndexLists[visHwTwoIndex(visCap, hw2Idx)] = visSlot;
       const uint hw2Cnt = hw2Idx + 1u;
       atomicMax(visDrawIndirectP2[28], min(hw2Cnt, 32768u));
       atomicMax(visDrawIndirectP2[29], (hw2Cnt + 32767u) >> 15u);

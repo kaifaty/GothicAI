@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : enable
+#include "materials/vis_queue.glsl"
 
 // The BVH producers give each entry a unique rank in its depth bin.
 // Prefix once after all batches, then scatter from the saved entries.
@@ -58,6 +60,6 @@ void main() {
     for(uint i=0u;i<4u;++i)
       queue[4u*dst+i] = control[src+1u+i];
     } else {
-    queue[7u*(queue.length()/8u)+dst] = control[src+1u];
+    queue[visVoxelIndex(queue.length()/6u, dst)] = control[src+1u];
     }
   }

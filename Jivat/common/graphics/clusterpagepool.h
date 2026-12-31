@@ -860,7 +860,6 @@ class ClusterPagePool final {
     Tempest::StorageBuffer       visDrawIndirectZeroGpu_;
     Tempest::StorageBuffer       visPayloadGpu_;
     Tempest::StorageBuffer       visIndexListsGpu_;
-    Tempest::StorageBuffer       visDisoccludedGpu_;
     uint32_t                     visPayloadCap_ = 0;
     Tempest::StorageBuffer       pagePriorityGpu_;
     Tempest::StorageBuffer       feedbackRead_[FramesInFlight];

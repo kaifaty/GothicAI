@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <limits>
 #include <meshoptimizer.h>
+#include <miniz.h>
 #include <array>
 #include <algorithm>
 #include <iomanip>
@@ -93,39 +94,97 @@ static std::unique_ptr<ProtoMesh> groundAsset(const fs::path& path) {
   return std::make_unique<ProtoMesh>(std::move(packed),"FOREST_GROUND.3DS",false);
 }
 
-// Build once before timing. Each replacement covers the entire tree so
-// adjacent branches cannot pick different cuts at a shared junction.
-struct Wood {
-  using Graph=ClusterLod::Graph;
-  using Indices=std::vector<uint32_t>;
-  using Model=std::shared_ptr<ClusterPagePool::Asset>;
-  Model individual;
-  std::vector<ClusterLod::Vertex> vertices;
-  Indices coarse;
-  uint32_t capacity=0;
+struct SectorInput {
+  std::ifstream cache;
+  void read(void* ptr,size_t n) {
+    if(!cache.read(reinterpret_cast<char*>(ptr),std::streamsize(n))) throw std::runtime_error("short tile file");
+  }
+  uint32_t u32() { uint32_t v=0; read(&v,4); return v; }
+  static constexpr uint32_t pitch=40;
+  std::array<size_t,65> firstSector{};
+  std::array<uint32_t,2> capacity{};
 
-  static Model upload(ClusterPages::Asset asset,uint32_t reserve) {
-    if(!ClusterPages::validate(asset) || asset.empty())
-      throw std::runtime_error("invalid wood hierarchy");
-    // All cuts of the shared model stay resident. There is no backing file.
-    MeshClusterLod::PagedMetadata meta;
-    meta.positionStep=asset.positionStep;
-    meta.clusterCount=asset.clusterCount;
-    meta.groups=std::move(asset.groups);
-    meta.groupChildPage=std::move(asset.groupChildPage);
-    meta.bvhNodes=std::move(asset.bvhNodes);
-    meta.pages=std::move(asset.pages);
-    meta.pageDeps=std::move(asset.pageDeps);
-    meta.rootPageCount=uint32_t(meta.pages.size());
-    meta.rootPagesBlob=std::move(asset.pageBlob);
-    meta.rigBones=std::move(asset.rigBones);
-    meta.rigHeightCm=asset.rigHeightCm;
-    meta.rigMaxWindTravelCm=asset.rigMaxWindTravelCm;
-    auto model=ClusterPagePool::inst().registerAsset(std::move(meta),{reserve,0});
-    if(!model) throw std::runtime_error("wood pages not resident");
-    return model;
+  void open(const fs::path& file,const fs::path& sceneFile) {
+    cache.open(file,std::ios::binary);
+    if(u32()!=0x32504746u || u32()!=pitch) throw std::runtime_error("unexpected tile set");
+    const uint32_t groups=u32();
+    if(groups!=64 && groups!=175) throw std::runtime_error("unexpected sector count");
+    rapidjson::Document split;
+    if(groups==175) {
+      std::ifstream flags(sceneFile.parent_path()/"split.json",std::ios::binary);
+      std::string text((std::istreambuf_iterator<char>(flags)),{});
+      if(split.Parse(text.c_str()).HasParseError() || !split.IsArray() || split.Size()!=64)
+        throw std::runtime_error("expected 64 sector split flags");
+    }
+    for(unsigned i=0;i<64;++i) {
+      if(groups==175 && (!split[i].IsUint() || split[i].GetUint()>1))
+        throw std::runtime_error("expected sector split flag 0 or 1");
+      firstSector[i+1]=firstSector[i]+(groups==175 && split[i].GetUint()==1 ? 4u : 1u);
+    }
+    if(firstSector.back()!=groups) throw std::runtime_error("sector map size mismatch");
+
+    capacity={u32(),u32()};
+    if(!capacity[0] || !capacity[1]) throw std::runtime_error("invalid cluster capacities");
   }
 
+  ClusterPages::Asset readTile(size_t i,float (&origin)[4]) {
+    ClusterPages::Asset asset;
+    read(origin,sizeof(origin));
+    asset.positionStep=0.125f;
+    asset.clusterCount=u32();
+    uint32_t nc=u32(),pc=u32(),sz=u32();
+    if(nc>50000 || pc>128 || pc==0 || sz>65536*pc) throw std::runtime_error("tile size out of range");
+    asset.rootPageCount=pc;
+    auto load=[&](auto& vec,size_t count){ vec.resize(count); read(vec.data(),sizeof(vec[0])*count); };
+    load(asset.groups,pc);
+    load(asset.bvhNodes,nc);
+    load(asset.pages,pc);
+    load(asset.pageBlob,sz);
+    asset.groupChildPage.assign(pc,ClusterPages::InvalidIndex);
+    if(!asset.hasVoxels() || !ClusterPages::validate(asset)) throw std::runtime_error("invalid tile hierarchy "+std::to_string(i));
+    return asset;
+  }
+};
+
+static void placeTrees(const rapidjson::Value& trees,unsigned tiles,const std::array<size_t,65>& firstSector,
+                       auto&& place) {
+  const unsigned side=32u*tiles;
+  if(!trees.IsArray() || trees.Size()!=side*side) throw std::runtime_error("unexpected tree count");
+  std::vector<bool> planted(side*side);
+  for(const auto& item:trees.GetArray()) {
+    if(!item.IsArray() || item.Size()<3 || !item[0].IsString() ||
+       !item[1].IsArray() || item[1].Size()!=3 || !item[2].IsNumber() ||
+       !item[1][0].IsNumber() || !item[1][1].IsNumber() || !item[1][2].IsNumber())
+      throw std::runtime_error("invalid tree record");
+    const std::string_view key(item[0].GetString(),item[0].GetStringLength());
+    unsigned x=0,y=0;
+    if(std::sscanf(key.data(),"tree-cost-%3u-%3u",&x,&y)!=2 || x>=side || y>=side ||
+       key!="tree-cost-"+std::to_string(x)+"-"+std::to_string(y))
+      throw std::runtime_error("unexpected tree key");
+    if(planted[side*x+y]) throw std::runtime_error("duplicate tree key");
+    planted[side*x+y]=true;
+    auto at=Matrix4x4::mkIdentity();
+    at.translate(gothic(item[1]));
+    at.rotateOY(item[2].GetFloat());
+    if(firstSector.back()) {
+      const auto tile=(x/32)*tiles+y/32;
+      const auto parent=8*((x%32)/4)+(y%32)/4;
+      const bool split=firstSector[parent+1]-firstSector[parent]==4;
+      const auto child=split ? 2*((x%4)/2)+(y%4)/2 : 0u;
+      place(tile*firstSector.back()+firstSector[parent]+child,at);
+    } else {
+      place(0,at);
+    }
+  }
+}
+
+// Each replacement covers the entire tree so
+// adjacent branches cannot pick different cuts at a shared junction.
+struct WoodCooker {
+  using Graph=ClusterLod::Graph;
+  using Indices=std::vector<uint32_t>;
+  std::vector<ClusterLod::Vertex> vertices;
+  Indices coarse;
   static Graph clusterize(const std::vector<ClusterLod::Vertex>& verts,const Indices& indices) {
     std::vector<ClusterLod::Triangle> faces;
     faces.reserve(indices.size()/3);
@@ -136,10 +195,7 @@ struct Wood {
     return g;
   }
 
-  void build(uint32_t expected) {
-    Resources::MeshReplacementSource src;
-    if(!Resources::meshReplacementLoaded("OWN_TREE_FIR_A.3DS",&src))
-      throw std::runtime_error("missing wood source");
+  ClusterPages::Asset build(const Resources::MeshReplacementSource& src,uint32_t expected) {
     auto file=MeshClusterLod::readPaged(src.file,src.size,src.crc32);
     if(!file || !file->asset.hasTreeRig()) throw std::runtime_error("missing wood rig");
     const auto& asset=file->asset;
@@ -168,7 +224,6 @@ struct Wood {
       }
     }
     if(full.empty() || g.clusters.size()!=expected) throw std::runtime_error("wood cluster count mismatch");
-    capacity=expected;
     const auto bounds=clusterize(g.vertices,full).groups.front().bounds;
     auto reduce=[&](size_t target) {
       Indices result(full.size());
@@ -214,10 +269,10 @@ struct Wood {
     options.rigBones=asset.rigBones;
     options.rigHeightCm=asset.rigHeightCm;
     options.rigMaxWindTravelCm=asset.rigMaxWindTravelCm;
-    individual=upload(ClusterPages::build(g,options),capacity);
+    return ClusterPages::build(g,options);
   }
 
-  Model sector(const std::vector<Matrix4x4>& trees,const Vec3& anchor) const {
+  ClusterPages::Asset sector(const std::vector<Matrix4x4>& trees,const Vec3& anchor) const {
     std::vector<ClusterLod::Vertex> merged;
     Indices faces;
     for(const auto& m:trees) {
@@ -236,13 +291,116 @@ struct Wood {
     auto graph=clusterize(merged,faces);
     const auto count=uint32_t(graph.clusters.size());
     if(count>128) throw std::runtime_error("wood sector exceeds payload reservation");
-    return upload(ClusterPages::build(graph),count);
+    return ClusterPages::build(graph);
   }
 };
 
+// CLOD already checks the payload CRC. Bind each file to the recipe, source
+// and layout as well. The source CLOD header includes its own payload CRC,
+// so recooking the same GLB with a different rig also invalidates the cuts.
+struct WoodFiles {
+  fs::path dir;
+  size_t size=0;
+  uint32_t key=0;
+
+  WoodFiles(const fs::path& sectors,const Resources::MeshReplacementSource& src)
+    :dir(sectors),size(src.size) {
+    dir+=".wood";
+    auto clod=src.file;
+    std::ifstream source(clod.replace_extension(".clod"),std::ios::binary);
+    unsigned char header[64];
+    if(!source.read(reinterpret_cast<char*>(header),sizeof(header))) throw std::runtime_error("missing source CLOD");
+    constexpr uint32_t recipe=1;
+    key=uint32_t(mz_crc32(src.crc32^recipe,header,sizeof(header)));
+  }
+
+  uint32_t sectorKey(const std::vector<Matrix4x4>& trees,const Vec3& anchor) const {
+    if(trees.size()!=4 && trees.size()!=16) throw std::runtime_error("unexpected sector size");
+    const float xyz[]={anchor.x,anchor.y,anchor.z};
+    auto crc=mz_crc32(key,reinterpret_cast<const unsigned char*>(xyz),sizeof(xyz));
+    for(auto& at:trees)
+      crc=mz_crc32(crc,reinterpret_cast<const unsigned char*>(at.data()),16*sizeof(float));
+    return uint32_t(crc);
+  }
+
+  fs::path sector(size_t i) const { return dir/(std::to_string(i)+".clod"); }
+};
+
+static int cookWood(const fs::path& glb,const fs::path& sceneFile,const fs::path& sectors) {
+  std::ifstream input(glb,std::ios::binary);
+  std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(input)),{});
+  if(bytes.empty()) throw std::runtime_error("missing spruce GLB");
+  Resources::MeshReplacementSource src{glb,bytes.size(),uint32_t(mz_crc32(0,bytes.data(),bytes.size()))};
+  std::ifstream json(sceneFile,std::ios::binary);
+  std::string text((std::istreambuf_iterator<char>(json)),{});
+  rapidjson::Document scene;
+  if(scene.Parse(text.c_str()).HasParseError() || !scene.IsObject() || !scene.HasMember("trees"))
+    throw std::runtime_error("invalid placement file");
+  SectorInput layout;
+  layout.open(sectors,sceneFile);
+  std::vector<std::vector<Matrix4x4>> cells(layout.firstSector.back());
+  placeTrees(scene["trees"],1,layout.firstSector,[&](size_t i,const Matrix4x4& at){cells[i].push_back(at);});
+  WoodFiles files(sectors,src);
+  WoodCooker cooker;
+  auto individual=cooker.build(src,layout.capacity[0]);
+  if(!fs::create_directory(files.dir)) throw std::runtime_error("use a fresh wood directory");
+  for(size_t i=0;i<cells.size();++i) {
+    float origin[4];
+    layout.readTile(i,origin);
+    const Vec3 anchor(origin[0],origin[1],origin[2]);
+    auto key=files.sectorKey(cells[i],anchor);
+    MeshClusterLod::writePagedAsset(files.sector(i),files.size,key,cooker.sector(cells[i],anchor));
+  }
+  if(layout.cache.peek()!=EOF) throw std::runtime_error("trailing sector data");
+  MeshClusterLod::writePagedAsset(files.dir/"individual.clod",files.size,files.key,individual);
+  std::cout<<"Cooked wood sectors="<<cells.size()<<std::endl;
+  return 0;
+}
+
+struct Wood {
+  using Model=std::shared_ptr<ClusterPagePool::Asset>;
+  Model individual;
+  uint32_t capacity=0;
+
+  static Model load(const fs::path& path,size_t size,uint32_t key,uint32_t reserve=0) {
+    auto data=MeshClusterLod::readPaged(path,size,key);
+    if(!data || data->asset.hasVoxels() || data->asset.hasTreeRig()!=(reserve!=0))
+      throw std::runtime_error("missing or stale wood, run cook-wood: "+path.string());
+    if(!reserve) {
+      reserve=data->asset.clusterCount;
+      if(reserve>128) throw std::runtime_error("wood sector exceeds payload reservation");
+    }
+    return upload(std::move(data->asset),reserve);
+  }
+
+  static Model upload(ClusterPages::Asset asset,uint32_t reserve) {
+    if(!ClusterPages::validate(asset) || asset.empty())
+      throw std::runtime_error("invalid wood hierarchy");
+    // All cuts of the shared model stay resident.
+    MeshClusterLod::PagedMetadata meta;
+    meta.positionStep=asset.positionStep;
+    meta.clusterCount=asset.clusterCount;
+    meta.groups=std::move(asset.groups);
+    meta.groupChildPage=std::move(asset.groupChildPage);
+    meta.bvhNodes=std::move(asset.bvhNodes);
+    meta.pages=std::move(asset.pages);
+    meta.pageDeps=std::move(asset.pageDeps);
+    meta.rootPageCount=uint32_t(meta.pages.size());
+    meta.rootPagesBlob=std::move(asset.pageBlob);
+    meta.rigBones=std::move(asset.rigBones);
+    meta.rigHeightCm=asset.rigHeightCm;
+    meta.rigMaxWindTravelCm=asset.rigMaxWindTravelCm;
+    auto model=ClusterPagePool::inst().registerAsset(std::move(meta),{reserve,0});
+    if(!model) throw std::runtime_error("wood pages not resident");
+    return model;
+  }
+
+};
 
 int main(int argc,const char** argv) try {
-  if(argc!=4) throw std::runtime_error("usage: Forest [empty|forest] [check|run] output");
+  if(argc==5 && std::string_view(argv[1])=="cook-wood")
+    return cookWood(argv[2],argv[3],argv[4]);
+  if(argc!=4) throw std::runtime_error("usage: Forest [empty|forest] [check|run] output or Forest cook-wood spruce.glb scene1024.json sectors.gpu");
   const bool trees=std::string_view(argv[1])=="forest", check=std::string_view(argv[2])=="check";
   if((!trees && std::string_view(argv[1])!="empty") || (!check && std::string_view(argv[2])!="run"))
     throw std::runtime_error("invalid probe");
@@ -275,7 +433,6 @@ int main(int argc,const char** argv) try {
   const unsigned tiles=treeCount==1024 ? 1u : treeCount==4096 ? 2u : treeCount==16384 ? 4u : 0u;
   if(!tiles) throw std::runtime_error("expected 1024, 4096 or 16384 trees");
   constexpr float tileStep=21120.f;
-  const unsigned side=32u*tiles;
   if(!fs::create_directory(out)) throw std::runtime_error("use a fresh output path");
   rapidjson::Document jumps;
   std::ifstream cuts(sceneFile.parent_path()/("cut"+std::to_string(treeCount)+".json"),std::ios::binary);
@@ -354,39 +511,19 @@ int main(int argc,const char** argv) try {
     uint64_t preparedAt=0;
   };
   std::vector<Sector> sectors;
-  std::array<size_t,65> firstSector{};
+  SectorInput layout;
+  const auto& firstSector=layout.firstSector;
+  const auto& capacity=layout.capacity;
+  constexpr auto pitch=SectorInput::pitch;
   auto& pool=Pool::inst();
   const bool share=std::getenv("FIR_SHARE")!=nullptr;
   const bool plan=std::getenv("FIR_PLAN")!=nullptr;
   const auto file=std::getenv("FIR_SECTORS");
   const ProtoMesh* fir=trees ? Resources::loadMesh("OWN_TREE_FIR_A.3DS") : nullptr;
   const StaticMesh* source=nullptr;
-  std::array<uint32_t,2> capacity{};
   std::vector<MeshObjects::Mesh> props;
-  std::ifstream cache;
-  auto read=[&](void* ptr,size_t n) {
-    if(!cache.read(reinterpret_cast<char*>(ptr),std::streamsize(n))) throw std::runtime_error("short tile file");
-  };
-  auto u32=[&]() { uint32_t v=0; read(&v,4); return v; };
-  constexpr uint32_t pitch=40;
   if(file) {
-    cache.open(file,std::ios::binary);
-    if(u32()!=0x32504746u || u32()!=pitch) throw std::runtime_error("unexpected tile set");
-    const uint32_t groups=u32();
-    if(groups!=64 && groups!=175) throw std::runtime_error("unexpected sector count");
-    rapidjson::Document split;
-    if(groups==175) {
-      std::ifstream flags(sceneFile.parent_path()/"split.json",std::ios::binary);
-      std::string text((std::istreambuf_iterator<char>(flags)),{});
-      if(split.Parse(text.c_str()).HasParseError() || !split.IsArray() || split.Size()!=64)
-        throw std::runtime_error("expected 64 sector split flags");
-    }
-    for(unsigned i=0;i<64;++i) {
-      if(groups==175 && (!split[i].IsUint() || split[i].GetUint()>1))
-        throw std::runtime_error("expected sector split flag 0 or 1");
-      firstSector[i+1]=firstSector[i]+(groups==175 && split[i].GetUint()==1 ? 4u : 1u);
-    }
-    if(firstSector.back()!=groups) throw std::runtime_error("sector map size mismatch");
+    layout.open(file,sceneFile);
     sectors.resize(firstSector.back()*tiles*tiles);
     if(!fir || fir->submeshId.size()!=2 || fir->submeshId[0].id!=fir->submeshId[1].id)
       throw std::runtime_error("expected a single two-part fir");
@@ -395,35 +532,17 @@ int main(int argc,const char** argv) try {
       throw std::runtime_error("expected a paged spruce rig");
   }
   if(trees) {
-    std::vector<bool> planted(treeCount);
     if(!file) props.reserve(treeCount);
-    for(const auto& item:scene["trees"].GetArray()) {
-      if(!item.IsArray() || item.Size()<3 || !item[0].IsString() ||
-         !item[1].IsArray() || item[1].Size()!=3 || !item[2].IsNumber())
-        throw std::runtime_error("invalid tree record");
-      const std::string_view key(item[0].GetString(),item[0].GetStringLength());
-      unsigned x=0,y=0;
-      if(std::sscanf(key.data(),"tree-cost-%3u-%3u",&x,&y)!=2 || x>=side || y>=side ||
-         key!="tree-cost-"+std::to_string(x)+"-"+std::to_string(y))
-        throw std::runtime_error("unexpected tree key");
-      if(planted[side*x+y]) throw std::runtime_error("duplicate tree key");
-      planted[side*x+y]=true;
-      auto at=Matrix4x4::mkIdentity();
-      at.translate(gothic(item[1]));
-      at.rotateOY(item[2].GetFloat());
+    placeTrees(scene["trees"],tiles,firstSector,[&](size_t i,const Matrix4x4& at) {
       if(file) {
-        const auto tile=(x/32)*tiles+y/32;
-        const auto parent=8*((x%32)/4)+(y%32)/4;
-        const bool split=firstSector[parent+1]-firstSector[parent]==4;
-        const auto child=split ? 2*((x%4)/2)+(y%4)/2 : 0u;
-        sectors[tile*firstSector.back()+firstSector[parent]+child].trees.push_back(at);
+        sectors[i].trees.push_back(at);
       } else {
         auto mesh=world.addStaticView(fir,true);
         if(mesh.nodesCount()==0) throw std::runtime_error("spruce missing");
         mesh.setObjMatrix(at);
         props.push_back(std::move(mesh));
       }
-    }
+    });
   }
   std::cout<<"Forest: count="<<(trees ? scene["trees"].Size() : 0u)<<" fov="<<cam.fovY()<<" wind="<<Settings::getI("ENGINE","zWindEnabled")
            <<" ssao="<<Settings::getI("ENGINE","zCloudShadowScale")
@@ -432,38 +551,30 @@ int main(int argc,const char** argv) try {
   float sectorThreshold=0;
   if(file) {
     auto begin=Clock::now();
-    capacity={u32(),u32()};
-    if(capacity[0]==0 || capacity[1]==0 || uint64_t(capacity[0])+capacity[1]!=source->pagedAsset->submeshMaxClusters.at(0))
+    if(uint64_t(capacity[0])+capacity[1]!=source->pagedAsset->submeshMaxClusters.at(0))
       throw std::runtime_error("unexpected count of wood and crown clusters");
     sectorThreshold=(720.f/std::tan(cam.fovY()*0.00872664626f))*float(pitch)/2.5f;
     uint32_t pages=0,nodes=0,clusters=0;
-    wood.build(capacity[0]);
+    Resources::MeshReplacementSource src;
+    if(!Resources::meshReplacementLoaded("OWN_TREE_FIR_A.3DS",&src))
+      throw std::runtime_error("missing wood source");
+    WoodFiles files(file,src);
+    wood.capacity=capacity[0];
+    wood.individual=Wood::load(files.dir/"individual.clod",files.size,files.key,wood.capacity);
     size_t stemCount=0;
     for(size_t i=0;i<firstSector.back();++i) {
       auto& sec=sectors[i];
       float origin[4];
-      read(origin,sizeof(origin));
+      auto asset=layout.readTile(i,origin);
       const Vec3 anchor(origin[0],origin[1],origin[2]);
-      ClusterPages::Asset asset;
-      asset.positionStep=0.125f;
-      asset.clusterCount=u32();
-      uint32_t nc=u32(),pc=u32(),sz=u32();
-      if(nc>50000 || pc>128 || pc==0 || sz>65536*pc) throw std::runtime_error("tile size out of range");
-      asset.rootPageCount=pc;
-      auto load=[&](auto& vec,size_t count){ vec.resize(count); read(vec.data(),sizeof(vec[0])*count); };
-      load(asset.groups,pc);
-      load(asset.bvhNodes,nc);
-      load(asset.pages,pc);
-      load(asset.pageBlob,sz);
-      asset.groupChildPage.assign(pc,ClusterPages::InvalidIndex);
-      if(!asset.hasVoxels() || !ClusterPages::validate(asset)) throw std::runtime_error("invalid tile hierarchy "+std::to_string(i));
+      const auto pc=asset.rootPageCount;
       for(auto& g:asset.groups) {
         auto& c=g.bounds.center;
         sec.radius=std::max(sec.radius,float(std::hypot(c[0],c[1]-origin[3],c[2]))+g.bounds.radius);
         }
       pages+=pc;
       clusters+=asset.clusterCount;
-      nodes+=nc;
+      nodes+=uint32_t(asset.bvhNodes.size());
       MeshClusterLod::PagedMetadata meta;
       meta.headerFlags=MeshClusterLod::PagedFlagVoxels;
       meta.positionStep=asset.positionStep;
@@ -478,7 +589,9 @@ int main(int argc,const char** argv) try {
         auto copy=meta;
         return pool.registerAsset(std::move(copy),{0,asset.clusterCount});
       };
-      sec.woodModel=wood.sector(sec.trees,anchor);
+      const auto key=files.sectorKey(sec.trees,anchor);
+      auto loadWood=[&](){return Wood::load(files.sector(i),files.size,key);};
+      sec.woodModel=loadWood();
       sec.model=registerTile();
       if(!sec.model) throw std::runtime_error("tile asset not resident");
       // FGP2 stores a single tile. Each placement has its own fade state.
@@ -487,7 +600,7 @@ int main(int argc,const char** argv) try {
         if((dst.trees.size()!=4 && dst.trees.size()!=16) || dst.trees.size()!=sec.trees.size())
           throw std::runtime_error("unexpected sector size");
         if(tile!=0) {
-          dst.woodModel=share ? sec.woodModel : wood.sector(sec.trees,anchor);
+          dst.woodModel=share ? sec.woodModel : loadWood();
           dst.model=share ? sec.model : registerTile();
           if(!dst.model) throw std::runtime_error("missing repeated sector");
           dst.radius=sec.radius;
@@ -505,7 +618,8 @@ int main(int argc,const char** argv) try {
         if(dst.proxy.isEmpty()) throw std::runtime_error("missing proxy");
       }
     }
-    if(cache.peek()!=EOF || stemCount!=treeCount) throw std::runtime_error("tile or instance count mismatch");
+    if(layout.cache.peek()!=EOF || stemCount!=treeCount) throw std::runtime_error("tile or instance count mismatch");
+    std::cout<<"Loaded wood sectors="<<firstSector.back()<<std::endl;
     std::cout<<"Sectors step="<<pitch<<" pages="<<pages<<" clusters="<<clusters<<" nodes="<<nodes
              <<" ms="<<std::chrono::duration<double,std::milli>(Clock::now()-begin).count()<<" groups="<<sectors.size()<<std::endl;
   }

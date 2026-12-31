@@ -604,6 +604,10 @@ size_t DrawCommands::visibilityBytes() const {
   const size_t bytes = (cur->maxPayload + cur->pendingPayload) * sizeof(uint32_t)*4;
   if(!streamingPayload || bytes < (4u<<20u))
     return bytes;
+  // A small streaming set still needs headroom across sector swaps.
+  // Keep the larger step for workloads that already exceed 16 MiB.
+  if(bytes <= (16u<<20u))
+    return 16u<<20u;
   constexpr size_t step = 32u<<20u;
   return (bytes+step-1u) & ~(step-1u);
   }

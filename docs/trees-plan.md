@@ -12,6 +12,19 @@ Frames:
 
 ## How it works now
 
+### Forest59 sector experiment
+
+The native probe reads [offline wood cuts and sector meshes](../scripts/bench/forest59/README.md#crown-sectors)
+next to the FGP2 crown cache. Run `Forest cook-wood` on the source
+tile before rendering. Omit `FIR_SECTORS` for the individual tree path.
+This conversion is specific to the fixed comparison asset and repeated
+tile. It does not change installed game content.
+
+The renderer pairs visibility queues within the existing payload limit.
+Tree poses need a second slot only for motion vectors. Check five static
+distances and both flight and cut tracks with wind on and off, including
+overflow counters and paired frames. See the [memory layout](../scripts/bench/forest59/README.md#visibility-memory).
+
 ### Mixed grove pilot at Akil's farm
 
 The [layout sidecar](../scripts/content/tree_grove.json) is input to the offline
@@ -437,6 +450,48 @@ In a dense forest, the full-frame P95 changed sign in both species. On the landi
 In a tight landing recorded 5 470 intervals. The poster process ended with a Vulkan error when freeing up resources after the `[bench] done`. All eight windows and GPU timers were preserved and checked. After the life of the pipeline bench, the rarefied series ended with 8 352 intervals. Raw data on storage in `fir-root-abba-20261123T090744Z/timing/` and `fir-sparse-abba-20261123T091453Z/timing/`.
 
 ## Log
+
+### 2026-12-31 · Offline Forest59 wood and small-scene memory (#3054)
+
+The goal was to keep the appearance and frame time of `f1a507ab7` while
+removing the memory increase over `ed6ba2e04` at 1,024 and 4,096 trees.
+The [converter](../scripts/bench/forest59/README.md#crown-sectors) produced
+one rigged CLOD and 175 sector CLODs, 2,525,052 bytes in total. The
+6,422 / 2,134 / 612 / 234 triangle cuts and 128 triangles per distant
+stem are unchanged. The loader rejected a substituted sector.
+
+Changing pose growth alone saved 36 MiB in a fixed 1,024-tree replay.
+The peak visibility request reached 13.1 MiB. Pairing queues and packing
+Hi-Z candidates saves 24 bytes per slot, or 95.9 MiB at 4,190,208 slots.
+That is a buffer size difference. The measured device peaks also reflect
+allocation granularity and buffers retained across frames. Before the
+last pose change a 128 MiB step still occurred in repeated runs.
+
+RTX 3080, Vulkan 1440p, daylight, TAA off. Three interleaved runs per
+build and condition in one exclusive session, 32,508 measured frames.
+VRAM is the median peak increase above the pre-launch device usage.
+P95 uses frame intervals pooled across the three runs.
+
+| Trees | Wind | Flight FPS before / after | Flight P95 ms | Cut P95 ms | Peak MiB pre-wood / before / after |
+|---:|:---:|---:|---:|---:|---:|
+| 1,024 | Off | 87.4 / 87.0 | 23.84 / 23.90 | 15.80 / 14.55 | 1881 / 2009 / 1834 |
+| 1,024 | On | 82.8 / 83.2 | 24.39 / 24.29 | 17.09 / 15.32 | 1881 / 2009 / 1769 |
+| 4,096 | Off | 85.1 / 84.8 | 24.16 / 24.02 | 16.43 / 15.64 | 1962 / 2009 / 1770 |
+| 4,096 | On | 81.7 / 80.8 | 25.10 / 24.37 | 17.34 / 16.60 | 1962 / 2009 / 1830 |
+| 16,384 | Off | 81.2 / 80.6 | 24.83 / 25.19 | 14.67 / 19.03 | 2645 / 2011 / 1899 |
+| 16,384 | On | 78.2 / 78.5 | 25.72 / 24.62 | 19.60 / 15.38 | 2637 / 2042 / 1959 |
+
+The calm 16,384-tree cut regression appeared in all three initial pairs.
+In a separate exclusive series of six counterbalanced pairs, pooled
+cut P95 was 17.40 / 16.87 ms and four pairs favored the new build.
+Keep the two results separate. The direction is not stable.
+
+With a matched sector schedule, at most 0.0803% of pixels in 156 pairs
+differed by more than 8/255 in any RGB channel. The largest change was
+on a windy camera cut at 1,024 trees. Diagnostics reported no overflows
+or dropped voxel work. A separate windy TAA run completed. The shared
+queue layout also affects other VisBuffer materials. Check those paths
+before rollout. The density sweep at fixed area remains separate.
 
 ### 2026-12-31 · Wood hierarchy and sector handoff in Forest59 (#3054)
 

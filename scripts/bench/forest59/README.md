@@ -23,6 +23,8 @@ With NumPy installed, run the offline packer once for this scene.
 
 ```powershell
 python scripts/bench/forest59/pack_sectors.py fir.clod range.json sectors.gpu
+.\Forest.exe cook-wood fir.glb range.json sectors.gpu
+if ($LASTEXITCODE) { throw "Wood conversion failed" }
 $env:FIR_SECTORS = (Resolve-Path sectors.gpu).Path
 ```
 
@@ -32,8 +34,19 @@ cluster counts and the baked page data. Use a matching cache from trusted
 local output. Regenerate it after changing placements. FGP1 lacks the
 material counts and ground anchors and is incompatible.
 
-The probe prepares wood before the first frame from the same verified
-paged spruce as the crown. Material 0 must contain only LOD0 triangles.
+Run `cook-wood` once before rendering. It runs without a graphics device.
+Use the 1,024-tree tile even for the 4,096 and 16,384 scenes made by
+repeating it. For the 175-sector adaptive cache, keep `split.json` next
+to the scene. The command consumes the GLB and adjacent hybrid CLOD.
+It writes the shared rigged `individual.clod` and one static CLOD per
+sector in a fresh `sectors.gpu.wood/` directory. Keep it alongside
+`sectors.gpu`. Rebuild into a fresh path after a recipe, source or
+layout change. The reader checks the GLB and source CLOD identity,
+recipe version, first tile transforms, sector anchors and CLOD payload
+checksums. Missing or stale geometry stops the probe. There is no
+runtime simplifier fallback.
+
+Material 0 must contain only LOD0 triangles.
 The meshoptimizer simplifier selects original vertices, retaining the
 skin, normals and UVs. Four cuts share the whole-tree bounds and rig.
 At a one-pixel error threshold, the 2.5, 7 and 13.5 cm selection constants
@@ -46,9 +59,9 @@ At the far end of the crown blend the sector draws a single mesh with
 discretely. Overlap would draw both surfaces without a coverage mask.
 The sector remains visible until all individual members are ready.
 The same shadow invalidation region covers both exchanges. Repeated tiles
-share both proxy assets under `FIR_SHARE`. The start-up log gives actual
-triangle counts. The probe builds these pages in memory on every launch.
-For the game they would need to be baked and versioned with the source.
+share both proxy assets under `FIR_SHARE`. The converter prints triangle counts.
+The runtime loads all wood cuts into the existing resident page pool.
+These settings apply to the Forest59 spruce only.
 
 At 1440p the 40 cm grid reaches 2.5 pixels at about 172 m from the nearest
 point of the sector envelope. A 32 m band centred there uses complementary
@@ -120,6 +133,33 @@ pairs against the sector log. The difference between `active` and
 in opposite directions. Compare the creation and release schedules before
 attributing image differences to shadows. The soft time limits can change
 which groups are visible on the first frame after a cut.
+
+#### Visibility memory
+
+`DrawCommands` reserves 16 MiB for streaming sets between 4 and 16 MiB.
+Larger sets keep the existing 32 MiB step. Above 12 MiB the tree pose
+buffer grows by 524,288 bones (24 MiB) at a time. When both required
+wind samples are calm the buffer does not grow. The pose dispatch still
+writes metadata for visibility and shadows. Without motion vectors
+only slot zero is used. A frame in this mode invalidates previous pose
+reuse so enabling motion vectors again computes both poses.
+
+The main VisBuffer uses six 32-bit words per payload slot for index lists
+and deferred Hi-Z records, down from twelve. The payload itself is unchanged.
+Four ranges each hold two queues growing from opposite ends. They pair
+one-sided HW with SW, one-sided alpha with SW alpha, two-sided alpha
+with displacement, and two-sided HW with voxels. Each admitted payload
+takes one raster route. Displacement fallback adds a regular HW entry
+only once for that payload. The second pass appends alpha entries and
+uses fresh opaque counters within the same overall payload capacity.
+The last range stores two words per rejected cluster. The paged ID
+identifies the resident header, so the retest can derive the word offset
+and debug level. The page flag temporarily carries the debug switch.
+
+These are automatic storage choices. For a renderer change, check both
+producers, shoot ordering, alpha, displacement, voxel and HW/SW consumers
+against `vis_queue.glsl`. The spruce replay covers opaque wood, shoots
+and voxel crowns. It does not validate all material or device paths.
 
 Size the visibility buffers for resident crowns, wood and queued demand.
 Count retiring storage once, since new groups can reuse its capacity.

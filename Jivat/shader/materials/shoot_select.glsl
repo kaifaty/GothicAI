@@ -1,3 +1,4 @@
+#include "materials/vis_queue.glsl"
 #ifndef SHOOT_SELECT_GLSL
 #define SHOOT_SELECT_GLSL
 
@@ -665,13 +666,13 @@ uint reserveHardware(uint count) {
 
 void writeShoot(PagedInstance inst, uint id, uint dst, uint hw, uint level) {
   visPayload[dst] = uvec4(inst.instanceId,id,inst.bucketId,(inst.rigPoseRef<<8u) | level);
-  visIndexLists[visPayload.length()*3u+hw] = dst;
+  visIndexLists[visHwTwoIndex(visPayload.length(), hw)] = dst;
   }
 
 void submitField(PagedInstance inst, uint id, uint level, uint dst) {
   visPayload[dst] = uvec4(inst.instanceId,id,inst.bucketId,crownVisibilityWord(inst.flags,level,inst.rigPoseRef));
   const uint slot = atomicAdd(visDrawIndirect[55],1u);
-  visIndexLists[visPayload.length()*7u+slot] = dst;
+  visIndexLists[visVoxelIndex(visPayload.length(), slot)] = dst;
   if(shootControl.length()>320) {
     const uint at = shootPlacement(id);
     // +16 is template-local. The contour sphere at +24 already includes

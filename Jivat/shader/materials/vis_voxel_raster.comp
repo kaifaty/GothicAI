@@ -9,6 +9,7 @@
 #extension GL_KHR_memory_scope_semantics : require
 #endif
 
+#include "materials/vis_queue.glsl"
 #include "common.glsl"
 #include "scene.glsl"
 
@@ -771,7 +772,7 @@ void main() {
 
   for(uint workIdx = voxFirst+first; workIdx < voxCount; workIdx += stride) {
     if(lane == 0u) {
-      const uint  visIdx = visIndexLists[push.visCap * 7u + workIdx];
+      const uint  visIdx = visIndexLists[visVoxelIndex(push.visCap, workIdx)];
       const uvec4 cl     = visPayload[visIdx];
       const VoxelClusterHeader hdr = rasterHeader(cl.y);
       sVisClusterIdx = visIdx;

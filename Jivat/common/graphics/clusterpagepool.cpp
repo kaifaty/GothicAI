@@ -359,7 +359,6 @@ void ClusterPagePool::resetDevice() {
   visDrawIndirectZeroGpu_  = {};
   visPayloadGpu_           = {};
   visIndexListsGpu_        = {};
-  visDisoccludedGpu_       = {};
   visPayloadCap_           = 0u;
   pagePriorityGpu_   = {};
   for(uint32_t i=0; i<FramesInFlight; ++i) {
@@ -496,8 +495,11 @@ void ClusterPagePool::ensureVisBufferQueues() {
     cap                = std::clamp<uint32_t>(cap, 65536u, 4190208u);
     visPayloadCap_     = cap;
     visPayloadGpu_     = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 16u);
-    visIndexListsGpu_  = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 8u * sizeof(uint32_t));
-    visDisoccludedGpu_ = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 16u);
+    // Each admitted payload goes to one raster queue. Pair two queues
+    // per range, growing from opposite ends. Even after the Hi-Z retest
+    // their combined count cannot exceed cap. Last two words per slot
+    // store deferred (instance, paged meshlet) pairs across the passes.
+    visIndexListsGpu_  = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 6u * sizeof(uint32_t));
     }
   }
 
@@ -1941,20 +1943,32 @@ void ClusterPagePool::updateTreePoses(Encoder<CommandBuffer>& cmd,
     treePoseTagGpu_  = device.ssbo(BufferHeap::Device, Uninitialized, std::max<size_t>(metaBytes/4u, 64u));
     poseLayoutReset = true;
     }
-  const uint32_t targetBones = std::clamp<uint32_t>(activeBoneDemand * 2u, 4096u, 17956864u);
+  // tree_pose.comp only reads/writes a previous pose for motion vectors.
+  // Keep the same per-slot limit and invalidate reuse on a single-slot frame.
+  const bool history = scene.motionVectorsEnabled();
+  const uint32_t slots = history ? 2u : 1u;
+  constexpr uint32_t maxPerSlot = 8978432u;
+  // A calm rig still needs its metadata (including shadow motion limits),
+  // but buildInstanceWind returns zero and neither pose is written.
+  const Vec4 curWind   = scene.foliageWind();
+  const Vec4 prevWind  = scene.foliageWindPrev();
+  const bool needsPose = curWind.w>0.f || (history && prevWind.w>0.f);
+  const uint32_t targetBones = needsPose ? std::min(activeBoneDemand,maxPerSlot)*slots : 0u;
   if(treePoseCapacityBones_ < targetBones || treePosesGpu_.isEmpty()) {
-    uint32_t cap = std::max<uint32_t>(4096u, treePoseCapacityBones_ * 2u);
+    // Grow geometrically up to 12 MiB, then in 24 MiB steps. A streaming
+    // restore can otherwise keep 12, 24 and 36 MiB allocations alive together.
+    constexpr uint32_t chunk = 262144u;
+    uint32_t cap = 4096u;
+    while(cap < targetBones && cap < chunk)
+      cap *= 2u;
     while(cap < targetBones)
-      cap = std::min<uint32_t>(cap * 2u, 17956864u);
-    cap &= ~1u;
+      cap = std::min(cap+2u*chunk,maxPerSlot*slots);
     Resources::recycle(std::move(treePosesGpu_));
     treePosesGpu_          = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 48u);
     treePoseCapacityBones_ = cap;
     poseLayoutReset = true;
     }
 
-  const Vec4 curWind   = scene.foliageWind();
-  const Vec4 prevWind  = scene.foliageWindPrev();
   const Vec4 curSwing  = scene.foliageSwing();
   const Vec4 prevSwing = scene.foliageSwingPrev();
   const Vec4 front     = scene.foliageFront();
@@ -1963,18 +1977,18 @@ void ClusterPagePool::updateTreePoses(Encoder<CommandBuffer>& cmd,
   const bool windMatchesPrev = (prevWind == treePoseLastWind_) &&
                                (prevSwing == treePoseLastSwing_) &&
                                (prevFront == treePoseLastFront_);
-  const bool canReusePrev = treePoseOptEnabled() &&
+  const bool canReusePrev = history && treePoseOptEnabled() &&
                             continuous &&
                             treePosePrevValid_ &&
                             !poseLayoutReset &&
                             (&scene == treePoseLastScene_) &&
                             windMatchesPrev;
 
-  const uint32_t curSlot   = treePoseSlot_ & 1u;
+  const uint32_t curSlot   = history ? (treePoseSlot_ & 1u) : 0u;
   const uint32_t prevEpoch = treePoseLastEpoch_ & 0x7Fu;
   const uint32_t curEpoch  = treePoseEpoch_;
   treePoseEpoch_ = (treePoseEpoch_ >= 127u) ? 1u : (treePoseEpoch_ + 1u);
-  const uint32_t halfCap   = treePoseCapacityBones_ / 2u;
+  const uint32_t slotCap   = std::min(treePoseCapacityBones_/slots,maxPerSlot);
   const uint32_t poseCtrl  = curSlot |
                              (canReusePrev ? 2u : 0u) |
                              ((curEpoch & 0x7Fu) << 2u) |
@@ -2012,7 +2026,7 @@ void ClusterPagePool::updateTreePoses(Encoder<CommandBuffer>& cmd,
   cmd.setPipeline(Shaders::inst().treePose);
   for(uint32_t off = 0u; off < totalJobs; off += maxGroupsX) {
     const uint32_t chunk = std::min(maxGroupsX, totalJobs - off);
-    const PosePush push  = {chunk, halfCap, off, poseCtrl, prev.eyeFade, scene.treeFrontKPrev,
+    const PosePush push  = {chunk, slotCap, off, poseCtrl, prev.eyeFade, scene.treeFrontKPrev,
                             {cur.focalPx, cur.sunScale, prev.focalPx, prev.sunScale},
                             cur.sunX, cur.sunY, prev.sunX, prev.sunY};
     cmd.setPushData(push);
@@ -2025,7 +2039,7 @@ void ClusterPagePool::updateTreePoses(Encoder<CommandBuffer>& cmd,
   treePoseLastWind_  = curWind;
   treePoseLastSwing_ = curSwing;
   treePoseLastFront_ = curFront;
-  treePosePrevValid_ = true;
+  treePosePrevValid_ = history;
   }
 
 void ClusterPagePool::syncCrownShadows(Encoder<CommandBuffer>& cmd, const SceneGlobals& scene,

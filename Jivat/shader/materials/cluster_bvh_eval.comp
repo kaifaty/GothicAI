@@ -4,6 +4,7 @@
 #extension GL_GOOGLE_include_directive : enable
 #extension GL_EXT_control_flow_attributes : enable
 
+#include "materials/vis_queue.glsl"
 #include "common.glsl"
 #include "scene.glsl"
 #define CLUSTER_LOD_SCALE_ONLY
@@ -55,7 +56,6 @@ layout(binding = 15, std430) writeonly buffer VisPayBuf       { uvec4         vi
 layout(binding = 16, std430) writeonly buffer VisIdxBuf       { uint          visIndexLists[];  };
 #if defined(VIS_HIZ_2PASS)
 layout(binding = 17)        uniform sampler2D prevHiZ;
-layout(binding = 18, std430) writeonly buffer VisDisocBuf     { uvec4         visDisoccluded[]; };
 #endif
 layout(binding = 19, std430) readonly buffer  MatLutBuf       { uvec2         matLut[];          };
 #endif
@@ -847,10 +847,12 @@ void evalOneCluster(const uint pagedInstIdx,
     // Dynamic/movable instances (inst.flags & 16u) skip prev-frame static Hi-Z rejection in Pass 1 so fast-moving
     // props cannot be falsely occluded by prior-frame geometry or delayed to Pass 2.
     if((push.flags & 1024u) != 0u && (inst.flags & 16u) == 0u && prevHiZOccluded(bounds)) {
-      const uint disCap = visDisoccluded.length();
+      const uint disCap = visPayload.length();
       const uint disIdx = atomicAdd(visDrawIndirect[13], 1u);
       if(disIdx < disCap) {
-        visDisoccluded[disIdx] = uvec4(pagedInstIdx, clWord, pagedMeshletId, debugLevel);
+        const uint base = visRetestIndex(disCap, disIdx);
+        visIndexLists[base] = pagedInstIdx;
+        visIndexLists[base + 1u] = debugLevel!=0u ? pagedMeshletId : (pagedMeshletId & ~CLUSTER_PAGE_FLAG_BIT);
         atomicMax(visDrawIndirect[16], min(((disIdx + 1u) + 63u) >> 6u, push.maxGroupsX));
         return;
         }
@@ -866,7 +868,7 @@ void evalOneCluster(const uint pagedInstIdx,
       if((cFlags & 8u) != 0u) {
         if((push.flags & 65536u) != 0u) {
           const uint voxIdx = atomicAdd(visDrawIndirect[55], 1u);
-          visIndexLists[visCap * 7u + voxIdx] = visSlot;
+          visIndexLists[visVoxelIndex(visCap, voxIdx)] = visSlot;
 #ifdef SHOOTS
           recordVoxel(voxIdx,voxelBin(length(bounds.xyz-push.lodCamera.xyz)),uvec4(visSlot));
 #endif
@@ -882,17 +884,17 @@ void evalOneCluster(const uint pagedInstIdx,
                              (max(atPxSize.x, atPxSize.y) <= min(push.atSwThresholdPx, 3072.0));
         if(useSwAt) {
           const uint swAtIdx = atomicAdd(visDrawIndirect[51], 1u);
-          visIndexLists[visCap * 6u + swAtIdx] = visSlot;
+          visIndexLists[visSwAtIndex(visCap, swAtIdx)] = visSlot;
           atomicMax(visDrawIndirect[48], min(swAtIdx + 1u, push.maxGroupsX));
           } else if((bDisp.flags & BK_TWO_SIDED) != 0u) {
           const uint at2Idx = atomicAdd(visDrawIndirect[41], 1u);
-          visIndexLists[visCap * 5u + at2Idx] = visSlot;
+          visIndexLists[visAtTwoIndex(visCap, at2Idx)] = visSlot;
           const uint at2Cnt = at2Idx + 1u;
           atomicMax(visDrawIndirect[44], min(at2Cnt, 32768u));
           atomicMax(visDrawIndirect[45], (at2Cnt + 32767u) >> 15u);
           } else {
           const uint at1Idx = atomicAdd(visDrawIndirect[33], 1u);
-          visIndexLists[visCap * 4u + at1Idx] = visSlot;
+          visIndexLists[visAtIndex(visCap, at1Idx)] = visSlot;
           const uint at1Cnt = at1Idx + 1u;
           atomicMax(visDrawIndirect[36], min(at1Cnt, 32768u));
           atomicMax(visDrawIndirect[37], (at1Cnt + 32767u) >> 15u);
@@ -907,7 +909,7 @@ void evalOneCluster(const uint pagedInstIdx,
         }
       if(routeDisp) {
         const uint dIdx = atomicAdd(visDrawIndirect[14], 1u);
-        visIndexLists[visCap * 2u + dIdx] = visSlot;
+        visIndexLists[visDispIndex(visCap, dIdx)] = visSlot;
         atomicMax(visDrawIndirect[20], min(dIdx + 1u, push.maxGroupsX));
         return;
         }
@@ -920,11 +922,11 @@ void evalOneCluster(const uint pagedInstIdx,
                          (max(pxSize.x, pxSize.y) <= maxSwPx);
       if(useSw) {
         const uint swIdx = atomicAdd(visDrawIndirect[11], 1u);
-        visIndexLists[visCap + swIdx] = visSlot;
+        visIndexLists[visSwIndex(visCap, swIdx)] = visSlot;
         atomicMax(visDrawIndirect[8], min(swIdx + 1u, push.maxGroupsX));
         } else if((bDisp.flags & BK_TWO_SIDED) != 0u) {
         const uint hw2Idx = atomicAdd(visDrawIndirect[25], 1u);
-        visIndexLists[visCap * 3u + hw2Idx] = visSlot;
+        visIndexLists[visHwTwoIndex(visCap, hw2Idx)] = visSlot;
         const uint hw2Cnt = hw2Idx + 1u;
         atomicMax(visDrawIndirect[28], min(hw2Cnt, 32768u));
         atomicMax(visDrawIndirect[29], (hw2Cnt + 32767u) >> 15u);
