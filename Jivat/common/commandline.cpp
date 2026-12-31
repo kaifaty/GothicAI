@@ -45,10 +45,6 @@ bool CommandLine::renderPipelineEnabled() {
   }
 
 CommandLine::CommandLine(int argc, const char** argv) {
-  prevInstance = instance;
-  if(prevInstance!=nullptr)
-    prevInstance->nextInstance = this;
-  instance = this;
   // JIVAT_VSM=0|1: the default of -vsm for benches and scripts that cannot pass flags; -vsm wins
   if(const char* vsm = std::getenv("JIVAT_VSM"))
     isVsm = boolArg(vsm);
@@ -75,11 +71,9 @@ CommandLine::CommandLine(int argc, const char** argv) {
   gameSpec = pathToUtf8(envPath("JIVAT_GAME"));
   engineCore = pathToUtf8(envPath("JIVAT_ENGINE_CORE"));
   aiGamedataPath = pathToUtf8(envPath("GOTHIC_AI_GAMEDATA"));
-  if(argc<1)
-    return;
-
-  std::string_view mod;
-  for(int i=1;i<argc;++i) {
+  if(argc>=1) {
+    std::string_view mod;
+    for(int i=1;i<argc;++i) {
     std::string_view arg = argv[i];
     if(arg.find("-game:")==0) {
       if(!mod.empty())
@@ -257,9 +251,15 @@ CommandLine::CommandLine(int argc, const char** argv) {
   if(gpath.size()>0 && gpath.back()!='/')
     gpath.push_back('/');
 
-  gmod = pathFromUtf8(mod).u16string();
-  if(!gmod.empty())
-    gmod = nestedPath({u"system",gmod.c_str()},Dir::FT_File);
+    gmod = pathFromUtf8(mod).u16string();
+    if(!gmod.empty())
+      gmod = nestedPath({u"system",gmod.c_str()},Dir::FT_File);
+    }
+
+  prevInstance = instance;
+  if(prevInstance!=nullptr)
+    prevInstance->nextInstance = this;
+  instance = this;
   }
 
 CommandLine::~CommandLine() {

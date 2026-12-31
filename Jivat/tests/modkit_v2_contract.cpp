@@ -1117,6 +1117,26 @@ events.on("test:after_fault", function()
 end)
 )");
 
+  stage = "commandline_exception_safety";
+  CHECK(!CommandLine::hasInstance());
+  {
+    const char* baseArgv[] = {"gothic-modkit-v2-contract", "--game", "test_game", "--engine-core", "base_core_dir"};
+    CommandLine baseCmd(int(sizeof(baseArgv) / sizeof(baseArgv[0])), baseArgv);
+    CHECK(CommandLine::hasInstance() && CommandLine::inst().engineCoreDir() == "base_core_dir");
+    bool threwMissingSave = false;
+    try {
+      const char* badArgv[] = {"gothic-modkit-v2-contract", "--game", "test_game", "-save"};
+      CommandLine badCmd(int(sizeof(badArgv) / sizeof(badArgv[0])), badArgv);
+      (void)badCmd;
+      }
+    catch(const std::invalid_argument&) {
+      threwMissingSave = true;
+      }
+    CHECK(threwMissingSave);
+    CHECK(CommandLine::hasInstance() && CommandLine::inst().engineCoreDir() == "base_core_dir");
+  }
+  CHECK(!CommandLine::hasInstance());
+
   stage = "loadFromDirectory";
   modkit::ContentRegistry reg;
   modkit::ModHostConfig cfg;
