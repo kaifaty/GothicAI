@@ -19,7 +19,7 @@ growth stays.
 - One `quiet` reservation, normal cadence, no video, `JIVAT_GPU_PASSES=1`. Order: async, serial, no clouds, no GI, no
   GI, no clouds, serial, async. Serial is `JIVAT_ASYNC_COMPUTE=0`, the others `JIVAT_VOLUMETRIC_CLOUDS=0` and
   `JIVAT_GI=0` with async on. `python3 turn.py views.csv RUN_DIR...` makes [views.csv](views.csv).
-- Numbers below are means of the two run medians, in ms. Two runs of one mode differ by 0.1 ms or less, except the turn
+- Numbers below are means of the two run medians, in ms. Two runs of one mode differ by 0.18 ms or less, except the turn
   in the room without async (8.90 and 8.28) and the turn in the field with async in the control (7.46 and 7.77), which
   are not used.
 
