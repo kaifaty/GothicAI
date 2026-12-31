@@ -1,4 +1,5 @@
 import ast
+import errno
 import hashlib
 import io
 import json
@@ -106,6 +107,82 @@ def test_inspect_mods_reports_missing_disabled_conflict_and_cycle(tmp_path: Path
     assert any("Циклическая" in e for e in by_id["cyc_a"].errors)
     assert any("Циклическая" in e for e in by_id["cyc_b"].errors)
     assert inv.errors
+
+
+def test_prepared_install_pins_active_generation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "mods"
+    prepared = {"profile": "jivat-1", "files": {}, "models": {}, "clips": {}, "script_models": []}
+    world = {
+        "content/worlds/demo/world.json": json.dumps({
+            "format": "gothic-world", "version": 2, "source": {"world": "DEMO.ZEN"},
+            "unreferenced": "unreferenced.bin", "chunks": ["chunks/0_0.glb"], "navmesh": "navmesh.bin",
+        }).encode(),
+        "content/worlds/demo/chunks/0_0.glb": b"glTF",
+        "content/worlds/demo/unreferenced.bin": b"GWUR",
+        "content/worlds/demo/navmesh.bin": b"navigation",
+    }
+    files = {path: {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+             for path, data in world.items()}
+    game = {"id": "demo", "version": "1.0.0", "sdk_api": "^4.0", "kind": "game",
+            "game": {"entry_world": "DEMO.ZEN"}, "prepared": dict(prepared, files=files)}
+    mod = {"id": "extra", "version": "1.0.0", "sdk_api": "^4.0", "kind": "mod",
+           "dependencies": {"demo": "1.0.0"}, "prepared": prepared}
+
+    def install(manifest: dict) -> mods.ModInfo:
+        payload = {"mod.json": json.dumps(manifest)}
+        if manifest["kind"] == "game":
+            payload.update(world)
+        archive = _pack_zip(tmp_path / "release.gmod", payload)
+        return install_archive(archive, root)
+
+    with pytest.raises(ModError, match="demo"):
+        install(mod)
+    with pytest.raises(ModError, match="missing/world.json"):
+        install(dict(game, game={"entry_world": "missing.zen"}))
+    original = install(game)
+    install(mod)
+    assert inspect_mods(root, include_games=True).load_order == ["demo", "extra"]
+    assert not inspect_mods(root, active_game_dir=Path(original.path)).errors
+    pointer = root / "demo" / "current"
+    token = pointer.read_bytes()
+    with pytest.raises(ModError, match="extra"):
+        install(dict(game, version="2.0.0"))
+    with pytest.raises(ModError, match="profile"):
+        install(dict(game, prepared=dict(prepared, profile="foreign")))
+    corrupt = dict(game, scripts=["scripts/main.luau"],
+                   prepared=dict(prepared, files={"scripts/main.luau": {"sha256": "0" * 64, "size": 1}}))
+    archive = _pack_zip(tmp_path / "corrupt.gmod", {
+        "mod.json": json.dumps(corrupt), "scripts/main.luau": "!"
+    })
+    with pytest.raises(ModError, match="demo.*scripts/main.luau.*digest"):
+        install_archive(archive, root)
+    with pytest.raises(ModError, match="loose"):
+        install({k: v for k, v in game.items() if k != "prepared"})
+
+    def out_of_space(_fd: int) -> None:
+        raise OSError(errno.ENOSPC, "disk full")
+
+    def interrupt(_src: Path, _dst: Path) -> None:
+        raise InterruptedError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", out_of_space)
+        with pytest.raises(ModError, match="demo/mod.json.*disk full"):
+            install(game)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", interrupt)
+        with pytest.raises(ModError, match="demo/current.*interrupted"):
+            install(game)
+    assert pointer.read_bytes() == token
+    assert mods.resolve_game_profile("demo", root)[0] == Path(original.path)
+    updated = install(dict(game, title="Updated"))
+    assert updated.path != original.path and updated.title == "Updated"
+    assert (Path(original.path) / "mod.json").is_file()
+    assert mods.resolve_game_profile(str(pointer.parent), root)[0] == Path(updated.path)
+    exported = export_mod("demo", root, tmp_path / "active.gmod")
+    assert verify_archive(Path(exported.path)).file_count == 1 + len(world)
+    pointer.write_bytes(b"../extra")
+    assert any("demo/current" in error for error in inspect_mods(root).errors)
 
 
 def test_install_archive_validates_replaces_and_rejects_unsafe(tmp_path: Path) -> None:

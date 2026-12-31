@@ -19,6 +19,9 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from .prepared import validate_prepared
+from .state import _try_lock, _unlock
+
 if TYPE_CHECKING:
     from .mods import ModInfo, _ParsedManifest
 
@@ -188,7 +191,10 @@ def _read_and_validate_archive(
             dest_rel = PurePosixPath(*rel.parts[1:]) if strip_prefix is not None else rel
             if not dest_rel.parts:
                 continue
-            payload = zf.read(info)
+            try:
+                payload = zf.read(info)
+            except (OSError, zipfile.BadZipFile) as err:
+                raise mods.ModError(f"{parsed.id}/{dest_rel}: {err}") from None
             if dest_rel.suffix.lower() == ".json":
                 try:
                     json.loads(payload.decode("utf-8"))
@@ -198,6 +204,10 @@ def _read_and_validate_archive(
 
     contents = {path.as_posix(): payload for path, payload in extracted}
     mods._validate_components(manifest_data, contents.__getitem__)
+    try:
+        validate_prepared(manifest_data, contents)
+    except ValueError as err:
+        raise mods.ModError(str(err)) from None
     return parsed, extracted, digest, size_bytes
 
 
@@ -217,6 +227,66 @@ def verify_archive(archive_path: Path, *, expected_sha256: str | None = None) ->
     )
 
 
+def _install_prepared(
+    parsed: _ParsedManifest, extracted: list[tuple[PurePosixPath, bytes]], target: Path,
+) -> ModInfo:
+    """Keep immutable generations for pinned readers. Only the current file activates a package."""
+    from . import mods
+
+    token = os.urandom(16).hex()
+    generation = target / token
+    pointer = target / f".current-{token}"
+    resource = "mod.json"
+    try:
+        target.mkdir(exist_ok=True)
+        if target.is_symlink() or target.resolve().parent != target.parent.resolve():
+            raise mods.ModError(f"{parsed.id}: unsafe package directory")
+        if (target / "mod.json").exists():
+            raise mods.ModError(f"{parsed.id}: cannot replace a loose package with a prepared one")
+        published = False
+        generation.mkdir()
+        try:
+            for dest_rel, payload in extracted:
+                resource = dest_rel.as_posix()
+                path = generation.joinpath(*dest_rel.parts)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("xb") as stream:
+                    stream.write(payload)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                if path.read_bytes() != payload:
+                    raise OSError("installed bytes differ from archive")
+
+            # Serialize the prospective dependency check and the switch across game and mod updates.
+            resource = "current"
+            with (target.parent / ".prepared.lock").open("a+b") as lock:
+                if not _try_lock(lock.fileno()):
+                    raise mods.ModError(f"{parsed.id}: another installation is in progress")
+                try:
+                    inventory = mods.inspect_mods(target.parent, include_games=True, _candidate=generation)
+                    if inventory.errors:
+                        raise mods.ModError(f"{parsed.id}: " + "\n".join(inventory.errors))
+                    installed = next((m for m in inventory.mods if m.id == parsed.id), None)
+                    if installed is None or Path(installed.path) != generation:
+                        raise mods.ModError(f"{parsed.id}: invalid staged mod.json")
+                    with pointer.open("xb") as stream:
+                        stream.write(token.encode("ascii"))
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    os.replace(pointer, target / "current")
+                    published = True
+                finally:
+                    _unlock(lock.fileno())
+            return installed
+        except Exception:
+            if not published:
+                shutil.rmtree(generation, ignore_errors=True)
+                pointer.unlink(missing_ok=True)
+            raise
+    except OSError as err:
+        raise mods.ModError(f"{parsed.id}/{resource}: {err}") from None
+
+
 def install_archive(
     archive_path: Path,
     mods_dir: Path,
@@ -231,6 +301,10 @@ def install_archive(
 
     mods.ensure_mods_dir(mods_dir)
     target = mods_dir / parsed.id
+    if parsed.prepared_profile:
+        return _install_prepared(parsed, extracted, target)
+    if (target / "current").exists() and not (target / "mod.json").is_file():
+        raise mods.ModError(f"{parsed.id}: cannot replace a prepared package with a loose one")
     staging = mods_dir / f".install-{parsed.id}-{os.getpid()}"
     backup = mods_dir / f".backup-{parsed.id}-{os.getpid()}"
     if staging.exists():
@@ -349,7 +423,7 @@ def _locate_mod_dir(mod_id: str, mods_dir: Path) -> Path:
     root_resolved = mods_dir.resolve()
     target: Path | None = None
     direct = mods_dir / mod_id
-    if direct.is_dir() and (direct / "mod.json").is_file():
+    if direct.is_dir() and (mods._package_dir(direct) / "mod.json").is_file():
         target = direct
     else:
         for subdir in sorted(p for p in mods_dir.iterdir() if p.is_dir()):
@@ -375,7 +449,7 @@ def _locate_mod_dir(mod_id: str, mods_dir: Path) -> Path:
 def export_mod(mod_id: str, mods_dir: Path, out_path: Path) -> ExportResult:
     from . import mods
 
-    mod_dir = _locate_mod_dir(mod_id, mods_dir)
+    mod_dir = mods._package_dir(_locate_mod_dir(mod_id, mods_dir))
     manifest_path = mod_dir / "mod.json"
     try:
         manifest_raw = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -408,8 +482,12 @@ def export_mod(mod_id: str, mods_dir: Path, out_path: Path) -> ExportResult:
                 rel = f"{parsed.id}/{path.relative_to(mod_dir).as_posix()}"
                 zi = zipfile.ZipInfo(rel, date_time=DETERMINISTIC_ZIP_TIME)
                 zi.compress_type = zipfile.ZIP_DEFLATED
+                if parsed.prepared_profile and path.suffix in (".jsk", ".dds"):
+                    zi.compress_type = zipfile.ZIP_STORED
                 zi.external_attr = 0o644 << 16
                 zf.writestr(zi, path.read_bytes())
+        if parsed.prepared_profile:
+            verify_archive(tmp_zip)
         os.replace(tmp_zip, out_path)
     except Exception as err:
         if tmp_zip.exists():

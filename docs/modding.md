@@ -8,6 +8,8 @@ Use `kind: "mod"` to extend Gothic II or another game. Use `kind: "game"` for yo
 
 ## How it works now
 
+With a [distribution profile](#prepared-game-and-mod-packages), Mod Kit builds a source-free model package and the launcher activates a verified generation.
+
 Use [`gothic-mod build-meshes`](asset-migration-converter.md#incremental-resource-compilation) to compile static GLBs into a checked development archive without installing Gothic. Keep the output outside the mod.
 
 Use `tx:set_chapter` and `query.chapter()` in any game. StoryIR uses `CHAPTER`.
@@ -489,6 +491,58 @@ data: my_game/data/items.json (changed) - records are replaced, object ids stay
 
 ##  `.gmod` packaging and publication in GitHub Mod Store
 
+### Prepared game and mod packages
+
+Use this profile for a standalone SDK game with one entry world and authored skinned models. Start with `build-world` and place its runtime output in `content/worlds/meadow` for `meadow.zen`. Keep the authoring scene outside that directory. Use an exact three-part version. Add this object to the project's `mod.json` only if you have redistribution rights to every selected asset.
+
+```json
+{
+  "distribution": {
+    "profile": "jivat-1",
+    "redistributable": true,
+    "models": ["HERO"],
+    "script_models": ["HERO"]
+  }
+}
+```
+
+The example shows the distribution field only. Keep the usual game or mod fields. Use uppercase keys in `content/meshes/meshes.json`, for example `{"HERO":{"glb":"hero.glb"}}`. Give each primitive a material name. For `CLOTH`, add `{"CLOTH.TGA":{"albedo":"cloth.dds"}}` to `content/materials/materials.json`. The two catalogs resolve files relative to their own directories.
+
+```sh
+python3 scripts/gothic_mod.py pack project dist/game.gmod --converter /path/to/content-convert
+python3 scripts/gothic_mod.py verify dist/game.gmod --json
+python3 scripts/gothic_mod.py install dist/game.gmod installed
+python3 scripts/gothic_mod.py pack overlay dist/overlay.gmod --converter /path/to/content-convert
+python3 scripts/gothic_mod.py install dist/overlay.gmod installed
+python3 scripts/gothic_mod.py check installed
+Gothic2Notr --mods installed --game sample_game --engine-core assets/engine-core
+```
+
+Use the engine build of the converter. Set `GOTHIC_MOD_RUNNER` to the built runner for native validation. The player needs the installed directories, engine and engine-core. The launcher can install the same archive. Use `--sha256` with a trusted archive digest when receiving a package. `pack-catalog` accepts the same converter option. The JSON line from `pack` lists individual sizes, dependencies, excluded source paths, archive bytes and elapsed milliseconds. Source exclusions include files replaced by prepared blocks.
+
+**What ships**
+
+| Input | Data in the package |
+|---|---|
+| Declared data, game rules, patches, UI, Luau and migrations | Runtime JSON and scripts. Model fields and logical GLB names become roots alongside `models`. Declare all models selected by scripts in `script_models`. Quoted GLB literals are checked. Computed names require author coverage. |
+| Entry world from `build-world` | `world.json`, its unreferenced table, optional navigation mesh and only the generated GLB cells it lists. The Blender file and input scene stay outside. |
+| Skinned GLB with embedded clips | [JSK1](asset-migration-converter.md#prepared-skeletons-and-skins) with rig, skin and clips. Each unique model gets one file. Logical names can alias that file. `prepared.clips[filename][clip]` gives a byte offset, size and digest inside the uncompressed JSK1 member. The current engine decodes the whole selected JSK1 when creating a model. |
+| Named materials | Only referenced albedo and optional normal and ORM DDS maps. Use flat DXT1, DXT3, DXT5, ATI2 or BC5U textures. The catalog addresses identical bytes once per package. |
+| Static GPA1/GPM1, imported JCA1, JSA2, JMP1, world collision and cloth caches | Keep [prepared base files](asset-migration-converter.md#incremental-resource-compilation) local. Standalone static GLB projects can use the existing loose SDK workflow. The development GPA1 output has no standalone package reader in this profile. |
+| Pipeline variants | Ship the engine shaders. Pipeline warmup and driver caches belong to the target device. |
+
+**Updates and recovery**
+
+A prepared overlay sets `"dependencies":{"sample_game":"1.0.0"}` and lists the models it supplies. To replace a model, its embedded clips and materials, reuse its logical key. The game files stay in the game package. Order overlays with `load_after`. The last loaded definition wins. Disable the overlay in the launcher or set `JIVAT_MODS_DISABLED=mod_a,mod_b` and restart. The installed base stays intact.
+
+Install a new archive with the same ID to update. The installer checks the profile, exact game version, references, sizes and digests, writes a new directory and switches `current` atomically. An incompatible game upgrade is refused while dependent packages require the old version. Remove those overlays first and install compatible versions after updating the game. A failed stage leaves the previous pointer intact. Correct the reported resource or free space and retry. To roll back, reinstall a verified previous archive. Old generations remain until package removal so readers can keep using their paths. Export includes only the active generation.
+
+**Limits and checks**
+
+The 512 MiB expanded archive limit still applies. This profile covers one game per installation with its overlays. External animation libraries, AI packs, additional worlds, custom landscape textures and custom material properties are outside this profile. Omit `distribution` to use ordinary SDK packaging for other content. Keep a separate installation for loose packages. Never redistribute original game data or its derivatives.
+
+To reproduce the test, run `gothic-standalone-game-contract --write-world <new-directory>`, set `GOTHIC_TEST_MEADOW` to its `content/worlds/meadow` and `GOTHIC_CONTENT_CONVERT` to the engine converter. Run `pytest scripts/tests/test_gothic_mod.py::test_prepared_packages` and use its installed `mods` in a clean directory with the engine-core files. Run `gothic-modkit-assets-contract --prepared-scene MODS ENGINE_CORE 46 BLUE.TGA`. Install `mod_a_last.gmod` and expect `31 RED.TGA`. Disable both overlays and expect `16 CLOTH.TGA`. The contract loads the player in a headless game session, calls Luau and checks the actual GPU texture in a second resource session.
+
 ### 1. Collect and verify deterministic `.gmod`
 
 ```bash
@@ -496,7 +550,7 @@ python3 scripts/gothic_mod.py pack ./my_mods/my_alchemy ./dist/my_alchemy-1.0.0.
 python3 scripts/gothic_mod.py verify ./dist/my_alchemy-1.0.0.gmod
 ```
 
-The command will output SHA-256 and size in bytes. Repackaging the same source gives a bayte identical archive and the same `sha256`.
+The command will output SHA-256 and size in bytes. Repackaging the same source gives a byte-identical archive and the same `sha256`.
 
 ### 2. Publish the release in your repository on GitHub
 
@@ -546,6 +600,8 @@ Any author or community can keep their page in a separate repository: compile a 
 ---
 
 ## Plan and log
+
+- #3308 added prepared game and overlay packages, clip offsets and atomic generation selection. See [the workflow](#prepared-game-and-mod-packages).
 
 - #2805 added the [shipment episode](#harads-shared-decision) to Forge Trial 1.0.1. Schema 2 preserves existing solo state.
 

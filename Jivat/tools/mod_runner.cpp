@@ -54,7 +54,7 @@ int exportSdk(const std::filesystem::path& outDir) {
   return 0;
   }
 
-int validatePackage(const std::filesystem::path& pkgDir) {
+int validatePackage(const std::filesystem::path& pkgDir, const std::filesystem::path& mods = {}) {
   std::error_code ec;
   const auto manifestPath = pkgDir / "mod.json";
   if(!std::filesystem::is_regular_file(manifestPath, ec)) {
@@ -86,7 +86,10 @@ int validatePackage(const std::filesystem::path& pkgDir) {
   std::vector<std::string> warnings;
   bool ok = false;
   if(manifest.kind == modkit::ModKind::Game && manifest.game.has_value()) {
-    ok = host.loadGamePackage(pkgDir, {}, registry, /*registerGothicStockBaseFallback=*/false, warnings, err);
+    if(!mods.empty())
+      ok = host.loadStandaloneGame(pkgDir, mods, registry, warnings, err);
+    else
+      ok = host.loadGamePackage(pkgDir, {}, registry, /*registerGothicStockBaseFallback=*/false, warnings, err);
     } else {
     if(manifest.kind != modkit::ModKind::Game)
       registerDefaultStockPlaceholders(registry);
@@ -385,7 +388,7 @@ void printUsage() {
   std::cout << "Usage:\n"
             << "  gothic-mod-runner --export-sdk <out_dir>\n"
             << "  gothic-mod-runner --validate <mods_dir>\n"
-            << "  gothic-mod-runner --validate-package <pkg_dir>\n"
+            << "  gothic-mod-runner --validate-package <pkg_dir> [mods_dir]\n"
             << "  gothic-mod-runner --run-vertical-slice <mods_dir>\n"
             << "  gothic-mod-runner --make-save <mods_dir> <new.sav>\n"
             << "  gothic-mod-runner --check-upgrade <save.sav> <mods_dir> [--game <game_dir>] [--out <new.sav>]\n"
@@ -405,8 +408,8 @@ int main(int argc, char** argv) {
     return exportSdk(target);
   if(cmd == "--validate")
     return validateMods(target);
-  if(cmd == "--validate-package")
-    return validatePackage(target);
+  if(cmd == "--validate-package" && argc <= 4)
+    return validatePackage(target, argc == 4 ? argv[3] : "");
   if(cmd == "--run-vertical-slice")
     return runVerticalSlice(target);
   if(cmd == "--make-save" && argc == 4)
