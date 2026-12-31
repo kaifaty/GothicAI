@@ -161,3 +161,29 @@ Apply the four C patches above to `dc2584bb5`, followed by [radius.patch](radius
 For this Windows RTX 3080 experiment only, a pair of negative zeros marks world mesh motion in the G-buffer. The test reads the same top-left texel as the depth copy. Signed zero can be lost or collide with other motion values. This proxy needs a reliable replacement in a production build. In the all-world room the selective and global 12.5 cm gap means agree, as do world exclusion and AO off. The C replay is within 0.000031 Y of the historical narrow-gap values.
 
 Use the same **indirect-only PT build** as gap-room-pt for redAO-room-pt, changing the lamp's initial position to the red side and naming the shots red1 and red2. Both pairs accumulated 451 and 450 frames with a reset. Discard the first red attempt made with the GI diagnostic build, which included direct light and accumulated across shots. Run `python radius.py` next to these captures, the two historical GI runs, scan.py, gap.py and isolate.py. The script checks PT logs and both GI clocks. A and C in radius.csv are historical, 0 is the replay. Four launches including the excluded PT run. No production settings changed.
+
+## Contact radius by surface pair (#3372)
+
+Keep C's visibility test. Restrict the shorter radius to world receivers as well as world occluders. **Mode 1** retains the gap improvement of mode 2 while restoring boot shading. **Mode 4** gives the closest gap luminance in this room and has less margin at the sole. Keep both for the next comparison.
+
+| Narrow gap, absolute Y error | Red side | White side | Boot darkening retained at turn2 / turn3 |
+|---|---:|---:|---:|
+| A, historical | 19.34% | 22.00% | — |
+| C, replay (0) | 18.08% | 24.91% | 100 / 100% |
+| World occluder 6.25 cm (2) | 5.96% | 13.64% | 18.11 / 20.96% |
+| World pair 6.25 cm (1) | 5.96% | 13.64% | 100 / 100% |
+| Skip world pair (4) | 1.71% | 9.93% | 100 / 100% |
+
+Both candidates pass the [A bands](pair-room.csv) in both gaps and on both walls at each endpoint. Mode 1 increases side wall Y error vs C by 0.67 and 0.76 points on red and white. Mode 4 improves that wall. On red, mode 1 better preserves the narrow gap to back wall ratio (0.68% error vs 3.81%). On white, mode 4 wins (8.06% vs 11.85%).
+
+[Edge strips](pair-edges.csv) cover the first and last two rows within each gap mask. Compare each to the remaining rows of that mask. All eight edge means stay below PT for both candidates. At the top of the narrow gap on white, the edge to center ratio error rises from 2.91% in C to 5.52% in mode 1. Mode 4 brings it down to 0.16%. These strips do not cover every board silhouette or rule out individual bright pixels.
+
+[Game strips](pair-game.csv) pass the 90% retention target in both candidates. Mode 1 retains at least 99.82% on the eight original ground strips. Both match C on the four table strips and both boot strips to four decimals. The open strip remains at zero. Four additional 20×4 strips sample near the shoe boundary in turn2 and turn3. The lowest retention is just inside the sole at turn3, 98.62% in mode 1 and 91.60% in mode 4. The half-resolution trace, history and blur can still mix surface classes. The four turn samples check poses, with no claim about continuous flicker or PT accuracy in the game.
+
+### Reproduce the pair comparison
+
+On `f43d5d35c`, repeat the preceding C and radius patch sequence, then apply [pair.patch](pair.patch). Run the same two GI scenarios into pairC-room-gi and pairC-game-gi. Reuse both indirect PT pairs and historical captures from the radius sweep. Run [pair.py](pair.py) next to those directories with the updated radius.py and its dependencies. The previous radius reader still defaults to aoC-room-gi. Room and game clock sequences matched their respective controls. The normal shot is C (0). Modes 2 and 3 replay the previous occluder-only options. Mode 5 remains the unit AO control.
+
+The shader checks the receiver at the actual depth texel used to start the SSAO trace. For a world receiver, mode 1 preserves an instance hit at 25 cm and otherwise tries a 6.25 cm world sample. Mode 4 turns a world hit into a miss. Other receivers keep the original trace. This still relies on the diagnostic signed-zero tag from the radius study. The mechanism does not distinguish every static object or guarantee classification on other devices.
+
+**Next step.** Verify a reliable world mask against the tagged captures. Compare both pair options in static interiors with fine contacts, camera motion, partitions and the aperture. Keep the 90% floor on both sides of each contact and recheck light response. Time only a single production candidate per build against A and C in a quiet reservation. The six-history diagnostic cannot measure the cost of a shipping implementation.

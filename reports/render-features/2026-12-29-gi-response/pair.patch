@@ -1,0 +1,46 @@
+diff --git a/Jivat/shader/ssao/ssao.comp b/Jivat/shader/ssao/ssao.comp
+index 340943b7a..052a93a01 100644
+--- a/Jivat/shader/ssao/ssao.comp
++++ b/Jivat/shader/ssao/ssao.comp
+@@ -50,6 +50,7 @@ const float depthTolerance = 0.1;               // relative: a different surface
+
+ ivec2 fragCoord;
+ mat3  tangent;
++bool worldReceiver;
+ bool  shortAo;   // the short sphere over the GI probes (push.flags)
+ float sphereLen;
+ float kHit;
+@@ -128,12 +129,13 @@ void calcOcclussion(const vec3 pos0, const float f0, uint seed, uint step) {
+
+     float radius = sphereLen;
+     uint mode = push.flags>>2u;
+-    if(shortAo && mode>=1u && mode<=3u && (!isHit || worldSample(at1.xy))) {
++    bool eligible = mode==2u || mode==3u || ((mode==1u || mode==4u) && worldReceiver);
++    if(shortAo && eligible && (!isHit || worldSample(at1.xy))) {
+       // Preserve the long sample if blocked by an instance. Otherwise
+       // substitute a shorter world-only sample along the same direction.
+       isHit = false;
+-      if(mode!=3u) {
+-        radius *= mode==1u ? 0.5 : 0.25;
++      if(mode==1u || mode==2u) {
++        radius *= 0.25;
+         vec3 nearPos = pos0 + v*radius*r;
+         if(nearPos.z*scene.project[2][3] + scene.project[3][3] > 0.0) {
+           at1 = project(nearPos);
+@@ -193,8 +195,6 @@ void main() {
+   // is the share of the sky's light the thing takes away
+   shortAo   = (push.flags & 2u)!=0u;
+   sphereLen = shortAo ? sphereLenShort : sphereLenFull;
+-  if((push.flags>>2u)==4u)
+-    sphereLen *= 0.5;
+   kHit      = shortAo ? 1.0 : kHitFull;
+
+   const ivec2 screenSize = imageSize(result); // half of the depth buffer with halfResAoFog
+@@ -214,6 +214,7 @@ void main() {
+   const vec3 pos0  = unproject(at0);
+
+   if(valid && !sky) {
++    worldReceiver = all(equal(floatBitsToUint(texelFetch(motion,depthPix,0).xy),uvec2(0x80000000u)));
+     const vec3 norm = reconstructNormal(at0, inPos.xy);
+     // Compute a tangent frame and rotate the half vector to world space
+     vec3 up   = abs(norm.z) < 0.999f ? vec3(0.0f, 0.0f, 1.0f) : vec3(1.0f, 0.0f, 0.0f);

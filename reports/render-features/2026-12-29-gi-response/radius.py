@@ -26,8 +26,7 @@ def layer(folder, index, mode, size=(600, 800)):
     return rgb.astype('f')
 
 
-def room(out):
-    folder = Path('aoC-room-gi')
+def room(out, folder=Path('aoC-room-gi')):
     old = [Path(f'resp{v}-room-gi') for v in 'AC']
     if shots(folder) != shots(old[0])[:11] or any(clocks(folder) != clocks(f)[:11] for f in old):
         raise ValueError('Check clock and events')
