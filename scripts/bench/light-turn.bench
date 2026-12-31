@@ -1,0 +1,129 @@
+# What a turn of the camera costs in reflected light (GI), screen-space occlusion, clouds and the wait for the second
+# queue of the graphics card (#2395): an open field at noon and a candle-lit room at night, the eye stays in place.
+# In each: view-1 stands 4 s, view-2 turns 180 degrees in 2 s, view-3 stands 3 s, view-4 turns back, view-5 stands
+# 4 s; view-6 and view-7 are the same turn there and back as a cut, 2 s each.
+#   JIVAT_GPU_PASSES=1; JIVAT_ASYNC_COMPUTE=0 is the side without the second queue
+seed 73013
+cheat god
+cadence normal
+overlay off
+ui off
+view full
+cam lift off
+set time 12 0
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+clear 6000
+cam at 65840 2627 -13236 65840 2707 -13636
+wait 8000
+perf sample perf-turn-field/view-1
+wait 4000
+perf stop
+perf sample perf-turn-field/view-2
+cam fly 65840 2627 -13236 65993 2707 -13606 250
+wait 250
+cam fly 65840 2627 -13236 66123 2707 -13519 250
+wait 250
+cam fly 65840 2627 -13236 66210 2707 -13389 250
+wait 250
+cam fly 65840 2627 -13236 66240 2707 -13236 250
+wait 250
+cam fly 65840 2627 -13236 66210 2707 -13083 250
+wait 250
+cam fly 65840 2627 -13236 66123 2707 -12953 250
+wait 250
+cam fly 65840 2627 -13236 65993 2707 -12866 250
+wait 250
+cam fly 65840 2627 -13236 65840 2707 -12836 250
+wait 250
+perf stop
+perf sample perf-turn-field/view-3
+wait 3000
+perf stop
+perf sample perf-turn-field/view-4
+cam fly 65840 2627 -13236 65993 2707 -12866 250
+wait 250
+cam fly 65840 2627 -13236 66123 2707 -12953 250
+wait 250
+cam fly 65840 2627 -13236 66210 2707 -13083 250
+wait 250
+cam fly 65840 2627 -13236 66240 2707 -13236 250
+wait 250
+cam fly 65840 2627 -13236 66210 2707 -13389 250
+wait 250
+cam fly 65840 2627 -13236 66123 2707 -13519 250
+wait 250
+cam fly 65840 2627 -13236 65993 2707 -13606 250
+wait 250
+cam fly 65840 2627 -13236 65840 2707 -13636 250
+wait 250
+perf stop
+perf sample perf-turn-field/view-5
+wait 4000
+perf stop
+perf sample perf-turn-field/view-6
+cam at 65840 2627 -13236 65840 2707 -12836
+wait 2000
+perf stop
+perf sample perf-turn-field/view-7
+cam at 65840 2627 -13236 65840 2707 -13636
+wait 2000
+perf stop
+set time 22 0
+goto pos 3924 -73 -6663
+clear 3000
+cam at 3927 110 -6965 3927 100 -6565
+wait 8000
+perf sample perf-turn-room/view-1
+wait 4000
+perf stop
+perf sample perf-turn-room/view-2
+cam fly 3927 110 -6965 3774 100 -6595 250
+wait 250
+cam fly 3927 110 -6965 3644 100 -6682 250
+wait 250
+cam fly 3927 110 -6965 3557 100 -6812 250
+wait 250
+cam fly 3927 110 -6965 3527 100 -6965 250
+wait 250
+cam fly 3927 110 -6965 3557 100 -7118 250
+wait 250
+cam fly 3927 110 -6965 3644 100 -7248 250
+wait 250
+cam fly 3927 110 -6965 3774 100 -7335 250
+wait 250
+cam fly 3927 110 -6965 3927 100 -7365 250
+wait 250
+perf stop
+perf sample perf-turn-room/view-3
+wait 3000
+perf stop
+perf sample perf-turn-room/view-4
+cam fly 3927 110 -6965 3774 100 -7335 250
+wait 250
+cam fly 3927 110 -6965 3644 100 -7248 250
+wait 250
+cam fly 3927 110 -6965 3557 100 -7118 250
+wait 250
+cam fly 3927 110 -6965 3527 100 -6965 250
+wait 250
+cam fly 3927 110 -6965 3557 100 -6812 250
+wait 250
+cam fly 3927 110 -6965 3644 100 -6682 250
+wait 250
+cam fly 3927 110 -6965 3774 100 -6595 250
+wait 250
+cam fly 3927 110 -6965 3927 100 -6565 250
+wait 250
+perf stop
+perf sample perf-turn-room/view-5
+wait 4000
+perf stop
+perf sample perf-turn-room/view-6
+cam at 3927 110 -6965 3927 100 -7365
+wait 2000
+perf stop
+perf sample perf-turn-room/view-7
+cam at 3927 110 -6965 3927 100 -6565
+wait 2000
+perf stop
+wait 100
