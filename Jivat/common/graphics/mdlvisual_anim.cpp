@@ -2,6 +2,7 @@
 #include "mdlvisual_internal.h"
 #include "animationpfx.h"
 #include "frameprofile.h"
+#include "loadprobe.h"
 
 #include "graphics/mesh/skeleton.h"
 #include "world/npclogicalstate.h"
@@ -187,6 +188,12 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
   bool changed=[&] { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(npc));
     return pose.update(tickCount, force, &solver); }();
   changed |= updateXsomaAnimation(npc, dt, force, pausePose, tickCount);
+  if(changed && npc!=nullptr && LoadProbe::enabled() && view.protoMesh()!=nullptr) {
+    static std::once_flag first;
+    std::call_once(first,[] {
+      Tempest::Log::i("[loadprobe-ready] name=npc_pose t_ms=",LoadProbe::msSince(LoadProbe::origin()));
+      });
+    }
   if(npc!=nullptr && npc->isPlayer()) {
     static const bool log = std::getenv("JIVAT_ANIBLEND_LOG")!=nullptr;
     pose.setBlendLog(log);

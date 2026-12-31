@@ -4,6 +4,7 @@ Part of the engine map ([overview and layers](engine.md)). Mandatory base P6-P19
 
 | Subsystem | Location | Disable switch | Document |
 |---|---|---|---|
+| First NPC body and pose timing | [Body](../../Jivat/common/graphics/mdlvisual.cpp), [animation](../../Jivat/common/graphics/mdlvisual_anim.cpp) | Leave `JIVAT_LOADPROBE` unset | [Prepared resource acceptance](../../reports/engine/2026-12-31-prepared-resources/README.md) |
 | Prepared game and overlay distribution | [Pack](../../scripts/gothic_mod_prepared.py), [index checks](../../launcher/core/src/gothic_launcher/prepared.py), [installer](../../launcher/core/src/gothic_launcher/mod_archives.py), [mounts](../../Jivat/common/modkit/modcontent.cpp) | Omit `distribution` | [Mod Kit](../modding.md#prepared-game-and-mod-packages) |
 | Prepared facial and object morphs | [JMP1 codec](../../Jivat/common/graphics/mesh/morphblock.cpp), [prototype](../../Jivat/common/graphics/mesh/protomesh.cpp), [archive](../../Jivat/common/graphics/mesh/skinarchive.cpp) | Direct source reads or an indexed package model | [Prepared morphs](../asset-migration-converter.md#prepared-morphs) |
 | Regional graph preparation | [SDK layout](../../Jivat/common/worldregionlayout.h), [cook-regions](../../Jivat/tools/prepare/worldcook.cpp) | Optional offline command | [SDK example](../../sdk/v4/regions.md) |

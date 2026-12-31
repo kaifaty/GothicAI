@@ -22,7 +22,7 @@ For Linux, see the [Linux setup guide](START_HERE.linux.en.md).
    Jivat\build\jivat\content-convert.exe resolve "C:\path\to\Gothic II"
    ```
 
-   This takes a few minutes. The prepared data and videos are stored in `%LOCALAPPDATA%\gothic-ai\base`.
+   This takes a few minutes. The prepared data and videos are stored in `%LOCALAPPDATA%\gothic-ai\base`. The same command prepares geometry, animations and character models automatically. After an update, rerun it with the matching tools. Keep the existing cache so unchanged resources can be reused.
 4. Switch to the extracted game folder and run `Setup-GothicAI.cmd -GameDir "C:\path\to\Gothic II"` with the same path. The script asks for your Inworld key and opens the browser for ChatGPT sign-in. Initial setup downloads several hundred megabytes.
 5. Close the window when you see “Готово” (Done).
 

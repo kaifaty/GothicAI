@@ -14,6 +14,8 @@ The goal is to first transfer all Gothic resources to their open formats, and im
 
 [Reading, importing and preparing caches](asset-migration-converter.md#reading-importing-and-preparing-caches) describes the compatibility rules, checks and rollback.
 
+For a clean local installation, run `content-convert resolve <game>` with the engine tools build. Keep the printed base and its matching cache together. Run the same command after an update. A second resolve can reuse valid generations. The [release check](../reports/engine/2026-12-31-prepared-resources/README.md) explains how to verify the selected readers and isolate a damaged cache without changing the installation.
+
 [Prepared skeletons and skins](asset-migration-converter.md#prepared-skeletons-and-skins) let the runtime share rig tables and publish packed models without parsing GLB attributes.
 
 [World preparation](#world-preparation) binds motion rates, terrain classes, streaming eligibility and cape profiles during import. Rebuild the base and repack waterfall effects to pick up these hints.
@@ -668,6 +670,8 @@ Inside ZenKit VM and classes of scripts no one except themselves, so after trans
 - **Size.** Mesh Khorinis – hundreds of thousands of triangles. The 64 m pieces keep each `.glb` small for the Blender.
 
 ## Plan and log
+
+2026-12-31 — #3309 added first NPC body and reported pose change timestamps to the existing load probe and compared [prepared resource profiles](../reports/engine/2026-12-31-prepared-resources/README.md).
 
 2026-12-31 — #3307 added a bounded [Vulkan pipeline catalogue](../reports/engine/2026-12-31-pipeline-warmup/README.md) for the first scene and nearby transitions. The release comparison remains in #3309.
 

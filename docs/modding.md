@@ -541,6 +541,8 @@ Install a new archive with the same ID to update. The installer checks the profi
 
 The 512 MiB expanded archive limit still applies. This profile covers one game per installation with its overlays. External animation libraries, AI packs, additional worlds, custom landscape textures and custom material properties are outside this profile. Omit `distribution` to use ordinary SDK packaging for other content. Keep a separate installation for loose packages. Never redistribute original game data or its derivatives.
 
+For a [release check](../reports/engine/2026-12-31-prepared-resources/README.md), install into an empty directory on a machine without the source tree. Check both the material and the clip length after changing overlay order. Reject a damaged update and verify that the active generation still starts. Disable the overlays and repeat the check against the game alone.
+
 To reproduce the test, run `gothic-standalone-game-contract --write-world <new-directory>`, set `GOTHIC_TEST_MEADOW` to its `content/worlds/meadow` and `GOTHIC_CONTENT_CONVERT` to the engine converter. Run `pytest scripts/tests/test_gothic_mod.py::test_prepared_packages` and use its installed `mods` in a clean directory with the engine-core files. Run `gothic-modkit-assets-contract --prepared-scene MODS ENGINE_CORE 46 BLUE.TGA`. Install `mod_a_last.gmod` and expect `31 RED.TGA`. Disable both overlays and expect `16 CLOTH.TGA`. The contract loads the player in a headless game session, calls Luau and checks the actual GPU texture in a second resource session.
 
 ### 1. Collect and verify deterministic `.gmod`

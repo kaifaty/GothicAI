@@ -2,6 +2,7 @@
 #include "resources.h"
 #include "mdlvisual_internal.h"
 #include "frameprofile.h"
+#include "loadprobe.h"
 
 #include "graphics/hair/hairhelmet.h"
 #include "graphics/mesh/ikmath.h"
@@ -528,6 +529,12 @@ void MdlVisual::implSetBody(Npc* npc, World& world, MeshObjects::Mesh&& body, co
   updateHelmetHairVisibility();
   if(rigChanged)
     syncAttaches();  // the head and the hands: from the rig's sockets or back on Gothic's nodes
+  if(npc!=nullptr && LoadProbe::enabled() && view.protoMesh()!=nullptr) {
+    static std::once_flag first;
+    std::call_once(first,[] {
+      Tempest::Log::i("[loadprobe-ready] name=npc_body t_ms=",LoadProbe::msSince(LoadProbe::origin()));
+      });
+    }
   }
 
 void MdlVisual::updateHelmetHairVisibility() {

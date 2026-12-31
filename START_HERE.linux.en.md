@@ -20,7 +20,7 @@
    ./Jivat/build/jivat/content-convert resolve "/path/to/Gothic II"
    ```
 
-   This takes a few minutes. The prepared data and videos are stored in `~/.cache/gothic-ai/base`.
+   This takes a few minutes. The prepared data and videos are stored in `~/.cache/gothic-ai/base`. The same command prepares geometry, animations and character models automatically. After an update, rerun it with the matching tools. Keep the existing cache so unchanged resources can be reused.
 3. Switch to the game directory and run `./Setup-GothicAI.sh --game-dir "/path/to/Gothic II"` with the same path. The script checks Vulkan and PortAudio, sets up the AI services, asks for your Inworld key and opens the browser for ChatGPT sign-in. Initial setup downloads several hundred megabytes.
 4. Close the terminal when you see “Готово” (Done).
 
