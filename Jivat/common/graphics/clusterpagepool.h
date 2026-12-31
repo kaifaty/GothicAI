@@ -542,7 +542,7 @@ class ClusterPagePool final {
     const Tempest::StorageBuffer& treePoseMetaSsbo() const;
     const Tempest::StorageBuffer& treePosesSsbo() const;
     const Tempest::StorageBuffer& allocatedBones() const { return treePoseAllocGpu_; }
-    uint32_t poseLimit() const { return treePoseCapacityBones_ / 2u; }
+    uint32_t poseLimit() const { return treePoseLimit_; }
     bool                          hasRiggedTrees() const;
     uint32_t                      visPayloadCapacity() const { return visPayloadCap_; }
     bool                          visQueueReady() const { return visQueueReady_; }
@@ -820,6 +820,7 @@ class ClusterPagePool final {
     Tempest::StorageBuffer       treePoseAllocGpu_;
     Tempest::StorageBuffer       treePoseAllocZeroGpu_;
     uint32_t                     treePoseCapacityBones_ = 0u;
+    uint32_t                     treePoseLimit_ = 0u;
     uint32_t                     treePoseSlot_          = 0u;
     uint32_t                     treePoseEpoch_         = 1u;
     uint32_t                     treePoseLastEpoch_     = 0u;

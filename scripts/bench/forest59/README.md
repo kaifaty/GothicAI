@@ -28,6 +28,18 @@ if ($LASTEXITCODE) { throw "Wood conversion failed" }
 $env:FIR_SECTORS = (Resolve-Path sectors.gpu).Path
 ```
 
+The packer writes 64 sectors. The measured 175-sector layout requires
+the separate adaptive FGP2 cache and its matching `split.json`. Every
+repeated tile must use the same tree rotations and translated positions.
+Set `FIR_PLAN=1` to reserve pending payload for predicted crown demand.
+
+The standard six views use `Forest59/SourceData/Ground.bin` and 180
+timed frames per static view. Setting `FOREST_SCENE` to `sceneN.json`
+(N = 1024, 4096 or 16384) explicitly selects the scaled comparison.
+Provide matching `groundN.bin` and `cutN.json` beside it. This adds
+a seventh camera track and uses 72 timed frames per static view.
+In this mode `FOREST_FRAMES` adds selected transition frames only.
+
 Pass the same scene through `FOREST_SCENE`. Without `FIR_SECTORS` the
 native probe uses individual firs throughout. FGP2 contains per-material
 cluster counts and the baked page data. Use a matching cache from trusted

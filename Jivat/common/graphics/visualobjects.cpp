@@ -298,7 +298,8 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     if(obj.sectorCrown)
       drawCmd.setStreamingPayload();
     obj.pagedPayloadReserve = materialCapacity!=0 ? materialCapacity : pages.submeshMaxClusters[pagedSubIndex];
-    if(pages.hasTreeRig || sector!=nullptr)
+    // Only the sector probe opts into a bounded fallback reservation.
+    if(materialCapacity!=0 || sector!=nullptr)
       obj.pagedPayloadReserve = std::min(obj.pagedPayloadReserve,128u);
     drawCmd.addClusters(obj.pagedMainCmdId, obj.pagedPayloadReserve);
     const bool visEligible = VisualObjectsInternal::isVisBufferEligible(obj.type, obj.bucketId->mat, mat.isGhost, 0u);

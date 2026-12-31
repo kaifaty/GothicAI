@@ -435,10 +435,19 @@ int main(int argc,const char** argv) try {
   constexpr float tileStep=21120.f;
   if(!fs::create_directory(out)) throw std::runtime_error("use a fresh output path");
   rapidjson::Document jumps;
-  std::ifstream cuts(sceneFile.parent_path()/("cut"+std::to_string(treeCount)+".json"),std::ios::binary);
-  std::string cutText((std::istreambuf_iterator<char>(cuts)),{});
-  if(jumps.Parse(cutText.c_str()).HasParseError() || jumps["run"].Size()!=121 || jumps["trees"]!=scene["trees"])
-    throw std::runtime_error("invalid camera cuts");
+  const auto suffix=std::to_string(treeCount);
+  const bool scaled=sceneEnv && sceneFile.filename()==("scene"+suffix+".json");
+  if(!scaled && tiles!=1) throw std::runtime_error("expected sceneN.json for scaled forest");
+  const int views=scaled ? 7 : 6;
+  const int staticCount=check ? 6 : scaled ? 72 : 180;
+  if(scaled) {
+    std::ifstream cuts(sceneFile.parent_path()/("cut"+suffix+".json"),std::ios::binary);
+    std::string cutText((std::istreambuf_iterator<char>(cuts)),{});
+    if(jumps.Parse(cutText.c_str()).HasParseError() || !jumps.IsObject() ||
+       !jumps.HasMember("run") || !jumps["run"].IsArray() || jumps["run"].Size()!=121 ||
+       !jumps.HasMember("trees") || jumps["trees"]!=scene["trees"])
+      throw std::runtime_error("invalid camera cuts");
+  }
   std::array<std::array<Clock::time_point,180>,7> starts{};
 #if defined(JIVAT_ENABLE_FRAME_PROFILE) && JIVAT_ENABLE_FRAME_PROFILE
   if(!check) _putenv_s("JIVAT_FRAME_PROFILE",(out/"gpu.csv").string().c_str());
@@ -492,7 +501,7 @@ int main(int argc,const char** argv) try {
   cam.setViewport(2560,1440);
   cam.reset();
   if(std::abs(cam.fovY()-scene["vertical_fov"].GetFloat())>0.001f) throw std::runtime_error("FOV mismatch");
-  auto terrain=groundAsset(sceneFile.parent_path()/("ground"+std::to_string(treeCount)+".bin"));
+  auto terrain=groundAsset(scaled ? sceneFile.parent_path()/("ground"+suffix+".bin") : data/"Ground.bin");
   auto floor=world.addStaticView(terrain.get(),true);
   if(!floor.nodesCount()) throw std::runtime_error("missing floor");
   floor.setObjMatrix(Matrix4x4::mkIdentity());
@@ -518,7 +527,7 @@ int main(int argc,const char** argv) try {
   auto& pool=Pool::inst();
   const bool share=std::getenv("FIR_SHARE")!=nullptr;
   const bool plan=std::getenv("FIR_PLAN")!=nullptr;
-  const auto file=std::getenv("FIR_SECTORS");
+  const auto file=trees ? std::getenv("FIR_SECTORS") : nullptr;
   const ProtoMesh* fir=trees ? Resources::loadMesh("OWN_TREE_FIR_A.3DS") : nullptr;
   const StaticMesh* source=nullptr;
   std::vector<MeshObjects::Mesh> props;
@@ -799,8 +808,8 @@ int main(int argc,const char** argv) try {
       renderer.draw(output,enc,slot,world,cam);
     }
     sync=device.submit(cmds[slot]);
-    if(check) {
-      sync.wait();
+    if(check) sync.wait();
+    if(check && trees && (scaled || file)) {
       uint32_t first[56]{},second[56]{},bones[2]{};
       if(pool.visDrawIndirectSsbo().byteSize()<sizeof(first) || pool.visDrawIndirectPass2Ssbo().byteSize()<sizeof(second))
         throw std::runtime_error("visibility queue missing");
@@ -808,8 +817,8 @@ int main(int argc,const char** argv) try {
       device.readBytes(pool.visDrawIndirectPass2Ssbo(),second,sizeof(second));
       if(pool.allocatedBones().byteSize()>=sizeof(bones))
         device.readBytes(pool.allocatedBones(),bones,sizeof(bones));
-      std::cout<<"Counters "<<sectorFrame<<" over1="<<first[7]<<" over2="<<second[7]
-               <<" total="<<first[12]<<" retry="<<second[12]<<" vox1="<<first[55]<<" vox2="<<second[55]
+      std::cout<<"Counters "<<sectorFrame<<" overflow="<<first[7]
+               <<" total="<<first[12]<<" deferred="<<first[13]<<" vox1="<<first[55]<<" vox2="<<second[55]
                <<" bones="<<bones[0]<<" prev="<<bones[1]<<" limit="<<pool.poseLimit()<<'\n';
       const auto p=pool.stats();
       std::cout<<"Pages "<<sectorFrame<<" resident="<<p.residentPages<<" roots="<<p.rootPages
@@ -827,26 +836,34 @@ int main(int argc,const char** argv) try {
     if(!fs::is_regular_file(path)) throw std::runtime_error("capture failed");
     std::cout<<"captured "<<name<<std::endl;
   };
-  for(int j=0;j<7;++j) {
+  for(int j=0;j<views;++j) {
     bool moving=j>=5;
     auto& track=j==6 ? jumps["run"] : scene["run"];
     auto& v=moving?track[0]:scene["static_views"][j];
     const std::string label=j==6?"cut":moving?"pass":v["name"].GetString();
-    for(int i=0;i<(j==0?240:60);++i) draw(v,i==0);
+    const int warmup=scaled ? (j==0?240:60) : (j==0?95:check?30:64);
+    const auto deadline=Clock::now()+std::chrono::seconds(!scaled && !check && j==0 ? 12 : 0);
+    for(int i=0;i<warmup || Clock::now()<deadline;++i) draw(v,i==0);
     if(!check)
       std::cout<<"View "<<label<<" start_ms="<<std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::system_clock::now().time_since_epoch()).count()<<std::endl;
     if(check) device.waitIdle();
-    const int count=moving?121:(check?6:72);
+    const int count=moving?121:staticCount;
     for(int i=0;i<count;++i) {
       starts[j][i]=Clock::now();
       FrameProfile::Attempt sample(slot);
       FrameProfile::sample(label,uint64_t(i));
       const auto& pose=moving?track[i]:v;
-      draw(pose,moving && i>0 && pose.HasMember("cut") && pose["cut"].GetBool());
+      draw(pose,scaled && moving && i>0 && pose.HasMember("cut") && pose["cut"].GetBool());
       sample.flag(FrameProfile::Flag::SubmitCompleted);
       sample.outcome(FrameProfile::Outcome::Submitted);
-      if(check && moving && (j==5 ? (i==0 || i==40 || i==51 || i==60 || i==80 || (everyFrame && (i==20 || i==39 || i==41 || i==50 || i==52 || i==59 || i==61 || i==100))) : (i==20 || i==21 || i==40 || i==60 || i==65))) shot(label+std::to_string(i));
+      if(check && moving) {
+        const bool capture=!scaled ? (everyFrame || i==0 || i==60) :
+                           j==6 ? (i==20 || i==21 || i==40 || i==60 || i==65) :
+                           i==0 || i==40 || i==51 || i==60 || i==80 ||
+                           (everyFrame && (i==20 || i==39 || i==41 || i==50 || i==52 || i==59 || i==61 || i==100));
+        if(capture) shot(label+std::to_string(i));
+      }
     }
     if(check) shot(label);
   }
@@ -874,9 +891,9 @@ int main(int argc,const char** argv) try {
   FrameProfile::flush();
   std::ofstream csv(out/"cadence.csv");
   csv<<"view,frame,elapsed_ms\n"<<std::fixed<<std::setprecision(6);
-  for(int j=0;j<7;++j) {
+  for(int j=0;j<views;++j) {
     const auto* label=j==6?"cut":j==5?"pass":scene["static_views"][j]["name"].GetString();
-    const int count=j>=5?121:(check?6:72);
+    const int count=j>=5?121:staticCount;
     for(int i=0;i<count;++i)
       csv<<label<<','<<i<<','<<std::chrono::duration<double,std::milli>(starts[j][i]-starts[j][0]).count()<<'\n';
   }

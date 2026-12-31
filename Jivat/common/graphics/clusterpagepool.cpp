@@ -335,6 +335,7 @@ void ClusterPagePool::resetDevice() {
   treePoseAllocGpu_  = {};
   treePoseAllocZeroGpu_ = {};
   treePoseCapacityBones_ = 0u;
+  treePoseLimit_ = 0u;
   treePoseSlot_          = 0u;
   treePoseLastEpoch_     = 0u;
   treePosePrevValid_     = false;
@@ -1988,7 +1989,7 @@ void ClusterPagePool::updateTreePoses(Encoder<CommandBuffer>& cmd,
   const uint32_t prevEpoch = treePoseLastEpoch_ & 0x7Fu;
   const uint32_t curEpoch  = treePoseEpoch_;
   treePoseEpoch_ = (treePoseEpoch_ >= 127u) ? 1u : (treePoseEpoch_ + 1u);
-  const uint32_t slotCap   = std::min(treePoseCapacityBones_/slots,maxPerSlot);
+  treePoseLimit_ = std::min(treePoseCapacityBones_/slots,maxPerSlot);
   const uint32_t poseCtrl  = curSlot |
                              (canReusePrev ? 2u : 0u) |
                              ((curEpoch & 0x7Fu) << 2u) |
@@ -2026,7 +2027,7 @@ void ClusterPagePool::updateTreePoses(Encoder<CommandBuffer>& cmd,
   cmd.setPipeline(Shaders::inst().treePose);
   for(uint32_t off = 0u; off < totalJobs; off += maxGroupsX) {
     const uint32_t chunk = std::min(maxGroupsX, totalJobs - off);
-    const PosePush push  = {chunk, slotCap, off, poseCtrl, prev.eyeFade, scene.treeFrontKPrev,
+    const PosePush push  = {chunk, treePoseLimit_, off, poseCtrl, prev.eyeFade, scene.treeFrontKPrev,
                             {cur.focalPx, cur.sunScale, prev.focalPx, prev.sunScale},
                             cur.sunX, cur.sunY, prev.sunX, prev.sunY};
     cmd.setPushData(push);
