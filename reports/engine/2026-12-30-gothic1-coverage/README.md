@@ -211,3 +211,30 @@ requests and dynamic names remain possible outside this speech route.
 The six VM cases and all 142 per-file records match the earlier pass. The 64
 remain unresolved, along with 65 other names without a hit. Readiness stays
 false with 408 diagnostics. A client trace is still needed for actual loading.
+
+## Original client startup, 31 December 2026
+
+The Classic mod executable started the base game with the original scripts in
+a private copy. During world loading it reported two failed spawns for the
+same NPC type and waypoint. The [client comparison](../../../docs/asset-migration-converter.md#classic-client-warnings)
+found two candidate insertion sites in one startup helper. The log also showed
+three failed attempts to load one particle shape mesh under different spellings.
+The earlier audit had no missing file diagnostic for this shape.
+
+Including shape meshes in the importer accounted for 17 nonempty assignments.
+On identical partial Linux inputs, 14 links to five existing meshes were added
+and three definitions referenced the missing mesh. The 119,633 records, earlier
+links and three sample queries were preserved. The new comparison associates
+the three load failures with three candidate definitions. It cannot attribute
+a warning to a specific instruction or establish that a spell was cast.
+
+The client crashed in the virtual file system after these warnings. The trace
+does not establish the crash cause, playable world entry, swimming, attacks,
+spell phases or audio playback. A separate launch of the standard executable
+produced no trace. The next check needs a stable gameplay session.
+
+The full Windows reimport passed offline verification, including five worlds,
+23 music tracks and seven videos. Missing file requests increased from 155 to
+158 because the audit now includes the three shape assignments. The two spawn
+failures were already represented in the 154 unresolved waypoint occurrences.
+There are 411 diagnostics in total, up from 408. Readiness remains false.

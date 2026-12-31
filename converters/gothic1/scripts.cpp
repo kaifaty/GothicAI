@@ -353,7 +353,7 @@ class ScriptIndex {
         }
       if(value.kind==Expr::Str && !value.text.empty() &&
          (((cls=="C_MUSICTHEME" || cls=="C_SFX") && to.name=="FILE") ||
-          (cls=="C_PARTICLEFX" && to.name=="VISNAME_S") ||
+          (cls=="C_PARTICLEFX" && (to.name=="VISNAME_S" || to.name=="SHPMESH_S")) ||
           ((cls=="C_MENU" || cls=="C_MENU_ITEM") && (to.name=="BACKPIC" || to.name=="FONTNAME"))))
         resource(row,value.text);
       if(cls=="C_MENU" && to.name=="ITEMS" && value.kind==Expr::Str && !value.text.empty()) {

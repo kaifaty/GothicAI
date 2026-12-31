@@ -5,6 +5,7 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 | Feature | How to disable | Module | Verification | Document |
 |---|---|---|---|---|
 | Prepare world and model caches without the original installation | Omit `prepare` | `Jivat/tools/prepare/` | Run `content-convert prepare <base>` twice and compare cache modification times | [Offline preparation](../world-streaming.md#offline-preparation) |
+| Gothic I client warnings | Omit `client` | [Private log comparison](../../converters/gothic1/full.py) | `full.py client DIRECTORY LOG` | [Formats and limitations](../asset-migration-converter.md#classic-client-warnings) |
 | Gothic I resource usage | Omit `usage` | [Classic script probes](../../converters/gothic1/soundusage.cpp) and [speech tables](../../converters/gothic1/full.py) | `full.py usage TOOL DIRECTORY` | [Evidence and scope](../asset-migration-converter.md#gothic-i-coverage-audit) |
 | Gothic I coverage audit | Omit the command | [Private catalog](../../converters/gothic1/full.py) | `full.py check DIRECTORY` | [Usage and limitations](../asset-migration-converter.md#gothic-i-coverage-audit) |
 | Gothic I Old Camp sample | Omit the provider | [Importer](../../converters/gothic1/) | `python3 -I converters/gothic1/check.py PACKAGE` | [Build and scope](../asset-migration-converter.md#gothic-i-old-camp-sample) |

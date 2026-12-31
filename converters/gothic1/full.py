@@ -4,6 +4,7 @@ from collections import Counter
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -360,16 +361,58 @@ def resource_usage(base, rows, losses, trace):
                 voiceTables=voice_tables(rows, missing))
 
 
+def client_failures(rows, losses, lines):
+    """Match Classic zSpy warnings to candidate script sites, never to individual executions."""
+    spawns, meshes = {}, {}
+    spawn = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ U:\s+SPAWN: Spawnpoint (\w+) not found\. "
+                       r"Npc (\w+) cannot be spawned\. \.{4} <oSpawn\.cpp,#\d+>$")
+    mesh = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ D:\s+z3d\(zCMesh::Load\): Could not load Mesh: "
+                      r"([\w.-]+\.3ds) \.{4} <zMesh\.cpp,#\d+>$", re.IGNORECASE)
+    for number, line in enumerate(lines, 1):
+        if hit := spawn.fullmatch(line.strip()):
+            point, actor = (value.upper() for value in hit.groups())
+            record = spawns.setdefault((point, actor), dict(point=point, npc=actor, lines=[], sites=[]))
+            record["lines"].append(number)
+        elif hit := mesh.fullmatch(line.strip()):
+            name = hit[1].upper()
+            record = meshes.setdefault(name, dict(mesh=name, lines=[], sites=[]))
+            record["lines"].append(number)
+    if not spawns and not meshes:
+        raise ValueError("no supported client failures in log")
+
+    bindings = {(loss["source"], loss["reason"]) for loss in losses if loss["kind"] == "script_binding"}
+    for source in sorted({key for key, _ in bindings}):
+        for event in rows[source]["data"].get("events", []):
+            args = event.get("args", [])
+            if event.get("call") == "WLD_INSERTNPC" and len(args) == 2 and "routinePoint" not in event:
+                actor, point = args[0].upper(), args[1].upper()
+                if point.startswith('"') and point.endswith('"'):
+                    name = point[1:-1]
+                    match = spawns.get((name, actor))
+                    if match and (source, "unresolved waypoint: " + name) in bindings:
+                        match["sites"].append(dict(script=source, pc=event["pc"]))
+            if event.get("target") == "C_PARTICLEFX.SHPMESH_S":
+                value = event["value"].upper()
+                if value.startswith('"') and value.endswith('"'):
+                    name = value[1:-1]
+                    resource = name.removesuffix(".3DS") + ".MRM"
+                    if name in meshes and (source, "missing resource: " + resource) in bindings:
+                        meshes[name]["sites"].append(dict(script=source, pc=event["pc"], resource=resource))
+    return dict(spawns=list(spawns.values()), meshes=list(meshes.values()))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("import", "check", "select", "usage"):
+    for name in ("import", "check", "select", "usage", "client"):
         command = commands.add_parser(name)
         if name in ("import", "usage"):
             command.add_argument("tool", type=Path)
         if name == "import":
             command.add_argument("install", type=Path)
         command.add_argument("directory", type=Path)
+        if name == "client":
+            command.add_argument("log", type=Path)
         if name == "select":
             command.add_argument("key")
     args = parser.parse_args()
@@ -391,6 +434,10 @@ def main():
             raise ValueError("catalog, payloads or coverage differ from import")
         if args.command == "check" and "examples" not in report:
             raise ValueError("sample queries failed, see audit.json")
+        if args.command == "client":
+            with args.log.open(encoding="cp1251", errors="replace") as log:
+                print(json.dumps(client_failures(rows, report["losses"], log)))
+            return 0
         if args.command == "usage":
             base = root / "base"
             trace = json.loads(subprocess.check_output([args.tool.resolve(), "sound-usage", base]))

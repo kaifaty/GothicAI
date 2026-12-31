@@ -323,6 +323,29 @@ An empty list means no evidence in these checks. The command does not run the ga
 client, establish quest reachability, load the requested audio or change readiness.
 Omit `usage` to skip this step.
 
+### Classic client warnings
+
+The importer checks literal particle shape meshes as well as particle visuals.
+Reimport into a new directory to include these links and diagnostics. Older
+catalogs retain the assignments but may lack the corresponding losses.
+
+To compare a private Classic zSpy log with a verified audit of the same installation,
+run the following command. Keep the log and output outside the audit and Git.
+
+```sh
+python3 -I converters/gothic1/full.py client "$AUDIT" "$ZSPY_LOG" > "$AUDIT.client.json"
+```
+
+The command reads Windows-1251 text and recognizes two English Classic warning
+formats. A failed NPC spawn is grouped by both waypoint and NPC. A failed mesh
+load is grouped by bare 3DS filename, ignoring case. The command lists one-based
+log line numbers separately from candidate script sites. It matches literal
+spawn arguments with unresolved points and literal particle shape names with
+missing MRM files in the same source. A warning can have no matching sites.
+Repeated warnings do not identify which instruction ran. The caller must verify
+log provenance. Other messages are ignored and a log without supported failures
+raises an error. This optional comparison never changes readiness.
+
 ## Standalone Gothic II package
 
 The [Gothic II project](../converters/gothic2/CMakeLists.txt) builds with CMake 3.21 or later, a C compiler and a C++20 compiler. It uses [ZenGin](../converters/zengin/) and the [native content SDK](../sdk/content/native/). A source checkout containing `converters/gothic2`, `converters/zengin` and `sdk/content` can import without Jivat, Tempest, a GPU or a server process. Use Python 3.9 or later for publication. From the repository root, set `INSTALL` to an original installation and `OUTPUT` to a new directory under an existing parent.
