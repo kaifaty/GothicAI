@@ -5,6 +5,19 @@
 #include <stdexcept>
 
 namespace {
+// The lease owns both the decoded samples and their charge, even across a cache reset.
+struct SampleBlock {
+  ClipCache::Samples samples;
+  std::shared_ptr<std::atomic_size_t> resident;
+
+  ~SampleBlock() {
+    if(!resident) return;
+    const auto bytes=samples.size()*sizeof(asset::AnimationSample);
+    ClipCache::Samples{}.swap(samples);
+    resident->fetch_sub(bytes);
+    }
+  };
+
 uint64_t elapsed(std::chrono::steady_clock::time_point start) {
   return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
                     std::chrono::steady_clock::now()-start).count());
@@ -57,12 +70,14 @@ ClipCache::Lease ClipCache::acquire(const Clip& clip) {
     if(clip.bytes>budget) {
       ++totals.budgetMisses;
       entry.failed=true;
+      recordPeak();
       return {};
       }
     if(totals.pending==0 && totals.firstPoseNs==0) firstRequest=Clock::now();
     queue.push_back(&clip);
     entry.queued=true;
     ++totals.pending;
+    recordPeak();
     wake.notify_one();
     }
   return {};
@@ -94,12 +109,26 @@ ClipCache::Stats ClipCache::stats() const {
   std::lock_guard lock(mutex);
   auto result=totals;
   result.residentBytes=resident->load();
+  if(fixedBytes!=0)
+    result.animationBytes=animationBytes(result.residentBytes);
   return result;
   }
 
-size_t ClipCache::cpuBytes() const {
+void ClipCache::probeLibraryBytes(size_t bytes) {
   std::lock_guard lock(mutex);
-  return sizeof(*this)+(archive ? archive->cpuBytes() : 0)+resident->load()+
+  if(fixedBytes==0)
+    fixedBytes=sizeof(*this)+(archive ? archive->cpuBytes() : 0);
+  libraryBytes=bytes;
+  recordPeak();
+  }
+
+void ClipCache::recordPeak() {
+  if(fixedBytes!=0)
+    totals.peakAnimationBytes=std::max(totals.peakAnimationBytes,animationBytes(resident->load()));
+  }
+
+size_t ClipCache::animationBytes(size_t samples) const {
+  return fixedBytes+libraryBytes+samples+
          entries.size()*sizeof(decltype(entries)::value_type)+(queue.size()+lru.size())*sizeof(const Clip*);
   }
 
@@ -137,19 +166,14 @@ void ClipCache::run() {
     ++totals.reads;
     lock.unlock();
     const auto start=Clock::now();
-    Lease block;
+    std::shared_ptr<SampleBlock> block;
     try {
       auto samples=reader ? reader(*clip) : archive->read(*clip);
       if(samples.size()!=clip->bytes/sizeof(asset::AnimationSample) ||
          samples.capacity()>clip->bytes/sizeof(asset::AnimationSample))
         throw std::runtime_error("unexpected pose allocation");
-      auto* data=new Samples(std::move(samples));
-      const auto bytes=size_t(clip->bytes);
-      resident->fetch_add(bytes);
-      block=Lease(data,[charged=resident,bytes](const Samples* ptr) {
-        delete ptr;
-        charged->fetch_sub(bytes);
-        });
+      block=std::make_shared<SampleBlock>();
+      block->samples=std::move(samples);
       }
     catch(const std::exception& e) {
       Tempest::Log::e("Animation block ",clip->name,": ",e.what());
@@ -160,7 +184,6 @@ void ClipCache::run() {
     if(block) {
       totals.bytesRead+=clip->bytes;
       ++totals.decodes;
-      totals.peakBytes=std::max(totals.peakBytes,resident->load());
       }
     // reset() may have enqueued the same descriptor again in another generation.
     if(epoch!=generation || stopping) continue;
@@ -175,7 +198,15 @@ void ClipCache::run() {
       }
     lru.push_front(clip);
     entry.position=lru.begin();
-    entry.samples=std::move(block);
+    // Only published blocks belong to the cache. Capture the charge before
+    // a concurrent release of a lease from an earlier generation.
+    block->resident=resident;
+    const auto bytes=size_t(clip->bytes);
+    const auto chargedBytes=resident->fetch_add(bytes)+bytes;
+    entry.samples=Lease(block,&block->samples);
+    totals.peakBytes=std::max(totals.peakBytes,chargedBytes);
+    if(fixedBytes!=0)
+      totals.peakAnimationBytes=std::max(totals.peakAnimationBytes,animationBytes(chargedBytes));
     if(!totals.firstPoseNs) totals.firstPoseNs=elapsed(firstRequest);
     }
   }

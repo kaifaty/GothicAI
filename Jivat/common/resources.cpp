@@ -167,6 +167,8 @@ Resources::~Resources() {
       reload->pending.wait();
   textureReloads.clear();
   stopVideoBase();
+  if(LoadProbe::enabled())
+    probeAnimationMemory("resources_shutdown");
   writeCensus();
   ClusterPagePool::inst().resetDevice();
   ResourcesInternal::resetModDataDirs();
@@ -987,7 +989,7 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name, bool co
             [this](bool preferUe65) { return defaultHumanoidAnimLibrary(preferUe65); });
         }
       auto [proto, anim] = buildGltfSkinnedProtoMesh(std::move(loaded), name, key);
-      animCache[name] = std::move(anim);
+      cacheAnimation(name,std::move(anim));
       return std::move(proto);
       }
     catch(const std::exception& error) {
@@ -1248,9 +1250,26 @@ const Animation* Resources::loadAnimation(std::string_view name) {
   LoadProbe::Startup::Scope startupProbe(LoadProbe::Startup::Animation);
   auto t       = inst->implLoadAnimation(cname);
   auto ret     = t.get();
-  if(LoadProbe::enabled() && ret) LoadProbe::Startup::Scope::bytes(LoadProbe::Startup::Animation,ret->probeCpuBytes());
-  cache[cname] = std::move(t);
+  const auto bytes=inst->cacheAnimation(cname,std::move(t));
+  if(LoadProbe::enabled() && ret) LoadProbe::Startup::Scope::bytes(LoadProbe::Startup::Animation,bytes);
   return ret;
+  }
+
+size_t Resources::cacheAnimation(const std::string& name, std::unique_ptr<Animation> animation) {
+  auto& slot=animCache[name];
+  size_t bytes=0;
+  if(LoadProbe::enabled()) {
+    if(slot)
+      animationLibraryBytes-=slot->probeCpuBytes();
+    if(animation)
+      bytes=animation->probeCpuBytes();
+    animationLibraryBytes+=bytes;
+    peakLibraryBytes=std::max(peakLibraryBytes,animationLibraryBytes);
+    if(clipCache)
+      clipCache->probeLibraryBytes(animationLibraryBytes);
+    }
+  slot=std::move(animation);
+  return bytes;
   }
 
 std::filesystem::path Resources::baseModelFile(std::string_view name) {
@@ -1602,7 +1621,7 @@ Tempest::VertexBuffer<Resources::Vertex> Resources::sphere(int passCount, float 
 void Resources::probeMemory(std::string_view stage) {
   if(!LoadProbe::enabled()) return;
   std::lock_guard<std::recursive_mutex> lock(inst->sync);
-  size_t models=0,npcModels=0,skeletons=0,animations=0;
+  size_t models=0,npcModels=0,skeletons=0;
   for(const auto& [name,mesh]:inst->aniMeshCache) {
     if(!mesh) continue;
     models+=mesh->probeCpuBytes();
@@ -1611,11 +1630,17 @@ void Resources::probeMemory(std::string_view stage) {
     }
   for(const auto& [name,mesh]:inst->staticVisuals)
     if(mesh) models+=mesh->probeCpuBytes();
-  for(const auto& [name,animation]:inst->animCache)
-    if(animation) animations+=animation->probeCpuBytes();
-  if(inst->clipCache) {
-    animations+=inst->clipCache->cpuBytes();
-    const auto s=inst->clipCache->stats();
+  for(const auto& [name,bytes]:{std::pair{"model_cpu",models},std::pair{"npc_model_cpu",npcModels},std::pair{"skeleton_cpu",skeletons}})
+    Tempest::Log::i("[loadprobe-owner] stage=",stage," name=",name," bytes=",bytes);
+  inst->probeAnimationMemory(stage);
+  }
+
+void Resources::probeAnimationMemory(std::string_view stage) {
+  size_t bytes=animationLibraryBytes,peak=peakLibraryBytes;
+  if(clipCache) {
+    const auto s=clipCache->stats();
+    bytes=s.animationBytes;
+    peak=std::max(peak,s.peakAnimationBytes);
     Tempest::Log::i("[animation-cache] stage=",stage," reads=",s.reads," bytes=",s.bytesRead," decodes=",s.decodes,
                     " hits=",s.hits," misses=",s.misses," failures=",s.failures," cancellations=",s.cancellations,
                     " evictions=",s.evictions," budget_misses=",s.budgetMisses," pending=",s.pending);
@@ -1623,6 +1648,5 @@ void Resources::probeMemory(std::string_view stage) {
                     " first_pose_ns=",s.firstPoseNs," read_ns=",s.readNs,
                     " lock_wait_ns=",s.lockWaitNs," max_lock_wait_ns=",s.maxLockWaitNs);
     }
-  for(const auto& [name,bytes]:{std::pair{"model_cpu",models},std::pair{"npc_model_cpu",npcModels},std::pair{"skeleton_cpu",skeletons},std::pair{"animation_cpu",animations}})
-    Tempest::Log::i("[loadprobe-owner] stage=",stage," name=",name," bytes=",bytes);
+  Tempest::Log::i("[loadprobe-owner] stage=",stage," name=animation_cpu bytes=",bytes," peak_bytes=",peak);
   }
