@@ -38,7 +38,7 @@ A fresh process with the imports, `same_geometry(full=True)`, seven runs of each
 | −2_−3, 15,493 triangles | itself | 612 ms | 180 ms | 89 → 43 MB |
 | −2_−4, 1,150 triangles | itself | 205 ms | 108 ms | 35 → 31 MB |
 
-It passes the bar where the largest chunk equals the other one. In the remaining rows the share is met and the saving is below a second. The change needs no new dependency and no more code, so it was kept. The function now takes 0.09 s on the largest chunk, at least a third of it reading the files. Rust could save at most the rest, for an extension to build and install on three systems. It was not written.
+It passes the bar where the largest chunk equals the other one. In the remaining rows the share is met and the saving is below a second. The change needs no new dependency and six more lines, so it was kept. The function now takes 0.09 s on the largest chunk, at least a third of it reading the files. Rust could save at most the rest, for an extension to build and install on three systems. It was not written.
 
 `build` and `build-region` also call `same_geometry` when a published chunk exists, but Blender runs first there. The whole build was not timed.
 
