@@ -2,7 +2,7 @@
 # (view-1), flies 6 m aside and back in 8 s (view-2) and stands 6 s in the first place (view-3). In a forest at noon
 # and at a low sun, where a run through the spruces follows (view-4), and 3 m along a street of the harbour with lit
 # lamp posts at midnight. The forest needs the set of perf-trees.bench.
-#   JIVAT_GPU_PASSES=1 for the time. The pages: a separate run with JIVAT_VSM_STATS=1, it waits for the card
+#   JIVAT_GPU_PASSES=1 for the time. The pages: a separate run with JIVAT_VSM_STATS=frames
 seed 73013
 cheat god
 cadence normal
