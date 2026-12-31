@@ -4,13 +4,14 @@
 
 ## Reproduction
 
-Apply the patch with git apply. Build Gothic2Notr on the runner. Use RTX 3080, Windows, 800×600 drawable, native scale, sound and music off, fixed exposure, default contact AO and relighting. Set JIVAT_RT=1, JIVAT_GI=1, JIVAT_EYE=0, JIVAT_GI_JUMP_RESET=1, JIVAT_LINEAR_SHOT=1, JIVAT_RENDER_PIPELINE=0 and JIVAT_BENCH_VISIBLE=1. Use a fresh directory per run. Set JIVAT_BENCH_OUT to it and JIVAT_BENCH to the absolute scenario path. Run from the run subdirectory. Save log.txt as game.log in the parent and keep bench.log, the PNGs and the two sets of raw captures. Use the native game base, `-window -devmode -nomenu -w NEWWORLD.ZEN -nointro` and the standard game postprocessing. Only the standalone package needs `--game` in place of the game installation and world.
+Apply the patch with git apply. Build Gothic2Notr on the runner. Use RTX 3080, Windows, 800×600 drawable, native scale, sound and music off, fixed exposure, default contact AO and relighting. Set JIVAT_RT=1, JIVAT_GI=1, JIVAT_EYE=0, JIVAT_GI_JUMP_RESET=1, JIVAT_LINEAR_SHOT=1, JIVAT_RENDER_PIPELINE=0 and JIVAT_BENCH_VISIBLE=1. Use a fresh directory per run. Set JIVAT_BENCH_OUT to it and JIVAT_BENCH to the absolute scenario path. Run from the run subdirectory. Save log.txt as game.log in the parent and keep bench.log, the PNGs and the two sets of raw captures. The runs of 29 December left `JIVAT_CONTENT` unset and used the installed content set. The runs of 30 December used an empty one, so the two series [cannot be compared](#comparable-runs-3373). For new runs point `JIVAT_CONTENT` at an empty directory. Use the native game base, `-window -devmode -nomenu -w NEWWORLD.ZEN -nointro` and the standard game postprocessing. Only the standalone package needs `--game` in place of the game installation and world.
 
 | Runs | Input |
 |---|---|
 | torch2, torch3, dark1 | [Torch](torch.bench). For dark1 omit both equip commands and retain movement. |
 | magic1, idle1, magic2, bolt1 | [Fireball](magic.bench). For idle1 omit press action, tap forward and release action. For magic2 append waits of 3000 ms and seven times 4000 ms with a shot after each before the final 300 ms. For bolt1 substitute ItRu_FireBolt. |
 | jump2, jump3 | [Time jump](jump.bench). In jump2 there was no wait after shot before. The next shot replaced it. Compare from now. |
+| yard-1, yard-2 | [Time jump in a yard](yard.bench), steps included. |
 | sunset1, sunset2 | [Natural sunset](sunset.bench). Let the clock run through 21:33. |
 | lamp1, lamp2, white1, black1 | [Room](room.bench). Generate the red-side [package](../2026-12-26-gi-baseline/room.py). Set LAMP_EVENTS=1 for lamp1, lamp2, fixed1 and fixed2 only. Move from X = −205 to +115 cm after shot 1 and switch off after shot 11. For white1 start on the white side, keeping the red wall. For black1 empty the lights array before loading. |
 
@@ -84,9 +85,37 @@ Use the stability band above. Count GI frames after start for the move and after
 
 **Magic.** Both projectiles hit at (8261.90, 307.27, 1870.76) cm. On the stone the lamp term reaches 0.07162 at cast11 and ambient rises to 0.02453 / 0.02469 three frames later. The source still lights the scene at after7. Compare tail13 onward with the median of the last three idle1 samples, using peak ambient minus that median as the initial excess. At tail17 ambient is 0.01083 / 0.01124.
 
-**Jump.** Only r1c7 clears the signal floor in both runs. Its night residual in C at d03 is −0.000385, barely inside the 0.0004 band. The 11 cells selected in either previous jump show no later stable sample in C. Of all 48 cells, only r6c8 settles later (9 → 18 frames), below the signal floor. [#3373](https://github.com/kaifaty/GothicAI/issues/3373) tracks the reduced sensitivity and dark control drift. This does not establish a speedup.
+**Jump.** Only r1c7 clears the signal floor in both runs. Its night residual in C at d03 is −0.000385, barely inside the 0.0004 band. The 11 cells selected in either previous jump show no later stable sample in C. Of all 48 cells, only r6c8 settles later (9 → 18 frames), below the signal floor. This does not establish a speedup. The [later repeats](#comparable-runs-3373) explain the lost signal and the dark control, and do not reproduce the later samples of A.
 
 For the last three ambient samples of each series (moved7–9 for the room, excluding its decaying off tail), the largest increase in population coefficient of variation across the measured regions was under 0.02 percentage points. One pair per scenario limits repeatability. Sparse measurements can miss a single-frame regression.
+
+## Comparable runs (#3373)
+
+31 December 2026, b157d1b98 with response.patch, one build, RTX 3080, the Windows setup above, `deterministic on`. [All samples](comparable.csv).
+
+**Cause.** The signal was lost to another content set, not to the fixed step or the renderer. Shots, GI frames and clocks of both series are identical. With the installed set the jump repeats jump3 within 0.000028 linear Y in every sample. With an empty set the same build returns to one responding cell. The installed set changes the hut and its materials: at noon the sun reaches the floor there (r6c3 displays 89 against 37) and the walls, barrel and stone reflect the lamps differently. In the tavern the new unlit control on an empty set agrees with the torch runs of 30 December before the event within 0.000005 in all five regions, the crate included. The offset against dark1 has the same origin.
+
+| Runs of this build | Content | Before the event, largest difference | Between repeats | Responding regions |
+|---|---|---:|---:|---:|
+| Hut, against jump3 | installed | 0.000002 | 0.000028 | 12 of 48 |
+| Hut, two repeats | empty | 0.000042 | 0.000051 | 1 of 48 |
+| Yard, two repeats | empty | 0.000008 | 0.000023 | 45 of 48 |
+| Torch, two repeats and two dark controls | empty | 0.000007 | 0.000167 | 5 of 5 |
+
+**Time jump.** The [yard](yard.bench) lies in the shade beside sunlit ground and needs no content of ours. It keeps the grid of 48 cells, the shots and the 0.0004 band. All 45 cells are stable by GI frame 18 after now (600 ms) in both repeats: 43 by frame 9, r2c4 and r3c4 at frame 18. One cell (r6c7) crosses the band at frame 3 in one repeat and 9 in the other, one sample apart. The variation of the last three samples is 0.00–4.22%, the largest in the doorway lit by a candle. It differs between repeats by at most 0.01 percentage points.
+
+**Torch.** The control now matches before the event, so no offset is subtracted. The curtain, barrel, crate and stone are stable at frame 24 after switch-off and the beam at 48, the same in both repeats and the same as in the first series. Against this control the 30 December runs of A and C give the same frames, crate included.
+
+**Correction to the comparison of A and C.** In r1c7 both new repeats are stable at frame 9, as C was. The 18 frames of A came from one run whose samples d01 to d06 lag. The current renderer does not reproduce that lag. The step from 18 to 9 frames is no property of C.
+
+Measure a pair with scan.py, then run [settle.py](settle.py). It stops when shots, frames or clocks differ, or when the runs or the control differ by more than 0.0001 before the event in the ambient or lamp term. It rejects both mixed pairs of the older series.
+
+```
+python settle.py jump comparable.csv yard-1 yard-2
+python settle.py torch comparable.csv torch-1 torch-2 --control dark-1 dark-2
+```
+
+Limits: one GPU, one yard, samples 1–120 GI frames apart. The hut stays for comparison with the first series and needs the installed set of that date. Candidates for a new acceptance need both variants in the same content.
 
 ## White-side reference for the 16 cm gap
 
