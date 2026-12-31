@@ -277,6 +277,34 @@ shared helpers are outside this projection. The returned records keep their orig
 paths relative to `base/`. Shared files can contain additional records. See the
 [coverage and limitations](../reports/engine/2026-12-30-gothic1-coverage/README.md).
 
+### Missing resource consumers
+
+Run this optional command on a private audit with the standalone executable.
+Write the result outside the audit directory. It contains original identifiers.
+
+```sh
+python3 -I converters/gothic1/full.py usage build/gothic1/gothic1-import "$AUDIT" > "$AUDIT.usage.json"
+```
+
+The command verifies the inventory first. It accepts the pinned Classic game and
+sound program records. The SDK VM executes four lock outcomes and reads a quest
+document twice through the item's state callback. A synthetic hero supplies the
+actor context. Document rendering, journal updates, screen output and spawns
+are stubbed. Sound playback is intercepted at the script boundary. A second VM
+runs the requested sound constructors to recover the actual filenames.
+
+- `cases` lists all intercepted sound requests, including available files.
+- `files` groups the audit's missing script resources by filename and keeps their
+  source definitions. `calls` records a VM request for the matching symbol and file.
+- `references` covers direct catalog links, animation sound events, literal effect
+  sounds, placed sources, pickups, particles and candidate zone themes. A
+  `variantOf` entry is a conditional lookup, including the first unavailable
+  numbered variant. Ground material selection and dynamic names are outside this pass.
+
+An empty list means no evidence in these checks. The command does not run the game
+client, establish quest reachability, load the requested audio or change readiness.
+Omit `usage` to skip this step.
+
 ## Standalone Gothic II package
 
 The [Gothic II project](../converters/gothic2/CMakeLists.txt) builds with CMake 3.21 or later, a C compiler and a C++20 compiler. It uses [ZenGin](../converters/zengin/) and the [native content SDK](../sdk/content/native/). A source checkout containing `converters/gothic2`, `converters/zengin` and `sdk/content` can import without Jivat, Tempest, a GPU or a server process. Use Python 3.9 or later for publication. From the repository root, set `INSTALL` to an original installation and `OUTPUT` to a new directory under an existing parent.

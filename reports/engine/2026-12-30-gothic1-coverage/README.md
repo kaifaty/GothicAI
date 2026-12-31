@@ -163,3 +163,33 @@ queries passed again, with no dangling emitted links. The 415 diagnostics in the
 original full scan fell to 409 in the previous pass and 408 in this one. The
 result remains diagnostic. Trace the repeated startup request against the
 level's point definitions and the spawning NPC's initialization next.
+
+## Missing resource consumers, 31 December 2026
+
+[Reproduce the private usage report](../../../docs/asset-migration-converter.md#missing-resource-consumers).
+The Windows audit still has 155 file requests for 142 distinct names. Count each
+name once, giving an executed request precedence over a reference.
+
+| Strongest evidence in this pass | Distinct files |
+| --- | ---: |
+| Sound requested by an executed game script | 2 |
+| Reference or conditional lookup only | 11 |
+| No matching consumer in this sample | 129 |
+
+The standalone SDK VM ran the original Classic game and sound programs on Linux and
+Windows. One missing WAV was requested on the final successful lock step. Failure,
+a broken pick and partial success requested other sounds. A second missing WAV was
+requested on first use of a quest document. Invoking its item callback again in the
+same VM produced no sound. Repeating the Linux probe in a fresh process reproduced
+the trace. An altered program hash stopped the probe before execution.
+
+The eleven other candidates comprise four meshes and two textures linked from
+definitions, two sounds named by six animation events, one conditional sound
+variant, one sound used by eight effect fields and one music segment matching
+four zones under a specific time and threat combination.
+
+These are isolated script executions with a synthetic actor and intercepted host
+calls. They do not prove that the player reaches the item, that the game client
+opens a file or that audio plays. Unobserved files remain unresolved. The probe
+does not change the catalog or the 408 diagnostics. Next, check the candidate
+animation events and spell phases in a game session with resource logging.
