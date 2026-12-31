@@ -1,0 +1,243 @@
+{
+  "ranges": [
+    ["1.2.3", "*", true],
+    ["nightly", "*", true],
+    ["1.2.3", "1.2.3", true],
+    ["1.2.4", "1.2.3", false],
+    ["4.0.0", "4.0", true],
+    ["1.2.0", "^1.2", true],
+    ["1.9.9", "^1.2", true],
+    ["1.1.9", "^1.2", false],
+    ["2.0.0", "^1.2", false],
+    ["0.2.7", "^0.2.3", true],
+    ["0.3.0", "^0.2.3", false],
+    ["0.0.3", "^0.0.3", true],
+    ["0.0.4", "^0.0.3", false],
+    ["0.0.9", "^0.0", true],
+    ["0.1.0", "^0.0", false],
+    ["0.9.0", "^0", true],
+    ["1.0.0", "^0", false],
+    ["3.0.0", ">=1.2", true],
+    ["1.1.0", ">=1.2", false],
+    ["1.10.0", ">=1.9", true],
+    ["1.2.0-beta", "^1.2", true],
+    ["1.2.0+7", "1.2", true],
+    ["01.2.0", "1.2", true],
+    ["nightly", "^1.0", false],
+    ["1.2.3.4", ">=1", false],
+    [" 1.2.0", "^1.2", false],
+    ["4294967295.0.0", ">=1", true],
+    ["4294967296.0.0", ">=1", false]
+  ],
+  "invalid_ranges": ["", "^", "1.", "1.2.3.4", "~1.2", "^1.x", "1.2 ", " 1.2", "^ 1.2", ">1.2", "<=1.2", "^1.2-beta", "-1", "+1", "99999999999"],
+  "sets": [
+    {
+      "name": "equal priority goes by id",
+      "mods": [
+        {"id": "mod_b", "version": "1.0.0", "sdk_api": "^4.0"},
+        {"id": "mod_a10", "version": "1.0.0", "sdk_api": "^4.0"},
+        {"id": "mod_a", "version": "1.0.0", "sdk_api": "^4.0"},
+        {"id": "mod_a2", "version": "1.0.0", "sdk_api": "^4.0"},
+        {"id": "mod_a_z", "version": "1.0.0", "sdk_api": "^4.0"}
+      ],
+      "order": ["mod_a", "mod_a10", "mod_a2", "mod_a_z", "mod_b"]
+    },
+    {
+      "name": "a dependency goes first, then the smallest free id",
+      "mods": [
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0", "dependencies": ["zeta"]},
+        {"id": "beta", "version": "1.0.0", "sdk_api": "^4.0"},
+        {"id": "zeta", "version": "1.0.0", "sdk_api": "^4.0"},
+        {"id": "omega", "version": "1.0.0", "sdk_api": "^4.0"}
+      ],
+      "order": ["beta", "omega", "zeta", "alpha"]
+    },
+    {
+      "name": "a diamond",
+      "mods": [
+        {"id": "top", "version": "1.0.0", "sdk_api": "^4.0", "dependencies": ["left", "right"]},
+        {"id": "left", "version": "1.0.0", "sdk_api": "^4.0", "dependencies": ["root"]},
+        {"id": "right", "version": "1.0.0", "sdk_api": "^4.0", "dependencies": ["root"]},
+        {"id": "root", "version": "1.0.0", "sdk_api": "^4.0"}
+      ],
+      "order": ["root", "left", "right", "top"]
+    },
+    {
+      "name": "load_after orders installed mods and ignores the others",
+      "mods": [
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0", "load_after": ["beta", "ghost"]},
+        {"id": "beta", "version": "1.0.0", "sdk_api": "^4.0"}
+      ],
+      "order": ["beta", "alpha"]
+    },
+    {
+      "name": "load_after ignores a disabled mod",
+      "mods": [
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0", "load_after": ["beta"]},
+        {"id": "beta", "version": "1.0.0", "sdk_api": "^4.0", "load_after": ["alpha"]}
+      ],
+      "disabled": ["beta"],
+      "order": ["alpha"]
+    },
+    {
+      "name": "a mod named twice is one edge",
+      "mods": [
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0", "dependencies": ["beta", "beta"], "load_after": ["beta"]},
+        {"id": "beta", "version": "1.0.0", "sdk_api": "^4.0"}
+      ],
+      "order": ["beta", "alpha"]
+    },
+    {
+      "name": "a mod may name itself in dependencies and load_after",
+      "mods": [
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0", "dependencies": {"alpha": "^1.0"}, "load_after": ["alpha"]}
+      ],
+      "order": ["alpha"]
+    },
+    {
+      "name": "base_gothic goes before mods",
+      "mods": [
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0"},
+        {"id": "base_gothic", "version": "1.0.0", "sdk_api": "^4.0"}
+      ],
+      "order": ["base_gothic", "alpha"]
+    },
+    {
+      "name": "the game goes before mods",
+      "mods": [
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0"},
+        {"id": "zoo", "version": "2.1.0", "sdk_api": "^4.0", "kind": "game", "game": {"entry_world": "MEADOW.ZEN"}},
+        {"id": "beta", "version": "1.0.0", "sdk_api": "^4.0", "dependencies": {"zoo": "^2.0"}}
+      ],
+      "order": ["zoo", "alpha", "beta"]
+    },
+    {
+      "name": "a version in range",
+      "mods": [
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0", "dependencies": {"beta": "^0.2.3"}},
+        {"id": "beta", "version": "0.2.7", "sdk_api": "^4.0"}
+      ],
+      "order": ["beta", "alpha"]
+    },
+    {
+      "name": "a version out of range",
+      "mods": [
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0", "dependencies": {"beta": "^0.2.3"}},
+        {"id": "beta", "version": "0.3.0", "sdk_api": "^4.0"}
+      ],
+      "engine": "Mod 'alpha' 1.0.0 requires 'beta' version ^0.2.3, installed version is 0.3.0",
+      "launcher": ["alpha: Требует мод 'beta' версии ^0.2.3, установлена 0.3.0"]
+    },
+    {
+      "name": "a version with a space",
+      "mods": [
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0", "dependencies": {"beta": "^1.2"}},
+        {"id": "beta", "version": " 1.2.0", "sdk_api": "^4.0"}
+      ],
+      "engine": "Mod 'alpha' 1.0.0 requires 'beta' version ^1.2, installed version is  1.2.0",
+      "launcher": ["alpha: Требует мод 'beta' версии ^1.2, установлена  1.2.0"]
+    },
+    {
+      "name": "a missing mod",
+      "mods": [
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0", "dependencies": {"ghost": ">=2"}}
+      ],
+      "engine": "Mod 'alpha' requires missing dependency 'ghost' version >=2",
+      "launcher": ["alpha: Требует отсутствующий мод 'ghost'"]
+    },
+    {
+      "name": "a disabled mod",
+      "mods": [
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0", "dependencies": ["beta"]},
+        {"id": "beta", "version": "1.0.0", "sdk_api": "^4.0"}
+      ],
+      "disabled": ["beta"],
+      "engine": "Mod 'alpha' requires missing dependency 'beta'",
+      "launcher": ["alpha: Требует отключённый мод 'beta'"]
+    },
+    {
+      "name": "a conflict",
+      "mods": [
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0", "conflicts": ["beta"]},
+        {"id": "beta", "version": "1.0.0", "sdk_api": "^4.0"}
+      ],
+      "engine": "Mod 'alpha' conflicts with active mod 'beta'",
+      "launcher": ["alpha: Конфликтует с включённым модом 'beta'"]
+    },
+    {
+      "name": "a conflict with a mod that is not active",
+      "mods": [
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0", "conflicts": ["beta", "ghost"]},
+        {"id": "beta", "version": "1.0.0", "sdk_api": "^4.0"}
+      ],
+      "disabled": ["beta"],
+      "order": ["alpha"]
+    },
+    {
+      "name": "a conflict with itself",
+      "mods": [
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0", "conflicts": ["alpha"]}
+      ],
+      "engine": "Mod 'alpha' conflicts with active mod 'alpha'",
+      "launcher": ["alpha: Конфликтует с включённым модом 'alpha'"]
+    },
+    {
+      "name": "a cycle of dependencies",
+      "mods": [
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0", "dependencies": ["beta"]},
+        {"id": "beta", "version": "1.0.0", "sdk_api": "^4.0", "dependencies": ["alpha"]},
+        {"id": "gamma", "version": "1.0.0", "sdk_api": "^4.0"}
+      ],
+      "engine": "Cyclic mod dependency or load_after ordering detected",
+      "launcher": ["Циклическая зависимость модов: alpha, beta"]
+    },
+    {
+      "name": "a cycle of load_after",
+      "mods": [
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0", "load_after": ["gamma"]},
+        {"id": "beta", "version": "1.0.0", "sdk_api": "^4.0", "load_after": ["alpha"]},
+        {"id": "gamma", "version": "1.0.0", "sdk_api": "^4.0", "load_after": ["beta"]}
+      ],
+      "engine": "Cyclic mod dependency or load_after ordering detected",
+      "launcher": ["Циклическая зависимость модов: alpha, beta, gamma"]
+    },
+    {
+      "name": "a game after its mod",
+      "mods": [
+        {"id": "zoo", "version": "1.0.0", "sdk_api": "^4.0", "kind": "game", "game": {"entry_world": "MEADOW.ZEN"}, "load_after": ["alpha"]},
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0"}
+      ],
+      "engine": "Cyclic mod dependency or load_after ordering detected",
+      "launcher": ["Циклическая зависимость модов: alpha, zoo"]
+    },
+    {
+      "name": "base_gothic beside another game",
+      "mods": [
+        {"id": "base_gothic", "version": "1.0.0", "sdk_api": "^4.0"},
+        {"id": "zoo", "version": "1.0.0", "sdk_api": "^4.0", "kind": "game", "game": {"entry_world": "MEADOW.ZEN"}}
+      ],
+      "engine": "Cyclic mod dependency or load_after ordering detected",
+      "launcher": ["Циклическая зависимость модов: base_gothic, zoo"]
+    },
+    {
+      "name": "two games",
+      "mods": [
+        {"id": "zoo", "version": "1.0.0", "sdk_api": "^4.0", "kind": "game", "game": {"entry_world": "MEADOW.ZEN"}},
+        {"id": "yard", "version": "1.0.0", "sdk_api": "^4.0", "kind": "game", "game": {"entry_world": "MEADOW.ZEN"}}
+      ],
+      "engine": "Multiple game packages active simultaneously: 'zoo' and 'yard'",
+      "launcher": ["Одновременно включено несколько игровых пакетов (kind='game'): yard, zoo"]
+    },
+    {
+      "name": "the engine stops at the first problem, the launcher lists all",
+      "mods": [
+        {"id": "alpha", "version": "1.0.0", "sdk_api": "^4.0", "dependencies": ["ghost", "off"], "conflicts": ["beta"]},
+        {"id": "beta", "version": "1.0.0", "sdk_api": "^4.0", "dependencies": ["phantom"]},
+        {"id": "off", "version": "1.0.0", "sdk_api": "^4.0"}
+      ],
+      "disabled": ["off"],
+      "engine": "Mod 'alpha' requires missing dependency 'ghost'",
+      "launcher": ["alpha: Требует отсутствующий мод 'ghost'", "alpha: Требует отключённый мод 'off'", "alpha: Конфликтует с включённым модом 'beta'", "beta: Требует отсутствующий мод 'phantom'"]
+    }
+  ]
+}

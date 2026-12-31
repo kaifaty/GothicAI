@@ -7,7 +7,6 @@
 #include "game/serialize.h"
 #include "gothic.h"
 #include "modkit/contentregistry.h"
-#include "modkit/modversion.h"
 #include "resources.h"
 #include "tools/mod_upgrade.h"
 #include "world/entitysimulation.h"
@@ -59,20 +58,6 @@ void replace(const fs::path& path, std::string_view from, std::string_view to) {
 bool has(const std::string& text, std::string_view part) { return text.find(part) != std::string::npos; }
 
 void versions() {
-  struct Case final { const char* version; const char* range; bool ok; };
-  // The same table is in launcher/core/tests/test_mods.py.
-  const Case cases[] = {
-    {"1.2.3", "*", true},       {"nightly", "*", true},      {"1.2.3", "1.2.3", true},   {"1.2.4", "1.2.3", false},
-    {"4.0.0", "4.0", true},     {"1.2.0", "^1.2", true},     {"1.9.9", "^1.2", true},    {"1.1.9", "^1.2", false},
-    {"2.0.0", "^1.2", false},   {"0.2.7", "^0.2.3", true},   {"0.3.0", "^0.2.3", false}, {"0.0.3", "^0.0.3", true},
-    {"0.0.4", "^0.0.3", false}, {"0.9.0", "^0", true},       {"1.0.0", "^0", false},     {"3.0.0", ">=1.2", true},
-    {"1.1.0", ">=1.2", false},  {"1.10.0", ">=1.9", true},   {"1.2.0-beta", "^1.2", true}, {"nightly", "^1.0", false},
-    };
-  for(const auto& c : cases)
-    check(modkit::versionSatisfies(c.version, c.range) == c.ok, c.version, c.range);
-  for(const char* bad : {"", "^", "1.", "1.2.3.4", "~1.2", "^1.x", "1.2 ", "-1", "99999999999"})
-    check(!modkit::isVersionRange(bad), "range", bad);
-
   modkit::ModManifest m;
   std::string         err;
   const auto parse = [&](const std::string& deps) {

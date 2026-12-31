@@ -452,7 +452,7 @@ def _parse_manifest_dict(data: Any, label: str, mod_path: Path) -> _ParsedManife
         raise ModError(f"{mod_id}: incompatible prepared profile")
     return _ParsedManifest(
         id=mod_id,
-        version=version.strip(),
+        version=version,  # as written: the engine compares it without trimming
         sdk_api=sdk_api,
         title=title.strip(),
         description=description.strip(),
@@ -481,6 +481,20 @@ def inspect_mods(
     games: dict[str, _ParsedManifest] = {}
     global_errors: list[str] = []
 
+    # The engine resolves mods together with the active game, wherever that game lies.
+    if active_game_dir is None and not include_games:
+        gothic = {"id": "base_gothic", "version": "1.0.0", "sdk_api": "^4.0", "kind": "game"}
+        games["base_gothic"] = _parse_manifest_dict(gothic, "base_gothic", mods_dir)
+    elif active_game_dir is not None and not include_games:
+        try:
+            game_dir = _package_dir(active_game_dir)
+            if (game_dir / "mod.json").is_file():
+                raw = json.loads((game_dir / "mod.json").read_text(encoding="utf-8"))
+                game = _parse_manifest_dict(raw, game_dir.name, game_dir)
+                games[game.id] = game
+        except (OSError, ValueError, ModError) as err:
+            global_errors.append(f"{active_game_dir.name}/mod.json: {err}")
+
     if mods_dir.exists() and not mods_dir.is_dir():
         global_errors.append(
             f"Папка модов указывает на файл вместо каталога: {mods_dir}. "
@@ -504,10 +518,6 @@ def inspect_mods(
                 raw = json.loads(manifest_path.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
                     if raw.get("kind") == "game" and not include_games:
-                        if ("prepared" in raw and active_game_dir is not None
-                                and subdir.resolve() == active_game_dir.resolve()):
-                            game = _parse_manifest_dict(raw, subdir.name, subdir)
-                            games[game.id] = game
                         continue
                     if isinstance(raw.get("id"), str) and raw["id"] in disabled_set:
                         sdk = raw.get("sdk_api")
@@ -519,7 +529,7 @@ def inspect_mods(
             except (OSError, ValueError, ModError) as err:
                 global_errors.append(f"{subdir.name}/mod.json: {err}")
                 continue
-            if parsed.kind == "game" and not include_games:
+            if (parsed.kind == "game" and not include_games) or parsed.id in games:
                 continue
             if parsed.id in discovered:
                 global_errors.append(
@@ -529,18 +539,19 @@ def inspect_mods(
                 continue
             discovered[parsed.id] = parsed
 
-    per_mod_errors: dict[str, list[str]] = {mid: [] for mid in discovered}
-    active_ids = {mid for mid in discovered if mid not in disabled_set}
+    known = discovered | games
+    per_mod_errors: dict[str, list[str]] = {mid: [] for mid in known}
+    active_ids = {mid for mid in known if mid in games or mid not in disabled_set}
 
     for mid in sorted(active_ids):
-        m = discovered[mid]
+        m = known[mid]
         for dep in m.dependencies:
-            dependency = discovered.get(dep) or (games.get(dep) if m.prepared_profile else None)
+            dependency = known.get(dep)
             if dependency is None:
                 msg = f"Требует отсутствующий мод '{dep}'"
                 per_mod_errors[mid].append(msg)
                 global_errors.append(f"{mid}: {msg}")
-            elif dep in disabled_set:
+            elif dep not in active_ids:
                 msg = f"Требует отключённый мод '{dep}'"
                 per_mod_errors[mid].append(msg)
                 global_errors.append(f"{mid}: {msg}")
@@ -559,7 +570,7 @@ def inspect_mods(
                 per_mod_errors[mid].append(msg)
                 global_errors.append(f"{mid}: {msg}")
         for conflict in m.conflicts:
-            if conflict in active_ids and conflict != mid:
+            if conflict in active_ids:
                 msg = f"Конфликтует с включённым модом '{conflict}'"
                 if msg not in per_mod_errors[mid]:
                     per_mod_errors[mid].append(msg)
@@ -569,7 +580,7 @@ def inspect_mods(
                     per_mod_errors[conflict].append(rev)
 
     # Topological load order (Kahn's algorithm with lexicographic tie-breaking, matching C++ ContentRegistry).
-    active_games = sorted(mid for mid in active_ids if discovered[mid].kind == "game")
+    active_games = sorted(mid for mid in active_ids if known[mid].kind == "game")
     if len(active_games) > 1:
         msg = f"Одновременно включено несколько игровых пакетов (kind='game'): {', '.join(active_games)}"
         global_errors.append(msg)
@@ -583,15 +594,10 @@ def inspect_mods(
         if primary_game is not None and mid != primary_game and mid not in edges[primary_game]:
             edges[primary_game].add(mid)
             indegree[mid] += 1
-        if (
-            "base_gothic" in active_ids
-            and mid != "base_gothic"
-            and mid != primary_game
-            and mid not in edges["base_gothic"]
-        ):
+        if "base_gothic" in active_ids and mid != "base_gothic" and mid not in edges["base_gothic"]:
             edges["base_gothic"].add(mid)
             indegree[mid] += 1
-        m = discovered[mid]
+        m = known[mid]
         for target in (*m.dependencies, *m.load_after):
             if target in active_ids and target != mid and mid not in edges[target]:
                 edges[target].add(mid)
@@ -615,6 +621,9 @@ def inspect_mods(
         for mid in cyclic:
             per_mod_errors[mid].append(msg)
 
+    # The active game is listed apart from the mods.
+    load_order = [mid for mid in load_order if mid not in games]
+    cyclic = [mid for mid in cyclic if mid not in games]
     order_index = {mid: idx for idx, mid in enumerate(load_order)}
     ordered_ids = [*load_order, *cyclic, *sorted(mid for mid in discovered if mid in disabled_set)]
     ordered_dirs = [(mid, discovered[mid].path) for mid in load_order]

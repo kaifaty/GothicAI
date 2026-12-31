@@ -32,6 +32,7 @@ target_include_directories(engine-modkit SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_
 
 add_executable(gothic-manifest-contract EXCLUDE_FROM_ALL tests/manifest_contract.cpp)
 target_link_libraries(gothic-manifest-contract PRIVATE engine-modkit)
+target_include_directories(gothic-manifest-contract SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include")
 target_compile_definitions(gothic-manifest-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 engine_link_map_check(gothic-manifest-contract "modkit")
 add_custom_target(check-manifest
