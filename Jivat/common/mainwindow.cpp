@@ -1095,9 +1095,10 @@ std::optional<uint64_t> MainWindow::tick() {
   handMotion.tick();
   auto time = Application::tickCount();
   auto dt   = time-lastTick;
-  // NOTE: limit to ~200 FPS in game logic to avoid math issues; a deterministic bench steps every frame
-  // (its step is fixed, Bench::frameDt), so how fast frames come does not change their count
-  if(dt<5 && !Bench::deterministic())
+  // The world moves in every frame: at a longer least step fast frames without one alternate with full ones and the pace
+  // breaks (#3349). Time comes in whole milliseconds, what is less waits for the next frame. A deterministic bench has
+  // a fixed step (Bench::frameDt) and takes it in every frame, however fast they come
+  if(dt<1 && !Bench::deterministic())
     return 0;
   lastTick  = time;
 
