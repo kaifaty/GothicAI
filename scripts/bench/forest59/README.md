@@ -14,8 +14,9 @@ Both paths use 2560 × 1440 at 100% scale, 67.5° vertical FOV, a 10 cm near pla
 
 ## Crown sectors
 
-The native Forest59 probe can substitute one paged voxel crown for a group of
-4 × 4 hybrid spruces. It keeps the 16 trunks. The game and UE scenes keep
+The native Forest59 probe groups hybrid spruces into sectors of 4 × 4
+or, for split sectors, 2 × 2. Each sector has a voxel crown and a separate
+opaque wood mesh with the same ground anchor. The game and UE scenes keep
 their existing representations. Use the fixed hybrid spruce and the
 `tree-cost-X-Y` placement keys from the 32 × 32 comparison scene.
 With NumPy installed, run the offline packer once for this scene.
@@ -31,6 +32,24 @@ cluster counts and the baked page data. Use a matching cache from trusted
 local output. Regenerate it after changing placements. FGP1 lacks the
 material counts and ground anchors and is incompatible.
 
+The probe prepares wood before the first frame from the same verified
+paged spruce as the crown. Material 0 must contain only LOD0 triangles.
+The meshoptimizer simplifier selects original vertices, retaining the
+skin, normals and UVs. Four cuts share the whole-tree bounds and rig.
+At a one-pixel error threshold, the 2.5, 7 and 13.5 cm selection constants
+switch cuts approximately 27, 75 and 146 m beyond the near side of the
+bounding sphere at 1440p. These constants tune the probe for this tree.
+They do not bound geometric error on arbitrary assets.
+
+At the far end of the crown blend the sector draws a single mesh with
+128 triangles per stem on the reference spruce. Opaque wood switches
+discretely. Overlap would draw both surfaces without a coverage mask.
+The sector remains visible until all individual members are ready.
+The same shadow invalidation region covers both exchanges. Repeated tiles
+share both proxy assets under `FIR_SHARE`. The start-up log gives actual
+triangle counts. The probe builds these pages in memory on every launch.
+For the game they would need to be baked and versioned with the source.
+
 At 1440p the 40 cm grid reaches 2.5 pixels at about 172 m from the nearest
 point of the sector envelope. A 32 m band centred there uses complementary
 pixel masks in the voxel visibility passes. Individual crowns cast shadows
@@ -39,7 +58,7 @@ reservations and instance slots. On approach, restore them from saved
 transforms up to three updates ahead, limited to 18 m of predicted camera
 travel. A hidden group reserves instance and draw storage without replacing
 its proxy or casting shadows. Stopping, reversing or cutting the camera
-cancels the prediction. Rebuild the 64 priorities every frame. Update
+cancels the prediction. Rebuild the sector priorities every frame. Update
 resident groups first, then restore missing groups in the camera cone
 nearest first, other demanded groups and finally speculative groups.
 Keep a whole unmasked proxy for a delayed group. Stop starting releases
@@ -102,7 +121,7 @@ in opposite directions. Compare the creation and release schedules before
 attributing image differences to shadows. The soft time limits can change
 which groups are visible on the first frame after a cut.
 
-Size the visibility buffers for resident crowns and queued demand.
+Size the visibility buffers for resident crowns, wood and queued demand.
 Count retiring storage once, since new groups can reuse its capacity.
 While releases are pending, keep the previous capacity if it is larger.
 Once the queue drains, let the allocator shrink the buffers. The hint is
@@ -110,15 +129,16 @@ part of the draw snapshot and never adds draw commands or instances.
 This avoids holding several generations of large buffers while the GPU
 finishes the previous two frames.
 
-Shared model pages, trunks, transform records and the 64
-sector hierarchies stay resident. The page pool and instance allocators can
+Shared model pages, transform records and sector hierarchies stay resident.
+Individual stems follow crown residency. The page pool and instance allocators can
 retain capacity. A single GPU shear per sector follows the world wind
 around the mean ground height. It cannot reproduce independent branch
 motion or the elevation of every root.
 
 Use `check` to capture matching poses with and without wind. The probe
 reports live individual crowns, overlap, allocations and releases.
-Check that live crowns equal 16 × (64 − active + overlap + hidden).
+Check that every resident crown has a stem. Count the trees in each
+resident sector, including hidden groups, to validate the live count.
 Across frames, prepared minus used and cancelled equals predicted hidden
 groups. Hidden also counts groups awaiting release (retiring).
 The waiting counter tracks demanded groups still drawn as proxies.

@@ -76,7 +76,8 @@ class VisualObjects final {
       void     setVisible  (bool visible);
       void     setCrownFade(uint8_t amount);
       void     updateCrownSector(std::vector<Item>& crowns, std::span<const Tempest::Matrix4x4> transforms,
-                                 uint32_t capacity, uint8_t amount, bool prefetch, const Tempest::Vec3& center, float radius);
+                                 uint32_t capacity, uint8_t amount, bool prefetch, const Tempest::Vec3& center, float radius,
+                                 const ClusterPageAsset* wood = nullptr);
       // Two vec4 entries (local position, local normal) per packed vertex.
       void     setDeformation(const std::vector<Tempest::Vec4>& vertices);
       // The same for the packed vertices [first, first+count) only: the object reads no others (vertexRange).

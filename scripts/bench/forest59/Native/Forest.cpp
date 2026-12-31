@@ -4,6 +4,8 @@
 #include "graphics/clusterpagepool.h"
 #include "meshclusterlod.h"
 #include <cstdio>
+#include <limits>
+#include <meshoptimizer.h>
 #include <array>
 #include <algorithm>
 #include <iomanip>
@@ -90,6 +92,154 @@ static std::unique_ptr<ProtoMesh> groundAsset(const fs::path& path) {
   PackedMesh packed(surface,PackedMesh::PK_Visual);
   return std::make_unique<ProtoMesh>(std::move(packed),"FOREST_GROUND.3DS",false);
 }
+
+// Build once before timing. Each replacement covers the entire tree so
+// adjacent branches cannot pick different cuts at a shared junction.
+struct Wood {
+  using Graph=ClusterLod::Graph;
+  using Indices=std::vector<uint32_t>;
+  using Model=std::shared_ptr<ClusterPagePool::Asset>;
+  Model individual;
+  std::vector<ClusterLod::Vertex> vertices;
+  Indices coarse;
+  uint32_t capacity=0;
+
+  static Model upload(ClusterPages::Asset asset,uint32_t reserve) {
+    if(!ClusterPages::validate(asset) || asset.empty())
+      throw std::runtime_error("invalid wood hierarchy");
+    // All cuts of the shared model stay resident. There is no backing file.
+    MeshClusterLod::PagedMetadata meta;
+    meta.positionStep=asset.positionStep;
+    meta.clusterCount=asset.clusterCount;
+    meta.groups=std::move(asset.groups);
+    meta.groupChildPage=std::move(asset.groupChildPage);
+    meta.bvhNodes=std::move(asset.bvhNodes);
+    meta.pages=std::move(asset.pages);
+    meta.pageDeps=std::move(asset.pageDeps);
+    meta.rootPageCount=uint32_t(meta.pages.size());
+    meta.rootPagesBlob=std::move(asset.pageBlob);
+    meta.rigBones=std::move(asset.rigBones);
+    meta.rigHeightCm=asset.rigHeightCm;
+    meta.rigMaxWindTravelCm=asset.rigMaxWindTravelCm;
+    auto model=ClusterPagePool::inst().registerAsset(std::move(meta),{reserve,0});
+    if(!model) throw std::runtime_error("wood pages not resident");
+    return model;
+  }
+
+  static Graph clusterize(const std::vector<ClusterLod::Vertex>& verts,const Indices& indices) {
+    std::vector<ClusterLod::Triangle> faces;
+    faces.reserve(indices.size()/3);
+    for(size_t i=0;i<indices.size();i+=3)
+      faces.push_back({{indices[i],indices[i+1],indices[i+2]},0,true});
+    auto g=ClusterLod::build(verts,faces,std::vector<uint8_t>(verts.size()));
+    if(g.groups.size()!=1) throw std::runtime_error("expected one terminal wood group");
+    return g;
+  }
+
+  void build(uint32_t expected) {
+    Resources::MeshReplacementSource src;
+    if(!Resources::meshReplacementLoaded("OWN_TREE_FIR_A.3DS",&src))
+      throw std::runtime_error("missing wood source");
+    auto file=MeshClusterLod::readPaged(src.file,src.size,src.crc32);
+    if(!file || !file->asset.hasTreeRig()) throw std::runtime_error("missing wood rig");
+    const auto& asset=file->asset;
+    Graph g;
+    Indices full;
+    for(const auto& page:asset.pages) {
+      auto bytes=std::span(asset.pageBlob).subspan(size_t(page.blobOffset),page.byteSize);
+      for(uint32_t i=0;i<page.clusterCount;++i) {
+        ClusterPages::DecodedCluster part;
+        if(!ClusterPages::decodeCluster(bytes,i,part)) throw std::runtime_error("invalid tree cluster");
+        if(part.meta.material!=0) continue;
+        if(part.isVoxel || part.meta.level!=0) throw std::runtime_error("expected terminal wood");
+        const auto base=uint32_t(g.vertices.size());
+        for(uint8_t idx:part.indices) full.push_back(base+idx);
+        part.meta.vertexOffset=base;
+        part.meta.indexOffset=uint32_t(g.indices.size());
+        part.meta.parentGroup=0;
+        part.meta.refinedGroup=ClusterLod::NoGroup;
+        for(size_t v=0;v<part.vertices.size();++v) {
+          g.vertexIndices.push_back(uint32_t(g.vertices.size()));
+          g.vertices.push_back(part.vertices[v]);
+          g.skin.push_back(part.skin.empty()?ClusterLod::Skin{0,0,255}:part.skin[v]);
+        }
+        g.indices.insert(g.indices.end(),part.indices.begin(),part.indices.end());
+        g.clusters.push_back(part.meta);
+      }
+    }
+    if(full.empty() || g.clusters.size()!=expected) throw std::runtime_error("wood cluster count mismatch");
+    capacity=expected;
+    const auto bounds=clusterize(g.vertices,full).groups.front().bounds;
+    auto reduce=[&](size_t target) {
+      Indices result(full.size());
+      const auto opts=meshopt_SimplifyPermissive|meshopt_SimplifyPrune;
+      result.resize(meshopt_simplify(result.data(),full.data(),full.size(),g.vertices.front().position.data(),
+                                     g.vertices.size(),sizeof(ClusterLod::Vertex),3*target,1.f,opts,nullptr));
+      if(result.empty() || result.size()>=full.size()) throw std::runtime_error("wood simplification failed");
+      return result;
+    };
+    std::cout<<"Wood triangles="<<full.size()/3;
+    // At 1440p the one-pixel cut changes about 27, 75 and 146 m
+    // beyond the nearest point of the wood's bounding sphere.
+    for(const auto [target,error]:std::array<std::pair<size_t,float>,3>{{{2200,2.5f},{650,7.f},{240,13.5f}}}) {
+      auto indices=reduce(target);
+      auto next=clusterize(g.vertices,indices);
+      std::cout<<"/"<<indices.size()/3;
+      const uint32_t level=uint32_t(g.groups.size()+1);
+      g.groups.push_back({bounds,error});
+      for(auto c:next.clusters) {
+        c.level=level;
+        c.parentGroup=level;
+        c.refinedGroup=level-1;
+        c.vertexOffset+=uint32_t(g.vertexIndices.size());
+        c.indexOffset+=uint32_t(g.indices.size());
+        g.clusters.push_back(c);
+      }
+      g.vertexIndices.insert(g.vertexIndices.end(),next.vertexIndices.begin(),next.vertexIndices.end());
+      g.indices.insert(g.indices.end(),next.indices.begin(),next.indices.end());
+    }
+    g.groups.push_back({bounds,std::numeric_limits<float>::infinity()});
+    auto far=reduce(128);
+    std::vector<uint32_t> remap(g.vertices.size(),ClusterLod::NoGroup);
+    for(auto i:far) {
+      if(remap[i]==ClusterLod::NoGroup) {
+        remap[i]=uint32_t(vertices.size());
+        vertices.push_back(g.vertices[i]);
+      }
+      coarse.push_back(remap[i]);
+    }
+    std::cout<<" sectorPerTree="<<far.size()/3<<" clusters="<<g.clusters.size()<<std::endl;
+    ClusterPages::BuildOptions options;
+    options.minPositionStep=asset.positionStep;
+    options.rigBones=asset.rigBones;
+    options.rigHeightCm=asset.rigHeightCm;
+    options.rigMaxWindTravelCm=asset.rigMaxWindTravelCm;
+    individual=upload(ClusterPages::build(g,options),capacity);
+  }
+
+  Model sector(const std::vector<Matrix4x4>& trees,const Vec3& anchor) const {
+    std::vector<ClusterLod::Vertex> merged;
+    Indices faces;
+    for(const auto& m:trees) {
+      const auto base=uint32_t(merged.size());
+      for(auto v:vertices) {
+        Vec4 p(v.position[0],v.position[1],v.position[2],1.f);
+        Vec4 n(v.normal[0],v.normal[1],v.normal[2],0.f);
+        m.project(p);
+        m.project(n);
+        v.position={p.x-anchor.x,p.y-anchor.y,p.z-anchor.z};
+        v.normal={n.x,n.y,n.z};
+        merged.push_back(v);
+      }
+      for(auto i:coarse) faces.push_back(base+i);
+    }
+    auto graph=clusterize(merged,faces);
+    const auto count=uint32_t(graph.clusters.size());
+    if(count>128) throw std::runtime_error("wood sector exceeds payload reservation");
+    return upload(ClusterPages::build(graph),count);
+  }
+};
+
 
 int main(int argc,const char** argv) try {
   if(argc!=4) throw std::runtime_error("usage: Forest [empty|forest] [check|run] output");
@@ -190,13 +340,16 @@ int main(int argc,const char** argv) try {
   if(!floor.nodesCount()) throw std::runtime_error("missing floor");
   floor.setObjMatrix(Matrix4x4::mkIdentity());
   using Pool=ClusterPagePool;
+  Wood wood;
   struct Sector {
     std::shared_ptr<Pool::Asset> model;
     Vec3 center;
     float radius=0;
     std::vector<Matrix4x4> trees;
     std::vector<VisualObjects::Item> crowns;
-    VisualObjects::Item proxy;
+    Wood::Model woodModel;
+    std::vector<VisualObjects::Item> stems;
+    VisualObjects::Item proxy,woodProxy;
     int amount=-1;
     uint64_t preparedAt=0;
   };
@@ -209,7 +362,6 @@ int main(int argc,const char** argv) try {
   const ProtoMesh* fir=trees ? Resources::loadMesh("OWN_TREE_FIR_A.3DS") : nullptr;
   const StaticMesh* source=nullptr;
   std::array<uint32_t,2> capacity{};
-  std::vector<VisualObjects::Item> trunks;
   std::vector<MeshObjects::Mesh> props;
   std::ifstream cache;
   auto read=[&](void* ptr,size_t n) {
@@ -285,7 +437,8 @@ int main(int argc,const char** argv) try {
       throw std::runtime_error("unexpected count of wood and crown clusters");
     sectorThreshold=(720.f/std::tan(cam.fovY()*0.00872664626f))*float(pitch)/2.5f;
     uint32_t pages=0,nodes=0,clusters=0;
-    trunks.reserve(treeCount);
+    wood.build(capacity[0]);
+    size_t stemCount=0;
     for(size_t i=0;i<firstSector.back();++i) {
       auto& sec=sectors[i];
       float origin[4];
@@ -325,6 +478,7 @@ int main(int argc,const char** argv) try {
         auto copy=meta;
         return pool.registerAsset(std::move(copy),{0,asset.clusterCount});
       };
+      sec.woodModel=wood.sector(sec.trees,anchor);
       sec.model=registerTile();
       if(!sec.model) throw std::runtime_error("tile asset not resident");
       // FGP2 stores a single tile. Each placement has its own fade state.
@@ -333,6 +487,7 @@ int main(int argc,const char** argv) try {
         if((dst.trees.size()!=4 && dst.trees.size()!=16) || dst.trees.size()!=sec.trees.size())
           throw std::runtime_error("unexpected sector size");
         if(tile!=0) {
+          dst.woodModel=share ? sec.woodModel : wood.sector(sec.trees,anchor);
           dst.model=share ? sec.model : registerTile();
           if(!dst.model) throw std::runtime_error("missing repeated sector");
           dst.radius=sec.radius;
@@ -340,17 +495,17 @@ int main(int argc,const char** argv) try {
         const Vec3 offset(float(tile/tiles)*tileStep,0,float(tile%tiles)*tileStep);
         dst.center=anchor+offset+Vec3(0,origin[3],0);
         dst.crowns.reserve(dst.trees.size());
-        for(const auto& transform:dst.trees) {
-          trunks.push_back(world.addPagedPart(*source,0,transform,capacity[0]));
-          if(trunks.back().isEmpty()) throw std::runtime_error("missing trunk");
-        }
+        dst.stems.reserve(dst.trees.size());
+        stemCount+=dst.trees.size();
         auto at=Matrix4x4::mkIdentity();
         at.translate(anchor+offset);
+        dst.woodProxy=world.addPagedPart(*source,0,at,0,dst.woodModel.get());
+        if(dst.woodProxy.isEmpty()) throw std::runtime_error("missing sector wood");
         dst.proxy=world.addPagedPart(*source,1,at,0,dst.model.get());
         if(dst.proxy.isEmpty()) throw std::runtime_error("missing proxy");
       }
     }
-    if(cache.peek()!=EOF || trunks.size()!=treeCount) throw std::runtime_error("tile or instance count mismatch");
+    if(cache.peek()!=EOF || stemCount!=treeCount) throw std::runtime_error("tile or instance count mismatch");
     std::cout<<"Sectors step="<<pitch<<" pages="<<pages<<" clusters="<<clusters<<" nodes="<<nodes
              <<" ms="<<std::chrono::duration<double,std::milli>(Clock::now()-begin).count()<<" groups="<<sectors.size()<<std::endl;
   }
@@ -463,8 +618,15 @@ int main(int argc,const char** argv) try {
           const auto start=check ? Clock::now() : Clock::time_point{};
           if(!prior && fade<64)
             ++cold;
-          sec.proxy.updateCrownSector(sec.crowns,sec.trees,capacity[1],uint8_t(fade),reserve,sec.center,
-                                      sec.radius+source->pagedAsset->rigMaxWindTravelCm+80.f);
+          const float shadowRadius=sec.radius+source->pagedAsset->rigMaxWindTravelCm+80.f;
+          sec.proxy.updateCrownSector(sec.crowns,sec.trees,capacity[1],uint8_t(fade),reserve,sec.center,shadowRadius);
+          // Opaque wood has no voxel coverage mask. Hand it off at the far
+          // endpoint, including delayed creation and hidden prefetch.
+          if(sec.amount<0 || (fade==64)!=(sec.amount==64) || (fade==64 && reserve!=(prior!=0)))
+            sec.woodProxy.updateCrownSector(sec.stems,sec.trees,wood.capacity,fade==64?64:0,reserve,
+                                            sec.center,shadowRadius,wood.individual.get());
+          if(check && sec.stems.size()!=sec.crowns.size())
+            throw std::logic_error("inconsistent wood residency");
           if(check) {
             const double us=std::chrono::duration<double,std::micro>(Clock::now()-start).count();
             if(!prior && !sec.crowns.empty()) {
@@ -494,7 +656,8 @@ int main(int argc,const char** argv) try {
       // Count pending demand in crowns because groups can have different sizes.
       // Retiring members still contribute to the current draw capacity.
       const size_t missing=size_t(std::max(0,unbacked));
-      const auto perCrown=128u+source->sub[1].iboLength/PackedMesh::MaxInd;
+      const auto perCrown=128u+std::min(wood.capacity,128u)+
+                          (source->sub[0].iboLength+source->sub[1].iboLength)/PackedMesh::MaxInd;
       // Do not resize through several smaller buffers while the queue drains.
       // Once the last release completes, drop the high-water mark immediately.
       const size_t target=size_t(live)+missing;

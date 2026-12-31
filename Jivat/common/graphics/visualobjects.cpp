@@ -293,7 +293,8 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
   if(usePaged) {
     obj.pagedMainCmdId      = obj.cmdId;
     const auto& pages = sector!=nullptr ? *sector : *mesh.pagedAsset;
-    obj.sectorCrown = sector!=nullptr;
+    // An individually rigged member uses its own pages and wind pose.
+    obj.sectorCrown = sector!=nullptr && !pages.hasTreeRig;
     if(obj.sectorCrown)
       drawCmd.setStreamingPayload();
     obj.pagedPayloadReserve = materialCapacity!=0 ? materialCapacity : pages.submeshMaxClusters[pagedSubIndex];

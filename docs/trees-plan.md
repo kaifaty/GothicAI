@@ -438,6 +438,39 @@ In a tight landing recorded 5 470 intervals. The poster process ended with a V
 
 ## Log
 
+### 2026-12-31 · Wood hierarchy and sector handoff in Forest59 (#3054)
+
+The SW admission study found only terminal LOD0 wood in the opaque
+software queue. Keep the stable shadow build `ed6ba2e04` as the direct
+control. The independent SW shader experiment `dda10082d` had worse
+cut P95 and is excluded here. The goal is lower frame time and P95 on
+both tracks while retaining close detail and bounding memory growth.
+
+[Geometry and handoff](../scripts/bench/forest59/README.md#crown-sectors)
+use 6,422 / 2,134 / 612 / 234 wood triangles per individual and 128 per
+tree in the far sector. BVH and reference CPU cuts agreed at 350 distances
+from 1 to 350 m. At 300 m with 16,384 windy trees the active paged instance
+count dropped from 19,184 to 5,600. Each of the 2,800 sectors keeps one
+wood mesh and one voxel crown. Root pages rose from 260 to 440.
+
+Compare Z2 (`9a62a31fc`), the direct control and this probe on an RTX 3080
+at 1440p with 1,024 / 4,096 / 16,384 adaptive spruces at fixed density,
+wind off and on, 57° sun and no TAA or GI. Three interleaved repetitions
+per case gave 32,508 frames. Median flight FPS gains were 25.0% over Z2
+and 25.5% over the direct control. With wind at 16,384 trees, flight
+improved from 44.4 to 78.3 FPS and frame interval P95 from 29.87 to
+25.72 ms. Cut P95 fell from 27.00 to 18.01 ms. At 300 m the main SW pass
+fell from 4.086 to 0.176 ms and GPU time from 13.89 to 5.09 ms.
+Peak board usage above idle changed by +128 / +47 / −602 MiB with wind
+and +128 / +47 / −595 MiB in calm. The small scenes need an allocation
+trace before attributing the increase to a specific buffer.
+
+Across 156 paired images with matched sector schedules, at most 0.205%
+of pixels changed by more than 8/255 in any RGB channel. The worst frame
+was a camera cut with a delayed sector. This is a fixed-asset research
+probe. Before game integration, bake the geometry offline, check cuts
+under live budgets and test density independently of area.
+
 ### 2026-12-31 · Select crown geometry for distant sun shadows (#2861)
 
 Starting at Z2 (`9a62a31fc`), reuse the existing crown hierarchy and

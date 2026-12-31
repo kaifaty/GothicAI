@@ -132,7 +132,8 @@ void VisualObjects::Item::setRootSlope(uint32_t packedSlope) {
   }
 
 void VisualObjects::Item::updateCrownSector(std::vector<Item>& crowns, std::span<const Matrix4x4> transforms,
-                                             uint32_t capacity, uint8_t amount, bool prefetch, const Vec3& center, float radius) {
+                                             uint32_t capacity, uint8_t amount, bool prefetch, const Vec3& center, float radius,
+                                             const ClusterPageAsset* wood) {
   // Keep the proxy, shadow ownership and member lifetimes in one publication.
   std::lock_guard<std::recursive_mutex> guard(owner->textureSync);
   const auto& proxy = owner->objects[id];
@@ -147,9 +148,10 @@ void VisualObjects::Item::updateCrownSector(std::vector<Item>& crowns, std::span
   const bool resident = drawMembers || prefetch;
   const bool resize = resident==crowns.empty();
   if(resident && crowns.empty()) {
-    const auto& part = mesh->sub.at(1);
+    const uint32_t index = wood ? 0u : 1u;
+    const auto& part = mesh->sub.at(index);
     for(const auto& at:transforms) {
-      auto crown = owner->get(*mesh,part.material,part.iboOffset,part.iboLength,true,1,&at,nullptr,capacity);
+      auto crown = owner->get(*mesh,part.material,part.iboOffset,part.iboLength,true,index,&at,wood,capacity);
       if(crown.isEmpty())
         throw std::runtime_error("missing paged crown");
       if(prefetch)
