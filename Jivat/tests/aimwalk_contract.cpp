@@ -309,8 +309,12 @@ void testPacedClipKeepsItsWay(const Fixture& fixture) {
     pose.setAnimSpeed(walk.name,.9f);
     require(pose.startAnim(solver,&walk,0,BS_RUN,Pose::Force,0),"the paced clip must start");
     Vec3 way;
-    for(uint64_t tick=0; tick<2000; tick+=step)
-      way += pose.animMoveSpeed(tick,step);
+    for(uint64_t tick=0; tick<2000; tick+=step) {
+      const Vec3 dp = pose.animMoveSpeed(tick,step);
+      // a step without a way is told from a clip without one: a standalone game walks on at its own speed there
+      require((dp==Vec3())==pose.isMoveHeld(tick,step),"a held step must be told from a clip without a way");
+      way += dp;
+      }
     near(way,{0,0,180.f},.2f,"a paced clip must keep its way at any step");
     }
   }

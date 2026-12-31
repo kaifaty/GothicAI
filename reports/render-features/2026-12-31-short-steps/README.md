@@ -10,6 +10,8 @@
 
 `gothic-aimwalk-contract` (`testPacedClipKeepsItsWay`) covers it. The old line fails there at 1 ms (0 cm of 180), the new one passes at 1, 2, 4, 5 and 16 ms.
 
+A slowed clip rightly stands still in some steps of 1 ms. A standalone game replaces a missing way with the usual speed of the movement, so `Pose::isMoveHeld` tells such a step from a clip without a way. The same contract checks it. No standalone game was run with a slowed clip.
+
 The rest of the reading found nothing that depends on the length of the step. Regeneration and damage under water keep what is left over. The lead of archers, the lean, the hair and the camera smooth by elapsed time. The physics makes fixed steps of 1/60 s with an accumulator. No divisor is zero because a step has at least 1 ms.
 
 ## Movement in steps of 8 to 1–2 ms

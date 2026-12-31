@@ -117,6 +117,8 @@ class Pose final {
     const Animation::Sequence* haltSequence() const { return haltSeq; }
 
     Tempest::Vec3      animMoveSpeed(uint64_t tickCount, uint64_t dt) const;
+    // the clip that moves the body has not advanced within this step (it plays slower than the game)
+    bool               isMoveHeld(uint64_t tickCount, uint64_t dt) const;
     void               processSfx(AnimationGroundSound &npc, uint64_t tickCount, uint64_t notBefore=0);
     void               processSfx(AnimationSound& mob, uint64_t tickCount);
     void               processPfx(AnimationPfx& world, uint64_t tickCount);
@@ -573,6 +575,7 @@ class Pose final {
 
     // the layer's own clock at the time t: its animation plays `speed` times as fast from its start
     static uint64_t layerTime(const Layer& l, uint64_t t);
+    const Layer*    rootLayer() const; // the upper layer whose clip moves the body
     // the transition out of a moving loop from its right foot (stopfoot.h); null: the usual one
     const Animation::Sequence* footTransition(const AnimationSolver& solver, const Layer& l,
                                               const Animation::Sequence& to, uint64_t tickCount) const;

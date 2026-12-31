@@ -552,22 +552,30 @@ void Pose::setSkeleton(const Skeleton* sk) {
     mkSkeleton(Matrix4x4::mkIdentity());
   }
 
+const Pose::Layer* Pose::rootLayer() const {
+  for(size_t i=lay.size(); i>0; ) {
+    --i;
+    if(seqData(lay[i].seq).hasMoveTr)
+      return &lay[i];
+    }
+  return nullptr;
+  }
+
 Tempest::Vec3 Pose::animMoveSpeed(uint64_t tickCount, uint64_t dt) const {
   // steps with the bow drawn: the legs' own
   const Tempest::Vec3 steps = (archery && archery->walk.isActive()) ? archery->walk.move(dt) : Tempest::Vec3();
-  for(size_t i=lay.size(); i>0; ) {
-    --i;
-    auto& lx = lay[i];
-    if(!seqData(lx.seq).hasMoveTr)
-      continue;
-    if(lx.seq->reloadAnim)
-      return steps;
-    // From the layer's time at both ends of the step: cutting dt*speed to a whole millisecond on its own
-    // would lose a part of the way in every step, the more the shorter the step is.
-    const uint64_t from = layerTime(lx,tickCount), to = layerTime(lx,tickCount+dt);
-    return lx.seq->speed(from-lx.sAnim,to-from,useXsomaSidecars) + steps;
-    }
-  return steps;
+  const auto* lx = rootLayer();
+  if(lx==nullptr || lx->seq->reloadAnim)
+    return steps;
+  // From the layer's time at both ends of the step: cutting dt*speed to a whole millisecond on its own
+  // would lose a part of the way in every step, the more the shorter the step is.
+  const uint64_t from = layerTime(*lx,tickCount), to = layerTime(*lx,tickCount+dt);
+  return lx->seq->speed(from-lx->sAnim,to-from,useXsomaSidecars) + steps;
+  }
+
+bool Pose::isMoveHeld(uint64_t tickCount, uint64_t dt) const {
+  const auto* lx = rootLayer();
+  return lx!=nullptr && !lx->seq->reloadAnim && layerTime(*lx,tickCount)==layerTime(*lx,tickCount+dt);
   }
 
 bool Pose::isSettledStatic() const {

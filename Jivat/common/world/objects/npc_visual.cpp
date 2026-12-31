@@ -176,7 +176,8 @@ Tempest::Vec3 Npc::animMoveSpeed(uint64_t dt) const {
   if(isMotionMatchActive())
     return motionMatchMoveDelta(dt);
   const auto speed = visual.pose().animMoveSpeed(owner.tickCount(),dt);
-  if(speed==Tempest::Vec3{} && GameHost::inst().isStandaloneGame())
+  // a slowed clip stands still in some short steps: that is its pace, not a clip without a way
+  if(speed==Tempest::Vec3{} && GameHost::inst().isStandaloneGame() && !visual.pose().isMoveHeld(owner.tickCount(),dt))
     return kinematicSpeed();
   return speed;
   }
