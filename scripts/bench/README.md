@@ -149,6 +149,12 @@ with a reference to the shared `hasPrev` field. `Spot` / `SpotKind` and shared h
 `testbench_internal.h`; `findSpots` lives in `testbench_aim_spots.cpp` and `expandForeach` in `testbench_exec.cpp`.
 
 Melee-shadow and melee-physics fixtures, dodge / AI-response helpers and commands live in `common/testbench_melee.cpp`.
+[melee-parry-fixed](melee-parry-fixed.bench) uses `melee-shadow swing` for the controlled bandit's attack
+and `melee-shadow block` for the hero's seeded response. Run in NEWWORLD at 30 Hz with
+`JIVAT_BODY_TRACE=1 JIVAT_BODY_ANIMATION_RNG=isolated` and `[GAME] melee_blade_shadow=1`.
+Expect one unblocked hit, then variants 2, 0, 1 with one `D_PARADE` each and no fallback calls.
+Keep `melee-parry` for autonomous AI behaviour.
+
 Routine-return and guard fixtures, observations, shared hazard-site helpers and commands live in `common/testbench_routine.cpp`.
 Their `Melee` / `Routine` state types and context references are in `testbench_internal.h`;
 `meleeCommand` and `routineCommand` run at their groups' first original branches.

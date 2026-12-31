@@ -342,6 +342,13 @@ void MdlVisual::endBodyPoseBatch(const Npc* npc) {
     bodyPoseDirty = false;
     FrameProfile::Scope timing(FrameProfile::Zone::PaletteCpu,FrameProfile::watchedActor(npc));
     pushBodyPose();
+    // A retargeted render rig can fall back to bind even when its source pose is ready.
+    if(npc!=nullptr && LoadProbe::enabled() && skeleton && !bodyRig && view.protoMesh() && skInst->hasSampledPose()) {
+      static std::once_flag first;
+      std::call_once(first,[] {
+        Tempest::Log::i("[loadprobe-ready] name=npc_sampled_pose t_ms=",LoadProbe::msSince(LoadProbe::origin()));
+        });
+      }
     }
   }
 

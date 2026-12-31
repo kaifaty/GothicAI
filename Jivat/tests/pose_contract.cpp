@@ -315,6 +315,7 @@ void testColdPose() {
   reference.setObjectMatrix(Tempest::Matrix4x4::mkIdentity(),false);
   pose.update(0,true);
   reference.update(0,true);
+  require(!pose.hasSampledPose(),"empty skeleton update reported a sampled pose");
   const auto previous = pose.transform()[1];
   require(pose.startAnim(solver,&seq,0,BS_RUN,Pose::Force,0),"cold layer must start");
   require(reference.startAnim(solver,&eager,0,BS_RUN,Pose::Force,0),"reference layer must start");
@@ -323,6 +324,7 @@ void testColdPose() {
   require(probe.sounds==1 && pose.animMoveSpeed(100,100).x==1.f && cache->stats().pending==0,
           "logical events and root movement must not require pose reads");
   pose.update(250,false);
+  require(!pose.hasSampledPose(),"pending clip reported a sampled pose");
   require(!pose.pinAttack(seq),"a pending hand trajectory must not open a physical attack window");
   require(matricesExact(previous,pose.transform()[1]),"pending pose changed before samples arrived");
   auto moved = Tempest::Matrix4x4::mkIdentity();
@@ -337,13 +339,20 @@ void testColdPose() {
   release.set_value();
   drain();
   require(pose.pinAttack(seq),"a ready hand trajectory must permit a physical attack");
+  pose.beginSkeletonBatch();
   pose.update(400,false);
+  require(!pose.hasSampledPose(),"deferred skeleton reported a sampled pose");
+  pose.endSkeletonBatch();
+  require(pose.hasSampledPose(),"loaded clip did not publish its sampled pose");
   reference.update(400,false);
   drain();
   pose.update(425,false);
   reference.update(425,false);
   require(!matricesNear(moved*previous,reference.transform()[1]) && matricesNear(pose.transform()[1],reference.transform()[1]),
           "late pose must resume at the current phase");
+  eager.data->nodeIndex = {3,4};
+  reference.update(450,true);
+  require(!reference.hasSampledPose(),"track outside the skeleton reported a sampled pose");
   cache->reset();
   require(cache->stats().residentBytes==2*clip.bytes,"pose and transition must keep their leases");
   pose.releaseSamples();
@@ -388,6 +397,7 @@ void testColdPose() {
   drain();
   require(upper.data->budgetBlocked(),"pinned mover must block the upper layer");
   pose.update(440,false);
+  require(!pose.hasSampledPose(),"partially sampled fallback reported a complete pose");
   const auto hand = pose.transform()[1];
   pose.update(470,false);
   require(!matricesNear(hand,pose.transform()[1]) && matricesNear(bind,pose.transform()[2]),
