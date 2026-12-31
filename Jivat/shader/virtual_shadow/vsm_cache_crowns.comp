@@ -8,9 +8,14 @@
 #include "virtual_shadow/vsm_common.glsl"
 
 // Per active crown, compare exact object state before sun cache lookup.
-// A crown that sways stays cached too when windTurns is set: its pages are redrawn in turns, so a shadow is at most
-// that many frames behind the needles. Otherwise a moving crown is entirely in the dynamic overlay.
+// With windTurns set, swaying crowns refresh cached pages in turns using
+// the current pose. Otherwise they stay in the dynamic overlay.
 layout(local_size_x = 64) in;
+
+// The dense job list can be repacked after removal. Keep membership
+// with each saved box, independently of the current occupant of its slot.
+const uint SectorMember = 1u << 23u; // GpuInstance.flags
+const uint SectorKey    = 1u << 30u; // unused high bit of the bucket index
 
 struct CrownState {
   uvec4 a, b, c; // twelve matrix words
@@ -29,6 +34,7 @@ layout(push_constant, std430) uniform UboPush {
   int firstMip; // finer levels are drawn every frame
   uint windTurns; // frames to redraw every page of mips 0 and 1 under a swaying crown, a power of two. 0: no caching in the wind
   uint frame;
+  uint sectorSwitch; // tracked exchange with a sector proxy, covered by the cache mark pass
   } push;
 layout(binding = 0, std140) uniform UboScene { SceneDesc scene; };
 layout(binding = 1, std430) readonly buffer InstanceMem { uvec4 objects[]; };
@@ -59,14 +65,25 @@ void dirtyPages(ivec4 box, int flag) {
     }
   }
 
+// motionLimit in tree_pose.comp gives the local cm inside one main-view
+// pixel and one texel of the finest sun page the crown can touch. Use it
+// to rank fine motion, not as a bound on a whole gust over several frames.
+// A zero budget (including a near-plane crossing) keeps the original rate.
+uint windPeriod(uint rig) {
+  if((treeWindLodFlags() & 2u)==0u)
+    return push.windTurns;
+  const float cm = unpackHalf2x16(poseMeta[rig].w).x;
+  return push.windTurns << (uint(cm>0.5) + uint(cm>1.0));
+  }
+
 // The pages whose turn it is under a swaying crown, in the frame's own window of each mip only: a fine mip covers some
 // tens of metres around the camera, and most crowns of a forest have no page there. A hidden page beyond the window
 // takes its turn once it is back.
-void dirtyTurn(ivec4 box) {
+void dirtyTurn(ivec4 box, uint turns) {
   const int n = VSM_PAGE_TBL_SIZE;
   for(int mip=push.firstMip; mip<VSM_PAGE_MIPS; ++mip) {
-    // The same sway covers half the texels on the next mip, so its pages wait twice as long, up to 64 frames.
-    const uint period = min(push.windTurns<<uint(max(mip-1,0)),64u);
+    // Keep nested page turns so the fastest crown touching a shared page wins.
+    const uint period = min(turns<<uint(max(mip-1,0)),64u);
     const ivec2 first = vsmMipWorldOrigin(mip,scene.vsmPageOrigin)-n/2;
     const ivec2 lo = max(box.xy >> mip,first);
     const ivec2 hi = min(box.zw >> mip,first+n-1);
@@ -106,9 +123,26 @@ mat3 objectAxes(CrownState state) {
   return mat3(a.xyz,vec3(a.w,b.xy),vec3(b.zw,c.x));
   }
 
-ivec4 worldBox(CrownState state, float radius) {
+// Measure to the whole half-ray swept out by the crown away from the sun.
+// At grazing angles even a distant tree may cast onto the foreground.
+// Keep the full cut within two centimetres per pixel of radial distance.
+bool distantShadow(CrownState state, uint sphere) {
   const mat3 axes = objectAxes(state);
-  const vec2 center = (scene.viewProject*vec4(uintBitsToFloat(state.c.yzw),1.0)).xy;
+  const vec3 center = uintBitsToFloat(state.c.yzw) + axes[1]*float(int(sphere) >> 16);
+  const vec3 rel = center-scene.camPos;
+  const vec3 miss = rel-scene.sunDir*max(dot(rel,scene.sunDir),0.0);
+  const float scale = max(length(axes[0]),max(length(axes[1]),length(axes[2])));
+  const float focal = 0.5*max(abs(scene.project[0][0])*scene.screenRes.x,abs(scene.project[1][1])*scene.screenRes.y);
+  const float limit = float(sphere & 65535u)*scale + 2.0*focal;
+  return focal>0.0 && dot(miss,miss)>limit*limit;
+  }
+
+ivec4 worldBox(CrownState state, uint sphere) {
+  const float radius = float(sphere & 65535u);
+  const float lift = float(int(sphere) >> 16);
+  const mat3 axes = objectAxes(state);
+  const vec3 origin = uintBitsToFloat(state.c.yzw) + axes[1]*lift;
+  const vec2 center = (scene.viewProject*vec4(origin,1.0)).xy;
   const mat3 sun = transpose(mat3(scene.viewProject)*axes);
   const vec2 extent = radius*vec2(length(sun[0]),length(sun[1]));
   // Pad a mip-0 page for rounding at the world grid boundary.
@@ -121,6 +155,9 @@ void main() {
   if(i>=max(push.count,push.previousCount))
     return;
   const bool had = i<push.previousCount && history[i].key.x!=0u;
+  const bool handoff = push.sectorSwitch!=0u && push.windTurns!=0u;
+  const bool oldMember = had && (history[i].key.y & SectorKey)!=0u;
+  int removed = handoff && oldMember ? VSM_CROWN_LATE : VSM_CROWN_DIRTY;
   if(i<push.count) {
     const uvec4 job = jobs[i];
     // GpuInstance = 3 uvec4, flags and rigPoseRef are its final two words.
@@ -128,14 +165,36 @@ void main() {
     const uvec4 tail = instances[3u*job.x+2u];
     bool sways;
     const bool rest = atRest(job,inst,tail,sways);
-    instances[3u*job.x+2u].z = rest ? tail.z|VsmRestedCrown : tail.z & ~VsmRestedCrown;
+    const uint flags = tail.z & ~(VsmRestedCrown|VsmDistantCrown);
+    if(!rest)
+      instances[3u*job.x+2u].z = flags;
+    // A live object that stopped qualifying for the static cache must
+    // lose its old shadow immediately, even during a sector exchange.
+    if(!rest && (tail.z & 1u)!=0u)
+      removed = VSM_CROWN_DIRTY;
     if(rest) {
       CrownState cur;
       cur.key = uvec4(inst.x+1u,inst.z|(sways ? 0x80000000u : 0u),job.zw);
+      const bool member = (tail.z & SectorMember)!=0u;
+      if(member)
+        cur.key.y |= SectorKey;
       cur.a = objects[4u*inst.y];
       cur.b = objects[4u*inst.y+1u];
       cur.c = objects[4u*inst.y+2u];
-      int flag = VSM_CROWN_DIRTY;
+      // A separate world-wind shear changes the local Y axis after the
+      // rig pose. Keep its envelope centred at the root as before.
+      uint sphere = job.y;
+      if((objects[4u*inst.y+3u].z & GpuWindMask)==GpuWindTag)
+        sphere = (sphere & 65535u) + uint(abs(int(sphere) >> 16));
+      // Pick the cut only when a page needs drawing. A view-dependent
+      // preference must not invalidate an otherwise valid world-space page.
+      const bool distant = (flags & VsmSkinnedCrown)!=0u && distantShadow(cur,sphere);
+      instances[3u*job.x+2u].z = flags | VsmRestedCrown | (distant ? VsmDistantCrown : 0u);
+      // A tracked exchange always leaves one caster. Keep the existing
+      // page until its normal turn, including for a relocated history
+      // slot. Untracked edits and changes of material still force a draw.
+      int flag = handoff && member && (!had || history[i].key.xy==cur.key.xy)
+                 ? VSM_CROWN_LATE : VSM_CROWN_DIRTY;
       // A lull or the distance has stopped the needles, or they move again: the picture goes on from the old one.
       const uint same = push.windTurns!=0u ? 0x7fffffffu : 0xffffffffu;
       if(had && history[i].key.x==cur.key.x && ((history[i].key.y ^ cur.key.y) & same)==0u &&
@@ -148,13 +207,13 @@ void main() {
           return;
         // The light's space turns with the sun: keep the crown's place in it. The pages follow the sun by their own
         // epoch. Marking them here too redrew a page of a thick forest once for every crown above it.
-        history[i].box = worldBox(cur,float(job.y));
+        history[i].box = worldBox(cur,sphere);
         if(sways)
-          dirtyTurn(history[i].box);
+          dirtyTurn(history[i].box,windPeriod(tail.w-1u));
         if(history[i].key==cur.key)
           return;
         }
-      cur.box = worldBox(cur,float(job.y));
+      cur.box = worldBox(cur,sphere);
       if(had && history[i].box!=cur.box)
         dirtyPages(history[i].box,flag);
       dirtyPages(cur.box,flag);
@@ -163,6 +222,6 @@ void main() {
       }
     }
   if(had)
-    dirtyPages(history[i].box,VSM_CROWN_DIRTY);
+    dirtyPages(history[i].box,removed);
   history[i].key = uvec4(0u);
   }

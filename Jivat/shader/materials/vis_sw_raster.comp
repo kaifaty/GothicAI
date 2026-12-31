@@ -11,6 +11,7 @@
 #extension GL_EXT_shader_atomic_int64 : require
 #endif
 
+#include "materials/vis_queue.glsl"
 #include "common.glsl"
 #include "scene.glsl"
 
@@ -598,9 +599,9 @@ void main() {
   for(uint swIdx = gl_WorkGroupID.x; swIdx < swCount; swIdx += gl_NumWorkGroups.x) {
     if(lane == 0u) {
 #if defined(ATEST)
-      const uint visClusterIdx = visIndexLists[push.visCap * 6u + swIdx];
+      const uint visClusterIdx = visIndexLists[visSwAtIndex(push.visCap, swIdx)];
 #else
-      const uint visClusterIdx = visIndexLists[push.visCap + swIdx];
+      const uint visClusterIdx = visIndexLists[visSwIndex(push.visCap, swIdx)];
 #endif
       const uvec4 cl = visPayload[visClusterIdx];
       const uvec2 counts = pagedProcessMeshlet(cl.y);

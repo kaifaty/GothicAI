@@ -30,6 +30,7 @@ layout(push_constant, std430) uniform UboPush {
   int   depthStep;
   uint  reset;
   uint  lateLag[4];
+  uint  sectorCut;
 #endif
   } push;
 
@@ -70,6 +71,15 @@ bool isNearTurn(ivec3 at, ivec2 world) {
 #endif
 
 #ifdef NEAR_BUDGET
+// A single uncached tile sends its whole strip through the dynamic
+// overlay. After a cut, fill more of the new view in the static pass.
+// Respect the reduced budget as soon as the pair list comes under pressure.
+uint nearLimit() {
+  if(push.sectorCut!=0u && nearShift==0u)
+    return 2u*VSM_NEAR_PAGES;
+  return VSM_NEAR_PAGES >> nearShift;
+  }
+
 // A page that still shows its own place, only late: a crown has swayed, the camera has come closer or the sun has
 // turned by the tolerance of its mip. It waits for its turn with the old picture. The overlay would have to walk
 // every crown for a single missing page.
@@ -77,7 +87,7 @@ bool mayWait(ivec3 at, ivec2 world) {
   const uint mask = (1u << nearShift)-1u;
   if(((uint(world.x)+3u*uint(world.y)+push.frame) & mask)!=0u)
     return true;
-  return atomicAdd(nearMisses, 1u) >= (VSM_NEAR_PAGES >> nearShift);
+  return atomicAdd(nearMisses, 1u) >= nearLimit();
   }
 #endif
 
@@ -101,13 +111,16 @@ bool isShort() {
 
 // Nothing has asked for this page since the sun turned. Give its slot back once they run short. A camera that has
 // moved on under the same sun leaves current pages behind too. Without a single free slot every new page would be
-// drawn each frame by the overlay, so give those back as well, a sixteenth of them a frame.
+// drawn each frame by the overlay, so give those back in turns as well.
 void release(uint tIdx, ivec4 tag, int curEpoch) {
   const uint slot = uint(tag.z & ~VSM_CROWN_FLAGS);
   if(push.lateTurns==0u || uint(tag.w)<push.resetEpoch || slot>=VSM_MAX_SUN_STATIC_PAGES ||
      cacheAlloc[0] < VSM_MAX_SUN_STATIC_PAGES/4u*3u)
     return;
-  if(tag.w==curEpoch && (!isShort() || ((vsmPageTurn(tag.xy) ^ push.frame) & (VSM_LATE_TURNS-1u))!=0u))
+  // A cut can leave hundreds of pages outside the new view. Replenish
+  // the next frame's free list faster, only while slots are scarce.
+  const uint turns = push.sectorCut!=0u ? 4u : VSM_LATE_TURNS;
+  if(tag.w==curEpoch && (!isShort() || ((vsmPageTurn(tag.xy) ^ push.frame) & (turns-1u))!=0u))
     return;
   freeSlots[atomicAdd(freeLast, 1u) % VSM_MAX_SUN_STATIC_PAGES] = slot;
   cacheTags[tIdx] = ivec4(0);
@@ -234,7 +247,7 @@ void main() {
 #ifdef NEAR_BUDGET
     // Too many crowded pages at once would not fit into the pair list. Leave the rest to the dynamic overlay and
     // keep their tags, so that they are asked for again next frame.
-    if(!counted && at.z < VSM_NEAR_MIPS && atomicAdd(nearMisses, 1u) >= (VSM_NEAR_PAGES >> nearShift)) {
+    if(!counted && at.z < VSM_NEAR_MIPS && atomicAdd(nearMisses, 1u) >= nearLimit()) {
       frameTileStatic[dstSlot] = VSM_TILE_UNCACHED;
       return;
       }

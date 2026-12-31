@@ -18,7 +18,7 @@ void visResolveVoxel(const uvec4 clAct, const uint primId, const float zPix) {
     if(scene.motionVectors != 0u) {
       prevInstMat = pullInstanceMatPrev(instanceId);
       if((bucket[bucketId].flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
-        applyWorldWind(prevInstMat, obj.deformPtr, obj.deformCount, scene.worldWindPrev);
+        applyPreviousWorldWind(prevInstMat, obj.deformPtr, obj.deformCount, scene.worldWindPrev);
       }
     }
   const bool field = isShootId(pagedMeshletId);

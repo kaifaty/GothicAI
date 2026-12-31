@@ -12,6 +12,224 @@ This opt-in Windows benchmark renders 1,024 instances of spruce A and the same t
 
 Both paths use 2560 × 1440 at 100% scale, 67.5° vertical FOV, a 10 cm near plane, a 384 MiB geometry streaming budget and virtual sun shadows. Wind is off unless [requested](#wind). Frame caps, VSync, upscaling, AA, GI, hardware ray tracing, screen-space reflections, SSAO, motion blur and bloom are off. The scene contains no foliage cards. Each renderer applies its own one-pixel detail criterion.
 
+## Crown sectors
+
+The native Forest59 probe groups hybrid spruces into sectors of 4 × 4
+or, for split sectors, 2 × 2. Each sector has a voxel crown and a separate
+opaque wood mesh with the same ground anchor. The game and UE scenes keep
+their existing representations. Use the fixed hybrid spruce and the
+`tree-cost-X-Y` placement keys from the 32 × 32 comparison scene.
+With NumPy installed, run the offline packer once for this scene.
+
+```powershell
+python scripts/bench/forest59/pack_sectors.py fir.clod range.json sectors.gpu
+.\Forest.exe cook-wood fir.glb range.json sectors.gpu
+if ($LASTEXITCODE) { throw "Wood conversion failed" }
+$env:FIR_SECTORS = (Resolve-Path sectors.gpu).Path
+```
+
+The packer writes 64 sectors. The measured 175-sector layout requires
+the separate adaptive FGP2 cache and its matching `split.json`. Every
+repeated tile must use the same tree rotations and translated positions.
+Set `FIR_PLAN=1` to reserve pending payload for predicted crown demand.
+
+The standard six views use `Forest59/SourceData/Ground.bin` and 180
+timed frames per static view. Setting `FOREST_SCENE` to `sceneN.json`
+(N = 1024, 4096 or 16384) explicitly selects the scaled comparison.
+Provide matching `groundN.bin` and `cutN.json` beside it. This adds
+a seventh camera track and uses 72 timed frames per static view.
+In this mode `FOREST_FRAMES` adds selected transition frames only.
+
+Pass the same scene through `FOREST_SCENE`. Without `FIR_SECTORS` the
+native probe uses individual firs throughout. FGP2 contains per-material
+cluster counts and the baked page data. Use a matching cache from trusted
+local output. Regenerate it after changing placements. FGP1 lacks the
+material counts and ground anchors and is incompatible.
+
+Run `cook-wood` once before rendering. It runs without a graphics device.
+Use the 1,024-tree tile even for the 4,096 and 16,384 scenes made by
+repeating it. For the 175-sector adaptive cache, keep `split.json` next
+to the scene. The command consumes the GLB and adjacent hybrid CLOD.
+It writes the shared rigged `individual.clod` and one static CLOD per
+sector in a fresh `sectors.gpu.wood/` directory. Keep it alongside
+`sectors.gpu`. Rebuild into a fresh path after a recipe, source or
+layout change. The reader checks the GLB and source CLOD identity,
+recipe version, first tile transforms, sector anchors and CLOD payload
+checksums. Missing or stale geometry stops the probe. There is no
+runtime simplifier fallback.
+
+Material 0 must contain only LOD0 triangles.
+The meshoptimizer simplifier selects original vertices, retaining the
+skin, normals and UVs. Four cuts share the whole-tree bounds and rig.
+At a one-pixel error threshold, the 2.5, 7 and 13.5 cm selection constants
+switch cuts approximately 27, 75 and 146 m beyond the near side of the
+bounding sphere at 1440p. These constants tune the probe for this tree.
+They do not bound geometric error on arbitrary assets.
+
+At the far end of the crown blend the sector draws a single mesh with
+128 triangles per stem on the reference spruce. Opaque wood switches
+discretely. Overlap would draw both surfaces without a coverage mask.
+The sector remains visible until all individual members are ready.
+The same shadow invalidation region covers both exchanges. Repeated tiles
+share both proxy assets under `FIR_SHARE`. The converter prints triangle counts.
+The runtime loads all wood cuts into the existing resident page pool.
+These settings apply to the Forest59 spruce only.
+
+At 1440p the 40 cm grid reaches 2.5 pixels at about 172 m from the nearest
+point of the sector envelope. A 32 m band centred there uses complementary
+pixel masks in the voxel visibility passes. Individual crowns cast shadows
+through the overlap. At its far edge the owners release their draw
+reservations and instance slots. On approach, restore them from saved
+transforms up to three updates ahead, limited to 18 m of predicted camera
+travel. A hidden group reserves instance and draw storage without replacing
+its proxy or casting shadows. Stopping, reversing or cutting the camera
+cancels the prediction. Rebuild the sector priorities every frame. Update
+resident groups first, then restore missing groups in the camera cone
+nearest first, other demanded groups and finally speculative groups.
+Keep a whole unmasked proxy for a delayed group. Stop starting releases
+after 250 µs and creations after 520 µs from the start of the update.
+These are soft limits. A group of 16 is indivisible and its final cost
+can exceed the remaining time. Hide deferred releases immediately.
+
+During a handoff, the last valid sun shadow can stay until the page's
+refresh turn. `VisualObjects::Item::updateCrownSector` checks the exact
+static revision and records the bounds when the caster changes.
+`vsm_cache_crowns.comp` remembers individual sector membership in the
+existing history key so that removing a GPU job, even at the tail of a
+repacked list, no longer forces an immediate redraw. This applies only
+during a tracked spatial update with gradual near-crown caching active.
+A simultaneous wind, fatness or deformation eligibility edit disables
+this shortcut for the frame. A camera cut signalled by `Camera::markCut`
+disables it for the first two rendered VSM frames of the new shot. Fast
+flight alone can break TAA history without changing the shadow policy.
+On a protected frame with a tracked exchange, no simultaneous crown
+edit and a sun elevation of at least 30 degrees, the near cache can
+admit 512 pages instead of 256. Pair-list backoff takes precedence.
+If the pool is full and fewer than 256 slots remain free, one quarter
+of the current offscreen pages can return their slots for the next
+frame instead of one sixteenth. Lower sun keeps both original rates
+because a shadow page projects onto more than twice its area on level
+ground. BVH traversal keeps up to 640 intersections per instance in
+workgroup memory before falling back to a scan.
+
+The solar caster can use a different geometry level from the camera.
+For each cache-eligible crown, `vsm_cache_crowns.comp` measures the
+distance from the eye to the crown sphere swept away from the sun.
+This protects a nearby receiver even when the tree is far away.
+Beyond two centimetres per pixel of radial distance, allow twice the
+geometric error on sun mip 2 and above, capped at eight texels.
+At default settings this gives 1, 1 and 8 texels on mips 0, 1 and 2+
+respectively, versus 1, 1 and 4 nearby. All nodes of a crown use the
+same tier for parent and child tests. Lamp shadows, the two finest sun
+mips and the visible tree keep their original selection. A spare bit in
+the instance flags controls the cut for new draws. Moving the eye does
+not invalidate world-space pages. Existing pages can keep the previous
+silhouette until the next regular refresh, including in still weather.
+
+Compare the same placements at 5, 15, 30, 100 and 300 m, in flight and
+across camera cuts. Check both calm and wind at high and low sun.
+Use `JIVAT_VSM_STATS=frames` outside timing runs for per-mip pairs and
+dropped work. `JIVAT_VSM_CROWN_TEXELS=1` forces one texel throughout.
+With `JIVAT_VSM_CACHE=0` the full redraw uses the original mip rules.
+
+Missing pages, hard resets and urgent invalidations still require fresh
+shadows. The cached silhouette can briefly show the previous
+representation. The default cycle takes 16 frames and hidden or
+budget-limited pages can take longer. Use
+`JIVAT_VSM_LATE_TURNS=0` to disable gradual refresh across the cache.
+
+Compare matching `pass` and `cut` tracks. Collect `JIVAT_VSM_STATS=frames`
+separately from timings. Check `changed`, `dirty`, `uncached` and voxel
+pairs against the sector log. The difference between `active` and
+`overlap` counts proxies casting shadows. Its net change misses exchanges
+in opposite directions. Compare the creation and release schedules before
+attributing image differences to shadows. The soft time limits can change
+which groups are visible on the first frame after a cut.
+
+#### Visibility memory
+
+`DrawCommands` reserves 16 MiB for streaming sets between 4 and 16 MiB.
+Larger sets keep the existing 32 MiB step. Above 12 MiB the tree pose
+buffer grows by 524,288 bones (24 MiB) at a time. When both required
+wind samples are calm the buffer does not grow. The pose dispatch still
+writes metadata for visibility and shadows. Without motion vectors
+only slot zero is used. A frame in this mode invalidates previous pose
+reuse so enabling motion vectors again computes both poses.
+
+The main VisBuffer uses six 32-bit words per payload slot for index lists
+and deferred Hi-Z records, down from twelve. The payload itself is unchanged.
+Four ranges each hold two queues growing from opposite ends. They pair
+one-sided HW with SW, one-sided alpha with SW alpha, two-sided alpha
+with displacement, and two-sided HW with voxels. Each admitted payload
+takes one raster route. Displacement fallback adds a regular HW entry
+only once for that payload. The second pass appends alpha entries and
+uses fresh opaque counters within the same overall payload capacity.
+The last range stores two words per rejected cluster. The paged ID
+identifies the resident header, so the retest can derive the word offset
+and debug level. The page flag temporarily carries the debug switch.
+
+These are automatic storage choices. For a renderer change, check both
+producers, shoot ordering, alpha, displacement, voxel and HW/SW consumers
+against `vis_queue.glsl`. The spruce replay covers opaque wood, shoots
+and voxel crowns. It does not validate all material or device paths.
+
+Size the visibility buffers for resident crowns, wood and queued demand.
+Count retiring storage once, since new groups can reuse its capacity.
+While releases are pending, keep the previous capacity if it is larger.
+Once the queue drains, let the allocator shrink the buffers. The hint is
+part of the draw snapshot and never adds draw commands or instances.
+This avoids holding several generations of large buffers while the GPU
+finishes the previous two frames.
+
+Shared model pages, transform records and sector hierarchies stay resident.
+Individual stems follow crown residency. The page pool and instance allocators can
+retain capacity. A single GPU shear per sector follows the world wind
+around the mean ground height. It cannot reproduce independent branch
+motion or the elevation of every root.
+
+Use `check` to capture matching poses with and without wind. The probe
+reports live individual crowns, overlap, allocations and releases.
+Check that every resident crown has a stem. Count the trees in each
+resident sector, including hidden groups, to validate the live count.
+Across frames, prepared minus used and cancelled equals predicted hidden
+groups. Hidden also counts groups awaiting release (retiring).
+The waiting counter tracks demanded groups still drawn as proxies.
+The lead counter sums frames between preparation and use.
+The prepareUs counter sums CPU microseconds spent on new reservations.
+Count cold arrivals separately on cuts and during continuous travel.
+Inspect the incoming and outgoing switch. Use separate interleaved `run` launches
+for GPU time, frame intervals and board memory. See the [experiment
+log](../../../docs/trees-plan.md#log).
+
+## Wind LOD study
+
+The native scaled probe uses `FOREST_WIND_LOD` with `FOREST_WIND=1`.
+Use 0 for the existing algorithm, 1 for the rig and sector front, 2 for
+cached sun-page updates and 3 for both. The fifth control uses 0 with
+`FOREST_WIND=0`. The probe rejects other LOD values. The selector defaults
+to 0 and does not change player settings.
+
+Projected tree height controls local rotations. Shoots fade from full at
+1200 pixels to inherited motion at 500. Whorls fade from 500 to 200.
+The trunk keeps the normal screen-space rest threshold. The solver uses
+the corresponding view for each pose and keeps all skin indices. This
+saves local rotation and composition work, but still writes the active
+palette each frame. Sector up axes lean with the travelling pressure
+front at the group anchor. Trees within one sector share that response.
+
+For cached moving crowns, multiply the sun refresh period by two or four
+when the smaller of the camera and sun footprints exceeds 0.5 or 1 local
+cm. Keep the 64-frame limit, the fastest overlapping request and the
+existing handling of new or removed casters. Refresh with the actual
+pose. This estimate does not bound motion over the entire interval.
+
+For video, set `FOREST_WIND_MOTION=1` and `FOREST_TAA=1` only in check
+mode. After the ordinary samples the probe emits 61 PNGs per segment
+at two ticks per capture. The 5, 30, 100 and 300 m cameras ramp the
+wind scale from zero to one and back over 120 ticks. The final segment
+uses the normal flight with steady wind settings. Compare the same
+ticks and keep captures out of timing runs.
+
 ## Wind
 
 `FOREST_WIND=1` turns on the game's wind in Jivat, `-ForestWind` plants the swaying spruce in UE. Both clocks advance 33 ms a frame, whatever the frame costs, so a slow frame does not make the crowns jump further.

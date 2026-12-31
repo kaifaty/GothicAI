@@ -68,6 +68,7 @@ shared vec4   sWindCur;
 shared vec4   sWindPrev;
 shared vec4   sFade;
 shared vec4   sFadePrev;
+shared vec2   sShoot; // Current and previous local shoot rotations, relative to their parent.
 shared uint   sBoneInfo[MAX_SHARED_BONES]; // parent[15:0] | (kind << 16)
 shared TreePose sPose[MAX_SHARED_BONES];
 
@@ -204,9 +205,32 @@ vec4 buildInstanceWind(const mat4x3 mat, const vec4 fWind, const vec4 fSwing, co
   return vec4(timeSec, pressure, wx, wz);
   }
 
-void solvePass(const uint poseBase, const vec4 wind, const vec4 fade, const uint lane) {
+// A single screen size for the whole rig keeps the crown and bark together.
+// The stock fade still controls trunk sway and the final transition to rest.
+float windDetail(inout vec4 fade, vec3 root, vec3 eye, float pxPerTan) {
+  if((treeWindLodFlags() & 1u)==0u || pxPerTan<=0.0)
+    return 1.0;
+  const float heightPx = fade.w*pxPerTan/max(distance(root,eye),1.0);
+  fade.y *= smoothstep(200.0,500.0,heightPx);
+  return smoothstep(500.0,1200.0,heightPx);
+  }
+
+// Keep the full skin index layout. A resting joint inherits its parent's
+// accumulated pose without evaluating the local rotation or composing it.
+void inheritPose(uint b, uint lastKind) {
+  const uint info = sBoneInfo[b];
+  const uint p = info & 0xFFFFu;
+  if((info >> 16u) > lastKind)
+    sPose[b] = sPose[p];
+  else
+    sPose[b] = mulPose(sPose[p],sPose[b]);
+  }
+
+void solvePass(const uint poseBase, const vec4 wind, const vec4 fade, const float shoot, const uint lane) {
   const uint bOff = sBoneOff;
   const uint bCnt = sBoneCnt;
+  const uint lastKind = shoot>0.0 ? 3u : (fade.y>0.0 ? 2u : 1u);
+  const vec4 shootFade = vec4(fade.x,fade.yz*shoot,fade.w);
   if(bCnt <= MAX_SHARED_BONES) {
     if(lane == 0u) {
       sGeneralHier = 0u;
@@ -216,7 +240,8 @@ void solvePass(const uint poseBase, const vec4 wind, const vec4 fade, const uint
     // Single coalesced global read per bone: cache parent & kind in shared memory and track max trunk index.
     for(uint b = lane; b < bCnt; b += 64u) {
       const TreeBone bone = rigBones[bOff + b];
-      sPose[b]     = evalLocalPose(bone, wind, fade);
+      if(bone.kind <= lastKind)
+        sPose[b] = evalLocalPose(bone, wind, bone.kind==3u ? shootFade : fade);
       sBoneInfo[b] = (bone.parent & 0xFFFFu) | (bone.kind << 16u);
       if(b > 0u && bone.kind == 1u)
         atomicMax(sTrunkEnd, b);
@@ -228,7 +253,8 @@ void solvePass(const uint poseBase, const vec4 wind, const vec4 fade, const uint
         const uint info  = sBoneInfo[b];
         const uint kind  = info >> 16u;
         const uint pKind = sBoneInfo[info & 0xFFFFu] >> 16u;
-        if(kind != 1u && kind <= pKind)
+        // A trunk below a resting whorl needs the parent's inherited pose first.
+        if(kind == 1u ? pKind > 1u : kind <= pKind)
           atomicOr(sGeneralHier, 1u);
         }
       }
@@ -247,21 +273,19 @@ void solvePass(const uint poseBase, const vec4 wind, const vec4 fade, const uint
       for(uint b = lane; b < bCnt; b += 64u) {
         const uint info = sBoneInfo[b];
         if((info >> 16u) == 2u)
-          sPose[b] = mulPose(sPose[info & 0xFFFFu], sPose[b]);
+          inheritPose(b,lastKind);
         }
       barrier();
       for(uint b = lane; b < bCnt; b += 64u) {
         const uint info = sBoneInfo[b];
         if((info >> 16u) == 3u)
-          sPose[b] = mulPose(sPose[info & 0xFFFFu], sPose[b]);
+          inheritPose(b,lastKind);
         }
       barrier();
       } else {
       if(lane == 0u) {
-        for(uint b = 1u; b < bCnt; ++b) {
-          const uint p = sBoneInfo[b] & 0xFFFFu;
-          sPose[b] = mulPose(sPose[p], sPose[b]);
-          }
+        for(uint b = 1u; b < bCnt; ++b)
+          inheritPose(b,lastKind);
         }
       barrier();
       }
@@ -274,8 +298,11 @@ void solvePass(const uint poseBase, const vec4 wind, const vec4 fade, const uint
 
   for(uint b = lane; b < bCnt; b += 64u) {
     TreePose acc = identityPose();
-    for(uint cur = b; cur != 0u; cur = rigBones[bOff + cur].parent)
-      acc = mulPose(evalLocalPose(rigBones[bOff + cur], wind, fade), acc);
+    for(uint cur = b; cur != 0u; cur = rigBones[bOff + cur].parent) {
+      const TreeBone bone = rigBones[bOff + cur];
+      if(bone.kind <= lastKind)
+        acc = mulPose(evalLocalPose(bone, wind, bone.kind==3u ? shootFade : fade), acc);
+      }
     treePoses[poseBase + b] = acc;
     }
   }
@@ -320,6 +347,7 @@ void main() {
       const vec3 fade3 = foliageTreeFade(treeBits, height, mat, scene.camPos, scene.foliageFade.x);
       const float scaleY = max(length(mat[1]), 1e-3);
       sFade = vec4(fade3, height * scaleY);
+      sShoot.x = windDetail(sFade,mat[3],scene.camPos,scene.foliageFade.x);
       sWindCur = buildInstanceWind(mat, scene.foliageWind, scene.foliageSwing, scene.foliageFront.xy, scene.foliageFrontK);
       const uint defPtr = instanceMem[instId*16u+14u];
       const uint defCnt = instanceMem[instId*16u+15u];
@@ -330,9 +358,10 @@ void main() {
         mat4x3 prev = pullInstanceMat(instId,true);
         const vec3 fade = foliageTreeFade(treeBits,height,prev,push.prevEyeFade.xyz,push.prevEyeFade.w);
         sFadePrev = vec4(fade,height*max(length(prev[1]),1e-3));
+        sShoot.y = windDetail(sFadePrev,prev[3],push.prevEyeFade.xyz,push.prevEyeFade.w);
         sWindPrev = buildInstanceWind(prev,scene.foliageWindPrev,scene.foliageSwingPrev,scene.foliageFront.zw,push.prevFrontK);
         needPrev = fade.x>0.0 && sWindPrev.y>0.0;
-        applyWorldWind(prev,defPtr,defCnt,scene.worldWindPrev);
+        applyPreviousWorldWind(prev,defPtr,defCnt,scene.worldWindPrev);
         limits.y = motionLimit(prev,radius,push.prevEyeFade.xyz,scene.viewProjectPrev,push.projection.zw,push.prevSunX,push.prevSunY);
         }
 
@@ -371,7 +400,7 @@ void main() {
   barrier();
 
   if(sCurBase != INVALID_POSE)
-    solvePass(sCurBase, sWindCur, sFade, lane);
+    solvePass(sCurBase, sWindCur, sFade, sShoot.x, lane);
   if(sSolvePrev != 0u && sPrevBase != INVALID_POSE)
-    solvePass(sPrevBase, sWindPrev, sFadePrev, lane);
+    solvePass(sPrevBase, sWindPrev, sFadePrev, sShoot.y, lane);
   }
