@@ -338,6 +338,7 @@ jobs:
             gothic-npc-server-deed-contract \
             gothic-instance-storage-contract \
             gothic-drawclusters-contract \
+            gothic-bucket-textures-contract \
             gothic-settings-test \
             gothic-bump-contract \
             gothic-reach-contract \
@@ -500,6 +501,7 @@ jobs:
             gothic-npc-server-deed-contract
             gothic-instance-storage-contract
             gothic-drawclusters-contract
+            gothic-bucket-textures-contract
             gothic-settings-test
             gothic-bump-contract
             gothic-reach-contract

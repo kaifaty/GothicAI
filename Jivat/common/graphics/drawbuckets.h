@@ -8,8 +8,12 @@
 #include <vector>
 
 #include "material.h"
+#include "graphics/buckettextures.h"
 #include "graphics/gputable.h"
 #include "graphics/meshletspheres.h"
+#include "graphics/rangeallocator.h"
+#include "graphics/watermaterial.h"
+#include "graphics/mesh/submesh/staticmesh.h"
 
 class StaticMesh;
 class AnimMesh;
@@ -101,7 +105,7 @@ class DrawBuckets {
     bool textureBankRebuilt() const { return rebuiltTextureBank; }
 
   private:
-    void updateBindlessArrays(bool updateBuffers, uint8_t fId);
+    bool updateBindlessArrays(uint8_t fId);
     void updateTextureArrays(uint8_t fId, FrameProfile::Scope& timing);
     void updateBufferArrays(uint8_t fId, FrameProfile::Scope& timing);
     void updatePrimitiveCounts(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
@@ -209,25 +213,46 @@ class DrawBuckets {
       };
     BufferArrays desc;
 
-    using TextureSlot = std::pair<uint8_t,uint32_t>;
     struct TextureArrays {
-      std::array<Tempest::DescriptorArray,4> arrays;
-      std::vector<TextureSlot> pending;
+      std::array<Tempest::DescriptorArray,BucketTextures::Count> arrays;
+      // What this bank has yet to follow: slots of each array, and the buckets whose mesh buffers may have changed
+      std::array<std::vector<uint32_t>,BucketTextures::Count> pending;
+      std::vector<uint32_t> pendingBuckets;
       bool rebuild = true;
       // A mutable buffer array and all its cached descriptor sets belong to this slot.
       bool updateBuffers = false;
       BufferArrays buffers;
       };
     std::vector<TextureArrays> textureDesc;
-    std::array<std::vector<const Tempest::Texture2d*>,4> textureSlots;
-    std::unordered_map<const Tempest::Texture2d*,std::vector<TextureSlot>> textureUsers;
+    BucketTextures textureSlots;
+    size_t  bufferCapacity = 0;
+    static std::array<const Tempest::StorageBuffer*,4> bufferSlots(const Bucket& bucket); // vbo, ibo, morphId, morph
+    void    patchArrays(TextureArrays& bank, FrameProfile::Scope& timing);
     uint8_t currentFrame = 0;
     bool rebuiltTextureBank = false;
 
-    // the fringes' maps (albedo, normal, ORM) in the bindless arrays after the buckets and their frames, one entry
-    // per distinct set: BucketGpu::fringeTex is the first's index plus its place here. A meadow's two layers
-    // (Material::Layers) are two entries one after the other, the sward's first
-    std::vector<std::array<const Tempest::Texture2d*,3>> fringeMaps;
+    // What the GPU's tables hold. A publication rewrites the entries of its own buckets only (dirtyRecords); the
+    // rest stay in place until the texture arrays grow or a switch the records are packed with changes.
+    struct Owned {
+      std::vector<BucketTextures::RunRef> runs;         // frames, fringe or layers (BucketGpu::diffuseFrames, fringeTex)
+      uint32_t                            waterRow = 0; // of waterParamsList; 0: none
+      };
+    struct RecordSwitches {
+      uint8_t foliage      = 0;
+      uint8_t grass        = 0;
+      bool    displacement = false;
+      bool    wrinkle      = false;
+      bool operator==(const RecordSwitches&) const = default;
+      };
+    void                     resetRecords();
+    void                     updateRecords();
+    std::vector<uint32_t>    dirtyRecords;
+    std::vector<BucketGpu>   records;
+    std::vector<Owned>       owned;
+    RangeAllocator           treeRows, waterRows;
+    std::vector<StaticMesh::TreeHiZBounds> treeBounds;
+    std::vector<WaterMaterial::GpuParams>  waterParamsList;
+    RecordSwitches           switches;
 
     struct StaticBucketKey {
       const StaticMesh*         mesh          = nullptr;

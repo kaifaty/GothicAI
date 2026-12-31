@@ -73,9 +73,51 @@ Temporary timers (not in the repository) covered driver calls, submissions, wait
 
 ## What remains
 
-- **Lists of materials**, about 1.5 ms per publication: all buckets are walked and the texture list is rebuilt. This is #2959.
+- **Lists of materials**, about 1.5 ms per publication: all buckets are walked and the texture list is rebuilt. Fixed by #2959,
+  [below](#only-the-changed-buckets-2959).
 - **Water at 20, 178 and 556 m**, 2–3 ms once: the solver creates its images when the hero comes close. Water is outside #2387.
 - **Landscape publication**, up to 2.7 ms: it has a budget of its own.
+
+## Only the changed buckets (#2959)
+
+2026-12-31. A publication adds or frees up to 233 of about 4,500 buckets, but all of them were packed again and the whole
+texture list was compared with every descriptor array. Now `DrawBuckets::updateRecords` packs the changed buckets and
+[`BucketTextures`](../../../Jivat/common/graphics/buckettextures.h) lists the slots that changed for each frame in flight.
+
+The same route, stand and conditions, one `quiet` job: a run of the build above, with a run of the change before and
+after it. "Preparation" is the frame's `pipe_prepare`, in the frames that publish buckets.
+
+| | Before, 1 run | After, 2 runs |
+|---|---|---|
+| **5 m/s:** preparation p50, ms | 0.62 | 0.64 / 0.64 |
+| preparation p99, ms | 3.79 | 2.80 / 2.76 |
+| descriptor arrays, slowest frame, ms | 1.34 | 0.44 / 0.43 |
+| descriptor arrays, whole route, ms | 42.0 | 24.1 / 23.8 |
+| **20 m/s:** preparation p50, ms | 2.26 | 1.03 / 1.07 |
+| preparation, slowest, ms | 3.96 | 2.89 / 2.77 |
+| descriptor arrays, slowest frame, ms | 1.09 | 0.43 / 0.52 |
+| descriptor arrays, whole route, ms | 26.3 | 8.1 / 8.3 |
+
+The two runs of the same earlier build in the table at the top agree with the "before" column: 3.75 and 3.71 ms, 4.27 and 3.86 ms.
+Whole comparisons of an array (`bindless_rebuild`) went from 70 on the route to none. What is left in the preparation of these
+frames is mostly landscape publication and, in three places, the start of the water solver.
+
+The frame as a whole hardly changes, since the GPU sets its time: p99 is 13.9 ms before and 14.0 / 14.0 ms after at 5 m/s, 14.3
+and 14.5 / 14.1 ms at 20 m/s. Stalls of 30–430 ms happened in the runs of the change, and one of 118 ms in the first frame
+of the other build's flight. None of them is in a frame that publishes buckets. They are in NPC animation, in the bench or
+outside every timed stage, like the single stalls described above.
+
+The picture: the nine views described below were captured with both builds. Eight differ about as much as two captures of `main`
+(0.00–0.39 of 255 on average). The view after the flight back to the harbour differed by 7.8: the same roof with every edge
+shifted. The hero is still settling there when the picture is taken. The four flight views were captured again, twice with
+each build, with the hero's position logged. The positions were equal, that view differed by 0.02–0.06 both between the
+builds and between runs of one build, and so did a view taken half a second after the hero was put down there. The shift did not
+come back, so its exact cause in the first pair is not known.
+
+Checks: `gothic-bucket-textures-contract` compares the slots, the users of every texture and three lagging banks with a full
+rebuild over 24 random sequences of 400 steps, without a GPU, and runs in CI. `gothic-material-texture-test --d5-buckets`
+compares the kept records with rebuilt ones and draws from each bank. `--texture-residency`, `--vsm`, `--crown-light` and
+`--projected-height` pass as well (RTX 3090, Vulkan). DirectX 12 and Metal still make the arrays anew and were not run.
 
 ## The picture
 
