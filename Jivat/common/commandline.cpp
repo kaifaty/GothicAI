@@ -244,12 +244,12 @@ CommandLine::CommandLine(int argc, const char** argv) {
 #endif
     }
 
-  for(auto& i:gpath)
-    if(i=='\\')
-      i='/';
+    for(auto& i:gpath)
+      if(i=='\\')
+        i='/';
 
-  if(gpath.size()>0 && gpath.back()!='/')
-    gpath.push_back('/');
+    if(gpath.size()>0 && gpath.back()!='/')
+      gpath.push_back('/');
 
     gmod = pathFromUtf8(mod).u16string();
     if(!gmod.empty())

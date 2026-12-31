@@ -1367,6 +1367,13 @@ end)
   stage = "external_clear_same_count";
   CHECK(reg.worldCount() == 1);
   reg.clear();
+  {
+    modkit::StatusEffectDef auraDef{};
+    auraDef.spec.id         = "b_alpha:zone_aura";
+    auraDef.spec.durationMs = 60000;
+    auraDef.ownerMod        = "b_alpha";
+    CHECK(reg.registerStatusEffect(auraDef, err));
+  }
   CHECK(reg.registerWorld(makeReplacementWorld("zone_replaced", 2000.f, "b_alpha:zone_aura"), err));
   CHECK(reg.freeze(err));
   CHECK(reg.worldCount() == 1);
