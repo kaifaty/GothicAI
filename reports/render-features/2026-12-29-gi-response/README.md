@@ -394,3 +394,57 @@ the nearest depth lookup and only requests the explicit class for a hit
 on a world receiver. Only patch application was checked for this build.
 Compare it with A, C and M in one exclusive reservation, including relight
 and forest. Repeat C to estimate spread.
+
+## Single-pass packed cost (#3372)
+
+One exclusive Windows RTX 3080 reservation ran A, C, M, P and C at
+1920×1080. All four builds used `d429b1bf0`. Use the seven-segment route
+and environment from the mask cost study. A is unmodified. Apply trace,
+read and integration for C, then mask and mask-run for M, then cache-run
+and packed-run for P. No diagnostic histories were built into the route.
+Each final traversal covered 546.176 m in 27.317–27.323 seconds.
+
+Save the same four profile inputs per run in costA-1, costC-1, costM-1,
+costP-1 and costC-2. Run [packed_perf.py](packed_perf.py) with scripts
+on PYTHONPATH. The [112 measurements](packed-perf.csv) use the earlier
+percentile and C repeat definitions. Each row below reports the median
+of seven segment differences in milliseconds. The last column counts
+segments where P exceeds the C mean by more than the absolute C repeat
+difference. This is a screening rule, not a significance test.
+
+| Metric | P − A | P − C | P − M | Above C spread |
+|---|---:|---:|---:|---:|
+| GPU p50 | −0.2513 | −0.0225 | −0.0558 | 2/7 |
+| GPU p95 | −0.2848 | −0.0495 | −0.0769 | 1/7 |
+| Submission interval p50 | −0.3200 | −0.0322 | −0.0768 | 2/7 |
+| Submission interval p95 | −0.3034 | −0.0609 | −0.0531 | 1/7 |
+| SSAO p50 | +0.0031 | +0.0164 | −0.0195 | 6/7 |
+| SSAO-depth p50 | +0.0102 | +0.0041 | +0.0072 | 5/7 |
+| Async-wait p50 | −0.2586 | −0.0072 | −0.0353 | 1/7 |
+| GI-Integrate p50 | −0.3154 | −0.0020 | 0.0000 | 1/7 |
+
+P beat M on GPU p50 in six segments and on SSAO p50 in all seven.
+In forest, GPU p50 fell by 0.077 ms versus M and 0.054 ms versus C.
+Entry and interior still exceeded C's GPU p50 by about 0.032 ms each.
+Submission intervals measure successive submissions. Display timing
+remains open in #3202.
+
+During relight, P's GPU p50 was 7.573 ms, up 0.299 ms from A but only
+0.020 ms from C, within C's 0.028 ms spread. C and M already took about
+7.55–7.56 ms. P's GPU p95 rose by 0.180 ms versus C and 0.101 ms versus
+M. Its submission interval p95 rose by 0.159 ms versus C.
+
+For a closer look, select each run's relight frames at or above its GPU
+p95. Each group has 16 frames. In P, 11 exceeded both 0.1 ms SSAO-depth
+and 0.7 ms Async-wait. In M, 11 exceeded the wait threshold and none
+exceeded the depth threshold. The two C runs had zero joint exceedances.
+Across all 313 valid relight frames of P, 26 exceeded both thresholds.
+These cutoffs describe this sample. They are not release gates.
+The markers overlap and the coincidence cannot establish causality.
+
+Keep P as the next candidate with C as the speed reference. Before
+release, isolate the relight cost by reversing the M/P order between
+two C controls and aligning frames to the lighting change. Check whether
+the high depth and wait times still coincide. Compare entry and interior
+in the same captures. This series contains only one run each of A, M
+and P. It does not replace the visual acceptance checks.
