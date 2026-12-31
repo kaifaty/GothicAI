@@ -43,6 +43,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter, defaultdict
+from itertools import zip_longest
 from pathlib import Path
 
 JOURNAL_HEADER = struct.Struct("<8sIIQQqIII")
@@ -86,6 +87,25 @@ THRESHOLDS = {
 # --- Reading -------------------------------------------------------------------------------------------------
 
 
+class Records:
+    """The journal's records, unpacked anew on every pass: 24 bytes each here, some 300 as a list of tuples."""
+
+    def __init__(self, data: bytes, at: int):
+        self.data = memoryview(data)[at:]
+        JOURNAL_RECORD.iter_unpack(self.data)  # a cut record fails here
+
+    def __len__(self) -> int:
+        return len(self.data) // JOURNAL_RECORD.size
+
+    def __iter__(self):
+        return JOURNAL_RECORD.iter_unpack(self.data)
+
+    def __getitem__(self, some: slice) -> list[tuple]:
+        first, last, _ = some.indices(len(self))
+        size = JOURNAL_RECORD.size
+        return list(JOURNAL_RECORD.iter_unpack(self.data[first * size : max(first, last) * size]))
+
+
 def read_journal(path: Path) -> dict:
     data = path.read_bytes()
     magic, version, size, world_hash, seed, start, npcs, _points, states = JOURNAL_HEADER.unpack_from(data)
@@ -126,7 +146,7 @@ def read_journal(path: Path) -> dict:
         "needs": need_ids,
         "policy": policy,
         "menu": menu,
-        "records": list(JOURNAL_RECORD.iter_unpack(data[at:])),
+        "records": Records(data, at),
     }
 
 
@@ -321,13 +341,6 @@ class Rules:
 
 
 # --- Measures --------------------------------------------------------------------------------------------------
-
-
-def by_npc(records: list) -> dict[int, list]:
-    out: dict[int, list] = defaultdict(list)
-    for r in records:
-        out[r[1]].append(r)
-    return out
 
 
 def critical_seconds(journal: dict, people: set[int], days: int) -> dict[int, list[list[float]]]:
@@ -542,37 +555,49 @@ def check_choices(journal: dict, rules: Rules) -> dict:
 def anchor_time(journal: dict, rules: Rules, people: set[int], days: int) -> dict:
     """Anchor seconds (the entry in force is anchor) and of them by the routine (no chosen activity); apart for the
     people whose routine leaves them under 2 free hours a day."""
-    out = anchor_share(journal, rules, people, days)
+    seconds = anchor_seconds(journal, rules, people, days)
+    out = anchor_share(seconds, people)
     little = {i for i in people if rules.free_h.get(i, 24) < 2}
     out["people_under_2_free_h"] = len(little)
-    out["by_routine_under_2_free_h"] = anchor_share(journal, rules, little, days)["by_routine"]
-    out["by_routine_2_free_h_or_more"] = anchor_share(journal, rules, people - little, days)["by_routine"]
+    out["by_routine_under_2_free_h"] = anchor_share(seconds, little)["by_routine"]
+    out["by_routine_2_free_h_or_more"] = anchor_share(seconds, people - little)["by_routine"]
     return out
 
 
-def anchor_share(journal: dict, rules: Rules, people: set[int], days: int) -> dict:
+def anchor_seconds(journal: dict, rules: Rules, people: set[int], days: int) -> dict[int, list[int]]:
+    """Each one's anchor seconds: all, by the routine, on a post, on a post by the routine."""
     states = journal["states"]
+    anchor = [rules.anchor(s) for s in states]
+    post = [rules.post(s) for s in states]
     start = journal["start"]
     end = start + days * DAY
-    total = by_routine = posts = posts_routine = 0
-    per = by_npc(journal["records"])
+    out = {i: [0, 0, 0, 0] for i in people}
+    now = {i: (None, False, start) for i in people}  # the entry's state, a chosen activity, since when
+
+    def spend(i: int, t: int) -> None:
+        entry, chosen, t0 = now[i]
+        if t <= t0 or entry is None or not anchor[entry]:
+            return
+        dt, sums = t - t0, out[i]
+        sums[0] += dt
+        sums[1] += 0 if chosen else dt
+        if post[entry]:
+            sums[2] += dt
+            sums[3] += 0 if chosen else dt
+
+    for t, i, kind, reason, _e, a, _b, _c in journal["records"]:
+        if kind not in (ROUTINE_ENTRY, ACTIVITY_STARTED) or i not in now:
+            continue
+        spend(i, t)
+        entry, chosen, t0 = now[i]
+        now[i] = (a, chosen, max(t0, t)) if kind == ROUTINE_ENTRY else (entry, reason == CHOSEN, max(t0, t))
     for i in people:
-        entry = None
-        chosen = False
-        t0 = start
-        for t, _n, kind, reason, _e, a, _b, _c in per.get(i, []) + [(end, i, 0, 0, 0, 0, 0, 0)]:
-            if t > t0 and entry is not None and rules.anchor(entry):
-                dt = t - t0
-                total += dt
-                by_routine += 0 if chosen else dt
-                if rules.post(entry):
-                    posts += dt
-                    posts_routine += 0 if chosen else dt
-            t0 = max(t0, t)
-            if kind == ROUTINE_ENTRY:
-                entry = states[a]
-            elif kind == ACTIVITY_STARTED:
-                chosen = reason == CHOSEN
+        spend(i, end)
+    return out
+
+
+def anchor_share(seconds: dict[int, list[int]], people: set[int]) -> dict:
+    total, by_routine, posts, posts_routine = (sum(seconds[i][k] for i in people) for k in range(4))
     return {
         "anchor_h": round(total / HOUR, 1),
         "by_routine": round(by_routine / total, 5) if total else 1.0,
@@ -602,49 +627,46 @@ def changes(journal: dict, people: set[int], days: int) -> dict:
     }
 
 
-def time_on(journal: dict, rules: Rules, people: set[int], until: int, need: str) -> float:
-    """Hours the people spend standing in states that fill `need` until `until` seconds from the start."""
-    states = journal["states"]
+def standing_seconds(journal: dict, end: int, chosen_only: bool) -> Counter:
+    """Seconds until `end` by (NPC, state index of its activity) that it stands; with chosen_only of chosen
+    activities."""
     start = journal["start"]
-    end = start + until
-    total = 0
-    per = by_npc(journal["records"])
-    for i in people:
-        state, standing, t0 = None, True, start
-        for t, _n, kind, _r, _e, a, _b, _c in per.get(i, []) + [(end, i, 0, 0, 0, 0, 0, 0)]:
-            t = min(t, end)
-            if t > t0 and state is not None and standing and rules.fills(state, need):
-                total += t - t0
-            t0 = max(t0, t)
-            if kind == ACTIVITY_STARTED:
-                state = states[a]
-            elif kind == TRAVEL_STARTED:
-                standing = False
-            elif kind in (ARRIVED, TELEPORTED):
-                standing = True
-            if t >= end:
-                break
-    return total / HOUR
+    out: Counter = Counter()
+    now: dict[int, tuple] = {}  # NPC -> its counted state or None, whether it stands, since when
+
+    def spend(i: int, t: int) -> tuple:
+        state, standing, t0 = now.get(i, (None, True, start))
+        if t > t0 and state is not None and standing:
+            out[i, state] += t - t0
+        return state, standing, max(t0, t)
+
+    for t, i, kind, reason, _e, a, _b, _c in journal["records"]:
+        if kind not in (ACTIVITY_STARTED, TRAVEL_STARTED, ARRIVED, TELEPORTED):
+            continue
+        state, standing, t0 = spend(i, min(t, end))
+        if kind == ACTIVITY_STARTED:
+            now[i] = (a if reason == CHOSEN or not chosen_only else None, standing, t0)
+        else:
+            now[i] = (state, kind != TRAVEL_STARTED, t0)
+    for i in now:
+        spend(i, end)
+    return out
+
+
+def time_on(journal: dict, rules: Rules, people: set[int], until: int) -> dict[str, float]:
+    """Per need: hours the people spend standing in states that fill it until `until` seconds from the start."""
+    states = journal["states"]
+    spent = standing_seconds(journal, journal["start"] + until, False)
+    return {need: sum(v for (i, a), v in spent.items() if i in people and rules.fills(states[a], need)) / HOUR
+            for need in journal["needs"]}
 
 
 def chosen_time(journal: dict, rules: Rules, need: str, days: int = 7) -> dict[int, float]:
     """Hours each NPC spends standing in chosen activities whose state fills `need`."""
-    states = journal["states"]
     out: Counter = Counter()
-    per = by_npc(journal["records"])
-    end = journal["start"] + days * DAY
-    for i, records in per.items():
-        state, chosen, standing, t0 = None, False, True, journal["start"]
-        for t, _n, kind, reason, _e, a, _b, _c in records + [(end, i, 0, 0, 0, 0, 0, 0)]:
-            if t > t0 and chosen and standing and state and rules.fills(state, need):
-                out[i] += t - t0
-            t0 = max(t0, t)
-            if kind == ACTIVITY_STARTED:
-                state, chosen = states[a], reason == CHOSEN
-            elif kind == TRAVEL_STARTED:
-                standing = False
-            elif kind in (ARRIVED, TELEPORTED):
-                standing = True
+    for (i, a), v in standing_seconds(journal, journal["start"] + days * DAY, True).items():
+        if rules.fills(journal["states"][a], need):
+            out[i] += v
     return {i: v / HOUR for i, v in out.items()}
 
 
@@ -652,24 +674,23 @@ def protected_marks(routine_marks: Path, teacher_marks: Path, rules: Rules, need
     """The protected NPCs' mark rows of both runs without the decisions' columns."""
     keys = {rules.npcs[i]["key"] for i in rules.protected}
 
-    def rows(path: Path, cut: int) -> list[str]:
-        out = []
+    def rows(path: Path, cut: int):
         with path.open() as f:
             next(f)
             for line in f:
-                parts = line.rstrip("\n").split(",")
-                if parts[1] in keys:
-                    out.append(",".join(parts[: len(parts) - cut]))
-        return out
+                if line.split(",", 2)[1] in keys:
+                    yield line.rstrip("\n").rsplit(",", cut)[0] if cut else line.rstrip("\n")
 
-    a = rows(routine_marks, 0)
-    b = rows(teacher_marks, 2)
-    same = sum(1 for x, y in zip(a, b) if x == y)
+    first = second = same = 0
+    for a, b in zip_longest(rows(routine_marks, 0), rows(teacher_marks, 2)):
+        first += a is not None
+        second += b is not None
+        same += a == b
     return {
-        "rows": len(a),
+        "rows": first,
         "same": same,
-        "share": round(same / len(a), 6) if a else 1.0,
-        "rows_match": len(a) == len(b),
+        "share": round(same / first, 6) if first else 1.0,
+        "rows_match": first == second,
         "npcs": len(keys),
     }
 
@@ -924,14 +945,14 @@ def main() -> int:
 
     # Sensitivity: each need at 0 for everyone at the start, the first day's time in states that fill it.
     sensitivity = {}
-    base = {need: time_on(teacher1["journal"], rules, people, DAY, need) for need in needs}
+    base = time_on(teacher1["journal"], rules, people, DAY)
     for k, need in enumerate(needs):
 
         def zero(c, k=k):
             c["needs"][k]["start"] = 0.0
 
         r = run(f"zero-{need}", "teacher", 1, variant(f"zero-{need}", zero))
-        got = time_on(r["journal"], rules, people, DAY, need)
+        got = time_on(r["journal"], rules, people, DAY)[need]
         sensitivity[need] = {
             "base_h": round(base[need], 1),
             "zero_h": round(got, 1),

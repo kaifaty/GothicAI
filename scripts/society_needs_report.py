@@ -80,7 +80,7 @@ def read_journal(path: Path) -> dict:
         (n,) = struct.unpack_from("<H", data, at)
         need_ids.append(data[at + 2 : at + 2 + n].decode())
         at += 2 + n
-    records = list(JOURNAL_RECORD.iter_unpack(data[at:]))
+    records = JOURNAL_RECORD.iter_unpack(memoryview(data)[at:])  # for the one pass of analyse()
     return {
         "world_hash": f"{world_hash:016x}",
         "config_hash": f"{config_hash:016x}",

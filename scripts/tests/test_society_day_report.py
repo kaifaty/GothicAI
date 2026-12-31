@@ -7,6 +7,8 @@ import struct
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import society_day_report as rpt
 import society_nutrition as nutrition
@@ -75,6 +77,12 @@ def test_read_journal_v7_and_social_metrics(tmp_path: Path) -> None:
     assert j["version"] == 7
     assert j["policy"] == "teacher"
     assert len(j["records"]) == len(records)
+    assert list(j["records"]) == list(j["records"]) == records  # every measure passes over them anew
+    assert j["records"][2:5] == records[2:5] and j["records"][len(records) :] == []
+    cut = tmp_path / "cut.journal"
+    cut.write_bytes(jpath.read_bytes()[:-1])
+    with pytest.raises(struct.error):
+        rpt.read_journal(cut)
 
     sm = rpt.social_metrics(j, days=2)
     assert sm["proposed"] == 1
