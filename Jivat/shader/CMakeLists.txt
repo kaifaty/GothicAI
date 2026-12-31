@@ -291,6 +291,10 @@ add_shader(vis_resolve_surface_att.frag          materials/vis_resolve.frag -DVI
 add_shader(vis_resolve_surface_att_orm.frag      materials/vis_resolve.frag -DVIS_RESOLVE_SURFACE -DVISBUF_ATT -DMATERIAL_MAPS)
 add_shader(vis_resolve_surface_att_hist.frag     materials/vis_resolve.frag -DVIS_RESOLVE_SURFACE -DVISBUF_ATT -DHISTORY_OWNER)
 add_shader(vis_resolve_surface_att_orm_hist.frag materials/vis_resolve.frag -DVIS_RESOLVE_SURFACE -DVISBUF_ATT -DMATERIAL_MAPS -DHISTORY_OWNER)
+add_shader(vis_resolve_relief_orm.frag           materials/vis_resolve.frag -DVIS_RESOLVE_RELIEF -DMATERIAL_MAPS)
+add_shader(vis_resolve_relief_orm_hist.frag      materials/vis_resolve.frag -DVIS_RESOLVE_RELIEF -DMATERIAL_MAPS -DHISTORY_OWNER)
+add_shader(vis_resolve_relief_att_orm.frag       materials/vis_resolve.frag -DVIS_RESOLVE_RELIEF -DVISBUF_ATT -DMATERIAL_MAPS)
+add_shader(vis_resolve_relief_att_orm_hist.frag  materials/vis_resolve.frag -DVIS_RESOLVE_RELIEF -DVISBUF_ATT -DMATERIAL_MAPS -DHISTORY_OWNER)
 # Stage A2 (Nanite Skinned Meshes) — GPU-skinned Animated VisBuffer + dedicated Bin 5 Resolve
 add_shader(vis_skin_prepare.comp                 materials/vis_skin_prepare.comp)
 add_shader(vis_skin_deform.comp                  materials/vis_skin_deform.comp)
