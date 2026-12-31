@@ -308,8 +308,10 @@ runs the requested sound constructors to recover the actual filenames.
   source definitions. `calls` records a VM request for the matching symbol and file.
 - `references` covers direct catalog links, animation sound events, literal effect
   sounds, placed sources, pickups, particles and candidate zone themes. A
-  `variantOf` entry is a conditional lookup, including the first unavailable
-  numbered variant. Ground material selection and dynamic names are outside this pass.
+  `variantOf` entry is a conditional lookup. Follow consecutive numbered
+  definitions even when an earlier definition names a missing WAV. Stop at a
+  gap in the definitions. Ground material selection and dynamic names are
+  outside this pass.
 - `voiceTables` checks missing WAVs whose names match numbered SVM sound
   definitions. For each voice it lists explicit NPC voice assignments, direct
   speech table entries and how many entries link through output units to audio.
@@ -336,14 +338,23 @@ run the following command. Keep the log and output outside the audit and Git.
 python3 -I converters/gothic1/full.py client "$AUDIT" "$ZSPY_LOG" > "$AUDIT.client.json"
 ```
 
-The command reads Windows-1251 text and recognizes two English Classic warning
-formats. A failed NPC spawn is grouped by both waypoint and NPC. A failed mesh
-load is grouped by bare 3DS filename, ignoring case. The command lists one-based
-log line numbers separately from candidate script sites. It matches literal
-spawn arguments with unresolved points and literal particle shape names with
-missing MRM files in the same source. A warning can have no matching sites.
-Repeated warnings do not identify which instruction ran. The caller must verify
-log provenance. Other messages are ignored and a log without supported failures
+The command reads Windows-1251 logs and recognizes specific English Classic
+loader diagnostics. Each group lists one-based log line numbers.
+
+- `spawns` matches NPC and waypoint names to literal unresolved spawn sites.
+- `meshes` combines mesh and progressive mesh warnings for the same bare 3DS
+  name. Candidate sites are particle shapes and item visuals with a missing
+  MRM binding in that script.
+- `waves` and `models` record failed WAV and MDS loads. An unknown sound symbol
+  or a line mentioning a file does not establish a failed lookup.
+- `textures` and `music` record explicit substitutions of a default texture or
+  music segment. These four file lists retain all missing script bindings for
+  the filename. A warning can have no matching source.
+
+Repeated warnings do not identify which instruction ran. Verify log provenance
+and separate ordinary play, triggered events and direct console commands. A
+failed lookup during a direct command cannot establish that normal gameplay
+uses that resource. Other messages are ignored. A log without supported failures
 raises an error. This optional comparison never changes readiness.
 
 ## Standalone Gothic II package

@@ -238,3 +238,48 @@ The full Windows reimport passed offline verification, including five worlds,
 158 because the audit now includes the three shape assignments. The two spawn
 failures were already represented in the 154 unresolved waypoint occurrences.
 There are 411 diagnostics in total, up from 408. Readiness remains false.
+
+## Original client resource checks, 31 December 2026
+
+### Getting past the startup crash
+
+On this Classic installation, two window sizes failed in the virtual file
+system just after world initialization. The next startup script call plays
+the introduction. A private copy with an empty video search directory got
+past that point. With the original video directory restored, changing only
+`FixBink` from 1 to 0 in the copy's SystemPack configuration also got past
+that point. The ordinary startup reached dialogue camera loading. Subsequent
+developer runs reached the starting conversation with sound and music enabled.
+
+This isolates the crash to the video playback path on the tested setup.
+It does not establish a defect in the DLL itself. The converter changes no
+installation settings. The test copy's SystemPack configuration was restored.
+
+### What the client actually requested
+
+The [offline comparison](../../../docs/asset-migration-converter.md#classic-client-warnings)
+matched all 143 distinct missing script resource names across ten private
+logs. The comparison used the catalog verified against the Windows audit.
+Counts below give precedence to observations outside direct sound commands.
+
+| How the lookup was triggered | Distinct files | Result |
+| --- | ---: | --- |
+| World loading | 1 | Three failed attempts to load a particle shape mesh |
+| Triggered swimming animation | 3 | The wave loader tried all three consecutive variants |
+| Nighttime encounter in a music zone | 1 | The music system selected its default segment |
+| Explicitly started particle effects | 5 | The texture loader substituted the default texture |
+| Inserted items and an NPC | 8 | Seven missing meshes and one missing animation script |
+| Direct sound commands without a matching event in this sample | 125 | Failed WAV lookups |
+
+Direct requests establish loader behavior only. They do not prove that all
+these sounds occur during a playthrough. The isolated lock and document
+callbacks remain separate evidence. An ice creature attacked in a separate
+session without a matching attack WAV warning. The spell sound was tested
+directly, without establishing that its charge phase requested it.
+
+The camera loader also reported missing visuals for eight cameras and sixteen
+keys. These warnings are outside the 143 script filenames. One item test
+ended in a separate collision-related crash. Its earlier warnings were
+retained and the remaining items were tested in shorter sessions. Neither
+the new log evidence nor the additional variant reference removes a loss.
+The audit remains unready with 411 diagnostics and 119,666 records.
