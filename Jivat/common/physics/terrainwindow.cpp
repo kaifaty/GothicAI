@@ -382,10 +382,22 @@ struct TerrainWindow::Impl {
     }
 
   void prefetch(Demands targets) {
-    if(stopping || pending || !failure.empty() || samePages(forecasts,targets))
-      return;
     if(targets.empty()) {
       clearForecast();
+      return;
+      }
+    if(stopping || !failure.empty() || samePages(forecasts,targets))
+      return;
+    if(pending) {
+      // A covered walk may turn while the replacement surface is building.
+      // Drop obsolete reads now, but admit new ones only after publication.
+      if(!predicted.empty()) {
+        const auto ids=select(targets,false);
+        std::erase_if(predicted,[&](const auto& entry) {
+          return !std::binary_search(ids.begin(),ids.end(),entry.first);
+          });
+        forecasts.assign(targets.begin(),targets.end());
+        }
       return;
       }
     // Admission follows forecast priority, while actual reservations also
@@ -429,16 +441,16 @@ struct TerrainWindow::Impl {
     changed.notify_all();
     }
 
-  bool fits(const std::vector<uint32_t>& ids) const {
-    size_t count=counters.active;
-    uint64_t bytes=counters.pageBytes;
+  bool fits(const std::vector<uint32_t>& ids,Limits& remaining) const {
+    remaining={limits.blocks-counters.active,limits.pageBytes-counters.pageBytes};
     for(auto id:ids) {
       if(active && active->find(id))
         continue;
       const auto size=pages->blocks()[id].bytes;
-      if(++count>limits.blocks || size>limits.pageBytes-bytes)
+      if(!remaining.blocks || size>remaining.pageBytes)
         return false;
-      bytes+=size;
+      --remaining.blocks;
+      remaining.pageBytes-=size;
       }
     return true;
     }
@@ -457,7 +469,7 @@ struct TerrainWindow::Impl {
     return ids;
     }
 
-  void request(Demands targets) {
+  void request(Demands targets,bool walking) {
     if(active && active->matches(targets)) {
       cancel();
       return;
@@ -466,12 +478,13 @@ struct TerrainWindow::Impl {
     auto ids=select(targets,false);
     auto next=std::make_shared<Batch>();
     next->demands.assign(targets.begin(),targets.end());
-    if(!fits(ids)) {
+    Limits remaining;
+    if(!fits(ids,remaining)) {
       ids=required;
       next->requiredOnly=true;
       }
     // A verified cell may contain only a bridge, a mover or water.
-    if(!fits(ids)) {
+    if(next->requiredOnly && !fits(ids,remaining)) {
       cancel();
       pending=std::move(next);
       failure="mandatory terrain exceeds transition budget";
@@ -495,7 +508,23 @@ struct TerrainWindow::Impl {
       for(size_t i=0;i<ids.size();++i)
         if(std::binary_search(required.begin(),required.end(),ids[i])==mandatory)
           next->order.push_back(i);
-    cancel();
+    if(walking && !predicted.empty()) {
+      // The old and new windows have first claim. Transfer ownership of
+      // promoted slots and keep only reads already started in spare space.
+      discardPending();
+      readAhead.clear();
+      forecasts.clear();
+      std::erase_if(predicted,[&](const auto& entry) {
+        const auto& slot=entry.second;
+        if(!slot->account || next->find(entry.first) || !remaining.blocks || slot->bytes>remaining.pageBytes)
+          return true;
+        --remaining.blocks;
+        remaining.pageBytes-=slot->bytes;
+        return false;
+        });
+      }
+    else
+      cancel();
     pending=std::move(next);
     changed.notify_all();
     }
@@ -704,7 +733,7 @@ void TerrainWindow::prepare(Demands targets) {
   if(s.stopping)
     return;
   if(!s.failure.empty() || (s.pending ? !s.pending->matches(targets) : !s.active || !s.active->matches(targets)))
-    s.request(targets);
+    s.request(targets,false);
   if(s.failure.empty())
     s.prepareShapes(*(s.pending ? s.pending : s.active),targets);
   }
@@ -731,7 +760,7 @@ TerrainWindow::State TerrainWindow::update(Demands targets,bool walking) {
     s.cancel();
     }
   if(s.pending ? !s.pending->matches(targets) : !s.active || !s.active->matches(targets))
-    s.request(targets);
+    s.request(targets,walking);
   if(!s.failure.empty())
     return State::Failed;
   // A walk can advance its placements on the old surface while the next
@@ -789,6 +818,7 @@ TerrainWindow::State TerrainWindow::update(Demands targets,bool walking) {
       s.retired.push_back(std::move(s.active->surface));
       }
     s.active=std::move(s.pending);
+    s.forecasts.clear(); // Recheck the forecast against the newly available capacity.
     s.counters.peakSurfaceBytes=std::max(s.counters.peakSurfaceBytes,s.counters.surfaceBytes+next.bytes);
     s.counters.surfaceBytes=next.bytes;
     s.counters.active=s.active->blocks.size();
@@ -844,6 +874,7 @@ TerrainWindow::State TerrainWindow::walk(Demands targets) {
   std::lock_guard lock(s.mutex);
   if(state==State::Failed && !s.stopping && s.failedWalk.empty()) {
     // Free incomplete pages immediately. The simulation clock may be paused here.
+    s.clearForecast();
     s.discardPending();
     s.failedWalk.assign(targets.begin(),targets.end());
     s.retryAt=std::chrono::steady_clock::now()+std::chrono::seconds(2);

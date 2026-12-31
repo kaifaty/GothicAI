@@ -179,9 +179,9 @@ and restored ownership and transforms with `gothic-worlddata-contract`.
 
 ## Predictive reads
 
-[World](../Jivat/common/world/worldphysics.cpp) samples each player's horizontal displacement over the previous completed step. It projects 800 ms ahead, capped at one 64 m cell. Jumps over 50 m reset the direction. At an approaching SDK seam the forecast reaches one cell into the other region. Paired worlds probe the regional boundary along the direction of travel. An approached or stationary portal within 30 m takes precedence. SDK endpoints work in either direction in the entry map's frame. Joined games use enabled triggers and their actual destination waypoints. Activation and teleport readiness stay with the transfer.
+[World](../Jivat/common/world/worldphysics.cpp) samples each player's horizontal displacement over the previous completed step. It projects 800 ms ahead, capped at one 64 m cell. Jumps over 50 m reset the direction. When the player can reach a seam within 1.6 seconds, the forecast uses that longer horizon along the current heading, still capped at 64 m. SDK links use the signed crossing direction. Paired worlds compare the current and projected regions. An approached or stationary portal within 30 m takes precedence. SDK endpoints work in either direction in the entry map's frame. Joined games use enabled triggers and their actual destination waypoints. Activation and teleport readiness stay with the transfer.
 
-[TerrainWindow](../Jivat/common/physics/terrainwindow.cpp) spends spare page capacity on this union after walking. One reader can fetch ahead. A required request takes over matching reads and releases the rest. Turning away or dropping the last observer removes demand on the next step. Prediction never publishes collision. A window replacement may require rereading an unrelated forecast. The local view also offers these cells to the existing static model queue without changing residency. This follows the moving window automatically, with no separate switch.
+[TerrainWindow](../Jivat/common/physics/terrainwindow.cpp) spends spare page capacity on this union after walking. One reader can fetch ahead. A walking request takes over matching reads. Already started reads for later steps can stay in the space left after reserving both the current and incoming windows. The next forecast drops obsolete pages and admits new work after publication. Turning away or dropping the last observer removes demand on the next step. Prediction never publishes collision. Budget pressure or an explicit transfer can still evict unrelated predictions. The local view also offers these cells to the existing static model queue without changing residency. This follows the moving window automatically, with no separate switch.
 
 Check `prefetch_reads` and `prefetch_hits` in the physics window probe. Hits include in-flight reads. Run `gothic-worldcollision-chunks-contract --d4`, `gothic-chunkresidency-contract`, `gothic-world-npccells-contract` and `sdk-region-seam`.
 
@@ -278,6 +278,17 @@ Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
 ## Plan and log
+
+2026-12-31 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) limited seam prediction by speed and preserved started reads across walking window changes. The D4 contract now passes through an intermediate window that consumes only part of the forecast. It checks that the remaining blocks are reused without a second read.
+
+Offscreen Meadow with `JIVAT_LOADPROBE=1`, compared with `d069c097d`. Use `sdk-region-seam` unchanged for short and extend the two forward holds to 16,500 and 33,000 ms for long. Each row compares one completed run per version. A GPU interruption was excluded.
+
+| Route | Forecast reads | Promoted reads | Total block reads | Terrain bytes read | Matching XYZ samples |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Short | 48 → 0 | 0 → 0 | 264 → 216 | 267,332 → 219,980 | 136/136 |
+| Long | 192 → 72 | 72 → 72 | 408 → 288 | 410,756 → 292,036 | 1,507/1,507 |
+
+All four runs recorded zero terrain stalls, 219,980 peak reserved page bytes and 3,254,376 peak surface pair bytes. These counters cover terrain only. The routes do not establish frame-time gains or prediction accuracy for other worlds.
 
 2026-12-31 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) added [predictive reads](#predictive-reads) to the walking window and static model preparation. The Meadow contract covers both directions at the seam, the offset island gate and turning away before transfer.
 

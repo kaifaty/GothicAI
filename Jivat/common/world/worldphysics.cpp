@@ -53,6 +53,9 @@ std::optional<Tempest::Vec3> World::predictArrival(const Tempest::Vec3& p,const 
   const auto direction=moving ? horizontal/distance : Vec3{};
   const float lead=moving ? std::min(float(ChunkId::Size),distance*800.f/float(elapsedMs)) : 0.f;
   const auto ahead=p+direction*lead;
+  // Give a crossing one extra horizon, without snapping sideways to
+  // the authored gate or reading a whole cell beyond a slow walker.
+  const auto crossing=p+direction*std::min(float(ChunkId::Size),2*lead);
   std::optional<Vec3> result;
   if(moving) result=ahead;
 
@@ -90,17 +93,15 @@ std::optional<Tempest::Vec3> World::predictArrival(const Tempest::Vec3& p,const 
         if(offset.quadLength()>float(ChunkId::Size)*ChunkId::Size) continue;
         const auto axis=graph.find(to.region)->toGlobal(to.position)-region->toGlobal(from.position);
         const Vec3 normal{float(axis.x),0,float(axis.z)};
-        if(normal.x*direction.x+normal.z*direction.z>0)
-          result=gate+normal*float(ChunkId::Size);
+        const auto projected=crossing-gate;
+        if(normal.x*direction.x+normal.z*direction.z>0 && normal.x*projected.x+normal.z*projected.z>=0)
+          result=crossing;
         }
       }
     }
   else if(hasJoinedPass()) {
-    if(moving) {
-      const auto beyond=p+direction*float(ChunkId::Size);
-      if(storyWorldAt(p)!=storyWorldAt(beyond))
-        result=beyond;
-      }
+    if(moving && storyWorldAt(p)!=storyWorldAt(crossing))
+      result=crossing;
     if(joinedAddon) {
       for(const auto& portal:levelPortals) {
         if(portal.mechanism->receiver.disabled || !portal.mechanism->signal) continue;

@@ -1033,10 +1033,25 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages,const fs::path& 
     require(extra>0 && warm.prefetched==extra && warm.prefetchReads==extra &&
             warm.installs==disconnected.installs && epoch(*pair)==surface &&
             !window.coversStep(far) && support(3200),"shared forecast duplicated reads or published terrain");
+    // The guest walks through an intermediate window. Only part of the
+    // forecast becomes mandatory. The rest must survive until the next step.
+    const auto middle=request(2);
+    const auto across=std::array{start,middle};
+    const auto middleBlocks=pages->select(middle.lo,middle.hi);
+    expected.insert(middleBlocks.begin(),middleBlocks.end());
+    const auto walkBy=deadline();
+    while(!window.covers(middle.lo,middle.hi)) {
+      require(Clock::now()<walkBy && window.walk(across)!=State::Failed,"intermediate terrain stalled");
+      window.prefetch(std::array{far});
+      std::this_thread::yield();
+      }
+    const auto kept=window.stats();
+    require(kept.prefetchHits>0 && kept.prefetched>0 && kept.prefetchHits+kept.prefetched==extra &&
+            kept.prefetchReads==extra && !window.coversStep(far),"walk lost or reread part of the forecast");
     require(window.tryPrime(split) && window.stats().active==both.active && support(3200) && support(28800),
             "guest terrain did not recover on return");
     const auto promoted=window.stats();
-    require(promoted.prefetchHits==extra && promoted.prefetched==0 && promoted.reads==disconnected.reads+extra,
+    require(promoted.prefetchHits==extra && promoted.prefetched==0 && promoted.reads==disconnected.reads+expected.size()-single.active,
             "guest return reread predicted terrain");
     window.prefetch(std::array{back});
     require(window.stats().prefetched>0,"turn test needs an uncached block");

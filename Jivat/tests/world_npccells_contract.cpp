@@ -1018,9 +1018,12 @@ void checkSeamRoundTrip(GameSession& session, PlayerId id, uint32_t guestRoute =
   CHECK(predict(0,0,10).value().z == 500.f);
   CHECK(predict(0,0,20).value().z == 1000.f);
   CHECK(!predict(0,0,10000));
-  CHECK(predict(0,18905,10).value().z > 25000.f);
+  CHECK(predict(0,18905,10).value().z == 19905.f);
+  CHECK(predict(0,18905,2).value().z == 19005.f);
+  CHECK(predict(500,18905,10).value().x == 500.f);
+  CHECK(predict(0,18905,200).value().z == 25305.f);
   CHECK(predict(0,18905,-10).value().z < 18905.f);
-  CHECK(predict(0,19405,-10).value().z < 13000.f);
+  CHECK(predict(0,19405,-10).value().z == 18405.f);
   CHECK(predict(0,38000,10).value().x == -76800.f);
   CHECK(predict(0,38000,-10).value().x == 0.f);
   CHECK(predict(-76800,19200,0).value().z == 38400.f);
