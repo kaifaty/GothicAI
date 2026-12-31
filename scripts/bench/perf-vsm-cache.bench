@@ -1,6 +1,7 @@
 # How much of the sun's and the lamps' shadow pages is drawn again while nothing changes (#2392): the camera stands 6 s
 # (view-1), flies 6 m aside and back in 8 s (view-2) and stands 6 s in the first place (view-3). In a forest at noon
-# and at a low sun, and 3 m along a street of the harbour with lit lamp posts at midnight. The forest needs the set of perf-trees.bench.
+# and at a low sun, where a run through the spruces follows (view-4), and 3 m along a street of the harbour with lit
+# lamp posts at midnight. The forest needs the set of perf-trees.bench.
 #   JIVAT_GPU_PASSES=1 for the time. The pages: a separate run with JIVAT_VSM_STATS=1, it waits for the card
 seed 73013
 cheat god
@@ -54,6 +55,19 @@ wait 6000
 perf stop
 shot low-sun-after
 wait 200
+# the hero runs through the spruces as in view-5 of perf-trees.bench, the game's camera
+cam game
+goto pos 54500 1640 -12700
+clear 5000
+face 110
+wait 15000
+press forward
+wait 500
+perf sample perf-vsm-low-sun/view-4
+wait 9000
+perf stop
+release forward
+wait 500
 set time 0 0
 goto NW_CITY_HABOUR_POOR_AREA_PATH_06
 clear 6000
