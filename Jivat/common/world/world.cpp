@@ -185,6 +185,8 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     const bool regionalPhysics=packageRegions && packageRegions->sets.size()>1;
     if(regionalPhysics && (!ChunkResidency::enabled() || !streaming.compatible || (cell && *cell) || !collisionMeshEnabled()))
       throw std::runtime_error("Regional packages require moving terrain and streamed NPC physics");
+    if(regionalPhysics && !Resources::isHeadless() && !streamLandscape)
+      throw std::runtime_error("Regional packages require landscape streaming and cannot use the built-in benchmark");
     if(residency && !Resources::isHeadless() && !streamLandscape)
       Tempest::Log::i("Landscape streaming disabled: built-in benchmark requires the complete landscape");
 
