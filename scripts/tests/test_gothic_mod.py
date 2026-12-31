@@ -275,6 +275,9 @@ def test_prepared_packages(tmp_path: Path) -> None:
                 assert hashlib.sha256(data).hexdigest() == clip["sha256"]
         assert gothic_mod.main(["install", str(archive), str(mods)]) == 0
     assert gothic_mod.main(["validate", "--python-only", str(mods)]) == 0
+    assert gothic_mod.main(["install", str(tmp_path / "mod_a_last.gmod"), str(mods)]) == 0
+    assert gothic_mod.main(["check", str(mods / "mod_a")]) == 0
+    assert gothic_mod.main(["install", str(tmp_path / "mod_a.gmod"), str(mods)]) == 0
 
 
 def test_inspect_save_reads_mod_sections(tmp_path: Path, capsys) -> None:

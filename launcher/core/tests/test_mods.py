@@ -142,7 +142,16 @@ def test_prepared_install_pins_active_generation(tmp_path: Path, monkeypatch: py
     original = install(game)
     install(mod)
     assert inspect_mods(root, include_games=True).load_order == ["demo", "extra"]
+    assert any("demo" in error for error in inspect_mods(root).errors)
     assert not inspect_mods(root, active_game_dir=Path(original.path)).errors
+    cfg = Config.load(tmp_path / "cfg")
+    cfg.set("mods.dir", str(root))
+    cfg.set("game.profile", "demo")
+    monkeypatch.setattr(cli, "_config", lambda: cfg)
+    monkeypatch.setattr(sys, "argv", ["gothic-launcher", "mods", "list"])
+    with pytest.raises(SystemExit) as result:
+        cli.main()
+    assert result.value.code == 0
     pointer = root / "demo" / "current"
     token = pointer.read_bytes()
     with pytest.raises(ModError, match="extra"):

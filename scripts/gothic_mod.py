@@ -289,6 +289,12 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
     try:
         target = mods._package_dir(target)
+        # A generation's siblings are inactive revisions. Validate the installed
+        # overlay with its game and the active packages in the installation.
+        if (target.parent / "current").is_file() and (target / "mod.json").is_file():
+            if mods._package_dir(target.parent) != target:
+                raise mods.ModError(f"{target}: inactive package generation")
+            target = target.parent.parent
         if (target / "mod.json").is_file():
             mod_dirs = [target]
         else:

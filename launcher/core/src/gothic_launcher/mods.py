@@ -504,8 +504,8 @@ def inspect_mods(
                 raw = json.loads(manifest_path.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
                     if raw.get("kind") == "game" and not include_games:
-                        if "prepared" in raw and (active_game_dir is None
-                                                   or subdir.resolve() == active_game_dir.resolve()):
+                        if ("prepared" in raw and active_game_dir is not None
+                                and subdir.resolve() == active_game_dir.resolve()):
                             game = _parse_manifest_dict(raw, subdir.name, subdir)
                             games[game.id] = game
                         continue
