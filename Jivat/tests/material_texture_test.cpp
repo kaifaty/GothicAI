@@ -33,6 +33,7 @@
 #include <Tempest/Device>
 #include <Tempest/Fence>
 #include <Tempest/MemReader>
+#include <Tempest/RenderState>
 #ifdef __APPLE__
 #include <Tempest/MetalApi>
 #else
@@ -49,6 +50,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <iterator>
 #include <numeric>
@@ -502,6 +504,58 @@ void census(const Fixture& fixture) {
     }
   require(materialReplacements==6,"all four city textures, base and selected variant must be counted");
   require(originalTextures==2,"both unlisted originals must be read through the texture loader");
+  }
+
+void pipelinePrewarm(Tempest::Device& device) {
+  using namespace Tempest;
+  constexpr auto rgba=TextureFormat::RGBA8;
+  require(!RenderPipeline().prewarm({rgba}),"an empty pipeline must skip warmup");
+
+  // Fresh pipelines, independent of the order in which the startup catalogue runs.
+  const auto shader=[&](const char* name) {
+    const auto src=GothicShader::get(name);
+    return device.shader(src.data,src.len);
+    };
+  RenderState state;
+  state.setZWriteEnabled(false);
+  state.setZTestMode(RenderState::ZTestMode::Always);
+  state.setCullFaceMode(RenderState::CullMode::NoCull);
+  const auto vs=shader("triangle.vert.sprv");
+  const auto copy=device.pipeline(Triangles,state,vs,shader("copy.frag.sprv"));
+  auto worker=std::async(std::launch::async,[&] { return copy.prewarm({rgba}); });
+  const bool local=copy.prewarm({rgba});
+  const bool remote=worker.get();
+  if(!local && !remote) {
+    std::cerr << "pipeline prewarm unavailable on this device\n";
+    return;
+    }
+  require(local!=remote && !copy.prewarm({rgba}),"concurrent warmup must publish one native pipeline");
+  if(device.properties().hasAttachFormat(TextureFormat::RGBA16F))
+    require(copy.prewarm({TextureFormat::RGBA16F}) && !copy.prewarm({rgba}),
+            "a second color format must preserve the original variant");
+  const auto downscale=device.pipeline(Triangles,state,vs,shader("downscale.frag.sprv"));
+  require(downscale.prewarm({rgba}),"a different fragment shader must have its own pipeline");
+
+  // Item vertices supply position, normal, UV and color instead of gl_VertexIndex.
+  const auto item=device.pipeline(Triangles,state,shader("item.vert.sprv"),shader("item.frag.sprv"));
+  require(item.prewarm({rgba}) && !item.prewarm({rgba}),"a different vertex layout needs its own instance");
+
+  Pixmap pixel(1,1,rgba);
+  std::memset(pixel.data(),127,4);
+  const auto input=device.texture(pixel,false);
+  auto target=device.attachment(rgba,1,1);
+  auto command=device.commandBuffer();
+  {
+    auto encoder=command.startEncoding(device);
+    encoder.setFramebuffer({{target,Vec4(),Preserve}});
+    encoder.setBinding(0,input,Sampler::nearest());
+    encoder.setPipeline(copy);
+    encoder.draw(nullptr,0,3);
+  }
+  device.submit(command).wait();
+  const auto result=device.readPixels(target);
+  require(result.dataSize()==4 && std::memcmp(result.data(),pixel.data(),4)==0,
+          "the warmed copy pipeline must reproduce its input pixel");
   }
 
 void materialLayers(Tempest::Device& device, const Fixture& fixture) {
@@ -3354,11 +3408,14 @@ void textureBudgetLevels(Tempest::Device& device, const Fixture& fixture) {
   const auto targetMb=std::to_string(stats.stageBytes0/MiB+2);
   setenv("JIVAT_TEXTURE_TARGET_MB",targetMb.c_str(),1);
   Resources::configureTextures();
-  tick();
+  // Creating the first placeholder can consume the whole update budget. Check ordering on every tick.
+  waitFor([&] {
+    const auto now=Resources::textureStats();
+    require(now.demoted==0 && now.loadsInFlight==0 && now.stage==0,
+            "above the target the unrequested textures must leave before any lowering starts");
+    return now.evicted==stats.evicted+2 && idle0.tex->w()==1 && idle1.tex->w()==1;
+    },"both unrequested textures must leave");
   const auto first=Resources::textureStats();
-  require(first.evicted==stats.evicted+2 && first.demoted==0 && first.loadsInFlight==0 && first.stage==0 &&
-          idle0.tex->w()==1 && idle1.tex->w()==1,
-          "above the target the unrequested textures must leave before any lowering starts");
   tick();
   require(Resources::textureStats().loadsInFlight==1,"with the unrequested gone, the lowering must start");
   // An evaluation every frame while the lowering loads run: their payloads, live from the worker's upload on, are not
@@ -3587,6 +3644,7 @@ int main(int argc, char** argv) {
       }
     replacements(device,fixture);
     census(fixture);
+    pipelinePrewarm(device);
     materialLayers(device,fixture);
     emptyTable(device,fixture);
     projectionRecords(device,fixture);

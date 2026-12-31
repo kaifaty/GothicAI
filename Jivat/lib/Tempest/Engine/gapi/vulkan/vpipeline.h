@@ -4,6 +4,7 @@
 #include <Tempest/RenderState>
 #include <array>
 #include <atomic>
+#include <mutex>
 #include <vector>
 #include "vulkan_sdk.h"
 
@@ -52,8 +53,9 @@ class VPipeline : public AbstractGraphicsApi::Pipeline {
     bool                            usesPushDescriptors = false;
 
     bool               canSplitDescriptors() const { return supportsSplitDescriptors; }
+    bool               prewarm(std::initializer_list<TextureFormat> colors, TextureFormat depth) override;
     VkPipeline         instance(const VkPipelineRenderingCreateInfoKHR& info, VkRenderPass pass, VkPipelineLayout pLay, size_t stride,
-                                bool splitDescriptors = false);
+                                bool splitDescriptors = false, bool* created = nullptr);
 
     IVec3              workGroupSize() const override;
     size_t             sizeofBuffer(size_t id, size_t arraylen) const override;
@@ -89,7 +91,7 @@ class VPipeline : public AbstractGraphicsApi::Pipeline {
 
     std::atomic<uint32_t>                  fastDrCount{0};
     std::array<InstDr, FastDrCount>        fastDr;
-    SpinLock                               syncInst;
+    std::mutex                             syncInst;
     std::vector<InstRp>                    instRp;
     std::vector<InstDr>                    instDr;
 

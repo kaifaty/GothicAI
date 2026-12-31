@@ -8,6 +8,7 @@
 
 #include <Tempest/RenderState>
 #include <bit>
+#include <Tempest/Log>
 
 using namespace Tempest;
 using namespace Tempest::Detail;
@@ -120,15 +121,48 @@ VPipeline::~VPipeline() {
   cleanup();
   }
 
+bool VPipeline::prewarm(std::initializer_list<TextureFormat> colors, TextureFormat depth) {
+  // A legacy render pass or a descriptor layout selected from the bound arrays needs a real draw.
+  if(!device.props.hasDynRendering || (!device.props.hasDescriptorHeap && layout.isUpdateAfterBind()))
+    return false;
+  if(colors.size()>device.props.render.maxColorAttachments || colors.size()>=MaxFramebufferAttachments)
+    return false;
+  if(depth!=TextureFormat::Undefined && (!isDepthFormat(depth) || !device.props.hasDepthFormat(depth)))
+    return false;
+
+  VkFormat formats[MaxFramebufferAttachments] = {};
+  VkPipelineRenderingCreateInfoKHR info{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR};
+  info.pColorAttachmentFormats = formats;
+  info.depthAttachmentFormat   = nativeFormat(depth);
+  for(auto f:colors) {
+    if(f>=TextureFormat::Last || f==TextureFormat::Undefined || isDepthFormat(f) || !device.props.hasAttachFormat(f))
+      return false;
+    formats[info.colorAttachmentCount++] = nativeFormat(f);
+    }
+  bool created = false;
+  instance(info,VK_NULL_HANDLE,pipelineLayout,defaultStride,false,&created);
+  return created;
+  }
+
 VkPipeline VPipeline::instance(const VkPipelineRenderingCreateInfoKHR& info, VkRenderPass pass, VkPipelineLayout pLay, size_t stride,
-                               bool splitDescriptors) {
+                               bool splitDescriptors, bool* created) {
   assert(!splitDescriptors || supportsSplitDescriptors);
+  const bool probe = tempestLoadProbeEnabled();
+  if(probe && !created)
+    TempestLoadProbe::drawRequests.fetch_add(1,std::memory_order_relaxed);
   const uint32_t fastCnt = fastDrCount.load(std::memory_order_acquire);
   for(uint32_t i=0; i<fastCnt; ++i)
     if(fastDr[i].isCompatible(info,pLay,stride))
       return fastDr[i].val;
 
-  std::lock_guard<SpinLock> guard(syncInst);
+  const auto start = probe ? TempestLoadProbe::clockNs() : 0;
+  std::lock_guard<std::mutex> guard(syncInst);
+  const auto locked = start ? TempestLoadProbe::clockNs() : 0;
+
+  if(probe && !created) {
+    TempestLoadProbe::drawWaitNs.fetch_add(locked-start,std::memory_order_relaxed);
+    TempestLoadProbe::drawSlowNs.fetch_add(locked-start,std::memory_order_relaxed);
+    }
 
   // The pipeline layout identifies the one-set and two-set variants.
   const uint32_t curFast = fastDrCount.load(std::memory_order_relaxed);
@@ -143,6 +177,28 @@ VkPipeline VPipeline::instance(const VkPipelineRenderingCreateInfoKHR& info, VkR
     val = initGraphicsPipeline(device,pLay,pass,&info,st,
                                decl.get(),declSize,stride,
                                tp,modules,splitDescriptors);
+    if(created!=nullptr)
+      *created = true;
+    if(start!=0) {
+      const auto finish = TempestLoadProbe::clockNs();
+      if(created) {
+        TempestLoadProbe::warmBuilds.fetch_add(1,std::memory_order_relaxed);
+        TempestLoadProbe::warmBuildNs.fetch_add(finish-locked,std::memory_order_relaxed);
+        } else {
+        TempestLoadProbe::drawBuilds.fetch_add(1,std::memory_order_relaxed);
+        TempestLoadProbe::drawSlowNs.fetch_add(finish-locked,std::memory_order_relaxed);
+        }
+      std::string stages, targets;
+      for(auto& m:modules)
+        if(m.handler)
+          stages += std::string(m.handler->dbgShortName()) + ",";
+      for(uint32_t i=0;i<info.colorAttachmentCount;++i)
+        targets += std::to_string(info.pColorAttachmentFormats[i]) + ",";
+      Log::i("[loadprobe-pso] warm=",int(created!=nullptr)," shaders=",stages," color=",targets," depth=",int(info.depthAttachmentFormat),
+             " stride=",stride," default=",defaultStride," fixed=",int(pLay==pipelineLayout),
+             " heap=",int(device.props.hasDescriptorHeap)," bindless=",int(layout.isUpdateAfterBind()),
+             " split=",int(splitDescriptors)," wait_ns=",locked-start," create_ns=",finish-locked);
+      }
     if(curFast<FastDrCount) {
       fastDr[curFast] = InstDr(info,pLay,stride,val);
       fastDrCount.store(curFast+1u, std::memory_order_release);

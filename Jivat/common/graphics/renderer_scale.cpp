@@ -49,8 +49,6 @@ void Renderer::resetInternalTargets(Tempest::Size res) {
            ", phases = ", temporal.phases, ", mip bias = ", temporal.mipBias);
     }
 
-  // RG16F is a required colour attachment format in Vulkan and Metal; the wider one only where a device lacks it
-  const bool rg16f = device.properties().hasAttachFormat(TextureFormat::RG16F);
   {
     Device::AsyncComputeSharingScope asyncShared(true);
     Resources::recycle(std::move(zbuffer));
@@ -58,7 +56,7 @@ void Renderer::resetInternalTargets(Tempest::Size res) {
     renew(gbufDiffuse, true, TextureFormat::RGBA8);
     renew(gbufNormal,  true, TextureFormat::R32U);
     renew(gbufOrm,     Shaders::options().doMaterialMaps, TextureFormat::RGBA8);
-    renew(gbufMotion,  true, rg16f ? TextureFormat::RG16F : TextureFormat::RGBA16F);
+    renew(gbufMotion,  true, motionFormat());
   }
   // the TAA reactive mask: the translucent pipelines write it also without TAA (graphics plan 1v)
   renew(taa.reactive, true, TextureFormat::R8);

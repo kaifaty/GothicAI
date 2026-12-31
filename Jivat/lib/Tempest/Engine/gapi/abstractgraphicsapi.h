@@ -5,6 +5,7 @@
 #include <Tempest/Matrix4x4>
 #include <Tempest/Vec>
 
+#include <initializer_list>
 #include <memory>
 #include <functional>
 #include <atomic>
@@ -619,6 +620,7 @@ namespace Tempest {
         virtual NonUniqResId  syncId() const = 0;
         };
       struct Pipeline:Shared {
+        virtual bool   prewarm(std::initializer_list<TextureFormat>, TextureFormat) { return false; }
         virtual IVec3  workGroupSize() const = 0;
         virtual size_t sizeofBuffer(size_t id, size_t arraylen) const = 0;
         };

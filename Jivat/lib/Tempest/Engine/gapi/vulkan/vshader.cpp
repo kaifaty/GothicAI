@@ -3,6 +3,8 @@
 #include "vshader.h"
 
 #include "vdevice.h"
+#include "gapi/pipelinecache.h"
+#include "graphics/loadprobe.h"
 
 #include <algorithm>
 #include <libspirv/libspirv.h>
@@ -18,6 +20,9 @@ VShader::VShader(VDevice& device, const void *source, size_t src_size)
     splitSource.assign(words, words + wordCount);
     }
 
+  // Optimized SPIR-V often has no OpSource. Keep first-use records identifiable across runs.
+  if(tempestLoadProbeEnabled() && dbg.source.empty())
+    dbg.source = PipelineCacheFile::hex(PipelineCacheFile::hashWords(source,src_size,0));
   impl = createModule(words, wordCount);
 
   VkDebugMarkerObjectNameInfoEXT nameInfo = {VK_STRUCTURE_TYPE_DEBUG_MARKER_OBJECT_NAME_INFO_EXT};

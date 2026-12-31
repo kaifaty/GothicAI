@@ -279,6 +279,7 @@ class Renderer final {
     bool                       hasSynthesizedOrm() const {
       return (wet.activeThisFrame || worldDecals.activeThisFrame()) && !Shaders::options().doMaterialMaps;
       }
+    Tempest::TextureFormat motionFormat() const;
     Tempest::TextureFormat hdrColorFormat() const;
     Tempest::TextureFormat hdrStorageFormat() const;
     void drawTonemapping  (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);

@@ -122,6 +122,9 @@ Renderer::Renderer() {
   sky.irradianceLut = device.image2d(TextureFormat::RGBA32F, 3,2);
 
   setupSettings();
+  shaders.startWarmup({hdrColorFormat(),zBufferFormat,sky.lutRGBFormat,motionFormat(),
+                       shadow.directLightPso,lights.directLightPso,
+                       settings.volumetricCloudsEnabled});
   }
 
 Renderer::~Renderer() {
@@ -325,6 +328,11 @@ void Renderer::prepareUniforms(WorldView& wview) {
   wview.setWindEnabled(settings.zWindEnabled, settings.windPeriod);
   if(auto* physics = GameServices::inst().physicsWorld())
     wview.setClothWind(physics->clothEnabled(),physics->cloth().windScale());
+  }
+
+TextureFormat Renderer::motionFormat() const {
+  return Resources::device().properties().hasAttachFormat(TextureFormat::RG16F) ? TextureFormat::RG16F
+                                                                               : TextureFormat::RGBA16F;
   }
 
 TextureFormat Renderer::hdrColorFormat() const {

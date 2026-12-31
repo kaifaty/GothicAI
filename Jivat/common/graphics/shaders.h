@@ -3,6 +3,7 @@
 #include <Tempest/RenderPipeline>
 #include <Tempest/Shader>
 #include <Tempest/Device>
+#include <atomic>
 #include <future>
 #include <list>
 #include <mutex>
@@ -17,6 +18,14 @@ class Shaders {
     ~Shaders();
 
     void waitCompiler();
+
+    struct Warmup {
+      Tempest::TextureFormat hdr, depth, lut, motion;
+      const Tempest::RenderPipeline* sun;
+      const Tempest::RenderPipeline* lamps;
+      bool clouds, history = false;
+      };
+    void startWarmup(Warmup targets);
 
     enum PipelineType: uint8_t {
       T_Depth,
@@ -298,6 +307,9 @@ class Shaders {
     Options         opts;
     static Shaders* instance;
 
+    void                     warmPipelines(const Warmup& targets);
     std::future<void>        deferredCompilation;
+    std::future<void>        warmup;
+    std::atomic_bool         stopWarmup{false};
     mutable std::list<Entry> materials;
   };
