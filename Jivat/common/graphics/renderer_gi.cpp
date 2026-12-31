@@ -968,6 +968,15 @@ void Renderer::drawAmbient(Encoder<CommandBuffer>& cmd, const WorldView& view) {
 
   const bool useOrm = hasActiveOrm();
   const bool wetOrm = hasSynthesizedOrm();
+  // Leaving a region with synthesized ORM switches all three lighting passes at once.
+  // Wait for a continuous view so the first frame and camera cuts get priority.
+  auto setAmbient = [&](const RenderPipeline& base, const RenderPipeline& orm) {
+    cmd.setPipeline(wetOrm ? orm : base);
+    if(wetOrm && camHistory.continuous && !lightingWarmupStarted) {
+      lightingWarmupStarted = true;
+      shaders.startWarmup({hdrColorFormat(),zBufferFormat,shadow.directLightPso,&base,lights.directLightPso});
+      }
+    };
   cmd.setDebugMarker("AmbientLight");
   cmd.setBinding(0, view.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
   cmd.setBinding(1, activeGbufDiffuse(), Sampler::nearest());
@@ -999,22 +1008,22 @@ void Renderer::drawAmbient(Encoder<CommandBuffer>& cmd, const WorldView& view) {
         cmd.setBinding(8, gi.halfFolCrown,   Sampler::nearest(ClampMode::ClampToEdge));
         cmd.setBinding(9, gi.probesLighting, Sampler::nearest());
         }
-      cmd.setPipeline(wetOrm ? shaders.probeAmbientApplyWet : shaders.probeAmbientApply);
+      setAmbient(shaders.probeAmbientApply,shaders.probeAmbientApplyWet);
       } else {
       cmd.setBinding(5, gi.hashTable);
       cmd.setBinding(6, gi.probes);
       cmd.setBinding(7, gi.probesLighting, Sampler::nearest());
-      cmd.setPipeline(wetOrm ? shaders.probeAmbientWet : shaders.probeAmbient);
+      setAmbient(shaders.probeAmbient,shaders.probeAmbientWet);
       }
     }
   else if(settings.zCloudShadowScale) {
     cmd.setBinding(3, sky.irradianceLut);
     cmd.setBinding(4, ssao.ssaoBlur, Sampler::nearest(ClampMode::ClampToEdge));
-    cmd.setPipeline(wetOrm ? shaders.ambientLightSsaoWet : shaders.ambientLightSsao);
+    setAmbient(shaders.ambientLightSsao,shaders.ambientLightSsaoWet);
     }
   else {
     cmd.setBinding(3, sky.irradianceLut);
-    cmd.setPipeline(wetOrm ? shaders.ambientLightWet : shaders.ambientLight);
+    setAmbient(shaders.ambientLight,shaders.ambientLightWet);
     }
   cmd.draw(nullptr, 0, 3);
   }

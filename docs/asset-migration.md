@@ -677,7 +677,9 @@ Inside ZenKit VM and classes of scripts no one except themselves, so after trans
 
 2026-12-31 — #3309 added first NPC body and reported pose change timestamps to the existing load probe and compared [prepared resource profiles](../reports/engine/2026-12-31-prepared-resources/README.md).
 
-2026-12-31 — #3307 added a bounded [Vulkan pipeline catalogue](../reports/engine/2026-12-31-pipeline-warmup/README.md) for the first scene and nearby transitions. The [release comparison](../reports/engine/2026-12-31-prepared-resources/README.md#route-timing) keeps warmup opt-in pending #3399.
+2026-12-31 — #3399 replaced the experimental catalogue with automatic [Vulkan lighting warmup](../reports/engine/2026-12-31-pipeline-warmup/README.md) for transitions out of regions with synthesized material properties.
+
+2026-12-31 — #3307 added a bounded [Vulkan pipeline catalogue](../reports/engine/2026-12-31-pipeline-warmup/README.md) for the first scene and nearby transitions. The [release comparison](../reports/engine/2026-12-31-prepared-resources/README.md#route-timing) kept warmup opt-in until #3399.
 
 2026-12-30 — #3306 linked [material names](asset-migration-converter.md#material-references) to packed meshes and made missing DDS bindings retryable on layer reload.
 

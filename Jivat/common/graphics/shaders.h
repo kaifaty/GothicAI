@@ -20,10 +20,10 @@ class Shaders {
     void waitCompiler();
 
     struct Warmup {
-      Tempest::TextureFormat hdr, depth, lut, motion;
+      Tempest::TextureFormat hdr, depth;
       const Tempest::RenderPipeline* sun;
+      const Tempest::RenderPipeline* ambient;
       const Tempest::RenderPipeline* lamps;
-      bool clouds, history = false;
       };
     void startWarmup(Warmup targets);
 
