@@ -671,6 +671,8 @@ Inside ZenKit VM and classes of scripts no one except themselves, so after trans
 
 ## Plan and log
 
+2026-12-31 — #3413 requests ranged aim transitions at draw time and distinguishes a sampled NPC skeleton from a reported pose change. See [combat parity](../reports/engine/2026-12-31-prepared-resources/README.md#combat-parity).
+
 2026-12-31 — #3309 added first NPC body and reported pose change timestamps to the existing load probe and compared [prepared resource profiles](../reports/engine/2026-12-31-prepared-resources/README.md).
 
 2026-12-31 — #3307 added a bounded [Vulkan pipeline catalogue](../reports/engine/2026-12-31-pipeline-warmup/README.md) for the first scene and nearby transitions. The release comparison remains in #3309.

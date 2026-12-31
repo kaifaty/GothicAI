@@ -165,7 +165,7 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
   // Direct equips and restored actors can enter combat without a draw clip.
   const auto weapon = npc && !npc->logicalPhysics() ? fgtMode : WeaponState::NoWeapon;
   if(prefetchedWeapon!=weapon) {
-    solver.prefetchMelee(weapon,pose);
+    solver.prefetchWeapon(weapon,pose);
     prefetchedWeapon = weapon;
     }
   pose.setObjectMatrix(pos,false);
@@ -513,7 +513,7 @@ bool MdlVisual::startAnim(Npc &npc, WeaponState st) {
     return false;
   if(skInst->startAnim(solver,sq,0,run ? BS_RUN : BS_STAND,Pose::NoHint,npc.world().tickCount())) {
     if(!npc.logicalPhysics())
-      solver.prefetchMelee(st,*skInst);
+      solver.prefetchWeapon(st,*skInst);
     return true;
     }
   return false;

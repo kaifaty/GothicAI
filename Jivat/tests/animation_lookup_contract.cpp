@@ -39,8 +39,8 @@ static_assert(sizeof(Animation) <= 240, "sizeof(Animation) must stay <= 240 B");
 static_assert(sizeof(AnimationSolver) <= 104, "sizeof(AnimationSolver) must stay <= 104 B");
 
 struct AnimationLookupContract final {
-  static ClipCache cache(size_t bytes, ClipCache::Reader read) {
-    return ClipCache({}, bytes, std::move(read));
+  static auto cache(size_t bytes, ClipCache::Reader read) {
+    return std::shared_ptr<ClipCache>(new ClipCache({}, bytes, std::move(read)));
     }
 
   static_assert(sizeof(Animation::HashSlot) == 8, "HashSlot must be 8 B");
@@ -258,7 +258,7 @@ void testClipCache() {
   oversized.frameCount=2;
   std::promise<void> started,release;
   unsigned reads=0;
-  auto cache=AnimationLookupContract::cache(bytes,[&](const ClipCache::Clip& clip) {
+  auto owner=AnimationLookupContract::cache(bytes,[&](const ClipCache::Clip& clip) {
     if(++reads==1) {
       started.set_value();
       if(release.get_future().wait_for(5s)!=std::future_status::ready)
@@ -269,6 +269,7 @@ void testClipCache() {
     data.front().position.x=float(reads);
     return data;
     });
+  auto& cache=*owner;
   auto drain=[&] {
     const auto deadline=std::chrono::steady_clock::now()+5s;
     while(cache.stats().pending!=0) {
@@ -1155,6 +1156,38 @@ void testParityAndEdgeCases() {
     require(singleAnim.sequence("S_MISSING") == nullptr, "single Animation sequence() miss");
     require(singleAnim.sequenceAsc("S_ONLY_ONE") != nullptr, "single Animation sequenceAsc() hit");
     require(singleAnim.aliasTarget("ANY").empty(), "single Animation aliasTarget() miss");
+  }
+
+  // The first request for a ranged transition must precede the aim input.
+  {
+    SyntheticFixture ranged;
+    const char* names[] = {"T_BOWRUN_2_BOWAIM","T_CBOWWALK_2_CBOWAIM"};
+    for(auto name:names)
+      appendAnim(ranged,name);
+    ClipCache::Clip clips[std::size(names)];
+    Animation actions(ranged.script, "RANGED", true, ranged.preloaded);
+    Skeleton rig(hierarchy, &actions, "RANGED");
+    AnimationSolver rangedSolver;
+    rangedSolver.setSkeleton(&rig);
+    Pose standing;
+    auto cache=AnimationLookupContract::cache(1024,[](const ClipCache::Clip& clip) {
+      return ClipCache::Samples(clip.frameCount);
+      });
+    for(size_t i=0;i<std::size(names);++i) {
+      const auto* seq=actions.sequence(names[i]);
+      require(seq && seq->data,"missing ranged transition");
+      auto& data=*seq->data;
+      clips[i].frameCount=data.numFrames;
+      clips[i].bytes=data.samples.size()*sizeof(asset::AnimationSample);
+      clips[i].nodeIndex=data.nodeIndex;
+      data.samples.clear();
+      data.clip=&clips[i];
+      data.cache=cache;
+      }
+    rangedSolver.prefetchWeapon(WeaponState::Bow,standing);
+    require(cache->stats().misses==1,"bow draw must request just the bow transition");
+    rangedSolver.prefetchWeapon(WeaponState::CBow,standing);
+    require(cache->stats().misses==2,"crossbow draw must request the walking transition");
   }
 
   // 3e. Overlay priority & solveNext with baseSk == nullptr

@@ -93,13 +93,14 @@ class Pose final {
     void               stopAllAnim();
 
     void               setObjectMatrix(const Tempest::Matrix4x4& obj, bool sync);
-    void               beginSkeletonBatch() { deferSkeleton = true; skeletonDirty = false; }
+    void               beginSkeletonBatch() { deferSkeleton = true; skeletonDirty = false; sampledLayers = false; }
     // Evaluates only the leg-chain ancestor bones into tr[] and captures FootIk pre-IK leg metrics
     // while keeping skeletonDirty set so endSkeletonBatch() builds the full skeleton once.
     void               prepareFootIkCapture();
     void               flushSkeleton();
     void               endSkeletonBatch();
     bool               update(uint64_t tickCount, bool force, const AnimationSolver* solver = nullptr);
+    bool               hasSampledPose() const { return sampledLayers && !deferSkeleton && !skeletonDirty && numBones>0; }
     bool               needsLayerPoseUpdate() const { return pendingLayerPose || blendingLayerPose; }
     bool               needsPoseUpdate() const { return lastUpdate==0 || needToUpdate || pendingLayerPose || blendingLayerPose; }
     bool               isSettledStatic() const;
@@ -659,6 +660,7 @@ class Pose final {
     bool                            blendingLayerPose = false;
     bool                            deferSkeleton = false;
     bool                            skeletonDirty = false;
+    bool                            sampledLayers = false;
     enum CachedStateBit : uint8_t {
       StateMobInteract = 1u<<0,
       StateClimb       = 1u<<1,

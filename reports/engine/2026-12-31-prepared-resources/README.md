@@ -16,7 +16,7 @@ Check idle CPU and GPU before measurement. Reject competing builds, games and me
 
 The converter prepares [worlds and resource archives](../../../docs/asset-migration-converter.md#reading-importing-and-preparing-caches). The runtime looks for compatible files in the selected base cache. No experimental switch is needed. A project can ship [prepared packages](../../../docs/modding.md#prepared-game-and-mod-packages) without shipping authoring models.
 
-With `JIVAT_LOADPROBE=1`, search the game log for `[loadprobe-ready]`. Both timestamps use the existing monotonic load clock. `npc_body` records the first nonempty NPC body after rig binding. `npc_pose` records the first update that reports `changed` with an NPC body. This includes empty layer updates, a retained pose during a sample retry and deferred skeleton work. It cannot certify the first fully sampled pose. The separate JCA1 `first_pose_ns` measures first request to first cache entry. Each marker fires once per process. They can describe different actors. Check the first rendered frame and the character captures separately. Leave the probe unset during ordinary play.
+With `JIVAT_LOADPROBE=1`, search the game log for `[loadprobe-ready]`. The NPC timestamps use the existing monotonic load clock. `npc_body` records the first nonempty NPC body after rig binding. `npc_pose` records the first update that reports `changed` with an NPC body. This includes empty layer updates, a retained pose during a sample retry and deferred skeleton work. It cannot certify the first fully sampled pose. The follow-up marker `npc_sampled_pose` records a completed NPC batch with sampled layers on a base skeleton. Pending or failed layers, retargeted render rigs and sidecar animation cannot qualify. The separate JCA1 `first_pose_ns` measures first request to first cache entry. Each marker fires once per process. They can describe different actors. Check the first rendered frame and the character captures separately. Leave the probe unset during ordinary play.
 
 ## Resource decisions
 
@@ -61,6 +61,31 @@ The isolated pair cleared nearby opponents in the test session and selected the 
 In the 196-frame bow sequence both shots hit the same target, first a limb at 968 cm and then the torso at 962 cm. The root, draw, nock, hold and span agreed. The right hand differed by 0.014 and 0.020 cm at releases 67 and 153. The largest distance was **2.90 cm at frame 5**. Frames 3–6 exceeded 1 cm. Post-IK ankles differed by up to 1.36 cm on the left and 1.48 cm on the right. Right-foot support weights differed on frames 2–6 without changing any 0.5 threshold crossing. Paired side views show the same action and stance but the positional check fails.
 
 The early deviation also appears in the interrupted pair. Neither pair isolates the cause. Compare identical-profile repeats and trace the layer sample times and pre-IK transforms over frames 2–7 before attributing it to a decoder.
+
+### Combat parity
+
+[Follow-up #3413](https://github.com/kaifaty/GothicAI/issues/3413) used the same A and B profiles on Linux. Start from `1c0299dfa6c6`. Use the first segment of [bow-draw](../../../scripts/bench/bow-draw.bench), seed 73013, deterministic 30 Hz, `view clean 30`, overlay off. Replace the tower and turn with `goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02` and `face 90`. After the 500 ms wait, clear 3000 cm. Record through `novice_side` only. Put `mark stream_warm_5s` immediately before recording and after stopping for two extra memory snapshots.
+
+The control pair used the previous weapon requests with temporary logging of unavailable bow samples. Both runs started `T_BOWRUN_2_BOWAIM` at 2701 ms. B lacked its samples at that point. The right hand differed by 2.8972 cm at frame 5 and the right ankle already differed by 1.4776 cm before IK at frame 4. The trace also caught an earlier draw transition outside the recording. The fix requests the aim transitions when drawing or equipping a ranged weapon. It does not wait for a read or change the animation clock.
+
+| Check after the change | Observation |
+|---|---|
+| Two shots | All 196 frames in both profiles agreed with the original A recording on root, body state, layer count, bow metrics, right hand, foot support, ankles before and after IK and final toes at recorded precision. Maximum logged hand and support displacement between profiles was 0 cm. The paired side views matched on frames 2–7 and both releases. |
+| Combat events | Releases and shot sounds at frames 67 and 153, limb and torso hits at 73 and 159 (968 and 962 cm), reload sounds at 76 and 162. Net damage events were 18 and 30 with an immortal target. No duplicates. |
+| [Fixed parries](../../../scripts/bench/melee-parry-fixed.bench) | All 274 frames agreed on the same position and support measures. In both traces, contact at frame 6 produced one damage event (net 4 with god mode). Variants 2, 0, 1 blocked contacts at 69, 143, 217 with 33, 33, 100 ms of defence elapsed. Each cost 5 stamina and emitted one `D_PARADE`. No fallback draws. Paired views agreed through each block. This holds actions fixed and leaves autonomous AI testing separate. |
+| [Stamina](../../../scripts/bench/melee-stamina.bench) in B | The hero reached zero on the fifth jump back and recovered enough to attack. At zero stamina the bandit refused the fighting jump back and accepted the unarmed step. |
+
+The same executable ran both final profiles. The pose, animation lookup, pose storage and skeleton lookup contracts passed. The crossbow transition has synthetic coverage only. Asynchronous hints can still miss on immediate input or under pressure.
+
+In the final bow pair, `npc_pose` and `npc_sampled_pose` fired at 4249.60 and 5329.77 ms in A, 4056.43 and 4564.74 ms in B. These are milestones from a shared functional run. Use an exclusive host to compare timing. B opened the index in 8,437,173 ns with zero pose reads and reported 319,780 ns from the first request to the first ready entry.
+
+| Bow run | Animation CPU bytes after load / before recording / after recording | Decoded blocks before / after recording |
+|---|---|---|
+| A, both builds | 58,943,421 / 58,943,421 / 58,943,421 | Direct catalog |
+| B, control | 9,328,751 / 12,535,011 / 12,964,987 | 291 / 318 |
+| B, fixed | 9,328,751 / 12,567,823 / 12,964,987 | 295 / 318 |
+
+Both B runs ended the segment at 5,299,616 decoded bytes, also the sample high-water mark, within 8 MiB. No budget misses or decode failures. The CPU snapshots include other animation storage. They cannot establish its continuous peak or memory after unloading.
 
 ## Windows performance
 
@@ -133,7 +158,7 @@ At the `session_end` load marker, animation CPU storage went from 55.72 to 8.49 
 
 ## Release status
 
-Keep current defaults unchanged. The prepared profile improves cold startup and working set on Windows, with an additional 88.39 MiB on disk. One matched warm pair cannot establish repeatability. The SDK and island checks passed, as did the controlled walk, portal and dialogue. The bow transition exceeds the positional limit. The first fully sampled pose also needs a separate measurement. Keep release acceptance open. These results cover the Linux engine and converter from source. They do not certify a packaged installer or a Metal build.
+Keep current defaults unchanged. The prepared profile improves cold startup and working set on Windows, with an additional 88.39 MiB on disk. One matched warm pair cannot establish repeatability. The SDK and island checks passed, as did the controlled walk, portal and dialogue. The [follow-up](#combat-parity) meets the bow limit and records a separate sampled pose on Linux. The Windows comparison predates the fix. Keep release acceptance open. These results cover the Linux engine and converter from source. They do not certify a packaged installer or a Metal build.
 
 ## Recovery
 
