@@ -45,6 +45,9 @@ bool CommandLine::renderPipelineEnabled() {
   }
 
 CommandLine::CommandLine(int argc, const char** argv) {
+  prevInstance = instance;
+  if(prevInstance!=nullptr)
+    prevInstance->nextInstance = this;
   instance = this;
   // JIVAT_VSM=0|1: the default of -vsm for benches and scripts that cannot pass flags; -vsm wins
   if(const char* vsm = std::getenv("JIVAT_VSM"))
@@ -257,6 +260,15 @@ CommandLine::CommandLine(int argc, const char** argv) {
   gmod = pathFromUtf8(mod).u16string();
   if(!gmod.empty())
     gmod = nestedPath({u"system",gmod.c_str()},Dir::FT_File);
+  }
+
+CommandLine::~CommandLine() {
+  if(prevInstance!=nullptr)
+    prevInstance->nextInstance = nextInstance;
+  if(nextInstance!=nullptr)
+    nextInstance->prevInstance = prevInstance;
+  if(instance==this)
+    instance = prevInstance;
   }
 
 const CommandLine& CommandLine::inst() {
