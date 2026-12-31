@@ -10,7 +10,7 @@ of the frames of the run takes 32 ms instead of 58, and the median falls from 27
 
 ## Protocol
 
-- Engine f33dc214cfb3ecbf18dae5760aa74ef59b845a62, based on f43d5d35c. Both sides come from one build in which two
+- Engine f43d5d35c with the two changes of this task. Both sides come from one build in which two
   temporary switches returned the old rules. The switches are not in the change.
 - Windows, Vulkan, RTX 3080 held at 1365 MHz, 2560×1440, default settings. The 1,024 spruces of
   `fir_set.py forest`, as in [the cost of a forest](../2026-12-31-forest-cost/README.md).
