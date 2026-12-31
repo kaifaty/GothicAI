@@ -1,8 +1,8 @@
 # The spruces after a turn of the camera there and back (reports/render-features/2026-12-31-forest-cost): inside the
 # block of 64 of perf-trees.bench, then from the hill whose top hides a part of the forest. Stills before the turn, in
-# the first frames after the return, and 0.5 and 2.5 s later. The control is the same file with the camera left in
-# place: the third `cam at` of a place repeats the second, so equal shots are taken at equal moments. Run both twice,
-# the crowns sway and two runs of one file differ too. Needs the set of perf-trees.bench.
+# the first frames after the return, and 0.5 and 2.5 s later. The control is a copy whose second
+# `cam at` in each place repeats the first: the camera stays, and equal shots are taken at equal moments. Run both
+# twice, the crowns sway and two runs of one file differ too. Needs the set of perf-trees.bench.
 seed 73013
 cheat god
 set time 12 0
