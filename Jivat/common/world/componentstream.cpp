@@ -543,10 +543,11 @@ struct ComponentStream::Impl {
         enqueue(target,slot);
         return ticket;
         }
-      if(d.reason==Reason::Prefetch) return 0;
       }
-    // A real request takes over a speculative read without restarting it.
-    const bool promote=it!=slots.end() && std::get<0>(it->second.order())==4;
+    // Predictions can share a read, but must never pin an actual subscription.
+    const bool prediction=it!=slots.end() && std::get<0>(it->second.order())==tier(Reason::Prefetch);
+    if(d.reason==Reason::Prefetch && it!=slots.end() && !prediction) return 0;
+    const bool promote=prediction && d.reason!=Reason::Prefetch;
     if(!promote && !admit(d.reason,true)) return 0;
     const Ticket ticket=++serial;
     auto& slot=slots[target];
@@ -560,7 +561,7 @@ struct ComponentStream::Impl {
       }
     pending.erase(slot.order());
     if(promote) {
-      clients.erase(slot.needs.begin()->first);
+      for(const auto& entry:slot.needs) clients.erase(entry.first);
       slot.needs.clear();
       }
     slot.needs.emplace(ticket,d);
@@ -739,9 +740,24 @@ struct ComponentStream::Impl {
       auto& slot=slots.at(target);
       const auto rank=std::get<0>(order);
       auto& m=metrics(target.second);
-      if(Clock::now()>=std::get<2>(order)) {
-        if(rank==4) { drop(target,true); it=pending.upper_bound(order); continue; }
-        if(rank<=2 && !slot.missed) { ++m.missed; slot.missed=true; }
+      const auto now=Clock::now();
+      if(rank==tier(Reason::Prefetch)) {
+        // A lower-priority prediction can expire before the queue head.
+        if(std::erase_if(slot.needs,[&](const auto& entry) {
+          if(entry.second.deadline>now) return false;
+          clients.erase(entry.first);
+          return true;
+          })) {
+          pending.erase(it);
+          if(slot.needs.empty()) drop(target,true);
+          else enqueue(target,slot);
+          it=pending.lower_bound(order);
+          continue;
+          }
+        }
+      else if(rank<=2 && now>=std::get<2>(order) && !slot.missed) {
+        ++m.missed;
+        slot.missed=true;
         }
       if(!slot.job) {
         start(target,slot,rank,budget);
@@ -1105,13 +1121,13 @@ void ComponentStream::updateView(Ticket& ticket,EntityId id,Kind kind,const Chun
     }
   }
 
-ComponentStream::Ticket ComponentStream::prefetch(EntityId id,Kind kind,double distance,double speed) {
+ComponentStream::Ticket ComponentStream::prefetch(EntityId id,Kind kind,double distance,double speed,uint64_t consumer) {
   impl->sync();
   if(!(distance>=0 && speed>0) || !std::isfinite(speed)) return 0;
   auto latency=impl->metrics(kind).latency;
   const auto horizon=latency+std::chrono::microseconds(8334);
   if(distance/speed>std::chrono::duration<double>(horizon).count()) return 0;
-  return request(id,kind,{Reason::Prefetch,0,0,Clock::now()+2*horizon});
+  return request(id,kind,{Reason::Prefetch,consumer,0,Clock::now()+2*horizon});
   }
 
 bool ComponentStream::advance(Ticket& held,Ticket next) {

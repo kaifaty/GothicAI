@@ -1153,12 +1153,31 @@ void componentStreaming(const fs::path& root) {
   fence.reset();
   require(!stream.stats().bytes && !stream.stats().consumers,"leaked component block");
   require(!stream.prefetch(a,Kind::Sound,1,0) && !stream.prefetch(a,Kind::Sound,1000,1),"invalid look-ahead");
-  const auto ahead=stream.prefetch(a,Kind::Sound,0,1);
+  const auto alone=stream.request(a,Kind::Sound,{Reason::Prefetch,4,0,Clock::now()});
   stream.pump(frame);
+  require(alone && stream.status(alone)==Status::Missing && !stream.stats().consumers,
+          "last expired prediction kept a subscription");
+  const auto ahead=stream.prefetch(a,Kind::Sound,0,1);
+  const auto peer=stream.prefetch(a,Kind::Sound,0,1,1);
+  require(ahead && peer && ahead!=peer && stream.prefetch(a,Kind::Sound,0,1,1)==peer,
+          "predictions need stable per-consumer tickets");
+  // Use explicit deadlines so this does not depend on worker or scheduler speed.
+  stream.request(a,Kind::Sound,{Reason::Prefetch,0});
+  stream.request(a,Kind::Sound,{Reason::Prefetch,1});
+  const auto expired=stream.request(a,Kind::Sound,{Reason::Prefetch,2,-1,Clock::now()});
+  stream.pump(frame);
+  require(expired && stream.status(expired)==Status::Missing && stream.stats().consumers==2,
+          "expired prediction affected another consumer");
+  stream.cancel(ahead);
+  require(stream.status(peer)==Status::Pending && stream.stats().consumers==1,
+          "cancelling one prediction lost the shared read");
+  const auto predicted=stream.request(a,Kind::Sound,{Reason::Prefetch,3});
   game.setSound(a,true);
   const auto real=stream.request(a,Kind::Sound,{Reason::Listener});
   drain(stream);
-  require(ahead && stream.status(ahead)==Status::Missing && stream.status(real)==Status::Resident && latest &&
+  require(predicted && stream.status(peer)==Status::Missing && stream.status(predicted)==Status::Missing &&
+          stream.stats().consumers==1 && !stream.prefetch(a,Kind::Sound,0,1,4) &&
+          stream.status(real)==Status::Resident && latest &&
           stream.stats().kinds[size_t(Kind::Sound)].reads==2,"prefetch promotion or stale state");
   stream.retainMesh("old",asset::StaticMeshSource{});
   require(stream.stats().meshBytes>0,"source missing before world exit");

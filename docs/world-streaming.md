@@ -186,7 +186,10 @@ priority tier and file generation, within the read and memory budgets. A missing
 request breaks the range. Separate lazy workers handle mandatory collision,
 ordinary reads and CPU model preparation. The collision reserve applies to file
 demand even for nearby views. Already scheduled cell work follows the normal
-publication order. A promotion joins an existing read of the same block.
+publication order. Each prediction has a consumer ID and deadline. Updating the
+same consumer refreshes its ticket. Other consumers can cancel or expire
+independently. The first actual demand takes over the read and retires all
+prediction tickets for that component. A later prediction cannot pin it.
 
 [Archive reads](../sdk/content/native/common/worldentityarchive.cpp) use independent offsets
 and at most 1 MiB per transfer. A short response can only supply fully received,
@@ -267,6 +270,8 @@ Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
 ## Plan and log
+
+2026-12-31 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) starts with independent prediction tickets in the existing component queue. Run `gothic-world-catalogue-contract` to check shared reads, expiry, cancellation and promotion. No new switch. Route and portal prediction are not wired into gameplay yet.
 
 2026-12-31 — SDK peers share the landscape renderer with the stock regions. The [Meadow contract](../Jivat/tests/world_npccells_contract.cpp) also exercises host and guest input bindings, including a guest reconnect while the host is on Ridge.
 
