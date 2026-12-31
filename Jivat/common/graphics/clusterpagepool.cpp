@@ -1439,9 +1439,10 @@ void ClusterPagePool::rebuildTreeCells(Encoder<CommandBuffer>& cmd) {
   struct Box { Vec3 lo,hi; };
   std::map<std::pair<int,int>,uint32_t> index;
   std::vector<Box> boxes;
-  std::vector<uint32_t> refs(ownerInstIdsCpu_.size(),0u);
+  const size_t count = ownerInstIdsCpu_.size();
+  auto refs = std::make_unique<uint32_t[]>(count);
   const void* owner = nullptr;
-  for(size_t i=0;i<refs.size();++i) {
+  for(size_t i=0;i<count;++i) {
     const auto id = ownerInstIdsCpu_[i];
     const auto& inst = instancesCpu_[id];
     if(id>=treeBounds_.size() || (inst.flags&63u)!=41u || inst.rigPoseRef==0)
@@ -1466,12 +1467,12 @@ void ClusterPagePool::rebuildTreeCells(Encoder<CommandBuffer>& cmd) {
   treeCellCount_ = uint32_t(boxes.size());
   if(treeCellCount_==0)
     return;
-  std::vector<uint32_t> data(8*boxes.size()+refs.size());
+  std::vector<uint32_t> data(8*boxes.size()+count);
   for(size_t i=0;i<boxes.size();++i) {
     std::memcpy(&data[8*i],&boxes[i].lo,3*sizeof(float));
     std::memcpy(&data[8*i+4],&boxes[i].hi,3*sizeof(float));
     }
-  std::copy(refs.begin(),refs.end(),data.begin()+8*boxes.size());
+  std::copy_n(refs.get(),count,data.begin()+8*boxes.size());
   cmd.setFramebuffer({});
   uploadBuffer(cmd,treeCellsGpu_,data.data(),data.size()*sizeof(uint32_t));
   }
