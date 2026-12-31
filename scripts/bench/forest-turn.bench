@@ -1,0 +1,69 @@
+# The spruces after a turn of the camera there and back (reports/render-features/2026-12-31-forest-cost): inside the
+# block of 64 of perf-trees.bench, then from the hill whose top hides a part of the forest. Stills before the turn, in
+# the first frames after the return, and 0.5 and 2.5 s later. The control is a copy whose second
+# `cam at` in each place repeats the first: the camera stays, and equal shots are taken at equal moments. Run both
+# twice, the crowns sway and two runs of one file differ too. Needs the set of perf-trees.bench.
+seed 73013
+cheat god
+set time 12 0
+overlay off
+ui off
+view full
+walkmode run
+watch player
+goto pos 54140 1650 -10780
+clear 3000
+cam at 54140 1760 -10780 60000 2060 -10780
+wait 15000
+shot in-before
+wait 34
+cam at 54140 1760 -10780 48280 2060 -10780
+wait 3000
+shot in-away
+wait 34
+cam at 54140 1760 -10780 60000 2060 -10780
+wait 34
+shot in-back0
+wait 34
+shot in-back1
+wait 34
+shot in-back2
+wait 34
+shot in-back3
+wait 34
+shot in-back4
+wait 34
+shot in-back5
+wait 500
+shot in-back-500
+wait 2000
+shot in-back-2500
+wait 34
+goto pos 48765 6250 -3156
+clear 5000
+cam at 48765 6679 -3156 54140 2190 -10780
+wait 15000
+shot hill-before
+wait 34
+cam at 48765 6679 -3156 43390 2190 4468
+wait 3000
+shot hill-away
+wait 34
+cam at 48765 6679 -3156 54140 2190 -10780
+wait 34
+shot hill-back0
+wait 34
+shot hill-back1
+wait 34
+shot hill-back2
+wait 34
+shot hill-back3
+wait 34
+shot hill-back4
+wait 34
+shot hill-back5
+wait 500
+shot hill-back-500
+wait 2000
+shot hill-back-2500
+wait 100

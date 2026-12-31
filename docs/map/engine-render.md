@@ -1,5 +1,7 @@
 ## Engine rendering, materials and lighting
 
+[What limits the frame rate in a dense spruce forest](../../reports/render-features/2026-12-31-forest-cost/README.md)
+
 [What a turn of the camera costs in light, clouds and the async wait](../../reports/render-features/2026-12-31-light-turn/README.md)
 
 [GI frame cadence and simulation steps](../../reports/render-features/2026-12-30-gi-cadence/README.md)
