@@ -1,5 +1,7 @@
 ## Engine rendering, materials and lighting
 
+[What stone with relief costs up close](../../reports/render-features/2026-12-31-closeup-relief/README.md)
+
 [What redraws the sun's shadow pages while nothing changes](../../reports/render-features/2026-12-31-shadow-redraw/README.md)
 
 [What limits the frame rate in a dense spruce forest](../../reports/render-features/2026-12-31-forest-cost/README.md)
