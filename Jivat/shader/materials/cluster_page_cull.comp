@@ -447,7 +447,7 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
         parentActive = farClip || (pagedProjectError(parSphere, parErrCm) > push.lodPx);
 #if defined(VSM)
         if(crownLod) {
-          lodMask = vsmCrownMask(parErrCm, (push.flags>>VsmCrownTexels)&3u, parentActive && vsm.header.pageOmniCount!=0u);
+          lodMask = vsmCrownMask(parErrCm, push.flags, inst.flags, parentActive && vsm.header.pageOmniCount!=0u);
           parentActive = lodMask!=0u;
           } else if(shadowLod && !farClip) {
           lodMask = vsmRefineMask(parErrCm);
@@ -483,7 +483,7 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
         wantsRefine = farClip || (errPx > push.lodPx);
 #if defined(VSM)
         if(crownLod) {
-          refineMask = vsmCrownMask(refErrCm, (push.flags>>VsmCrownTexels)&3u, wantsRefine && vsm.header.pageOmniCount!=0u);
+          refineMask = vsmCrownMask(refErrCm, push.flags, inst.flags, wantsRefine && vsm.header.pageOmniCount!=0u);
           wantsRefine = refineMask!=0u;
           } else if(shadowLod && !farClip) {
           refineMask = vsmRefineMask(refErrCm);

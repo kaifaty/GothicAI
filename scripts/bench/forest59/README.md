@@ -68,6 +68,26 @@ because a shadow page projects onto more than twice its area on level
 ground. BVH traversal keeps up to 640 intersections per instance in
 workgroup memory before falling back to a scan.
 
+The solar caster can use a different geometry level from the camera.
+For each cache-eligible crown, `vsm_cache_crowns.comp` measures the
+distance from the eye to the crown sphere swept away from the sun.
+This protects a nearby receiver even when the tree is far away.
+Beyond two centimetres per pixel of radial distance, allow twice the
+geometric error on sun mip 2 and above, capped at eight texels.
+At default settings this gives 1, 1 and 8 texels on mips 0, 1 and 2+
+respectively, versus 1, 1 and 4 nearby. All nodes of a crown use the
+same tier for parent and child tests. Lamp shadows, the two finest sun
+mips and the visible tree keep their original selection. A spare bit in
+the instance flags controls the cut for new draws. Moving the eye does
+not invalidate world-space pages. Existing pages can keep the previous
+silhouette until the next regular refresh, including in still weather.
+
+Compare the same placements at 5, 15, 30, 100 and 300 m, in flight and
+across camera cuts. Check both calm and wind at high and low sun.
+Use `JIVAT_VSM_STATS=frames` outside timing runs for per-mip pairs and
+dropped work. `JIVAT_VSM_CROWN_TEXELS=1` forces one texel throughout.
+With `JIVAT_VSM_CACHE=0` the full redraw uses the original mip rules.
+
 Missing pages, hard resets and urgent invalidations still require fresh
 shadows. The cached silhouette can briefly show the previous
 representation. The default cycle takes 16 frames and hidden or

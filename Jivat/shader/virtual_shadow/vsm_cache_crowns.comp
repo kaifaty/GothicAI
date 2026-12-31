@@ -123,6 +123,20 @@ mat3 objectAxes(CrownState state) {
   return mat3(a.xyz,vec3(a.w,b.xy),vec3(b.zw,c.x));
   }
 
+// Measure to the whole half-ray swept out by the crown away from the sun.
+// At grazing angles even a distant tree may cast onto the foreground.
+// Keep the full cut within two centimetres per pixel of radial distance.
+bool distantShadow(CrownState state, uint sphere) {
+  const mat3 axes = objectAxes(state);
+  const vec3 center = uintBitsToFloat(state.c.yzw) + axes[1]*float(int(sphere) >> 16);
+  const vec3 rel = center-scene.camPos;
+  const vec3 miss = rel-scene.sunDir*max(dot(rel,scene.sunDir),0.0);
+  const float scale = max(length(axes[0]),max(length(axes[1]),length(axes[2])));
+  const float focal = 0.5*max(abs(scene.project[0][0])*scene.screenRes.x,abs(scene.project[1][1])*scene.screenRes.y);
+  const float limit = float(sphere & 65535u)*scale + 2.0*focal;
+  return focal>0.0 && dot(miss,miss)>limit*limit;
+  }
+
 ivec4 worldBox(CrownState state, uint sphere) {
   const float radius = float(sphere & 65535u);
   const float lift = float(int(sphere) >> 16);
@@ -151,7 +165,9 @@ void main() {
     const uvec4 tail = instances[3u*job.x+2u];
     bool sways;
     const bool rest = atRest(job,inst,tail,sways);
-    instances[3u*job.x+2u].z = rest ? tail.z|VsmRestedCrown : tail.z & ~VsmRestedCrown;
+    const uint flags = tail.z & ~(VsmRestedCrown|VsmDistantCrown);
+    if(!rest)
+      instances[3u*job.x+2u].z = flags;
     // A live object that stopped qualifying for the static cache must
     // lose its old shadow immediately, even during a sector exchange.
     if(!rest && (tail.z & 1u)!=0u)
@@ -170,6 +186,10 @@ void main() {
       uint sphere = job.y;
       if((objects[4u*inst.y+3u].z & GpuWindMask)==GpuWindTag)
         sphere = (sphere & 65535u) + uint(abs(int(sphere) >> 16));
+      // Pick the cut only when a page needs drawing. A view-dependent
+      // preference must not invalidate an otherwise valid world-space page.
+      const bool distant = (flags & VsmSkinnedCrown)!=0u && distantShadow(cur,sphere);
+      instances[3u*job.x+2u].z = flags | VsmRestedCrown | (distant ? VsmDistantCrown : 0u);
       // A tracked exchange always leaves one caster. Keep the existing
       // page until its normal turn, including for a relocated history
       // slot. Untracked edits and changes of material still force a draw.

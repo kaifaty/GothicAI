@@ -438,6 +438,33 @@ In a tight landing recorded 5 470 intervals. The poster process ended with a V
 
 ## Log
 
+### 2026-12-31 · Select crown geometry for distant sun shadows (#2861)
+
+Starting at Z2 (`9a62a31fc`), reuse the existing crown hierarchy and
+[choose the solar level](../scripts/bench/forest59/README.md#crown-sectors)
+independently of the visible tree. The goal is less VSM work without
+closing nearby gaps, increasing P95 or allocating another instance buffer.
+An initial tier in the cache key made flight 15.19% slower by median FPS.
+In calm at 10° with 4,096 trees, static page draws rose from 3,517 to
+8,611. Choosing the tier on normal refresh and keeping both finest
+mips at one texel brought the count back to 3,520.
+
+Forest59 at 1440p on RTX 3080, three interleaved runs per build,
+1,024 / 4,096 / 16,384 spruces, calm and wind, 57° and 10° sun.
+Against Z2, total static voxel pairs in flight fell 6.62%. Median
+per-case changes were −0.132 ms for VSM, −0.323 ms for frame P95,
++0.57% for FPS and 0 MiB for peak board memory above idle. Against
+the earlier W, flight FPS rose 1.13% and cut P95 fell 1.404 ms.
+These small timing differences include run-to-run variation.
+
+Keep this as a research candidate. At 16,384 trees with daytime wind,
+flight went from 44.2 to 43.6 FPS. At 4,096 with daytime wind, cut
+P95 rose 1.189 ms. Of 312 matched images the largest fraction of pixels
+changing by more than 8/255 in any RGB channel was 0.952% on cut 80.
+Check shadow gaps under the lowest branches at 15 and 30 m before
+promotion. Next isolate the third and fourth sun levels and compare
+against both Z2 and this cut without invalidating pages on camera motion.
+
 ### 2026-12-30 · Limit the cost of the two protected frames (#3105)
 
 The 256-page near budget left 111 of 367 near pages for a second

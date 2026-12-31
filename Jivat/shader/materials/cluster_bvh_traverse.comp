@@ -336,7 +336,7 @@ bool childMaySurvive(const BvhChild ch,
     const bool camera = pagedClipsFar(lodBnd) || pagedProjectError(lodBnd, maxParErrCm) * 1.0001 >= push.lodPx;
 #if defined(VSM)
     if((instanceFlags & VsmSkinnedCrown)!=0u) {
-      lodMask = vsmCrownMask(maxParErrCm * 1.0001, (push.flags>>VsmCrownTexels)&3u, camera && !skipOmni);
+      lodMask = vsmCrownMask(maxParErrCm * 1.0001, push.flags, instanceFlags, camera && !skipOmni);
       if(lodMask==0u)
         return false;
       } else
