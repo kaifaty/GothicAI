@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
@@ -53,5 +55,7 @@ using Cells = std::map<std::string,std::set<Cell>>; // region ID -> local XZ ind
 
 Layout parse(std::string_view json,std::string_view source);
 void validateCells(const Layout& layout,const Cells& cells,std::string_view source);
+// Single-map packages omit regions.json. Read only catalogue metadata of peers.
+std::unique_ptr<const Layout> open(const std::filesystem::path& entryDir);
 
 }

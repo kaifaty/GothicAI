@@ -1,6 +1,8 @@
 #include "worldregionlayout.h"
 
+#include "gothicglb.h"
 #include "utils/ascii.h"
+#include "worldchunkcook.h"
 #include "worldchunkmanifest.h"
 
 #include <rapidjson/document.h>
@@ -153,6 +155,42 @@ Layout parse(std::string_view json,std::string_view source) {
       throw std::runtime_error(path+" seam endpoints must be one centimetre apart across a cell boundary");
     layout.links.push_back({id,kind,from,to});
     }
+  return layout;
+  }
+
+std::unique_ptr<const Layout> open(const std::filesystem::path& entryDir) {
+  namespace fs=std::filesystem;
+  if(entryDir.empty())
+    return {};
+  const auto root=entryDir.parent_path();
+  const auto path=root/"regions.json";
+  if(!fs::exists(path))
+    return {};
+
+  const auto bytes=gothicglb::readFile(path);
+  auto layout=std::make_unique<Layout>(parse({reinterpret_cast<const char*>(bytes.data()),bytes.size()},path.string()));
+  Cells cells;
+  bool found=false;
+  for(const auto& region:layout->regions) {
+    const auto dir=root/region.world;
+    try {
+      const auto manifest=readWorldChunkManifest(dir);
+      if(manifest.chunkSize!=ChunkId::Size)
+        throw std::runtime_error("expected a 6400 cm grid");
+      const auto index=CookedIndex::read(cookedIndexPath(dir,{}));
+      checkCookedIndex(index,manifest);
+      auto& local=cells[region.id];
+      for(const auto& cell:index.cells())
+        local.emplace(cell.x,cell.z);
+      found |= fs::equivalent(dir,entryDir);
+      }
+    catch(const std::exception& e) {
+      throw std::runtime_error(path.string()+": "+region.id+": "+e.what());
+      }
+    }
+  if(!found)
+    throw std::runtime_error(path.string()+": missing entry region for "+entryDir.string());
+  validateCells(*layout,cells,path.string());
   return layout;
   }
 

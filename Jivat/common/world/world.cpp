@@ -139,7 +139,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     // Existing single-world saves retain their original directory-qualified path.
     if(paired && startup)
       wname=active->world;
-    loadWorld(world,worldMesh,wname,&chunks,paired,prepared.get());
+    packageRegions=loadWorld(world,worldMesh,wname,&chunks,paired,prepared.get());
     // Launchers and level changes can pass a lower-case filename. Bind packages
     // using the same canonical world as the imported placement keys.
     simulation=std::make_unique<WorldEntities::Simulation>(world.source.world);
@@ -152,7 +152,9 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     auto worldCloth=WorldCloth::extract(worldMesh,&chunks);
     const bool clothBundle=WorldCloth::lastPath()==WorldCloth::Path::Bundle;
     // With the ray scene a chunk brings its BLAS when it is published (Landscape) and takes them when it goes
-    const bool serverPhysics=!hasLocalView(game) && ChunkResidency::enabled();
+    // A headless client may still own a camera for queries. Its simulation
+    // needs prepared terrain just as a server without a camera does.
+    const bool headlessPhysics=Resources::isHeadless() && ChunkResidency::enabled();
     const bool streamLandscape=residency && !Resources::isHeadless() && !GameHost::inst().isBenchmarkMode();
     if(residency && !Resources::isHeadless() && !streamLandscape)
       Tempest::Log::i("Landscape streaming disabled: built-in benchmark requires the complete landscape");
@@ -197,7 +199,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
         } else {
         ret=std::make_unique<DynamicWorld>(this,std::ref(collision),&worldCloth.original,nullptr);
         probeInput=collision.probe();
-        const bool automatic=(streamLandscape || serverPhysics) && streaming.compatible &&
+        const bool automatic=(streamLandscape || headlessPhysics) && streaming.compatible &&
                              world.physicsStreaming && collisionMeshEnabled();
         if(adjacent || automatic)
           TerrainQueries::startGame(*ret,chunks,clothBundle,adjacent!=nullptr,probeInput,adjacent.get(),shift,addon.get(),addonShift);

@@ -981,9 +981,34 @@ void testSimTiersBodyCandidateGating(Gothic& gothic) {
     CHECK(simpAllocs == 0);
   }
 
+void checkRegionalGraph(const WorldRegionLayout::Layout* graph) {
+  CHECK(graph != nullptr);
+  if(graph) {
+    const auto* meadow = graph->find("empty_game:meadow");
+    const auto* ridge = graph->find("empty_game:ridge");
+    const auto* isle = graph->find("empty_game:isle");
+    CHECK(graph->regions.size() == 3 && graph->links.size() == 2);
+    CHECK(meadow && ridge && isle);
+    if(!meadow || !ridge || !isle || graph->links.size() != 2)
+      return;
+    const auto& seam = graph->links[0];
+    const auto& gate = graph->links[1];
+    CHECK(seam.kind == "seam" && seam.from.region == meadow->id && seam.to.region == ridge->id);
+    CHECK(meadow->toGlobal(seam.from.position).z == 19199);
+    CHECK(ridge->toGlobal(seam.to.position).z == 19200);
+    CHECK(gate.kind == "portal" && gate.from.region == ridge->id && gate.to.region == isle->id);
+    CHECK(isle->toGlobal(gate.to.position).x == -76800);
+    }
+  }
+
 void testServerPlayerTiers(Gothic& gothic, bool stream) {
   GameSession session("meadow.zen", gothic.createStandaloneRules(), GameSession::Mode::Server);
   auto* world = session.world();
+  const auto* graph = world->regionalGraph();
+  if(stream)
+    checkRegionalGraph(graph);
+  else
+    CHECK(graph == nullptr);
   const auto symbol = session.rules()->findSymbolIndex("PC_HERO");
   const auto spawn = [&](float x) { return world->addNpc(symbol, Tempest::Vec3{x, 160.f, 0.f}); };
   auto* first = spawn(-14500.f);
@@ -1093,6 +1118,7 @@ void testServerPlayerTiers(Gothic& gothic, bool stream) {
         samples[i - warmup] = std::chrono::duration<double, std::milli>(elapsed).count();
       }
     CHECK(world->physic()->terrainWindow().stats().active == both);
+    CHECK(session.world() == world && session.world()->regionalGraph() == graph);
     std::sort(samples.begin(), samples.end());
     std::printf("PROBE server_step players=2 streamed=1 warmup=%zu samples=%zu p95_ms=%.6f p99_ms=%.6f max_ms=%.6f\n",
                 warmup, count, samples[(count - 1) * 95 / 100], samples[(count - 1) * 99 / 100], samples.back());
@@ -2203,11 +2229,36 @@ int main() {
     testNearestEnemyAndBodyParityAndScaling(gothic);
 
     // Repeat the same route on actual cooked terrain, after all resident cases.
-    const auto meadow = tmpGuard.path / "content" / "worlds" / "meadow";
-    std::ofstream(meadow / "world-preparation.json")
-        << R"({"source_crc":0,"physics_streaming":true,"rotations_per_second":{},"landscape":[[0,100]]})";
-    cookWorldChunks(meadow);
-    CHECK(cookCollisionBundle(meadow).written);
+    const auto worlds = tmpGuard.path / "content" / "worlds";
+    auto mesh = buildMeadowMesh();
+    for(const auto* name : {"meadow", "ridge", "isle"}) {
+      const auto dir = worlds / name;
+      if(dir != worlds / "meadow") {
+        mesh.name = dir == worlds / "ridge" ? "RIDGE.ZEN" : "ISLE.ZEN";
+        writeWorldChunks(mesh, WorldChunkSource{mesh.name, 0, 0}, dir);
+        }
+      std::ofstream(dir / "world-preparation.json")
+          << R"({"source_crc":0,"physics_streaming":true,"rotations_per_second":{},"landscape":[[0,100]]})";
+      cookWorldChunks(dir);
+      CHECK(cookCollisionBundle(dir).written);
+      }
+    // The height field is even in Z, so the two 384 m grids meet at equal heights.
+    std::ofstream(worlds / "regions.json") << R"({
+      "version":1,
+      "regions":[
+        {"id":"empty_game:meadow","world":"meadow","origin":[0,0,0]},
+        {"id":"empty_game:ridge","world":"ridge","origin":[0,0,38400]},
+        {"id":"empty_game:isle","world":"isle","origin":[-76800,0,0]}],
+      "links":[
+        {"id":"empty_game:road","kind":"seam","from":{"region":"empty_game:meadow","position":[0,0,19199]},
+                                               "to":{"region":"empty_game:ridge","position":[0,0,-19200]}},
+        {"id":"empty_game:gate","kind":"portal","from":{"region":"empty_game:ridge","position":[0,0,0]},
+                                                 "to":{"region":"empty_game:isle","position":[0,0,0]}}]})";
+    {
+      GameSession local("meadow.zen", gothic.createStandaloneRules());
+      checkRegionalGraph(local.world()->regionalGraph());
+      CHECK(local.world()->physic()->movingTerrain());
+    }
     testServerPlayerTiers(gothic, true);
     }
   catch(const std::exception& e) {

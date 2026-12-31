@@ -2,7 +2,9 @@
 
 ## How it works now
 
-Place `regions.json` beside the source world directories. The native SDK reads a list of regional frames and links. Region names do not need an archive extension or a corresponding Gothic world. The preparation tool validates and cooks this graph. Opening it as one live session is [S2](https://github.com/kaifaty/GothicAI/issues/3225).
+Place `regions.json` beside the source world directories. The native SDK reads a list of regional frames and links. Region names do not need an archive extension or a corresponding Gothic world. The preparation tool validates and cooks this graph.
+
+For standalone runtime discovery, stage the successful output alongside the source data in a separate package copy under `content/worlds/`. Each region needs its `world.json` and matching `chunks.wci` in the same folder. The entry world must belong to the graph. The client and server read peer catalogues without opening peer meshes. Only the entry scene is active so far. Live crossing is part of [S2](https://github.com/kaifaty/GothicAI/issues/3225).
 
 ### Three-region example
 

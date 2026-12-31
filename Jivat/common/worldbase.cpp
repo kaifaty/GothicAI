@@ -927,7 +927,8 @@ WorldBaseResult tryStandaloneWorldData(WorldData::Data& world, asset::WorldMesh&
 
 } // namespace
 
-void loadWorld(WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_view name, ChunkTable* chunks, bool paired, PreparedWorld* prepared) {
+std::unique_ptr<const WorldRegionLayout::Layout> loadWorld(
+    WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_view name, ChunkTable* chunks, bool paired, PreparedWorld* prepared) {
   const bool catalogue = chunks!=nullptr;
   if(Resources::isStandaloneMode()) {
     std::filesystem::path standaloneDir;
@@ -940,11 +941,12 @@ void loadWorld(WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_
         break;
         }
       }
+    auto graph=WorldRegionLayout::open(standaloneDir);
     const auto result = tryStandaloneWorldData(world, worldMesh, name, standaloneDir, chunks, catalogue);
     if(result.replaced) {
       Log::i("world standalone: \"", standaloneDir.string(), "\", ", result.triangles, " triangles, ",
              result.chunks, " chunks, ", result.readMs, " ms");
-      return;
+      return graph;
       }
     throw BaseStore::Error("standalone world " + std::string(name) + ": " + result.error);
     }
@@ -960,7 +962,7 @@ void loadWorld(WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_
       Resources::contentCensus()->replaced(name,(Resources::worldContentDir("base",name)/"world.json").generic_string());
     Log::i("world base: \"",dir.string(),"\", ",result.triangles," triangles, ",
            result.chunks," chunks, ",result.readMs," ms");
-    return;
+    return {};
     }
   if(Resources::contentCensus()) Resources::contentCensus()->missing(name,result.error);
   throw BaseStore::Error("world "+std::string(name)+": "+result.error);
