@@ -201,3 +201,52 @@ Both the G-buffer and visibility resolve write the field. The short AO pass read
 Start from `38cbe6a76` with C (trace, read and integration patches above). For diagnostics apply response, radius and pair in that order, then [mask.patch](mask.patch) and [mask-study.patch](mask-study.patch). Repeat the pair scenarios in maskD-room-gi and maskD-game-gi. Run [mask.py](mask.py) alongside the readers with the earlier pairC captures present. Modes 1 and 4 use the field. Modes 2 and 3 now implement the same respective pair rules using signed zero for both surfaces. The reader checks shot names and frame clocks.
 
 For the single-pass timing candidate M, start with C alone. Apply mask.patch and [mask-run.patch](mask-run.patch). Mode 4 only counts instance-to-world, world-to-instance and instance-to-instance hits. It skips the second depth sample used by mode 1. M has one SSAO history and no diagnostic motion tag. Both patch sequences were checked against the exact built source diffs.
+
+## Mask cost on the GI route (#3372)
+
+One exclusive Windows RTX 3080 reservation ran A, C, M, C in order at 1920×1080.
+All four completed the [seven segments](../2026-12-29-gi-cost/perf.bench).
+The final traversal covered 546.176 m in 27.317–27.322 s.
+An earlier interrupted reservation contributed no samples.
+Use source `38cbe6a76` and the single-pass builds above, with JIVAT_RT,
+JIVAT_GI and JIVAT_GI_JUMP_RESET set to 1, JIVAT_EYE and JIVAT_RENDER_PIPELINE
+set to 0 and linear captures off. Save events.jsonl, run_meta.json,
+frameprofile.csv and frameprofile.csv.gpu.csv in each run directory (maskA-1, maskC-1, maskM-1
+and maskC-2). From their parent run [mask_perf.py](mask_perf.py)
+with the repository's scripts directory on PYTHONPATH.
+
+[Segment measurements](mask-perf.csv) are in milliseconds. Frame intervals
+measure successive submissions. Display timing remains open in #3202.
+For each percentile compare M with the mean of the two C percentiles.
+Use their absolute difference as a repeatability check. One M sample run
+cannot establish a confidence interval. GPU passes may overlap.
+
+Each row takes the median of seven segment differences. The last column
+counts segments where M exceeded the C mean by more than the C spread.
+
+| Metric | M − A (ms) | M − C (ms) | Above spread |
+|---|---:|---:|---:|
+| GPU p50 | −0.2671 | +0.0457 | 4/7 |
+| GPU p95 | −0.3031 | +0.0607 | 5/7 |
+| Frame p50 | −0.2787 | +0.0452 | 4/7 |
+| Frame p95 | −0.4400 | +0.0654 | 3/7 |
+| SSAO p50 | +0.0236 | +0.0343 | 7/7 |
+| SSAO-blur p50 | +0.0358 | +0.0323 | 4/7 |
+| Async-wait p50 | −0.1843 | +0.0394 | 4/7 |
+| GI-Integrate p50 | −0.3922 | −0.0118 | 0/7 |
+
+M beat A for both GPU percentiles in every segment. Market frame p95
+rose by 0.046 ms versus A. Against C, GPU p50 rose most during relight
+(+0.183 ms) and forest (+0.137 ms). Relight frame p95 rose by 0.549 ms.
+During relight SSAO itself added only 0.011 ms. SSAO-depth rose by
+0.087 ms, Async-wait rose by 0.206 ms and GI-Integrate fell by 0.173 ms.
+The markers suggest a change in overlap. They cannot isolate the cause.
+
+Keep C as the speed reference and M as the mode 4 quality reference.
+Next isolate the scattered full-resolution hint reads by caching the world
+flag at the SSAO depth sample's resolution. Keep the shared early-depth
+and Hi-Z copies unchanged. Check same-frame mask and contact parity first,
+then inspect queue overlap during relight and forest against M, C and A.
+Require the earlier partition, opening, response, water and moving-view
+checks before release. This series measured neither mode 1 nor visual parity
+of the single-pass build.
