@@ -4,6 +4,7 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 
 | Feature | How to disable | Module | Verification | Document |
 |---|---|---|---|---|
+| Time the first bound NPC body and first reported pose change | Leave `JIVAT_LOADPROBE` unset | `graphics/mdlvisual.cpp`, `graphics/mdlvisual_anim.cpp` | Check one `npc_body` and one `npc_pose` per process on a new game | [Resource acceptance](../../reports/engine/2026-12-31-prepared-resources/README.md) |
 | Prepare shared facial and object morphs | Launch without JSA2 or override the model in a package | `tools/prepare/skincook.cpp`, `graphics/mesh/morphblock.cpp`, `graphics/mesh/protomesh.cpp` | Converter self-test, prototype contract, speech, blink and bow draw | [Prepared morphs](../asset-migration-converter.md#prepared-morphs) |
 | Prepare shared skeletons and skin meshlets | Omit JSA2 on direct launch. Select the GLB source for authoring | `tools/prepare/skincook.cpp`, `graphics/mesh/skinarchive.cpp`, `graphics/mesh/cookedglb.cpp`, `resources.cpp` | Converter self-test, prototype and GLB contracts, melee and equipment | [Skin archives](../asset-migration-converter.md#prepared-skeletons-and-skins) |
 | Prepare an SDK graph and stream terrain graphics and physics | Omit `regions.json` for one map | `common/worldregionlayout.cpp`, `tools/prepare/worldcook.cpp` | `content-convert --self-test`, `check-world-npccells` | [Region format](../../sdk/v4/regions.md) |
