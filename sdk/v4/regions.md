@@ -6,7 +6,7 @@ Place `regions.json` beside the source world directories. The native SDK reads a
 
 For standalone runtime discovery, stage the successful output alongside the source data in a separate package copy under `content/worlds/`. Each region needs its `world.json` and matching `chunks.wci` in the same folder. The entry world must belong to the graph. Multi-region sessions require prepared terrain, moving physics and compatible NPC simulation. Stage the collision pages (`collision.wcp`) from the same cook for every region. Missing peer catalogues fail startup.
 
-Client and server translate peer collision into the entry frame and read blocks around players on demand. A continuous floor allows walking across a cell boundary and back without replacing the world, session or Luau VM. A seam link does not build a bridge or restrict movement. Region lookup uses the horizontal cell at each position. The entry scene still owns rendering and gameplay objects. Portal activation is separate from physical traversal.
+Client and server translate peer collision into the entry frame and read blocks around players on demand. A continuous floor allows walking across a cell boundary and back without replacing the world, session or Luau VM. A seam link does not build a bridge or restrict movement. Region lookup uses the horizontal cell at each position. A graphical client requires the matching prepared landscape catalogues, cloth bundles and cell files. It translates the camera and hero into each region for tile selection. A headless server skips the visual catalogues. Gameplay objects and the sky preset still belong to the entry scene. Portal activation is separate from physical traversal.
 
 ### Three-region example
 
@@ -50,6 +50,14 @@ content-convert cook-regions game/worlds --content mod/worlds --out cache/worlds
 Use a separate output directory outside both inputs. Run only one writer per output directory. A mod may replace the whole graph with `mod/worlds/regions.json` and individual files such as `mod/worlds/bay/chunks/0_0.glb`. The base supplies the cell manifests and unreferenced data. Replacing either through this overlay is unsupported.
 
 Preparation validates the graph against actual cells, cooks geometry and collision, and verifies each region. It rechecks all inputs and writes only changed files, including affected indexes and collision bundles. On success use the regions listed in the published `cache/worlds/regions.json`. A removed region can leave unused cache files. On failure discard the run and fix the reported input before using the cache. Individual writes can precede a later failure.
+
+### Check a crossing
+
+Run `gothic-world-npccells-contract --write-regions <new-directory>` to export the prepared three-region test game. The destination must be new. The contract walks across the seam and back locally, on a server and with the host and guest input bindings used by the cooperative session. It reconnects the guest while the host is across the boundary. This checks session behavior without a network transport.
+
+For the [graphical round trip](../../scripts/bench/sdk-region-seam.bench), use a bench-enabled client. Set `JIVAT_BENCH` to the absolute path of the scenario and `JIVAT_BENCH_OUT` to an empty output directory. Launch `Gothic2Notr --game <new-directory> --engine-core <engine-core-directory> -nomenu -nointro -devmode`. The usual Gothic game data is unnecessary.
+
+After one initial placement, the scenario uses forward input in each direction. In `metrics.csv`, Z must cross 19200 cm upwards in `crossing` and downwards in `returning`. Y must stay within 10 cm of zero on this route. Inspect the three captures for missing terrain on either side of the seam. The third region is separated by a gap.
 
 ### Limitations
 

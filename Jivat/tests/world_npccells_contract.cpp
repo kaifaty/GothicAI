@@ -1002,7 +1002,7 @@ void checkRegionalGraph(const WorldRegionLayout::Layout* graph) {
     }
   }
 
-void checkSeamRoundTrip(GameSession& session, PlayerId id) {
+void checkSeamRoundTrip(GameSession& session, PlayerId id, uint32_t guestRoute = 0) {
   auto* world = session.world();
   const auto* graph = world->regionalGraph();
   auto* actor = world->player(id);
@@ -1013,6 +1013,8 @@ void checkSeamRoundTrip(GameSession& session, PlayerId id) {
   CHECK(world->packageRegionAt({0,0,-19200.5f}) == nullptr);
   const auto entity = actor->entityId();
   const bool local = id == PlayerId::Local;
+  const auto guestSlot = PlayerId(3);
+  const auto* guest = guestRoute ? world->player(guestSlot) : nullptr;
   const auto step = [&] {
     const auto before = session.tickCount();
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -1031,6 +1033,13 @@ void checkSeamRoundTrip(GameSession& session, PlayerId id) {
     const auto floor = world->physic()->floorRay(p + Tempest::Vec3{0,100,0}, 500);
     CHECK(floor.hasCol && std::abs(floor.v.y - p.y) < 10.f);
     CHECK(world->packageRegionAt(p) == graph->find(p.z < 19200.f ? "empty_game:meadow" : "empty_game:ridge"));
+    if(guest) {
+      if(world->player(guestSlot) != guest)
+        throw std::runtime_error("Guest replaced during host traversal");
+      CHECK(!guest->logicalPhysics());
+      CHECK(world->packageRegionAt(guest->position()) == graph->find("empty_game:meadow"));
+      CHECK(world->physic()->floorRay(guest->position() + Tempest::Vec3{0,100,0}, 500).hasCol);
+      }
     };
   const auto probe = [&](int64_t expected) {
     modkit::RealWorldAdapter adapter(*world);
@@ -1056,9 +1065,37 @@ void checkSeamRoundTrip(GameSession& session, PlayerId id) {
       }
     CHECK(dz > 0 ? actor->position().z > 19400.f : actor->position().z < 19000.f);
     probe(dz > 0 ? 2 : 3);
-    std::printf("PROBE seam mode=%s z_cm=%.1f tick=%llu\n", local ? "local" : "server",
+    if(guest && dz > 0) {
+      const auto body = guest->entityId();
+      CHECK(session.disconnectInput(guestRoute));
+      CHECK(world->player(guestSlot) == nullptr);
+      CHECK(session.reconnectInput(guestSlot, 2) != 0);
+      CHECK(world->player(guestSlot) == guest && guest->entityId() == body);
+      }
+    std::printf("PROBE seam mode=%s z_cm=%.1f tick=%llu\n", local ? "local" : guest ? "host" : "server",
                 double(actor->position().z), static_cast<unsigned long long>(session.tickCount()));
     }
+  }
+
+void testHostSeam(Gothic& gothic) {
+  // CoopWorld::join maps participants 1 and 2 to slots 2 and 3. Slot 1 is camera-only.
+  GameSession session("meadow.zen", gothic.createStandaloneRules(), GameSession::Mode::Server);
+  auto* world = session.world();
+  checkRegionalGraph(world->regionalGraph());
+  CHECK(!session.hasAudioDevice() && !world->player(PlayerId::Local));
+  const auto symbol = session.rules()->findSymbolIndex(gothic.defaultPlayer());
+  const auto join = [&](uint32_t participant, float x) {
+    const auto slot = PlayerId(participant + 1);
+    auto* npc = world->addNpc(symbol, Tempest::Vec3{x, 160.f, 0.f});
+    if(!npc || !world->assignPlayer(slot, *npc))
+      throw std::runtime_error("Cannot join regional host");
+    return session.bindInput(slot, participant, 1);
+    };
+  const auto host = join(1, -300.f);
+  const auto guest = join(2, 300.f);
+  CHECK(host && guest && host != guest);
+  checkSeamRoundTrip(session, PlayerId(2), guest);
+  CHECK(session.disconnectInput(host));
   }
 
 void testServerPlayerTiers(Gothic& gothic, bool stream) {
@@ -2255,7 +2292,7 @@ void testNearestEnemyAndBodyParityAndScaling(Gothic& gothic) {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
   const fs::path     repoRoot(MODKIT_REPO_ROOT);
   const TempDirGuard tmpGuard{fs::temp_directory_path() / "gothic_world_npccells_contract"};
 
@@ -2266,7 +2303,7 @@ int main() {
 
     const std::string gameArg = tmpGuard.path.string();
     const std::string coreArg = (repoRoot / "assets" / "engine-core").string();
-    const char*       argv[]  = {
+    const char*       gameArgs[]  = {
       "gothic-world-npccells-contract",
       "--game", gameArg.c_str(),
       "--engine-core", coreArg.c_str(),
@@ -2274,7 +2311,7 @@ int main() {
       "-nointro",
       };
 
-    CommandLine cmd(int(sizeof(argv) / sizeof(argv[0])), argv);
+    CommandLine cmd(int(sizeof(gameArgs) / sizeof(gameArgs[0])), gameArgs);
     CHECK(cmd.isStandaloneGame());
     CHECK(cmd.rootPath().empty());
 
@@ -2330,6 +2367,13 @@ end)
       checkSeamRoundTrip(local, PlayerId::Local);
     }
     testServerPlayerTiers(gothic, true);
+    testHostSeam(gothic);
+    if(argc == 3 && std::string_view(argv[1]) == "--write-regions") {
+      const fs::path out(argv[2]);
+      if(!fs::create_directory(out))
+        throw std::runtime_error("Expected a new regional fixture directory");
+      fs::copy(tmpGuard.path, out, fs::copy_options::recursive);
+      }
     }
   catch(const std::exception& e) {
     std::fprintf(stderr, "UNCAUGHT EXCEPTION: %s\n", e.what());
