@@ -1,0 +1,106 @@
+# What the player's own camera sees: the market, a harbour street at midnight, the forest road and a fight.
+# perf-market, -harbour-night, -forest and -combat orbit the hero at a fixed distance: their camera can stand in a bush
+# or behind a wall. Here the game places it.
+seed 73013
+cheat god
+cadence normal
+overlay off
+ui off
+view full
+watch player
+
+set time 12 0
+goto NW_CITY_MERCHANT_TRADE_04
+cam game
+streaming wait
+wait 10000
+face 0
+wait 2500
+perf sample perf-player-market/view-1
+wait 8000
+perf stop
+face 90
+wait 2500
+perf sample perf-player-market/view-2
+wait 8000
+perf stop
+face 180
+wait 2500
+perf sample perf-player-market/view-3
+wait 8000
+perf stop
+face 270
+wait 2500
+perf sample perf-player-market/view-4
+wait 8000
+perf stop
+
+set time 0 0
+goto NW_CITY_HABOUR_POOR_AREA_PATH_06
+cam game
+streaming wait
+wait 10000
+face 0
+wait 2500
+perf sample perf-player-harbour-night/view-1
+wait 8000
+perf stop
+face 90
+wait 2500
+perf sample perf-player-harbour-night/view-2
+wait 8000
+perf stop
+face 180
+wait 2500
+perf sample perf-player-harbour-night/view-3
+wait 8000
+perf stop
+face 270
+wait 2500
+perf sample perf-player-harbour-night/view-4
+wait 8000
+perf stop
+
+set time 12 0
+goto NW_FOREST_PATH_66
+clear 5000
+cam game
+streaming wait
+wait 10000
+face 0
+wait 2500
+perf sample perf-player-forest/view-1
+wait 8000
+perf stop
+face 90
+wait 2500
+perf sample perf-player-forest/view-2
+wait 8000
+perf stop
+face 180
+wait 2500
+perf sample perf-player-forest/view-3
+wait 8000
+perf stop
+face 270
+wait 2500
+perf sample perf-player-forest/view-4
+wait 8000
+perf stop
+
+# The hero turns to an enemy by himself, so the fight is one longer view.
+set time 12 0
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+clear 3000
+stats hpmax 100000 hp 100000
+immortal player on
+still player on
+arc BDT_1002_BANDIT_L 8 400 45
+cam game
+streaming wait
+wait 5000
+fight all player
+wait 5000
+perf sample perf-player-fight/view-1
+wait 16000
+perf stop
