@@ -1,4 +1,4 @@
-"""Audit a private Gothic I conversion. No installation is needed for check or select."""
+"""Audit a private Gothic I conversion. Only import needs an installation."""
 import argparse
 from collections import Counter
 import hashlib
@@ -236,13 +236,88 @@ def binding_summary(rows, losses):
             for group, names in sorted(groups.items())}
 
 
+def resource_usage(base, rows, losses, trace):
+    """Private, per-file evidence. Absence of a hit does not establish dead content."""
+    missing = {}
+    owners = {}
+    for loss in losses:
+        if loss["kind"] == "script_binding" and loss["reason"].startswith("missing resource: "):
+            name = loss["reason"].split(": ", 1)[1]
+            record = missing.setdefault(name, dict(sources=[], calls=[], references=[]))
+            record["sources"].append(loss["source"])
+            owners.setdefault(loss["source"], set()).add(name)
+
+    def reference(key, site):
+        for name in owners.get(key, ()):
+            missing[name]["references"].append(site)
+
+    def variants(key, site):
+        # SoundFx::forEachVariant tries A1 even when the base is absent, then
+        # stops on the first failed variant. These are conditional lookups.
+        for index in range(1, 100):
+            variant = f"{key}_A{index}"
+            if variant in owners:
+                reference(variant, dict(site, variantOf=key))
+                break
+            if not any(t.startswith("sound:") and t in rows for t in rows.get(variant, {}).get("links", [])):
+                break
+
+    def sound_reference(symbol, site):
+        key = "script:SFX.DAT/" + symbol
+        reference(key, site)
+        variants(key, site)
+
+    for case in ("failure", "broken", "progress", "unlock", "firstRead", "repeatRead"):
+        for call in trace[case]:
+            key = "script:SFX.DAT/" + call["symbol"]
+            name = call["file"]
+            variants(key, dict(case=case))
+            if name in owners.get(key, ()):
+                missing[name]["calls"].append(dict(case=case, source=key))
+            elif "sound:" + name not in rows:
+                raise ValueError(f"unaccounted sound request {key}")
+
+    for key, row in rows.items():
+        for target in row["links"]:
+            reference(target, dict(link=key))
+        if key.startswith("script:VISUALFX.DAT/"):
+            for event in row["data"].get("events", []):
+                if event.get("target") in ("CFX_BASE.SFXID", "C_PARTICLEFXEMITKEY.SFXID"):
+                    value = event["value"]
+                    if value.startswith('"') and value.endswith('"'):
+                        sound_reference(value[1:-1].upper(), dict(effect=key, pc=event["pc"]))
+
+    for path in sorted((base / "models").glob("*.MDS.json")):
+        model = json.loads(path.read_bytes())
+        for animation in model["data"]["animations"]:
+            for sound in animation["sfx"]:
+                sound_reference(sound["name"].upper(),
+                                dict(model=path.name, animation=animation["name"], frame=sound["frame"]))
+
+    for site in trace["placements"]:
+        if "zone" in site:
+            zone = site["zone"].split("_", 1)[-1]
+            for day in ("DAY", "NGT"):
+                for mode in ("STD", "THR", "FGT"):
+                    reference(f"script:MUSIC.DAT/{zone}_{day}_{mode}", site)
+        if "sound" in site:
+            sound_reference(site["sound"], site)
+        if "particle" in site:
+            reference("script:PARTICLEFX.DAT/" + site["particle"].removesuffix(".PFX"), site)
+        if "item" in site:
+            reference("script:" + site["item"], site)
+
+    return dict(cases={k: v for k, v in trace.items() if k != "placements"}, files=missing)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("import", "check", "select"):
+    for name in ("import", "check", "select", "usage"):
         command = commands.add_parser(name)
-        if name == "import":
+        if name in ("import", "usage"):
             command.add_argument("tool", type=Path)
+        if name == "import":
             command.add_argument("install", type=Path)
         command.add_argument("directory", type=Path)
         if name == "select":
@@ -266,6 +341,11 @@ def main():
             raise ValueError("catalog, payloads or coverage differ from import")
         if args.command == "check" and "examples" not in report:
             raise ValueError("sample queries failed, see audit.json")
+        if args.command == "usage":
+            base = root / "base"
+            trace = json.loads(subprocess.check_output([args.tool.resolve(), "sound-usage", base]))
+            print(json.dumps(resource_usage(base, rows, report["losses"], trace)))
+            return 0
         if args.command == "select":
             print(json.dumps(select(rows, args.key)))
             return 0

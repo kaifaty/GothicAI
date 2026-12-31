@@ -23,6 +23,7 @@ struct Catalog {
   std::string textureLink(const std::string& source, std::string texture);
   };
 
+void soundUsage(const fs::path& base);
 void scan(const fs::path& game, const fs::path& root);
 void worlds(Catalog& catalog);
 void scripts(Catalog& catalog);

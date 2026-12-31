@@ -251,6 +251,20 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
         "outsideStartupGraph": dict(requests=1, distinct=1),
     }
 
+    trace = dict.fromkeys(("failure", "broken", "progress", "firstRead", "repeatRead"), [])
+    trace.update(unlock=[dict(symbol="BELL", file="BELL.WAV")],
+                 placements=[dict(placement="yard", sound="WIND")])
+    audio = [dict(kind="script_binding", source="script:SFX.DAT/" + name,
+                  reason="missing resource: " + name + ".WAV") for name in ("BELL", "WIND", "RAIN", "WIND_A1", "WIND_A2")]
+    usage = audit_module["resource_usage"](tmp_path, rows, audio, trace)["files"]
+    assert usage["BELL.WAV"]["calls"] == [dict(case="unlock", source="script:SFX.DAT/BELL")]
+    assert not usage["WIND.WAV"]["calls"] and usage["WIND.WAV"]["references"] == trace["placements"]
+    assert usage["WIND_A1.WAV"]["references"] == [dict(trace["placements"][0], variantOf="script:SFX.DAT/WIND")]
+    assert not usage["WIND_A2.WAV"]["references"]
+    assert not usage["RAIN.WAV"]["calls"] and not usage["RAIN.WAV"]["references"]
+    with pytest.raises(ValueError, match="unaccounted sound"):
+        audit_module["resource_usage"](tmp_path, rows, audio[1:], trace)
+
     def keys(key):
         return {r["key"] for r in select(rows, key)}
 
