@@ -702,7 +702,6 @@ class Renderer final {
       Tempest::StorageBuffer    cacheAllocZero;
       Tempest::Vec3             nearEye;
       uint32_t                  nearTurns = 0; // refreshes left after the camera stopped
-      uint32_t                  nearTurn  = 0;
       Tempest::StorageBuffer    staticDepthStep; // VsmSunGrid::View::depthStep each static sun page was drawn at
       Tempest::StorageBuffer    nearBudget; // near static pages a frame may refresh (vsm_cache_retry.comp)
       Tempest::StorageBuffer    cacheDraw;

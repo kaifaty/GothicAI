@@ -499,7 +499,6 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
           const float height = float(scene.screenRes().y);
           nearPush.nearReach = 3.f*std::max(std::clamp(height*(100.f/1440.f), 0.f, 100.f),
                                             0.05f*std::abs(scene.verticalProjection())*height);
-          nearPush.nearTurn  = vsm.nearTurn++ % VsmCache::NearTurns;
           vsm.nearTurns--;
           }
         }
