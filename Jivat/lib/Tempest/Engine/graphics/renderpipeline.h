@@ -21,6 +21,9 @@ class RenderPipeline final {
 
     bool isEmpty() const { return impl.handler==nullptr; }
 
+    // True only when this call built a new native pipeline. A draw can always resolve it on demand.
+    bool prewarm(std::initializer_list<TextureFormat> colors, TextureFormat depth = TextureFormat::Undefined) const;
+
     size_t sizeofBuffer(size_t layoutBind, size_t arraylen = 0) const;
 
   private:

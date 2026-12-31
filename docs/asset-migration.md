@@ -669,6 +669,8 @@ Inside ZenKit VM and classes of scripts no one except themselves, so after trans
 
 ## Plan and log
 
+2026-12-31 — #3307 added a bounded [Vulkan pipeline catalogue](../reports/engine/2026-12-31-pipeline-warmup/README.md) for the first scene and nearby transitions. The release comparison remains in #3309.
+
 2026-12-30 — #3306 linked [material names](asset-migration-converter.md#material-references) to packed meshes and made missing DDS bindings retryable on layer reload.
 
 2026-12-30 — #3305 added [prepared morphs](asset-migration-converter.md#prepared-morphs) for base heads and objects in JSA2.
