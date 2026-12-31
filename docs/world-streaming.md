@@ -268,6 +268,8 @@ a prepared base to exercise both codecs.
 
 2026-12-30 — [S0 regional baseline](../reports/engine/2026-10-seamless-world/s0.md) records active paths by mode, route fixtures, investigation thresholds and the first measurements on merged main.
 
+2026-12-31 — [Only the changed buckets](../reports/performance/2026-12-30-chunk-frame-peaks/README.md#only-the-changed-buckets-2959) (#2959): a publication no longer packs every bucket again or compares whole texture arrays.
+
 2026-12-30 — [Frame peaks at chunk borders](../reports/performance/2026-12-30-chunk-frame-peaks/README.md) (#2387): publication no longer waits for a fence, replaces whole GPU tables or resizes the texture arrays.
 
 2026-12-30 — [Stage 21.2](https://github.com/kaifaty/GothicAI/issues/3300) added indexed base animation blocks and a shared pose cache with cancellation on world and package changes.
