@@ -259,7 +259,7 @@ same top-left source pixel as depth. The ordinary depth copy for early depth
 and Hi-Z retains its R32F pipeline. The goal is to remove scattered full-size
 hint reads while matching M exactly before measuring performance.
 
-Start at `38cbe6a76` with the diagnostic mask sequence above. Apply
+Start at `d429b1bf0` with the diagnostic mask sequence above. Apply
 [cache-study.patch](cache-study.patch). Mode 3 reads M's full-resolution
 hint and original depth copy. Mode 4 uses the packed texel for both.
 They use separate histories in the same frame. The normal linear capture
