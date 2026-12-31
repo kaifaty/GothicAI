@@ -28,6 +28,35 @@ bool readTextFile(const std::filesystem::path& path, std::string& out, std::stri
   return true;
   }
 
+// Pin the immutable directory before reading any of the package's files.
+bool resolveGeneration(std::filesystem::path& dir, std::string& error) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const auto pointer = dir / "current";
+  if(fs::is_regular_file(dir / "mod.json", ec) || !fs::exists(pointer, ec))
+    return true;
+  auto invalid = [&]() {
+    error = "Invalid package generation: " + FileUtil::pathToUtf8(pointer);
+    return false;
+    };
+  if(fs::is_symlink(dir, ec) || fs::is_symlink(pointer, ec) ||
+     !fs::is_regular_file(pointer, ec) || fs::file_size(pointer, ec) != 32)
+    return invalid();
+  std::string token;
+  if(!readTextFile(pointer, token, error))
+    return false;
+  if(token.size()!=32 || token.find_first_not_of("0123456789abcdef")!=std::string::npos)
+    return invalid();
+  const auto generation = dir / token;
+  const auto manifest = generation / "mod.json";
+  const auto root = fs::canonical(dir, ec);
+  if(ec || fs::is_symlink(generation, ec) || fs::is_symlink(manifest, ec) ||
+     !fs::is_regular_file(manifest, ec) || fs::canonical(generation, ec).parent_path()!=root)
+    return invalid();
+  dir = generation;
+  return true;
+  }
+
 std::string trimAscii(std::string_view sv) {
   size_t b = 0;
   size_t e = sv.size();
@@ -139,7 +168,10 @@ bool discoverMods(const std::filesystem::path& modsRoot,
   std::string rootGameId;
 
   if(!rootGameDir.empty()) {
-    const auto rootManifestPath = rootGameDir / "mod.json";
+    auto root = rootGameDir;
+    if(!resolveGeneration(root, error))
+      return false;
+    const auto rootManifestPath = root / "mod.json";
     if(std::filesystem::is_regular_file(rootManifestPath, ec)) {
       std::string text;
       if(!readTextFile(rootManifestPath, text, error))
@@ -152,7 +184,7 @@ bool discoverMods(const std::filesystem::path& modsRoot,
         return false;
         }
       rootGameId = rootManifest.id;
-      outDirByMod[rootManifest.id] = rootGameDir;
+      outDirByMod[rootManifest.id] = root;
       discovered.push_back(std::move(rootManifest));
       }
     }
@@ -169,7 +201,9 @@ bool discoverMods(const std::filesystem::path& modsRoot,
       }
     std::sort(entries.begin(), entries.end());
 
-    for(const auto& dir : entries) {
+    for(auto& dir : entries) {
+      if(!resolveGeneration(dir, error))
+        return false;
       const auto manifestPath = dir / "mod.json";
       if(!std::filesystem::is_regular_file(manifestPath, ec))
         continue;
@@ -235,9 +269,12 @@ bool resolveStandaloneGame(std::string_view gameSpec,
     };
 
   const auto directPath = FileUtil::pathFromUtf8(gameSpec);
-  if(std::filesystem::is_directory(directPath, ec) &&
-     std::filesystem::is_regular_file(directPath / "mod.json", ec)) {
-    return tryDir(directPath);
+  if(std::filesystem::is_directory(directPath, ec)) {
+    auto dir = directPath;
+    if(!resolveGeneration(dir, error))
+      return false;
+    if(std::filesystem::is_regular_file(dir / "mod.json", ec))
+      return tryDir(dir);
     }
 
   // Search by mod ID inside active mods root and standard relative paths.
@@ -249,7 +286,9 @@ bool resolveStandaloneGame(std::string_view gameSpec,
   for(const auto& root : roots) {
     if(!std::filesystem::is_directory(root, ec))
       continue;
-    const auto direct = root / directPath;
+    auto direct = root / directPath;
+    if(!resolveGeneration(direct, error))
+      return false;
     if(std::filesystem::is_directory(direct, ec) &&
        std::filesystem::is_regular_file(direct / "mod.json", ec)) {
       return tryDir(direct);
@@ -257,7 +296,10 @@ bool resolveStandaloneGame(std::string_view gameSpec,
     for(const auto& entry : std::filesystem::directory_iterator(root, ec)) {
       if(!entry.is_directory())
         continue;
-      const auto manifestPath = entry.path() / "mod.json";
+      auto dir = entry.path();
+      if(!resolveGeneration(dir, error))
+        return false;
+      const auto manifestPath = dir / "mod.json";
       if(!std::filesystem::is_regular_file(manifestPath, ec))
         continue;
       std::string text;
@@ -267,9 +309,9 @@ bool resolveStandaloneGame(std::string_view gameSpec,
          ContentRegistry::parseManifestJson(text, m, parseErr) &&
          m.id == gameSpec && m.kind == ModKind::Game && m.game.has_value()) {
         outGameManifest = std::move(m);
-        outGameDir = std::filesystem::weakly_canonical(entry.path(), ec);
+        outGameDir = std::filesystem::weakly_canonical(dir, ec);
         if(ec || outGameDir.empty())
-          outGameDir = entry.path();
+          outGameDir = dir;
         return true;
         }
       }

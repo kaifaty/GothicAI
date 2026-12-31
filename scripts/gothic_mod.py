@@ -14,6 +14,7 @@ Commands:
   build-meshes <meshes> --out <dir>     Compile static GLBs into a reusable mesh archive.
   pack <mod_dir> <out_zip>              Package a validated mod directory into a deterministic .gmod/.zip archive.
   verify <archive> [--sha256 <hex>]     Validate a .gmod/.zip archive offline and verify optional SHA-256.
+  install <archive> <mods_dir>          Verify and install a .gmod package with the launcher.
   pack-catalog <mods_dir> <out_dir>     Package all mods in a directory and write a catalog.json release index.
   validate-catalog <catalog_json>       Validate a catalog.json or community-catalog.json file.
 """
@@ -29,6 +30,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path, PurePosixPath
 
@@ -49,7 +51,10 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+sys.path.insert(0, str(REPO_ROOT / "launcher/core/src"))
+
 import gothic_mod_schemas  # noqa: E402
+from gothic_launcher import mods, prepared  # noqa: E402
 
 
 CANONICAL_DATA_SECTIONS = (
@@ -282,9 +287,23 @@ def cmd_validate(args: argparse.Namespace) -> int:
         print(f"Error: directory not found: {target}", file=sys.stderr)
         return 1
 
-    mod_dirs = [target] if (target / "mod.json").is_file() else sorted(
-        p for p in target.iterdir() if p.is_dir() and (p / "mod.json").is_file()
-    )
+    try:
+        target = mods._package_dir(target)
+        # A generation's siblings are inactive revisions. Validate the installed
+        # overlay with its game and the active packages in the installation.
+        if (target.parent / "current").is_file() and (target / "mod.json").is_file():
+            if mods._package_dir(target.parent) != target:
+                raise mods.ModError(f"{target}: inactive package generation")
+            target = target.parent.parent
+        if (target / "mod.json").is_file():
+            mod_dirs = [target]
+        else:
+            active = (mods._package_dir(p) for p in target.iterdir() if p.is_dir())
+            mod_dirs = sorted(p for p in active if (p / "mod.json").is_file())
+    except mods.ModError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    args.active_dirs = mod_dirs
     if not mod_dirs:
         print(f"Error: no mod.json found in {target}", file=sys.stderr)
         return 1
@@ -293,6 +312,15 @@ def cmd_validate(args: argparse.Namespace) -> int:
     all_errors: list[str] = []
     for d in mod_dirs:
         all_errors.extend(validate_mod_dir_python(d, schemas_dir=schemas_dir))
+        if not all_errors:
+            manifest = json.loads((d / "mod.json").read_text(encoding="utf-8"))
+            if "prepared" in manifest:
+                try:
+                    prepared.validate_prepared(manifest, {
+                        p.relative_to(d).as_posix(): p.read_bytes() for p in d.rglob("*") if p.is_file()
+                    })
+                except (ValueError, OSError) as exc:
+                    all_errors.append(str(exc))
     if all_errors:
         for err in all_errors:
             print(f"ERROR: {err}", file=sys.stderr)
@@ -316,6 +344,8 @@ def cmd_validate(args: argparse.Namespace) -> int:
                 game_dirs.append(d)
             else:
                 non_game = True
+        if len(game_dirs) == 1 and "prepared" in json.loads((game_dirs[0] / "mod.json").read_bytes()):
+            return subprocess.run([str(runner), "--validate-package", str(game_dirs[0]), str(target)]).returncode
         if non_game:
             proc = subprocess.run([str(runner), "--validate", str(target)], check=False)
             if proc.returncode != 0:
@@ -352,12 +382,11 @@ def cmd_check(args: argparse.Namespace) -> int:
     rc = cmd_validate(args)
     if rc != 0:
         return rc
-    target = Path(args.mods_dir).resolve()
     luau_analyze = shutil.which("luau-analyze")
     sdk_defs = REPO_ROOT / "sdk" / "v4" / "gothic_sdk.d.luau"
     if not sdk_defs.is_file():
         sdk_defs = REPO_ROOT / "sdk" / "v1" / "gothic_sdk.d.luau"
-    luau_files = sorted(p for p in target.rglob("*.luau") if p.is_file())
+    luau_files = sorted(p for d in args.active_dirs for p in d.rglob("*.luau") if p.is_file())
     if luau_files and luau_analyze and sdk_defs.is_file():
         proc = subprocess.run(
             [luau_analyze, f"--defs={sdk_defs}", *[str(p) for p in luau_files]],
@@ -449,7 +478,7 @@ def cmd_check_upgrade(args: argparse.Namespace) -> int:
     )
 
 
-def _pack_mod_dir(mod_dir: Path, out_zip: Path) -> tuple[dict[str, object], str, int]:
+def _pack_mod_dir(mod_dir: Path, out_zip: Path, converter: str = "content-convert") -> tuple[dict[str, object], str, int]:
     errors = validate_mod_dir_python(mod_dir)
     for path in sorted(mod_dir.rglob("*")):
         if path.is_symlink():
@@ -463,14 +492,36 @@ def _pack_mod_dir(mod_dir: Path, out_zip: Path) -> tuple[dict[str, object], str,
     mod_id = str(manifest["id"])
     out_zip = out_zip.resolve()
     out_zip.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for path in sorted(mod_dir.rglob("*")):
-            if path.is_file():
-                rel = f"{mod_id}/{path.relative_to(mod_dir).as_posix()}"
-                zi = zipfile.ZipInfo(rel, date_time=DETERMINISTIC_ZIP_TIME)
+    if "distribution" in manifest and out_zip.is_relative_to(mod_dir.resolve()):
+        raise ValueError("place the output archive outside the project")
+    contents = None
+    if "distribution" in manifest:
+        if gothic_mod_schemas.is_base_cache_dir(mod_dir, gothic_mod_schemas.load_schema_index()):
+            raise ValueError(f"{mod_id}: cannot distribute a local base cache")
+        import gothic_mod_prepared
+
+        try:
+            contents = gothic_mod_prepared.build(mod_dir, manifest, converter)
+        except (KeyError, ValueError, OSError, TypeError, AttributeError) as exc:
+            raise ValueError(f"{mod_id}: {exc}") from exc
+    elif "prepared" in manifest:
+        raise ValueError(f"{mod_id}: use launcher export for an installed generation")
+    paths = sorted(contents) if contents is not None else sorted(
+        p.relative_to(mod_dir).as_posix() for p in mod_dir.rglob("*") if p.is_file() and p.resolve() != out_zip
+    )
+    with tempfile.TemporaryDirectory(dir=out_zip.parent) as tmp:
+        staged = Path(tmp) / "package.gmod"
+        with zipfile.ZipFile(staged, "w") as zf:
+            for path in paths:
+                zi = zipfile.ZipInfo(f"{mod_id}/{path}", date_time=DETERMINISTIC_ZIP_TIME)
                 zi.compress_type = zipfile.ZIP_DEFLATED
+                if contents is not None and path.endswith((".jsk", ".dds")):
+                    zi.compress_type = zipfile.ZIP_STORED
                 zi.external_attr = 0o644 << 16
-                zf.writestr(zi, path.read_bytes())
+                zf.writestr(zi, contents[path] if contents is not None else (mod_dir / path).read_bytes())
+        if contents is not None:
+            verify_gmod_archive(staged)
+        os.replace(staged, out_zip)
     raw = out_zip.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     return manifest, digest, len(raw)
@@ -543,6 +594,10 @@ def verify_gmod_archive(archive_path: Path, expected_sha256: str | None = None) 
                 raise ValueError("\n".join(errors).replace(str(root), str(archive_path)))
 
             manifest = json.loads((root / "mod.json").read_text(encoding="utf-8"))
+            if "prepared" in manifest or "distribution" in manifest:
+                prepared.validate_prepared(manifest, {
+                    rel.relative_to(manifest_rel.parent).as_posix(): zf.read(info) for info, rel in files
+                })
             mod_id = manifest["id"]
             version = manifest["version"]
 
@@ -564,14 +619,35 @@ def verify_gmod_archive(archive_path: Path, expected_sha256: str | None = None) 
 
 def cmd_pack(args: argparse.Namespace) -> int:
     mod_dir = Path(args.mod_dir).resolve()
+    start = time.monotonic()
     try:
-        manifest, digest, _size = _pack_mod_dir(mod_dir, Path(args.out_zip))
-    except ValueError as exc:
+        manifest, digest, size = _pack_mod_dir(mod_dir, Path(args.out_zip), args.converter)
+    except (ValueError, OSError) as exc:
         for line in str(exc).splitlines():
             print(f"ERROR: {line}", file=sys.stderr)
         return 1
     out_zip = Path(args.out_zip).resolve()
     print(f"Packed {manifest['id']}@{manifest['version']} -> {out_zip} (sha256={digest})")
+    if "prepared" in manifest:
+        index = manifest["prepared"]
+        files = index["files"]
+        excluded = sorted(p.relative_to(mod_dir).as_posix() for p in mod_dir.rglob("*")
+                          if p.is_file() and p.name != "mod.json" and p.relative_to(mod_dir).as_posix() not in files)
+        print(json.dumps({
+            "profile": index["profile"], "dependencies": manifest.get("dependencies", {}),
+            "models": index["models"], "files": {p: v["size"] for p, v in files.items()},
+            "excluded": excluded, "archive_bytes": size, "build_ms": round((time.monotonic() - start) * 1000),
+        }, sort_keys=True))
+    return 0
+
+
+def cmd_install(args: argparse.Namespace) -> int:
+    try:
+        package = mods.install_archive(Path(args.archive), Path(args.mods_dir).resolve(), expected_sha256=args.sha256)
+    except (mods.ModError, OSError, ValueError, zipfile.BadZipFile) as exc:
+        print(f"ERROR: {args.archive}: {exc}", file=sys.stderr)
+        return 1
+    print(f"Installed {package.id}@{package.version} -> {package.path}")
     return 0
 
 
@@ -695,7 +771,7 @@ def cmd_pack_catalog(args: argparse.Namespace) -> int:
                 continue
             version = str(raw_manifest.get("version", "0.0.0")).strip()
             filename = f"{mod_id}-{version}.gmod"
-            manifest, digest, size_bytes = _pack_mod_dir(mod_dir, out_dir / filename)
+            manifest, digest, size_bytes = _pack_mod_dir(mod_dir, out_dir / filename, args.converter)
         except Exception as exc:
             print(f"ERROR: {mod_dir.name}: {exc}", file=sys.stderr)
             return 1
@@ -888,7 +964,14 @@ def main(argv: list[str] | None = None) -> int:
     p_pack = sub.add_parser("pack", help="Package a mod directory into a deterministic .gmod/.zip archive")
     p_pack.add_argument("mod_dir", help="Single mod directory containing mod.json")
     p_pack.add_argument("out_zip", help="Output .gmod/.zip path")
+    p_pack.add_argument("--converter", default="content-convert", help="Engine content-convert executable")
     p_pack.set_defaults(func=cmd_pack)
+
+    p_install = sub.add_parser("install", help="Validate and install a package with the launcher")
+    p_install.add_argument("archive")
+    p_install.add_argument("mods_dir")
+    p_install.add_argument("--sha256", help="Expected archive digest")
+    p_install.set_defaults(func=cmd_install)
 
     p_ver = sub.add_parser("verify", help="Validate a .gmod/.zip archive offline and verify optional SHA-256")
     p_ver.add_argument("archive", help="Path to .gmod or .zip file")
@@ -907,6 +990,7 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="Additional community catalog.json to validate and merge (repeatable)",
     )
+    p_cat.add_argument("--converter", default="content-convert", help="Engine content-convert executable")
     p_cat.set_defaults(func=cmd_pack_catalog)
 
     p_vcat = sub.add_parser("validate-catalog", help="Validate a catalog.json / community-catalog.json file")

@@ -20,6 +20,7 @@
 //   3. Optional G2 overlay mode (`--g2 <gothic_or_base_dir>`):
 //      - Preserves `ORIGINAL_HI.tga` empty font contract in G2 mode.
 //      - Verifies G2 BaseStore + mod overlay overrides SFX/music/VFX/camera/FightAi/font/video/anim cleanly.
+//   4. Installed game (`--prepared-scene MODS ENGINE_CORE FRAMES MATERIAL`): standalone session and GPU bindings.
 
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
 #include "miniz.h"
@@ -33,25 +34,34 @@
 #include "game/definitions/particlesdefinitions.h"
 #include "game/definitions/sounddefinitions.h"
 #include "game/definitions/visualfxdefinitions.h"
+#include "game/gamesession.h"
 #include "gamemusic.h"
 #include "gothic.h"
 #include "gothicglb.h"
 #include "graphics/mesh/animation.h"
 #include "graphics/mesh/animretarget.h"
+#include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/pfx/particlefx.h"
 #include "graphics/visualfx.h"
 #include "modeldata.h"
 #include "modkit/modgamerules.h"
+#include "modkit/worldadapter.h"
 #include "resources.h"
 #include "sha256.h"
 #include "sound/soundfx.h"
 #include <Tempest/SoundDevice>
 #include "utils/gthfont.h"
 #include "videodata.h"
+#include "world/objects/npc.h"
 
 #include <Tempest/Log>
 #include <Tempest/Sound>
+#ifdef __APPLE__
+#include <Tempest/MetalApi>
+#else
+#include <Tempest/VulkanApi>
+#endif
 
 #if defined(__GNUC__)
 #pragma GCC diagnostic push
@@ -3056,9 +3066,82 @@ void testG2OverlayMode(const fs::path& repoRoot, const fs::path& tmpRoot, const 
     }
   }
 
+void testPreparedScene(const char* mods, const char* core, unsigned long frames, std::string_view material) {
+  if(!fs::is_regular_file(fs::path(core) / "fonts/engine_font.json"))
+    throw std::runtime_error("Missing engine-core font manifest");
+  const char* argv[] = {"gothic-modkit-assets-contract", "--game", "sample_game", "--mods", mods,
+                        "--engine-core", core, "-nomenu", "-nointro"};
+  CommandLine cmd(int(std::size(argv)), argv);
+  CHECK(cmd.isStandaloneGame() && cmd.rootPath().empty());
+  std::vector<fs::path> layers;
+  {
+    Resources resources;
+    Gothic gothic;
+    gothic.setupGlobalScripts();
+    CHECK(Resources::baseDir().empty() && Resources::contentDir().empty());
+    const auto game = fs::path(mods) / "sample_game";
+    std::string generation;
+    std::ifstream(game / "current") >> generation;
+    CHECK(generation.size() == 32 && fs::equivalent(gothic.standaloneGameDir(), game / generation));
+    CHECK(Resources::hasWorld("meadow.zen"));
+    GameSession session("meadow.zen", gothic.createStandaloneRules());
+    CHECK(session.world() && session.player());
+    if(!session.world() || !session.player())
+      return;
+    auto& host = session.modHost();
+    CHECK(host.activeGameId() == "sample_game");
+    modkit::RealWorldAdapter world(*session.world());
+    host.clearLogs();
+    host.emitEvent(world, {"sample_game:probe", {}});
+    const auto& logs = host.logs();
+    CHECK(std::find(logs.begin(), logs.end(), "[info:sample_game] HERO.GLB") != logs.end());
+
+    const auto* skeleton = Resources::loadSkeleton("HERO.GLB");
+    CHECK(skeleton && session.player()->visualSkeleton() == skeleton);
+    const auto* run = skeleton ? skeleton->sequence("S_RUN") : nullptr;
+    CHECK(run && run->data && run->data->numFrames == frames && !run->data->samples.empty());
+    layers = Resources::extraContentDirs();
+  }
+
+  // Headless sessions do not allocate textures. Bind the installed layers on a real device as well.
+#ifdef __APPLE__
+  Tempest::MetalApi api;
+#else
+  Tempest::VulkanApi api;
+#endif
+  Tempest::Device device(api);
+  Resources resources(device, Resources::Audio::Off);
+  Resources::setExtraContentDirs(std::move(layers));
+  const auto* mesh = Resources::loadMesh("HERO.GLB");
+  CHECK(mesh && mesh->skined.size() == 1 && mesh->skined.front().sub.size() == 1);
+  if(!mesh || mesh->skined.empty() || mesh->skined.front().sub.empty())
+    return;
+  const auto& part = mesh->skined.front().sub.front();
+  CHECK(part.texName == material);
+  const auto maps = Resources::loadMaterialMaps(part.texName);
+  CHECK(maps.hasAlbedo && maps.albedo && maps.albedo == part.material.tex);
+  CHECK(maps.albedo && maps.albedo->w() == 4 && maps.albedo->h() == 4 &&
+        maps.albedo->format() == Tempest::TextureFormat::DXT1);
+  if(failCount == 0)
+    std::cout << "PASS: sample_game meadow.zen player=HERO.GLB Luau=sample_game:probe S_RUN=" << frames
+              << " material=" << part.texName << " albedo=DXT1/4x4\n";
+  }
+
 } // namespace
 
 int main(int argc, char** argv) {
+  if(argc > 1 && std::string_view(argv[1]) == "--prepared-scene") {
+    try {
+      if(argc != 6)
+        throw std::runtime_error("Expected --prepared-scene MODS ENGINE_CORE FRAMES MATERIAL");
+      testPreparedScene(argv[2], argv[3], std::stoul(argv[4]), argv[5]);
+      return failCount == 0 ? 0 : 1;
+      }
+    catch(const std::exception& e) {
+      std::cerr << "Prepared scene failed: " << e.what() << '\n';
+      return 1;
+      }
+    }
   fs::path g2Path;
   bool g2Only = false;
   for(int i = 1; i + 1 < argc; ++i) {

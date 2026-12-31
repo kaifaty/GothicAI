@@ -538,6 +538,8 @@ python3 scripts/gothic_mod.py check ./mods_work
 python3 scripts/gothic_mod.py build-world ./valley.glb \
   --out ./my_game/content/worlds/VALLEY --worlds-json ./my_game/data/worlds.json --mod-id my_game
 
+# For prepared standalone models add distribution to mod.json. See docs/modding.md#prepared-game-and-mod-packages.
+# Pass --converter /path/to/content-convert to pack. Install with gothic_mod.py install ARCHIVE MODS_DIR.
 # Deterministic .gmod packaging & verification
 python3 scripts/gothic_mod.py pack ./mods_work/my_mod ./dist/my_mod-1.0.0.gmod
 python3 scripts/gothic_mod.py verify ./dist/my_mod-1.0.0.gmod
