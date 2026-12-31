@@ -294,3 +294,41 @@ by keeping K's cached class and replacing only its depth with M's
 readSampleZ. In a second control keep M's class and read its depth with
 the same explicit texel coordinate as K. If the first matches M and the
 second matches K, isolate sampling before changing storage or tolerances.
+
+## Depth sampling and cached surface class (#3372)
+
+Changing only how the shader reads depth reproduced all 879 differing
+pixels from #3415. Keeping hardware nearest depth and switching to the
+cached class gave exact RGB parity with M across all 8,294,400 pixels.
+The [per-shot counts](depth-game.csv) cover one diagnostic game launch
+on Windows with an RTX 3080 at 1280×720. There was no timing run.
+
+| Layer | Surface class | Depth lookup | Pixels different from M | Pixels different from K |
+|---|---|---|---:|---:|
+| 3 (M) | Full hint | Hardware nearest, R32F | 0 | 879 |
+| 1 | Full hint | Integer fetch, R32F | 879 | 0 |
+| 2 | Cached flag | Hardware nearest, R32F | 0 | 879 |
+| 4 (K) | Cached flag | Integer fetch, packed R32U | 879 | 0 |
+
+All layers use the same manual coordinate for the class of a sampled
+surface. Layers 1 and 3 read the same R32F depth texture. Their difference
+isolates the effect of replacing nearest sampling with an explicit texel
+address. The two integer variants agree even with different storage.
+A boundary rounding difference is plausible, but these captures do not
+record the hardware texel address or establish which depth is more accurate.
+
+Start with the paired K build on `d429b1bf0` above and apply
+[depth-study.patch](depth-study.patch) after cache-study.patch. Repeat the
+same nine game shots as depthD-game-gi. Keep cacheD-game-gi from #3415.
+Run [depth_compare.py](depth_compare.py) with the earlier readers in their
+parent directory. It checks shot names and frame clocks. Pair columns count
+pixels with any unequal linear RGB component. M_K_previous counts old
+differences and same_locations counts their intersection with the new
+differences in each shot. M_K_peak is the largest absolute channel delta.
+M_C checks that the selective AO still changes the baseline.
+
+Keep layer 2 as the reference for cached classification. It uses two depth
+resources in the diagnostic build. For the next single-pass candidate,
+test nearest sampling of the packed depth while retaining the explicit
+class coordinate. Check parity with layer 2 in the room and game before
+comparing cost against A, C and M on a matched revision.
