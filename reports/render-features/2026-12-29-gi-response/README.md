@@ -448,3 +448,90 @@ two C controls and aligning frames to the lighting change. Check whether
 the high depth and wait times still coincide. Compare entry and interior
 in the same captures. This series contains only one run each of A, M
 and P. It does not replace the visual acceptance checks.
+
+## Reversed packed cost order (#3372)
+
+A second exclusive reservation reused the C, P and M executables from
+the previous study, in order C3, P2, M2, C4. All four 1920×1080 routes
+covered 546.176 m in 27.317–27.323 seconds. A was not rerun. Use its
+earlier comparison only within the first reservation.
+
+Run [reverse_perf.py](reverse_perf.py) with scripts on PYTHONPATH and
+the four profile files per run as above. Keep costC-1, costM-1, costP-1
+and costC-2, then add costC-3, costP-2, costM-2 and costC-4. The reader
+checks executable paths across reservations. The [second series](reverse-perf.csv)
+uses the same median of seven segment differences in milliseconds.
+
+| Metric | P − C | P − M | Above C spread |
+|---|---:|---:|---:|
+| GPU p50 | +0.0412 | −0.0180 | 3/7 |
+| GPU p95 | +0.0380 | −0.0086 | 1/7 |
+| Submission interval p50 | +0.0314 | −0.0133 | 4/7 |
+| Submission interval p95 | −0.0565 | −0.0549 | 1/7 |
+| SSAO p50 | −0.0020 | −0.0328 | 2/7 |
+| SSAO-depth p50 | +0.0092 | +0.0092 | 4/7 |
+| Async-wait p50 | +0.0305 | +0.0113 | 1/7 |
+
+P beat M on GPU p50 in five segments. In both orders, P reduced SSAO
+p50 and increased SSAO-depth p50 versus M in all seven segments. The
+overall GPU p50 advantage over C did not repeat. Entry remained above
+the C spread (+0.0172 ms versus mean C). Interior was within it
+(+0.0168 ms). Forest still beat M by 0.0320 ms but exceeded C by
+0.0579 ms. Market also exceeded C's spread at both GPU percentiles.
+
+### Relight timing
+
+Frame zero contains the time command. Its single bench zone lasted
+31.5–33.6 ms across the eight captures. Separate that frame, then group
+valid submissions by CPU begin time relative to its bench_last_ns.
+The intervals [0, 320), [320, 1900) and [1900, end) in ms approximate
+the earlier groups of slow frames. They do not measure display latency
+or the instant at which the GPU applied the new lighting.
+
+| Run | Early GPU median (ms) | Early frames above both cutoffs | Middle above both | Late frames at or above GPU p95 |
+|---|---:|---:|---:|---:|
+| C1 | 7.701 | 0/33 | 0 | 8 |
+| M1 | 7.838 | 0/34 | 0 | 0 |
+| P1 | 7.858 | 25/33 | 0 | 5 |
+| C2 | 7.747 | 0/34 | 0 | 0 |
+| C3 | 7.836 | 0/33 | 0 | 0 |
+| P2 | 7.842 | 0/34 | 0 | 0 |
+| M2 | 7.755 | 0/33 | 0 | 0 |
+| C4 | 7.892 | 9/33 | 5 | 0 |
+
+P1 also crossed both cutoffs in frame zero. P2 never crossed both,
+yet relight GPU p95 still exceeded M by 0.0984 ms (previously 0.1015).
+Against C the delta fell from +0.1795 to +0.0312 ms, within the second
+C spread of 0.0618 ms. P2's submission interval p95 was 0.0565 ms
+below mean C. The joint spikes are neither unique to P nor required
+for the observed difference versus M. Reversing order once cannot
+separate ordering effects from variation between reservations.
+
+### Early queue overlap
+
+The first 320 ms after the bench zone show a more consistent difference.
+These are separate medians in ms. Overlap is the intersection of recorded
+graphics and async work excluding wait markers, as in perf_report.py.
+For each early attempt in frameprofile.csv.gpu.csv, subtract the begin_ns
+of SSAO-depth from that of Async-wait before taking the median window.
+Both GPU timestamps are relative to the frame. Do not sum medians.
+
+| Run | Async duration | Overlap | Async-wait | Window |
+|---|---:|---:|---:|---:|
+| M1 | 1.959 | 1.315 | 0.701 | 1.320 |
+| P1 | 1.974 | 1.203 | 0.820 | 1.210 |
+| P2 | 1.891 | 1.346 | 0.525 | 1.352 |
+| M2 | 1.874 | 1.521 | 0.423 | 1.528 |
+
+Compared with M, P started SSAO-depth 0.028 and 0.035 ms later and
+reached Async-wait 0.058 and 0.143 ms earlier by median marker start.
+The shorter window coincided with less overlap. It does not show that
+moving either marker would improve frame time. Even C3 and C4 differed
+by 0.221 ms in median overlap.
+
+Keep P and the original C reference. Next isolate the dependency on
+surfaceHints in the packed depth pass. Check when the diffuse buffer
+is ready relative to the async launch and which graphics work can
+safely overlap it. Preserve nearest depth and explicit class addressing.
+Check early overlap, whole-frame cost and pixel parity before adopting
+a scheduling change. The remaining quality gates still apply.

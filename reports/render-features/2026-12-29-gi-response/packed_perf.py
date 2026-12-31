@@ -7,7 +7,7 @@ from statistics import median
 from mask_perf import segments, summarize
 
 
-def read(name):
+def profile(name):
     meta = json.loads((Path(name)/'run_meta.json').read_text(encoding='utf-8-sig'))
     if (meta['exit_code'] or not meta['bench_done'] or not meta['drawable_verified']
             or set(meta['drawable_history']) != {'1920x1080'} or meta['final_drawable'] != '1920x1080'
@@ -16,6 +16,11 @@ def read(name):
     views = list(segments(name))
     results = summarize(views)
     frames, = (valid for view, _, valid in views if view == 'relight')
+    return meta['exe_path'], results, frames
+
+
+def read(name):
+    path, results, frames = profile(name)
     tail = [f for f in frames if f['gpu_ms'] >= results['relight', 'gpu', 95]]
     for label, group in [('all', frames), ('tail', tail)]:
         depth = [f['gpu_passes']['SSAO-depth'] for f in group]
@@ -23,7 +28,7 @@ def read(name):
         print(name, label, len(group), median(depth), median(wait),
               sum(d > .1 for d in depth), sum(w > .7 for w in wait),
               sum(d > .1 and w > .7 for d, w in zip(depth, wait)))
-    return meta['exe_path'], results
+    return path, results
 
 
 if __name__ == '__main__':
