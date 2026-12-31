@@ -150,6 +150,7 @@ void grassHintPixels(Tempest::Device& device, const Fixture& fixture) {
       enc.setBinding(6,white);
       enc.setBinding(12,orm,nearest);
       enc.setBinding(13,mask,nearest);
+      enc.setBinding(14,black,nearest); // cloud weather
       enc.setPushData(&directPush,sizeof(directPush));
       enc.draw(nullptr,0,3);
     }
@@ -232,9 +233,9 @@ void grassHintPixels(Tempest::Device& device, const Fixture& fixture) {
     uint32_t pack;
     uint32_t kind;
     };
-  // Facing pi/2 (low byte 64) puts sideV along -X (zero Z tilt, stays inside clip z in [0,1]);
-  // gxz = (0, -0.30) gives outNormal ~ (0, 0.85, -0.53), so dot(geomNormal, normal) ~ 0.53 (in [0.3, 0.8]).
-  const uint32_t blade[4] = {0u, 200u << 16, (90u << 24) | (128u << 16) | 64u, 0u};
+  // Use a tall blade with a tilted ground normal (gxz = 0, -0.30). Sample near its
+  // broad base so rosette displacement and tip bending leave the centre covered.
+  const uint32_t blade[4] = {0u, (2u << 24) | (200u << 16), (90u << 24) | (128u << 16) | 64u, 0u};
   std::array<uint32_t,32> spans{};
   for(size_t i=0;i<16;++i) {
     spans[2*i+0] = 1u;
@@ -242,7 +243,7 @@ void grassHintPixels(Tempest::Device& device, const Fixture& fixture) {
     }
   const auto bladeBuf = device.ssbo(blade,sizeof(blade));
   const auto spanBuf  = device.ssbo(spans.data(),spans.size()*sizeof(uint32_t));
-  const GrassPush grassPush{{0.f,-25.f,0.f,0.f},0.f,0.6f,0u,1u,{40.f,0.f,10000.f,20000.f},0.f,1u,0u};
+  const GrassPush grassPush{{0.f,-8.f,0.f,0.f},0.f,0.6f,0u,1u,{80.f,0.f,10000.f,20000.f},0.f,1u,0u};
   {
     auto cmd = device.commandBuffer();
     {
@@ -256,6 +257,11 @@ void grassHintPixels(Tempest::Device& device, const Fixture& fixture) {
       enc.setBinding(2,white,nearest);
       enc.setBinding(3,white,nearest);
       enc.setBinding(4,spanBuf);
+      // The blade has no environmental field, bending history or blade atlas.
+      for(auto slot : {6u,7u,8u})
+        enc.setBinding(slot,black,nearest);
+      for(auto slot : {9u,10u,11u})
+        enc.setBinding(slot,white,nearest);
       enc.setPushData(&grassPush,sizeof(grassPush));
       enc.draw(nullptr,0,3,0,1);
     }

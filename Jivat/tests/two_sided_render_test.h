@@ -87,7 +87,7 @@ void twoSidedPixels(Tempest::Device& device, Shaders& shaders, std::array<Materi
       enc.setBinding(6,albedo);
       enc.setBinding(7,Sampler::nearest());
       enc.setBinding(21,instances);
-      for(auto slot : {15u,16u,23u,24u,25u})
+      for(auto slot : {15u,16u,23u,24u,25u,28u,29u})
         enc.setBinding(slot,albedo);
       for(uint32_t i=0; i<3; ++i) {
         enc.setPipeline(*shaders.materialPipeline(materials[i],DrawCommands::Static,pass,false));
