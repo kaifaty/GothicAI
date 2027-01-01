@@ -60,6 +60,7 @@ class VAllocator {
       bool     dedicated;
       bool     dedicatedRq;
       uint32_t pageSize = 0;
+      bool     oldestFirst = false;
       };
 
   public:

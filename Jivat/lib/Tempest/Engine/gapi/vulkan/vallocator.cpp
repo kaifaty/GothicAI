@@ -305,6 +305,10 @@ VBuffer VAllocator::alloc(const void *mem, size_t size, MemUsage usage, BufferHe
     const bool smallUpload = bufHeap==BufferHeap::Upload &&
                              (usage==MemUsage::Transfer || (props[i] & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)!=0);
     memRq.pageSize = (bufHeap==BufferHeap::Readback || smallUpload) ? SmallBufferPageSize : 0;
+    // Only device buffers with a separate memory type from mapped buffers
+    // and a separate allocation group from optimal images.
+    memRq.oldestFirst = bufHeap==BufferHeap::Device && !memId.hostVisible &&
+                        provider.device->props.bufferImageGranularity>1;
     ret.page = allocMemory(memRq,memId.heapId,memId.typeId,memId.hostVisible);
     if(!ret.page.page)
       continue;
@@ -669,9 +673,9 @@ VAllocator::Allocation VAllocator::allocMemory(const VAllocator::MemRequirements
   if(memRq.dedicated) {
     ret = allocator.dedicatedAlloc(memRq.size,align,heapId,typeId,hostVisible);
     if(!ret.page && !memRq.dedicatedRq)
-      ret = allocator.alloc(memRq.size,align,heapId,typeId,hostVisible,memRq.pageSize);
+      ret = allocator.alloc(memRq.size,align,heapId,typeId,hostVisible,memRq.pageSize,memRq.oldestFirst);
     } else {
-    ret = allocator.alloc(memRq.size,align,heapId,typeId,hostVisible,memRq.pageSize);
+    ret = allocator.alloc(memRq.size,align,heapId,typeId,hostVisible,memRq.pageSize,memRq.oldestFirst);
     }
   return ret;
   }

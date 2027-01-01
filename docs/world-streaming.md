@@ -74,7 +74,7 @@ Status: step 1 (streaming one `NEWWORLD` over pieces 64 m) started 2026-10-30. [
 
 - **Shared coordinates.** [WorldRegions](../Jivat/common/worldbase.h) places the Valley of Mines south of Khorinis. `toggle chunks` shows their grid next to the active world's residency map. The overlay and `world-check <ZEN> regions` request the index on demand. Gameplay and saves use the starting map’s coordinate frame. See [regional stage 1](../reports/engine/2026-10-seamless-world/README.md#regional-stage-1).
 
-- **Vulkan startup memory.** [VAllocator](../Jivat/lib/Tempest/Engine/gapi/vulkan/vallocator.cpp) starts shared pages at 1 MiB for readbacks, transfer-only uploads such as texture staging, and the preferred upload path to host-visible device-local memory. Larger requests still fit in one allocation. Dedicated buffers and the images themselves keep their existing sizing rules. This is automatic on Vulkan. Compare `JIVAT_LOADPROBE=1` at the first frame and after warm-up with OS memory samples. The Vulkan counter includes memory visible to the CPU and cannot be added to process memory.
+- **Vulkan startup memory.** [VAllocator](../Jivat/lib/Tempest/Engine/gapi/vulkan/vallocator.cpp) starts shared pages at 1 MiB for readbacks, transfer-only uploads such as texture staging, and the preferred upload path to host-visible device-local memory. Larger requests still fit in one allocation. Dedicated buffers and the images themselves keep their existing sizing rules. Device buffers on non-host-visible memory with separate image and buffer groups fill older pages first to preserve contiguous space for landscape uploads. Shared groups retain their original order. This is automatic on Vulkan. Compare `JIVAT_LOADPROBE=1` at the first frame and after warm-up with OS memory samples. The Vulkan counter includes memory visible to the CPU and cannot be added to process memory.
 
 - **Ground checks during teleportation.** [FootIk](../Jivat/common/graphics/mesh/footik.cpp) checks coverage before casting vertical rays for a pose. An uncovered ankle defers ground correction until the next pose. An uncovered toe or stance point skips only the corresponding adjustment. This also applies when NPC animation catches up after the physics window moves. During the camera transition, `World::updateLandscape` skips wake effects for actors outside the prepared physics window. Synchronous collision queries still require coverage.
 
@@ -309,6 +309,10 @@ Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
 ## Plan and log
+
+### Vulkan buffer placement (2027-01-01)
+
+Four Khorinis traces opened a fourth 128 MiB page despite 40–53 MiB free across three pages. The triggering requests came from landscape vertices or visible clusters. Replaying the same lifetimes oldest first fit in three pages. Check placement with `gothic-taa-test` and compare load probes, process CPU and frame tails on both walking and forced travel routes.
 
 2027-01-01 — [S7](https://github.com/kaifaty/GothicAI/issues/3230) separates player crossings from page residency. Network notification routing and party policy remain outside these events.
 

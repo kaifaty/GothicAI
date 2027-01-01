@@ -2654,6 +2654,17 @@ void keptImagePages() {
     };
   using Pages = Tempest::Detail::DeviceAllocator<Driver>;
 
+  {
+    Driver driver;
+    Pages pages(driver);
+    const auto first  = pages.alloc(96, 1, 0, 0, false, 128, true);
+    const auto second = pages.alloc(64, 1, 0, 0, false, 128, true);
+    const auto small  = pages.alloc(32, 1, 0, 0, false, 128, true);
+    const auto large  = pages.alloc(64, 1, 0, 0, false, 128, true);
+    require(small.page==first.page && large.page==second.page && driver.allocs==2,
+            "oldest first keeps the newest buffer page available for a large request");
+    }
+
   // bytes per pixel of the main targets and of the half-size ones, at 2560x1440
   const size_t full[] = {4,4,4,4,4,4,4,4,4,2,8,8,8,8,8,8,1,1,4,4,4,4,4};
   const size_t half[] = {1,4,8,8,8,4,4,8,8};
