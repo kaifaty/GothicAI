@@ -67,3 +67,5 @@ Payload decoding, embedded references, game semantics and reproducible regenerat
 The [routine point diagnostics](mapping.md#routine-points) in #2919 distinguish repeated template values from counter mismatches. Rebuild older reports before running `verify` with this version.
 
 The [legacy world follow-up](../../docs/asset-migration-converter.md#legacy-world-follow-up) in #2919 recovers placements in ten members and distinguishes header-only and unfinished dynamic layers.
+
+The [NPC template comparison](../../docs/asset-migration-converter.md#npc-template-comparison) in #2919 checks stored points against each NPC's creator without changing navigation links.

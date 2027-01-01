@@ -319,7 +319,81 @@ def open_catalog(output, validate):
     return sqlite3.connect((root / "catalog.sqlite").resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
 
 
-def routine_points(db):
+def _creator(key, headers, duplicates):
+    """Follow explicit template references without substituting a helper or a name match."""
+    if not key:
+        return "no_creator", None
+    seen = set()
+    while key:
+        if key in seen:
+            return "cycle", None
+        seen.add(key)
+        if ("template", key) in duplicates:
+            return "duplicate", None
+        header = headers.get(key)
+        if not header:
+            return "missing", None
+        if header["deleted"]:
+            return "deleted", None
+        if header["helper"]:
+            return "helper", None
+        key = header["creator"]
+    if "gCNPC_PS" not in header["classes"] or "gCNavigation_PS" not in header["classes"]:
+        return "no_npc_navigation", None
+    return ("direct" if len(seen) == 1 else "linked"), header
+
+
+def _compare_point(owner, template, slots, role, index, guid):
+    if template is None:
+        return "unavailable"
+    if index is None:
+        # A start point is separate from the corresponding named list entry.
+        name = owner.get("properties", {}).get("Routine")
+        if not name or name != template.get("properties", {}).get("Routine"):
+            return "unmatched_routine"
+    else:
+        names = owner.get("routines", [])
+        other = template.get("routines", [])
+        if index >= len(names) or not names[index] or names[index] not in other:
+            return "unmatched_routine"
+        name = names[index]
+        if names.count(name) != 1 or other.count(name) != 1:
+            return "ambiguous_routine"
+        index = other.index(name)
+    values = slots.get((template["guid"], role, index), ())
+    if not values:
+        return "missing_point"
+    if len(values) != 1:
+        return "ambiguous_point"
+    if values[0] == guid:
+        return "same"
+    return "counter_mismatch" if values[0][:32] == guid[:32] else "different"
+
+
+def _npc_templates(sources, duplicates, placements, slots, frequent):
+    owners, resolved, unresolved = Counter(), Counter(), Counter()
+    top_three = Counter()
+    for key, points in placements.items():
+        owner = sources["placement"][key]
+        if "gCNPC_PS" not in owner["classes"]:
+            continue
+        if ("placement", key) in duplicates:
+            status, template = "duplicate", None
+        else:
+            status, template = _creator(owner["creator"], sources["template"], duplicates)
+        owners[status] += 1
+        for role, index, guid, found in points:
+            result = _compare_point(owner, template, slots, role, index, guid)
+            if found:
+                resolved[result] += 1
+            else:
+                unresolved[result] += 1
+                if guid in frequent:
+                    top_three[result] += 1
+    return dict(owners=owners, resolved=resolved, unresolved=unresolved, top_three=top_three)
+
+
+def routine_points(db, sources):
     """Explain navigation misses without changing the source links."""
     rows = db.execute("""
         SELECT l.category,l.key,l.relation,l.destination,l.target,t.key
@@ -330,13 +404,23 @@ def routine_points(db):
     starts = {}
     defaults = set()
     missing = []
+    placements = defaultdict(list)
+    slots = defaultdict(list)
     for kind, owner, relation, guid, target, resolved in rows:
         match = re.fullmatch(r"gCNavigation_PS\.(Working|Relaxing|Sleeping)Point(s)?(?:\[(\d+)\])?", relation)
         if not match:
             continue
+        # bind() labels both template and placement collisions as ambiguous.
+        # A local template proxy must never supply a world routine point.
+        if target == "ambiguous" and [relation, "placement", guid] not in sources[kind][owner]["references"]:
+            continue
         role, plural, index = match.groups()
+        index = int(index or 0) if plural else None
         if kind == "template":
             defaults.add((role, guid))
+            slots[owner, role, index].append(guid)
+        else:
+            placements[owner].append((role, index, guid, bool(resolved)))
         if resolved:
             counts[kind]["exact"] += 1
             if not plural:
@@ -344,7 +428,7 @@ def routine_points(db):
         elif target == "ambiguous":
             counts[kind]["ambiguous"] += 1
         else:
-            missing.append((kind, owner, role, int(index or 0) if plural else None, guid))
+            missing.append((kind, owner, role, index, guid))
 
     # A bCPropertyID contains a 16-byte core and a 4-byte counter. Even a
     # unique core match does not establish identity. Keep both IDs intact.
@@ -367,16 +451,18 @@ def routine_points(db):
         start = starts.get((kind, owner, role))
         if index is not None and start and start[:32] == guid[:32]:
             # Only compare the array entry for the uniquely named start routine.
-            raw, = db.execute("SELECT fields FROM records WHERE category=? AND key=?", (kind, owner)).fetchone()
-            fields = json.loads(raw)
+            fields = sources[kind][owner]
             names = fields.get("routines", [])
             name = fields.get("properties", {}).get("Routine")
             if name and names.count(name) == 1 and names.index(name) == index:
                 counts[kind]["start_counter_mismatch"] += 1
                 continue
         counts[kind]["counter_mismatch"] += 1
-    return dict(**counts, distinct_missing_ids=len(frequencies),
-                top_three_occurrences=sum(n for _, n in frequencies.most_common(3)))
+    frequent = sorted(frequencies, key=lambda key: (-frequencies[key], key))[:3]
+    duplicates = set(db.execute("SELECT category,key FROM duplicates"))
+    return dict(**counts, npc_templates=_npc_templates(sources, duplicates, placements, slots, frequent),
+                distinct_missing_ids=len(frequencies),
+                top_three_occurrences=sum(frequencies[key] for key in frequent))
 
 
 def reread(output, validate):
@@ -394,6 +480,7 @@ def reread(output, validate):
                 del raw
             if stream.read(1):
                 raise ValueError("Unindexed member bytes")
+        sources = {"template": {}, "placement": {}}
         query = """SELECT r.category,r.source,r.fields,p.size FROM records r
                    LEFT JOIN payloads p ON p.path=r.source"""
         for kind, source, fields, size in db.execute(query):
@@ -404,6 +491,11 @@ def reread(output, validate):
                 start, end = value["span"]
                 if not 0 <= start < end <= size:
                     raise ValueError(f"Invalid entity span in {source}")
+                # Keep just the routing fields for the later link pass.
+                if kind == "template" or "gCNavigation_PS" in value["classes"]:
+                    sources[kind][value["guid"]] = {
+                        k: value[k] for k in ("guid", "creator", "helper", "deleted", "classes",
+                                              "routines", "properties", "references") if k in value}
             for label, amount in components(kind, value):
                 read[label] += amount
             read[kind] += 1
@@ -426,7 +518,7 @@ def reread(output, validate):
         # evidence below the report, never at the root of a loadable base.
         return dict(status="incomplete", fingerprint=digest(root / "manifest.json"),
                     game="gothic3", version=version, language=language, balance=bool(balance),
-                    categories=counts, cross_world_links=cross, routine_points=routine_points(db),
+                    categories=counts, cross_world_links=cross, routine_points=routine_points(db, sources),
                     unresolved=sum(missing.values()), unresolved_by_relation=missing, losses=total)
 
 

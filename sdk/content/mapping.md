@@ -131,6 +131,24 @@ illustrates how to pair each list entry with its name in `RoutineNames`.
 across both source categories, excluding ambiguous definitions. No counter
 is discarded or repaired. The audit never redirects a link by core alone.
 
+`npc_templates` compares each NPC placement with work, rest or sleep points
+to its own [creator template](https://github.com/georgeto/g3dit/blob/master/g3dit/src/main/java/de/george/g3dit/check/checks/CheckInvalidTemplateReferences.java#L29-L47).
+`owners` counts placements once. A direct match uses the full creator ID.
+A linked match follows explicit [template references](https://github.com/georgeto/g3dit/blob/master/LrentNode/src/main/java/de/george/lrentnode/template/TemplateEntity.java#L232-L280).
+Missing, deleted, helper, duplicate or cyclic records and templates without
+NPC navigation leave the comparison unavailable.
+
+`resolved` and `unresolved` count point occurrences by world lookup result.
+Compare starts only with starts of the same routine and role. Pair list
+entries by unique routine name and role, even if the order differs.
+`same` requires all 20 bytes. Here `counter_mismatch` compares the point to
+the template, while `different` means the cores differ. Unpaired or ambiguous
+names and missing or ambiguous points have separate counts.
+`top_three` restricts the unresolved NPC comparison to the three most frequent
+missing IDs across both categories, breaking ties by ascending full ID.
+These comparisons describe stored values. They cannot establish which point
+the game selects at runtime.
+
 ### Limitations
 
 The catalogue preserves source-space bytes. It does not convert an entire game to
