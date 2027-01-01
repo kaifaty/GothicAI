@@ -83,6 +83,38 @@ constexpr std::array<std::string_view, kExtraStateCount> kExtraStateNames = {
 constexpr size_t kTotalStateCount = kCombatStateNames.size() + kExtraStateCount;
 static_assert(size_t(RpgCombatFsmRuntime::StateKind::Count) == kTotalStateCount);
 
+constexpr uint64_t hashUpperAscii(std::string_view s) noexcept {
+  uint64_t h = 14695981039346656037ull;
+  for(const char ch : s) {
+    unsigned char c = static_cast<unsigned char>(ch);
+    if(c >= 'a' && c <= 'z')
+      c = static_cast<unsigned char>(c - ('a' - 'A'));
+    h ^= uint64_t(c);
+    h *= 1099511628211ull;
+    }
+  return h;
+  }
+
+struct CombatLookupSlot final {
+  std::string_view               name{};
+  RpgCombatFsmRuntime::StateKind kind = RpgCombatFsmRuntime::StateKind::Invalid;
+  };
+
+constexpr size_t kCombatLookupCap = 128; // power of 2; 34 entries -> 26.6% load
+constexpr auto kCombatLookupTable = []() constexpr {
+  std::array<CombatLookupSlot, kCombatLookupCap> tbl{};
+  for(size_t i = 0; i < kTotalStateCount; ++i) {
+    const std::string_view nm = (i < kCombatStateNames.size())
+                                  ? kCombatStateNames[i]
+                                  : kExtraStateNames[i - kCombatStateNames.size()];
+    size_t idx = size_t(hashUpperAscii(nm)) & (kCombatLookupCap - 1u);
+    while(!tbl[idx].name.empty())
+      idx = (idx + 1u) & (kCombatLookupCap - 1u);
+    tbl[idx] = {nm, static_cast<RpgCombatFsmRuntime::StateKind>(i)};
+    }
+  return tbl;
+  }();
+
 std::string_view combatStateNameAt(size_t i) noexcept {
   return (i < kCombatStateNames.size())
            ? kCombatStateNames[i]
@@ -165,11 +197,7 @@ void enablePerc(World& world, Npc& npc, PercType p, std::string_view fnName, con
     cb.enablePerc(npc, p, fnName);
     return;
     }
-  ScriptFn fn = world.rules().findFunction(fnName);
-  if(!fn.isValid())
-    fn = RpgPerceptionRuntime::findFunction(fnName);
-  if(fn.isValid())
-    npc.setPerceptionEnable(p, fn.ptr);
+  RpgPerceptionRuntime::enablePerceptionByName(world, npc, p, fnName);
   }
 
 ScriptFn findStateFn(World& world, std::string_view name) {
@@ -464,14 +492,20 @@ bool RpgCombatFsmRuntime::parsePhaseName(std::string_view name, StateKind& kind,
     parsedPhase = Phase::End;
     base.remove_suffix(4);
     }
-  for(size_t i = 0; i < kTotalStateCount; ++i) {
-    if(eqIgnoreCase(combatStateNameAt(i), base)) {
-      kind  = static_cast<StateKind>(i);
+  if(base.empty())
+    return false;
+  size_t idx = size_t(hashUpperAscii(base)) & (kCombatLookupCap - 1u);
+  for(;;) {
+    const auto& slot = kCombatLookupTable[idx];
+    if(slot.name.empty())
+      return false;
+    if(slot.name.size() == base.size() && eqIgnoreCase(slot.name, base)) {
+      kind  = slot.kind;
       phase = parsedPhase;
       return true;
       }
+    idx = (idx + 1u) & (kCombatLookupCap - 1u);
     }
-  return false;
   }
 
 ScriptFn RpgCombatFsmRuntime::findFunction(std::string_view name) noexcept {

@@ -294,6 +294,7 @@ void ModGameRules::initDefaults() {
   guildTable.rebuild(nullptr);
   routineTable.rebuild(nullptr, {}, true);
   rebuildStateTraits();
+  rebuildPerceptionFnCache();
 
   fNorm  = makeFocus(800.f,  300.f, 350.f, 60.f);
   fMelee = makeFocus(1000.f, 200.f, 250.f, 65.f);
@@ -349,7 +350,8 @@ void ModGameRules::initDefaults() {
     };
   routineCbTemplate.perceptionHelperNpc = [this](World& w, Npc& actor, std::string_view preset) {
     RpgPerceptionRuntime::applyPresetByName(w, actor, preset,
-                                            registry != nullptr ? &registry->rules() : nullptr);
+                                            registry != nullptr ? &registry->rules() : nullptr,
+                                            false, &perceptionFnTable());
     };
   routineCbTemplate.createItemNpc       = [](Npc& actor, int32_t itemId) {
     if(itemId > 0)
@@ -567,6 +569,7 @@ AiStateTraits ModGameRules::aiStateTraits(ScriptFn init) const {
 
 void ModGameRules::syncPatchCaches() {
   rebuildStateTraits();
+  rebuildPerceptionFnCache();
   stockDispatchCache.clear();
   npcTemplateCache.clear();
   itemTemplateCache.clear();

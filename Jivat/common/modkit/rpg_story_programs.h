@@ -83,7 +83,8 @@ class RpgStoryProgramRunner final {
                          std::vector<AmbientDialogSelector> ambient = {},
                          StoryBindings bindings = {});
 
-    bool isLoaded() const noexcept { return loaded; }
+    bool     isLoaded() const noexcept { return loaded; }
+    uint64_t catalogRevision() const noexcept { return catalogRev; }
 
     // World binding (falls back to GameHost::inst().activeWorld() when unbound).
     void   setWorld(World* w) noexcept { boundWorld = w; }
@@ -227,6 +228,7 @@ class RpgStoryProgramRunner final {
     ModGameRules&                                 rules;
     World*                                        boundWorld = nullptr;
     bool                                          loaded     = false;
+    uint64_t                                      catalogRev = 0;
     StockStoryPrograms::Catalog                   prepared;
     NativeBaseCatalog::Selection                  catalog;
     ScriptVars::State                             state;

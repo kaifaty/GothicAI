@@ -5,6 +5,7 @@
 #include "modkit/rpg_crime.h"
 #include "modkit/rpg_rules.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string_view>
@@ -106,6 +107,8 @@ class RpgPerceptionRuntime final {
       int32_t              currentDay = 0;
       };
 
+    using PerceptionFnTable = std::array<ScriptFn, size_t(PerceptionFn::Count)>;
+
     static ScriptFn         findFunction(std::string_view name) noexcept;
     static PerceptionFn     resolveFunction(std::string_view name) noexcept;
     static PerceptionFn     perceptionFn(ScriptFn fn) noexcept;
@@ -114,10 +117,16 @@ class RpgPerceptionRuntime final {
     static std::string_view functionName(PerceptionFn fn) noexcept;
 
     static void clearPerceptions(Npc& npc);
+    static void enablePerception(World& world, Npc& npc, PercType perc, PerceptionFn pfn,
+                                 const PerceptionFnTable* fnTable = nullptr);
+    static void enablePerceptionByName(World& world, Npc& npc, PercType perc, std::string_view fnName,
+                                       const PerceptionFnTable* fnTable = nullptr);
     static void applyPreset(World& world, Npc& npc, PerceptionPreset preset,
-                            const RulesDef* rules = nullptr, bool fastPoll = false);
+                            const RulesDef* rules = nullptr, bool fastPoll = false,
+                            const PerceptionFnTable* fnTable = nullptr);
     static void applyPresetByName(World& world, Npc& npc, std::string_view presetName,
-                                  const RulesDef* rules = nullptr, bool fastPoll = false);
+                                  const RulesDef* rules = nullptr, bool fastPoll = false,
+                                  const PerceptionFnTable* fnTable = nullptr);
 
     // Data-driven monster ecology predicates (reads RulesDef::guildEcology when provided).
     static bool isMonsterPrey(uint32_t predatorGuild, uint32_t preyGuild, const RulesDef* rules = nullptr) noexcept;

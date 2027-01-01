@@ -16,8 +16,46 @@ namespace modkit {
 
 namespace {
 
-constexpr int32_t kLoopContinue = 0;
-constexpr int32_t kLoopEnd      = 1;
+constexpr int32_t kLoopContinue   = 0;
+constexpr int32_t kLoopEnd        = 1;
+constexpr size_t  kStackFoldLimit = 128;
+
+std::string_view suffixAfterColon(std::string_view canonicalOrSymbol) noexcept {
+  const size_t colon = canonicalOrSymbol.find(':');
+  return (colon != std::string_view::npos) ? canonicalOrSymbol.substr(colon + 1) : canonicalOrSymbol;
+  }
+
+bool hasUpperAscii(std::string_view s) noexcept {
+  for(const char c : s) {
+    if(c >= 'A' && c <= 'Z')
+      return true;
+    }
+  return false;
+  }
+
+template<class Fn>
+auto withLowerAscii(std::string_view s, Fn&& fn) {
+  char buf[kStackFoldLimit];
+  if(s.size() <= kStackFoldLimit) {
+    for(size_t i = 0; i < s.size(); ++i)
+      buf[i] = GothicText::asciiLower(s[i]);
+    return fn(std::string_view(buf, s.size()));
+    }
+  const std::string heap = detail::toLowerAscii(s);
+  return fn(std::string_view(heap));
+  }
+
+template<class Fn>
+auto withUpperAscii(std::string_view s, Fn&& fn) {
+  char buf[kStackFoldLimit];
+  if(s.size() <= kStackFoldLimit) {
+    for(size_t i = 0; i < s.size(); ++i)
+      buf[i] = GothicText::asciiUpper(s[i]);
+    return fn(std::string_view(buf, s.size()));
+    }
+  const std::string heap = detail::toUpperAscii(s);
+  return fn(std::string_view(heap));
+  }
 
 bool isTimeInWindow(gtime cur, int32_t startHour, int32_t endHour) noexcept {
   const gtime begin(startHour, 0);
@@ -488,15 +526,18 @@ const AiState* RpgRoutineRuntime::findAiState(ScriptFn id) const noexcept {
   return it == aiStateByInit.end() ? nullptr : it->second;
   }
 
-ScriptFn RpgRoutineRuntime::findStateInit(std::string_view nameOrCanonicalId) const {
-  if(nameOrCanonicalId.empty())
-    return ScriptFn();
-  if(const auto it = statesByKey.find(std::string(nameOrCanonicalId)); it != statesByKey.end())
+ScriptFn RpgRoutineRuntime::findStateInitWithUpper(std::string_view nameOrCanonicalId, std::string_view upper) const {
+  if(const auto it = statesByKey.find(nameOrCanonicalId); it != statesByKey.end())
     return ScriptFn(it->second.aiState.funcIni);
-  const std::string lower = toLowerAscii(nameOrCanonicalId);
-  if(const auto it = statesByKey.find(lower); it != statesByKey.end())
-    return ScriptFn(it->second.aiState.funcIni);
-  const std::string upper = upperSuffix(nameOrCanonicalId);
+  if(hasUpperAscii(nameOrCanonicalId)) {
+    const ScriptFn found = withLowerAscii(nameOrCanonicalId, [&](std::string_view lower) {
+      if(const auto it = statesByKey.find(lower); it != statesByKey.end())
+        return ScriptFn(it->second.aiState.funcIni);
+      return ScriptFn();
+      });
+    if(found.isValid())
+      return found;
+    }
   if(const auto it = upperToKey.find(upper); it != upperToKey.end()) {
     if(const auto sIt = statesByKey.find(it->second); sIt != statesByKey.end())
       return ScriptFn(sIt->second.aiState.funcIni);
@@ -509,49 +550,85 @@ ScriptFn RpgRoutineRuntime::findStateInit(std::string_view nameOrCanonicalId) co
   if(upper == "ROAM")
     return findStateInit("ZS_MM_RTN_ROAM");
   if(!upper.starts_with("ZS_")) {
-    if(const auto it = upperToKey.find("ZS_" + upper); it != upperToKey.end()) {
-      if(const auto sIt = statesByKey.find(it->second); sIt != statesByKey.end())
-        return ScriptFn(sIt->second.aiState.funcIni);
+    char zsBuf[kStackFoldLimit + 3];
+    if(upper.size() <= kStackFoldLimit) {
+      zsBuf[0] = 'Z';
+      zsBuf[1] = 'S';
+      zsBuf[2] = '_';
+      std::copy(upper.begin(), upper.end(), zsBuf + 3);
+      if(const auto it = upperToKey.find(std::string_view(zsBuf, upper.size() + 3u)); it != upperToKey.end()) {
+        if(const auto sIt = statesByKey.find(it->second); sIt != statesByKey.end())
+          return ScriptFn(sIt->second.aiState.funcIni);
+        }
+      } else {
+      std::string zsKey;
+      zsKey.reserve(upper.size() + 3u);
+      zsKey.append("ZS_");
+      zsKey.append(upper);
+      if(const auto it = upperToKey.find(zsKey); it != upperToKey.end()) {
+        if(const auto sIt = statesByKey.find(it->second); sIt != statesByKey.end())
+          return ScriptFn(sIt->second.aiState.funcIni);
+        }
       }
     }
   return ScriptFn();
+  }
+
+ScriptFn RpgRoutineRuntime::findRoutineIdWithUpper(std::string_view nameOrCanonicalId, std::string_view upper) const {
+  if(const auto it = routineKeyToId.find(nameOrCanonicalId); it != routineKeyToId.end())
+    return ScriptFn(it->second);
+  if(hasUpperAscii(nameOrCanonicalId)) {
+    const ScriptFn found = withLowerAscii(nameOrCanonicalId, [&](std::string_view lower) {
+      if(const auto it = routineKeyToId.find(lower); it != routineKeyToId.end())
+        return ScriptFn(it->second);
+      return ScriptFn();
+      });
+    if(found.isValid())
+      return found;
+    }
+  if(const auto it = routineKeyToId.find(upper); it != routineKeyToId.end())
+    return ScriptFn(it->second);
+  return ScriptFn();
+  }
+
+ScriptFn RpgRoutineRuntime::findStateInit(std::string_view nameOrCanonicalId) const {
+  if(nameOrCanonicalId.empty())
+    return ScriptFn();
+  return withUpperAscii(suffixAfterColon(nameOrCanonicalId), [&](std::string_view upper) {
+    return findStateInitWithUpper(nameOrCanonicalId, upper);
+    });
   }
 
 ScriptFn RpgRoutineRuntime::findPhaseFunction(std::string_view nameOrCanonicalId) const {
   if(nameOrCanonicalId.empty())
     return ScriptFn();
-  const std::string upper = upperSuffix(nameOrCanonicalId);
-  if(upper.ends_with("_LOOP") && upper.size() > 5) {
-    const std::string base = upper.substr(0, upper.size() - 5);
-    if(const auto it = upperToKey.find(base); it != upperToKey.end()) {
-      if(const auto sIt = statesByKey.find(it->second); sIt != statesByKey.end())
-        return ScriptFn(sIt->second.aiState.funcLoop);
+  return withUpperAscii(suffixAfterColon(nameOrCanonicalId), [&](std::string_view upper) {
+    if(upper.ends_with("_LOOP") && upper.size() > 5) {
+      const std::string_view base = upper.substr(0, upper.size() - 5);
+      if(const auto it = upperToKey.find(base); it != upperToKey.end()) {
+        if(const auto sIt = statesByKey.find(it->second); sIt != statesByKey.end())
+          return ScriptFn(sIt->second.aiState.funcLoop);
+        }
       }
-    }
-  if(upper.ends_with("_END") && upper.size() > 4) {
-    const std::string base = upper.substr(0, upper.size() - 4);
-    if(const auto it = upperToKey.find(base); it != upperToKey.end()) {
-      if(const auto sIt = statesByKey.find(it->second); sIt != statesByKey.end())
-        return ScriptFn(sIt->second.aiState.funcEnd);
+    if(upper.ends_with("_END") && upper.size() > 4) {
+      const std::string_view base = upper.substr(0, upper.size() - 4);
+      if(const auto it = upperToKey.find(base); it != upperToKey.end()) {
+        if(const auto sIt = statesByKey.find(it->second); sIt != statesByKey.end())
+          return ScriptFn(sIt->second.aiState.funcEnd);
+        }
       }
-    }
-  if(const auto st = findStateInit(nameOrCanonicalId); st.isValid())
-    return st;
-  return findRoutineId(nameOrCanonicalId);
+    if(const auto st = findStateInitWithUpper(nameOrCanonicalId, upper); st.isValid())
+      return st;
+    return findRoutineIdWithUpper(nameOrCanonicalId, upper);
+    });
   }
 
 ScriptFn RpgRoutineRuntime::findRoutineId(std::string_view nameOrCanonicalId) const {
   if(nameOrCanonicalId.empty())
     return ScriptFn();
-  if(const auto it = routineKeyToId.find(std::string(nameOrCanonicalId)); it != routineKeyToId.end())
-    return ScriptFn(it->second);
-  const std::string lower = toLowerAscii(nameOrCanonicalId);
-  if(const auto it = routineKeyToId.find(lower); it != routineKeyToId.end())
-    return ScriptFn(it->second);
-  const std::string upper = upperSuffix(nameOrCanonicalId);
-  if(const auto it = routineKeyToId.find(upper); it != routineKeyToId.end())
-    return ScriptFn(it->second);
-  return ScriptFn();
+  return withUpperAscii(suffixAfterColon(nameOrCanonicalId), [&](std::string_view upper) {
+    return findRoutineIdWithUpper(nameOrCanonicalId, upper);
+    });
   }
 
 const RpgRoutineRuntime::StateEntry* RpgRoutineRuntime::findStateByPhase(ScriptFn fn) const noexcept {
@@ -675,10 +752,10 @@ std::optional<gtime> RpgRoutineRuntime::monsterRoutineWindowEnd(const Npc& npc, 
 BodyState RpgRoutineRuntime::schemeToBodystate(std::string_view scheme) const noexcept {
   if(scheme.empty())
     return BS_MOBINTERACT_INTERRUPT;
-  const auto it = schemeBodystates.find(toUpperAscii(scheme));
-  if(it != schemeBodystates.end())
-    return it->second;
-  return BS_MOBINTERACT_INTERRUPT;
+  return withUpperAscii(scheme, [&](std::string_view upper) {
+    const auto it = schemeBodystates.find(upper);
+    return it != schemeBodystates.end() ? it->second : BS_MOBINTERACT_INTERRUPT;
+    });
   }
 
 bool RpgRoutineRuntime::applyRoutineToNpc(World& world, Npc& npc, ScriptFn routineId) const {
@@ -709,13 +786,25 @@ bool RpgRoutineRuntime::applyRoutineToNpc(World& world, Npc& npc, ScriptFn routi
 bool RpgRoutineRuntime::applyNpcInitialRoutine(World& world, Npc& npc, std::string_view npcCanonicalId,
                                                const std::vector<NpcRoutineStep>& inlineSteps) const {
   if(!npcCanonicalId.empty()) {
-    if(const auto it = npcToRoutineId.find(std::string(npcCanonicalId)); it != npcToRoutineId.end())
+    if(const auto it = npcToRoutineId.find(npcCanonicalId); it != npcToRoutineId.end())
       return applyRoutineToNpc(world, npc, ScriptFn(it->second));
-    if(const auto it = npcToRoutineId.find(toLowerAscii(npcCanonicalId)); it != npcToRoutineId.end())
-      return applyRoutineToNpc(world, npc, ScriptFn(it->second));
+    if(hasUpperAscii(npcCanonicalId)) {
+      const ScriptFn lowerFn = withLowerAscii(npcCanonicalId, [&](std::string_view lower) {
+        if(const auto it = npcToRoutineId.find(lower); it != npcToRoutineId.end())
+          return ScriptFn(it->second);
+        return ScriptFn();
+        });
+      if(lowerFn.isValid())
+        return applyRoutineToNpc(world, npc, lowerFn);
+      }
     if(npcCanonicalId.find(':') == std::string_view::npos) {
-      if(const auto it = npcToRoutineId.find(upperSuffix(npcCanonicalId)); it != npcToRoutineId.end())
-        return applyRoutineToNpc(world, npc, ScriptFn(it->second));
+      const ScriptFn upperFn = withUpperAscii(npcCanonicalId, [&](std::string_view upper) {
+        if(const auto it = npcToRoutineId.find(upper); it != npcToRoutineId.end())
+          return ScriptFn(it->second);
+        return ScriptFn();
+        });
+      if(upperFn.isValid())
+        return applyRoutineToNpc(world, npc, upperFn);
       }
     }
   if(inlineSteps.empty())
