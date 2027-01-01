@@ -32,6 +32,7 @@ struct HitDesc {
   bool water;
   bool twoSided; // materials.json "two_sided": the hit counts on the back side as on the front one
   bool flip;     // "two_sided": "flip": on the back side the surface's normal is turned to the ray
+  bool foliage;  // alpha-tested foliage cannot certify a sealed partition
   bool crown;    // a box of a voxel crown (RtScene::setSlot): its texture coordinates hold its colour
   };
 
@@ -98,6 +99,7 @@ HitDesc pullHitDesc(in rayQueryEXT rayQuery) {
   d.twoSided     = (desc.firstPrimitive & 0x04000000)!=0;
   d.flip         = (desc.firstPrimitive & 0x08000000)!=0;
   d.crown        = (desc.firstPrimitive & 0x10000000)!=0;
+  d.foliage      = (desc.firstPrimitive & 0x20000000)!=0;
 
   return d;
   }
@@ -124,6 +126,7 @@ HitDesc pullCommitedHitDesc(in rayQueryEXT rayQuery) {
   d.twoSided     = (desc.firstPrimitive & 0x04000000)!=0;
   d.flip         = (desc.firstPrimitive & 0x08000000)!=0;
   d.crown        = (desc.firstPrimitive & 0x10000000)!=0;
+  d.foliage      = (desc.firstPrimitive & 0x20000000)!=0;
 
   return d;
   }

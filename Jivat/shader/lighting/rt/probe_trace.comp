@@ -20,7 +20,7 @@ shared uint badHits;
 shared uint votes[6];
 shared uint consensus[6];
 
-// Only accept a nearby opaque plane supported by a cone of near-normal hits.
+// Only accept a nearby plane supported by a cone of near-normal hits.
 void votePlane(vec3 normal, vec3 dir, float rayT) {
   float cosine = -dot(normal,dir);
   float depth = rayT*cosine;
@@ -157,7 +157,8 @@ void sampleScene(const vec3 rayOrigin, const vec3 rayDirection, const uint probe
                                  : textureLod(sampler2D(textures[nonuniformEXT(id)], smp),uv,0).rgb;
 
   // Committed alpha-tested hits already passed the texture cutout in rayQueryProceedShadow.
-  if(!hit.twoSided && !hit.water && !hit.crown)
+  // A cutout wall can seal a room. Leaf cards still shade rays but cannot establish a solid plane.
+  if(!hit.twoSided && !hit.water && !hit.crown && !hit.foliage)
     votePlane(nr,rayDirection,rayT);
   storeGbuffer(probeId, sampleId, diff, nr, rayT, hit.opaque, badbit, false, skybit);
   }

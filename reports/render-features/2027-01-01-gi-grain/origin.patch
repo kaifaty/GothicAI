@@ -1,0 +1,132 @@
+diff --git a/Jivat/common/graphics/renderer_gi.cpp b/Jivat/common/graphics/renderer_gi.cpp
+index 5185ac7a8..415925f36 100644
+--- a/Jivat/common/graphics/renderer_gi.cpp
++++ b/Jivat/common/graphics/renderer_gi.cpp
+@@ -825,6 +825,7 @@ void Renderer::drawPathtrace(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Worl
+
+   cmd.setBinding(12,zbuffer,Sampler::nearest());
+   cmd.setBinding(13,activeGbufNormal(),Sampler::nearest());
++  cmd.setBinding(14,pt.indirect[3],Sampler::nearest());
+   cmd.setPipeline(shaders.rtPathtrace);
+   cmd.draw(nullptr, 0, 3);
+   cmd.setFramebuffer({});
+diff --git a/Jivat/shader/lighting/pt/pathtrace.frag b/Jivat/shader/lighting/pt/pathtrace.frag
+index cc9faa2a1..a7aeb2b47 100644
+--- a/Jivat/shader/lighting/pt/pathtrace.frag
++++ b/Jivat/shader/lighting/pt/pathtrace.frag
+@@ -226,6 +226,7 @@ vec3 sampleLocalLight(vec3 norm, vec3 geom, vec3 rayOrigin, inout Random rngStat
+
+ layout(binding = 12) uniform sampler2D receiverDepth;
+ layout(binding = 13) uniform usampler2D receiverNormal;
++layout(binding = 14) uniform sampler2D sampledProbe;
+
+ vec4 pathtrace(vec3 rayOrigin, vec3 normal, uint sampleIndex) {
+   // Bound work even for paths trapped between nearly lossless surfaces.
+@@ -238,7 +239,8 @@ vec4 pathtrace(vec3 rayOrigin, vec3 normal, uint sampleIndex) {
+   bool   underWater = (scene.underWater!=0);
+   float  depth      = 0;
+
+-  for(int bounce=1; bounce<numBounces; ++bounce) {
++  int limit = (frameId%8u==2u || frameId%8u==3u) ? 2 : numBounces;
++  for(int bounce=1; bounce<limit; ++bounce) {
+     // Keep the first four indirect bounces. Estimate the tail by Russian
+     // roulette, compensating surviving paths independently of sun and exposure.
+     if(bounce>=5) {
+@@ -248,7 +250,7 @@ vec4 pathtrace(vec3 rayOrigin, vec3 normal, uint sampleIndex) {
+       thruput /= survival;
+       }
+
+-    HitResolve hit = rayQueryProceedPrimary(rayOrigin, rayDirection, (bounce==0 || frameId%8u==1u ? 0 : -1), rngState);
++    HitResolve hit = rayQueryProceedPrimary(rayOrigin, rayDirection, (bounce==0 ? 0 : -1), rngState);
+     if(bounce==0)
+       depth = abs(hit.rayT);
+
+@@ -257,8 +259,6 @@ vec4 pathtrace(vec3 rayOrigin, vec3 normal, uint sampleIndex) {
+       hit.norm = -hit.norm;
+       }
+
+-    if(frameId%8u==2u && dot(hit.norm,rayDirection)>0.0)
+-      hit.norm = -hit.norm;
+     if(frameId%8u==5u && hit.rayT!=TMax)
+       break;
+     if(hit.rayT==TMax) {
+@@ -362,7 +362,15 @@ void main() {
+       }
+     return;
+     }
+-  vec3 origin = pos+normal*max(frameId%8u==3u ? 0.5 : 0.01,length(pos)*1e-6);
++  vec3 origin = pos+normal*max(0.01,length(pos)*1e-6);
++  if((frameId&1u)!=0u) {
++    vec3 offset = texelFetch(sampledProbe,pixel,0).rgb;
++    if(offset.x>20000.0) {
++      outColor = vec4(0,0,0,1);
++      return;
++      }
++    origin = (round(scene.camPos/25.0)+offset)*25.0;
++    }
+   vec3 sum = vec3(0);
+   for(uint i=0u;i<32u;++i)
+     sum += pathtrace(origin,normal,(frameId/8u)*32u+i).rgb;
+diff --git a/Jivat/shader/lighting/rt/probe_ambient.frag b/Jivat/shader/lighting/rt/probe_ambient.frag
+index eae41b680..765c4b636 100644
+--- a/Jivat/shader/lighting/rt/probe_ambient.frag
++++ b/Jivat/shader/lighting/rt/probe_ambient.frag
+@@ -91,10 +91,15 @@ void main() {
+     }
+ #endif
+
++  seed = uint(fragCoord.x)+uint(fragCoord.y)*2048u+uint(scene.camPos.y*100.0);
+   ProbeGatherResult res;
+   bool err = false;
+   probeGather(basePos, pos, norm, lod, ownMaterial, probeSpecOn, reflDir, crownThrough, throughDir, true, res, err);
+
++  if(study.mode==4u) {
++    outColor = vec4(chosen,1);
++    return;
++    }
+   const vec4  colorSum         = res.colorSum;
+ #if defined(MATERIAL_MAPS)
+   const float skyVisibilitySum = res.skyVisibilitySum;
+diff --git a/Jivat/shader/lighting/rt/probe_ambient_common.glsl b/Jivat/shader/lighting/rt/probe_ambient_common.glsl
+index 67ed6c166..253adddde 100644
+--- a/Jivat/shader/lighting/rt/probe_ambient_common.glsl
++++ b/Jivat/shader/lighting/rt/probe_ambient_common.glsl
+@@ -59,10 +59,7 @@ bool behindPlane(uint plane, vec3 ldir) {
+   }
+
+ bool blockedByPlanes(uint planes, vec3 ldir) {
+-#ifdef GRAIN_STUDY
+-  if(study.mode==4u)
+-    return false;
+-#endif
++
+   if((planes&31u)==probeCornerTag) {
+     uvec3 sides = uvec3(planes) >> uvec3(5,12,19);
+     vec3 depth = vec3(sides & 63u)*0.5 + 1.0;
+@@ -72,6 +69,11 @@ bool blockedByPlanes(uint planes, vec3 ldir) {
+   return behindPlane(planes&0xFFFFu,ldir) || behindPlane(planes>>16u,ldir);
+   }
+
++#if defined(GRAIN_STUDY)
++vec3 chosen = vec3(30000);
++uint seed = 0u;
++#endif
++
+ void addProbe(vec3 wpos, uint probeId, uint bits, uint planes, vec3 pixelPos, vec3 pixelNorm,
+               bool computeSkyVis, bool probeSpecOn, vec3 reflDir,
+               bool crownThrough, vec3 throughDir, bool applyStoreScale,
+@@ -103,6 +105,14 @@ void addProbe(vec3 wpos, uint probeId, uint bits, uint planes, vec3 pixelPos, ve
+     res.colorSum.rgb += probeShEval(sh, pixelNorm) * weight;
+     }
+   res.colorSum.w += weight;
++#if defined(GRAIN_STUDY)
++  if(study.mode==4u) {
++    seed = seed*747796405u+2891336453u;
++    uint h = ((seed >> ((seed >> 28u)+4u))^seed)*277803737u;
++    if(float((h >> 22u)^h)*(1.0/4294967296.0)*res.colorSum.w < weight)
++      chosen = round(wpos/probeGridStep)-round(scene.camPos/probeGridStep);
++    }
++#endif
+ #if defined(MATERIAL_MAPS)
+   if(computeSkyVis)
+     res.skyVisibilitySum += probeReadSkyVisibility(bits, pixelNorm) * weight;
