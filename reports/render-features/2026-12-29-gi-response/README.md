@@ -602,3 +602,78 @@ and SSAO before GI while leaving blur after GI. Test whether this
 reduces integration overlap with shadows while retaining cheap blur.
 Require matched checks against C and A and visual acceptance before
 shipping.
+
+## Split AO blur around GI (#3372)
+
+Apply [split.patch](split.patch) on top of Q from #3437. R computes
+packed depth and SSAO before GI and blurs SSAO after integration.
+The early exits still invalidate SSAO, history advances once and
+the serial path still blurs immediately. The async graph groups
+blur with SSAO. Use the actual GPU markers to check the split.
+
+One exclusive RTX 3080 reservation ran P5, R1, Q2 and P6 at 1920×1080.
+P and Q reused the #3437 executables. All four routes covered 546.176 m
+in 27.317–27.321 seconds. Each log recorded two time jumps. Run
+[split_perf.py](split_perf.py) with the four files per run as before
+in costP-5, costR-1, costQ-2 and costP-6. Include scripts and
+../2026-12-30-gi-sun on PYTHONPATH. The reader checks the early
+marker order and reproduces the matched count comparison above.
+Reprocessing the previous P–Q–P captures reproduced the original
+CSV and matched differences.
+
+[Segment results](split-perf.csv) in ms. Take the median of seven
+differences per column. Compare each R minus mean P difference to
+the absolute P repeat difference. One Q and one R do not establish
+their repeatability.
+
+| Metric | R − P | R − Q | Below P spread | Above P spread |
+|---|---:|---:|---:|---:|
+| GPU p50 | −0.0524 | +0.0204 | 3/7 | 0/7 |
+| GPU p95 | −0.0121 | +0.0649 | 0/7 | 1/7 |
+| Submission interval p50 | −0.0384 | +0.0359 | 2/7 | 0/7 |
+| Submission interval p95 | −0.0107 | +0.0375 | 1/7 | 1/7 |
+| SSAO-blur p50 | −0.0791 | −0.0041 | 7/7 | 0/7 |
+| GI-Integrate p50 | +0.0727 | −0.0379 | 0/7 | 7/7 |
+
+R kept the cheaper blur. Integration p50 was between P mean and Q
+on all seven segments. With equal integrated counts, R versus Q
+reduced mean integration duration and its overlap with graphics.
+
+| Segment | Pairs | Integrate | Graphics overlap | VSM | Fog |
+|---|---:|---:|---:|---:|---:|
+| Forest | 1326 | −0.139 | −0.303 | −0.271 | −0.024 |
+| Market | 181 | −0.092 | −0.269 | −0.249 | −0.030 |
+| Turn | 562 | −0.101 | −0.153 | −0.147 | −0.005 |
+
+Relight had only three R–Q pairs. In the first 320 ms (33, 33, 34
+and 32 frames) R reduced wait p95 by 0.1597 ms versus mean P, while
+GPU p95 rose 0.0115 ms within a 0.1415 ms spread. Full relight and
+turn GPU p95 were within P spread (+0.0054 and −0.0153 ms). Q itself
+beat R on both in this series. The earlier Q regression relative to
+P on those segments did not repeat.
+
+### Interior slowdown
+
+R exceeded P spread in the interior at GPU p95 (+0.7209 ms) and
+submission interval p95 (+0.3410 ms). Keep the entire segment.
+[Inspect the outliers](split_interior.py) with the same inputs.
+For each run, take the frames at or above its interior GPU p95.
+Sum valid graphics marker durations by label per frame, counting
+absent labels as zero. Subtract each label's median outside that
+tail and record the largest increase per frame.
+
+All 57 tail frames in R fell between segment frames 604 and 731
+inclusive. The median largest increase was 0.9421 ms. The largest
+increase exceeded 0.5 ms in 122 frames in that range and seven
+elsewhere in R. P5, Q2 and P6 had zero such increases in the
+same range. Across the 57 tail frames, 14 labels led the increase,
+including Point lights (24), VisBuffer-TileClassify (7) and
+Async-wait (2). The interval and threshold describe this observation.
+A single run cannot attribute it to the split or to external activity.
+
+Keep R as the lower integration cost alternative to Q. Q remains
+the first candidate for comparison with the C reference. It beat
+R on both median segment GPU deltas in this series. Repeat R beside
+Q and C to check whether the interior slowdown recurs. Keep the
+same interval diagnostic and all-frame percentiles. Neither A nor C
+ran here. Pixel parity, response and visibility gates remain open.

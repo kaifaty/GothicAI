@@ -8,7 +8,7 @@ from perf_report import percentile
 from reverse_perf import aligned
 
 
-def windows(folder, frames, gi_first):
+def windows(folder, frames, variant):
     # Join by attempt. Neither the marker that starts the queue nor its
     # position relative to the graphics work is fixed across builds.
     with (folder/'frameprofile.csv').open() as stream:
@@ -29,10 +29,13 @@ def windows(folder, frames, gi_first):
         markers = events[attempt]
         wait = markers.pop('Async-wait')
         first = min(markers.values())
-        if gi_first:
-            ordered = first <= markers['GI-Alloc'] < markers['SSAO-depth'] < markers['GI-Ambient-Half']
-        else:
-            ordered = first == markers['SSAO-depth'] < markers['GI-Alloc'] < markers['GI-Ambient-Half']
+        depth, ao, blur = (markers[k] for k in ('SSAO-depth', 'SSAO', 'SSAO-blur'))
+        alloc, integrate, ambient = (markers[k] for k in ('GI-Alloc', 'GI-Integrate', 'GI-Ambient-Half'))
+        ordered = {
+            'costP': first == depth < ao < blur < alloc < integrate < ambient,
+            'costQ': first <= alloc < integrate < depth < ao < blur < ambient,
+            'costR': first == depth < ao < alloc < integrate < blur < ambient,
+        }[variant]
         if not ordered:
             raise ValueError((folder, attempt, markers))
         yield (wait-first)/1e6
@@ -43,7 +46,7 @@ def measure(name):
     folder = Path(name)
     early = [f for f in frames if 0 <= f['begin_ns']-start < 320_000_000]
     values = {'gpu': [f['gpu_ms'] for f in early],
-              'window': list(windows(folder, early, name == 'costQ-1'))}
+              'window': list(windows(folder, early, name.split('-')[0]))}
     for key in ('async_ms', 'overlap_ms', 'wait_ms'):
         values[key] = [f['queues'][key] for f in early]
     for key, series in values.items():

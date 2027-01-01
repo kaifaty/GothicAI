@@ -1,0 +1,46 @@
+--- a/Jivat/common/graphics/renderer.cpp
++++ b/Jivat/common/graphics/renderer.cpp
+@@ -1019,8 +1019,9 @@
+       acmd = device.computeCommandBuffer();
+     {
+       auto aenc = acmd.startEncoding(device);
++      prepareSSAO(aenc, wview);
+       prepareGi(aenc, fId, wview);
+-      prepareSSAO(aenc, wview);
++      blurSSAO(aenc, wview);
+       prepareGiAmbientHalf(aenc, wview);
+     }
+     cmd.setFramebuffer({});
+@@ -1030,6 +1031,7 @@
+     } else {
+     // SSAO needs only the depth: ahead of the shadow maps its compute runs under their vertex work on Metal
+     prepareSSAO(cmd, wview);
++    blurSSAO(cmd, wview);
+     frameGraph.recordPass("SSAO", ResDepth | ResGBuffer, ResSSAO, QueueKind::AsyncCompute);
+     }
+   preShadowTiming.finish();
+--- a/Jivat/common/graphics/renderer.h
++++ b/Jivat/common/graphics/renderer.h
+@@ -200,6 +200,7 @@
+     void prepareSky       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
+     void prepareClouds    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
+     void prepareSSAO      (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
++    void blurSSAO         (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
+     void prepareFog       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
+     void prepareIrradiance(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
+     void prepareGi        (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, WorldView& wview);
+--- a/Jivat/common/graphics/renderer_lighting.cpp
++++ b/Jivat/common/graphics/renderer_lighting.cpp
+@@ -229,7 +229,11 @@
+   ssao.valid = true;
+   ssao.cur  ^= 1;
+   ssao.frame++;
+-
++  }
++
++void Renderer::blurSSAO(Encoder<CommandBuffer>& cmd, WorldView& wview) {
++  if(!ssao.valid)
++    return;
+   cmd.setDebugMarker("SSAO-blur");
+   cmd.setBinding(0, ssao.ssaoBlur);
+   cmd.setBinding(1, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);

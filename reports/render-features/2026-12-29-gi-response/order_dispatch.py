@@ -44,15 +44,19 @@ def dispatches(name):
                                  fog=common_length(work, [span(r) for r in gfx if r['labels'].startswith('Fog-')]))
 
 
-if __name__ == '__main__':
+def compare(candidate, controls):
     data = defaultdict(list)
-    for name in ('costP-3', 'costQ-1', 'costP-4'):
+    for name in (candidate, *controls):
         for record in dispatches(name):
             data[name, record['view']].append(record)
-    print('view control pairs Q-P_ms(duration overlap vsm fog)')
+    print(candidate, 'view control pairs candidate-control_ms(duration overlap vsm fog)')
     for view in sorted({v for _, v in data}):
-        for control in ('costP-3', 'costP-4'):
-            matched = list(pairs(data['costQ-1', view], data[control, view]))
+        for control in controls:
+            matched = list(pairs(data[candidate, view], data[control, view]))
             delta = [round(mean(q[k]-p[k] for q, p in matched)/1e6, 5)
                      for k in ('duration', 'overlap', 'vsm', 'fog')] if matched else []
             print(view, control, len(matched), *delta)
+
+
+if __name__ == '__main__':
+    compare('costQ-1', ('costP-3', 'costP-4'))
