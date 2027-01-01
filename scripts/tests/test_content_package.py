@@ -630,6 +630,28 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     rows["script:WORKER"]["source"] = "other program"
     assert assignments() == {"noDirectOwner": dict(requests=1, distinct=1)}
 
+    # A dialogue condition is not its response. A choice can call a shared helper.
+    actor = row("npc", "script:MINER", events=[dict(target="C_NPC.ID", when="1", value="7")])
+    switch = row("rule", "script:MOVE", actor["key"], "script:B_EXCHANGEROUTINE", events=[
+        dict(call="B_EXCHANGEROUTINE", args=["MINER", '"off"'])])
+    handler = row("rule", "script:ANSWER", index=9, events=[])
+    for record in [actor, switch, handler, row("routine", "script:RTN_OFF_7"),
+                   row("rule", "script:B_EXCHANGEROUTINE", events=[
+                       dict(call="NPC_EXCHANGEROUTINE", args=["HLP_GETNPC($0)", "$1"])]),
+                   row("dialogue", "script:ASK", switch["key"], handler["key"], events=[
+                       dict(target="C_INFO.INFORMATION", value="9")])]:
+        rows[record["key"]] = record
+    failed = dict(kind="script_binding", source="script:RTN_OFF_7", reason="unresolved waypoint: POST")
+
+    def exchange_counts():
+        return audit_module["binding_summary"](rows, [failed, failed])["routine"].get("byExchange")
+
+    assert exchange_counts() == {"other": dict(requests=2, distinct=1)}
+    handler["data"]["events"].append(dict(call="INFO_ADDCHOICE", choice=switch["key"]))
+    assert exchange_counts() == {"dialogue": dict(requests=2, distinct=1)}
+    actor["data"]["events"][0]["when"] = "conditional"
+    assert exchange_counts() is None
+
     opening = dict(lines=[])
     story = dict(librarySha256="library", quest=dict(state="STATE", opening=opening, choices=[],
                                                       success=dict(lines=[]), failure=dict(lines=[])))

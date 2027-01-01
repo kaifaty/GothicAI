@@ -274,6 +274,20 @@ precedence when a direct spawn in that graph names an NPC with a matching
 unconditional daily routine assignment. `otherNpc` has a direct assignment
 but no such spawn. `noDirectOwner` lacks either kind of assignment. These
 groups count requests once even for shared routines. Distinct names may overlap.
+
+When a literal routine change matches a missing request, `routine.byExchange`
+counts it separately from daily assignments. The two breakdowns can overlap.
+The checker matches a linked NPC with one unconditional ID assignment and a
+literal routine name to a routine in the same program. It recognizes direct
+exchanges and the Classic helper that forwards both arguments.
+
+Each matching request counts once, with `worldStartup` taking precedence over
+`dialogue`, then `other`. The dialogue graph starts at information handlers
+and follows direct calls and explicit response choices. It includes guarded
+calls without evaluating their conditions. The checker cannot resolve dynamic
+actors such as the current speaker or computed names. Neither a static path
+nor its absence proves what the client executes.
+
 Routine changes, inheritance and indirect spawns can affect runtime use.
 `outsideStartupGraph` does not prove that code is unused.
 An interrupted script pass can leave a loss with an unknown source. The private

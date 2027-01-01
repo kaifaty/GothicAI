@@ -560,3 +560,25 @@ at a missing name. The reviewed spelling identifies a directly connected
 second point also used by a quest condition. Keep all 154 original waypoint
 diagnostics and `ready=false`. The projection now corrects five routine
 calls and two insertions. The original graph and payloads stay unchanged.
+
+### Routine changes after startup (1 January 2027)
+
+Compare the [offline binding summary](../../../docs/asset-migration-converter.md#gothic-i-coverage-audit)
+with the private catalog. Follow linked calls from imported world startup
+functions and from 1,533 dialogue information handlers, including explicit
+choices in the latter graph. The scan resolved 119 literal routine changes,
+102 of them from the dialogue graph, including a chapter transition.
+
+Of 100 original routine waypoint requests, five already have reviewed
+corrections. Another 26 come from 13 alternate schedules with two entries
+each. A single helper switches all 13 actors to inactive schedules that
+request the same absent name. Neither that helper nor the corresponding
+group insertion helper occurred in either graph. No direct dialogue path
+to a failed waypoint call was found. Keep the 26 requests visible and
+avoid assigning a physical location on this evidence.
+
+The remaining 69 routine requests have no matched literal exchange or
+reviewed correction. Of 54 non-routine requests, two have reviewed fixes,
+51 occur in one test-level helper and one in another function outside
+the startup graph. These are static counts. Indirect invocations, including
+changes addressed to the current speaker, remain unverified in the client.

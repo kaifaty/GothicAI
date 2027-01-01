@@ -341,21 +341,80 @@ def daily_routines(rows, npc):
             yield target
 
 
-def binding_summary(rows, losses):
-    """Count absent requests, keeping static startup calls separate from runtime reachability."""
-    pending = ["script:STARTUP_" + key[len("world:"):-4] for key, row in rows.items()
-               if row["kind"] == "world" and key.startswith("world:") and key.endswith(".ZEN")]
-    startup = set()
+def called_scripts(rows, roots, *, choices=False):
+    pending = list(roots)
+    seen = set()
     while pending:
         key = pending.pop()
-        if key in startup or key not in rows:
+        if key in seen or key not in rows:
             continue
-        startup.add(key)
-        for event in rows[key]["data"].get("events", []):
-            if "call" in event:
-                target = "script:" + event["call"].upper()
-                if target in rows[key]["links"]:
-                    pending.append(target)
+        seen.add(key)
+        row = rows[key]
+        for event in row["data"].get("events", []):
+            call = event.get("call", "").upper()
+            target = "script:" + call
+            if choices and call == "INFO_ADDCHOICE" and "choice" in event:
+                target = event["choice"]
+            elif not call or target not in row["links"]:
+                continue
+            if target in rows and rows[target]["source"] == row["source"]:
+                pending.append(target)
+    return seen
+
+
+def dialogue_handlers(rows):
+    for row in rows.values():
+        if row["kind"] != "dialogue":
+            continue
+        indices = {e["value"] for e in row["data"].get("events", [])
+                   if e.get("target") == "C_INFO.INFORMATION" and "value" in e}
+        for key in row["links"]:
+            handler = rows.get(key)
+            if (handler and handler["kind"] == "rule" and handler["source"] == row["source"]
+                    and str(handler["data"].get("index")) in indices):
+                yield key
+
+
+def routine_exchanges(rows):
+    """Match literal exchanges via the Classic RTN_<name>_<id> convention."""
+    helper = rows.get("script:B_EXCHANGEROUTINE")
+    forwards = helper and any(
+        e.get("call") == "NPC_EXCHANGEROUTINE" and e.get("args") == ["HLP_GETNPC($0)", "$1"]
+        for e in helper["data"].get("events", []))
+    for key, row in rows.items():
+        if row["kind"] != "rule":
+            continue
+        for event in row["data"].get("events", []):
+            call = event.get("call")
+            args = event.get("args", [])
+            if call not in ("NPC_EXCHANGEROUTINE", "B_EXCHANGEROUTINE") or len(args) != 2:
+                continue
+            actor, name = (arg.upper() for arg in args)
+            if call == "B_EXCHANGEROUTINE":
+                if not forwards or helper["source"] != row["source"] or helper["key"] not in row["links"]:
+                    continue
+            elif match := re.fullmatch(r"HLP_GETNPC\((\w+)\)", actor):
+                actor = match[1]
+            npc = rows.get("script:" + actor)
+            if (not npc or npc["kind"] != "npc" or npc["key"] not in row["links"]
+                    or npc["source"] != row["source"] or not re.fullmatch(r'"\w+"', name)):
+                continue
+            ids = [e for e in npc["data"].get("events", []) if e.get("target") == "C_NPC.ID"]
+            if len(ids) != 1 or ids[0].get("when") != "1" or not ids[0].get("value", "").isdigit():
+                continue
+            target = "script:RTN_" + name[1:-1] + "_" + ids[0]["value"]
+            if target in rows and rows[target]["kind"] == "routine" and rows[target]["source"] == row["source"]:
+                yield key, target
+
+
+def binding_summary(rows, losses):
+    """Count absent requests, keeping static startup calls separate from runtime reachability."""
+    startup = called_scripts(rows, ("script:STARTUP_" + key[len("world:"):-4] for key, row in rows.items()
+                                    if row["kind"] == "world" and key.startswith("world:") and key.endswith(".ZEN")))
+    dialogue = called_scripts(rows, dialogue_handlers(rows), choices=True)
+    exchanges = {}
+    for caller, routine in routine_exchanges(rows):
+        exchanges.setdefault(routine, set()).add(caller)
 
     # Only direct assignments and literal spawns are evidence here. Symbol
     # indices are local to a program. An NPC may have several routine links.
@@ -375,7 +434,7 @@ def binding_summary(rows, losses):
                 if key in spawned:
                     initial.add(target)
 
-    groups, routines = {}, {}
+    groups, routines, switches = {}, {}, {}
     for loss in losses:
         if loss["kind"] != "script_binding":
             continue
@@ -390,6 +449,10 @@ def binding_summary(rows, losses):
                 group = "routine"
                 owner = "startupNpc" if source in initial else "otherNpc" if source in assigned else "noDirectOwner"
                 routines.setdefault(owner, []).append(name)
+                if source in exchanges:
+                    callers = exchanges[source]
+                    origin = "worldStartup" if callers & startup else "dialogue" if callers & dialogue else "other"
+                    switches.setdefault(origin, []).append(name)
             elif source in startup:
                 group = "worldStartup"
             else:
@@ -404,6 +467,8 @@ def binding_summary(rows, losses):
     summary = counts(groups)
     if routines:
         summary["routine"]["byAssignment"] = counts(routines)
+    if switches:
+        summary["routine"]["byExchange"] = counts(switches)
     return summary
 
 
