@@ -265,6 +265,16 @@ def inspect(root):
     return rows, report
 
 
+def daily_routines(rows, npc):
+    indices = {e.get("value") for e in npc["data"].get("events", [])
+               if e.get("target") == "C_NPC.DAILY_ROUTINE" and e.get("when") == "1"}
+    for target in npc["links"]:
+        routine = rows.get(target)
+        if (routine and routine["kind"] == "routine" and routine["source"] == npc["source"]
+                and str(routine["data"].get("index")) in indices):
+            yield target
+
+
 def binding_summary(rows, losses):
     """Count absent requests, keeping static startup calls separate from runtime reachability."""
     pending = ["script:STARTUP_" + key[len("world:"):-4] for key, row in rows.items()
@@ -293,14 +303,8 @@ def binding_summary(rows, losses):
                     spawned.add(actor)
     assigned, initial = set(), set()
     for key, npc in rows.items():
-        if npc["kind"] != "npc":
-            continue
-        indices = {e.get("value") for e in npc["data"].get("events", [])
-                   if e.get("target") == "C_NPC.DAILY_ROUTINE" and e.get("when") == "1"}
-        for target in npc["links"]:
-            routine = rows.get(target)
-            if (routine and routine["kind"] == "routine" and routine["source"] == npc["source"]
-                    and str(routine["data"].get("index")) in indices):
+        if npc["kind"] == "npc":
+            for target in daily_routines(rows, npc):
                 assigned.add(target)
                 if key in spawned:
                     initial.add(target)
@@ -463,11 +467,13 @@ def resource_usage(base, rows, losses, trace):
 
 def client_failures(rows, losses, lines):
     """Match Classic zSpy diagnostics to candidate script sites, never to individual executions."""
-    spawns, meshes = {}, {}
+    spawns, routes, meshes = {}, {}, {}
     default_failures = []
     waves, models, textures, music = {}, {}, {}, {}
     spawn = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ U:\s+SPAWN: Spawnpoint (\w+) not found\. "
                        r"Npc (\w+) cannot be spawned\. \.{4} <oSpawn\.cpp,#\d+>$")
+    route = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ U:\s+NPC: No Route found :.*?\\\s+(\w+) "
+                       r"\((\w+)\) \.{4} <oNpc_Move\.cpp,#\d+>$")
     mesh = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ D:\s+z3d\(zCMesh::Load\): Could not load Mesh: "
                       r"([\w.-]+\.3ds) \.{4} <zMesh\.cpp,#\d+>$", re.IGNORECASE)
     progressive = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ D:\s+zProgMeshProto\(::Load\): Could not load Mesh: "
@@ -492,6 +498,10 @@ def client_failures(rows, losses, lines):
             point, actor = (value.upper() for value in hit.groups())
             record = spawns.setdefault((point, actor), dict(point=point, npc=actor, lines=[], sites=[]))
             record["lines"].append(number)
+        elif hit := route.fullmatch(line):
+            actor, point = (value.upper() for value in hit.groups())
+            record = routes.setdefault((actor, point), dict(npc=actor, point=point, lines=[], sites=[]))
+            record["lines"].append(number)
         elif hit := mesh.fullmatch(line) or progressive.fullmatch(line):
             name = hit[1].upper()
             record = meshes.setdefault(name, dict(mesh=name, lines=[], sites=[]))
@@ -503,10 +513,25 @@ def client_failures(rows, losses, lines):
                     record = group.setdefault(name, dict(file=name, lines=[], sources=[]))
                     record["lines"].append(number)
                     break
-    if not default_failures and not spawns and not meshes and not any(group for _, group in loaders):
+    if not default_failures and not spawns and not routes and not meshes and not any(group for _, group in loaders):
         raise ValueError("no supported client failures in log")
 
     bindings = {(loss["source"], loss["reason"]) for loss in losses if loss["kind"] == "script_binding"}
+    # zSpy gives elapsed session time, not the game clock. Keep all
+    # matching schedule entries, even if they share one destination.
+    for (actor, point), record in routes.items():
+        npc = rows.get("script:" + actor)
+        if not npc or npc["kind"] != "npc":
+            continue
+        for source in daily_routines(rows, npc):
+            if (source, "unresolved waypoint: " + point) not in bindings:
+                continue
+            for event in rows[source]["data"].get("events", []):
+                args = event.get("args", [])
+                if (event.get("call", "").startswith("TA_") and len(args) == 5
+                        and args[-1].upper() == '"' + point + '"'):
+                    record["sites"].append(dict(script=source, pc=event["pc"], activity=event["call"],
+                                                hours=args[:4]))
     for source, reason in sorted(bindings):
         if not reason.startswith("missing resource: "):
             continue
@@ -545,7 +570,7 @@ def client_failures(rows, losses, lines):
                         if annotation in event:
                             site[annotation] = event[annotation]
                     record["sites"].append(site)
-    for source in sorted({key for key, _ in bindings}):
+    for source in sorted({key for key, _ in bindings if key in rows}):
         for event in rows[source]["data"].get("events", []):
             args = event.get("args", [])
             if event.get("call") == "WLD_INSERTNPC" and len(args) == 2 and "routinePoint" not in event:
@@ -562,7 +587,7 @@ def client_failures(rows, losses, lines):
                     resource = name.removesuffix(".3DS") + ".MRM"
                     if name in meshes and (source, "missing resource: " + resource) in bindings:
                         meshes[name]["sites"].append(dict(script=source, pc=event["pc"], resource=resource))
-    return dict(spawns=list(spawns.values()), meshes=list(meshes.values()),
+    return dict(spawns=list(spawns.values()), routes=list(routes.values()), meshes=list(meshes.values()),
                 waves=list(waves.values()), models=list(models.values()), textures=list(textures.values()),
                 music=list(music.values()), defaultTextureFailures=default_failures)
 
