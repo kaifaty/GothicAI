@@ -259,6 +259,7 @@ struct GameSession::Input {
   uint32_t                     party = 0;
   PlayerId                     slot;
   modkit::EntityId             body;
+  std::string_view             region; // Owned by the immutable region graph.
   PlayerControl                control;
   std::optional<PlayerCommand> pending;
   uint64_t                     lastTurn = 0;
@@ -936,6 +937,8 @@ void GameSession::setWorld(std::unique_ptr<World> &&w) {
     }
   inputs.clear();
   participantBodies.clear();
+  localRegionActor={};
+  localRegion={};
   wrld = std::move(w);
   if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
     if(auto* sp = mr->storyPrograms())
@@ -1116,6 +1119,8 @@ uint32_t GameSession::bindInput(PlayerId id, uint32_t participant, uint32_t part
   input->participant = participant;
   input->party = party;
   input->body = body;
+  if(const auto* region=wrld->packageRegionAt(npc->position()))
+    input->region=region->id;
   const auto source = nextSource++;
   inputs.emplace(source,std::move(input));
   return source;
@@ -1315,9 +1320,20 @@ bool GameSession::step(uint64_t dt, const std::function<void()>* commands) {
 
   if(wrld->hasJoinedPass())
     updateStoryRegion();
+  if(wrld->regionalGraph() && cam) {
+    auto* hero=wrld->player();
+    if(hero && localRegionActor!=hero->entityId()) {
+      localRegionActor=hero->entityId();
+      const auto* region=wrld->packageRegionAt(hero->position());
+      localRegion=region ? std::string_view(region->id) : std::string_view{};
+      }
+    }
   if(activeRules)
     activeRules->tick(dt);
   wrld->tick(dt,installed);
+  // Publish motion in this step before a save or disconnect can drop the binding.
+  if(wrld->regionalGraph())
+    updatePackageRegions();
   if(!portalBackup.empty()) {
     if(wrld->returningFromTeleport()) {
       Gothic::inst().startLoad("",restorePortal,true);
@@ -1725,12 +1741,48 @@ void GameSession::enterStoryWorld(bool firstTime, std::string_view entryWaypoint
     }
   }
 
+void GameSession::emitCrossing(modkit::EntityId actor, std::string_view from, std::string_view to, const Input* input) {
+  modkit::RealWorldAdapter adapter(*wrld);
+  wireModAdapter(adapter,wrld.get());
+  // Automatic crossings have no client request or notification route.
+  modkit::ModHost::Participant sender{input ? input->participant : 0,input ? input->party : 0,actor,{},{},{}};
+  modkit::ModEvent event{"modkit:region_exit",{{"entity",int64_t(actor.raw)},
+                                              {"prev_region",std::string(from)},{"next_region",std::string(to)}}};
+  modRuntime.emitEvent(adapter,event,0,input ? &sender : nullptr);
+  event.name="modkit:region_enter";
+  modRuntime.emitEvent(adapter,event,0,input ? &sender : nullptr);
+  }
+
+void GameSession::updatePackageRegions() {
+  auto observe = [&](Npc& actor, std::string_view& current, const Input* input) {
+    const auto* region=wrld->packageRegionAt(actor.position());
+    if(!region || current==region->id)
+      return; // Hold the previous region across gaps in the graph.
+    const auto previous=current;
+    current=region->id;
+    if(!previous.empty())
+      emitCrossing(actor.entityId(),previous,current,input);
+    };
+  if(cam) {
+    auto* hero=wrld->player();
+    if(hero && hero->entityId()==localRegionActor && !hero->inTransit() && !wrld->teleporting())
+      observe(*hero,localRegion,nullptr);
+    return;
+    }
+  for(auto& [source,input]:inputs) {
+    auto* actor=controlledNpc(input->slot);
+    if(input->participant && actor && actor->entityId()==input->body)
+      observe(*actor,input->region,input.get());
+    }
+  }
+
 void GameSession::updateStoryRegion() {
   auto* hero=wrld->player();
   if(!hero || hero->inTransit() || wrld->teleporting())
     return;
   const auto next=wrld->storyWorldAt(hero->position());
-  if(next==wrld->storyWorld())
+  const auto previous=wrld->storyWorld();
+  if(next==previous)
     return;
   const auto pos=WorldRegions::find(wrld->name())->toGlobal(hero->position());
   const bool swimming=hero->isSwim() || hero->isInWater();
@@ -1747,6 +1799,7 @@ void GameSession::updateStoryRegion() {
     modkit::RpgWorldStartup::enterAddon(*wrld);
   enterStoryWorld(first,waypoint);
   wrld->triggerOnStart(first);
+  emitCrossing(hero->entityId(),previous,next,nullptr);
   if(LoadProbe::enabled())
     Log::i("[region-stream] story=",std::string(next)," first=",int(first)," entry=",std::string(waypoint));
   }

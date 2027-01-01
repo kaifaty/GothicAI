@@ -188,6 +188,10 @@ class GameSession final {
     void         leaveStoryWorld(std::string_view next, std::string_view waypoint);
     void         enterStoryWorld(bool firstTime, std::string_view waypoint);
     void         updateStoryRegion();
+    void         updatePackageRegions();
+    void         emitCrossing(modkit::EntityId actor, std::string_view from, std::string_view to, const Input* input);
+    modkit::EntityId localRegionActor;
+    std::string_view localRegion;
     auto         implChangeWorld(std::unique_ptr<GameSession> &&game, std::string_view world, std::string_view wayPoint,
                                  std::shared_ptr<PreparedWorld> prepared) -> std::unique_ptr<GameSession>;
     auto         findStorage(std::string_view name) -> const WorldStateStorage&;

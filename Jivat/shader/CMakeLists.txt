@@ -791,6 +791,7 @@ add_shader(patch_copy.comp           patch_copy.comp)
 add_shader(ssao.comp                 ssao/ssao.comp)
 add_shader(ssao_blur.comp            ssao/ssao_blur.comp)
 add_shader(ssao_depth.comp           ssao/ssao_depth.comp)
+add_shader(ssao_cache.comp           ssao/ssao_depth.comp -DSSAO_CACHE)
 
 # GPU-driven: HiZ
 if(IOS)

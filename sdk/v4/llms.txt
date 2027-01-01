@@ -459,6 +459,8 @@ Full exact signatures are in `sdk/v4/gothic_sdk.d.luau` and `sdk/v4/api.md`.
 ### Read-Only Queries (`query.*`)
 A server handler can call `query.participant()` for a fresh table with `player`, optional `party`, controlled `actor` and optional target `object`. Ordinary events, including nested broadcasts, return nil. Only the host binds a live input source to the actor, group and authorized target. Ignore identity fields in the payload.
 
+Crossing a region emits `modkit:region_exit` then `modkit:region_enter` with the same `prev_region`, `next_region` and `entity`. Region names are graph IDs or joined story world names. On a server use `query.participant().actor` for the crossing character. These automatic events have no target object or notification route for `tx:notify`. In single player use `query.hero_id()`. See `sdk/v4/regions.md` for first observations and repeat visits.
+
 Use `state.get_scoped(scope, key)` and `tx:set_scoped(scope, key, scalar)` inside participant handlers. The only scopes are `world` (shared in the save), `party`, `player` and `object`. Missing values return nil. An unavailable context, absent group or target, or explicit ID in the scope raises an error. Legacy keys remain separate and `tx:once` remains save-wide per package. Old saves start with empty scopes. Older engines do not preserve scoped data when resaving.
 
 `tx:notify(player, event, scalar)` delivers an event with a `value` field to the sender or a connected member of the same party after commit. Other recipients raise an error. This uses the host delivery callback, never the global event bus.
@@ -507,7 +509,7 @@ end)
 | `ai_state.enter`, `ai_state.exit`, `ai.tool_call` | `2.0 ms` | fast-flag gated AI state lifecycle and `ModDesk v2` tool handlers |
 
 ### Events (`events.on(name, fn)`)
-- Modkit & UI: `modkit:item_crafted`, `modkit:dialog_chosen`, `modkit:quest_changed`, `modkit:reputation_changed`, `modkit:fact_recorded`, `modkit:combat_hit`, `modkit:spell_cast`, `modkit:open_panel`, `modkit:panel_action`, `modkit:panel_change`, `modkit:setting_changed`, `modkit:hotkey`, `modkit:world_loaded`, `modkit:zone_enter`, `modkit:zone_exit`, `modkit:npc_spawned`, `modkit:npc_death`, `modkit:interact`, `modkit:level_up`, `modkit:chapter_changed`, `modkit:tick`.
+- Modkit & UI: `modkit:item_crafted`, `modkit:dialog_chosen`, `modkit:quest_changed`, `modkit:reputation_changed`, `modkit:fact_recorded`, `modkit:combat_hit`, `modkit:spell_cast`, `modkit:open_panel`, `modkit:panel_action`, `modkit:panel_change`, `modkit:setting_changed`, `modkit:hotkey`, `modkit:world_loaded`, `modkit:zone_enter`, `modkit:zone_exit`, `modkit:region_exit`, `modkit:region_enter`, `modkit:npc_spawned`, `modkit:npc_death`, `modkit:interact`, `modkit:level_up`, `modkit:chapter_changed`, `modkit:tick`.
 - Simulation & Narrative: `quest.changed`, `status.changed`, `sim.damage`, `sim.npc_lifecycle`, plus custom `<mod_id>:<event>`.
 
 ---

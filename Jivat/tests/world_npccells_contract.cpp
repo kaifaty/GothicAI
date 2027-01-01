@@ -1002,7 +1002,7 @@ void checkRegionalGraph(const WorldRegionLayout::Layout* graph) {
     }
   }
 
-void checkSeamRoundTrip(GameSession& session, PlayerId id, uint32_t guestRoute = 0) {
+void checkSeamRoundTrip(GameSession& session, PlayerId id, uint32_t guestRoute = 0, bool opposite = false) {
   auto* world = session.world();
   const auto* graph = world->regionalGraph();
   auto* actor = world->player(id);
@@ -1032,9 +1032,22 @@ void checkSeamRoundTrip(GameSession& session, PlayerId id, uint32_t guestRoute =
   const auto entity = actor->entityId();
   const bool local = id == PlayerId::Local;
   const auto guestSlot = PlayerId(3);
-  const auto* guest = guestRoute ? world->player(guestSlot) : nullptr;
+  auto* guest = guestRoute ? world->player(guestSlot) : nullptr;
+  if((guestRoute || opposite) && !guest)
+    throw std::runtime_error("Missing guest for regional traversal");
+  const auto actorXp = actor->experience();
+  const auto guestXp = guest ? guest->experience() : 0;
+  auto& state = session.modHost().stateStore();
+  const auto population = world->npcCount();
+  state.startQuest("empty_game:trip", "Trip", modkit::QuestSection::Mission, "empty_game", session.tickCount());
+  CHECK(state.addQuestEntry("empty_game:trip", "Departed", session.tickCount()));
+  const auto checkEvents = [&](std::string_view key, std::string_view expected) {
+    const auto trace = state.get("empty_game", key);
+    CHECK(expected.empty() ? !trace : trace == modkit::ItemPropValue(std::string(expected)));
+    };
   const auto step = [&] {
     const auto before = session.tickCount();
+    const auto time = session.time().toInt();
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while(local ? !session.tick(16) : session.advanceServer(16, {}) == 0) {
       CHECK(session.tickCount() == before);
@@ -1046,6 +1059,8 @@ void checkSeamRoundTrip(GameSession& session, PlayerId id, uint32_t guestRoute =
        world->player(id) != actor || actor->entityId() != entity)
       throw std::runtime_error("Session, world, graph or player replaced while crossing the seam");
     CHECK(session.tickCount() == before + 16);
+    CHECK(session.time().toInt() == time + int64_t(16 * GameSession::clockRate()));
+    CHECK(world->npcCount() == population);
     CHECK(!actor->logicalPhysics());
     const auto p = actor->position();
     const auto floor = world->physic()->floorRay(p + Tempest::Vec3{0,100,0}, 500);
@@ -1055,7 +1070,8 @@ void checkSeamRoundTrip(GameSession& session, PlayerId id, uint32_t guestRoute =
       if(world->player(guestSlot) != guest)
         throw std::runtime_error("Guest replaced during host traversal");
       CHECK(!guest->logicalPhysics());
-      CHECK(world->packageRegionAt(guest->position()) == graph->find("empty_game:meadow"));
+      CHECK(world->packageRegionAt(guest->position()) ==
+            graph->find(opposite && p.z < 19200.f ? "empty_game:ridge" : "empty_game:meadow"));
       CHECK(world->physic()->floorRay(guest->position() + Tempest::Vec3{0,100,0}, 500).hasCol);
       }
     };
@@ -1073,15 +1089,30 @@ void checkSeamRoundTrip(GameSession& session, PlayerId id, uint32_t guestRoute =
   actor->updateTransform();
   step();
   CHECK(actor->position().z < 19000.f);
+  const auto actorKey = local ? "route_0" : "route_1";
+  checkEvents(actorKey, "");
+  checkEvents("route_2", "");
   probe(1);
   for(float dz : {10.f, -10.f}) {
     for(int i = 0; i < 60; ++i) {
       const auto z = actor->position().z;
       CHECK(actor->tryMove(Tempest::Vec3{0,0,dz}));
+      if(opposite)
+        CHECK(guest->tryMove(Tempest::Vec3{0,0,-dz}));
       step();
       CHECK(std::abs(actor->position().z - z - dz) < 1.f);
+      const bool onRidge = actor->position().z >= 19200.f;
+      checkEvents(actorKey, onRidge ? "-M+R" : dz > 0 ? "" : "-M+R-R+M");
+      if(opposite)
+        checkEvents("route_2", onRidge ? "-R+M" : dz > 0 ? "" : "-R+M-M+R");
       }
     CHECK(dz > 0 ? actor->position().z > 19400.f : actor->position().z < 19000.f);
+    // Both get the crossing reward. Only the first arrival discovers Ridge for the party.
+    const auto* quest = state.questState("empty_game:trip");
+    CHECK(quest && quest->status == modkit::QuestStatus::Running && quest->entries == std::vector<std::string>{"Departed"});
+    CHECK(actor->experience() == actorXp + 30);
+    if(guest)
+      CHECK(guest->experience() == guestXp + (opposite ? 10 : 0));
     probe(dz > 0 ? 2 : 3);
     if(guest && dz > 0) {
       const auto body = guest->entityId();
@@ -1090,12 +1121,14 @@ void checkSeamRoundTrip(GameSession& session, PlayerId id, uint32_t guestRoute =
       CHECK(session.reconnectInput(guestSlot, 2) != 0);
       CHECK(world->player(guestSlot) == guest && guest->entityId() == body);
       }
-    std::printf("PROBE seam mode=%s z_cm=%.1f tick=%llu\n", local ? "local" : guest ? "host" : "server",
+    std::printf("PROBE seam mode=%s z_cm=%.1f tick=%llu\n", local ? "local" : opposite ? "opposite" : guest ? "host" : "server",
                 double(actor->position().z), static_cast<unsigned long long>(session.tickCount()));
     }
+  if(!opposite)
+    checkEvents("route_2", "");
   }
 
-void testHostSeam(Gothic& gothic) {
+void testHostSeam(Gothic& gothic, bool opposite) {
   // CoopWorld::join maps participants 1 and 2 to slots 2 and 3. Slot 1 is camera-only.
   GameSession session("meadow.zen", gothic.createStandaloneRules(), GameSession::Mode::Server);
   auto* world = session.world();
@@ -1104,7 +1137,12 @@ void testHostSeam(Gothic& gothic) {
   const auto symbol = session.rules()->findSymbolIndex(gothic.defaultPlayer());
   const auto join = [&](uint32_t participant, float x) {
     const auto slot = PlayerId(participant + 1);
+    // Bind on the correct side so both players cross on the same step.
     auto* npc = world->addNpc(symbol, Tempest::Vec3{x, 160.f, 0.f});
+    if(opposite && participant == 2 && npc) {
+      npc->setPosition(Tempest::Vec3{-200,0,19495});
+      npc->updateTransform();
+      }
     if(!npc || !world->assignPlayer(slot, *npc))
       throw std::runtime_error("Cannot join regional host");
     return session.bindInput(slot, participant, 1);
@@ -1112,7 +1150,7 @@ void testHostSeam(Gothic& gothic) {
   const auto host = join(1, -300.f);
   const auto guest = join(2, 300.f);
   CHECK(host && guest && host != guest);
-  checkSeamRoundTrip(session, PlayerId(2), guest);
+  checkSeamRoundTrip(session, PlayerId(2), guest, opposite);
   CHECK(session.disconnectInput(host));
   }
 
@@ -1219,6 +1257,7 @@ void testServerPlayerTiers(Gothic& gothic, bool stream, bool regional = false) {
     CHECK(world->assignPlayer(PlayerId(3), *second));
     step("split_again", 4);
     if(regional) {
+      CHECK(session.bindInput(PlayerId(2), 1, 1) != 0);
       checkSeamRoundTrip(session, PlayerId(2));
       return;
       }
@@ -2382,6 +2421,30 @@ int main(int argc, char** argv) {
     // A closure survives a crossing only if the package's live Luau runtime survives.
     std::ofstream(tmpGuard.path / "scripts" / "main.luau", std::ios::app) << R"(
 local seamVisits = 0
+local regions = {["empty_game:meadow"] = "M", ["empty_game:ridge"] = "R"}
+local function crossed(ev, entering)
+  local c = query.participant()
+  if c then
+    assert(c.player > 0 and c.actor == ev.entity and c.party == 1)
+  else
+    assert(ev.entity == query.hero_id())
+  end
+  local from, to = regions[ev.prev_region], regions[ev.next_region]
+  assert(from and to and from ~= to)
+  local key = "route_" .. (c and c.player or 0)
+  local trace = (state.get(key) or "") .. (entering and "+" .. to or "-" .. from)
+  world.transaction(function(tx)
+    tx:set_state(key, trace)
+    if entering then
+      tx:once("first_crossing_" .. key, function() tx:add_xp(ev.entity, 10) end)
+      if to == "R" then
+        tx:once("discover_ridge", function() tx:add_xp(ev.entity, 20) end)
+      end
+    end
+  end)
+end
+events.on("modkit:region_exit", function(ev) crossed(ev, false) end)
+events.on("modkit:region_enter", function(ev) crossed(ev, true) end)
 events.on("modkit:interact", function(ev)
   if ev.mob_id == "empty_game:seam" then
     seamVisits += 1
@@ -2411,7 +2474,8 @@ end)
       CHECK(window.stats().prefetched==0 && window.coversStep(area(gate)));
     }
     testServerPlayerTiers(gothic, true, true);
-    testHostSeam(gothic);
+    testHostSeam(gothic, false);
+    testHostSeam(gothic, true);
     if(argc == 3 && std::string_view(argv[1]) == "--write-regions") {
       const fs::path out(argv[2]);
       if(!fs::create_directory(out))

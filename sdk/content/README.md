@@ -18,6 +18,10 @@ The game archive includes `sdk/content/validate.py`. Its `validate(directory)` f
 
 Use the manual Release workflow with `release: none` to check a platform without publishing. The smoke check runs the unpacked tools on a synthetic world and prepares the author example with only the coordinator and validator present. The SDK reader from the game archive follows the instance and template to the text resource. This checks data access. A playable world still requires a game adapter.
 
+For Gothic III, the [region command](../../docs/asset-migration-converter.md#gothic-iii-region-sample) publishes SDK v1 instances named by their complete source IDs. The shared placement template links the region files. The selected resident's template uses the reference header ID and links the source template, actors, materials and `resident.json`. The optional `gothic3:genome` extension preserves these files for game-specific readers. Its version 1 binding records ordered primary and alternate slots, material resource IDs, switches, rig hierarchy and capsule geometry. Placements, capsules and bounds use SDK space. Raw Genome payloads keep their original coordinates.
+
+With [a delivery quest and motion](../../docs/asset-migration-converter.md#following-a-delivery-quest), optional extension `gothic3:quest_links` version 1 also links the item templates, motion and `gothic3:story` resource (`story.json`). Its `instance` joins the resident binding. Inventory entries retain the source item and template IDs. The separate `delivery` points to an SDK template. The motion index records channels and the original clip resource. The quest keeps condition fields, dialogue rows, journal keys and localized values in source order. The shared validator checks the package graph and hashes. Run `check-story` for the additional Genome checks. This extension supplies source evidence for one delivery without simulating quest state.
+
 ### Directory contract
 
 Each directory has a UTF-8 JSON object in `manifest.json`. Use unique JSON member names. All fields below are required unless marked optional. See the [mapping and rebuild criteria](mapping.md) for codec choices and game boundaries.
@@ -51,3 +55,7 @@ Payload decoding, embedded references, game semantics and reproducible regenerat
 [Import contract #2905](https://github.com/kaifaty/GothicAI/issues/2905) introduces the manifest and standalone validation. [Version separation #2906](https://github.com/kaifaty/GothicAI/issues/2906) covers the existing base and cache compatibility checks.
 
 [Standalone Gothic II import #2910](https://github.com/kaifaty/GothicAI/issues/2910) moves shared codecs and offline capture into `sdk/content/native` and adds the first ZenGin package producer.
+
+[Gothic III import #2917](https://github.com/kaifaty/GothicAI/issues/2917) adds an independent Genome reader and repeatable regional sample.
+
+[Character links #2918](https://github.com/kaifaty/GothicAI/issues/2918) adds an offline inventory, animation and dialogue check to that sample.

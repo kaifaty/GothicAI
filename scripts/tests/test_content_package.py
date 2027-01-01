@@ -64,6 +64,197 @@ def test_manifest_compatibility(package, change):
         assert record["id"] in result.stderr
 
 
+def test_gothic3_package(tmp_path):
+    """One placed resident, one capsule and one skinned triangle, without engine sources."""
+    import hashlib
+    from struct import pack
+    import zlib
+
+    shutil.copytree(CONTENT.parents[1] / "converters/gothic3", tmp_path / "converters/gothic3")
+    sdk = tmp_path / "sdk/content"
+    sdk.mkdir(parents=True)
+    shutil.copy(CONTENT / "validate.py", sdk)
+    data = tmp_path / "Data"
+    data.mkdir()
+
+    def archive(file, members):
+        payload = bytearray()
+        directory = bytearray(pack("<32xI8xI", 16, len(members)))
+        for path, body in members.items():
+            compressed = zlib.compress(body)
+            directory += pack("<36xQQQII", 48 + len(payload), len(compressed), len(body), 0, 2)
+            directory += pack("<I", len(path)) + path.encode() + bytes(5)
+            payload += compressed
+        start = 48 + len(payload)
+        header = pack("<I4sIIIIQQQ", 0, b"G3V0", 0, 0, 1, 0, start, start, start + len(directory))
+        (data / file).write_bytes(header + payload + directory + bytes(4))
+
+    strings = [b"resident", b"eCVisualAnimation_PS", b"rig.fxa", b"Slot_Body", b"body.fxa",
+               b"eCCollisionShape_PS", b"eCCollisionShape", b"ShapeType", b"gCNPC_PS", b"cloth.xshmat",
+               b"gCInventory_PS", b"gCInventoryStack", b"Template", b"Amount", b"blade", b"gCItem_PS"]
+
+    def genome(body):
+        table = pack("<IBI", 0xDEADBEEF, 1, len(strings))
+        table += b"".join(pack("<H", len(s)) + s for s in strings)
+        return pack("<8sHI", b"GENOMFLE", 1, 14 + len(body)) + body + table
+
+    marker = b"\x01\0\x01\x01\0\x01"
+
+    def subclass(name, fields=b"", *props):
+        body = pack("<HI", 30, len(props)) + b"".join(props) + pack("<H", 9 if name == 10 else 0) + fields
+        return marker + pack("<HBHHHI", name, 1, 0, 83, 83, len(body)) + body
+
+    def components(template, alternate=False):
+        main = pack("<4xHiBI", 2, 0, 0, int(not template))
+        visual = main
+        if not template:
+            visual += pack("<H2xHiB", 3, 4, 2, alternate)
+            if alternate:
+                visual += pack("<2xHi", 2, 2)  # Rig-only file instead of an alternate mesh.
+            visual += bytes(1)
+        capsule = pack("<14f38x", 80, 20, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 60, 0)
+        shape = subclass(6, capsule, pack("<HHHIHi", 7, 0, 30, 6, 1, 4))
+        records = [(1, visual), (5, pack("<I", 1) + shape), (8, b"")]
+        if not template:
+            stack = subclass(11, b"", pack("<HHHIHB20s", 12, 0, 30, 23, 1, 1, item),
+                             pack("<HHHIi", 13, 0, 30, 4, 2))
+            records.append((10, pack("<HI", 1, 1) + stack + pack("<HI", 1, 0) + pack("<HB", 1, 0) * 5))
+        result = pack("<I", len(records))
+        for name, fields in records:
+            block = subclass(name, fields)
+            result += pack("<HIH", 1, len(block), name) if template else bytes(2)
+            result += block + pack("<I", 0xDEADC0DE)
+        return result
+
+    creator, placed = bytes(range(20)), bytes(range(1, 21))
+    identity = pack("<16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+    pose = pack("<16f", 0, 0, 2, 0, 0, 2, 0, 0, -2, 0, 0, 0, 5, 6, 7, 1)
+    end = pack("<ii", -1, -1)
+    ref = pack("<HH20s5xB12x", 62, 0, creator, 1) + identity * 2 + bytes(93) + components(True)
+    template = genome(pack("<8sHHBII", b"GENOMETP", 62, 1, 0, 4 + len(ref) + len(end), 1) + ref + end)
+    item = bytes(range(2, 22))
+    block = subclass(15)
+    blade = pack("<HH20s5xB10xH", 62, 0, item, 1, 14) + identity * 2 + bytes(93)
+    blade += pack("<IHIH", 1, 1, len(block), 15) + block + pack("<I", 0xDEADC0DE)
+    weapon = genome(pack("<8sHHBII", b"GENOMETP", 62, 1, 0, 4 + len(blade) + len(end), 1) + blade + end)
+    archive("Templates.pak", {"NPC/resident.tple": template, "Items/weapon.tple": weapon})
+    node = pack("<HI??HB20s84xH2x20s6xB12x", 83, 1, True, True, 35, 1, creator, 83, placed, 1)
+    header = node + pose * 2 + pack("<24x6f75x", 0, 0, 0, 40, 120, 0)
+    node = header + components(False) + end
+    archive("Projects_compiled.pak", {"Valley.node": b"superseded"})
+    archive("Projects_compiled.p00", {"valley.node": genome(node)})
+    archive("Projects_compiled.p02", {"valley.node": b"after a generation gap"})
+
+    def actor(mesh):
+        bone = pack("<68xI4sI", 4, b"root", 0)
+        chunks = b"FXA \x01\x01" + pack("<III", 0, len(bone), 3) + bone
+        if mesh:
+            triangle = pack("<6IB3xB3xII", 0, 3, 3, 3, 1, 0, 0, 0, 3, 3)
+            for i, (x, y) in enumerate(((0, 0), (40, 0), (0, 120))):
+                triangle += pack("<I6f", i, x, y, 0, 0, 0, 1)
+            triangle += pack("<3I", 0, 1, 2)
+            skin = bytes(4) + pack("<BH2xf", 1, 0, 1) * 3
+            chunks += pack("<III", 3, len(triangle), 3) + triangle + pack("<III", 4, len(skin), 1) + skin
+        bindings = pack("<I4xH", 1, 9) if mesh else bytes(4)
+        return genome(pack("<H52x4sHI", 54, b"gena", 4, len(chunks)) + chunks + bindings + bytes(5))
+
+    archive("_compiledAnimation.pak", {"rig.xact": actor(False), "body.xact": actor(True)})
+    shader = b"eCResourceShaderMaterial_PS"
+    material = marker + pack("<H", len(shader)) + shader + pack("<B2xHHI32x", 1, 81, 81, 32)
+    archive("_compiledMaterial.pak", {"cloth.xshmat": material})
+
+    def convert(name, error=False, extra=()):
+        result = subprocess.run([sys.executable, "-I", "converters/gothic3", "Data", name, "--region", "Valley",
+                                 "--template", "NPC/resident.tple", *extra], cwd=tmp_path, capture_output=True, text=True)
+        manifest = tmp_path / name / "manifest.json"
+        if error:
+            assert result.returncode and "Traceback" not in result.stderr and not manifest.exists()
+            return result.stderr
+        assert result.returncode == 0, result.stderr
+        subprocess.run([sys.executable, "-I", sdk / "validate.py", manifest.parent], check=True)
+        return json.loads(manifest.read_bytes())
+
+    first = convert("first")
+    assert first == convert("again")
+    instance, = first["instances"]
+    assert instance["id"] == "gothic3:" + placed.hex()
+    assert instance["template"] == "gothic3_template:" + creator.hex()
+    assert instance["transform"] == [0, 0, -2, 0, 0, 2, 0, 0, 2, 0, 0, 0, 5, 6, -7, 1]
+    binding = json.loads((tmp_path / "first/resident.json").read_bytes())
+    assert binding["instance"] == instance["id"] and binding["creator"] == creator.hex()
+    assert binding["capsules"][0]["radius"] == 20
+    body = binding["parts"][1]
+    assert body["switch"] == 2 and body["weighted"] == ["root"] and body["influences"] == 3
+    resources = {r["id"]: r for r in first["resources"]}
+    assert resources[body["materials"][0]]["member"] == "cloth.xshmat"
+
+    part = pack("<80xI4s", 4, b"root")
+    keys = pack("<Icc2x8f", 2, b"L", b"P", 0, 0, 0, 0, 1, 0, 0, 1)
+    motion = b"LMA \x01\x01\0" + pack("<III", 1, len(part), 3) + part + pack("<III", 2, len(keys), 1) + keys
+    clip = genome(pack("<H30xI", 5, len(motion)) + motion)
+    archive("_compiledAnimation.pak", {"rig.xact": actor(False), "body.xact": actor(True), "step.xmot": clip})
+    archive("Quests.pak", {"job.quest": b"Name=job\nDeliveryEntities=blade\nDeliveryAmounts=1\n"
+                                        b"DestinationEntity=resident\nType=0\nExperiencePoints=10\nLogTopic=task\nLogText=\n"})
+    archive("Infos.pak", {"other.info": b"Quest=other\nPermanent=1\nPermanent=0\n",
+                          "offer.info": b"Name=offer\nOwner=resident\nQuest=job\nConditionType=1\nInfoType=1\n"
+                                       b"InfoScript_Commands=Say;Give\nInfoScript_Entities1=resident;resident\n"
+                                       b"InfoScript_Entities2=player;player\nInfoScript_IDs1=;gold\n"
+                                       b"InfoScript_IDs2=;1\nInfoScript_Texts=answer;\n"})
+    archive("Strings.pak", {"StringTable.ini": "[LocAdmin_Languages]\nLanguages=English;Italian\n"
+                                              "[LocAdmin_Strings]\nanswer=Hello;note;Ciao;\ntask=Delivery;;;\n".encode("utf-16")})
+    args = ["--quest", "job", "--motion", "step.xmot"]
+    linked = convert("linked", extra=args)
+    story_path = tmp_path / "linked/story.json"
+    story = json.loads(story_path.read_bytes())
+    assert story["inventory"]["stacks"] == [dict(template=item.hex(), amount=2, item=None)]
+    assert story["delivery"] == "gothic3_template:" + item.hex()
+    assert story["motion"]["tracks"][0]["bone"] == "root"
+    assert story["quest"]["infos"][0]["script"][1] == ["Give", "resident", "player", "gold", "1", ""]
+    assert story["quest"]["texts"]["answer"] == ["Hello", "Ciao"]
+    assert story["quest"]["text_extras"]["answer"] == ["note", ""]
+    assert story["quest"]["texts"]["task"] == ["Delivery", ""]
+    archive("_compiledAnimation.pak", {"rig.xact": actor(False), "body.xact": actor(True),
+                                       "step.xmot": clip.replace(b"root", b"lost")})
+    assert "motion bone" in convert("broken-motion", error=True, extra=args)
+
+    # A consistent digest does not guarantee that the dependency still exists.
+    def reject(path, changed, expected):
+        original = path.read_bytes()
+        path.write_text(json.dumps(changed), encoding="utf-8")
+        resource = next(r for r in linked["resources"] if r["path"] == path.name)
+        resource["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        (path.parent / "manifest.json").write_text(json.dumps(linked), encoding="utf-8")
+        check = subprocess.run([sys.executable, "-I", "converters/gothic3", "check-story", "linked"],
+                               cwd=tmp_path, capture_output=True, text=True)
+        assert check.returncode and expected in check.stderr and "Traceback" not in check.stderr
+        path.write_bytes(original)
+        resource["sha256"] = hashlib.sha256(original).hexdigest()
+
+    resident_path = story_path.with_name("resident.json")
+    altered = json.loads(resident_path.read_bytes())
+    altered["parts"].pop()
+    reject(resident_path, altered, "Resident binding")
+    story["quest"]["fields"]["destinationentity"] = "stranger"
+    reject(story_path, story, "expected delivery")
+    story["quest"]["fields"]["destinationentity"] = "resident"
+    del story["quest"]["texts"]["answer"]
+    reject(story_path, story, "answer")
+
+    archive("_compiledAnimation.pak", {"rig.xact": actor(False), "body.xact": actor(True).replace(b"root", b"lost")})
+    assert "bone" in convert("broken-rig", error=True)
+    archive("_compiledAnimation.pak", {"rig.xact": actor(False), "body.xact": actor(True)})
+
+    archive("_compiledMaterial.pak", {"other.xshmat": material})
+    assert "cloth.xshmat" in convert("missing", error=True)
+    archive("_compiledMaterial.pak", {"cloth.xshmat": material})
+    archive("Projects_compiled.p00", {"valley.node": genome(header + components(False, alternate=True) + end)})
+    assert "skinned mesh" in convert("empty-alternate", error=True)
+    archive("Projects_compiled.p00", {"valley.node": genome(pack("<H", 999) + node[2:])})
+    assert "999" in convert("unknown", error=True)
+    archive("Projects_compiled.p00", {"valley.node": genome(node)[:-1]})
+    assert "truncated" in convert("short", error=True).lower()
+
+
 def test_gothic2_package(tmp_path):
     import hashlib
     import runpy
@@ -246,10 +437,56 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     assert audit_module["binding_summary"](rows, missing) == {
         ".WAV": dict(requests=2, distinct=1),
         "unknownSource": dict(requests=1, distinct=1),
-        "routine": dict(requests=1, distinct=1),
+        "routine": dict(requests=1, distinct=1, byAssignment={"noDirectOwner": dict(requests=1, distinct=1)}),
         "worldStartup": dict(requests=1, distinct=1),
         "outsideStartupGraph": dict(requests=1, distinct=1),
     }
+
+    rows["script:RTN_WALK"]["data"]["index"] = 42
+    rows["script:WORKER"] = row("npc", "script:WORKER", "script:RTN_WALK", events=[
+        dict(target="C_NPC.DAILY_ROUTINE", when="1", value="42")])
+    helper = rows["script:HELPER"]
+    helper["links"] = [*helper["links"], "script:WORKER"]
+    helper["data"]["events"].append(dict(call="WLD_INSERTNPC", args=["worker", '"POST"']))
+
+    def assignments():
+        return audit_module["binding_summary"](rows, missing)["routine"]["byAssignment"]
+
+    assert assignments() == {"startupNpc": dict(requests=1, distinct=1)}
+    helper["data"]["events"].pop()
+    assert assignments() == {"otherNpc": dict(requests=1, distinct=1)}
+    rows["script:WORKER"]["source"] = "other program"
+    assert assignments() == {"noDirectOwner": dict(requests=1, distinct=1)}
+
+    opening = dict(lines=[])
+    story = dict(librarySha256="library", quest=dict(state="STATE", opening=opening, choices=[],
+                                                      success=dict(lines=[]), failure=dict(lines=[])))
+    events, blocks = [], {}
+    records = {"script:STATE": row("quest", "script:STATE", "repay")}
+    guards = ["1", "NPC_HASITEMS(other, ITMINUGGET) >= 100", "NPC_HASITEMS(other, ITMINUGGET) < 100"]
+    for index in [*range(16), 1833, 1831, 1832]:
+        name = f"TEST_{index}"
+        line = dict(name=name, text="test", audio=name + ".WAV", block=index)
+        voice = "sound:" + line["audio"]
+        records[voice] = row("speech", voice)
+        records["ou:" + name] = row("ou", "ou:" + name, voice, library="library", **line)
+        if index < 16:
+            opening["lines"].append(line)
+        else:
+            blocks[index] = dict(name=name, block=dict(message=dict(text="test", name=line["audio"])))
+            pair = ["self", "other"] if events else ["other", "self"]
+            events.append(dict(call="AI_OUTPUT", when=guards[len(events)], args=[*pair, f'"{name}"']))
+    events.insert(2, dict(target="STATE", when=guards[1], value="LOG_OBSOLETE"))
+    records["repay"] = row("rule", "repay", *("ou:TEST_" + str(i) for i in blocks), index=11579, events=events)
+    verify = audit_module["check_quest_outputs"]
+    verify(records, story, blocks)
+    events[-1]["when"] = guards[1]
+    with pytest.raises(ValueError, match="repayment outputs"):
+        verify(records, story, blocks)
+    events[-1]["when"] = guards[2]
+    records["ou:TEST_1831"]["links"] = ["sound:TEST_1832.WAV"]
+    with pytest.raises(ValueError, match="quest output differs"):
+        verify(records, story, blocks)
 
     trace = dict.fromkeys(("failure", "broken", "progress", "firstRead", "repeatRead"), [])
     trace.update(unlock=[dict(symbol="BELL", file="BELL.WAV")],
@@ -295,6 +532,19 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     client = failures(rows, losses, [warning, "info POST", warning, mesh, mesh.replace("orb", "other")])
     assert client["spawns"] == [dict(point="POST", npc="GUARD", lines=[1, 3],
                                      sites=[dict(script="script:CAMP", pc=i) for i in (7, 9)])]
+    route = r"-3- 01:23 Warn: 0 U: NPC: No Route found :Worker \ WORKER (POST) .... <oNpc_Move.cpp,#1459>"
+    rows["script:WORKER"]["source"] = "fixture"
+    hours = [["22", "0", "7", "0"], ["7", "0", "22", "0"]]
+    rows["script:RTN_WALK"]["data"]["events"] = [
+        dict(pc=i, call="TA_WALK", args=[*clock, '"Post"']) for i, clock in enumerate(hours)]
+    traced = failures(rows, missing, [route, route.replace("WORKER", "OTHER"), route, route.replace("oNpc_Move", "other")])
+    assert traced["routes"] == [
+        dict(npc="WORKER", point="POST", lines=[1, 3], sites=[
+            dict(script="script:RTN_WALK", pc=i, activity="TA_WALK", hours=clock)
+            for i, clock in enumerate(hours)]),
+        dict(npc="OTHER", point="POST", lines=[2], sites=[])]
+    assert not traced["spawns"]
+    assert not failures(rows, losses, [route])["routes"][0]["sites"]
     assert client["meshes"][0]["sites"] == [dict(script="script:SPARK", pc=23, resource="ORB.MRM")]
     assert not client["meshes"][1]["sites"]
     progressive = "-3- 00:01 Warn: 0 D: zProgMeshProto(::Load): Could not load Mesh: Cam.3DS .... <zProgMeshProto.cpp,#2>"
@@ -325,11 +575,14 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
         defaultCandidate="texture:DEFAULT-C.TEX", sites=[
             dict(script="script:SPARK", pc=24, field="C_PARTICLEFX.VISNAME_S", reported=True, scriptLinksDefault=False),
             dict(script="script:TRAIL", pc=25, field="C_PARTICLEFX.TRLTEXTURE_S", reported=False, scriptLinksDefault=True)])]
-    rows["script:TRAIL"]["data"]["events"].append(dict(pc=27, target="C_PARTICLEFX.MRKTEXTURE_S", value='"Fog.TGA"'))
+    rows["script:TRAIL"]["data"]["events"].append(dict(pc=27, target="C_PARTICLEFX.MRKTEXTURE_S", value='"Fog.TGA"',
+                                                      fallbackTextureCandidate="texture:DEFAULT-C.TEX"))
     bindings.append(dict(kind="script_binding", source="script:TRAIL", reason="missing resource: FOG.TGA"))
     sites = failures(rows, bindings, [texture])["textures"][0]["sites"]
     assert [(site["field"], site["reported"]) for site in sites if site["script"] == "script:TRAIL"] == [
         ("C_PARTICLEFX.TRLTEXTURE_S", True), ("C_PARTICLEFX.MRKTEXTURE_S", True)]
+    assert "fallbackTextureCandidate" not in sites[-2]
+    assert sites[-1]["fallbackTextureCandidate"] == "texture:DEFAULT-C.TEX"
     assert observed["music"] == [dict(file="DAY.SGT", lines=[7], sources=["script:CAMP"],
         defaultCandidate=None, sites=[
             dict(script="script:CAMP", pc=26, field="C_MUSICTHEME.FILE", reported=True, scriptLinksDefault=False)])]
@@ -349,6 +602,25 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     assert keys("delivery") == {"delivery", "offer", "giver", "effect", "line", "voice", "coat", "prior"}
     with pytest.raises(KeyError):
         keys("orphan")
+    with catalog.open("a") as stream:
+        for record in (rows["texture:DEFAULT-C.TEX"], rows["script:TRAIL"], bindings[-1]):
+            stream.write(json.dumps(record) + "\n")
+    audit_module["audit"](tmp_path, {"default.dds": "verified"})
+    with pytest.raises(ValueError, match="particle texture candidate"):
+        audit_module["audit"](tmp_path, {})
+    default = "music:DEFAULT.SGT"
+    theme = row("script", "script:THEME", default, events=[
+        dict(pc=27, target="C_MUSICTHEME.FILE", value='"Day.sgt"', fallbackSegmentCandidate=default)])
+    with catalog.open("a") as stream:
+        for record in (row("music", default, path="default.wav"), theme,
+                       dict(kind="script_binding", source="script:THEME", reason="missing resource: DAY.SGT")):
+            stream.write(json.dumps(record) + "\n")
+    verified, report = audit_module["audit"](tmp_path, {"default.dds": "verified", "default.wav": "verified"})
+    assert failures(verified, report["losses"], [segment])["music"][0]["sites"] == [
+        dict(script="script:THEME", pc=27, field="C_MUSICTHEME.FILE", reported=True,
+             scriptLinksDefault=True, fallbackSegmentCandidate=default)]
+    with pytest.raises(ValueError, match="music segment candidate"):
+        audit_module["audit"](tmp_path, {"default.dds": "verified"})
     with catalog.open("a") as stream:
         stream.write(json.dumps(entries[0]))
     with pytest.raises(ValueError, match="duplicate"):

@@ -4,6 +4,8 @@ Status: step 1 (streaming one `NEWWORLD` over pieces 64 m) started 2026-10-30. [
 
 ## How it works now
 
+- **Participant crossings.** [GameSession](../Jivat/common/game/gamesession.cpp) dispatches [exit and entry events](../sdk/v4/regions.md#crossing-events) to packages from actor positions. The local Gothic story keeps its shared startup and chapter hooks. Each server input tracks its own region. Packages can omit both handlers. The Meadow contract covers opposite crossings and reconnection. The [ore trail scenario](../scripts/bench/streaming-physics-pass.bench) checks the original single-player story.
+
 - **Standalone region catalogues.** [World loading](../Jivat/common/worldbase.cpp) opens the [package graph](../sdk/v4/regions.md) before constructing the entry scene. The simulation owns the graph with or without a camera. The moving physics window reads collision blocks from every intersecting region in entry coordinates. Cell ownership is evaluated per position. Crossing a continuous floor keeps the world, session and package VM alive. A graphical client also opens each peer’s prepared landscape catalogue and streams tiles around the translated camera and hero. Gameplay objects still belong to the entry scene. Omit `regions.json` for one-map loading. The Meadow contract covers both paths.
 
 - **Actors.** [Simulation and animation](../Jivat/common/world/actorcomponents.h) share the actor's entity ID. Changing tiers retains the same action, route and accumulated time. A camera can request a logical fighter's pose without restoring its body. A detached swing can finish along the last clear segment while the target remains in place. Live collision takes priority. Before the first physics window replaces the startup scene, the game records the floor under fixed interaction anchors and clear sight lines from initial actor positions to posts across room boundaries. The RPG v65 actor table binds action targets after the roster loads. Start a new game. For full simulation use `JIVAT_NPC_SIM_TIER=full`. See [stage 9 checks and limits](../reports/engine/2026-12-20-world-components/stage-9.md).
@@ -307,6 +309,10 @@ Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
 ## Plan and log
+
+2027-01-01 — [S7](https://github.com/kaifaty/GothicAI/issues/3230) separates player crossings from page residency. Network notification routing and party policy remain outside these events.
+
+2027-01-01 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) memory follow-up on the two pairs below. In A16 and B14, Vulkan allocations were 459 MiB at the first frame and 1,132.1 versus 1,258.0 MiB at the ten-second pipeline probe. Live textures were 66.4 MiB in both. At the end of forced travel the gap was 127.84 MiB. Two earlier runs of the same control executable (B3 and B5 in the sound experiment) differed by 127.64 MiB at that point. This is consistent with the allocator's 128 MiB page size. The totals include memory held for reuse and do not establish which allocation occupied the page. A repeated-route plateau still needs verification.
 
 2027-01-01 — The second Windows pair used the same binaries in reverse order. B14 (`1fbb45a88`, 9.97% maximum background CPU) and A16 (`d388c8024`, 9.31%) qualified. B13 and A15 exceeded 10%. Forced movement frame p99 fell from 8.85 to 7.61 ms, with 23/5,595 intervals over 8.33 ms versus 152/5,718. Mean frame time rose from 5.55 to 5.67 ms. Running p99 was 6.67 ms in A16 and 6.69 ms in B14. Peak working set rose from 1,339 to 1,343 MiB and peak private bytes from 2,733 to 2,864 MiB. Both runs completed 634.61 m without physics stalls or missing near visuals. The Windows standalone island passed 835 assertions and 900 frames with no forbidden paths. These measurements predate integration of #3349 and do not establish performance of the combined build.
 

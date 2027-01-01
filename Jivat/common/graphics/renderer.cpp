@@ -1016,16 +1016,16 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
       acmd = device.computeCommandBuffer();
     {
       auto aenc = acmd.startEncoding(device);
-      prepareSSAO(aenc, wview);
       prepareGi(aenc, fId, wview);
+      prepareSSAO(aenc, wview);
       prepareGiAmbientHalf(aenc, wview);
     }
     cmd.setFramebuffer({});
     cmd.forkAsyncCompute(acmd);
-    frameGraph.recordPass("SSAO", ResDepth | ResGBuffer, ResSSAO, QueueKind::AsyncCompute);
     frameGraph.recordPass("GI",   ResDepth | ResGBuffer | ResSky, ResGI, QueueKind::AsyncCompute);
+    frameGraph.recordPass("SSAO", ResDepth | ResGBuffer, ResSSAO, QueueKind::AsyncCompute);
     } else {
-    // SSAO needs only the depth: ahead of the shadow maps its compute runs under their vertex work on Metal
+    // On Metal, overlap AO with shadow map vertex work.
     prepareSSAO(cmd, wview);
     frameGraph.recordPass("SSAO", ResDepth | ResGBuffer, ResSSAO, QueueKind::AsyncCompute);
     }

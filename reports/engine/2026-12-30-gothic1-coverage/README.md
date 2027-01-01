@@ -373,3 +373,112 @@ keeps the fatal lookup separate from substitution warnings. Across the
 reference and previous logs, all seven missing particle texture names
 now have client evidence. These probes do not establish normal gameplay
 reachability or equivalent rendering. No audit diagnostic was removed.
+
+## Particle texture candidates and outstanding requests (1 January 2027)
+
+The importer now preserves a verified default candidate on each missing
+particle texture assignment. The original filename and diagnostic remain.
+An older catalog may contain a script-level link for another reason.
+Only the event annotation identifies a candidate for that assignment.
+
+On the Windows Classic installation the offline check retained all 119,666
+keys, all earlier links and the same 416 diagnostics. Fifteen assignments
+(ten sprites and five trails) across seven missing names gained candidate
+annotations. This added 14 distinct script-to-texture links. All fifteen
+sites matched the archived client warnings by filename. The check covers
+the direct, unindexed fields and ASCII asset names in this installation.
+It does not establish that each assignment executed.
+
+Repeat the full Windows import in a separate directory. Compare every key,
+the previous link sets and the full list of diagnostics. Check that each
+new edge targets the verified default texture. Replay the reference, zone
+and particle logs with the [offline reader](../../../docs/asset-migration-converter.md#classic-client-warnings)
+and compare the candidate on each site with the default available in the
+catalog.
+
+| Outstanding requests | Occurrences |
+| --- | ---: |
+| Waypoints | 154 |
+| Script sounds | 133 |
+| Material textures | 55 |
+| Particle effect definitions | 23 |
+| Particle textures | 15 |
+| Meshes | 13 |
+| Voices | 10 |
+| World targets | 9 |
+| Destination levels | 2 |
+| Animation script | 1 |
+| Music segment | 1 |
+| **Total** | **416** |
+
+These counts include repeated lookups and original client failures.
+There are 145 distinct missing script filenames across the sound, particle
+texture, mesh, animation script and music rows. The music default remains
+unconfirmed. Direct sound probes do not establish normal gameplay use.
+The quest sample also needs an exact check of the three additional output
+blocks from another handler of the same state. Keep readiness false.
+
+### Music segment candidate
+
+In a separate Classic copy, the first observed access conflict on the
+default segment coincided with the client's missing segment warning during
+a nighttime encounter. A nighttime reference segment had already triggered
+the observer. A daytime comparison segment did not. The file notification
+does not identify the reader or confirm playback. A second copy without
+the default did not reach the same encounter because console input went
+to the game interface. This provides no evidence about omission.
+
+The importer now links a verified default segment on a missing direct
+theme file assignment. It keeps both the request and its diagnostic.
+
+### Quest repayment and unresolved routines (1 January 2027)
+
+Run the [offline check](../../../docs/asset-migration-converter.md#gothic-i-coverage-audit)
+on the existing Classic import. Compare the selected quest with the 16 lines
+from the independent sample. For the other three, read the converted library
+at the original block positions in call order. The first call is unconditional.
+The other two split at 100 units of ore. Only the branch with enough ore marks
+the state obsolete. Check all 19 voice targets against the message filenames.
+This verifies stored dependencies and guards without executing the quest.
+
+For the 100 unresolved routine calls, match a literal daily routine assignment
+to a linked function index in the same program. Cross-check each owner against
+literal NPC insertions in the world startup graph. Count a shared routine once
+per failed request. The graph includes guarded calls and excludes indirect ones.
+
+Three NPCs with startup insertions account for five requests at three absent
+names. Two names differ from existing world points by a letter or separator.
+The guard post has multiple plausible neighbours. Similar spelling cannot
+establish a destination. Preserve all requests and avoid redirecting movement.
+The two startup failures observed in Classic concern a separate spawn.
+
+### Classic route observations (1 January 2027)
+
+On a private Classic copy, move the player near the previous activity
+before the schedule boundary. Set the clock before the transition and
+let game time advance through it. Keep the observer still. Do not insert
+or reposition the NPC. Capture the window, zSpy log and separate menu
+saves. Verify a fresh world save for each sample. Match the packed world
+transform by NPC instance and compare the saved script waypoint with
+the schedule. Read game time from the save metadata. Exclude zero
+transforms from positional comparisons.
+
+| Transition | Evidence from the original client |
+| --- | --- |
+| Afternoon seating | The actor moved about 5.4 m between 16:53 and 17:05. At 17:01 and 17:05 the saved request still named the missing point. Even the closer sample was 5.6 m from the similarly named bench. |
+| Evening campfire | Between 17:56 and 18:04 the saved request changed to the missing name while the actor remained within 3 cm of the earlier position. The player was near the doorway, which may affect movement. |
+
+Both actors produced explicit route failures. These samples do not
+establish a continuous path or an automatic spelling correction. The
+[client comparison](../../../docs/asset-migration-converter.md#classic-client-warnings)
+keeps the original line numbers and all candidate intervals. It does
+not infer execution counts from repeated warnings.
+
+The five matching warnings project to three candidate entries across
+two actors. A conversation interrupted the morning comparison and the
+guard observation. Later copies repeated the last world save. The guard
+had the missing script waypoint but only zero transforms in the fresh
+samples. Neither a nearby character on screen nor the absence of a log
+warning identifies the guard's position. Repeat the guard check first
+in a fresh game and verify that the world save changes on both sides
+of the boundary. All 154 waypoint diagnostics remain open.

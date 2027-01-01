@@ -12,6 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check import check as check_sample
 
 
+PARTICLE_TEXTURE_FIELDS = ("C_PARTICLEFX.VISNAME_S", "C_PARTICLEFX.TRLTEXTURE_S", "C_PARTICLEFX.MRKTEXTURE_S")
+DEFAULT_TEXTURE_KEYS = ("texture:DEFAULT-C.TEX", "texture:DEFAULT.TGA")
+
+
 def digest(path):
     value = hashlib.sha256()
     with path.open("rb") as stream:
@@ -58,6 +62,7 @@ def audit(base, files):
                     break
             else:
                 read[kind] += 1
+    missing = {(loss["source"], loss["reason"]) for loss in losses if loss["kind"] == "script_binding"}
     graph = hashlib.sha256()
     for key, row in sorted(rows.items()):
         graph.update(json.dumps([key, row["kind"], row["links"]]).encode() + b"\n")
@@ -66,6 +71,23 @@ def audit(base, files):
                 losses.append(dict(kind="link", source=key, reason="missing " + target))
         data = row["data"]
         for event in data.get("events", []):
+            if "fallbackTextureCandidate" in event or "fallbackSegmentCandidate" in event:
+                if "fallbackSegmentCandidate" in event:
+                    candidate = event["fallbackSegmentCandidate"]
+                    valid = (event.get("target") == "C_MUSICTHEME.FILE" and candidate == "music:DEFAULT.SGT"
+                             and "fallbackTextureCandidate" not in event)
+                    kind, suffix, label = "music", '.SGT"', "music segment"
+                else:
+                    candidate = event["fallbackTextureCandidate"]
+                    valid = event.get("target") in PARTICLE_TEXTURE_FIELDS and candidate in DEFAULT_TEXTURE_KEYS
+                    kind, suffix, label = "texture", '.TGA"', "particle texture"
+                value = event.get("value", "").upper()
+                name = re.split(r"[/\\]", value[1:-1])[-1]
+                if (not valid or not value.startswith('"') or not value.endswith(suffix)
+                        or (key, "missing resource: " + name) not in missing
+                        or candidate not in row["links"] or candidate not in rows or rows[candidate]["kind"] != kind
+                        or not rows[candidate]["path"] or rows[candidate]["path"] not in files):
+                    raise ValueError(f"invalid {label} candidate {key}")
             if "routinePoint" not in event:
                 continue
             point = event["routinePoint"]
@@ -153,7 +175,51 @@ def select(rows, key):
     return [result[k] for k in sorted(result)]
 
 
-def check_examples(rows, sample):
+def check_quest_outputs(records, story, blocks):
+    quest = story["quest"]
+    state = records["script:" + quest["state"]]
+    # The standalone sample pins this Classic program and library. Its 16
+    # lines exclude the repayment handler, another writer of the same state.
+    writers = [records[k] for k in state["links"] if k in records and records[k]["kind"] == "rule"
+               and records[k]["data"].get("index") == 11579]
+    if len(writers) != 1:
+        raise ValueError("unexpected repayment handler")
+    writer = writers[0]
+    events = writer["data"]["events"]
+    enough = "NPC_HASITEMS(other, ITMINUGGET) >= 100"
+    if [(e["when"], e["value"]) for e in events if e.get("target") == quest["state"]] != [(enough, "LOG_OBSOLETE")]:
+        raise ValueError("unexpected repayment state change")
+    expected = {}
+    for part in (quest["opening"], *quest["choices"], quest["success"], quest["failure"]):
+        for line in part["lines"]:
+            expected["ou:" + line["name"].upper()] = line
+    calls, outputs = [], set()
+    for index, guard, speaker, listener in ((1833, "1", "other", "self"), (1831, enough, "self", "other"),
+                                            (1832, "NPC_HASITEMS(other, ITMINUGGET) < 100", "self", "other")):
+        block = blocks[index]
+        message = block["block"]["message"]
+        key = "ou:" + block["name"].upper()
+        outputs.add(key)
+        expected[key] = dict(block=index, text=message["text"], audio=message["name"])
+        calls.append((guard, [speaker, listener, '"' + block["name"] + '"']))
+    if ([(e["when"], e["args"]) for e in events if e.get("call") == "AI_OUTPUT"] != calls
+            or {k for k in writer["links"] if k.startswith("ou:")} != outputs):
+        raise ValueError("unexpected repayment outputs")
+    if len(expected) != 19 or {k for k, v in records.items() if v["kind"] == "ou"} != expected.keys():
+        raise ValueError("unexpected quest output set")
+    for key, line in expected.items():
+        row = records[key]
+        data = row["data"]
+        voice = "sound:" + line["audio"].upper()
+        if not voice.endswith((".WAV", ".OGG")):
+            voice += ".WAV"
+        if (data["library"] != story["librarySha256"] or "ou:" + data["name"].upper() != key
+                or any(line[k] != data[k] for k in ("block", "text", "audio"))
+                or list(row["links"]) != [voice] or records[voice]["kind"] != "speech"):
+            raise ValueError("quest output differs from sample or library")
+
+
+def check_examples(rows, sample, files):
     story = json.loads((sample / "story_ru.json").read_bytes())
     item, quest = story["item"], story["quest"]
     item_key = "script:" + item["symbol"]
@@ -172,11 +238,13 @@ def check_examples(rows, sample):
     required.extend(choice["function"] for choice in quest["choices"])
     if item_key not in records or any("script:" + name not in records for name in required):
         raise ValueError("missing quest dependency")
-    for part in (quest["opening"], *quest["choices"], quest["success"], quest["failure"]):
-        for line in part["lines"]:
-            block = records["ou:" + line["name"].upper()]
-            if not block["links"] or any(line[k] != block["data"][k] for k in ("block", "text", "audio")):
-                raise ValueError("quest output differs from sample")
+    path = records["ou:" + quest["opening"]["lines"][0]["name"].upper()]["path"]
+    if path not in files or not path.startswith("outputunits/"):
+        raise ValueError("missing quest output library")
+    blocks = json.loads((sample.parent / "base" / path).read_bytes())["blocks"]
+    if len(blocks) <= 1833:
+        raise ValueError("incomplete quest output library")
+    check_quest_outputs(records, story, blocks)
     return {name: Counter(r["kind"] for r in result) for name, result in
             (("item", resources), ("animation", animation), ("quest", related))}
 
@@ -187,7 +255,7 @@ def inspect(root):
     files = inventory(base)
     rows, report = audit(base, files)
     try:
-        report["examples"] = check_examples(rows, root / "sample")
+        report["examples"] = check_examples(rows, root / "sample", files)
     except (KeyError, ValueError) as error:
         report["losses"].append(dict(kind="sample", source="Old Camp", reason=str(error)))
     # This profile has no complete representation of runtime script behavior.
@@ -195,6 +263,16 @@ def inspect(root):
     report.update(game="gothic1", edition="steam-classic", language="ru",
                   ready=False, files=files)
     return rows, report
+
+
+def daily_routines(rows, npc):
+    indices = {e.get("value") for e in npc["data"].get("events", [])
+               if e.get("target") == "C_NPC.DAILY_ROUTINE" and e.get("when") == "1"}
+    for target in npc["links"]:
+        routine = rows.get(target)
+        if (routine and routine["kind"] == "routine" and routine["source"] == npc["source"]
+                and str(routine["data"].get("index")) in indices):
+            yield target
 
 
 def binding_summary(rows, losses):
@@ -213,7 +291,25 @@ def binding_summary(rows, losses):
                 if target in rows[key]["links"]:
                     pending.append(target)
 
-    groups = {}
+    # Only direct assignments and literal spawns are evidence here. Symbol
+    # indices are local to a program. An NPC may have several routine links.
+    spawned = set()
+    for key in startup:
+        for event in rows[key]["data"].get("events", []):
+            args = event.get("args", [])
+            if event.get("call") == "WLD_INSERTNPC" and len(args) == 2:
+                actor = "script:" + args[0].upper()
+                if actor in rows[key]["links"]:
+                    spawned.add(actor)
+    assigned, initial = set(), set()
+    for key, npc in rows.items():
+        if npc["kind"] == "npc":
+            for target in daily_routines(rows, npc):
+                assigned.add(target)
+                if key in spawned:
+                    initial.add(target)
+
+    groups, routines = {}, {}
     for loss in losses:
         if loss["kind"] != "script_binding":
             continue
@@ -226,6 +322,8 @@ def binding_summary(rows, losses):
                 group = "unknownSource"
             elif rows[source]["kind"] == "routine":
                 group = "routine"
+                owner = "startupNpc" if source in initial else "otherNpc" if source in assigned else "noDirectOwner"
+                routines.setdefault(owner, []).append(name)
             elif source in startup:
                 group = "worldStartup"
             else:
@@ -233,8 +331,14 @@ def binding_summary(rows, losses):
         else:
             continue
         groups.setdefault(group, []).append(name)
-    return {group: dict(requests=len(names), distinct=len(set(names)))
-            for group, names in sorted(groups.items())}
+
+    def counts(values):
+        return {key: dict(requests=len(names), distinct=len(set(names))) for key, names in sorted(values.items())}
+
+    summary = counts(groups)
+    if routines:
+        summary["routine"]["byAssignment"] = counts(routines)
+    return summary
 
 
 def voice_tables(rows, missing):
@@ -363,11 +467,13 @@ def resource_usage(base, rows, losses, trace):
 
 def client_failures(rows, losses, lines):
     """Match Classic zSpy diagnostics to candidate script sites, never to individual executions."""
-    spawns, meshes = {}, {}
+    spawns, routes, meshes = {}, {}, {}
     default_failures = []
     waves, models, textures, music = {}, {}, {}, {}
     spawn = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ U:\s+SPAWN: Spawnpoint (\w+) not found\. "
                        r"Npc (\w+) cannot be spawned\. \.{4} <oSpawn\.cpp,#\d+>$")
+    route = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ U:\s+NPC: No Route found :.*?\\\s+(\w+) "
+                       r"\((\w+)\) \.{4} <oNpc_Move\.cpp,#\d+>$")
     mesh = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ D:\s+z3d\(zCMesh::Load\): Could not load Mesh: "
                       r"([\w.-]+\.3ds) \.{4} <zMesh\.cpp,#\d+>$", re.IGNORECASE)
     progressive = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ D:\s+zProgMeshProto\(::Load\): Could not load Mesh: "
@@ -392,6 +498,10 @@ def client_failures(rows, losses, lines):
             point, actor = (value.upper() for value in hit.groups())
             record = spawns.setdefault((point, actor), dict(point=point, npc=actor, lines=[], sites=[]))
             record["lines"].append(number)
+        elif hit := route.fullmatch(line):
+            actor, point = (value.upper() for value in hit.groups())
+            record = routes.setdefault((actor, point), dict(npc=actor, point=point, lines=[], sites=[]))
+            record["lines"].append(number)
         elif hit := mesh.fullmatch(line) or progressive.fullmatch(line):
             name = hit[1].upper()
             record = meshes.setdefault(name, dict(mesh=name, lines=[], sites=[]))
@@ -403,10 +513,25 @@ def client_failures(rows, losses, lines):
                     record = group.setdefault(name, dict(file=name, lines=[], sources=[]))
                     record["lines"].append(number)
                     break
-    if not default_failures and not spawns and not meshes and not any(group for _, group in loaders):
+    if not default_failures and not spawns and not routes and not meshes and not any(group for _, group in loaders):
         raise ValueError("no supported client failures in log")
 
     bindings = {(loss["source"], loss["reason"]) for loss in losses if loss["kind"] == "script_binding"}
+    # zSpy gives elapsed session time, not the game clock. Keep all
+    # matching schedule entries, even if they share one destination.
+    for (actor, point), record in routes.items():
+        npc = rows.get("script:" + actor)
+        if not npc or npc["kind"] != "npc":
+            continue
+        for source in daily_routines(rows, npc):
+            if (source, "unresolved waypoint: " + point) not in bindings:
+                continue
+            for event in rows[source]["data"].get("events", []):
+                args = event.get("args", [])
+                if (event.get("call", "").startswith("TA_") and len(args) == 5
+                        and args[-1].upper() == '"' + point + '"'):
+                    record["sites"].append(dict(script=source, pc=event["pc"], activity=event["call"],
+                                                hours=args[:4]))
     for source, reason in sorted(bindings):
         if not reason.startswith("missing resource: "):
             continue
@@ -418,7 +543,7 @@ def client_failures(rows, losses, lines):
     # Scan even scripts without a loss: older imports omitted trail and mark bindings.
     if textures or music:
         missing_payloads = {loss["source"] for loss in losses if loss["reason"].startswith("missing payload ")}
-        for group, kind, candidates in ((textures, "texture", ("texture:DEFAULT-C.TEX", "texture:DEFAULT.TGA")),
+        for group, kind, candidates in ((textures, "texture", DEFAULT_TEXTURE_KEYS),
                                         (music, "music", ("music:DEFAULT.SGT",))):
             candidate = next((key for key in candidates if key in rows and rows[key]["kind"] == kind
                               and rows[key]["path"] and key not in missing_payloads), None)
@@ -427,7 +552,7 @@ def client_failures(rows, losses, lines):
         for source, row in sorted(rows.items()):
             for event in row["data"].get("events", []):
                 field = event.get("target")
-                if field in ("C_PARTICLEFX.VISNAME_S", "C_PARTICLEFX.TRLTEXTURE_S", "C_PARTICLEFX.MRKTEXTURE_S"):
+                if field in PARTICLE_TEXTURE_FIELDS:
                     group = textures
                 elif field == "C_MUSICTHEME.FILE":
                     group = music
@@ -439,10 +564,13 @@ def client_failures(rows, losses, lines):
                 name = re.split(r"[/\\]", value[1:-1].upper())[-1]
                 if name in group:
                     record = group[name]
-                    record["sites"].append(dict(script=source, pc=event["pc"], field=field,
-                                                reported=source in record["sources"],
-                                                scriptLinksDefault=record["defaultCandidate"] in row["links"]))
-    for source in sorted({key for key, _ in bindings}):
+                    site = dict(script=source, pc=event["pc"], field=field, reported=source in record["sources"],
+                                scriptLinksDefault=record["defaultCandidate"] in row["links"])
+                    for annotation in ("fallbackTextureCandidate", "fallbackSegmentCandidate"):
+                        if annotation in event:
+                            site[annotation] = event[annotation]
+                    record["sites"].append(site)
+    for source in sorted({key for key, _ in bindings if key in rows}):
         for event in rows[source]["data"].get("events", []):
             args = event.get("args", [])
             if event.get("call") == "WLD_INSERTNPC" and len(args) == 2 and "routinePoint" not in event:
@@ -459,7 +587,7 @@ def client_failures(rows, losses, lines):
                     resource = name.removesuffix(".3DS") + ".MRM"
                     if name in meshes and (source, "missing resource: " + resource) in bindings:
                         meshes[name]["sites"].append(dict(script=source, pc=event["pc"], resource=resource))
-    return dict(spawns=list(spawns.values()), meshes=list(meshes.values()),
+    return dict(spawns=list(spawns.values()), routes=list(routes.values()), meshes=list(meshes.values()),
                 waves=list(waves.values()), models=list(models.values()), textures=list(textures.values()),
                 music=list(music.values()), defaultTextureFailures=default_failures)
 

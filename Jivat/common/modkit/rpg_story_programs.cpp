@@ -32,6 +32,7 @@
 #include <array>
 #include <bit>
 #include <cctype>
+#include <charconv>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -189,18 +190,18 @@ NativeFunction preparedSignature(const StockStoryPrograms::Entry& entry) {
   return fn;
   }
 
-template<class Key>
-std::pair<const NativeBaseCatalog::Identity*, StorySymbolKind>
-nativeStoryIdentity(const NativeBaseCatalog::Selection& catalog, Key key) {
-  const auto& names = catalog.identities;
-  for(const auto& [rows, kind] : std::array{
-        std::pair{std::span(names.npcs), StorySymbolKind::Npc},
-        std::pair{std::span(names.items), StorySymbolKind::Item},
-        std::pair{std::span(names.dialogs), StorySymbolKind::Info}}) {
-    if(const auto* entry = NativeBaseCatalog::findIdentity(rows, key))
-      return {entry, kind};
+constexpr size_t kUpperStackLimit = 128;
+
+template<class Fn>
+auto withUpperOpName(std::string_view name, Fn&& fn) {
+  char buf[kUpperStackLimit];
+  if(name.size() <= kUpperStackLimit) {
+    for(size_t i = 0; i < name.size(); ++i)
+      buf[i] = char(std::toupper(static_cast<unsigned char>(name[i])));
+    return fn(std::string_view(buf, name.size()));
     }
-  return {nullptr, StorySymbolKind::Other};
+  const std::string heap = nativeOperationName(name);
+  return fn(std::string_view(heap));
   }
 
 using detail::toLowerAscii;
@@ -340,7 +341,7 @@ class RpgStoryProgramRunner::Host final : public NativeExecutionHost {
         std::string resolved;
         if(hasModStoryFlag(owner.rules.modStateStore(), name, resolved))
           return true;
-        if(NativeBaseCatalog::findConstant(owner.catalog, name) != nullptr)
+        if(withUpperOpName(name, [&](std::string_view key) { return owner.findConstantByName(name, key) != nullptr; }))
           return true;
         if(owner.prepared.integers.contains(name) || owner.prepared.strings.contains(name))
           return true;
@@ -353,10 +354,11 @@ class RpgStoryProgramRunner::Host final : public NativeExecutionHost {
       }
 
     bool acceptsCall(std::string_view name, bool external) const override {
-      const auto key = nativeOperationName(name);
-      if(const auto found = owner.nativeExternals.find(key); found != owner.nativeExternals.end())
-        return found->second.external == external;
-      return !external && owner.program(key) != nullptr;
+      return withUpperOpName(name, [&](std::string_view key) {
+        if(const auto found = owner.nativeExternals.find(key); found != owner.nativeExternals.end())
+          return found->second.external == external;
+        return !external && owner.programByUpperName(key) != nullptr;
+        });
       }
 
     std::optional<int32_t> symbolIndex(std::string_view name) const override {
@@ -496,8 +498,19 @@ class RpgStoryProgramRunner::Host final : public NativeExecutionHost {
 
     std::optional<NativeFunction> findFunction(std::string_view name) const override {
       if(!effects) {
-        const auto key = nativeOperationName(name);
-        if(!vocab::PredicateExternals.contains(key) && !vocab::PureExternals.contains(key))
+        static const auto kAllowedReadOnly = [] {
+          std::unordered_set<std::string_view> allowed;
+          allowed.reserve(vocab::PredicateExternals.size() + vocab::PureExternals.size());
+          for(const auto& s : vocab::PredicateExternals)
+            allowed.insert(s);
+          for(const auto& s : vocab::PureExternals)
+            allowed.insert(s);
+          return allowed;
+          }();
+        const bool allowed = withUpperOpName(name, [&](std::string_view key) {
+          return kAllowedReadOnly.contains(key);
+          });
+        if(!allowed)
           return std::nullopt;
         }
       return owner.function(name);
@@ -522,20 +535,21 @@ class RpgStoryProgramRunner::Host final : public NativeExecutionHost {
         error = "Unknown native story operation " + ident(name);
         return std::nullopt;
         }
-      const auto key = nativeOperationName(name);
-      if(const auto direct = owner.nativeExternals.find(key); direct != owner.nativeExternals.end()) {
-        const auto resolve   = [this](NativeInstance id) { return resolveInstance(id); };
-        const auto bindValue = [this](const auto& value) { return bind(value); };
-        try {
-          return direct->second.call(args, resolve, bindValue);
+      return withUpperOpName(name, [&](std::string_view key) -> std::optional<NativeCall> {
+        if(const auto direct = owner.nativeExternals.find(key); direct != owner.nativeExternals.end()) {
+          const auto resolve   = [this](NativeInstance id) { return resolveInstance(id); };
+          const auto bindValue = [this](const auto& value) { return bind(value); };
+          try {
+            return direct->second.call(args, resolve, bindValue);
+            }
+          catch(const std::exception& ex) {
+            error = "Native function " + ident(key) + " failed: " + ex.what();
+            return std::nullopt;
+            }
           }
-        catch(const std::exception& ex) {
-          error = "Native function " + ident(key) + " failed: " + ex.what();
-          return std::nullopt;
-          }
-        }
-      error = "Missing native story operation " + ident(key);
-      return std::nullopt;
+        error = "Missing native story operation " + ident(key);
+        return std::nullopt;
+        });
       }
 
     NativeInterpreter::Result run(std::string_view name, const std::vector<NativeValue>& args) {
@@ -839,9 +853,11 @@ void RpgStoryProgramRunner::initFromCatalog(StockStoryPrograms::Catalog programC
   for(const auto* op : {&links.attributeCost, &links.talentCost})
     if(!op->function.empty())
       nativeExternals.erase(storygraph::nativeOperationName(op->function));
+  clearCatalogIndices();
   links = std::move(bindings);
   prepared = std::move(programCatalog);
   catalog  = std::move(nativeCatalog);
+  rebuildCatalogIndices();
   state    = ScriptVars::State{};
   finishChapterChange();
   std::vector<NativeBaseCatalog::InitialRow> combined = catalog.initialState;
@@ -886,64 +902,176 @@ void RpgStoryProgramRunner::initFromCatalog(StockStoryPrograms::Catalog programC
 // Symbol & program lookups
 // ---------------------------------------------------------------------------
 
+void RpgStoryProgramRunner::clearCatalogIndices() noexcept {
+  preparedSymbolByName.clear();
+  scriptFnIdByName.clear();
+  programNameById.clear();
+  storyIdentityByName.clear();
+  storyIdentityById.clear();
+  dialogIdentityByName.clear();
+  dialogIdentityById.clear();
+  routineVariantsByNpcId.clear();
+  }
+
+void RpgStoryProgramRunner::rebuildCatalogIndices() {
+  clearCatalogIndices();
+
+  preparedSymbolByName.reserve(prepared.symbols.size());
+  for(const auto& [symName, symId] : prepared.symbols)
+    preparedSymbolByName.emplace(std::string_view(symName), symId);
+
+  const size_t totalFns =
+      prepared.symbols.size() + catalog.states.size() + catalog.routines.size() +
+      catalog.npcCallbacks.size() + catalog.itemCallbacks.size() + catalog.npcConstructor.calls.size();
+  scriptFnIdByName.reserve(totalFns);
+  programNameById.reserve(prepared.programs.size() + catalog.states.size() + catalog.routines.size() +
+                          catalog.npcCallbacks.size() + catalog.itemCallbacks.size() +
+                          catalog.npcConstructor.calls.size());
+
+  // Exact scriptFunctionId(name) precedence: prepared.programs > states > routines > npcCallbacks > itemCallbacks > npcConstructor.calls
+  for(const auto& [symName, symId] : prepared.symbols) {
+    if(const auto* entry = program(symId))
+      scriptFnIdByName.emplace(std::string_view(symName), entry->id);
+    }
+  for(const auto& [progId, entry] : prepared.programs)
+    programNameById.emplace(progId, std::string_view(entry.name));
+
+  for(const auto& st : catalog.states) {
+    scriptFnIdByName.emplace(std::string_view(st.name), st.id);
+    programNameById.emplace(st.id, std::string_view(st.name));
+    }
+  for(const auto& routine : catalog.routines) {
+    scriptFnIdByName.emplace(std::string_view(routine.name), routine.id);
+    programNameById.emplace(routine.id, std::string_view(routine.name));
+    }
+  for(const auto& cb : catalog.npcCallbacks) {
+    scriptFnIdByName.emplace(std::string_view(cb.name), cb.id);
+    programNameById.emplace(cb.id, std::string_view(cb.name));
+    }
+  for(const auto& cb : catalog.itemCallbacks) {
+    scriptFnIdByName.emplace(std::string_view(cb.name), cb.id);
+    programNameById.emplace(cb.id, std::string_view(cb.name));
+    }
+  for(const auto& [cbName, cb] : catalog.npcConstructor.calls) {
+    scriptFnIdByName.emplace(std::string_view(cbName), cb.id);
+    programNameById.emplace(cb.id, std::string_view(cbName));
+    }
+
+  // Exact nativeStoryIdentity precedence: npcs > items > dialogs (first-wins).
+  const size_t totalIdentities =
+      catalog.identities.npcs.size() + catalog.identities.items.size() + catalog.identities.dialogs.size();
+  storyIdentityByName.reserve(totalIdentities);
+  storyIdentityById.reserve(totalIdentities);
+  auto indexIdentities = [&](const std::vector<NativeBaseCatalog::Identity>& rows, StorySymbolKind kind) {
+    for(const auto& entry : rows) {
+      const StoryIdentityRef ref{&entry, kind};
+      storyIdentityByName.emplace(std::string_view(entry.name), ref);
+      storyIdentityById.emplace(entry.id, ref);
+      }
+    };
+  indexIdentities(catalog.identities.npcs,    StorySymbolKind::Npc);
+  indexIdentities(catalog.identities.items,   StorySymbolKind::Item);
+  indexIdentities(catalog.identities.dialogs, StorySymbolKind::Info);
+
+  dialogIdentityByName.reserve(catalog.identities.dialogs.size());
+  dialogIdentityById.reserve(catalog.identities.dialogs.size());
+  for(const auto& entry : catalog.identities.dialogs) {
+    dialogIdentityByName.emplace(std::string_view(entry.name), &entry);
+    dialogIdentityById.emplace(entry.id, &entry);
+    }
+
+  // Pre-index canonical "RTN_<variant>_<npcId>" suffixes (matching "_" + std::to_string(npcId) verbatim).
+  constexpr std::string_view kRtnPrefix = "RTN_";
+  for(const auto& routine : catalog.routines) {
+    const std::string_view nm = routine.name;
+    if(!nm.starts_with(kRtnPrefix))
+      continue;
+    const size_t sep = nm.rfind('_');
+    if(sep == std::string_view::npos || sep <= kRtnPrefix.size())
+      continue;
+    const std::string_view idStr = nm.substr(sep + 1u);
+    if(idStr.empty() || idStr[0] == '+')
+      continue;
+    if(idStr.size() > 1u && idStr[0] == '0')
+      continue;
+    if(idStr.size() >= 2u && idStr[0] == '-' && idStr[1] == '0')
+      continue;
+    int32_t npcId = 0;
+    const auto [ptr, ec] = std::from_chars(idStr.data(), idStr.data() + idStr.size(), npcId);
+    if(ec == std::errc{} && ptr == idStr.data() + idStr.size())
+      routineVariantsByNpcId[npcId].push_back(nm.substr(kRtnPrefix.size(), sep - kRtnPrefix.size()));
+    }
+  }
+
+const StockStoryPrograms::Entry* RpgStoryProgramRunner::programByUpperName(std::string_view upperName) const noexcept {
+  const auto it = preparedSymbolByName.find(upperName);
+  return it != preparedSymbolByName.end() ? program(it->second) : nullptr;
+  }
+
+std::optional<uint32_t> RpgStoryProgramRunner::scriptFunctionIdByUpperName(std::string_view upperName) const noexcept {
+  const auto it = scriptFnIdByName.find(upperName);
+  return it != scriptFnIdByName.end() ? std::optional<uint32_t>(it->second) : std::nullopt;
+  }
+
+const NativeBaseCatalog::Constant*
+RpgStoryProgramRunner::findConstantByName(std::string_view name, std::string_view upperName) const noexcept {
+  if(catalog.constants.empty())
+    return nullptr;
+  if(const auto it = catalog.constants.find(name); it != catalog.constants.end())
+    return &it->second;
+  if(upperName != name) {
+    if(const auto it = catalog.constants.find(upperName); it != catalog.constants.end())
+      return &it->second;
+    }
+  return nullptr;
+  }
+
+RpgStoryProgramRunner::StoryIdentityRef
+RpgStoryProgramRunner::findStoryIdentityByUpperName(std::string_view upperName) const noexcept {
+  const auto it = storyIdentityByName.find(upperName);
+  return it != storyIdentityByName.end() ? it->second : StoryIdentityRef{};
+  }
+
+RpgStoryProgramRunner::StoryIdentityRef
+RpgStoryProgramRunner::findStoryIdentityById(uint32_t id) const noexcept {
+  const auto it = storyIdentityById.find(id);
+  return it != storyIdentityById.end() ? it->second : StoryIdentityRef{};
+  }
+
 const StockStoryPrograms::Entry* RpgStoryProgramRunner::program(uint32_t id) const {
   const auto it = prepared.programs.find(id);
   return it != prepared.programs.end() ? &it->second : nullptr;
   }
 
 const StockStoryPrograms::Entry* RpgStoryProgramRunner::program(std::string_view name) const {
-  const auto key = nativeOperationName(name);
-  const auto it  = prepared.symbols.find(key);
-  return it != prepared.symbols.end() ? program(it->second) : nullptr;
+  return withUpperOpName(name, [&](std::string_view key) {
+    return programByUpperName(key);
+    });
   }
 
 std::optional<NativeFunction> RpgStoryProgramRunner::function(std::string_view name) const {
-  const auto key = nativeOperationName(name);
-  if(const auto direct = nativeExternals.find(key); direct != nativeExternals.end())
-    return direct->second.signature;
-  if(const auto* entry = program(key)) {
-    auto fn = preparedSignature(*entry);
-    fn.program = &entry->program;
-    return fn;
-    }
-  return std::nullopt;
+  return withUpperOpName(name, [&](std::string_view key) -> std::optional<NativeFunction> {
+    if(const auto direct = nativeExternals.find(key); direct != nativeExternals.end())
+      return direct->second.signature;
+    if(const auto* entry = programByUpperName(key)) {
+      auto fn = preparedSignature(*entry);
+      fn.program = &entry->program;
+      return fn;
+      }
+    return std::nullopt;
+    });
   }
 
 std::optional<uint32_t> RpgStoryProgramRunner::scriptFunctionId(std::string_view name) const {
   HotPath::slow("RpgStoryProgramRunner::scriptFunctionId");
-  const auto key = nativeOperationName(name);
-  if(const auto* entry = program(key))
-    return entry->id;
-  const auto st = std::ranges::find(catalog.states, key, &NativeBaseCatalog::State::name);
-  if(st != catalog.states.end())
-    return st->id;
-  if(const auto* routine = NativeBaseCatalog::findIdentity(catalog.routines, name))
-    return routine->id;
-  if(const auto* cb = NativeBaseCatalog::findIdentity(catalog.npcCallbacks, name))
-    return cb->id;
-  if(const auto* cb = NativeBaseCatalog::findIdentity(catalog.itemCallbacks, name))
-    return cb->id;
-  if(const auto it = catalog.npcConstructor.calls.find(key); it != catalog.npcConstructor.calls.end())
-    return it->second.id;
-  return std::nullopt;
+  return withUpperOpName(name, [&](std::string_view key) {
+    return scriptFunctionIdByUpperName(key);
+    });
   }
 
 std::string_view RpgStoryProgramRunner::programName(uint32_t id) const {
-  if(const auto* entry = program(id))
-    return entry->name;
-  const auto st = std::ranges::find(catalog.states, id, &NativeBaseCatalog::State::id);
-  if(st != catalog.states.end())
-    return st->name;
-  if(const auto* routine = NativeBaseCatalog::findIdentity(catalog.routines, id))
-    return routine->name;
-  if(const auto* cb = NativeBaseCatalog::findIdentity(catalog.npcCallbacks, id))
-    return cb->name;
-  if(const auto* cb = NativeBaseCatalog::findIdentity(catalog.itemCallbacks, id))
-    return cb->name;
-  for(const auto& [name, cb] : catalog.npcConstructor.calls)
-    if(cb.id == id)
-      return name;
-  return {};
+  const auto it = programNameById.find(id);
+  return it != programNameById.end() ? it->second : std::string_view{};
   }
 
 std::string_view RpgStoryProgramRunner::symbolName(uint32_t id) const {
@@ -957,10 +1085,8 @@ std::string_view RpgStoryProgramRunner::symbolName(uint32_t id) const {
         return arch->id;
       }
     }
-  if(const auto [entry, kind] = nativeStoryIdentity(catalog, id); entry != nullptr) {
-    (void)kind;
-    return entry->name;
-    }
+  if(const auto ref = findStoryIdentityById(id); ref.entry != nullptr)
+    return ref.entry->name;
   if(const auto* entry = own.find(id))
     return entry->name;
   return programName(id);
@@ -970,60 +1096,65 @@ std::optional<int32_t> RpgStoryProgramRunner::symbolIndex(std::string_view name)
   HotPath::slow("RpgStoryProgramRunner::symbolIndex");
   if(const auto id = state.id(name))
     return int32_t(*id);
-  if(const auto* constant = NativeBaseCatalog::findConstant(catalog, name))
-    return int32_t(constant->id);
-  if(const auto [entry, kind] = nativeStoryIdentity(catalog, name); entry != nullptr) {
-    (void)kind;
-    return int32_t(entry->id);
-    }
-  if(const auto* entry = own.find(name))
-    return int32_t(entry->index);
-  const auto key = nativeOperationName(name);
-  if(const auto found = prepared.symbols.find(key); found != prepared.symbols.end())
-    return int32_t(found->second);
-  if(const auto id = scriptFunctionId(name))
-    return int32_t(*id);
-  return std::nullopt;
+  return withUpperOpName(name, [&](std::string_view key) -> std::optional<int32_t> {
+    if(const auto* constant = findConstantByName(name, key))
+      return int32_t(constant->id);
+    if(const auto ref = findStoryIdentityByUpperName(key); ref.entry != nullptr)
+      return int32_t(ref.entry->id);
+    if(const auto* entry = own.find(name))
+      return int32_t(entry->index);
+    if(const auto found = preparedSymbolByName.find(key); found != preparedSymbolByName.end())
+      return int32_t(found->second);
+    HotPath::slow("RpgStoryProgramRunner::scriptFunctionId");
+    if(const auto id = scriptFunctionIdByUpperName(key))
+      return int32_t(*id);
+    return std::nullopt;
+    });
   }
 
 std::optional<StorySymbolKind> RpgStoryProgramRunner::symbolKind(std::string_view name) const {
-  if(const auto [entry, kind] = nativeStoryIdentity(catalog, name); entry != nullptr)
-    return kind;
-  if(const auto* entry = own.find(name))
-    return entry->kind == OwnSymbols::Kind::Int ? StorySymbolKind::Variable : StorySymbolKind::Npc;
-  if(const auto id = state.id(name)) {
-    const auto row = std::ranges::lower_bound(catalog.initialState, *id, {}, &NativeBaseCatalog::InitialRow::id);
-    if(row != catalog.initialState.end() && row->id == *id) {
-      if(const auto* alias = std::get_if<NativeBaseCatalog::Alias>(&row->value))
-        return *alias == NativeBaseCatalog::Alias::Npc ? StorySymbolKind::Npc : StorySymbolKind::Item;
+  return withUpperOpName(name, [&](std::string_view key) -> std::optional<StorySymbolKind> {
+    if(const auto ref = findStoryIdentityByUpperName(key); ref.entry != nullptr)
+      return ref.kind;
+    if(const auto* entry = own.find(name))
+      return entry->kind == OwnSymbols::Kind::Int ? StorySymbolKind::Variable : StorySymbolKind::Npc;
+    if(const auto id = state.id(name)) {
+      const auto row = std::ranges::lower_bound(catalog.initialState, *id, {}, &NativeBaseCatalog::InitialRow::id);
+      if(row != catalog.initialState.end() && row->id == *id) {
+        if(const auto* alias = std::get_if<NativeBaseCatalog::Alias>(&row->value))
+          return *alias == NativeBaseCatalog::Alias::Npc ? StorySymbolKind::Npc : StorySymbolKind::Item;
+        }
+      return StorySymbolKind::Variable;
       }
-    return StorySymbolKind::Variable;
-    }
-  if(NativeBaseCatalog::findConstant(catalog, name) != nullptr ||
-     prepared.integers.contains(name) || prepared.strings.contains(name))
-    return StorySymbolKind::Constant;
-  if(nativeExternals.contains(nativeOperationName(name)) || scriptFunctionId(name))
-    return StorySymbolKind::Function;
-  return std::nullopt;
+    if(findConstantByName(name, key) != nullptr ||
+       prepared.integers.contains(name) || prepared.strings.contains(name))
+      return StorySymbolKind::Constant;
+    if(nativeExternals.contains(key))
+      return StorySymbolKind::Function;
+    HotPath::slow("RpgStoryProgramRunner::scriptFunctionId");
+    if(scriptFunctionIdByUpperName(key).has_value())
+      return StorySymbolKind::Function;
+    return std::nullopt;
+    });
   }
 
 bool RpgStoryProgramRunner::slotWritable(std::string_view name) const {
-  if(state.find(name) != nullptr && nativeStoryIdentity(catalog, name).first == nullptr)
-    return true;
+  if(state.find(name) != nullptr) {
+    const bool isStoryIdentity = withUpperOpName(name, [&](std::string_view key) {
+      return findStoryIdentityByUpperName(key).entry != nullptr;
+      });
+    if(!isStoryIdentity)
+      return true;
+    }
   std::string resolved;
   return hasModStoryFlag(rules.modStateStore(), name, resolved);
   }
 
 std::vector<std::string_view> RpgStoryProgramRunner::routineVariants(int32_t npcId) const {
-  const auto suffix = "_" + std::to_string(npcId);
-  constexpr std::string_view prefix = "RTN_";
-  std::vector<std::string_view> result;
-  for(const auto& routine : catalog.routines) {
-    const std::string_view name = routine.name;
-    if(name.size() > prefix.size() + suffix.size() && name.starts_with(prefix) && name.ends_with(suffix))
-      result.push_back(name.substr(prefix.size(), name.size() - prefix.size() - suffix.size()));
-    }
-  return result;
+  const auto it = routineVariantsByNpcId.find(npcId);
+  if(it != routineVariantsByNpcId.end())
+    return it->second;
+  return {};
   }
 
 std::string_view RpgStoryProgramRunner::stockGameSha256() const noexcept {
@@ -1176,7 +1307,10 @@ bool RpgStoryProgramRunner::setGlobalInt(std::string_view name, int32_t value) {
   }
 
 std::optional<int32_t> RpgStoryProgramRunner::intConstant(std::string_view name) const {
-  if(const auto* c = NativeBaseCatalog::findConstant(catalog, name)) {
+  const auto* c = withUpperOpName(name, [&](std::string_view key) {
+    return findConstantByName(name, key);
+    });
+  if(c != nullptr) {
     if(const auto* v = std::get_if<std::vector<int32_t>>(&c->values); v != nullptr && !v->empty())
       return v->front();
     }
@@ -1190,7 +1324,10 @@ std::string_view RpgStoryProgramRunner::stringSymbol(std::string_view name, std:
     if(const auto* arr = std::get_if<ScriptVars::Array<std::string>>(slot); arr != nullptr && !arr->values.empty())
       return arr->values.front();
     }
-  if(const auto* c = NativeBaseCatalog::findConstant(catalog, name)) {
+  const auto* c = withUpperOpName(name, [&](std::string_view key) {
+    return findConstantByName(name, key);
+    });
+  if(c != nullptr) {
     if(const auto* v = std::get_if<std::vector<std::string>>(&c->values); v != nullptr && !v->empty())
       return v->front();
     }
@@ -1321,20 +1458,23 @@ DialogInstance* RpgStoryProgramRunner::findInfo(uint32_t id) const {
   }
 
 std::string_view RpgStoryProgramRunner::dialogName(uint32_t id) const {
-  if(const auto* entry = NativeBaseCatalog::findIdentity(catalog.identities.dialogs, id))
-    return entry->name;
+  if(const auto it = dialogIdentityById.find(id); it != dialogIdentityById.end())
+    return it->second->name;
   return symbolName(id);
   }
 
 std::optional<uint32_t> RpgStoryProgramRunner::dialogFunction(std::string_view name, bool condition) const {
-  if(const auto* entry = NativeBaseCatalog::findIdentity(catalog.identities.dialogs, name)) {
-    if(const auto* info = findInfo(entry->id)) {
-      const int32_t fn = condition ? info->condition : info->information;
-      if(fn > 0)
-        return uint32_t(fn);
+  return withUpperOpName(name, [&](std::string_view key) -> std::optional<uint32_t> {
+    const auto it = dialogIdentityByName.find(key);
+    if(it != dialogIdentityByName.end()) {
+      if(const auto* info = findInfo(it->second->id)) {
+        const int32_t fn = condition ? info->condition : info->information;
+        if(fn > 0)
+          return uint32_t(fn);
+        }
       }
-    }
-  return std::nullopt;
+    return std::nullopt;
+    });
   }
 
 bool RpgStoryProgramRunner::doesNpcKnowInfo(const NpcRecord& npc, size_t infoInstance) const {

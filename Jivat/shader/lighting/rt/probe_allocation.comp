@@ -76,7 +76,7 @@ bool reuseProbe(const uint h, vec3 pos, int lod) {
   return false;
   }
 
-void processProbe(ivec3 gridPos, vec3 pos, int lod, vec3 pixelPos, vec3 pixelNorm) {
+void processProbe(ivec3 gridPos, vec3 pos, int lod) {
   const uint h = probeGridPosHash(gridPos) % hashTable.length();
 #if defined(VOTE)
   if(reuseProbe(h, pos, lod))
@@ -97,7 +97,7 @@ void processProbe(ivec3 gridPos, vec3 pos, int lod, vec3 pixelPos, vec3 pixelNor
   Probe p;
   p.pos         = pos;
   p.pNext       = 0xFFFFFFFF;
-  p.normal      = packSnorm4x8(vec4(pixelNorm, 0));
+  p.planes      = 0u;
   p.lastUse     = probeHeader.frame;
   p.turn        = 0;
   p.bits        = 0;
@@ -114,7 +114,7 @@ void probeLoop(in probeQuery pq, const vec3 basePos, const vec3 norm, const int 
       continue;
 
     ivec3 gPos = probeQueryGridPos(pq);
-    processProbe(gPos, wpos, lod, basePos, norm);
+    processProbe(gPos, wpos, lod);
     }
   }
 

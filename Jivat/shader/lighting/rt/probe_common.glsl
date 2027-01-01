@@ -61,7 +61,7 @@ vec3 unpackRGB9E5(uint v) {
 
 struct ProbesHeader { // 64 bytes
   uint count;
-  uint iterator;
+  uint reserved; // Keep the 64-byte header and readback offsets.
   uint iterator2;
   uint tracedCount;
   uint watch; //debug
@@ -81,7 +81,7 @@ struct ProbesHeader { // 64 bytes
 struct Probe { // 32 bytes
   vec3 pos;
   uint pNext;
-  uint normal;  // packSnorm4x8: the normal of the pixel or the hit it was made for (debug)
+  uint planes;  // Two 16-bit occluders, each with half-centimetre depth and a 5+5 bit octahedral normal.
   uint lastUse; // ProbesHeader::frame when a pixel or a sample of another probe last took it
   uint turn;    // the relights of the probe so far (probe_lighting.comp): which of its samples are relit next
   uint bits;

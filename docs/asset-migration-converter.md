@@ -269,7 +269,13 @@ operation names. Particle references require matching particle definitions.
 The import and offline check print `missingBindings` with request and distinct-name
 counts per extension and waypoint group. `worldStartup` follows direct calls from
 the imported worlds' startup functions, including guarded calls. Routine requests
-are counted separately. `outsideStartupGraph` does not prove that code is unused.
+are counted separately. Within `routine.byAssignment`, `startupNpc` takes
+precedence when a direct spawn in that graph names an NPC with a matching
+unconditional daily routine assignment. `otherNpc` has a direct assignment
+but no such spawn. `noDirectOwner` lacks either kind of assignment. These
+groups count requests once even for shared routines. Distinct names may overlap.
+Routine changes, inheritance and indirect spawns can affect runtime use.
+`outsideStartupGraph` does not prove that code is unused.
 An interrupted script pass can leave a loss with an unknown source. The private
 audit retains each occurrence even if the same name is requested several times.
 
@@ -292,6 +298,13 @@ references, actors, items and voiced lines. Other dialogues of an actor and the 
 shared helpers are outside this projection. The returned records keep their original links and
 paths relative to `base/`. Shared files can contain additional records. See the
 [coverage and limitations](../reports/engine/2026-12-30-gothic1-coverage/README.md).
+
+The Classic quest check compares the 16 standalone sample lines and the three
+additional repayment outputs with the selected records. For the latter it
+reads the original block positions in the converted dialogue library and checks
+the handler's speakers, order, inventory guards and state assignment. All 19
+blocks must link to their corresponding speech records. The symbol index and
+block positions apply only to the sample's fixed program and library.
 
 ### Missing resource consumers
 
@@ -346,9 +359,15 @@ python3 -I converters/gothic1/full.py client "$AUDIT" "$ZSPY_LOG" > "$AUDIT.clie
 ```
 
 The command reads Windows-1251 logs and recognizes specific English Classic
-loader diagnostics. Each group lists one-based log line numbers.
+loader and movement diagnostics. Each group lists one-based log line numbers.
 
 - `spawns` matches NPC and waypoint names to literal unresolved spawn sites.
+- `routes` groups movement failures by NPC and requested waypoint. Only a
+  direct daily routine assignment in the same program and a recorded missing
+  waypoint in that routine yield candidate sites. The activity and four clock
+  arguments come from each matching literal schedule entry. Session timestamps
+  cannot distinguish morning and evening requests. An empty list of sites
+  leaves the warning unmatched. A failed route does not imply zero movement.
 - `meshes` combines mesh and progressive mesh warnings for the same bare 3DS
   name. Candidate sites are particle shapes and item visuals with a missing
   MRM binding in that script.
@@ -373,6 +392,16 @@ before source) or default segment, or null without an available payload.
 `scriptLinksDefault` checks the script's direct links only. Another field
 may account for that link. Neither the warning nor the link identifies
 the bytes used by Classic or proves equivalent playback or rendering.
+
+For missing literal particle textures and music segments, new imports link
+the verified default and record `fallbackTextureCandidate` or
+`fallbackSegmentCandidate` on the assignment. Music requires a direct,
+unindexed `C_MUSICTHEME.FILE` assignment ending in `.SGT`. The offline
+check requires the original missing binding, a direct link and the matching
+default payload. The client comparison copies the annotation to the matching
+site only. Older catalogs and imports without a verified default receive no
+inferred site link. The original request and diagnostic remain. This
+metadata does not change rendering or playback.
 
 Repeated warnings do not identify which instruction ran. Verify log provenance
 and separate ordinary play, triggered events and direct console commands. A
@@ -403,6 +432,44 @@ Use the [Python entry point](../converters/gothic2/package.py) to publish. It st
 Compare `OUTPUT/base` with the same edition's [combined baseline](../reports/engine/2026-12-28-import-baseline/README.md) using `scripts/content/import_baseline.py`. Repeat from a different installation directory and compare the manifest's placement IDs, parents and transforms. Compare the prepared story graph and output unit records as well as the sampled key and link hashes. Investigate every difference, including changes in the importer digest.
 
 The package keeps the original scene keys, imported program records and media. The game expects a native projection and Jivat owns derived caches. With the matching engine tools, run `content-convert native-base-v3 "$OUTPUT/base" "$NATIVE"` into a new directory. Select it with `JIVAT_BASE="$NATIVE"` for the mod and save replay. Server comparisons that require programs use `JIVAT_BASE="$OUTPUT/base"`. The [migration replay](../reports/engine/2026-12-28-import-baseline/README.md#migration-replay) describes both checks. Omit the package command to keep using the existing launcher workflow. The reader ID and published video format remain compatible. Changed implementation inputs can still invalidate automatic import reuse.
+
+## Gothic III region sample
+
+The [Genome importer](../converters/gothic3/) exports the placement graph of a region and resolves one resident through the template, collision, models and materials. Run Python 3.9 or later from a tree containing only `converters/gothic3/` and `sdk/content/validate.py`. Use a new output directory. Skipping this command leaves existing installations unchanged.
+
+```sh
+python3 -I converters/gothic3 "$DATA" "$OUT" --region "$REGION" --template "$TEMPLATE"
+python3 -I sdk/content/validate.py "$OUT"
+```
+
+Set `DATA` to the installation's Data directory, `REGION` to a case-insensitive substring of the virtual world path and `TEMPLATE` to an unambiguous .tple member in Templates. For the [Trelis study](../reports/engine/2026-12-28-genome-sources/README.md#following-one-delivery-quest), use Trelis and the city resident's reference template from the one-sword delivery. Exactly one placement must identify this template by its full 20-byte creator ID.
+
+The reader follows the [archive order](../reports/engine/2026-12-28-genome-sources/README.md#selecting-the-same-input) independently per family. Add `--balance` for the balance and balance-mod layers. A missing numeric generation stops that chain. A deleted member masks earlier versions. Loose files are outside this profile. The importer supports the observed G3V0 archives, GENOMFLE 1, world 83, template 62 and XACT 54 with FXA 1.1. It validates the staged directory before publishing beside the destination.
+
+### Following a delivery quest
+
+To include the selected resident's inventory and dialogue, pass both the quest's exact source name and one compatible motion member. Omit both for the placement sample. The second command reads only the resulting directory.
+
+```sh
+python3 -I converters/gothic3 "$DATA" "$OUT" --region "$REGION" --template "$TEMPLATE" --quest "$QUEST" --motion "$MOTION"
+python3 -I converters/gothic3 check-story "$OUT"
+```
+
+The [story reader](../converters/gothic3/story.py) follows version 9 inventory slots to child placements and item template headers. Stacks can have a quantity without a placed instance. The one required delivery item resolves separately by template name. A quest requirement alone conveys no ownership. Inventory generators are unsupported. The [motion reader](../converters/gothic3/motion.py) checks version 5 XMOT with LMA 1.1 against the main XACT skeleton. Every keyed translation, rotation or scale channel needs a bone and increasing key times. Static helpers outside the rig are listed separately. The source clip supplies the key values. Compatibility here concerns channel targets, without inferring which clip the game selects or how it blends.
+
+The [quest reader](../converters/gothic3/quest.py) joins the delivery definition to all matching Infos by quest name. Keep each owner's condition and response codes with the six aligned script columns, including empty cells. Read the journal and speech keys in StringTable language order. Commands, event targets and reward fields describe possible effects. The importer executes no scripts and makes no claim about runtime ordering, active translations, journal updates or awarded items.
+
+### Verification and limitations
+
+Genome stores poses in centimetres with Y up. For the SDK, transpose the row-vector convention and reflect Z on both sides of each transform. This keeps east at +X and places north at −Z. The northward offset from Trelis to Geldern, eastward offset to Montera and southward offset to Braga check the horizontal axes. A primary capsule spans about 200 cm. The combined body and head extents agree with the stored local box on all axes within 0.01 cm. The importer checks parent composition against the stored world position within 0.01 cm and linear components within 0.00001.
+
+The [synthetic test](../scripts/tests/test_content_package.py) exercises generation precedence, a gap, rotation and scale, a changed bone, a missing shader, an unknown version and truncation in an isolated tree. Two imports of the Trelis sample produced byte-identical packages accepted by the standalone validator. The 12 source files supplied 770 placements and 758 parent links. Two primary parts share a 112-bone rig and bind 7,527 vertices to 12,359 influences. The resident has two capsules and three distinct materials.
+
+The Trelis inventory has two equipped child items and no stacks. One motion binds 58 channels with four additional static helpers. The archived delivery recipient matches the resident. Four of the five linked Infos belong to this resident. The other speaker's record remains distinct. The five condition codes cover 27 script rows. The extracted actions include setting an event, granting currency and enabling teaching. The definition also records experience and reputation fields. The 24 speech keys and one journal topic resolved across five language columns. This quest has no separate journal text. Five speech rows have additional data in the second cell of a language pair. The reader preserves those cells without interpreting them.
+
+The synthetic case exercises a stack, a dialogue action, two language columns and an empty translation. It rejects a missing motion bone during import. The offline check rejects a dropped model, a different recipient and a missing response even after updating each resource hash.
+
+Other placements retain their transforms and source records. Only the selected resident has resolved model bindings. The importer preserves source payloads and material switches. It checks the alternate face's own skin, leaving animation playback, shader evaluation and texture selection to later stages. This sample does not launch a playable game. See [full coverage](https://github.com/kaifaty/GothicAI/issues/2919).
 
 ## Component archives
 

@@ -70,7 +70,6 @@ void main_init() {
 
   if(threadID==0) {
     probeHeader.count       = 1; // probe zero is clear sky
-    probeHeader.iterator    = 0;
     probeHeader.iterator2   = 0;
     probeHeader.tracedCount = 0;
     probeHeader.newCount    = 0;
@@ -91,7 +90,7 @@ void main_init() {
     Probe p;
     p.pos     = vec3(0);
     p.pNext   = 0xFFFFFFFF;
-    p.normal  = packSnorm4x8(vec4(0,1,0,0));
+    p.planes  = 0u;
     p.lastUse = 0;
     p.turn    = 0;
     p.bits    = 0;
@@ -152,7 +151,6 @@ void main_clear() {
       req.ageHistogram[i] = 0;
     probeHeader.frame       = frame;
     probeHeader.count       = min(probeHeader.count, probe.length());
-    probeHeader.iterator    = 0;
     probeHeader.iterator2   = 0;
     probeHeader.iterator3   = 0;
     probeHeader.tracedCount = 0;
@@ -200,7 +198,7 @@ void main_hitAlloc() {
   Probe p;
   p.pos         = vec3(r.gridPos)*probeGridStep;
   p.pNext       = 0xFFFFFFFF;
-  p.normal      = r.normal;
+  p.planes      = 0u;
   p.lastUse     = probeHeader.frame;
   p.turn        = 0;
   p.bits        = 0;

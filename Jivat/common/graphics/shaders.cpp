@@ -218,6 +218,7 @@ void Shaders::compileClusterAndVisibilityShaders(bool historySupported) {
 void Shaders::compileSsaoAndSubsystemsShaders(bool historySupported) {
   ssao                = computeShader("ssao.comp.sprv");
   ssaoBlur            = computeShader("ssao_blur.comp.sprv");
+  ssaoCache           = computeShader("ssao_cache.comp.sprv");
   ssaoDepth           = computeShader("ssao_depth.comp.sprv");
 
   bloodDecal       = bloodDecalShader(opts.doMaterialMaps);

@@ -197,7 +197,7 @@ void Renderer::prepareSSAO(Encoder<CommandBuffer>& cmd, WorldView& wview) {
       Device::AsyncComputeSharingScope asyncShared(true);
       ssao.ssaoBuf    = device.image2d(ssao.aoFormat, aoSize);
       ssao.ssaoBlur   = device.image2d(ssao.aoFormat, zbuffer.size());
-      ssao.depthHalf  = device.image2d(TextureFormat::R32F, aoSize);
+      ssao.depthHalf  = device.image2d(TextureFormat::R32U, aoSize);
       ssao.history[0] = device.image2d(TextureFormat::RGBA16F, aoSize);
       ssao.history[1] = device.image2d(TextureFormat::RGBA16F, aoSize);
     }
@@ -210,7 +210,8 @@ void Renderer::prepareSSAO(Encoder<CommandBuffer>& cmd, WorldView& wview) {
   cmd.setDebugMarker("SSAO-depth");
   cmd.setBinding(0, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(1, ssao.depthHalf);
-  cmd.setPipeline(shaders.ssaoDepth);
+  cmd.setBinding(2, gbufDiffuse, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPipeline(shaders.ssaoCache);
   cmd.dispatchThreads(ssao.depthHalf.size());
 
   cmd.setDebugMarker("SSAO");
