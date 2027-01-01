@@ -59,6 +59,7 @@ class RtScene {
       size_t                        firstIndex = 0;
       size_t                        indices    = 0;
       bool                          crown      = false; // boxes of a voxel crown with their colour in uv
+      bool                          foliage    = false;
       };
 
     struct Stats {

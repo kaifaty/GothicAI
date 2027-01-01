@@ -247,6 +247,8 @@ RtScene::RtObjectDesc RtScene::objectDesc(const Geometry& geom, Material::AlphaF
   // the texture coordinates hold the colour of a crown's box
   if(geom.crown)
     desc.bits |= 0x10;
+  if(geom.foliage)
+    desc.bits |= 0x20;
   return desc;
   }
 
@@ -357,7 +359,7 @@ void RtScene::setSlot(uint32_t slot, const Matrix4x4& pos, const AccelerationStr
     ix.mask = CullMask::CM_Unknown;
 
   const Geometry geom = {mat.tex, &mesh.vboBuffer(), &mesh.rtIbo(), mesh.rtFirstIndex(firstIndex), iboLength,
-                         crown};
+                         crown, mat.foliage.on && rtAlpha==Material::AlphaTest};
   writeSlot(slot, ix, rtAlpha, sides, &geom, 1);
   }
 
