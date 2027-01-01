@@ -409,6 +409,34 @@ def client_failures(rows, losses, lines):
         for _, group in loaders:
             if name in group:
                 group[name]["sources"].append(source)
+    # Classic names the replacement role, not the file it actually loaded.
+    # Scan even scripts without a loss: trail and mark fields can be untracked.
+    if textures or music:
+        missing_payloads = {loss["source"] for loss in losses if loss["reason"].startswith("missing payload ")}
+        for group, kind, candidates in ((textures, "texture", ("texture:DEFAULT-C.TEX", "texture:DEFAULT.TGA")),
+                                        (music, "music", ("music:DEFAULT.SGT",))):
+            candidate = next((key for key in candidates if key in rows and rows[key]["kind"] == kind
+                              and rows[key]["path"] and key not in missing_payloads), None)
+            for record in group.values():
+                record.update(defaultCandidate=candidate, sites=[])
+        for source, row in sorted(rows.items()):
+            for event in row["data"].get("events", []):
+                field = event.get("target")
+                if field in ("C_PARTICLEFX.VISNAME_S", "C_PARTICLEFX.TRLTEXTURE_S", "C_PARTICLEFX.MRKTEXTURE_S"):
+                    group = textures
+                elif field == "C_MUSICTHEME.FILE":
+                    group = music
+                else:
+                    continue
+                value = event["value"]
+                if not (value.startswith('"') and value.endswith('"')):
+                    continue
+                name = re.split(r"[/\\]", value[1:-1].upper())[-1]
+                if name in group:
+                    record = group[name]
+                    record["sites"].append(dict(script=source, pc=event["pc"], field=field,
+                                                reported=source in record["sources"],
+                                                scriptLinksDefault=record["defaultCandidate"] in row["links"]))
     for source in sorted({key for key, _ in bindings}):
         for event in rows[source]["data"].get("events", []):
             args = event.get("args", [])

@@ -283,3 +283,39 @@ ended in a separate collision-related crash. Its earlier warnings were
 retained and the remaining items were tested in shorter sessions. Neither
 the new log evidence nor the additional variant reference removes a loss.
 The audit remains unready with 411 diagnostics and 119,666 records.
+
+## Default resources in Classic and the converted catalog (1 January 2027)
+
+Compare the same installation's [client warnings](../../../docs/asset-migration-converter.md#classic-client-warnings)
+with the catalog. Count distinct requested names across logs and deduplicate
+assignments by script and bytecode offset. The warnings show that Classic
+itself failed these lookups. Losing the requested files during conversion
+alone cannot explain them.
+
+| Classic substitution | Names | Literal assignments | Missing bindings reported |
+| --- | ---: | ---: | ---: |
+| Particle visual | 5 | 10 | 10 |
+| Particle trail | 1 | 1 | 0 |
+| Music segment | 1 | 1 | 1 |
+
+The trail warning came from the same session as a missing particle visual.
+The previous count of 143 covered names with missing bindings. The trail is
+additional. Its assignment survived conversion, but the importer does not
+track that field as a resource dependency. The audit still has 411 diagnostics
+and 119,666 records. Both default candidates are present. None of these
+assignments' scripts links directly to the corresponding candidate.
+
+### Runtime comparison
+
+- [Particle materials](../../../Jivat/common/graphics/material.cpp) request
+  the sprite's albedo. A null result can prevent [emitter creation](../../../Jivat/common/world/objects/pfxemitter.cpp).
+  [Trail and mark lookups](../../../Jivat/common/graphics/pfx/particlefx.cpp)
+  use black on failure.
+- [Zone selection](../../../Jivat/common/world/worldsound.cpp) tries other
+  themes when a definition is absent. [Theme submission](../../../Jivat/common/gothichost.cpp)
+  succeeds before the file loads. A missing asset can then cancel the current
+  [music request](../../../Jivat/common/gamemusic.cpp).
+
+This comparison uses source inspection for Jivat. The Classic warnings give
+no replacement filename. Verify the selected bytes before adding fallback
+links or claiming equivalent visuals or sound. Keep the audit unready.
