@@ -4,6 +4,8 @@ Status: step 1 (streaming one `NEWWORLD` over pieces 64 m) started 2026-10-30. [
 
 ## How it works now
 
+- **Participant crossings.** [GameSession](../Jivat/common/game/gamesession.cpp) dispatches [exit and entry events](../sdk/v4/regions.md#crossing-events) to packages from actor positions. The local Gothic story keeps its shared startup and chapter hooks. Each server input tracks its own region. Packages can omit both handlers. The Meadow contract covers opposite crossings and reconnection. The [ore trail scenario](../scripts/bench/streaming-physics-pass.bench) checks the original single-player story.
+
 - **Standalone region catalogues.** [World loading](../Jivat/common/worldbase.cpp) opens the [package graph](../sdk/v4/regions.md) before constructing the entry scene. The simulation owns the graph with or without a camera. The moving physics window reads collision blocks from every intersecting region in entry coordinates. Cell ownership is evaluated per position. Crossing a continuous floor keeps the world, session and package VM alive. A graphical client also opens each peer’s prepared landscape catalogue and streams tiles around the translated camera and hero. Gameplay objects still belong to the entry scene. Omit `regions.json` for one-map loading. The Meadow contract covers both paths.
 
 - **Actors.** [Simulation and animation](../Jivat/common/world/actorcomponents.h) share the actor's entity ID. Changing tiers retains the same action, route and accumulated time. A camera can request a logical fighter's pose without restoring its body. A detached swing can finish along the last clear segment while the target remains in place. Live collision takes priority. Before the first physics window replaces the startup scene, the game records the floor under fixed interaction anchors and clear sight lines from initial actor positions to posts across room boundaries. The RPG v65 actor table binds action targets after the roster loads. Start a new game. For full simulation use `JIVAT_NPC_SIM_TIER=full`. See [stage 9 checks and limits](../reports/engine/2026-12-20-world-components/stage-9.md).
@@ -267,6 +269,8 @@ Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
 ## Plan and log
+
+2027-01-01 — [S7](https://github.com/kaifaty/GothicAI/issues/3230) separates player crossings from page residency. Network notification routing and party policy remain outside these events.
 
 2026-12-31 — SDK peers share the landscape renderer with the stock regions. The [Meadow contract](../Jivat/tests/world_npccells_contract.cpp) also exercises host and guest input bindings, including a guest reconnect while the host is on Ridge.
 
