@@ -471,6 +471,98 @@ The synthetic case exercises a stack, a dialogue action, two language columns an
 
 Other placements retain their transforms and source records. Only the selected resident has resolved model bindings. The importer preserves source payloads and material switches. It checks the alternate face's own skin, leaving animation playback, shader evaluation and texture selection to later stages. This sample does not launch a playable game. See [full coverage](https://github.com/kaifaty/GothicAI/issues/2919).
 
+## Gothic III coverage audit
+
+The [catalogue](../converters/gothic3/catalog.py) reads one Gothic III Data directory.
+Use the same standalone Python tree as the [region command](#gothic-iii-region-sample).
+Provide the edition and language of the source. These labels record provenance.
+The reader retains all available translation columns and speech families.
+Use a new private destination outside the installation. Keep the output, queries
+and logs private. Omit the command to leave the region sample unchanged.
+
+```sh
+set -e
+python3 -I converters/gothic3 audit "$DATA" "$OUT" --version "$EDITION" --language "$LANGUAGE" || test "$?" = 2
+python3 -I converters/gothic3 verify "$OUT"
+python3 -I converters/gothic3 select "$OUT" item "$ITEM_NAME"
+python3 -I converters/gothic3 select "$OUT" animation "$MOTION"
+python3 -I converters/gothic3 select "$OUT" quest "$QUEST_NAME"
+```
+
+The audit applies the archive layers above, including the optional `--balance` profile,
+and includes loose data such as videos and effects. A name conflict across families
+is a loss. The reader never looks up an absent asset in a different game.
+It stages the result beside the destination and refuses to replace an existing directory.
+Exit 1 indicates an error. Exit 2 means a diagnostic result was written with
+`status=incomplete`. No package manifest or installation pointer is published at the root.
+
+`verify` and `select` need only this directory and the standalone code.
+`verify` checks the SDK evidence, reopens the catalogue, decompresses and hashes
+each indexed member and compares the counts with `coverage.json`. Its success
+certifies that the evidence survived the round trip. Inspect the loss report
+before drawing conclusions about semantic coverage.
+
+Select an item by its exact template name, a clip by its virtual path or unique
+filename, or a quest by its exact name. Results contain private source fields.
+Item selection follows geometry, materials and images. Motion selection chooses a
+compatible skeleton by keyed bone coverage, preferring a skeleton-only actor.
+Quest selection follows the linked Infos, speakers, delivery requirements,
+speech and journal entries. It preserves conditions and effects without running
+the game. Each query follows only those relationships. Candidate voices are
+available in the catalogue separately, since the archive name cannot establish
+which recording the game plays.
+
+See the [index format and known gaps](../sdk/content/mapping.md#gothic-iii-diagnostic-index)
+and the [synthetic regression](../scripts/tests/test_content_package.py).
+
+### Installation results and gaps
+
+One installation with the English profile and default archive layers yielded
+104934 files and 392487 catalogue records including those files. The first
+rows count files. The remaining rows count
+decoded records and overlapping component occurrences. The private report
+lists all categories. A preserved file can still contain unreadable records.
+
+| Category | Found | Written | Read back |
+|---|---:|---:|---:|
+| World, sector, terrain, region, navigation files | 8062 | 8062 | 8062 |
+| Mesh, material, texture, collision files | 28075 | 28075 | 28075 |
+| Actors and motions | 6131 | 6131 | 6131 |
+| Animation sets and effects | 54 | 54 | 54 |
+| Template and story files | 12062 | 12062 | 12062 |
+| Music, sounds, voice, lip and video files | 50447 | 50447 | 50447 |
+| Interface and support files | 107 | 103 | 103 |
+| Standalone fonts | 0 | 0 | 0 |
+| Placement headers with readable counts | 230242 | 229787 | 229787 |
+| Template headers | 17636 | 17630 | 17630 |
+| Placed NPC components | 10238 | 10238 | 10238 |
+| Placed item components | 17353 | 17353 | 17353 |
+| Inventory stacks and slots | 8966 | 8966 | 8966 |
+| Routine names | 8983 | 8981 | 8981 |
+| Collision shapes | 104196 | 104192 | 104192 |
+| Animation events | 2965 | 2965 | 2965 |
+| Quests | 641 | 641 | 641 |
+| Infos | 4381 | 4381 | 4381 |
+| Translation keys | 35114 | 35114 | 35114 |
+
+The reader resolved 10420 placement links across files. File boundaries alone
+cannot establish travel between distinct towns. Of 51108 diagnostic entries,
+46417 concerned unresolved links, including 42864 navigation references.
+Keep the full IDs until the meaning of the routine target fields is verified.
+
+Six version 30 nodes and one version 56 node account for 455 missing placements.
+Twelve dynamic contexts lack a reliable count. Six template identities collided.
+Conflicting paths excluded four interface and support files. Two actors and
+three motion files failed decoding. Twenty Infos have uneven script columns
+and thirteen translation rows have unexpected widths. The original columns
+remain available for inspection.
+
+Offline queries recovered one item with a mesh, a material and two images,
+one motion with a compatible skeleton and one quest with five Infos, two
+characters and 25 text keys. The synthetic test repeats the import and compares
+fingerprints and query results with the input hidden. Reproducibility of the
+entire installation and full semantic coverage remain open.
+
 ## Component archives
 
 `content-convert prepare <base>` validates each world's catalogue and prepares

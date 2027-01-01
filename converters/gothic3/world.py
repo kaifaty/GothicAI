@@ -30,6 +30,8 @@ class Reader:
 
     def text(self):
         index = self.number("H")
+        if self.table is None:  # Older records store strings inline.
+            return bytes(self.take(index)).decode("latin1")
         if index >= len(self.table):
             raise ValueError(f"Invalid Genome string reference {index}")
         return self.table[index]
@@ -50,6 +52,8 @@ def genome(data):
     reader.expect("8s", b"GENOMFLE")
     reader.expect("H", 1)
     end = reader.number()
+    if end < reader.pos:
+        raise ValueError(f"Invalid Genome string table offset {end}")
     payload = reader.take(end - reader.pos)
     reader.expect("I", 0xDEADBEEF)
     reader.expect("B", 1)
@@ -65,21 +69,94 @@ def _proxy(reader):
         return None
     guid = reader.take(20)
     if present != 1 or not any(guid):
-        raise ValueError("Invalid inventory reference")
+        raise ValueError("Invalid Genome proxy reference")
     return guid.hex()
 
 
-def _subclass(reader):
+def _catalog_property(record, name, key, kind, value):
+    # Keep only searchable attributes here. The entity's byte span retains
+    # the complete class bodies, including properties with unknown codecs.
+    if name in ("eCVisualMeshStatic_PS", "eCVisualMeshDynamic_PS", "eCSpeedTree_PS"):
+        if key in ("ResourceFileName", "ResourceFilePath"):
+            mesh = value.text()
+            value.finish()
+            if mesh and (key == "ResourceFileName" or not record.get("mesh")):
+                record["mesh"] = mesh
+            return
+        if key == "MaterialSwitch":
+            record["switch"] = value.number("i")
+            value.finish()
+            return
+
+    if kind == "bTObjArray<class bCString>" and key == "RoutineNames":
+        record["routines"] = [value.text() for _ in range(value.number("xI"))]
+        value.finish()
+        return
+    if kind == "bCString" and (key == "Routine" or key.startswith("TreasureSet")):
+        text = value.text()
+        value.finish()
+        if text:
+            record.setdefault("properties", {})[key] = text
+        return
+
+    if kind in ("bTObjArray<class eCEntityProxy>", "bTObjArray<class eCTemplateEntityProxy>",
+                "bTValArray<class bCPropertyID>"):
+        count = value.number("xI")
+        kind = kind.partition(" ")[-1][:-1]
+    else:
+        count = 1
+    if kind not in ("eCEntityProxy", "eCTemplateEntityProxy", "bCPropertyID", "eCPropertySetProxy"):
+        return
+    # An inventory owner can be a child header of a multipart template.
+    # Navigation points refer to placed world entities even in templates.
+    category = "template" if kind == "eCTemplateEntityProxy" or (
+        "helper" in record and kind == "eCEntityProxy") else "placement"
+    if kind == "eCPropertySetProxy":
+        value.expect("H", 1)
+        if value.number("?"):
+            value.text()
+    for i in range(count):
+        if kind == "bCPropertyID":
+            identifier = value.take(20)
+            # A property ID is not necessarily an entity reference. Only
+            # the navigation component's named routine points are known.
+            if not any(identifier[:16]) or name != "gCNavigation_PS" or key not in (
+                    "WorkingPoint", "RelaxingPoint", "SleepingPoint",
+                    "WorkingPoints", "RelaxingPoints", "SleepingPoints"):
+                continue
+            guid = identifier.hex()
+        else:
+            guid = _proxy(value)
+        if guid:
+            relation = f"{name}.{key}" if count == 1 else f"{name}.{key}[{i}]"
+            record.setdefault("references", []).append((relation, category, guid))
+    value.finish()
+
+
+def _subclass(reader, record=None, report=None):
     reader.expect("6s", b"\x01\0\x01\x01\0\x01")
     name = reader.text()
-    reader.expect("5s", b"\x01\0\0\x53\0")
-    reader.expect("H", 83)
+    reader.expect("3s", b"\x01\0\0")
+    version = reader.number("H")
+    if version != 83 and (not report or version not in (1, 81, 82)):
+        raise ValueError(f"Unsupported property object version {version}")
+    reader.expect("H", version)
     body = Reader(reader.take(reader.number()), reader.table)
+    if version == 1:
+        body.text()
+    if version <= 81:
+        body.take(20)
     props = {}
     for _ in range(body.number("2xI")):
         key = body.text()
-        body.text()  # Property type.
+        kind = body.text()
         value = Reader(body.take(body.number("2xI")), reader.table)
+        if record is not None:
+            try:
+                _catalog_property(record, name, key, kind, value)
+            except ValueError as exc:
+                report(f"{record['guid']} {name}.{key}: {exc}")
+            continue
         if name in ("gCInventoryStack", "gCInventorySlot"):
             if key in props:
                 raise ValueError(f"Duplicate {name} field {key}")
@@ -104,9 +181,9 @@ def _subclass(reader):
     return name, props, body
 
 
-def _inventory(body):
+def _inventory(body, report=None):
     def entry(expected):
-        name, props, _ = _subclass(body)
+        name, props, _ = _subclass(body, report=report)
         if name != expected or not props.get("Template"):
             raise ValueError(f"Missing inventory template in {expected}")
         return props
@@ -125,18 +202,21 @@ def _inventory(body):
             body.take(3)
             continue
         props = entry("gCInventorySlot")
-        if props.get("Slot") != index or not props.get("Item"):
+        if "Slot" not in props or (not report and (props["Slot"] != index or not props.get("Item"))):
             raise ValueError(f"Invalid equipment slot {index}")
-        slots.append(dict(index=index, slot=props["Slot"], template=props["Template"], item=props["Item"]))
-    for _ in range(5):
-        if _proxy(body) is not None:
-            raise ValueError("Unsupported inventory generator reference")
+        slots.append(dict(index=index, slot=props["Slot"], template=props["Template"], item=props.get("Item")))
+    generators = [_proxy(body) for _ in range(5)]
     body.finish()
-    return dict(stacks=stacks, slots=slots)
+    if not report and any(generators):
+        raise ValueError("Unsupported inventory generator reference")
+    result = dict(stacks=stacks, slots=slots)
+    if any(generators):
+        result["generators"] = generators
+    return result
 
 
-def _shape(reader):
-    name, properties, body = _subclass(reader)
+def _shape(reader, report=None):
+    name, properties, body = _subclass(reader, report=report)
     if name != "eCCollisionShape" or "ShapeType" not in properties:
         raise ValueError("Missing collision shape type")
     kind = properties.pop("ShapeType")
@@ -174,26 +254,35 @@ def _animation(body):
         body.take(1)
 
 
-def _components(reader, record, template=False, inventory=False):
+def _components(reader, record, template=False, inventory=False, report=None, bare=False):
     record.update(classes=[], slots=[], shapes=[])
     for _ in range(reader.number()):
-        reader.take(2)
-        if template:
+        if not bare:
+            reader.take(2)
+        if template and not bare:
             reader.take(4)  # The inner class size bounds the property set.
             declared = reader.text()
-        name, _, body = _subclass(reader)
-        if template and declared != name:
+        name, _, body = _subclass(reader, record if report else None, report)
+        if template and not bare and declared != name:
             raise ValueError(f"Template class {name} differs from {declared}")
         record["classes"].append(name)
-        if inventory and name == "gCInventory_PS":
-            if "inventory" in record:
-                raise ValueError("Duplicate resident inventory")
-            record["inventory"] = _inventory(body)
-        if name == "eCVisualAnimation_PS":
-            record["slots"].extend(_animation(body))
-        if name == "eCCollisionShape_PS":
-            record["shapes"].extend(_shape(body) for _ in range(body.number()))
-        reader.expect("I", 0xDEADC0DE)
+        if not bare:
+            reader.expect("I", 0xDEADC0DE)
+        try:
+            if (inventory or report) and name == "gCInventory_PS":
+                if "inventory" in record:
+                    raise ValueError("Duplicate resident inventory")
+                record["inventory"] = _inventory(body, report)
+            if name == "eCVisualAnimation_PS":
+                record["slots"].extend(_animation(body))
+            if name == "eCCollisionShape_PS":
+                record["shapes"].extend(_shape(body, report) for _ in range(body.number()))
+        except ValueError as exc:
+            if not report:
+                raise
+            # The outer class was checked and bounded. Other classes and
+            # placements can still be indexed if this payload is invalid.
+            report(f"{record['guid']} {name}: {exc}")
 
 
 def _parents(reader, records):
@@ -216,8 +305,9 @@ def _parents(reader, records):
         checked.update(path)
 
 
-def parse_world(data: bytes, *, resident_guid=None):
+def _world_reader(data):
     reader = genome(data)
+    offset = 14  # GENOMFLE header.
     dynamic = reader.data[:8] == b"GENOMEDL"
     if dynamic:
         reader.take(8)
@@ -226,10 +316,16 @@ def parse_world(data: bytes, *, resident_guid=None):
         # The dynamic context encloses the entire instance and link table.
         _, _, context = _subclass(reader)
         reader.finish()
+        offset += reader.pos - len(context.data)
         reader = context
         reader.take(33)
+    return reader, dynamic, offset
+
+
+def _entities(reader, dynamic, offset, count, resident_guid=None, report=None):
     entities = []
-    for _ in range(reader.number()):
+    for _ in range(count):
+        start = offset + reader.pos
         if dynamic:
             reader.expect("H", 64)
             reader.expect("H", 83)
@@ -248,13 +344,23 @@ def parse_world(data: bytes, *, resident_guid=None):
         reader.take(24)  # Subtree bounds.
         entity["local_bounds"] = reader.floats(6)
         reader.take(75)  # World bounds, spheres, culling flags and timestamp.
-        _components(reader, entity, inventory=creator == resident_guid)
+        _components(reader, entity, inventory=creator == resident_guid, report=report)
         if creator == resident_guid and "inventory" not in entity:
             raise ValueError(f"Missing inventory for resident {guid}")
         if not dynamic and has_creator and not disabled:
             reader.take(20)
+        if report:
+            entity["span"] = (start, offset + reader.pos)
+            for key in ("world", "local", "local_bounds"):
+                del entity[key]
         entities.append(entity)
     _parents(reader, entities)
+    return entities
+
+
+def parse_world(data: bytes, *, resident_guid=None):
+    reader, dynamic, offset = _world_reader(data)
+    entities = _entities(reader, dynamic, offset, reader.number(), resident_guid)
     for index, owner in enumerate(entities):
         if "inventory" not in owner:
             continue
@@ -270,7 +376,7 @@ def parse_world(data: bytes, *, resident_guid=None):
     return entities
 
 
-def parse_template(data: bytes):
+def _template_reader(data):
     reader = genome(data)
     reader.expect("8s", b"GENOMETP")
     reader.expect("H", 62)
@@ -278,23 +384,148 @@ def parse_template(data: bytes):
     if reader.number("?"):
         reader.table = [reader.text() for _ in range(reader.number())]
     reader.take(4)  # Code section size.
+    return reader
+
+
+def _headers(reader, count, report=None, *, legacy=False):
     headers = []
-    for _ in range(reader.number()):
-        reader.expect("H", 62)
-        reader.text()  # Template filename.
+    for _ in range(count):
+        start = reader.pos if legacy else 14 + reader.pos
+        version = reader.number("H")
+        if version != 62 and (not legacy or version not in (38, 40, 42, 56, 58, 59)):
+            raise ValueError(f"Unsupported template header version {version}")
+        if version >= 58:
+            reader.text()  # Template filename.
         guid = reader.take(20).hex()
         collision, helper, linked = reader.read("5x?x??")
         creator = reader.take(20).hex() if linked else ""
         reader.take(7)
         header = dict(guid=guid, creator=creator, collision_enabled=collision, helper=helper,
                       name=reader.text(), world=reader.floats(16), local=reader.floats(16), parent=None)
-        header["deleted"] = reader.number("77x?15x")
+        header["deleted"] = reader.number("77x?")
+        if version >= 40:
+            reader.take(4)
+        if version >= 56:
+            reader.take(4)
+        if version >= 58:
+            reader.take(1)
+        if version >= 62:
+            reader.take(6)
         if not linked:
-            _components(reader, header, template=True)
+            _components(reader, header, template=True, report=report, bare=version in (38, 40))
+        else:
+            header.update(classes=[], slots=[], shapes=[])
+        if report:
+            header["span"] = (start, reader.pos if legacy else 14 + reader.pos)
         headers.append(header)
     _parents(reader, headers)
+    return headers
+
+
+def parse_template(data: bytes):
+    reader = _template_reader(data)
+    headers = _headers(reader, reader.number())
     # The placement's creator points to the reference header, not the helper.
     reference = next((h for h in headers if not h["helper"]), None)
     if not reference or reference["creator"] or reference["deleted"]:
         raise ValueError("Missing or unsupported template reference header")
     return reference
+
+
+def _legacy_table(reader):
+    reader.expect("H", 1)
+    reader.expect("B", 1)
+    reader.table = [reader.text() for _ in range(reader.number())]
+    reader.take(4)
+
+
+def _legacy_nodes(reader, count, version, report):
+    records = []
+    for _ in range(count):
+        start = reader.pos
+        has_creator, disabled = reader.read("??")
+        reader.expect("H", 35 if version == 72 else 34)
+        creator = reader.take(20).hex() if reader.number("?") else ""
+        if version == 72:
+            reader.take(84)
+        reader.expect("H", 63 if version == 72 else 59)
+        reader.take(2)
+        guid = reader.take(20).hex()
+        reader.take(18)
+        record = dict(guid=guid, creator=creator, name=reader.text(), parent=None)
+        reader.floats(32)
+        reader.take(118 if version == 56 else 123)
+        _components(reader, record, template=True, report=report)
+        if has_creator and not disabled:
+            reader.take(20)
+        record["span"] = (start, reader.pos)
+        records.append(record)
+    _parents(reader, records)
+    return records
+
+
+def catalog_entities(path, raw, loss):
+    """Index all headers or placements per member, including template helpers."""
+    def report(reason):
+        loss(path, reason)
+
+    template = path.endswith(".tple")
+    category = "template" if template else "placement"
+    count = 0
+    try:
+        if template and not raw.startswith(b"GENOMFLE"):
+            reader = Reader(raw, None)
+            if raw.startswith(b"GENOMETP"):
+                reader.take(8)
+                version = reader.number("H")
+                if version not in (58, 59, 62):
+                    raise ValueError(f"Unsupported template version {version}")
+                _legacy_table(reader)
+            count = reader.number()
+            records = _headers(reader, count, report, legacy=True)
+        elif template:
+            reader = _template_reader(raw)
+            count = reader.number()
+            records = _headers(reader, count, report)
+        elif path.endswith(".node") and not raw.startswith(b"GENOMFLE"):
+            reader = Reader(raw, None)
+            version = reader.number("H")
+            if version == 30:
+                count = reader.number()
+                raise ValueError("Unsupported inline node version 30")
+            if version not in (56, 72):
+                raise ValueError(f"Unsupported node version {version}")
+            _legacy_table(reader)
+            count = reader.number()
+            records = _legacy_nodes(reader, count, version, report)
+        elif not raw.startswith(b"GENOMFLE"):
+            raise ValueError("Unsupported unwrapped dynamic context")
+        else:
+            reader, dynamic, offset = _world_reader(raw)
+            count = reader.number()
+            records = _entities(reader, dynamic, offset, count, report=report)
+    except ValueError as exc:
+        if count:
+            loss(path, str(exc), category, count)
+        else:
+            report(str(exc))
+        return
+
+    for record in records:
+        if record["parent"] is not None:
+            record["parent"] = records[record["parent"]]["guid"]
+        for key in ("slots", "shapes"):
+            if not record[key]:
+                del record[key]
+        if "inventory" in record:
+            inventory = record["inventory"]
+            links = record.setdefault("references", [])
+            for group in ("stacks", "slots"):
+                for i, entry in enumerate(inventory[group]):
+                    links.append((f"{group}[{i}].template", "template", entry["template"]))
+                    if entry["item"]:
+                        links.append((f"{group}[{i}].item", category, entry["item"]))
+            for i, guid in enumerate(inventory.get("generators", ())):
+                if guid:
+                    links.append((f"generators[{i}]", "template", guid))
+        yield category, record["guid"], record
