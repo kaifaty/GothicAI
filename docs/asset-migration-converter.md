@@ -475,6 +475,34 @@ Compare `OUTPUT/base` with the same edition's [combined baseline](../reports/eng
 
 The package keeps the original scene keys, imported program records and media. The game expects a native projection and Jivat owns derived caches. With the matching engine tools, run `content-convert native-base-v3 "$OUTPUT/base" "$NATIVE"` into a new directory. Select it with `JIVAT_BASE="$NATIVE"` for the mod and save replay. Server comparisons that require programs use `JIVAT_BASE="$OUTPUT/base"`. The [migration replay](../reports/engine/2026-12-28-import-baseline/README.md#migration-replay) describes both checks. Omit the package command to keep using the existing launcher workflow. The reader ID and published video format remain compatible. Changed implementation inputs can still invalidate automatic import reuse.
 
+## Gothic III reference installation
+
+Use **Community Patch 1.75.14** with the regular balance and no mods for
+region imports, quest samples and installation audits. Start from a clean
+copy of Gothic III. The [full patch from THQ Nordic](https://ds.thqnordic.com/gothic3ee/)
+and the [Steam branch](https://steamcommunity.com/app/39500/discussions/0/612823460277516777/)
+are distribution options. Keep each installation and its outputs separate.
+Old numbered archives can override patched members in a mixed directory.
+
+Both entry points check the [reference archives](../converters/gothic3/catalog.py)
+before publishing. They compare SHA-256 digests of all 22 active archives
+shared across languages, including the numbered updates. Other files under
+`Data` must be speech archives (`.pak` and `.p00`), videos (`.bik`) or
+balance layers (`.cpt`). Keep loose overrides and unrelated files outside
+the directory. This check does not certify speech, videos, alternative
+balance data or executables. Speech archives are trusted by name and can
+contribute files to the audit. Use original language packs and check the
+complete installation inventory separately before comparing results.
+Select the language from the installed content.
+The [CP archive rules](../reports/engine/2026-12-28-genome-sources/README.md#selecting-the-same-input)
+enable the separate `.cpt` layer only for Alternative Balancing.
+
+For comparison with a different edition, supply its name through `--version`.
+Only a different version skips validation and marks the result as non-reference.
+`--balance` also produces a non-reference result. Keep the original edition
+label with historical counts. Regenerate earlier audits before using
+`verify` or `select`. Index v2 stores the verified profile.
+
 ## Gothic III region sample
 
 The [Genome importer](../converters/gothic3/) exports the placement graph of a region and resolves one resident through the template, collision, models and materials. Run Python 3.9 or later from a tree containing only `converters/gothic3/` and `sdk/content/validate.py`. Use a new output directory. Skipping this command leaves existing installations unchanged.
@@ -505,6 +533,16 @@ The [quest reader](../converters/gothic3/quest.py) joins the delivery definition
 
 Genome stores poses in centimetres with Y up. For the SDK, transpose the row-vector convention and reflect Z on both sides of each transform. This keeps east at +X and places north at −Z. The northward offset from Trelis to Geldern, eastward offset to Montera and southward offset to Braga check the horizontal axes. A primary capsule spans about 200 cm. The combined body and head extents agree with the stored local box on all axes within 0.01 cm. The importer checks parent composition against the stored world position within 0.01 cm and linear components within 0.00001.
 
+On CP 1.75.14, 12 Trelis files supplied 793 placements. The region and
+delivery samples both resolved one resident with four model bindings
+and two capsules. The offline story check found two occupied slots,
+112 bones, 58 channels, five Infos, 27 script rows and 25 text keys
+across ten language columns. Region import and audit share the
+[material reader](../converters/gothic3/visuals.py) for inline class
+names and the indexed names in `GENOMFLE` wrappers.
+
+#### Historical 1.60 sample
+
 The [synthetic test](../scripts/tests/test_content_package.py) exercises generation precedence, a gap, rotation and scale, a changed bone, a missing shader, an unknown version and truncation in an isolated tree. Two imports of the Trelis sample produced byte-identical packages accepted by the standalone validator. The 12 source files supplied 770 placements and 758 parent links. Two primary parts share a 112-bone rig and bind 7,527 vertices to 12,359 influences. The resident has two capsules and three distinct materials.
 
 The Trelis inventory has two equipped child items and no stacks. One motion binds 58 channels with four additional static helpers. The archived delivery recipient matches the resident. Four of the five linked Infos belong to this resident. The other speaker's record remains distinct. The five condition codes cover 27 script rows. The extracted actions include setting an event, granting currency and enabling teaching. The definition also records experience and reputation fields. The 24 speech keys and one journal topic resolved across five language columns. This quest has no separate journal text. Five speech rows have additional data in the second cell of a language pair. The reader preserves those cells without interpreting them.
@@ -517,14 +555,14 @@ Other placements retain their transforms and source records. Only the selected r
 
 The [catalogue](../converters/gothic3/catalog.py) reads one Gothic III Data directory.
 Use the same standalone Python tree as the [region command](#gothic-iii-region-sample).
-Provide the edition and language of the source. These labels record provenance.
+Use the [reference installation](#gothic-iii-reference-installation) and specify the source language.
 The reader retains all available translation columns and speech families.
 Use a new private destination outside the installation. Keep the output, queries
 and logs private. Omit the command to leave the region sample unchanged.
 
 ```sh
 set -e
-python3 -I converters/gothic3 audit "$DATA" "$OUT" --version "$EDITION" --language "$LANGUAGE" || test "$?" = 2
+python3 -I converters/gothic3 audit "$DATA" "$OUT" --language "$LANGUAGE" || test "$?" = 2
 python3 -I converters/gothic3 verify "$OUT"
 python3 -I converters/gothic3 select "$OUT" item "$ITEM_NAME"
 python3 -I converters/gothic3 select "$OUT" animation "$MOTION"
@@ -557,9 +595,90 @@ which recording the game plays.
 See the [index format and known gaps](../sdk/content/mapping.md#gothic-iii-diagnostic-index)
 and the [synthetic regression](../scripts/tests/test_content_package.py).
 
+### Community Patch 1.75.14 results and gaps
+
+The English installation used the full international patch (executable
+1.75.20108.14), standard balance, no mods and the original English speech
+archive. The installation inventory covered 87 files. The audit covered
+`Data` only. It stored 104914 active files, 382285 catalogue records
+including those files, and 720801 links. The first nine rows count files.
+The remaining rows describe records and overlapping components.
+
+| Category | Found | Written | Read back |
+|---|---:|---:|---:|
+| World, sector, terrain, region, navigation | 8095 | 8095 | 8095 |
+| Mesh, material, texture, collision | 27451 | 27451 | 27451 |
+| Actors and motions | 6324 | 6324 | 6324 |
+| Animation sets and effects | 18 | 18 | 18 |
+| Template and story files | 12434 | 12434 | 12434 |
+| Music, sound, voice, lip and video | 50493 | 50493 | 50493 |
+| Interface and support | 97 | 95 | 95 |
+| Unclassified files | 4 | 4 | 4 |
+| Standalone fonts | 0 | 0 | 0 |
+| Placements | 232008 | 231998 | 231998 |
+| Templates | 18062 | 17956 | 17956 |
+| Placed NPC components | 10279 | 10277 | 10277 |
+| Placed item components | 17259 | 17255 | 17255 |
+| Inventory stacks and slots | 9314 | 9295 | 9295 |
+| Routine names | 9105 | 9089 | 9089 |
+| Collision shapes | 106141 | 106099 | 106099 |
+| Animation events | 2969 | 2969 | 2969 |
+| Quests | 570 | 570 | 570 |
+| Infos | 4591 | 4591 | 4591 |
+| Translation keys | 22256 | 22256 | 22256 |
+
+All written counts survived offline verification. Duplicate identities
+accounted for 10 placement and 106 template occurrences. Two support files
+were excluded. Eight meshes, four actors and three motions retained their
+bytes with a parse failure. The reader classified four files as unknown
+and found no standalone fonts in `Data`. Two dynamic contexts still end
+before the entity section.
+
+Of 51653 diagnostics, 47067 were unresolved links, including 42778
+navigation references and 2088 collision references on placements.
+Another 4349 motions lacked an actor matching every keyed channel.
+The graph contained 11101 placement links across files. The three
+offline selections recovered an item with one mesh, one material and
+four textures, a motion with a compatible actor, and a quest with five
+Infos, two placements and 25 text keys. A second audit in an empty
+directory reproduced the evidence fingerprint, coverage report, placement
+IDs, unresolved navigation links and all three selection results. Both
+runs returned `incomplete`. Keep the evidence outside the playable base.
+
+Among 35172 unresolved NPC point references, 31795 matched the creator
+template exactly for that routine and role. Another 2224 differed only
+in the counter. Three frequent IDs accounted for 31432 occurrences,
+31418 of them exact template matches. Matching defaults supply no
+world coordinates. Keep these links unresolved until supported by
+a verified target or a documented runtime rule.
+
+The same reader audited a separate installation with
+`--version 1.60.25931.29 --language English`. The control also passed
+`verify` and all three offline selections. Its counts supersede the
+historical scan below for edition comparisons.
+
+| Metric | 1.60 control | 1.75.14 reference |
+|---|---:|---:|
+| Stored files | 104938 | 104914 |
+| Records including files | 393041 | 382285 |
+| Distinct placement IDs | 230337 | 231998 |
+| Placement links across files | 10420 | 11101 |
+| Unresolved links | 47917 | 47067 |
+| Unresolved navigation links | 42864 | 42778 |
+| Distinct missing routine point IDs | 860 | 713 |
+| Diagnostics | 52518 | 51653 |
+
+The two catalogues shared 209343 placement IDs. Another 20994 occurred
+only in the control and 22655 only in CP. Matching unresolved navigation
+links by source category, source ID, relation and full destination ID
+gave 41694 shared occurrences, 1170 only in the control and 1084 only
+in CP. No missing navigation target from the control matched a CP
+placement by full ID. The net decrease of 86 does not establish that
+the patch restored any of those destinations.
+
 ### Original installation results and gaps
 
-One installation with the English profile and default archive layers yielded
+The historical 1.60.25931.29 installation with the English profile and default archive layers yielded
 104934 files and 392487 catalogue records including those files. The first
 rows count files. The remaining rows count
 decoded records and overlapping component occurrences. The private report
@@ -610,8 +729,8 @@ remain available for inspection.
 Offline queries recovered one item with a mesh, a material and two images,
 one motion with a compatible skeleton and one quest with five Infos, two
 characters and 25 text keys. The synthetic test repeats the import and compares
-fingerprints and query results with the input hidden. Reproducibility of the
-entire installation and full semantic coverage remain open.
+fingerprints and query results with the input hidden. These figures describe
+the initial 1.60 scan, before the world reader changes below.
 
 ### Legacy world follow-up
 

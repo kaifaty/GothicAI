@@ -22,7 +22,7 @@ For Gothic III, the [region command](../../docs/asset-migration-converter.md#got
 
 With [a delivery quest and motion](../../docs/asset-migration-converter.md#following-a-delivery-quest), optional extension `gothic3:quest_links` version 1 also links the item templates, motion and `gothic3:story` resource (`story.json`). Its `instance` joins the resident binding. Inventory entries retain the source item and template IDs. The separate `delivery` points to an SDK template. The motion index records channels and the original clip resource. The quest keeps condition fields, dialogue rows, journal keys and localized values in source order. The shared validator checks the package graph and hashes. Run `check-story` for the additional Genome checks. This extension supplies source evidence for one delivery without simulating quest state.
 
-The [Gothic III audit](../../docs/asset-migration-converter.md#gothic-iii-coverage-audit) places an SDK v1 evidence package under a private report directory. Its optional [diagnostic index](mapping.md#gothic-iii-diagnostic-index) records source members, graph links and losses. It cannot replace an installed base.
+All Gothic III imports use the [Community Patch 1.75.14 reference](../../docs/asset-migration-converter.md#gothic-iii-reference-installation) by default. The `gothic3:genome` extension records `sourceVersion`, `balance` and `reference`. The [audit](../../docs/asset-migration-converter.md#gothic-iii-coverage-audit) reports the source edition as `version` alongside the same two flags. It places an SDK v1 evidence package under a private report directory. Its [diagnostic index](mapping.md#gothic-iii-diagnostic-index) records source members, graph links and losses. It cannot replace an installed base.
 
 ### Directory contract
 
@@ -69,3 +69,5 @@ The [routine point diagnostics](mapping.md#routine-points) in #2919 distinguish 
 The [legacy world follow-up](../../docs/asset-migration-converter.md#legacy-world-follow-up) in #2919 recovers placements in ten members and distinguishes header-only and unfinished dynamic layers.
 
 The [NPC template comparison](../../docs/asset-migration-converter.md#npc-template-comparison) in #2919 checks stored points against each NPC's creator without changing navigation links.
+
+The [CP 1.75.14 audit](../../docs/asset-migration-converter.md#gothic-iii-coverage-audit) in #2919 uses one source check for regions, character links and installation coverage.

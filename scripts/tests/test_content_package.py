@@ -100,9 +100,9 @@ def test_gothic3_package(tmp_path):
                b"bCPropertyID", b"bTValArray<class bCPropertyID>", b"WorkingPoints", b"Routine",
                b"RoutineNames", b"bTObjArray<class bCString>", b"day", b"night", b"SleepingPoint", b"RelaxingPoints"]
 
-    def genome(body):
-        table = pack("<IBI", 0xDEADBEEF, 1, len(strings))
-        table += b"".join(pack("<H", len(s)) + s for s in strings)
+    def genome(body, names=strings):
+        table = pack("<IBI", 0xDEADBEEF, 1, len(names))
+        table += b"".join(pack("<H", len(s)) + s for s in names)
         return pack("<8sHI", b"GENOMFLE", 1, 14 + len(body)) + body + table
 
     marker = b"\x01\0\x01\x01\0\x01"
@@ -187,9 +187,11 @@ def test_gothic3_package(tmp_path):
     material = marker + pack("<H", len(shader)) + shader + pack("<B2xHHI32x", 1, 81, 81, 32)
     archive("_compiledMaterial.pak", {"cloth.xshmat": material})
 
-    def convert(name, error=False, extra=()):
+    def convert(name, error=False, extra=(), version="synthetic"):
+        edition = ["--version", version] if version else []
         result = subprocess.run([sys.executable, "-I", "converters/gothic3", "Data", name, "--region", "Valley",
-                                 "--template", "NPC/resident.tple", *extra], cwd=tmp_path, capture_output=True, text=True)
+                                 "--template", "NPC/resident.tple", *edition, *extra], cwd=tmp_path,
+                                capture_output=True, text=True)
         manifest = tmp_path / name / "manifest.json"
         if error:
             assert result.returncode and "Traceback" not in result.stderr and not manifest.exists()
@@ -198,7 +200,33 @@ def test_gothic3_package(tmp_path):
         subprocess.run([sys.executable, "-I", sdk / "validate.py", manifest.parent], check=True)
         return json.loads(manifest.read_bytes())
 
+    assert "Community Patch 1.75.14" in convert("wrong-edition", error=True, version=None)
+    # Exercise the reference path without shipping game data or weakening the CLI.
+    subprocess.run([sys.executable, "-I", "-c", """
+import sys
+from pathlib import Path
+sys.path.insert(0, "converters/gothic3")
+import catalog
+
+root = Path("reference")
+root.mkdir()
+archive = root / "Templates.pak"
+archive.write_bytes(b"fixture")
+catalog.REFERENCE_ARCHIVES = {"templates.pak": catalog.digest(archive)}
+assert catalog.check_source(root, "1.75.14", False)
+assert not catalog.check_source(root, "1.75.14", True)
+for path in (root / "Extra.pak", root / "extra.tple", archive):
+    path.write_bytes(b"fixturE")
+    try:
+        catalog.check_source(root, "1.75.14", False)
+    except ValueError:
+        path.unlink()
+    else:
+        raise AssertionError(path)
+"""], cwd=tmp_path, check=True)
     first = convert("first")
+    assert first["extensions"][0]["sourceVersion"] == "synthetic"
+    assert first["extensions"][0]["reference"] is False
     assert first == convert("again")
     instance, = first["instances"]
     assert instance["id"] == "gothic3:" + placed.hex()
@@ -212,6 +240,9 @@ def test_gothic3_package(tmp_path):
     resources = {r["id"]: r for r in first["resources"]}
     assert resources[body["materials"][0]]["member"] == "cloth.xshmat"
 
+    # CP also wraps shader resources in GENOMFLE with an indexed class name.
+    wrapped = genome(marker + pack("<HB2xHHI32x", 0, 1, 83, 83, 32), [shader])
+    archive("_compiledMaterial.pak", {"cloth.xshmat": wrapped})
     part = pack("<80xI4s", 4, b"root")
     keys = pack("<Icc2x8f", 2, b"L", b"P", 0, 0, 0, 0, 1, 0, 0, 1)
     motion = b"LMA \x01\x01\0" + pack("<III", 1, len(part), 3) + part + pack("<III", 2, len(keys), 1) + keys
@@ -307,6 +338,8 @@ def test_gothic3_package(tmp_path):
         return result.stdout
 
     options = ["--version", "synthetic", "--language", "English"]
+    catalog("audit", "Data", "wrong-audit", "--language", "English", code=1)
+    assert not (tmp_path / "wrong-audit").exists()
     output = tmp_path / "audit"
     other_game = tmp_path / "gothic2"
     other_game.mkdir()
@@ -314,6 +347,7 @@ def test_gothic3_package(tmp_path):
     for name in ("audit", "repeat"):
         catalog("audit", "Data", name, *options, code=2)
     report = json.loads((output / "coverage.json").read_bytes())
+    assert report["version"] == "synthetic" and report["reference"] is False
     assert report["status"] == "incomplete" and not (output / "manifest.json").exists()
     assert report["cross_world_links"] == 2
     assert report["routine_points"] == dict(

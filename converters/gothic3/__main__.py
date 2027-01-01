@@ -14,7 +14,8 @@ from actor import parse_actor, validate_skin
 import catalog
 from pak import index
 from story import build_story, check_story
-from world import Reader, parse_template, parse_world
+from visuals import material_payload
+from world import parse_template, parse_world
 
 
 def resolve(files, reference):
@@ -71,23 +72,6 @@ def capsules(entity):
     return result
 
 
-def check_material(data):
-    reader = Reader(data)
-    reader.expect("6s", b"\x01\0\x01\x01\0\x01")
-    name = reader.take(reader.number("H"))
-    if name != b"eCResourceShaderMaterial_PS":
-        raise ValueError("Expected an XSHMAT material")
-    reader.expect("3s", b"\x01\0\0")
-    version = reader.number("H")
-    if version not in (1, 81):
-        raise ValueError(f"Unsupported material version {version}")
-    reader.expect("H", version)
-    payload = reader.take(reader.number())
-    if not payload:
-        raise ValueError("Empty XSHMAT material")
-    reader.finish()
-
-
 def encoded(value):
     return json.dumps(value, separators=(",", ":"), allow_nan=False).encode("utf-8") + b"\n"
 
@@ -123,7 +107,7 @@ def resident(entity, template, load):
             if not name.lower().endswith(".xshmat"):
                 raise ValueError(f"Unsupported material reference {name}")
             shader, data = load(name)
-            check_material(data)
+            material_payload(data)
             links.append(shader)
         parts.append(dict(slot=slot, switch=switch, alternate=alternate, model=model,
                           materials=links, **actor))
@@ -160,7 +144,9 @@ def validate(output, story):
     check_story(output, manifest, rebuild)
 
 
-def convert(data, output, region, template_path, balance, quest, motion):
+def convert(data, output, region, template_path, balance, quest, motion, version):
+    is_reference = catalog.check_source(data, version, balance)
+
     def family(name):
         return index(data, name, balance=balance)
 
@@ -228,6 +214,8 @@ def convert(data, output, region, template_path, balance, quest, motion):
                     templates=[dict(id="gothic3_template:placement", resources=sources),
                                dict(id=template_id, resources=[k for k in resources if k not in sources])],
                     instances=instances, extensions=[dict(id="gothic3:genome", version=1, required=False,
+                                                          sourceVersion=version, balance=balance,
+                                                          reference=is_reference,
                                                           resources=list(resources))])
     if quest:
         story = build_story(selected[0], binding, templates, family, quest, resolve(animations, motion), manifest, store)
@@ -240,13 +228,19 @@ def convert(data, output, region, template_path, balance, quest, motion):
           f"{len(binding['parts'])} model bindings, {len(binding['capsules'])} capsules")
 
 
+def source_arguments(parser):
+    parser.add_argument("data", type=Path)
+    parser.add_argument("--version", default=catalog.REFERENCE_VERSION,
+                        help=f"Verify Community Patch {catalog.REFERENCE_VERSION} by default. "
+                             "Supply another edition for comparison only.")
+    parser.add_argument("--balance", action="store_true", help="Include Alternative Balancing layers")
+
+
 def audit_command(command):
     parser = argparse.ArgumentParser(prog=f"gothic3 {command}")
     if command == "audit":
-        parser.add_argument("data", type=Path)
-        parser.add_argument("--version", required=True, help="Source edition and patch level")
+        source_arguments(parser)
         parser.add_argument("--language", required=True, help="Source language")
-        parser.add_argument("--balance", action="store_true")
     parser.add_argument("output", type=Path)
     if command == "select":
         parser.add_argument("kind", choices=("item", "animation", "quest"))
@@ -287,11 +281,10 @@ def main():
         except (ValueError, OSError) as exc:
             parser.exit(1, f"Genome story check failed: {exc}\n")
         return
-    parser.add_argument("data", type=Path)
+    source_arguments(parser)
     parser.add_argument("output", type=Path)
     parser.add_argument("--region", required=True, help="Substring of the virtual world path")
     parser.add_argument("--template", required=True, help="Resident .tple path in Templates")
-    parser.add_argument("--balance", action="store_true", help="Include Alternative Balancing layers")
     parser.add_argument("--quest", help="Delivery quest name in Quests")
     parser.add_argument("--motion", help="Compatible .xmot member in _compiledAnimation")
     args = parser.parse_args()
@@ -303,7 +296,7 @@ def main():
         with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:
             stage = Path(temp) / "package"
             stage.mkdir()
-            convert(args.data, stage, args.region, args.template, args.balance, args.quest, args.motion)
+            convert(args.data, stage, args.region, args.template, args.balance, args.quest, args.motion, args.version)
             stage.rename(args.output)
     except (ValueError, OSError) as exc:
         parser.exit(1, f"Genome import failed: {exc}\n")
