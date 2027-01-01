@@ -287,12 +287,28 @@ void ModGameRules::invokePickLock(Npc& npc, int success, int brokenOpen) {
       npc.world().sendPassivePerc(npc, npc, npc, PERC_ASSESSQUIETSOUND);
     }
   }
+
+void ModGameRules::refreshInsertSymbolCache() {
+  HotPath::Event ev;
+  cachedPlayerSymbolId = findSymbolIndex(config.playerArchetype);
+  cachedRefreshClubId  = findSymbolIndex("ITMW_1H_BAU_MACE");
+  cachedInsertSymCatalogRev = (storyProgramRunner && storyProgramRunner->isLoaded())
+      ? storyProgramRunner->catalogRevision()
+      : 0u;
+  cachedInsertSymValid = true;
+  }
+
 void ModGameRules::invokeRefreshAtInsert(Npc& npc) {
   HotPath::Event event;
   const auto& record = npc.handle();
   if(record.attribute[ATR_HITPOINTS] <= 0)
     return;
-  const size_t heroSym = findSymbolIndex(config.playerArchetype);
+  const uint64_t rev = (storyProgramRunner && storyProgramRunner->isLoaded())
+      ? storyProgramRunner->catalogRevision()
+      : 0u;
+  if(!cachedInsertSymValid || cachedInsertSymCatalogRev != rev)
+    refreshInsertSymbolCache();
+  const size_t heroSym = cachedPlayerSymbolId;
   Npc* hero = (heroSym != size_t(-1)) ? npc.world().findNpcByInstance(heroSym) : npc.world().player();
   if(storyProgramRunner && storyProgramRunner->isLoaded())
     storyProgramRunner->setActor("B_REFRESHATINSERT.HER", hero);
@@ -309,9 +325,8 @@ void ModGameRules::invokeRefreshAtInsert(Npc& npc) {
     case 5:
     case 7:
     case 8: {
-      const size_t clubId = findSymbolIndex("ITMW_1H_BAU_MACE");
-      if(clubId != size_t(-1))
-        npc.addItem(clubId, 1);
+      if(cachedRefreshClubId != size_t(-1))
+        npc.addItem(cachedRefreshClubId, 1);
       break;
       }
     default:

@@ -17,6 +17,7 @@
 #include "modkit/modgamerules.h"
 #include "modkit/rpg_story_programs.h"
 #include "resources.h"
+#include "utils/hotpath.h"
 #include "world/aiqueue.h"
 #include "physics/dynamicworld.h"
 #include "world/objects/interactive.h"
@@ -223,10 +224,37 @@ struct WorldItmIdContract final {
   using SaveItemRecordIndex      = WorldObjects::SaveItemRecordIndex;
   using SaveItemRecordIndexScope = WorldObjects::SaveItemRecordIndexScope;
   using InteractivesByTagIndex   = WorldObjects::InteractivesByTagIndex;
+  using NpcInstanceIndex         = WorldObjects::NpcInstanceIndex;
+  using ItemInstanceIndex        = WorldObjects::ItemInstanceIndex;
   using HasItemsProbe            = WorldObjects::HasItemsProbe;
 
   static WorldObjects&       wobj(World& w) noexcept { return w.wobj(); }
   static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
+
+  static const std::vector<std::unique_ptr<Npc>>& npcArr(const WorldObjects& wo) noexcept {
+    return wo.npcArr;
+    }
+  static const NpcInstanceIndex& npcInstanceIndex(const WorldObjects& wo) noexcept {
+    return wo.npcInstanceIndex;
+    }
+  static const ItemInstanceIndex& itemInstanceIndex(const WorldObjects& wo) noexcept {
+    return wo.itemInstanceIndex;
+    }
+  static std::unique_ptr<Npc> takeNpc(WorldObjects& wo, const Npc* ptr) {
+    return wo.takeNpc(ptr);
+    }
+  static void refreshSocietyDispatch(WorldObjects& wo) {
+    wo.refreshSocietyDispatch();
+    }
+  static bool npcDispatchDirty(const WorldObjects& wo) noexcept {
+    return wo.npcDispatchDirty;
+    }
+  static void updateSimTiersBeforeTick(WorldObjects& wo) {
+    wo.updateSimTiers(true);
+    }
+  static void resetPositionToTA(WorldObjects& wo, bool restoringWorld) {
+    wo.resetPositionToTA(restoringWorld);
+    }
 
   static std::vector<std::unique_ptr<Item>>& itemArr(WorldObjects& wo) noexcept {
     return wo.itemArr;
@@ -360,6 +388,75 @@ struct WorldItmIdContract final {
     for(size_t i = 0; i < wo.unenabledNonPlacedItems.size(); ++i)
       if(wo.unenabledNonPlacedItems[i] != nullptr)
         wo.unenabledNonPlacedItems[i]->unenabledSlot = static_cast<uint32_t>(i);
+    }
+
+#if defined(__GNUC__) || defined(__clang__)
+  [[gnu::noinline]]
+#endif
+  static Npc* baselineFindNpcByInstance(const WorldObjects& wo, size_t instance, size_t n) noexcept {
+    if(!wo.npcDispatchDirty && wo.npcSpatial.size() == wo.npcArr.size() && instance <= size_t(uint32_t(-1))) {
+      const size_t idx = wo.npcSpatial.findByInstance(uint32_t(instance), n);
+      return idx < wo.npcArr.size() ? wo.npcArr[idx].get() : nullptr;
+      }
+    for(const auto& i : wo.npcArr) {
+      if(i->instanceSymbol() == instance) {
+        if(n == 0)
+          return i.get();
+        --n;
+        }
+      }
+    return nullptr;
+    }
+
+#if defined(__GNUC__) || defined(__clang__)
+  [[gnu::noinline]]
+#endif
+  static Npc* baselineInvokeRefreshAtInsert(modkit::ModGameRules& rules, const WorldObjects& wo,
+                                            Npc& npc, std::string_view playerArchetype) {
+    HotPath::Event event;
+    const auto& record = npc.handle();
+    if(record.attribute[ATR_HITPOINTS] <= 0)
+      return nullptr;
+    const size_t heroSym = rules.findSymbolIndex(playerArchetype);
+    Npc* hero = (heroSym != size_t(-1)) ? baselineFindNpcByInstance(wo, heroSym, 0) : npc.world().player();
+    if(auto* runner = rules.storyPrograms(); runner != nullptr && runner->isLoaded())
+      runner->setActor("B_REFRESHATINSERT.HER", hero);
+    if(&npc == hero || npc.isPlayer() || !rules.isHumanGuild(uint32_t(record.guild)))
+      return hero;
+    if(record.attribute[ATR_HITPOINTS] != record.attribute[ATR_HITPOINTSMAX])
+      npc.mutableHandle().attribute[ATR_HITPOINTS] = record.attribute[ATR_HITPOINTSMAX];
+    if(npc.currentMeleeWeapon() != nullptr || npc.currentRangedWeapon() != nullptr)
+      return hero;
+    switch(record.guild) {
+      case 1:
+      case 2:
+      case 5:
+      case 7:
+      case 8: {
+        const size_t clubId = rules.findSymbolIndex("ITMW_1H_BAU_MACE");
+        if(clubId != size_t(-1))
+          npc.addItem(clubId, 1);
+        break;
+        }
+      default:
+        break;
+      }
+    return hero;
+    }
+
+#if defined(__GNUC__) || defined(__clang__)
+  [[gnu::noinline]]
+#endif
+  static Item* baselineFindItemByInstance(const WorldObjects& wo, size_t instance, size_t n) noexcept {
+    size_t count = 0;
+    for(const auto& i : wo.itemArr) {
+      if(i->clsId() == instance) {
+        if(count == n)
+          return i.get();
+        ++count;
+        }
+      }
+    return nullptr;
     }
   };
 
@@ -2116,6 +2213,716 @@ void runPairedBenchmarks(Gothic& gothic) {
   std::fflush(stdout);
   }
 
+// 5. WorldObjects::NpcInstanceIndex (findNpcByInstance), ItemInstanceIndex (findItemByInstance),
+//    and ModGameRules::invokeRefreshAtInsert cached symbol resolution & paired A/B/B/A benchmarks.
+void testInstanceIndexParityZeroAllocAndBench(Gothic& gothic) {
+  auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+  CHECK(session->world() != nullptr && session->player() != nullptr);
+  auto* world = session->world();
+  auto* hero  = session->player();
+  if(world == nullptr || hero == nullptr)
+    return;
+
+  auto&       wobj     = WorldItmIdContract::wobj(*world);
+  const auto& bladeOpt = world->rules().findItemInstance("empty_game:traveler_blade");
+  const auto& herbOpt  = world->rules().findItemInstance("empty_game:meadow_herb");
+  CHECK(bladeOpt.has_value() && herbOpt.has_value());
+  if(!bladeOpt || !herbOpt)
+    return;
+
+  const size_t bladeSym = *bladeOpt;
+  const size_t herbSym  = *herbOpt;
+  const size_t extraSym = 77701u;
+  const size_t missSym  = 77999u;
+
+  auto verifyAllItemParity = [&](const std::vector<size_t>& classes) {
+    for(size_t cls : classes) {
+      size_t count = 0;
+      for(const auto& ptr : WorldItmIdContract::itemArr(wobj))
+        if(ptr->clsId() == cls)
+          ++count;
+      for(size_t n = 0; n <= count + 1u; ++n) {
+        Item* expected = WorldItmIdContract::baselineFindItemByInstance(wobj, cls, n);
+        Item* actual   = wobj.findItemByInstance(cls, n);
+        CHECK(actual == expected);
+        }
+      }
+    CHECK(wobj.findItemByInstance(missSym, 0) == nullptr);
+    };
+
+  auto verifyAllNpcParity = [&](const std::vector<size_t>& syms) {
+    for(size_t sym : syms) {
+      size_t count = 0;
+      for(const auto& ptr : WorldItmIdContract::npcArr(wobj))
+        if(ptr->instanceSymbol() == sym)
+          ++count;
+      for(size_t n = 0; n <= count + 1u; ++n) {
+        Npc* expected = WorldItmIdContract::baselineFindNpcByInstance(wobj, sym, n);
+        Npc* actual   = wobj.findNpcByInstance(sym, n);
+        CHECK(actual == expected);
+        }
+      }
+    CHECK(wobj.findNpcByInstance(999991u, 0) == nullptr);
+    };
+
+  // --- 5a. ItemInstanceIndex parity: empty, addItem/addItemDyn, swap-and-pop (tail, cross-class, same-class, >MaxIncrementalShift), save/load, 0-alloc ---
+  {
+    const std::vector<size_t> classes = {bladeSym, herbSym, extraSym};
+    CHECK(WorldItmIdContract::itemInstanceIndex(wobj).dirty);
+    CHECK(wobj.findItemByInstance(bladeSym, 0) == nullptr);
+    CHECK(!WorldItmIdContract::itemInstanceIndex(wobj).dirty);
+
+    // Build controlled layout: [0]=B0, [1]=H0, [2]=B1, [3]=E0, [4]=H1, [5]=B2, [6]=H2, [7]=B3
+    // Exercises addItem + addItemDyn incremental onAppend (index must stay clean).
+    auto addAt = [&](size_t cls, float x, bool dyn) -> Item* {
+      if(dyn) {
+        Tempest::Matrix4x4 m = Tempest::Matrix4x4::mkIdentity();
+        m.translate(x, 50.f, 0.f);
+        return world->addItemDyn(cls, m, size_t(-1));
+        }
+      return world->addItem(cls, Tempest::Vec3{x, 50.f, 0.f});
+      };
+
+    Item* b0 = addAt(bladeSym, 10.f, false);
+    Item* h0 = addAt(herbSym,  20.f, true);
+    Item* b1 = addAt(bladeSym, 30.f, false);
+    Item* e0 = addAt(extraSym, 40.f, true);
+    Item* h1 = addAt(herbSym,  50.f, false);
+    Item* b2 = addAt(bladeSym, 60.f, false);
+    Item* h2 = addAt(herbSym,  70.f, true);
+    Item* b3 = addAt(bladeSym, 80.f, false);
+    CHECK(b0 && h0 && b1 && e0 && h1 && b2 && h2 && b3);
+    CHECK(!WorldItmIdContract::itemInstanceIndex(wobj).dirty);
+    verifyAllItemParity(classes);
+
+    // Case 1: Same-class head swap-pop: takeItem(b0 at idx 0) swaps b3 (same class!) from tail into idx 0 -> B order becomes [b3, b1, b2].
+    {
+      auto taken = world->takeItem(*b0);
+      CHECK(taken.get() == b0);
+      CHECK(!WorldItmIdContract::itemInstanceIndex(wobj).dirty);
+      CHECK(wobj.findItemByInstance(bladeSym, 0) == b3);
+      CHECK(wobj.findItemByInstance(bladeSym, 1) == b1);
+      CHECK(wobj.findItemByInstance(bladeSym, 2) == b2);
+      verifyAllItemParity(classes);
+    }
+
+    // Case 2: Cross-class middle swap-pop: tail is h2 (herbSym); takeItem(b1 at idx 2) swaps h2 into idx 2 (between h0@1 and h1@4!).
+    {
+      auto taken = world->takeItem(*b1);
+      CHECK(taken.get() == b1);
+      CHECK(!WorldItmIdContract::itemInstanceIndex(wobj).dirty);
+      CHECK(wobj.findItemByInstance(herbSym, 0) == h0);
+      CHECK(wobj.findItemByInstance(herbSym, 1) == h2);
+      CHECK(wobj.findItemByInstance(herbSym, 2) == h1);
+      verifyAllItemParity(classes);
+    }
+
+    // Case 3: Cross-class swap where swapped jumps BEFORE bucket.first: tail is b2 (bladeSym); takeItem(h0 at idx 1) swaps b2 into idx 1 (after b3@0),
+    // then add a new extraSym tail e1 and takeItem(b3 at idx 0) -> e1 jumps ahead of e0@3!
+    {
+      auto taken = world->takeItem(*h0);
+      CHECK(taken.get() == h0);
+      CHECK(!WorldItmIdContract::itemInstanceIndex(wobj).dirty);
+      verifyAllItemParity(classes);
+
+      Item* e1 = addAt(extraSym, 90.f, false);
+      CHECK(e1 != nullptr);
+      CHECK(!WorldItmIdContract::itemInstanceIndex(wobj).dirty);
+      auto taken2 = world->takeItem(*b3);
+      CHECK(taken2.get() == b3);
+      CHECK(!WorldItmIdContract::itemInstanceIndex(wobj).dirty);
+      CHECK(wobj.findItemByInstance(extraSym, 0) == e1);
+      CHECK(wobj.findItemByInstance(extraSym, 1) == e0);
+      verifyAllItemParity(classes);
+    }
+
+    // Case 4: Tail removal (swapped == nullptr) and draining last item of a class.
+    {
+      Item* tailIt = WorldItmIdContract::itemArr(wobj).back().get();
+      auto taken = world->takeItem(*tailIt);
+      CHECK(taken != nullptr);
+      CHECK(!WorldItmIdContract::itemInstanceIndex(wobj).dirty);
+      verifyAllItemParity(classes);
+    }
+
+    // Case 5: Large bucket (> MaxIncrementalShift = 64): O(1) tail-pop stays clean, middle swap-pop invalidates & rebuilds cleanly.
+    {
+      std::vector<Item*> bulkHerbs;
+      const size_t bulkCount = WorldItmIdContract::ItemInstanceIndex::MaxIncrementalShift + 12u;
+      bulkHerbs.reserve(bulkCount);
+      for(size_t i = 0; i < bulkCount; ++i)
+        bulkHerbs.push_back(addAt(herbSym, 200.f + float(i) * 5.f, false));
+      CHECK(!WorldItmIdContract::itemInstanceIndex(wobj).dirty);
+      verifyAllItemParity(classes);
+
+      // Tail-pop from >64 bucket stays O(1) and clean.
+      {
+        Item* tailHerb = bulkHerbs.back();
+        bulkHerbs.pop_back();
+        auto takenTail = world->takeItem(*tailHerb);
+        CHECK(takenTail.get() == tailHerb);
+        CHECK(!WorldItmIdContract::itemInstanceIndex(wobj).dirty);
+        verifyAllItemParity(classes);
+      }
+
+      auto takenMid = world->takeItem(*bulkHerbs[5]);
+      CHECK(takenMid != nullptr);
+      CHECK(WorldItmIdContract::itemInstanceIndex(wobj).dirty);
+      verifyAllItemParity(classes);
+      CHECK(!WorldItmIdContract::itemInstanceIndex(wobj).dirty);
+
+      // Warm findItemByInstance must perform 0 heap allocations for hits (n=0, n>0) and misses.
+      uint64_t allocCnt = 0, allocByt = 0;
+      {
+        ScopedAllocCounter alloc(allocCnt, allocByt);
+        for(size_t k = 0; k < 64; ++k) {
+          CHECK(wobj.findItemByInstance(herbSym, 0) != nullptr);
+          CHECK(wobj.findItemByInstance(herbSym, 20) != nullptr);
+          CHECK(wobj.findItemByInstance(herbSym, bulkCount + 50u) == nullptr);
+          CHECK(wobj.findItemByInstance(missSym, 0) == nullptr);
+          }
+      }
+      if(kCanCountAllocs) {
+        CHECK(allocCnt == 0);
+        CHECK(allocByt == 0);
+        }
+    }
+  }
+
+  // --- 5b. NpcInstanceIndex parity: >UINT32_MAX guard, bulk onAppend, tail/middle takeNpc (<=64 & >64),
+  //         insertPlayer, updateSimTiers sort, transformInto/transformBack, resetPositionToTA, save/load, 0-alloc ---
+  {
+    const size_t heroSym = hero->instanceSymbol();
+    const size_t symA    = 61001u;
+    const size_t symB    = 61002u;
+    const size_t symT    = 61003u;
+    const std::vector<size_t> syms = {heroSym, symA, symB, symT};
+
+    // Overflow (> UINT32_MAX) guard must return nullptr with 0 allocations and without forcing a rebuild.
+    if constexpr (sizeof(size_t) > sizeof(uint32_t)) {
+      const size_t over32 = size_t(uint32_t(-1)) + 1u;
+      uint64_t allocCnt = 0, allocByt = 0;
+      {
+        ScopedAllocCounter alloc(allocCnt, allocByt);
+        CHECK(wobj.findNpcByInstance(over32, 0) == nullptr);
+        CHECK(wobj.findNpcByInstance(size_t(-1), 0) == nullptr);
+      }
+      if(kCanCountAllocs) {
+        CHECK(allocCnt == 0);
+        CHECK(allocByt == 0);
+        }
+      }
+
+    // Warm index on initial world (contains hero).
+    CHECK(wobj.findNpcByInstance(heroSym, 0) == hero);
+    CHECK(!WorldItmIdContract::npcInstanceIndex(wobj).dirty);
+
+    // Spawn mixed NPCs across symA, symB, and > MaxIncrementalShift (74) of symA; onAppend keeps index clean.
+    std::vector<Npc*> aNpcs;
+    std::vector<Npc*> bNpcs;
+    const size_t kBulkA = WorldItmIdContract::NpcInstanceIndex::MaxIncrementalShift + 10u;
+    for(size_t i = 0; i < 6; ++i) {
+      Npc* nb = world->addNpc(symB, Tempest::Vec3{300.f + float(i) * 40.f, 50.f, 200.f});
+      CHECK(nb != nullptr);
+      if(nb != nullptr)
+        bNpcs.push_back(nb);
+      }
+    for(size_t i = 0; i < kBulkA; ++i) {
+      Npc* na = world->addNpc(symA, Tempest::Vec3{400.f + float(i) * 20.f, 50.f, -200.f});
+      CHECK(na != nullptr);
+      if(na != nullptr)
+        aNpcs.push_back(na);
+      }
+    CHECK(!WorldItmIdContract::npcInstanceIndex(wobj).dirty);
+    verifyAllNpcParity(syms);
+
+    // Tail takeNpc (onPopTail) on >64 bucket stays O(1) and clean!
+    {
+      Npc* tailA = aNpcs.back();
+      aNpcs.pop_back();
+      auto taken = WorldItmIdContract::takeNpc(wobj, tailA);
+      CHECK(taken.get() == tailA);
+      CHECK(!WorldItmIdContract::npcInstanceIndex(wobj).dirty);
+      verifyAllNpcParity(syms);
+    }
+
+    // Middle takeNpc on small bucket (symB, size 6 <= 64) stays incremental & clean!
+    {
+      Npc* headB = bNpcs[0];
+      Npc* midB  = bNpcs[3];
+      auto t1 = WorldItmIdContract::takeNpc(wobj, headB);
+      CHECK(t1.get() == headB);
+      CHECK(!WorldItmIdContract::npcInstanceIndex(wobj).dirty);
+      auto t2 = WorldItmIdContract::takeNpc(wobj, midB);
+      CHECK(t2.get() == midB);
+      CHECK(!WorldItmIdContract::npcInstanceIndex(wobj).dirty);
+      verifyAllNpcParity(syms);
+    }
+
+    // Middle takeNpc on large bucket (symA, size > 64) invalidates cleanly and rebuilds on next query.
+    {
+      Npc* midA = aNpcs[10];
+      aNpcs.erase(aNpcs.begin() + 10);
+      auto taken = WorldItmIdContract::takeNpc(wobj, midA);
+      CHECK(taken.get() == midA);
+      CHECK(WorldItmIdContract::npcInstanceIndex(wobj).dirty);
+      verifyAllNpcParity(syms);
+      CHECK(!WorldItmIdContract::npcInstanceIndex(wobj).dirty);
+    }
+
+    // Npc::transformInto / transformBack -> noteNpcInstanceChange invalidates and reflects new & restored symbols.
+    {
+      Npc* morphTarget = aNpcs[0];
+      CHECK(morphTarget->transformInto(symT));
+      CHECK(WorldItmIdContract::npcInstanceIndex(wobj).dirty);
+      CHECK(wobj.findNpcByInstance(symT, 0) == morphTarget);
+      verifyAllNpcParity(syms);
+
+      morphTarget->transformBack();
+      CHECK(WorldItmIdContract::npcInstanceIndex(wobj).dirty);
+      CHECK(wobj.findNpcByInstance(symT, 0) == nullptr);
+      verifyAllNpcParity(syms);
+    }
+
+    // updateSimTiers(true) re-sorting npcArr -> invalidateNpcOrder invalidates and preserves exact post-sort order.
+    {
+      // Reverse handle().id among aNpcs so sort reorders them dramatically.
+      for(size_t i = 0; i < aNpcs.size(); ++i)
+        aNpcs[i]->mutableHandle().id = int32_t(10000 - int32_t(i));
+      WorldItmIdContract::updateSimTiersBeforeTick(wobj);
+      CHECK(WorldItmIdContract::npcInstanceIndex(wobj).dirty);
+      verifyAllNpcParity(syms);
+      CHECK(!WorldItmIdContract::npcInstanceIndex(wobj).dirty);
+    }
+
+    // takeNpc(hero) + World::insertPlayer -> invalidates cleanly and restores World::player() & lookup.
+    {
+      auto takenHero = WorldItmIdContract::takeNpc(wobj, hero);
+      CHECK(takenHero.get() == hero);
+      CHECK(wobj.findNpcByInstance(heroSym, 0) == nullptr);
+      world->insertPlayer(std::move(takenHero), "START");
+      hero = world->player();
+      CHECK(hero != nullptr);
+      CHECK(WorldItmIdContract::npcInstanceIndex(wobj).dirty);
+      CHECK(wobj.findNpcByInstance(heroSym, 0) == hero);
+      verifyAllNpcParity(syms);
+    }
+
+    // Warm findNpcByInstance must perform 0 heap allocations for hits (n=0, n>0) and misses.
+    {
+      uint64_t allocCnt = 0, allocByt = 0;
+      {
+        ScopedAllocCounter alloc(allocCnt, allocByt);
+        for(size_t k = 0; k < 64; ++k) {
+          CHECK(wobj.findNpcByInstance(heroSym, 0) == hero);
+          CHECK(wobj.findNpcByInstance(symA, 0) != nullptr);
+          CHECK(wobj.findNpcByInstance(symA, 25) != nullptr);
+          CHECK(wobj.findNpcByInstance(symA, 9999) == nullptr);
+          CHECK(wobj.findNpcByInstance(999991u, 0) == nullptr);
+          }
+      }
+      if(kCanCountAllocs) {
+        CHECK(allocCnt == 0);
+        CHECK(allocByt == 0);
+        }
+    }
+
+    // Save/load round-trip parity for both NpcInstanceIndex (with populated symA/symB) and ItemInstanceIndex.
+    {
+      std::vector<uint8_t> saveBytes;
+      {
+        Tempest::MemWriter writer(saveBytes);
+        Serialize          fout(writer);
+        Tempest::Pixmap    emptyThumb;
+        session->save(fout, "InstanceIndex RoundTrip", emptyThumb);
+      }
+      Tempest::MemReader reader(saveBytes.data(), saveBytes.size());
+      Serialize          fin(reader);
+      auto reloaded = std::make_unique<GameSession>(fin, gothic.createStandaloneRules());
+      CHECK(reloaded->world() != nullptr);
+      if(reloaded->world() != nullptr) {
+        auto& rwo = WorldItmIdContract::wobj(*reloaded->world());
+        CHECK(WorldItmIdContract::npcInstanceIndex(rwo).dirty);
+        CHECK(WorldItmIdContract::itemInstanceIndex(rwo).dirty);
+        CHECK(WorldItmIdContract::npcArr(rwo).size() == WorldItmIdContract::npcArr(wobj).size());
+        for(size_t sym : syms) {
+          size_t count = 0;
+          for(const auto& ptr : WorldItmIdContract::npcArr(rwo))
+            if(ptr->instanceSymbol() == sym)
+              ++count;
+          for(size_t n = 0; n <= count + 1u; ++n)
+            CHECK(rwo.findNpcByInstance(sym, n) == WorldItmIdContract::baselineFindNpcByInstance(rwo, sym, n));
+          }
+        for(size_t cls : {bladeSym, herbSym, extraSym}) {
+          size_t count = 0;
+          for(const auto& ptr : WorldItmIdContract::itemArr(rwo))
+            if(ptr->clsId() == cls)
+              ++count;
+          for(size_t n = 0; n <= count + 1u; ++n)
+            CHECK(rwo.findItemByInstance(cls, n) == WorldItmIdContract::baselineFindItemByInstance(rwo, cls, n));
+          }
+        }
+    }
+
+    // resetPositionToTA(false) retires waypoint-less NPCs into npcInvalid -> invalidates index & keeps exact parity.
+    {
+      WorldItmIdContract::resetPositionToTA(wobj, false);
+      CHECK(WorldItmIdContract::npcInstanceIndex(wobj).dirty);
+      CHECK(wobj.findNpcByInstance(symA, 0) == nullptr);
+      CHECK(wobj.findNpcByInstance(heroSym, 0) == hero);
+      verifyAllNpcParity(syms);
+    }
+  }
+
+  // --- 5c. ModGameRules::invokeRefreshAtInsert cached symbols, catalog auto-invalidation & hero-ID semantics ---
+  {
+    auto refreshSession = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+    CHECK(refreshSession->world() != nullptr && refreshSession->player() != nullptr);
+    auto* rWorld   = refreshSession->world();
+    auto* rHero    = refreshSession->player();
+    auto* modRules = dynamic_cast<modkit::ModGameRules*>(refreshSession->rules());
+    CHECK(modRules != nullptr);
+    if(rWorld != nullptr && rHero != nullptr && modRules != nullptr) {
+      auto& rWobj  = WorldItmIdContract::wobj(*rWorld);
+      auto& runner = modRules->ensureStoryPrograms();
+      runner.setWorld(rWorld);
+
+      // Catalog v1: define ITMW_1H_BAU_MACE = 55001 directly via initFromCatalog (WITHOUT calling syncPatchCaches).
+      {
+        StockStoryPrograms::Catalog  prep;
+        NativeBaseCatalog::Selection cat;
+        cat.identities.items.push_back({55001u, "ITMW_1H_BAU_MACE"});
+        cat.initialState.push_back({55100u, "B_REFRESHATINSERT.HER", NativeBaseCatalog::Alias::Npc});
+        runner.initFromCatalog(std::move(prep), std::move(cat));
+      }
+
+      // addNpc invokes invokeRefreshAtInsert with default human guild 1 (GIL_PAL), granting club v1 automatically.
+      Npc* sld1 = rWorld->addNpc(62001u, Tempest::Vec3{100.f, 50.f, 100.f});
+      CHECK(sld1 != nullptr);
+      if(sld1 != nullptr) {
+        CHECK(sld1->itemCount(55001u) == 1u);
+        CHECK(runner.resolveNpc(runner.actorSlot("B_REFRESHATINSERT.HER")) == rHero);
+        sld1->clearInventory();
+        sld1->mutableHandle().guild = 7; // GIL_SLD (standalone human [0..7] & in club switch)
+        sld1->mutableHandle().attribute[ATR_HITPOINTSMAX] = 100;
+        sld1->mutableHandle().attribute[ATR_HITPOINTS]    = 40;
+        modRules->invokeRefreshAtInsert(*sld1);
+        CHECK(sld1->attribute(ATR_HITPOINTS) == 100);
+        CHECK(sld1->itemCount(55001u) == 1u);
+        CHECK(runner.resolveNpc(runner.actorSlot("B_REFRESHATINSERT.HER")) == rHero);
+        }
+
+      // Catalog v2: reload directly with ITMW_1H_BAU_MACE = 55002 (again WITHOUT calling syncPatchCaches).
+      {
+        StockStoryPrograms::Catalog  prep;
+        NativeBaseCatalog::Selection cat;
+        cat.identities.items.push_back({55002u, "ITMW_1H_BAU_MACE"});
+        cat.initialState.push_back({55100u, "B_REFRESHATINSERT.HER", NativeBaseCatalog::Alias::Npc});
+        runner.initFromCatalog(std::move(prep), std::move(cat));
+      }
+
+      Npc* sld2 = rWorld->addNpc(62002u, Tempest::Vec3{150.f, 50.f, 100.f});
+      CHECK(sld2 != nullptr);
+      if(sld2 != nullptr) {
+        CHECK(sld2->itemCount(55001u) == 0u);
+        CHECK(sld2->itemCount(55002u) == 1u);
+        CHECK(runner.resolveNpc(runner.actorSlot("B_REFRESHATINSERT.HER")) == rHero);
+        }
+
+      // Known hero ID with no matching NPC while another live player() exists MUST clear B_REFRESHATINSERT.HER (no fallback).
+      // Conversely, ONLY an unknown hero ID (cachedPlayerSymbolId == -1) falls back to world.player().
+      if(sld2 != nullptr) {
+        CHECK(rHero->transformInto(62999u));
+        CHECK(rWorld->player() == rHero);
+        CHECK(rWorld->findNpcByInstance(modRules->findSymbolIndex("PC_HERO")) == nullptr);
+        sld2->mutableHandle().guild = 20; // skip extra club grant; focus on actor-slot resolution
+        modRules->invokeRefreshAtInsert(*sld2);
+        CHECK(runner.actorSlot("B_REFRESHATINSERT.HER") == nullptr);
+
+        modkit::ModGameRules::Config unknownHeroCfg;
+        unknownHeroCfg.playerArchetype.clear();
+        modkit::ModGameRules unknownRules(unknownHeroCfg);
+        auto& unknownRunner = unknownRules.ensureStoryPrograms();
+        unknownRunner.setWorld(rWorld);
+        {
+          StockStoryPrograms::Catalog  prep;
+          NativeBaseCatalog::Selection cat;
+          cat.initialState.push_back({55100u, "B_REFRESHATINSERT.HER", NativeBaseCatalog::Alias::Npc});
+          unknownRunner.initFromCatalog(std::move(prep), std::move(cat));
+        }
+        unknownRules.invokeRefreshAtInsert(*sld2);
+        CHECK(unknownRunner.resolveNpc(unknownRunner.actorSlot("B_REFRESHATINSERT.HER")) == rHero);
+
+        rHero->transformBack();
+        modRules->invokeRefreshAtInsert(*sld2);
+        CHECK(runner.resolveNpc(runner.actorSlot("B_REFRESHATINSERT.HER")) == rHero);
+        }
+
+      // Hero absent from world: B_REFRESHATINSERT.HER clears to null and unarmed human still receives club v2.
+      auto takenHero = WorldItmIdContract::takeNpc(rWobj, rHero);
+      CHECK(takenHero.get() == rHero);
+      Npc* mil3 = rWorld->addNpc(62003u, Tempest::Vec3{200.f, 50.f, 100.f});
+      CHECK(mil3 != nullptr);
+      if(mil3 != nullptr) {
+        CHECK(mil3->itemCount(55002u) == 1u);
+        CHECK(runner.actorSlot("B_REFRESHATINSERT.HER") == nullptr);
+        }
+
+      // Reinsert hero via World::insertPlayer: hero itself is never granted a club, and warm invokeRefreshAtInsert allocates 0 bytes.
+      rWorld->insertPlayer(std::move(takenHero), "START");
+      rHero = rWorld->player();
+      CHECK(rHero != nullptr);
+      if(rHero != nullptr) {
+        rHero->clearInventory();
+        rHero->mutableHandle().guild = 7;
+        modRules->invokeRefreshAtInsert(*rHero);
+        CHECK(rHero->itemCount(55002u) == 0u);
+
+        Npc* wolf = rWorld->addNpc(62004u, Tempest::Vec3{250.f, 50.f, 100.f});
+        CHECK(wolf != nullptr);
+        if(wolf != nullptr) {
+          wolf->mutableHandle().guild = 20;
+          modRules->invokeRefreshAtInsert(*wolf);
+          uint64_t allocCnt = 0, allocByt = 0;
+          {
+            ScopedAllocCounter alloc(allocCnt, allocByt);
+            for(int i = 0; i < 64; ++i) {
+              modRules->invokeRefreshAtInsert(*wolf);
+              modRules->invokeRefreshAtInsert(*rHero);
+              }
+          }
+          if(kCanCountAllocs) {
+            CHECK(allocCnt == 0);
+            CHECK(allocByt == 0);
+            }
+          }
+        }
+      }
+  }
+
+  // --- 5d. Paired microbenchmarks (isolated lookup/spawn scaling; not full-frame FPS) ---
+  // (i) Cold bulk insert + per-insert hero lookup scaling at two sizes (N = 256 and N = 1024, hero absent, npcDispatchDirty == true).
+  for(const size_t kScaleN : {size_t(256), size_t(1024)}) {
+    auto coldSession = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+    auto* cWorld     = coldSession->world();
+    auto* cHero      = coldSession->player();
+    auto* cRules     = dynamic_cast<modkit::ModGameRules*>(coldSession->rules());
+    if(cWorld == nullptr || cHero == nullptr || cRules == nullptr)
+      continue;
+    auto& cWobj = WorldItmIdContract::wobj(*cWorld);
+    auto  taken = WorldItmIdContract::takeNpc(cWobj, cHero);
+    CHECK(taken.get() == cHero);
+    CHECK(WorldItmIdContract::npcDispatchDirty(cWobj));
+
+    const size_t heroSym = cRules->findSymbolIndex("PC_HERO");
+    CHECK(heroSym != size_t(-1));
+
+    // Measure incremental indexed bulk addNpc (which calls invokeRefreshAtInsert -> findNpcByInstance + onAppend)
+    // alongside the equivalent legacy O(N^2) linear-scan cost across prefixes 0..kScaleN-1.
+    const auto tOpt0 = Clock::now();
+    for(size_t i = 0; i < kScaleN; ++i)
+      (void)cWorld->addNpc(85000u + i, Tempest::Vec3{float(i % 32) * 50.f, 50.f, float(i / 32) * 50.f});
+    const auto tOpt1 = Clock::now();
+    const double addNpcOptUs = std::chrono::duration<double, std::micro>(tOpt1 - tOpt0).count();
+
+    // Isolated per-insert lookup component only (prefix 0..i linear npcArr scan vs indexed O(1) lookup).
+    const auto& arr = WorldItmIdContract::npcArr(cWobj);
+    CHECK(arr.size() == kScaleN);
+    uintptr_t coldSink = 0;
+    const auto tBase0 = Clock::now();
+    for(size_t i = 0; i < kScaleN; ++i) {
+      Npc* found = nullptr;
+      for(size_t j = 0; j < i; ++j) {
+        if(arr[j]->instanceSymbol() == heroSym) {
+          found = arr[j].get();
+          break;
+          }
+        }
+      coldSink ^= reinterpret_cast<uintptr_t>(found);
+      }
+    const auto tBase1 = Clock::now();
+    const double legacyPrefixLookupUs = std::chrono::duration<double, std::micro>(tBase1 - tBase0).count();
+
+    const auto tIdx0 = Clock::now();
+    for(size_t i = 0; i < kScaleN; ++i)
+      coldSink ^= reinterpret_cast<uintptr_t>(cWobj.findNpcByInstance(heroSym, 0));
+    const auto tIdx1 = Clock::now();
+    const double indexedLookupUs = std::chrono::duration<double, std::micro>(tIdx1 - tIdx0).count();
+    volatile uintptr_t sink = coldSink;
+    (void)sink;
+
+    const double lookupSpeedup = indexedLookupUs > 0.0 ? legacyPrefixLookupUs / indexedLookupUs : 0.0;
+    std::printf("BENCH cold_insert_lookup_scaling N=%zu add_npc_total_us=%.2f "
+                "legacy_prefix_lookup_us=%.2f indexed_lookup_us=%.2f lookup_speedup=%.2fx\n",
+                kScaleN, addNpcOptUs, legacyPrefixLookupUs, indexedLookupUs, lookupSpeedup);
+    cWorld->insertPlayer(std::move(taken), "START");
+    }
+
+  // (ii) Warm lookups (NpcSpatialTable fast path vs NpcInstanceIndex; linear itemArr vs ItemInstanceIndex)
+  //      and equal-work invokeRefreshAtInsert (known missing hero ID, warm NpcSpatialTable baseline).
+  {
+    auto benchSession = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+    CHECK(benchSession->world() != nullptr && benchSession->player() != nullptr);
+    auto* bWorld   = benchSession->world();
+    auto* bHero    = benchSession->player();
+    auto* modRules = dynamic_cast<modkit::ModGameRules*>(benchSession->rules());
+    if(bWorld == nullptr || bHero == nullptr || modRules == nullptr)
+      return;
+
+    auto& bWobj = WorldItmIdContract::wobj(*bWorld);
+    constexpr size_t kN      = 1000;
+    constexpr size_t kWarmup = 3;
+    constexpr size_t kRounds = 15;
+
+    std::vector<size_t> npcQueries;
+    npcQueries.reserve(kN);
+    for(size_t i = 0; i < kN; ++i) {
+      const size_t sym = 80000u + i;
+      Npc* n = bWorld->addNpc(sym, Tempest::Vec3{float(i % 40) * 50.f, 50.f, float(i / 40) * 50.f});
+      if(n != nullptr)
+        n->mutableHandle().guild = 20;
+      npcQueries.push_back(sym);
+      }
+    std::vector<size_t> itemQueries;
+    itemQueries.reserve(kN);
+    for(size_t i = 0; i < kN; ++i) {
+      const size_t cls = 90000u + i;
+      (void)bWorld->addItem(cls, Tempest::Vec3{float(i % 40) * 50.f, 50.f, float(i / 40) * 50.f});
+      itemQueries.push_back(cls);
+      }
+
+    // Build NpcSpatialTable so baselineFindNpcByInstance exercises its real pre-PR fast path (!npcDispatchDirty).
+    WorldItmIdContract::refreshSocietyDispatch(bWobj);
+    CHECK(!WorldItmIdContract::npcDispatchDirty(bWobj));
+    CHECK(bWobj.findNpcByInstance(npcQueries.back(), 0) != nullptr);
+    CHECK(bWobj.findItemByInstance(itemQueries.back(), 0) != nullptr);
+
+    uintptr_t sinkAcc = 0;
+    // Warm findNpcByInstance: old NpcSpatialTable::findByInstance vs NpcInstanceIndex::find.
+    {
+      std::vector<double> baseUs, optUs;
+      baseUs.reserve(kRounds);
+      optUs.reserve(kRounds);
+      auto runBase = [&]() -> double {
+        const auto t0 = Clock::now();
+        uintptr_t acc = 0;
+        for(size_t sym : npcQueries)
+          acc ^= reinterpret_cast<uintptr_t>(WorldItmIdContract::baselineFindNpcByInstance(bWobj, sym, 0));
+        const auto t1 = Clock::now();
+        sinkAcc ^= acc;
+        return std::chrono::duration<double, std::micro>(t1 - t0).count();
+        };
+      auto runOpt = [&]() -> double {
+        const auto t0 = Clock::now();
+        uintptr_t acc = 0;
+        for(size_t sym : npcQueries)
+          acc ^= reinterpret_cast<uintptr_t>(bWobj.findNpcByInstance(sym, 0));
+        const auto t1 = Clock::now();
+        sinkAcc ^= acc;
+        return std::chrono::duration<double, std::micro>(t1 - t0).count();
+        };
+      for(size_t r = 0; r < kWarmup + kRounds; ++r) {
+        double b = 0.0, o = 0.0;
+        if((r & 1u) == 0u) { b = runBase(); o = runOpt(); }
+        else               { o = runOpt();  b = runBase(); }
+        if(r >= kWarmup) { baseUs.push_back(b); optUs.push_back(o); }
+        }
+      const TimingStats bs = summarizeTimingsUs(baseUs);
+      const TimingStats os = summarizeTimingsUs(optUs);
+      const double speedup = os.medianUs > 0.0 ? bs.medianUs / os.medianUs : 0.0;
+      std::printf("BENCH warm_find_npc_spatial_1k N=%zu rounds=%zu base_p50_us=%.2f base_p95_us=%.2f "
+                  "opt_p50_us=%.2f opt_p95_us=%.2f speedup=%.2fx\n",
+                  kN, kRounds, bs.medianUs, bs.p95Us, os.medianUs, os.p95Us, speedup);
+    }
+
+    // Warm findItemByInstance: linear itemArr scan vs ItemInstanceIndex::find.
+    {
+      std::vector<double> baseUs, optUs;
+      baseUs.reserve(kRounds);
+      optUs.reserve(kRounds);
+      auto runBase = [&]() -> double {
+        const auto t0 = Clock::now();
+        uintptr_t acc = 0;
+        for(size_t cls : itemQueries)
+          acc ^= reinterpret_cast<uintptr_t>(WorldItmIdContract::baselineFindItemByInstance(bWobj, cls, 0));
+        const auto t1 = Clock::now();
+        sinkAcc ^= acc;
+        return std::chrono::duration<double, std::micro>(t1 - t0).count();
+        };
+      auto runOpt = [&]() -> double {
+        const auto t0 = Clock::now();
+        uintptr_t acc = 0;
+        for(size_t cls : itemQueries)
+          acc ^= reinterpret_cast<uintptr_t>(bWobj.findItemByInstance(cls, 0));
+        const auto t1 = Clock::now();
+        sinkAcc ^= acc;
+        return std::chrono::duration<double, std::micro>(t1 - t0).count();
+        };
+      for(size_t r = 0; r < kWarmup + kRounds; ++r) {
+        double b = 0.0, o = 0.0;
+        if((r & 1u) == 0u) { b = runBase(); o = runOpt(); }
+        else               { o = runOpt();  b = runBase(); }
+        if(r >= kWarmup) { baseUs.push_back(b); optUs.push_back(o); }
+        }
+      const TimingStats bs = summarizeTimingsUs(baseUs);
+      const TimingStats os = summarizeTimingsUs(optUs);
+      const double speedup = os.medianUs > 0.0 ? bs.medianUs / os.medianUs : 0.0;
+      std::printf("BENCH warm_find_item_1k N=%zu rounds=%zu base_p50_us=%.2f base_p95_us=%.2f "
+                  "opt_p50_us=%.2f opt_p95_us=%.2f speedup=%.2fx\n",
+                  kN, kRounds, bs.medianUs, bs.p95Us, os.medianUs, os.p95Us, speedup);
+    }
+
+    // Equal-work invokeRefreshAtInsert over 1,000 NPCs with known missing hero ID (hero absent, warm NpcSpatialTable baseline).
+    {
+      auto takenHero = WorldItmIdContract::takeNpc(bWobj, bHero);
+      CHECK(takenHero.get() == bHero);
+      WorldItmIdContract::refreshSocietyDispatch(bWobj);
+      CHECK(!WorldItmIdContract::npcDispatchDirty(bWobj));
+      CHECK(modRules->findSymbolIndex("PC_HERO") != size_t(-1));
+      CHECK(bWobj.findNpcByInstance(modRules->findSymbolIndex("PC_HERO"), 0) == nullptr);
+
+      const auto& npcs = WorldItmIdContract::npcArr(bWobj);
+      std::vector<double> baseUs, optUs;
+      baseUs.reserve(kRounds);
+      optUs.reserve(kRounds);
+      auto runBase = [&]() -> double {
+        const auto t0 = Clock::now();
+        uintptr_t acc = 0;
+        for(const auto& ptr : npcs)
+          acc ^= reinterpret_cast<uintptr_t>(
+              WorldItmIdContract::baselineInvokeRefreshAtInsert(*modRules, bWobj, *ptr, "PC_HERO"));
+        const auto t1 = Clock::now();
+        sinkAcc ^= acc;
+        return std::chrono::duration<double, std::micro>(t1 - t0).count();
+        };
+      auto runOpt = [&]() -> double {
+        const auto t0 = Clock::now();
+        for(const auto& ptr : npcs)
+          modRules->invokeRefreshAtInsert(*ptr);
+        const auto t1 = Clock::now();
+        return std::chrono::duration<double, std::micro>(t1 - t0).count();
+        };
+      for(size_t r = 0; r < kWarmup + kRounds; ++r) {
+        double b = 0.0, o = 0.0;
+        if((r & 1u) == 0u) { b = runBase(); o = runOpt(); }
+        else               { o = runOpt();  b = runBase(); }
+        if(r >= kWarmup) { baseUs.push_back(b); optUs.push_back(o); }
+        }
+      const TimingStats bs = summarizeTimingsUs(baseUs);
+      const TimingStats os = summarizeTimingsUs(optUs);
+      const double speedup = os.medianUs > 0.0 ? bs.medianUs / os.medianUs : 0.0;
+      std::printf("BENCH refresh_at_insert_equal_work_1k N=%zu rounds=%zu base_p50_us=%.2f base_p95_us=%.2f "
+                  "opt_p50_us=%.2f opt_p95_us=%.2f speedup=%.2fx\n",
+                  npcs.size(), kRounds, bs.medianUs, bs.p95Us, os.medianUs, os.p95Us, speedup);
+      bWorld->insertPlayer(std::move(takenHero), "START");
+    }
+
+    volatile uintptr_t sink = sinkAcc;
+    (void)sink;
+    std::fflush(stdout);
+  }
+  }
+
 } // namespace
 
 int main() {
@@ -2147,6 +2954,7 @@ int main() {
     testItmIdAndSaveIndex(gothic);
     testHasItemsAndInteractivesByTag(gothic);
     testUnenabledNonPlacedTracking(gothic);
+    testInstanceIndexParityZeroAllocAndBench(gothic);
     runPairedBenchmarks(gothic);
     }
   catch(const std::exception& e) {

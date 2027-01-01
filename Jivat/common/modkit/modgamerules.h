@@ -287,6 +287,7 @@ class ModGameRules final : public GameRules {
     void syncPatchCaches();
     void rebuildStateTraits();
     void rebuildPerceptionFnCache() const;
+    void refreshInsertSymbolCache();
     ScriptFn resolveFunctionNoSlow(std::string_view name) const;
     RpgEffectEnv makeEffectEnv(World& wrld) const;
     void populateDefaultNpcRecord(NpcRecord& rec, size_t instance) const;
@@ -379,6 +380,10 @@ class ModGameRules final : public GameRules {
     mutable bool                                cachedPerceptionFnsValid       = false;
     std::unordered_map<size_t, AiStateTraits>   stateTraits; // by init function, see rebuildStateTraits()
     size_t                                      cachedGoldItemId               = size_t(-1);
+    size_t                                      cachedPlayerSymbolId           = size_t(-1);
+    size_t                                      cachedRefreshClubId            = size_t(-1);
+    uint64_t                                    cachedInsertSymCatalogRev      = 0;
+    bool                                        cachedInsertSymValid           = false;
     std::optional<uint32_t>                     cachedPlayerRuntimeId;
     bool                                        cachedHasNpcAtPlayerFallbackId = false;
     std::bitset<GuildRecord::count>             wolfGuildMask;

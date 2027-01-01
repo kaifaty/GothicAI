@@ -295,6 +295,7 @@ void ModGameRules::initDefaults() {
   routineTable.rebuild(nullptr, {}, true);
   rebuildStateTraits();
   rebuildPerceptionFnCache();
+  refreshInsertSymbolCache();
 
   fNorm  = makeFocus(800.f,  300.f, 350.f, 60.f);
   fMelee = makeFocus(1000.f, 200.f, 250.f, 65.f);
@@ -570,6 +571,7 @@ AiStateTraits ModGameRules::aiStateTraits(ScriptFn init) const {
 void ModGameRules::syncPatchCaches() {
   rebuildStateTraits();
   rebuildPerceptionFnCache();
+  refreshInsertSymbolCache();
   stockDispatchCache.clear();
   npcTemplateCache.clear();
   itemTemplateCache.clear();

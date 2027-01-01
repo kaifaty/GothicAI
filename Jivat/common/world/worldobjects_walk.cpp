@@ -32,6 +32,7 @@ void WorldObjects::invalidateNpcOrder() {
   deadNpcOrderDirty = true;
   nearSpatialDirty = true;
   npcValidSet.invalidate();
+  npcInstanceIndex.invalidate();
   latePosesDirty = true;
   }
 
@@ -962,6 +963,7 @@ void WorldObjects::noteNpcMeleeWindow(Npc& npc, bool active) {
 void WorldObjects::noteNpcInstanceChange(Npc& npc) {
   if(!npcDispatchDirty && npc.societyDispatchIndex<npcSpatial.size())
     npcSpatial.updateInstance(npc.societyDispatchIndex,npc.instanceSymbol());
+  npcInstanceIndex.invalidate();
   }
 
 void WorldObjects::noteNpcCombat(Npc& npc) {
