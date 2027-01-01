@@ -115,7 +115,7 @@ Executes an atomic world mutation plan (`TxContext`). All checks run before comm
 
 ### `events.on(event_name, handler)`
 Subscribes to engine events:
-- Modkit lifecycle & UI: `modkit:item_crafted`, `modkit:dialog_chosen`, `modkit:quest_changed`, `modkit:reputation_changed`, `modkit:fact_recorded`, `modkit:combat_hit`, `modkit:spell_cast`, `modkit:open_panel`, `modkit:panel_action`, `modkit:panel_change`, `modkit:setting_changed`, `modkit:hotkey`, `modkit:world_loaded`, `modkit:zone_enter`, `modkit:zone_exit`, `modkit:npc_spawned`, `modkit:npc_death`, `modkit:interact`, `modkit:level_up`, `modkit:chapter_changed`, `modkit:tick`.
+- Modkit lifecycle & UI: `modkit:item_crafted`, `modkit:dialog_chosen`, `modkit:quest_changed`, `modkit:reputation_changed`, `modkit:fact_recorded`, `modkit:combat_hit`, `modkit:spell_cast`, `modkit:open_panel`, `modkit:panel_action`, `modkit:panel_change`, `modkit:setting_changed`, `modkit:hotkey`, `modkit:world_loaded`, `modkit:zone_enter`, `modkit:zone_exit`, `modkit:region_exit`, `modkit:region_enter`, `modkit:npc_spawned`, `modkit:npc_death`, `modkit:interact`, `modkit:level_up`, `modkit:chapter_changed`, `modkit:tick`.
 - Simulation & narrative buses: `quest.changed`, `status.changed` (`{ target, source, status_id, tags, stacks, kind, tick }`), `sim.damage` (`{ victim, attacker, amount, spell_id, critical, killed, unconscious, tick }`), `sim.npc_lifecycle` (`{ npc, kind, tick }`).
 - Custom mod events: `<mod_id>:<event>`. Interactive v1.2 controls emit `modkit:panel_change` with `{ panel_id, control_id, kind, value, player }`.
 
@@ -167,6 +167,8 @@ Reads/writes persistent scalar mod state saved under `mods/state/<mod_id>.json` 
 
 ### `query.*`
 A server handler can call `query.participant()` for a fresh table with `player`, optional `party`, controlled `actor` and optional target `object`. Ordinary events, including nested broadcasts, return nil. Only the host binds a live input source to the actor, group and authorized target. Ignore identity fields in the payload.
+
+Crossing a region emits `modkit:region_exit` then `modkit:region_enter` with the same `prev_region`, `next_region` and `entity`. Region names are graph IDs or joined story world names. On a server use `query.participant().actor` for the crossing character. These automatic events have no target object or notification route for `tx:notify`. In single player use `query.hero_id()`. See `sdk/v4/regions.md` for first observations and repeat visits.
 
 Use `state.get_scoped(scope, key)` and `tx:set_scoped(scope, key, scalar)` inside participant handlers. The only scopes are `world` (shared in the save), `party`, `player` and `object`. Missing values return nil. An unavailable context, absent group or target, or explicit ID in the scope raises an error. Legacy keys remain separate and `tx:once` remains save-wide per package. Old saves start with empty scopes. Older engines do not preserve scoped data when resaving.
 

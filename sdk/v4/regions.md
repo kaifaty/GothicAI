@@ -59,10 +59,32 @@ For the [graphical round trip](../../scripts/bench/sdk-region-seam.bench), use a
 
 After one initial placement, the scenario uses forward input in each direction. In `metrics.csv`, Z must cross 19200 cm upwards in `crossing` and downwards in `returning`. Y must stay within 10 cm of zero on this route. Inspect the three captures for missing terrain on either side of the seam. The third region is separated by a gap.
 
+### Crossing events
+
+On each accepted simulation step the session checks the position of the local hero or each connected participant. A change emits `modkit:region_exit` followed immediately by `modkit:region_enter` for that actor. Both carry `prev_region`, `next_region` and `entity`. Use the graph IDs for a standalone package. Joined Gothic regions use story world names such as `OLDWORLD.ZEN`. Anonymous server controllers have no participant events.
+
+The first position in a graph establishes a baseline. A reconnect starts from the body's current position. Missing graph cells keep the previous region. Warming and retiring pages emit nothing. Crossing back and forth gives real transitions in both directions. Use a saved guard for effects that must happen once.
+
+```luau
+events.on("modkit:region_enter", function(ev)
+  if ev.next_region ~= "demo:ridge" then return end
+  local c = query.participant()
+  local actor = if c then c.actor else query.hero_id()
+  world.transaction(function(tx)
+    if c then tx:set_scoped("player", "visited_ridge", true) end
+    tx:once("discover_ridge", function() tx:add_xp(actor, 20) end)
+  end)
+end)
+```
+
+The example marks each participant's visit and awards the discovery to one character per save. Use the [participant context](api.md#query) for server identity. Crossings have no request to reply to. Joining a region does not call world startup for each participant. Single-player Gothic keeps its existing story hooks and shared journal.
+
 ### Limitations
 
 Version 1 accepts only draw level 0 meshes. It derives collision from these meshes and rejects separate collision meshes and additional draw levels. It checks cell ownership and endpoint coverage. It does not test walkable floor or navigation. Existing single-world preparation and the stock regional pair keep their original inputs and fractional offsets.
 
 ## Plan and log
+
+[S7](https://github.com/kaifaty/GothicAI/issues/3230) extends the [Meadow contract](../../Jivat/tests/world_npccells_contract.cpp) with simultaneous opposite crossings, reconnection and one-time rewards.
 
 [S1](https://github.com/kaifaty/GothicAI/issues/3224) adds the [shared frame and layout reader](../../Jivat/common/worldregionlayout.h) and [regional preparation](../../Jivat/tools/prepare/worldcook.cpp).
