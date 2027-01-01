@@ -309,13 +309,25 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
                 dict(kind="script_binding", source="script:CAMP", reason="missing resource: RUN.MDS"),
                 dict(kind="script_binding", source="script:SPARK", reason="missing resource: FOG.TGA"),
                 dict(kind="script_binding", source="script:CAMP", reason="missing resource: DAY.SGT")]
+    rows["texture:DEFAULT-C.TEX"] = row("texture", "texture:DEFAULT-C.TEX", path="default.dds")
+    rows["music:DEFAULT.SGT"] = row("music", "music:DEFAULT.SGT", path="missing.wav")
+    bindings.append(dict(kind="music", source="music:DEFAULT.SGT", reason="missing payload missing.wav"))
+    rows["script:SPARK"]["data"]["events"].append(dict(pc=24, target="C_PARTICLEFX.VISNAME_S", value='"Fog.TGA"'))
+    rows["script:TRAIL"] = row("effect", "script:TRAIL", "texture:DEFAULT-C.TEX", events=[
+        dict(pc=25, target="C_PARTICLEFX.TRLTEXTURE_S", value='"fx/fog.tga"')])
+    rows["script:CAMP"]["data"]["events"].append(dict(pc=26, target="C_MUSICTHEME.FILE", value='"day.sgt"'))
     observed = failures(rows, bindings, [wave, progressive, wave.upper(), wave.replace("Wind", "Other"), model, texture, segment])
     assert observed["waves"] == [dict(file="WIND.WAV", lines=[1, 3], sources=["script:SFX.DAT/WIND"]),
                                  dict(file="OTHER.WAV", lines=[4], sources=[])]
     assert observed["meshes"][0]["sites"] == [dict(script="script:TOOL", pc=9, resource="CAM.MRM")]
     assert observed["models"] == [dict(file="RUN.MDS", lines=[5], sources=["script:CAMP"])]
-    assert observed["textures"] == [dict(file="FOG.TGA", lines=[6], sources=["script:SPARK"])]
-    assert observed["music"] == [dict(file="DAY.SGT", lines=[7], sources=["script:CAMP"])]
+    assert observed["textures"] == [dict(file="FOG.TGA", lines=[6], sources=["script:SPARK"],
+        defaultCandidate="texture:DEFAULT-C.TEX", sites=[
+            dict(script="script:SPARK", pc=24, field="C_PARTICLEFX.VISNAME_S", reported=True, scriptLinksDefault=False),
+            dict(script="script:TRAIL", pc=25, field="C_PARTICLEFX.TRLTEXTURE_S", reported=False, scriptLinksDefault=True)])]
+    assert observed["music"] == [dict(file="DAY.SGT", lines=[7], sources=["script:CAMP"],
+        defaultCandidate=None, sites=[
+            dict(script="script:CAMP", pc=26, field="C_MUSICTHEME.FILE", reported=True, scriptLinksDefault=False)])]
     with pytest.raises(ValueError, match="no supported"):
         failures(rows, losses, ["POST GUARD orb.3DS"])
 

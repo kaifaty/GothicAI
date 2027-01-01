@@ -357,6 +357,18 @@ loader diagnostics. Each group lists one-based log line numbers.
   music segment. These four file lists retain all missing script bindings for
   the filename. A warning can have no matching source.
 
+For texture and music warnings, `sites` also searches literal particle visual,
+trail, mark and theme file assignments, including scripts without a loss.
+Each site gives the script, bytecode offset and field. `reported` means the
+audit recorded a missing binding for that script and filename. It cannot
+distinguish multiple assignments of the same name within one script.
+
+`defaultCandidate` is the catalog key for the standard texture (compiled
+before source) or default segment, or null without an available payload.
+`scriptLinksDefault` checks the script's direct links only. Another field
+may account for that link. Neither the warning nor the link identifies
+the bytes used by Classic or proves equivalent playback or rendering.
+
 Repeated warnings do not identify which instruction ran. Verify log provenance
 and separate ordinary play, triggered events and direct console commands. A
 failed lookup during a direct command cannot establish that normal gameplay
