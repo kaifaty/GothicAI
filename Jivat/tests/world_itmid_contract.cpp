@@ -2564,13 +2564,20 @@ void testInstanceIndexParityZeroAllocAndBench(Gothic& gothic) {
         }
     }
 
-    // resetPositionToTA(false) retires waypoint-less NPCs into npcInvalid -> invalidates index & keeps exact parity.
+    // resetPositionToTA(false) retires NPCs with invalid waypoints into npcInvalid and keeps exact index parity
+    // even while valid NPCs call invokeRefreshAtInsert -> findNpcByInstance mid-loop.
     {
-      WorldItmIdContract::resetPositionToTA(wobj, false);
-      CHECK(WorldItmIdContract::npcInstanceIndex(wobj).dirty);
-      CHECK(wobj.findNpcByInstance(symA, 0) == nullptr);
-      CHECK(wobj.findNpcByInstance(heroSym, 0) == hero);
-      verifyAllNpcParity(syms);
+      Npc* retireNpc = world->addNpc(symT, Tempest::Vec3{600.f, 50.f, 600.f});
+      CHECK(retireNpc != nullptr);
+      if(retireNpc != nullptr) {
+        retireNpc->setWaypointName("NONEXISTENT_WP_RESET_TEST");
+        CHECK(wobj.findNpcByInstance(symT, 0) == retireNpc);
+        WorldItmIdContract::resetPositionToTA(wobj, false);
+        CHECK(wobj.findNpcByInstance(symT, 0) == nullptr);
+        CHECK(wobj.findNpcByInstance(heroSym, 0) == hero);
+        CHECK(wobj.findNpcByInstance(symA, 0) != nullptr);
+        verifyAllNpcParity(syms);
+        }
     }
   }
 

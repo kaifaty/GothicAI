@@ -1693,7 +1693,7 @@ void WorldObjects::resetPositionToTA(bool restoringWorld) {
       npcInvalid.emplace_back(std::move(npcArr[i]));
       npcArr.erase(npcArr.begin()+int(i));
       npcValidSet.invalidate();
-      npcInstanceIndex.invalidate();
+      npcInstanceIndex.onErase(npcInvalid.back()->instanceSymbol(),npcInvalid.back().get());
 
       auto& point = owner.deadPoint();
       auto& npc   = *npcInvalid.back();
