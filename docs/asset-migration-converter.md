@@ -291,8 +291,15 @@ dialogue. A choice belongs to the dialogue named by the first argument of
 its registration. Both bindings use linked symbol indices in the same program.
 Only the NPC's own ID supplies the final part of the routine name. Conflicting
 owners, conditional speaker assignments and a preceding write to `SELF`
-prevent attribution. Ordinary helper calls do not inherit speaker identity.
-Computed names remain unresolved.
+prevent attribution. Computed names remain unresolved.
+
+A shared helper can inherit the speaker for the first event of a stage.
+The checker follows one direct, argument-free call from a dialogue callback.
+The caller must first assign a literal to the linked stage variable. Only
+queued speech, movement to an NPC and dialogue termination may accompany
+the assignment. The helper must test that variable for equality, optionally
+excluding previous stages. All matching callers must agree on one speaker.
+Unknown stages and ambiguous callbacks remain unresolved.
 
 `missingBindings.speakerExchanges` counts matched calls, distinct actors and
 distinct target routines, including routines with valid destinations. The

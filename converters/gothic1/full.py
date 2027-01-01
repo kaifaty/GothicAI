@@ -400,7 +400,54 @@ def dialogue_callbacks(rows):
                                                and rows[info]["source"] == row["source"]) else None
             if handler in rows and rows[handler]["source"] == row["source"]:
                 owners.setdefault(handler, set()).add(actor)
-    return handlers, {key: next(iter(actors)) for key, actors in owners.items() if len(actors) == 1 and None not in actors}
+    # An ambiguous callback cannot be treated as an ordinary helper.
+    return handlers, {key: next(iter(actors)) if len(actors) == 1 else None for key, actors in owners.items()}
+
+
+def stage_condition(guard):
+    # The lifter retains preceding else-if exclusions on the same variable.
+    match = re.fullmatch(r"(\w+) == ([0-9]+)", guard) or re.fullmatch(
+        r"\((\w+) != [0-9]+\)(?: && \(\1 != [0-9]+\))* && \(\1 == ([0-9]+)\)", guard)
+    if match and f"({match[1]} != {match[2]})" not in guard:
+        return match.groups()
+    return None
+
+
+def stage_speaker(rows, speakers, helper, exchange):
+    """Infer SELF at the first event of a stage, one direct call from dialogue."""
+    condition = stage_condition(exchange.get("when", ""))
+    if not condition:
+        return None
+    field, required = condition
+    symbol = "script:" + field
+    if (symbol not in helper["links"] or symbol not in rows or rows[symbol]["kind"] != "variable"
+            or rows[symbol]["source"] != helper["source"]):
+        return None
+    for event in helper["data"]["events"]:
+        if event is exchange:
+            break
+        prior = stage_condition(event.get("when", ""))
+        if not prior or prior[0] != field or prior[1] == required or event.get("target") == field:
+            return None
+
+    actors = set()
+    for key, row in rows.items():
+        if helper["key"] not in row["links"] or row["source"] != helper["source"]:
+            continue
+        events = row["data"].get("events", [])
+        calls = [i for i, e in enumerate(events) if "script:" + e.get("call", "").upper() == helper["key"]]
+        if not calls:
+            continue
+        if len(calls) != 1 or events[calls[0]].get("args") != [] or symbol not in row["links"]:
+            return None
+        prefix = [e for e in events[:calls[0]] if e.get("call") not in
+                  ("AI_OUTPUT", "AI_GOTONPC", "AI_STOPPROCESSINFOS")]
+        if (len(prefix) != 1 or prefix[0].get("target") != field or prefix[0].get("when") != "1"
+                or not prefix[0].get("value", "").isdigit()):
+            return None
+        if prefix[0]["value"] == required:
+            actors.add(speakers.get(key))
+    return next(iter(actors)) if len(actors) == 1 else None
 
 
 def routine_exchanges(rows, speakers):
@@ -413,23 +460,26 @@ def routine_exchanges(rows, speakers):
         if row["kind"] != "rule":
             continue
         speaker = speakers.get(key)
+        can_inherit = key not in speakers
         for event in row["data"].get("events", []):
             if event.get("target", "").upper() == "SELF":
                 speaker = None
+                can_inherit = False
             call = event.get("call")
             args = event.get("args", [])
             if call not in ("NPC_EXCHANGEROUTINE", "B_EXCHANGEROUTINE") or len(args) != 2:
                 continue
             actor, name = (arg.upper() for arg in args)
             current = actor == "SELF" and call == "NPC_EXCHANGEROUTINE"
-            if actor == "SELF" and not (current and speaker):
+            owner = stage_speaker(rows, speakers, row, event) if current and can_inherit else speaker
+            if actor == "SELF" and not (current and owner):
                 continue
             if call == "B_EXCHANGEROUTINE":
                 if not forwards or helper["source"] != row["source"] or helper["key"] not in row["links"]:
                     continue
             elif match := re.fullmatch(r"HLP_GETNPC\((\w+)\)", actor):
                 actor = match[1]
-            npc = rows.get(speaker if current else "script:" + actor)
+            npc = rows.get(owner if current else "script:" + actor)
             if (not npc or npc["kind"] != "npc" or (not current and npc["key"] not in row["links"])
                     or npc["source"] != row["source"] or not re.fullmatch(r'"\w+"', name)):
                 continue
