@@ -274,6 +274,8 @@ void models(Catalog& catalog) {
       continue;
       }
     catalog.add("texture","texture:"+name,name,file);
+    if(key=="DEFAULT")
+      catalog.defaultTexture="texture:"+name;
     ++it;
     }
   for(const auto& name:meshes) {

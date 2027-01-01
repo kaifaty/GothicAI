@@ -161,7 +161,7 @@ void scan(const fs::path& game, const fs::path& root) {
   zenkit::Vfs files;
   fs::path work;
   const auto archives=BaseImport::mountRuntime(files,game,work);
-  Catalog catalog{game,root,files,{},{}};
+  Catalog catalog{game,root,files,{},{},{}};
   catalog.stream.exceptions(std::ios::badbit|std::ios::failbit);
   catalog.stream.open(root/"catalog.jsonl",std::ios::binary);
   for(const auto& archive:archives)
