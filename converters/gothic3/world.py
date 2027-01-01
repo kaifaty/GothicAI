@@ -88,11 +88,11 @@ def _catalog_property(record, name, key, kind, value):
             value.finish()
             return
 
-    if kind == "bTObjArray<class bCString>" and key == "RoutineNames":
+    if name == "gCNavigation_PS" and kind == "bTObjArray<class bCString>" and key == "RoutineNames":
         record["routines"] = [value.text() for _ in range(value.number("xI"))]
         value.finish()
         return
-    if kind == "bCString" and (key == "Routine" or key.startswith("TreasureSet")):
+    if kind == "bCString" and ((name == "gCNavigation_PS" and key == "Routine") or key.startswith("TreasureSet")):
         text = value.text()
         value.finish()
         if text:
@@ -120,7 +120,7 @@ def _catalog_property(record, name, key, kind, value):
             identifier = value.take(20)
             # A property ID is not necessarily an entity reference. Only
             # the navigation component's named routine points are known.
-            if not any(identifier[:16]) or name != "gCNavigation_PS" or key not in (
+            if not any(identifier) or name != "gCNavigation_PS" or key not in (
                     "WorkingPoint", "RelaxingPoint", "SleepingPoint",
                     "WorkingPoints", "RelaxingPoints", "SleepingPoints"):
                 continue

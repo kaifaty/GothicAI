@@ -317,6 +317,66 @@ def open_catalog(output, validate):
     return sqlite3.connect((root / "catalog.sqlite").resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
 
 
+def routine_points(db):
+    """Explain navigation misses without changing the source links."""
+    rows = db.execute("""
+        SELECT l.category,l.key,l.relation,l.destination,l.target,t.key
+        FROM links l LEFT JOIN records t ON t.category=l.target AND t.key=l.destination
+        WHERE l.target IN ('placement','ambiguous') AND l.relation GLOB 'gCNavigation_PS.*Point*'
+    """)
+    counts = dict(placement=Counter(), template=Counter())
+    starts = {}
+    defaults = set()
+    missing = []
+    for kind, owner, relation, guid, target, resolved in rows:
+        match = re.fullmatch(r"gCNavigation_PS\.(Working|Relaxing|Sleeping)Point(s)?(?:\[(\d+)\])?", relation)
+        if not match:
+            continue
+        role, plural, index = match.groups()
+        if kind == "template":
+            defaults.add((role, guid))
+        if resolved:
+            counts[kind]["exact"] += 1
+            if not plural:
+                starts[kind, owner, role] = guid
+        elif target == "ambiguous":
+            counts[kind]["ambiguous"] += 1
+        else:
+            missing.append((kind, owner, role, int(index or 0) if plural else None, guid))
+
+    # A bCPropertyID contains a 16-byte core and a 4-byte counter. Even a
+    # unique core match does not establish identity. Keep both IDs intact.
+    cores = {guid[:32] for *_, guid in missing}
+    candidates = Counter()
+    if cores:
+        for key, in db.execute("SELECT key FROM records WHERE category='placement'"):
+            if key[:32] in cores:
+                candidates[key[:32]] += 1
+    frequencies = Counter()
+    for kind, owner, role, index, guid in missing:
+        frequencies[guid] += 1
+        if not candidates[guid[:32]]:
+            repeated = kind == "placement" and (role, guid) in defaults
+            counts[kind]["also_in_template" if repeated else "absent"] += 1
+            continue
+        if candidates[guid[:32]] > 1:
+            counts[kind]["multiple_counters"] += 1
+            continue
+        start = starts.get((kind, owner, role))
+        if index is not None and start and start[:32] == guid[:32]:
+            # Only compare the array entry for the uniquely named start routine.
+            raw, = db.execute("SELECT fields FROM records WHERE category=? AND key=?", (kind, owner)).fetchone()
+            fields = json.loads(raw)
+            names = fields.get("routines", [])
+            name = fields.get("properties", {}).get("Routine")
+            if name and names.count(name) == 1 and names.index(name) == index:
+                counts[kind]["start_counter_mismatch"] += 1
+                continue
+        counts[kind]["counter_mismatch"] += 1
+    return dict(**counts, distinct_missing_ids=len(frequencies),
+                top_three_occurrences=sum(n for _, n in frequencies.most_common(3)))
+
+
 def reread(output, validate):
     root = output / "evidence"
     read = Counter()
@@ -364,7 +424,7 @@ def reread(output, validate):
         # evidence below the report, never at the root of a loadable base.
         return dict(status="incomplete", fingerprint=digest(root / "manifest.json"),
                     game="gothic3", version=version, language=language, balance=bool(balance),
-                    categories=counts, cross_world_links=cross,
+                    categories=counts, cross_world_links=cross, routine_points=routine_points(db),
                     unresolved=sum(missing.values()), unresolved_by_relation=missing, losses=total)
 
 

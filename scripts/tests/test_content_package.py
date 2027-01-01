@@ -94,7 +94,9 @@ def test_gothic3_package(tmp_path):
                b"eCCollisionShape_PS", b"eCCollisionShape", b"ShapeType", b"gCNPC_PS", b"cloth.xshmat",
                b"gCInventory_PS", b"gCInventoryStack", b"Template", b"Amount", b"blade", b"gCItem_PS",
                b"eCVisualMeshDynamic_PS", b"ResourceFileName", b"blade.xcmsh", b"bCString",
-               b"gCNavigation_PS", b"WorkingPoint", b"eCEntityProxy", b"visitor"]
+               b"gCNavigation_PS", b"WorkingPoint", b"eCEntityProxy", b"visitor",
+               b"bCPropertyID", b"bTValArray<class bCPropertyID>", b"WorkingPoints", b"Routine",
+               b"RoutineNames", b"bTObjArray<class bCString>", b"day", b"night", b"SleepingPoint", b"RelaxingPoints"]
 
     def genome(body):
         table = pack("<IBI", 0xDEADBEEF, 1, len(strings))
@@ -106,6 +108,11 @@ def test_gothic3_package(tmp_path):
     def subclass(name, fields=b"", *props):
         body = pack("<HI", 30, len(props)) + b"".join(props) + pack("<H", 9 if name == 10 else 0) + fields
         return marker + pack("<HBHHHI", name, 1, 0, 83, 83, len(body)) + body
+
+    def field(key, kind, value):
+        return pack("<HHHI", key, kind, 30, len(value)) + value
+
+    sleep = field(32, 24, bytes(range(4, 24)))
 
     def components(template, alternate=False):
         main = pack("<4xHiBI", 2, 0, 0, int(not template))
@@ -122,9 +129,15 @@ def test_gothic3_package(tmp_path):
             stack = subclass(11, b"", pack("<HHHIHB20s", 12, 0, 30, 23, 1, 1, item),
                              pack("<HHHIi", 13, 0, 30, 4, 2))
             records.append((10, pack("<HI", 1, 1) + stack + pack("<HI", 1, 0) + pack("<HB", 1, 0) * 5))
+        else:
+            records.append((20, b""))
         result = pack("<I", len(records))
         for name, fields in records:
-            block = subclass(name, fields)
+            if name == 20:
+                # The template-local proxy cannot resolve a world placement.
+                block = subclass(name, fields, sleep, field(21, 22, pack("<HB20s", 1, 1, creator)))
+            else:
+                block = subclass(name, fields)
             result += pack("<HIH", 1, len(block), name) if template else bytes(2)
             result += block + pack("<I", 0xDEADC0DE)
         return result
@@ -233,7 +246,13 @@ def test_gothic3_package(tmp_path):
     image = entry(b"ImageFilePath") + entry(b"bCImageResourceString") + pack("<HI", 30, len(texture)) + texture
     archive("_compiledMaterial.pak", {"cloth.xshmat": material, "steel.xshmat": resource(shader, 81, bytes(20) + image)})
     archive("_compiledImage.pak", {"steel.ximg": b"synthetic", "empty.ini": b""})
-    navigation = subclass(20, b"", pack("<HHHIHB20s", 21, 22, 30, 23, 1, 1, placed))
+    # The second routine is active. Both list IDs differ from its exact start
+    # point only in the counter. Neither can replace the original ID.
+    changed = placed[:16] + pack("<I", 7)
+    pair = pack("<BI", 1, 2)
+    navigation = subclass(20, b"", field(21, 22, pack("<HB20s", 1, 1, placed)), field(27, 19, pack("<H", 31)),
+                          field(28, 29, pair + pack("<HH", 30, 31)), field(26, 25, pair + changed * 2),
+                          field(33, 25, pair + bytes(20) + pack("<16xI", 1)), sleep)
     visitor = pack("<HI??HB84xH2x20s6xB10xH", 83, 1, False, False, 35, 0, 83, bytes(range(3, 23)), 1, 23)
     visitor += identity * 2 + bytes(123) + pack("<I2x", 1) + navigation + pack("<I", 0xDEADC0DE) + end
     archive("Projects_compiled.p00", {"valley.node": genome(node), "ridge.node": genome(visitor)})
@@ -254,6 +273,10 @@ def test_gothic3_package(tmp_path):
     report = json.loads((output / "coverage.json").read_bytes())
     assert report["status"] == "incomplete" and not (output / "manifest.json").exists()
     assert report["cross_world_links"] == 1
+    assert report["routine_points"] == dict(
+        placement=dict(exact=1, start_counter_mismatch=1, counter_mismatch=1, also_in_template=1, absent=1),
+        template=dict(absent=1), distinct_missing_ids=3, top_three_occurrences=5)
+    assert report["unresolved_by_relation"]["gCNavigation_PS.WorkingPoints[1]"] == 1
     assert report["fingerprint"] == json.loads((tmp_path / "repeat/coverage.json").read_bytes())["fingerprint"]
     # One Info deliberately lacks an identity. Its loss must survive the round trip.
     counts = report["categories"]

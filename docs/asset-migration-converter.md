@@ -548,7 +548,14 @@ lists all categories. A preserved file can still contain unreadable records.
 The reader resolved 10420 placement links across files. File boundaries alone
 cannot establish travel between distinct towns. Of 51108 diagnostic entries,
 46417 concerned unresolved links, including 42864 navigation references.
-Keep the full IDs until the meaning of the routine target fields is verified.
+
+The original placement scan found 35522 unresolved references to work, rest
+and sleep points. At least 31315 occurrences used just three full IDs also
+present in templates for the same roles. Another 970 matched the core of
+a placement ID with a different counter. These figures exclude template
+sources and zone references. They describe the original scan, which skipped
+IDs with an all-zero core. Regenerate the audit to include nonzero counters
+on such IDs and inspect the [routine breakdown](../sdk/content/mapping.md#routine-points).
 
 Six version 30 nodes and one version 56 node account for 455 missing placements.
 Twelve dynamic contexts lack a reliable count. Six template identities collided.
