@@ -541,6 +541,7 @@ if __name__ == "__main__":
         check_providers(Path(sys.argv[1]).resolve(), Path(directory).resolve())
 
 def test_gothic1_offline_audit(tmp_path, monkeypatch):
+    import hashlib
     import runpy
 
     monkeypatch.setattr(sys, "path", sys.path.copy())
@@ -696,6 +697,32 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
         dict(npc="OTHER", point="POST", lines=[2], sites=[])]
     assert not traced["spawns"]
     assert not failures(rows, losses, [route])["routes"][0]["sites"]
+    # Only the reviewed call may change, even for two identical literals.
+    key = "script:RTN_WALK"
+    target = "waypoint:WORLD.ZEN/POSTS"
+    walk = rows[key]
+    walk.update(path="program", links=[])
+    event, other = walk["data"]["events"]
+    fingerprint = hashlib.sha256(json.dumps([key, event], sort_keys=True).encode()).hexdigest()
+    monkeypatch.setitem(audit_module["ROUTINE_EDITS"], fingerprint, ("POST", "POSTS"))
+    rows[target] = row("waypoint", target, path="net")
+    repair = audit_module["correct_routines"]
+    files = {"program", "net"}
+    assert not repair(rows, missing, files)
+    start = "waypoint:WORLD.ZEN/ROAD"
+    rows[start] = row("waypoint", start, path="net")
+    rows["route:test"] = row("route", "route:test", start, target, path="net")
+    duplicate = "waypoint:WORLD.ZEN/1/POSTS"
+    rows[duplicate] = row("waypoint", duplicate, path="net")
+    assert not repair(rows, missing, files)
+    del rows[duplicate]
+    assert not repair(rows, missing, {"program"})
+    assert not repair(rows, [], files)
+    assert repair(rows, missing, files) == [dict(script=key, pc=0, requested="POST", destination=target)]
+    assert event["args"][-1] == '"POSTS"' and other["args"][-1] == '"Post"'
+    assert walk["links"] == [target] and select(rows, key) == [walk, rows[target]]
+    assert not repair(rows, missing, files)
+    assert failures(rows, missing, [route])["routes"][0]["sites"] == traced["routes"][0]["sites"]
     assert client["meshes"][0]["sites"] == [dict(script="script:SPARK", pc=23, resource="ORB.MRM")]
     assert not client["meshes"][1]["sites"]
     progressive = "-3- 00:01 Warn: 0 D: zProgMeshProto(::Load): Could not load Mesh: Cam.3DS .... <zProgMeshProto.cpp,#2>"

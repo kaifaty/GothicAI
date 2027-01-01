@@ -507,3 +507,34 @@ From the same starting position, the two displacements were 7.4 m and
 point. The session logged three route warnings for this request.
 Neither the endpoint agreement nor the warnings establish arrival or
 which path the actor took. Keep all 154 waypoint diagnostics open.
+
+### Reviewed routine corrections (1 January 2027)
+
+Compare the [routine projection](../../../docs/asset-migration-converter.md#gothic-i-coverage-audit)
+with the unmodified index. Two Classic catalogs (119,633 and 119,666 records)
+gave the same three edits at two absent names. The original graph, counts
+and losses matched the earlier reports. The target points have two and
+three incident edges respectively. A legacy query returned both corrected
+calls for the shared target. Offline check rejected a changed destination.
+
+The full index has no playable Jivat consumer. For a behavioral check,
+mirror the projected arguments into the three corresponding string
+constants in a separate Classic copy. Leave the installed game untouched.
+Start a new game, set the clock before each transition and let it advance.
+Match fresh saves by actor instance, script waypoint, current state and
+3D distance to the corrected point. Exclude stale and incomplete copies.
+The earlier unmodified sessions above provide the controls.
+
+| Activity | Observations with the corrected requests |
+| --- | --- |
+| Afternoon seating | Distance fell from 10.70 m at 16:51 to 2.39 m at 17:04. A repeat near the bench went from 10.69 m at 16:54 to 2.40 m at 17:09. The seating state was active in both final saves. |
+| Morning standing | Distance fell from 10.06 m at 06:53 to 1.40 m at 07:05. The actor changed from sitting to the scheduled standing state. |
+| Evening campfire | With the player at the doorway the actor waited 6.92 m away. With the doorway clear the distance fell from 9.57 m at 17:50 to 1.41 m at 18:07 and 1.39 m at 18:13. Both final saves reported a generic standing state. The nearest seated figure cannot establish the target actor's activity. |
+
+All three saved requests changed to the reviewed destinations. The
+session logged no NPC route failures. An unsuccessful console jump by
+the observer generated a separate missing-point warning. Sampling times
+and player positions varied. These checks establish destination selection
+and approach, not the exact path or a completed campfire interaction.
+Keep the 154 original waypoint diagnostics, including the ambiguous guard
+post, and leave the full audit unready.

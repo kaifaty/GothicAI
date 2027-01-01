@@ -279,6 +279,21 @@ Routine changes, inheritance and indirect spawns can affect runtime use.
 An interrupted script pass can leave a loss with an unknown source. The private
 audit retains each occurrence even if the same name is requested several times.
 
+For a routine key, `select` returns the effective schedule and its waypoint
+records. The Classic importer automatically repairs two spelling errors across
+three reviewed calls. It matches the SHA-256 of the routine key and entire
+original event, including the guard, hours, address and argument list. A changed
+call gets no edit. The request must be unresolved, the replacement unique
+across waypoint names and linked to another point in the main world. Both
+program and network payloads must be present. No nearest-name search runs.
+
+New imports record `routineCorrections` in `audit.json`. Check recomputes
+the list and prints `correctedCalls`. Older audits still verify against their
+original inventory and receive the same corrections at query time. Read
+`base/catalog.jsonl` directly for the unmodified schedule. The graph hash,
+loss counts and Classic log comparison describe the original requests.
+These edits do not change the installation, program bytes or playable sample.
+
 A missing NPC spawn point can link to a single verified destination in the same
 world when every routine entry agrees. The importer also recognizes a literal
 routine assignment followed by simple inventory setup. It rejects uncertain item
@@ -295,7 +310,7 @@ Use a key from `base/catalog.jsonl` for `select`. Items follow model, material a
 links. Clips follow a checksum and track-compatible hierarchy and their own events. Quest
 states follow their writers, owning dialogues, conditions, response handlers, direct helper
 references, actors, items and voiced lines. Other dialogues of an actor and the internals of
-shared helpers are outside this projection. The returned records keep their original links and
+shared helpers are outside this projection. Except for added routine destinations, records keep their original links and
 paths relative to `base/`. Shared files can contain additional records. See the
 [coverage and limitations](../reports/engine/2026-12-30-gothic1-coverage/README.md).
 

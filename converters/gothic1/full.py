@@ -117,6 +117,50 @@ def audit(base, files):
     return rows, dict(counts=counts, graph=graph.hexdigest(), losses=losses)
 
 
+# SHA-256 of [routine key, original event] in the pinned Classic profile.
+# Match the entire call, including its address, guard, hours and literal.
+ROUTINE_EDITS = {
+    # Afternoon seating, morning standing and evening campfire.
+    "a0aba0ea4ca255ec7d3969cce0cbad46a3cb32b3bcd46c757c5933e9ce177e32": ("_2", "2"),
+    "85ac5856b77830aec0d26958e9439dc0e4ba9c4ca663c0f518836cdc98d19102": ("OUSIDE", "OUTSIDE"),
+    "633ec8536e5a4a88ba5806164fd731ffa224f90f42fbb9667ede1b2162389e4a": ("OUSIDE", "OUTSIDE"),
+}
+
+
+def correct_routines(rows, losses, files):
+    """Project reviewed destinations without changing the source program or its diagnostics."""
+    missing = {(loss["source"], loss["reason"]) for loss in losses if loss["kind"] == "script_binding"}
+    names = Counter(key.split("/")[-1] for key, row in rows.items() if row["kind"] == "waypoint")
+    connected = {end for row in rows.values() if row["kind"] == "route" and row["path"] in files
+                 and len(row["links"]) == 2 and row["links"][0] != row["links"][1]
+                 and all(link in rows and link.startswith("waypoint:WORLD.ZEN/") for link in row["links"])
+                 for end in row["links"]}
+    corrections = []
+    for key, row in rows.items():
+        if row["kind"] != "routine" or row["path"] not in files:
+            continue
+        for event in row["data"].get("events", []):
+            fingerprint = hashlib.sha256(json.dumps([key, event], sort_keys=True).encode()).hexdigest()
+            edit = ROUTINE_EDITS.get(fingerprint)
+            if not edit:
+                continue
+            request = event["args"][-1][1:-1].upper()
+            if names[request] or (key, "unresolved waypoint: " + request) not in missing:
+                continue
+            name = request.replace(*edit)
+            target = "waypoint:WORLD.ZEN/" + name
+            point = rows.get(target)
+            if (names[name] != 1 or target not in connected or not point or point["kind"] != "waypoint"
+                    or point["path"] not in files):
+                continue
+            event["requestedWaypoint"] = request
+            event["args"][-1] = '"' + name + '"'
+            if target not in row["links"]:
+                row["links"].append(target)
+            corrections.append(dict(script=key, pc=event["pc"], requested=request, destination=target))
+    return corrections
+
+
 def select(rows, key):
     """Project typed dependencies without recursively importing an NPC's other quests."""
     root = rows[key]
@@ -129,7 +173,9 @@ def select(rows, key):
                 result[target] = child
                 yield child
 
-    if root["kind"] == "item":
+    if root["kind"] == "routine":
+        list(follow(root, {"waypoint"}))
+    elif root["kind"] == "item":
         # Follow each visual slot to the nearest assignment. Explicit clears and
         # unresolved overrides must not resurrect a prototype's old visual.
         current, slots = root, {}
@@ -171,7 +217,7 @@ def select(rows, key):
                     elif child["kind"] == "rule" and child["key"] in choices:
                         handlers.append(child)
     else:
-        raise ValueError("select expects an item, animation or quest")
+        raise ValueError("select expects an item, animation, routine or quest")
     return [result[k] for k in sorted(result)]
 
 
@@ -258,6 +304,7 @@ def inspect(root):
         report["examples"] = check_examples(rows, root / "sample", files)
     except (KeyError, ValueError) as error:
         report["losses"].append(dict(kind="sample", source="Old Camp", reason=str(error)))
+    report["routineCorrections"] = correct_routines(rows, report["losses"], files)
     # This profile has no complete representation of runtime script behavior.
     # Never install a diagnostic tree in the coordinator's ready cache.
     report.update(game="gothic1", edition="steam-classic", language="ru",
@@ -529,7 +576,8 @@ def client_failures(rows, losses, lines):
             for event in rows[source]["data"].get("events", []):
                 args = event.get("args", [])
                 if (event.get("call", "").startswith("TA_") and len(args) == 5
-                        and args[-1].upper() == '"' + point + '"'):
+                        and (event.get("requestedWaypoint") == point if "requestedWaypoint" in event
+                             else args[-1].upper() == '"' + point + '"')):
                     record["sites"].append(dict(script=source, pc=event["pc"], activity=event["call"],
                                                 hours=args[:4]))
     for source, reason in sorted(bindings):
@@ -621,7 +669,12 @@ def main():
     else:
         expected = json.loads(report_path.read_bytes())
         rows, report = inspect(root)
-        if report != expected:
+        # Compare legacy audits against the raw graph, then serve the same
+        # corrected projection as a new import without rewriting their files.
+        stored = report.copy()
+        if "routineCorrections" not in expected:
+            del stored["routineCorrections"]
+        if stored != expected:
             raise ValueError("catalog, payloads or coverage differ from import")
         if args.command == "check" and "examples" not in report:
             raise ValueError("sample queries failed, see audit.json")
@@ -638,6 +691,7 @@ def main():
             print(json.dumps(select(rows, args.key)))
             return 0
     print(json.dumps(dict(ready=False, graph=report["graph"], counts=report["counts"],
+                          correctedCalls=len(report["routineCorrections"]),
                           missingBindings=binding_summary(rows, report["losses"]),
                           losses=Counter(r["kind"] for r in report["losses"]))))
     return 2 if args.command == "import" else 0
