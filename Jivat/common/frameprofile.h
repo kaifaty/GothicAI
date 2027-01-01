@@ -54,7 +54,7 @@ enum class Zone : size_t {
   RecordJoin, LandscapeUpdate, PipePrepare, PipeSubmit, PipePresent,
   WaterSetup, WaterRecord, WaterContacts, WaterPrepare, WaterVisual, WaterFoam, WaterBasins, WaterImpactJobs,
   LandPublish, LandRelease, VobPublish, VobRelease,
-  AnimationDispatch, NpcUpdate, NpcSfx, NpcPfx, SoundBufferLoad,
+  AnimationDispatch, NpcUpdate, NpcSfx, NpcPfx, SoundBufferLoad, VkFrameWait, VkFrameRetire,
   Count
   };
 enum class Amount : size_t { PaletteCalls, PaletteBytes, IdenticalCalls, IdenticalBytes,
@@ -107,7 +107,7 @@ enum class Amount : size_t { PaletteCalls, PaletteBytes, IdenticalCalls, Identic
   FallsPhaseExtra, FallsDetailMask, FallsResidentBytes,
   FallsSlot, PipeFrame, NpcFarTiny, NpcFarSmall, NpcFarLarge,
   NpcFarPinned, WaterSteps, WaterHits, WaterFlying, WaterTaskNs,
-  FallsSources, FallsScratchBytes, FallsOutputBytes, NpcUpdateMaxNs,
+  FallsSources, FallsScratchBytes, FallsOutputBytes, NpcUpdateMaxNs, NpcSimplifiedMaxNs,
   Count };
 enum class Outcome : uint8_t { Unfinished, Submitted, FenceBusy, Capture, Error, Simulation };
 enum class Flag : uint32_t { SubmitCompleted=1, PresentCompleted=2,
@@ -117,6 +117,7 @@ enum class TextureActivity : uint8_t { Read, Upload, Complete, Ready, Publish };
 bool enabled();
 bool watchedActor(const Npc* actor);
 bool actorContext();
+bool frameFenceActive();
 void setActors(const std::vector<Npc*>& actors);
 void observer(uint64_t dt, std::chrono::steady_clock::time_point now);
 void sample(std::string_view segment, uint64_t frame);

@@ -195,6 +195,10 @@ There is no independent player switch. Content census runs skip prediction to pr
 
 ## Streaming resource timings
 
+During normal active play, [MainWindow](../Jivat/common/mainwindow.cpp) sleeps for the remainder of the existing 5 ms minimum logic interval and samples the actual clock again. This also limits how often the scene can refresh during play. Sleep can overshoot on coarse timers. The wait appears inside both `tick_ns` and `limiter_ns`. Deterministic steps, frozen simulation, pauses, loading, video and menus retain their existing timing. There is no separate pacing switch.
+
+[NpcSimTick](../Jivat/common/world/npcsimtick.cpp) tests the age of the latest scheduled step against the frame duration. A deferred simplified NPC reuses its eligibility for idle parking unless a Society callback could have changed it. Tick periods and accumulated time are unchanged.
+
 Landscape packing workers resolve the material for each submesh of a streamed cell or far tile in the same texture-tail mode used at publication. The packed result owns the ordered material list until publication or cancellation. Synchronous loads still resolve materials inline. Page allocation, draw registration, texture demand and seam swaps stay on the publishing thread. This shifts CPU work and may load texture metadata for cancelled jobs. There is no separate runtime switch.
 
 To investigate NPC spikes, compare `animation_npc_pass_ns` with `animation_dispatch_ns` around the parallel loop. For a single dispatch with updates, subtract `npc_update_last_ns` from `animation_dispatch_last_ns` to bound the tail after the last timed update. This includes remaining callback work and scheduling. `npc_update_max_ns` is the longest individual update. The `npc_update`, `npc_sfx`, `npc_pfx` and `sound_buffer_load` zones sum overlapping worker intervals. The last zone measures [sound cache misses](../Jivat/common/sound/soundfx.cpp) across the frame, including resource lock acquisition, reads and decoding. Sound events still run with audio output disabled.
@@ -203,7 +207,9 @@ Use a frame-profile build and [the Khorinis route](../scripts/bench/streaming-ph
 
 - [Landscape cells and tiles](../Jivat/common/graphics/worldview_landscape.cpp) use `land_publish_ns` and `land_release_ns`. A tile replacement ends publication before releasing the old cells.
 - [Visual cells](../Jivat/common/graphics/worldview_visuals.cpp) use `vob_publish_ns` and `vob_release_ns`. These CPU intervals include resumable work and batch activation. A call may process multiple objects or yield before creating one. Count completed objects with `streaming.csv`.
-- `recycle_ns` covers the frame's CPU cleanup after the fence, including unrelated objects. A release can defer destruction. `fence_poll_ns` measures polling separately.
+- `recycle_ns` covers the frame's CPU cleanup after the fence, including unrelated objects. A release can defer destruction.
+- `fence_poll_ns` covers the blocking wait before reusing a frame slot. In Vulkan, `vk_frame_wait_ns` measures the driver wait and `vk_frame_retire_ns` covers reacquiring the timeline lock and retiring completed submissions. The initial lookup and already-complete fast path belong only to the outer interval. Other threads' uploads are excluded from these nested timings.
+- Compare `npc_simplified_tick_ns` with `npc_simplified_ticked`, `npc_simplified_deferred` and `npc_simplified_max_ns`. The last counter measures the longest individual simplified NPC step in the frame. The tier interval also includes dispatch and eligibility checks.
 - For a separate diagnostic capture, enable `JIVAT_GPU_PASSES=1` and `JIVAT_GLOBALS_PROFILE_MARKERS=1`. Inspect valid `Globals-*` intervals in the [GPU profile](performance.md). These cover scene-wide GPU updates. They can overlap and include updates unrelated to streaming. GPU frame time requires `gpu_done=1`. There is no dedicated GPU pass for destroying a resource.
 
 ## Component range reads
@@ -301,6 +307,24 @@ Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
 ## Plan and log
+
+2027-01-01 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) compared frame pacing and simplified NPC scheduling with `d388c8024` on the same Windows Khorinis route below. In the previous B3 and B5 traces, 307/323 and 137/163 forced intervals over 8.33 ms followed a zero-step frame. The new build waits for the next permitted simulation step instead of submitting another scene during that gap.
+
+Two quiet reservations, 12 launches. Background CPU exceeded 10% in the first ten. The second reservation required 12 idle samples below 4.5% CPU. Only A11 and B12 qualified, with peak background CPU of 8.95% and 9.11%. This is one pair and cannot establish a repeatable gain.
+
+| Metric (ms unless noted) | A11 control | B12 paced |
+|---|---:|---:|
+| Running frame mean / p99 | 5.72 / 6.94 | 5.72 / 6.74 |
+| Forced frame mean / p95 / p99 | 5.56 / 8.03 / 8.87 | 5.69 / 6.84 / 7.64 |
+| Forced intervals over 8.33 ms with slot history | 158 / 5,704 | 40 / 5,579 |
+| Forced frame slot wait p99 | 3.48 | 1.12 |
+| Forced GPU p99 | 5.27 | 5.29 |
+| Forced simplified NPC tier p99 / max | 1.09 / 1.72 | 1.05 / 5.00 |
+| Forced animation pass max | 2.94 | 2.81 |
+| Running / forced synchronous audio sums | 3.38 / 2.92 | 3.43 / 2.99 |
+| Peak working set / private MiB | 1,351 / 2,863 | 1,335 / 2,850 |
+
+The slot comparison requires two earlier submissions and a following timestamp in the segment. A11 had 344 zero-step frames in that sample, followed by 131 over-budget intervals. B12 had none. B12 waited for the simulation deadline 412 times during forced travel (mean 1.53 ms). Vulkan driver wait p99 was 1.09 ms and retirement p99 was 0.041 ms. Smoother intervals cost some mean throughput. GPU work per frame stayed similar. One simplified NPC step reached 4.23 ms, so the tier still needs investigation. Both runs completed 634.61 m with both neighbours, no world reloads, 89 terrain publications, 87 releases, 289 hits from 482 predicted reads, zero missing near visuals and zero physics stalls.
 
 2027-01-01 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) tested [animation sound prefetch](#animation-sound-prefetch) against `048e0ff5f` on the same Khorinis route and Windows settings below. One quiet reservation, six processes. A1 and B4 exceeded 10% background CPU. The four accepted runs appear in execution order. Both builds recorded sound timers. Playback output was disabled while events and decoding remained active.
 

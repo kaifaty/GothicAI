@@ -1097,8 +1097,19 @@ std::optional<uint64_t> MainWindow::tick() {
   auto dt   = time-lastTick;
   // NOTE: limit to ~200 FPS in game logic to avoid math issues; a deterministic bench steps every frame
   // (its step is fixed, Bench::frameDt), so how fast frames come does not change their count
-  if(dt<5 && !Bench::deterministic())
-    return 0;
+  if(dt<5 && !Bench::deterministic()) {
+    auto& game = Gothic::inst();
+    if(runtimeMode!=R_Normal || game.checkLoading()!=Gothic::LoadState::Idle || !game.isInGame() ||
+       game.isPause() || video.isActive() || Bench::simulationFrozen())
+      return 0;
+    // Avoid submitting a duplicate scene that can block the next simulation frame on its GPU slot.
+    FrameProfile::Scope timing(FrameProfile::Zone::Limiter);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5-dt));
+    time = Application::tickCount();
+    dt = time-lastTick;
+    if(dt<5)
+      return 0;
+    }
   lastTick  = time;
 
   auto st = Gothic::inst().checkLoading();
