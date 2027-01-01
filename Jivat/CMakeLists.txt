@@ -421,6 +421,14 @@ target_link_libraries(${PROJECT_NAME} StoryGraphRuntime)
 add_subdirectory(ai_bridge)
 target_link_libraries(Gothic2Notr PRIVATE AiBridge)
 
+# Bench clock contract: refused simulation attempts must not advance the accepted 30 Hz grid,
+# explicit frame queue, fixed dt or slow remainder. Uses the real TestBench/SimulationStep code.
+add_executable(gothic-combat-clock-test EXCLUDE_FROM_ALL tests/combat_clock_test.cpp)
+target_link_libraries(gothic-combat-clock-test PRIVATE Jivat AiBridge)
+if(NOT MSVC)
+  target_compile_options(gothic-combat-clock-test PRIVATE -Wall -Wconversion -Werror)
+endif()
+
 # The society world export (game/societyexport.cpp, in the library for the bench command `society export`
 # and the runner's --society-export) names the engine's commit: refreshed on every build, the header is
 # rewritten only when the commit changes ("unknown" in a copy without .git).

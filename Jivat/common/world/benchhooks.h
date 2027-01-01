@@ -32,6 +32,7 @@ class BenchHooks : public BenchProbe {
                             bool critical, float meleeScale, float stunBonus, float backstabMult) = 0;
     virtual uint64_t stepCount() = 0;
     virtual uint64_t frameDt(uint64_t dt) = 0;
+    virtual void commitFrameDt() = 0;
     virtual bool deterministic() = 0;
     // The bench steps the time itself (false: `cadence normal`, the time of the game)
     virtual bool steppedClock() { return true; }
@@ -119,6 +120,11 @@ namespace Bench {
     if(auto* hooks = BenchHooks::get())
       return hooks->frameDt(dt);
     return dt;
+    }
+
+  inline void commitFrameDt() {
+    if(auto* hooks = BenchHooks::get())
+      hooks->commitFrameDt();
     }
 
   inline bool deterministic() {

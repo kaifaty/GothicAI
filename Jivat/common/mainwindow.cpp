@@ -1064,19 +1064,15 @@ void MainWindow::onMarvinKey() {
 
     case Event::K_F9: {
       const bool useQuickSaveKeys = Settings::getI("GAME", "useQuickSaveKeys")!=0;
-      if(Gothic::inst().isMarvinEnabled()) {
-        if(runtimeMode==R_Normal)
-          runtimeMode = R_Suspended; else
-          runtimeMode = R_Normal;
-        }
+      if(Gothic::inst().isMarvinEnabled())
+        framePacing.togglePause();
       else if(!Gothic::inst().isPause() && useQuickSaveKeys) {
         Gothic::inst().quickLoad();
         }
       break;
       }
     case Event::K_F10:
-      if(runtimeMode==R_Suspended)
-        runtimeMode = R_Step;
+      framePacing.requestSingleStep();
       break;
     case Event::K_P:
       if(Gothic::inst().isMarvinEnabled()) {
@@ -1138,13 +1134,8 @@ std::optional<uint64_t> MainWindow::tick() {
 
   if(dt>50)
     dt=50;
-  dt = Bench::frameDt(dt);
 
-  if(runtimeMode==R_Step) {
-    runtimeMode = R_Suspended;
-    dt = 1000/60; //60 fps
-    }
-  else if(runtimeMode==R_Suspended) {
+  if(framePacing.suspended()) {
     auto camera = Gothic::inst().camera();
     if(camera!=nullptr && camera->isFree()) {
       tickMouse(dt);
@@ -1152,6 +1143,8 @@ std::optional<uint64_t> MainWindow::tick() {
     update();
     return 0;
     }
+
+  dt = framePacing.prepare(dt);
 
   dialogs.tick(dt);
   inventory.tick(dt);

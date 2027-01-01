@@ -503,6 +503,8 @@ public:
     if(BodyArena::enabled() && BodyArena::ready() && !BodyArena::started())
       return;
     if(BodyArena::reactionArmed()) return;
+    if(SimulationStep::holdHeadlessFrame(*player,[this] { finishWorldChange(); }))
+      return;
     if(modeNow=="realtime")
       maxLagMs = std::max(maxLagMs,elapsed(due));
     const auto tickDue=due;
