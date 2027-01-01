@@ -898,8 +898,8 @@ void main() {
      (bucket[bucketId].extraFlags & BK2_BUSH_OPT)!=0u)
     outDiffuse.rgb *= foliageOptTintFactor(mat[3], foliageOptTint(bucket[bucketId].dispFadePacked));
 #endif
-  const int hintBits = (flatBit ? 2 : 0) | (((bucket[bucketId].extraFlags & BK2_ALPHA_TEST) != 0u) ? 4 : 0);
-  outDiffuse.a   = float(hintBits) / 255.0; // Matches encodeHintBits() (bit 1 = flat landscape, bit 2 = ATEST)
+  const int hintBits = (isLandscape ? (flatBit ? 2 : 10) : 0) | (((bucket[bucketId].extraFlags & BK2_ALPHA_TEST) != 0u) ? 4 : 0);
+  outDiffuse.a   = float(hintBits) / 255.0; // Matches encodeHintBits().
   outNormal      = encodeNormal(normal);
   outMotion      = motion;
 

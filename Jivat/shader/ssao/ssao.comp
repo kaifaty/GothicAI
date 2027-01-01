@@ -29,7 +29,7 @@ layout(binding  = 1, std140) uniform UboScene {
   };
 
 layout(binding  = 4) uniform sampler2D depthBuf;
-layout(binding  = 5) uniform sampler2D depthHalf; // ssao_depth.comp, the depth at this pass's size
+layout(binding  = 5) uniform usampler2D aoCache; // ssao_depth.comp, the depth at this pass's size
 layout(binding  = 6) uniform sampler2D historyPrev;                  // H, M (per sample), linear depth, frames
 layout(binding  = 7, rgba16f) uniform writeonly image2D historyNext;
 layout(binding  = 8) uniform sampler2D motion; // the objects' own motion at the depth's size (graphics plan 1b)
@@ -50,6 +50,7 @@ const float depthTolerance = 0.1;               // relative: a different surface
 
 ivec2 fragCoord;
 mat3  tangent;
+bool worldReceiver;
 bool  shortAo;   // the short sphere over the GI probes (push.flags)
 float sphereLen;
 float kHit;
@@ -77,8 +78,12 @@ float readZ(in vec2 posf) {
 
 // The depth under a sample. The samples scatter over the screen, and on the full depth buffer the trace waited on
 // cache misses; the copy at this pass's size is a quarter as large.
-float readSampleZ(in vec2 posf) {
-  return textureLod(depthHalf, posf.xy*0.5+vec2(0.5), 0).r;
+// Keep the explicit class texel. At texel boundaries hardware nearest can
+// choose a different depth texel than the original material lookup.
+uint cachedSample(vec2 ndc) {
+  ivec2 size = textureSize(aoCache,0);
+  ivec2 p = clamp(ivec2((ndc*0.5+0.5)*vec2(size)),ivec2(0),size-1);
+  return texelFetch(aoCache,p,0).r;
   }
 
 float sampleRadius(uint i, uint maxSmp) {
@@ -114,9 +119,13 @@ void calcOcclussion(const vec3 pos0, const float f0, uint seed, uint step) {
       continue;
       }
 
-    float z      = readSampleZ(at1.xy);
+    uint sampleBits = textureLod(aoCache,at1.xy*0.5+vec2(0.5),0).r;
+    float z = uintBitsToFloat(sampleBits & 0x7fffffffu);
     bool  isHit  = floor(z*32768.0+0.5) < floor(at1.z*32768.0);
 
+    // Probe visibility already accounts for world geometry. Keep contacts with instances.
+    if(isHit && worldReceiver && (cachedSample(at1.xy)>>31u)!=0u)
+      isHit = false;
     if(isHit) {
       // distance attenuation
       vec3  pos2  = unproject(vec3(at1.xy,z));
@@ -185,6 +194,7 @@ void main() {
   const vec3 pos0  = unproject(at0);
 
   if(valid && !sky) {
+    worldReceiver = shortAo && (texelFetch(aoCache,fragCoord,0).r>>31u)!=0u;
     const vec3 norm = reconstructNormal(at0, inPos.xy);
     // Compute a tangent frame and rotate the half vector to world space
     vec3 up   = abs(norm.z) < 0.999f ? vec3(0.0f, 0.0f, 1.0f) : vec3(1.0f, 0.0f, 0.0f);

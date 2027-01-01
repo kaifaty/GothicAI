@@ -527,7 +527,7 @@ class Renderer final {
       Tempest::TextureFormat    aoFormat = Tempest::TextureFormat::R8;
       Tempest::StorageImage     ssaoBuf;
       Tempest::StorageImage     ssaoBlur;
-      Tempest::StorageImage     depthHalf; // R32F depth at half size for the samples of ssao.comp, ssao_depth.comp
+      Tempest::StorageImage     depthHalf; // R32U depth bits and world class for ssao.comp
       // the occlusion over frames (ssao.comp): two histories in turn, H and M per sample, linear depth, frames
       Tempest::StorageImage     history[2];
       uint8_t                   cur       = 0;     // history[cur] is written this frame, the other one read

@@ -99,7 +99,11 @@ float encodeHintBits() {
   const int water = (0) << 3;
 #endif
 
+#if defined(GBUFFER) && defined(FLAT_NORMAL) && !defined(WATER) && !defined(WATER_SURFACE)
+  return float((flt!=0 ? 2 : 10) | atst)/255.0;
+#else
   return float(flt | atst | water)/255.0;
+#endif
   }
 #endif
 

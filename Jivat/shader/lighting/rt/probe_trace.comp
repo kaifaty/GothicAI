@@ -16,8 +16,39 @@ layout(local_size_x = 256) in;
 
 const  uint samplesCount = 1;
 
-shared uint shProbeId;
 shared uint badHits;
+shared uint votes[6];
+shared uint consensus[6];
+
+// Only accept a nearby opaque plane supported by a cone of near-normal hits.
+void votePlane(vec3 normal, vec3 dir, float rayT) {
+  float cosine = -dot(normal,dir);
+  float depth = rayT*cosine;
+  if(!(cosine>0.8 && depth>0.25 && depth<=probeGridStep))
+    return;
+  vec3 n = abs(normal);
+  uint axis = n.x>=max(n.y,n.z) ? 0u : (n.y>=n.z ? 1u : 2u);
+  uint bucket = axis*2u + uint(normal[axis]<0.0);
+  vec2 oct = unpackSnorm2x16(octahedral_32(normal));
+  uvec2 code = uvec2(round(oct*15.0)+15.0);
+  uint plane = (uint(round(depth*2.0))<<10u) | (code.y<<5u) | code.x;
+  atomicAdd(votes[bucket],1u);
+  // A differing bit appears both as a one and as a zero across the votes.
+  atomicOr(consensus[bucket],plane | ((~plane)<<16u));
+  }
+
+uint gatherPlanes() {
+  uint first = 0xFFFFu, second = 0xFFFFu;
+  for(uint i=0u;i<6u;++i) {
+    const uint bits = consensus[i];
+    const uint plane = bits & 0xFFFFu;
+    if(votes[i]<16u || (plane & (bits>>16u))!=0u)
+      continue;
+    second = min(second,max(first,plane));
+    first = min(first,plane);
+    }
+  return (first==0xFFFFu ? 0u : first) | (second==0xFFFFu ? 0u : second<<16u);
+  }
 
 layout(binding = 0, std140) uniform UboScene {
   SceneDesc scene;
@@ -110,6 +141,9 @@ void sampleScene(const vec3 rayOrigin, const vec3 rayDirection, const uint probe
   const vec3  diff   = hit.crown ? crownColor(uv0).rgb
                                  : textureLod(sampler2D(textures[nonuniformEXT(id)], smp),uv,0).rgb;
 
+  // Committed alpha-tested hits already passed the texture cutout in rayQueryProceedShadow.
+  if(!hit.twoSided && !hit.water && !hit.crown)
+    votePlane(nr,rayDirection,rayT);
   storeGbuffer(probeId, sampleId, diff, nr, rayT, hit.opaque, badbit, false, skybit);
   }
 
@@ -147,7 +181,12 @@ void processProbe(const uint probeId) {
   if((probe[probeId].bits & TRACED_BIT)!=0)
     return;
 
-  badHits = 0;
+  if(laneId<6u) {
+    votes[laneId] = 0u;
+    consensus[laneId] = 0u;
+    }
+  if(laneId==0u)
+    badHits = 0;
   barrier();
 
   trace(probeId);
@@ -155,6 +194,7 @@ void processProbe(const uint probeId) {
 
   const bool badbit = (badHits > 16);
   if(laneId==0) {
+    probe[probeId].planes = gatherPlanes();
     probe[probeId].bits = TRACED_BIT | NEW_BIT; // newly computed
     if(badbit) {
       // bad probes sometimes are only probes aviable for fragment - store what we can
@@ -164,18 +204,12 @@ void processProbe(const uint probeId) {
   }
 
 void main() {
-  //const uint probeId = gl_WorkGroupID.x;
-  while(true) {
-    // only the probes allocated this frame (newList): the others keep their hits
-    if(gl_LocalInvocationIndex==0)
-      shProbeId = atomicAdd(probeHeader.iterator, 1);
-    barrier();
-    const uint i = shProbeId;
-    if(i>=probeHeader.newCount)
-      return;
+  // Like RELIGHT_NEW, assign each new probe to one workgroup without a shared queue counter.
+  const uint n = min(probeHeader.newCount, min(uint(probe.length()), uint(newList.length())));
+  for(uint i=gl_WorkGroupID.x; i<n; i+=gl_NumWorkGroups.x) {
     const uint probeId = newList[i];
     if(probeId>=probe.length())
-      return;
+      continue;
     processProbe(probeId);
     barrier();
     }

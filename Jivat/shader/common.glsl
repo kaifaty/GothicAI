@@ -240,22 +240,30 @@ float interleavedGradientNoise(vec2 pixel) {
   return fract(52.9829189f * fract(0.06711056f*float(pixel.x) + 0.00583715f*float(pixel.y)));
   }
 
+// Opaque instances 0, flat world 2, water 8, remaining world 10.
+// Alpha testing and material tags are independent of this two-bit field.
+int surfaceClass(float hint) {
+  return int(hint*255.0+0.5) & 10;
+  }
+
+bool isWorldMesh(float hint) {
+  return (surfaceClass(hint) & 2)!=0;
+  }
+
 void decodeBits(float v, out bool flt, out bool atst, out bool water) {
   int x = int(v*255+0.5);
 
-  flt   = (x & (1 << 1))!=0;
+  flt   = surfaceClass(v)==2;
   atst  = (x & (1 << 2))!=0;
-  water = (x & (1 << 3))!=0;
+  water = surfaceClass(v)==8;
   }
 
 bool isGBufFlat(float v) {
-  int x = int(v*255+0.5);
-  return (x & (1 << 1))!=0;
+  return surfaceClass(v)==2;
   }
 
 bool isGBufWater(float v) {
-  int x = int(v*255+0.5);
-  return (x & (1 << 3))!=0;
+  return surfaceClass(v)==8;
   }
 
 // Hair cards (reports/content/2026-11-npc-hair): bit 4 of the hint bits (without bit 5). Such a pixel keeps the normal

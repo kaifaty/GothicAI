@@ -677,3 +677,20 @@ R on both median segment GPU deltas in this series. Repeat R beside
 Q and C to check whether the interior slowdown recurs. Keep the
 same interval diagnostic and all-frame percentiles. Neither A nor C
 ran here. Pixel parity, response and visibility gates remain open.
+
+## Engine integration
+
+The production candidate for #3372 uses Q from the GI-before-SSAO
+experiment. It keeps C's nearby plane test, excludes world-to-world
+contact AO and packs surface class with nearest depth. There is one
+production path. The earlier patches document how to reproduce the
+experiments on their listed revisions.
+
+Compare against `77e2efd22` with the same settings. Use the
+[moving partitions](../2026-12-29-gi-leaks/motion.md) and their PT
+reference for leaks, lit surfaces and openings. Check the game at
+matched times for contact shadows, indoor detail and changes of light.
+Measure both uninstrumented builds at 1920×1080 on the seven segments
+in a single quiet reservation. Report GPU and submission p50 and p95
+per segment, including the interior and relight tails. One pair can
+identify a large regression but cannot establish small timing gains.
