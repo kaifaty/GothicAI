@@ -479,6 +479,31 @@ two actors. A conversation interrupted the morning comparison and the
 guard observation. Later copies repeated the last world save. The guard
 had the missing script waypoint but only zero transforms in the fresh
 samples. Neither a nearby character on screen nor the absence of a log
-warning identifies the guard's position. Repeat the guard check first
-in a fresh game and verify that the world save changes on both sides
-of the boundary. All 154 waypoint diagnostics remain open.
+warning identifies the guard's position.
+
+### Guard and morning follow-up (1 January 2027)
+
+Start a fresh Classic game with the guard check first. Use the same
+procedure above and reset the clock between comparisons. Check ten
+distinct world saves in five pairs. Distinguish objects in the saved
+world tree from records in the subsequent NPC list.
+
+| Observer location | Game time | Saved evidence |
+| --- | --- | --- |
+| Candidate posts | 22:54 to 23:05 | A different guard had a position within 6 m of a candidate post in both saves. |
+| Dam near the startup location | 06:54 to 07:04 | The target guard still had no usable position. |
+| Near the world origin | 22:55 to 23:05 | The zero transform persisted even with the player nearby. |
+
+In all ten saves the target guard appeared in the NPC list with the
+missing request and a zero transform. No matching route warning appeared.
+This leaves both movement and post selection unknown. Check whether the
+guard enters the active world before trying to reconstruct a route.
+
+For the morning activity, the actor appeared in the world tree and
+switched to the missing request in both pairs. Combat disturbed the
+indoor observation (06:57 to 07:05). Repeat outside (06:56 to 07:06).
+From the same starting position, the two displacements were 7.4 m and
+7.2 m. The endpoints were 2.8 m and 3.0 m from the similarly named
+point. The session logged three route warnings for this request.
+Neither the endpoint agreement nor the warnings establish arrival or
+which path the actor took. Keep all 154 waypoint diagnostics open.
