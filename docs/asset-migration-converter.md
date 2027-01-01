@@ -303,8 +303,13 @@ Unknown stages and ambiguous callbacks remain unresolved.
 
 `missingBindings.speakerExchanges` counts matched calls, distinct actors and
 distinct target routines, including routines with valid destinations. The
-optional group describes static coverage. Neither a static path nor its
-absence proves what the client executes.
+optional group describes static coverage. When the first exchange in a
+shared helper stage resolves through the speaker, `stages` lists the script,
+guard and resolved assignments under that same guard. Each assignment
+records the instruction address, actor and routine. Repeated assignments
+remain in script order. A stage without a resolved speaker exchange is
+omitted. Compare the last assignment per actor with a subsequent save.
+Neither a static path nor its absence proves what the client executes.
 
 Routine changes, inheritance and indirect spawns can affect runtime use.
 `outsideStartupGraph` does not prove that code is unused.

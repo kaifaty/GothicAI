@@ -625,3 +625,33 @@ no reset from that branch. All nine distinct routines have resolved
 waypoint references. This is a script observation, insufficient evidence
 for changing the original assignments. The seven reviewed waypoint
 corrections and original diagnostics are unchanged.
+
+### Classic check after the ritual (2 January 2027)
+
+Compare the [ordered assignments](../../../docs/asset-migration-converter.md#gothic-i-coverage-audit)
+with the saved current routines and script waypoints of five actors.
+All ten original control saves preceded the ritual. In an isolated copy
+of one save, set the five ritual routines and destinations, the stage
+immediately before the final conversation and the prerequisite dialogue
+flags. Keep the final conversation untold. Use the original Classic client
+and unchanged script program. Save after loading to verify the setup.
+
+Move the player to the second speaker and let the original dialogue run.
+The player was attacked in the chapel. The first attempt reloaded the
+setup save, so exclude that duplicate. On the repeat, verify a fresh
+world save, the final dialogue flag and the transition from stage 5 to 6.
+Revive the player and leave the chapel using the console. Set the clock
+for two further samples, reloading the midday save before the last one.
+
+| Save | First speaker | Second speaker | Other three actors |
+| --- | --- | --- | --- |
+| 22:58 before the conversation | Ritual | Ritual | Ritual |
+| 23:21 after the conversation | Ritual | Normal | Normal |
+| 12:03 away from the chapel | Ritual | Normal, different waypoint | Normal |
+| 21:02 after reload | Ritual | Normal, evening waypoint | Normal |
+
+The last assignment per actor predicted the saved routine in each case.
+The first speaker kept the upper chapel waypoint. This verifies the final
+transition under prepared conditions. It does not establish physical travel,
+the result of a full playthrough or whether a later quest resets the routine.
+Keep the source behavior intact.
