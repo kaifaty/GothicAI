@@ -58,6 +58,16 @@ bool behindPlane(uint plane, vec3 ldir) {
   return dot(n,ldir)>float(plane>>10u)*0.5+1.0;
   }
 
+bool blockedByPlanes(uint planes, vec3 ldir) {
+  if((planes&31u)==probeCornerTag) {
+    uvec3 sides = uvec3(planes) >> uvec3(5,12,19);
+    vec3 depth = vec3(sides & 63u)*0.5 + 1.0;
+    vec3 oriented = mix(ldir,-ldir,notEqual(sides & 64u,uvec3(0)));
+    return any(greaterThan(oriented,depth));
+    }
+  return behindPlane(planes&0xFFFFu,ldir) || behindPlane(planes>>16u,ldir);
+  }
+
 void addProbe(vec3 wpos, uint probeId, uint bits, uint planes, vec3 pixelPos, vec3 pixelNorm,
               bool computeSkyVis, bool probeSpecOn, vec3 reflDir,
               bool crownThrough, vec3 throughDir, bool applyStoreScale,
@@ -69,7 +79,7 @@ void addProbe(vec3 wpos, uint probeId, uint bits, uint planes, vec3 pixelPos, ve
     return;
 
   if(planes!=0u && dot(ldir,ldir)<4.0*probeGridStep*probeGridStep &&
-     (behindPlane(planes&0xFFFFu,ldir) || behindPlane(planes>>16u,ldir))) {
+     blockedByPlanes(planes,ldir)) {
     res.blocked = true;
     return;
     }

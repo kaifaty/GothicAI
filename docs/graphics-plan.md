@@ -31,7 +31,7 @@ There are already things to measure: `scripts/perf.sh` (places, repetitions, com
 
 ### Probe visibility and contact shadows
 
-`probe_trace.comp` collects up to two nearby planes per probe from existing ray hits. At least 16 near-normal hits in an axis bucket must agree on quantized distance and direction. `probe_ambient_common.glsl` rejects a probe within 50 cm when the receiver lies more than 1 cm beyond such a plane. If all usable probes are blocked, it suppresses the fallback light. A partial surface can still look like a plane. Thin details and openings need the [moving room check](../reports/render-features/2026-12-29-gi-leaks/motion.md).
+`probe_trace.comp` keeps the two nearest confirmed planes from existing ray hits. When exactly three match the canonical encoded normals of separate coordinate axes, the same 32 bits hold all three signed depths so the two closer walls cannot hide a slab. Other encodings keep the two-plane format, including near-axis normals that round to a different octahedral corner at −Z. At least 16 near-normal hits in an axis bucket must agree on quantized distance and direction. `probe_ambient_common.glsl` rejects a probe within 50 cm when the receiver lies more than 1 cm beyond such a plane. If all usable probes are blocked, it suppresses the fallback light. A partial surface can still look like a plane. Thin details and openings need the [moving room check](../reports/render-features/2026-12-29-gi-leaks/motion.md).
 
 On the async path GI runs before SSAO, then half-resolution ambient. Each integration group uses 32 lanes for the same 256 samples. The serial path keeps AO before shadows. `ssao_depth.comp` packs world membership into the sign bit of nonnegative depth in R32U for AO. HiZ and the depth copy still require R32F. For probe GI the short AO test preserves contacts with objects and characters without reapplying occlusion between two world surfaces. Full-radius SSAO keeps its regular hit test. Check [contacts and scheduling](../reports/render-features/2026-12-29-gi-response/README.md) with the same camera and light times.
 
@@ -205,3 +205,5 @@ User responses 2026-11-15:
 - 2026-12-30 — [Trails and lost details in motion](../reports/render-features/2026-12-30-taa-trails/README.md) (#2390). The anti-flicker held the old colour of a still pixel after a figure had left it (TAA) and hid a runner's shadow (TAAU). It now lets go where none of the history around the pixel fits this frame's colour box. The scene is `scripts/bench/taa-trails.bench`.
 
 - 2027-01-01 — #3372. Added nearby probe visibility, selective contact AO and GI-first async scheduling. See the [integration check](../reports/render-features/2026-12-29-gi-response/README.md#engine-integration).
+
+- 2027-01-01 — [Keep the slab at probe corners](../reports/render-features/2026-12-29-gi-leaks/motion.md#slab-corner-on-production-q). The three visible leaks after moving the lamp fell below the linear threshold.

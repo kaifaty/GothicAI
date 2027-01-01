@@ -78,10 +78,13 @@ struct ProbesHeader { // 64 bytes
   uint offDrop;    // of 1024: the share of the probes no pixel takes that probe_prune frees this frame
   };
 
+// Octahedral components use 0..30. Reserve 31 for three signed axis depths.
+const uint probeCornerTag = 31u;
+
 struct Probe { // 32 bytes
   vec3 pos;
   uint pNext;
-  uint planes;  // Two 16-bit occluders, each with half-centimetre depth and a 5+5 bit octahedral normal.
+  uint planes;  // Two 16-bit planes or three 7-bit axis planes. Depths in half centimetres.
   uint lastUse; // ProbesHeader::frame when a pixel or a sample of another probe last took it
   uint turn;    // the relights of the probe so far (probe_lighting.comp): which of its samples are relit next
   uint bits;

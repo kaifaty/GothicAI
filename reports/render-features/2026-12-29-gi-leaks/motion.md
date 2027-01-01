@@ -43,3 +43,23 @@ The central 32×32 pixels at (384,284) of each vertical lit view hit the neutral
 | Opening | 37.53% | 37.53% | 37.74% |
 
 C preserves the warm tint within 0.22 percentage points of PT. This comparison does not isolate the wall's contribution by repainting it. At the shelf, indirect Y remains 36.76% above PT with C and 37.64% with A. Under the wheel the corresponding errors are +32.18% and +32.09%. These are errors in the indirect component, not percentages of final display brightness. [Issue #3366](https://github.com/kaifaty/GothicAI/issues/3366) tracks their cause. Keep C for response and probe-update checks before production integration.
+
+## Slab corner on production Q
+
+[Q](https://github.com/kaifaty/GothicAI/pull/3445) retained the visibility test from C and removed repeated contact occlusion between world surfaces. Three cells below the slab now passed the visibility threshold after the lamp moved. Both repeats exceeded two display levels in each cell. Direct response and PT response were zero. C already showed weaker indirect light at these coordinates.
+
+At (2675, 325, 275) cm the walls are 5 cm away on X and Z. The slab top is 7.5 cm below. Sorting confirmed planes by depth leaves only the walls. Replaying the 256 probe directions against three ideal planes predicts 24, 25 and 26 votes on X, Y and Z. These are geometric estimates. The capture tests the effect of retaining the third plane across the scene.
+
+On `25e2e063a` change only the storage and lookup of exactly three confirmed planes with distinct axial normals. Keep Q's AO, lamp rays, vote threshold and 32-byte probe. Repeat the moving room sequence above against the archived Q and PT captures. All 56 shot times match Q. Values below are mean moved minus off over two repeats, in linear Y and display levels.
+
+| Pose and cell | Q linear | Corner linear | C display | Q display | Corner display |
+|---|---:|---:|---:|---:|---:|
+| a (416,360) | 0.001082 | 0.000026 | 1.35 | 2.08 | 0.000 |
+| a (424,360) | 0.001000 | 0.000081 | 1.17 | 2.21 | 0.017 |
+| b (408,360) | 0.001387 | 0.000065 | 1.74 | 2.86 | 0.007 |
+
+All three residuals are below the 0.0004 linear floor. The full sweep gives 527 visible cells for A, zero for C, three for Q and zero for Q with corner storage. The largest absolute change in the opening and lit controls is below 0.011 percentage points for Y error, RGB error and red share error against PT. The brightness differences tracked by [#3372](https://github.com/kaifaty/GothicAI/issues/3372) remain open.
+
+The 22 game marks at 1280×720 matched Q in name, clock and game time. Across the paired screenshots the largest frame mean absolute change was 0.027 display levels and the largest 99th percentile was 0.7152. The mean shift in the 15 contact and control patches stayed below 0.23 levels, including the boots through a turn, the mug and the candle.
+
+One production Q → corner pair ran in one exclusive RTX 3080 reservation at 1920×1080 with the [same route](../2026-12-29-gi-response/README.md). Both completed 546.18 m in 27.32 s. Median changes across seven segments, in ms, were −0.018 / −0.009 for frame p50 / p95, −0.038 / +0.021 for GPU and +0.001 / +0.005 for tracing. The largest frame increases were +0.059 / +0.083 on the fast segment. GPU p95 rose most during relighting (+0.092). This pair checks for a material slowdown and cannot establish a repeatable speedup.
