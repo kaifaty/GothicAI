@@ -65,30 +65,258 @@ Npc *WorldObjects::findHero() {
   return nullptr;
   }
 
-Npc *WorldObjects::findNpcByInstance(size_t instance, size_t n) {
-  if(!npcDispatchDirty && npcSpatial.size()==npcArr.size() && instance<=size_t(uint32_t(-1))) {
-    const size_t idx = npcSpatial.findByInstance(uint32_t(instance),n);
-    return idx<npcArr.size() ? npcArr[idx].get() : nullptr;
+void WorldObjects::NpcInstanceIndex::clear() noexcept {
+  bySymbol.clear();
+  indexedCount = 0;
+  dirty        = true;
+  }
+
+void WorldObjects::NpcInstanceIndex::onAppend(uint32_t sym, Npc* npc) {
+  if(dirty || npc==nullptr)
+    return;
+  auto& b = bySymbol[sym];
+  if(b.first==nullptr)
+    b.first = npc;
+  else
+    b.extra.push_back(npc);
+  ++indexedCount;
+  }
+
+void WorldObjects::NpcInstanceIndex::onPopTail(uint32_t sym, const Npc* npc) {
+  if(dirty)
+    return;
+  auto it = bySymbol.find(sym);
+  if(it==bySymbol.end()) {
+    dirty = true;
+    return;
     }
-  for(auto& i:npcArr) {
-    if(i->instanceSymbol()==instance) {
-      if(n==0)
-        return i.get();
-      --n;
+  auto& b = it->second;
+  if(!b.extra.empty()) {
+    if(b.extra.back()==npc) {
+      b.extra.pop_back();
+      if(indexedCount>0)
+        --indexedCount;
+      return;
       }
+    } else if(b.first==npc) {
+    bySymbol.erase(it);
+    if(indexedCount>0)
+      --indexedCount;
+    return;
     }
-  return nullptr;
+  dirty = true;
+  }
+
+void WorldObjects::NpcInstanceIndex::onErase(uint32_t sym, const Npc* npc) {
+  if(dirty)
+    return;
+  auto it = bySymbol.find(sym);
+  if(it==bySymbol.end()) {
+    dirty = true;
+    return;
+    }
+  auto& b = it->second;
+  if(b.first==npc) {
+    if(b.extra.empty()) {
+      bySymbol.erase(it);
+      } else if(b.extra.size()>MaxIncrementalShift) {
+      dirty = true;
+      return;
+      } else {
+      b.first = b.extra.front();
+      b.extra.erase(b.extra.begin());
+      }
+    if(indexedCount>0)
+      --indexedCount;
+    return;
+    }
+  if(b.extra.size()>MaxIncrementalShift) {
+    dirty = true;
+    return;
+    }
+  auto eit = std::find(b.extra.begin(),b.extra.end(),npc);
+  if(eit!=b.extra.end()) {
+    b.extra.erase(eit);
+    if(indexedCount>0)
+      --indexedCount;
+    return;
+    }
+  dirty = true;
+  }
+
+void WorldObjects::NpcInstanceIndex::rebuild(const std::vector<std::unique_ptr<Npc>>& arr) {
+  dirty        = true;
+  indexedCount = 0;
+  bySymbol.clear();
+  bySymbol.reserve(std::min<size_t>(arr.size(),4096u));
+  for(const auto& ptr : arr) {
+    Npc* npc = ptr.get();
+    if(npc==nullptr)
+      continue;
+    auto& b = bySymbol[npc->instanceSymbol()];
+    if(b.first==nullptr)
+      b.first = npc;
+    else
+      b.extra.push_back(npc);
+    }
+  indexedCount = arr.size();
+  dirty        = false;
+  }
+
+Npc* WorldObjects::NpcInstanceIndex::find(uint32_t sym, size_t n) const noexcept {
+  const auto it = bySymbol.find(sym);
+  if(it==bySymbol.end())
+    return nullptr;
+  const auto& b = it->second;
+  if(n==0)
+    return b.first;
+  const size_t extraIdx = n - 1u;
+  return extraIdx < b.extra.size() ? b.extra[extraIdx] : nullptr;
+  }
+
+void WorldObjects::ItemInstanceIndex::clear() noexcept {
+  byClass.clear();
+  indexedCount = 0;
+  dirty        = true;
+  }
+
+void WorldObjects::ItemInstanceIndex::onAppend(size_t clsId, Item* it) {
+  if(dirty || it==nullptr)
+    return;
+  auto& b = byClass[clsId];
+  if(b.first==nullptr)
+    b.first = it;
+  else
+    b.extra.push_back(it);
+  ++indexedCount;
+  }
+
+void WorldObjects::ItemInstanceIndex::onSwapPop(size_t removedCls, const Item* removed, size_t swappedCls, Item* swapped) {
+  if(dirty)
+    return;
+  auto it = byClass.find(removedCls);
+  if(it==byClass.end()) {
+    dirty = true;
+    return;
+    }
+  {
+    auto& b = it->second;
+    if(swapped==nullptr) {
+      // Tail removal from itemArr: removed must be the last entry in its bucket (O(1) regardless of bucket size).
+      if(!b.extra.empty()) {
+        if(b.extra.back()!=removed) {
+          dirty = true;
+          return;
+          }
+        b.extra.pop_back();
+        } else if(b.first==removed) {
+        byClass.erase(it);
+        } else {
+        dirty = true;
+        return;
+        }
+      if(indexedCount>0)
+        --indexedCount;
+      return;
+      }
+    if(b.first==removed) {
+      if(b.extra.empty()) {
+        byClass.erase(it);
+        } else if(b.extra.size()>MaxIncrementalShift) {
+        dirty = true;
+        return;
+        } else {
+        b.first = b.extra.front();
+        b.extra.erase(b.extra.begin());
+        }
+      } else {
+      if(b.extra.size()>MaxIncrementalShift) {
+        dirty = true;
+        return;
+        }
+      auto eit = std::find(b.extra.begin(),b.extra.end(),removed);
+      if(eit==b.extra.end()) {
+        dirty = true;
+        return;
+        }
+      b.extra.erase(eit);
+      }
+  }
+  if(indexedCount>0)
+    --indexedCount;
+
+  auto sit = byClass.find(swappedCls);
+  if(sit==byClass.end()) {
+    dirty = true;
+    return;
+    }
+  auto& sb = sit->second;
+  if(sb.extra.empty()) {
+    if(sb.first!=swapped)
+      dirty = true;
+    return;
+    }
+  if(sb.extra.back()!=swapped || sb.extra.size()>MaxIncrementalShift) {
+    dirty = true;
+    return;
+    }
+  // `swapped` moved from lastIdx down to a smaller itemArrIdx; shift it left to keep ascending itemArrIdx order.
+  dirty = true;
+  const uint32_t newIdx = swapped->itemArrIdx;
+  sb.extra.pop_back();
+  if(newIdx < sb.first->itemArrIdx) {
+    sb.extra.insert(sb.extra.begin(),sb.first);
+    sb.first = swapped;
+    } else {
+    auto pos = std::lower_bound(sb.extra.begin(),sb.extra.end(),newIdx,
+                                [](const Item* item, uint32_t idx) { return item->itemArrIdx < idx; });
+    sb.extra.insert(pos,swapped);
+    }
+  dirty = false;
+  }
+
+void WorldObjects::ItemInstanceIndex::rebuild(const std::vector<std::unique_ptr<Item>>& arr) {
+  dirty        = true;
+  indexedCount = 0;
+  byClass.clear();
+  byClass.reserve(std::min<size_t>(arr.size(),4096u));
+  for(const auto& ptr : arr) {
+    Item* it = ptr.get();
+    if(it==nullptr)
+      continue;
+    auto& b = byClass[it->clsId()];
+    if(b.first==nullptr)
+      b.first = it;
+    else
+      b.extra.push_back(it);
+    }
+  indexedCount = arr.size();
+  dirty        = false;
+  }
+
+Item* WorldObjects::ItemInstanceIndex::find(size_t clsId, size_t n) const noexcept {
+  const auto it = byClass.find(clsId);
+  if(it==byClass.end())
+    return nullptr;
+  const auto& b = it->second;
+  if(n==0)
+    return b.first;
+  const size_t extraIdx = n - 1u;
+  return extraIdx < b.extra.size() ? b.extra[extraIdx] : nullptr;
+  }
+
+Npc *WorldObjects::findNpcByInstance(size_t instance, size_t n) {
+  if(instance>size_t(uint32_t(-1)))
+    return nullptr;
+  if(npcInstanceIndex.dirty || npcInstanceIndex.indexedCount!=npcArr.size())
+    npcInstanceIndex.rebuild(npcArr);
+  return npcInstanceIndex.find(uint32_t(instance),n);
   }
 
 Item* WorldObjects::findItemByInstance(size_t instance, size_t n) {
-  for(auto& i:itemArr) {
-    if(i->clsId()==instance) {
-      if(n==0)
-        return i.get();
-      --n;
-      }
-    }
-  return nullptr;
+  if(itemInstanceIndex.dirty || itemInstanceIndex.indexedCount!=itemArr.size())
+    itemInstanceIndex.rebuild(itemArr);
+  return itemInstanceIndex.find(instance,n);
   }
 
 void WorldObjects::detectNpcNear(const std::function<void(Npc&)>& f) {

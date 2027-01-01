@@ -108,6 +108,8 @@ WorldObjects::~WorldObjects() {
   ragdollPreparePolicyStamp = ~uint32_t(0);
   lastRagdollPrepareVisitedCount = 0;
   npcValidSet.clear();
+  npcInstanceIndex.clear();
+  itemInstanceIndex.clear();
   interactiveValidSet.clear();
   chestPlacementIndex.clear();
   interactivesByTag.clear();
@@ -177,6 +179,7 @@ void WorldObjects::load(Serialize &fin) {
   placedItemCells.clear();
   placedItemCellsDirty = true;
   itemArr.clear();
+  itemInstanceIndex.clear();
   invalidateSaveItemRecordIndex();
   unenabledNonPlacedItems.clear();
   interactivesByTag.invalidate();
@@ -209,6 +212,7 @@ void WorldObjects::load(Serialize &fin) {
   ragdollPreparePolicyStamp = ~uint32_t(0);
   lastRagdollPrepareVisitedCount = 0;
   npcValidSet.clear();
+  npcInstanceIndex.clear();
   worldItemRefNpcs.clear();
   deadNpcArr.clear();
   lastItemRemovedVisitedCount = 0;
@@ -228,6 +232,7 @@ void WorldObjects::load(Serialize &fin) {
     npcArr[i]->load(fin,i,"/npc/");
     }
   npcValidSet.invalidate();
+  npcInstanceIndex.invalidate();
 
   sz = fin.directorySize("worlds/",fin.worldName(),"/npc_invalid/");
   npcInvalid.resize(sz);
@@ -252,6 +257,7 @@ void WorldObjects::load(Serialize &fin) {
     itemArr.back()->inWorldItems = true;
     items.add(itemArr.back().get());
     }
+  itemInstanceIndex.invalidate();
   invalidateSaveItemRecordIndex();
 
   loadEntityIds(fin);
@@ -736,6 +742,7 @@ void WorldObjects::appendNpcToArr(std::unique_ptr<Npc>&& owned) {
   if(npc->hasSimTier())
     npcTiersRebuild = true;
   npcValidSet.insert(npc,uint32_t(idx),npcArr.size());
+  npcInstanceIndex.onAppend(npc->instanceSymbol(),npc);
 
   const size_t words = (npcArr.size()+63u)/64u;
   if(!npcDispatchDirty) {
@@ -1004,6 +1011,7 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
     ret = std::move(npcArr.back());
     npcArr.pop_back();
     npcValidSet.erase(ptr,npcArr.size());
+    npcInstanceIndex.onPopTail(ret->instanceSymbol(),ptr);
     } else {
     clearWalkIntervals();
     npcDispatchDirty = true;
@@ -1014,6 +1022,7 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
     npc.nativePoseSlot = uint32_t(-1);
     ret = std::move(npcArr[idx]);
     npcArr.erase(npcArr.begin() + static_cast<std::ptrdiff_t>(idx));
+    npcInstanceIndex.onErase(ret->instanceSymbol(),ptr);
     constexpr size_t MaxIncrementalShift = 64;
     if(!npcValidSet.dirty && !npcValidSet.slots.empty()) {
       if(npcArr.size()-idx <= MaxIncrementalShift) {
@@ -1304,12 +1313,15 @@ std::unique_ptr<Item> WorldObjects::takeItem(Item &it) {
 
   auto ret = std::move(itemArr[idx]);
   const size_t lastIdx = itemArr.size()-1;
+  Item* swapped = nullptr;
   if(size_t(idx)!=lastIdx) {
     itemArr[idx] = std::move(itemArr[lastIdx]);
     itemArr[idx]->itemArrIdx = idx;
+    swapped = itemArr[idx].get();
     }
   itemArr.pop_back();
   ret->itemArrIdx = uint32_t(-1);
+  itemInstanceIndex.onSwapPop(ret->clsId(),ret.get(),swapped!=nullptr ? swapped->clsId() : size_t(-1),swapped);
   invalidateSaveItemRecordIndex();
 
   items.del(ret.get());
@@ -1425,6 +1437,7 @@ Item* WorldObjects::addItem(size_t itemInstance, const Tempest::Vec3& pos, const
   assert(itemArr.size() < size_t(uint32_t(-1)));
   itemArr.emplace_back(std::move(ptr));
   it->itemArrIdx = uint32_t(itemArr.size()-1);
+  itemInstanceIndex.onAppend(it->clsId(),it);
   invalidateSaveItemRecordIndex();
   it->setPosition(pos.x,pos.y,pos.z);
   it->setDirection(dir.x,dir.y,dir.z);
@@ -1455,6 +1468,7 @@ Item* WorldObjects::addItemDyn(size_t itemInstance, const Tempest::Matrix4x4& po
   assert(itemArr.size() < size_t(uint32_t(-1)));
   itemArr.emplace_back(std::move(ptr));
   it->itemArrIdx = uint32_t(itemArr.size()-1);
+  itemInstanceIndex.onAppend(it->clsId(),it);
   invalidateSaveItemRecordIndex();
   it->setObjMatrix(pos);
   it->inWorldItems = true;
@@ -1629,6 +1643,7 @@ void WorldObjects::resetPositionToTA(bool restoringWorld) {
       raw->npcOrderSeq = nextNpcOrderSeq++;
       npcArr.push_back(std::move(i));
       npcValidSet.invalidate();
+      npcInstanceIndex.invalidate();
       noteNpcRagdollPrepare(*raw);
       raw->syncWorldItemRefTracking();
       syncDeadNpc(*raw);
@@ -1678,6 +1693,7 @@ void WorldObjects::resetPositionToTA(bool restoringWorld) {
       npcInvalid.emplace_back(std::move(npcArr[i]));
       npcArr.erase(npcArr.begin()+int(i));
       npcValidSet.invalidate();
+      npcInstanceIndex.onErase(npcInvalid.back()->instanceSymbol(),npcInvalid.back().get());
 
       auto& point = owner.deadPoint();
       auto& npc   = *npcInvalid.back();

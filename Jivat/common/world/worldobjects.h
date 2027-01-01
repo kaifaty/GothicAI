@@ -960,6 +960,45 @@ class WorldObjects final {
       void rebuild(const std::vector<Interactive*>& mobs);
       };
     InteractivesByTagIndex             interactivesByTag;
+    struct NpcInstanceIndex final {
+      static constexpr size_t MaxIncrementalShift = 64;
+      struct Bucket final {
+        Npc*              first = nullptr;
+        std::vector<Npc*> extra;
+        };
+
+      std::unordered_map<uint32_t, Bucket> bySymbol;
+      size_t indexedCount = 0;
+      bool   dirty        = true;
+
+      void clear() noexcept;
+      void invalidate() noexcept { dirty = true; }
+      void onAppend(uint32_t sym, Npc* npc);
+      void onPopTail(uint32_t sym, const Npc* npc);
+      void onErase(uint32_t sym, const Npc* npc);
+      void rebuild(const std::vector<std::unique_ptr<Npc>>& arr);
+      Npc* find(uint32_t sym, size_t n) const noexcept;
+      };
+    NpcInstanceIndex                   npcInstanceIndex;
+    struct ItemInstanceIndex final {
+      static constexpr size_t MaxIncrementalShift = 64;
+      struct Bucket final {
+        Item*              first = nullptr;
+        std::vector<Item*> extra;
+        };
+
+      std::unordered_map<size_t, Bucket> byClass;
+      size_t indexedCount = 0;
+      bool   dirty        = true;
+
+      void  clear() noexcept;
+      void  invalidate() noexcept { dirty = true; }
+      void  onAppend(size_t clsId, Item* it);
+      void  onSwapPop(size_t removedCls, const Item* removed, size_t swappedCls, Item* swapped);
+      void  rebuild(const std::vector<std::unique_ptr<Item>>& arr);
+      Item* find(size_t clsId, size_t n) const noexcept;
+      };
+    ItemInstanceIndex                  itemInstanceIndex;
     struct ContainerIndex final {
       struct AsciiUpperHash final {
         using is_transparent = void;
