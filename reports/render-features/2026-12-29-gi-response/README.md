@@ -694,3 +694,61 @@ Measure both uninstrumented builds at 1920×1080 on the seven segments
 in a single quiet reservation. Report GPU and submission p50 and p95
 per segment, including the interior and relight tails. One pair can
 identify a large regression but cannot establish small timing gains.
+
+## Production Q response, 1 January 2027
+
+[Issue #3143](https://github.com/kaifaty/GothicAI/issues/3143).
+Apply only [response.patch](response.patch) to `2ecb47eaf`. The renderer
+already includes [Q](https://github.com/kaifaty/GothicAI/pull/3445).
+Repeat the four deterministic scenarios under “Matched A and C response”
+above with empty game content overrides and the red-side test package for
+the room. Use scan.py to read [Q samples](q-response.csv). Names, GI
+frames and world clocks match the archived A room and magic samples and
+the torch-1 and jump-empty samples from [the control study](comparable.csv).
+The lamp pass agrees to the recorded precision before each event.
+
+### Light in the gaps
+
+Use [gap.py](gap.py) on moved9, shot 11 of q3143-room-gi, with the two
+archived white-side PT shots from [the gap study](gap.csv). Average the
+two PT region means before computing errors. Contrast is the region's
+indirect Y divided by the rear wall's Y. Values are absolute errors in
+percent. Each Q metric stays within the 2 percentage point allowance
+relative to A and improves on C or ties it.
+
+| Region | A Y | C Y | Q Y | Q RGB | Q contrast |
+|---|---:|---:|---:|---:|---:|
+| 16 cm gap | 22.00 | 24.91 | 9.93 | 10.47 | 8.06 |
+| Wide gap | 11.89 | 11.89 | 6.80 | 6.74 | 4.87 |
+| Side wall | 7.40 | 7.40 | 3.28 | 3.33 | 1.28 |
+| Rear wall | 2.07 | 2.07 | 2.03 | 2.34 | 0.00 |
+
+In the narrow gap Q reaches 0.09372 against PT 0.10405. The PT reference
+covers the endpoint after the move. It does not cover the initial lamp
+position, where Q raises displayed luma by 8.23 levels against A.
+
+### Response and limits
+
+Use each run's moved7–9 median for movement and zero after switch-off.
+In table order, with the two walls last, A, C and Q settle at
+96/192/192/192 GI frames after the move and 462/462/462/312 after
+switch-off. The narrow gap's residual at frame 192 rises from 0.02275
+to 0.02723. The first stable sample is unchanged under the relative
+band. [Slow decay](https://github.com/kaifaty/GothicAI/issues/3156)
+remains. On the stone the fireball response rises by cast12, three
+frames after cast11, and settles 120 frames after tail13 as in A and C.
+
+[settle.py](settle.py) rejects the mixed torch and jump comparisons
+before the event. Against torch-1 the beam differs by 0.000271 linear Y.
+The other four regions differ by at most 0.000002. Against jump-empty
+the largest difference is 0.000383 in r1c3. The responsive cell r1c7
+also exceeds 0.0001. Keep the original tolerance. A Q dark control and
+a Q jump repeat are needed to distinguish a stable offset from a delay.
+
+The [age measurements](../2026-12-29-gi-cost/README.md#age-and-waiting-time-on-the-unchanged-schedule)
+were made on A. Q retains the visible and offscreen update conditions.
+Each new list index belongs to the group with that index modulo the
+dispatch width. Integration pairs blocks i and i+32 for i from 0 through
+31, preserving all 64 blocks of four samples. This is a coverage check
+in source. No probe age counters or performance timings were collected
+in these captures.
