@@ -362,20 +362,48 @@ def called_scripts(rows, roots, *, choices=False):
     return seen
 
 
-def dialogue_handlers(rows):
-    for row in rows.values():
-        if row["kind"] != "dialogue":
+def dialogue_callbacks(rows):
+    """Keep ambiguous callbacks in the call graph without inferring their SELF."""
+    handlers, owners, speakers = set(), {}, {}
+    for key, info in rows.items():
+        if info["kind"] != "dialogue":
             continue
-        indices = {e["value"] for e in row["data"].get("events", [])
-                   if e.get("target") == "C_INFO.INFORMATION" and "value" in e}
-        for key in row["links"]:
-            handler = rows.get(key)
-            if (handler and handler["kind"] == "rule" and handler["source"] == row["source"]
-                    and str(handler["data"].get("index")) in indices):
-                yield key
+        events = info["data"].get("events", [])
+        actors = [e for e in events if e.get("target") == "C_INFO.NPC"]
+        responses = [e for e in events if e.get("target") == "C_INFO.INFORMATION"]
+        indices = {e["value"] for e in responses if "value" in e}
+        links = [rows[k] for k in info["links"] if k in rows and rows[k]["source"] == info["source"]]
+        actor = None
+        if len(actors) == 1 and actors[0].get("when") == "1":
+            matches = [r["key"] for r in links if r["kind"] == "npc"
+                       and str(r["data"].get("index")) == actors[0].get("value")]
+            if len(matches) == 1:
+                actor = matches[0]
+        speakers[key] = actor
+        for row in links:
+            if row["kind"] == "rule" and str(row["data"].get("index")) in indices:
+                handlers.add(row["key"])
+                owner = actor if len(responses) == 1 and responses[0].get("when") == "1" else None
+                owners.setdefault(row["key"], set()).add(owner)
+
+    # A choice is registered on its first argument, which may be a different dialogue.
+    for row in rows.values():
+        if row["kind"] != "rule":
+            continue
+        for event in row["data"].get("events", []):
+            handler = event.get("choice")
+            if event.get("call") != "INFO_ADDCHOICE" or not handler:
+                continue
+            args = event.get("args", [])
+            info = "script:" + args[0].upper() if len(args) == 3 else None
+            actor = speakers.get(info) if (info in speakers and info in row["links"]
+                                               and rows[info]["source"] == row["source"]) else None
+            if handler in rows and rows[handler]["source"] == row["source"]:
+                owners.setdefault(handler, set()).add(actor)
+    return handlers, {key: next(iter(actors)) for key, actors in owners.items() if len(actors) == 1 and None not in actors}
 
 
-def routine_exchanges(rows):
+def routine_exchanges(rows, speakers):
     """Match literal exchanges via the Classic RTN_<name>_<id> convention."""
     helper = rows.get("script:B_EXCHANGEROUTINE")
     forwards = helper and any(
@@ -384,19 +412,25 @@ def routine_exchanges(rows):
     for key, row in rows.items():
         if row["kind"] != "rule":
             continue
+        speaker = speakers.get(key)
         for event in row["data"].get("events", []):
+            if event.get("target", "").upper() == "SELF":
+                speaker = None
             call = event.get("call")
             args = event.get("args", [])
             if call not in ("NPC_EXCHANGEROUTINE", "B_EXCHANGEROUTINE") or len(args) != 2:
                 continue
             actor, name = (arg.upper() for arg in args)
+            current = actor == "SELF" and call == "NPC_EXCHANGEROUTINE"
+            if actor == "SELF" and not (current and speaker):
+                continue
             if call == "B_EXCHANGEROUTINE":
                 if not forwards or helper["source"] != row["source"] or helper["key"] not in row["links"]:
                     continue
             elif match := re.fullmatch(r"HLP_GETNPC\((\w+)\)", actor):
                 actor = match[1]
-            npc = rows.get("script:" + actor)
-            if (not npc or npc["kind"] != "npc" or npc["key"] not in row["links"]
+            npc = rows.get(speaker if current else "script:" + actor)
+            if (not npc or npc["kind"] != "npc" or (not current and npc["key"] not in row["links"])
                     or npc["source"] != row["source"] or not re.fullmatch(r'"\w+"', name)):
                 continue
             ids = [e for e in npc["data"].get("events", []) if e.get("target") == "C_NPC.ID"]
@@ -404,16 +438,20 @@ def routine_exchanges(rows):
                 continue
             target = "script:RTN_" + name[1:-1] + "_" + ids[0]["value"]
             if target in rows and rows[target]["kind"] == "routine" and rows[target]["source"] == row["source"]:
-                yield key, target
+                yield key, target, npc["key"] if current else None
 
 
 def binding_summary(rows, losses):
     """Count absent requests, keeping static startup calls separate from runtime reachability."""
     startup = called_scripts(rows, ("script:STARTUP_" + key[len("world:"):-4] for key, row in rows.items()
                                     if row["kind"] == "world" and key.startswith("world:") and key.endswith(".ZEN")))
-    dialogue = called_scripts(rows, dialogue_handlers(rows), choices=True)
+    handlers, speakers = dialogue_callbacks(rows)
+    dialogue = called_scripts(rows, handlers, choices=True)
     exchanges = {}
-    for caller, routine in routine_exchanges(rows):
+    speaker_changes = []
+    for caller, routine, speaker in routine_exchanges(rows, speakers):
+        if speaker:
+            speaker_changes.append((speaker, routine))
         exchanges.setdefault(routine, set()).add(caller)
 
     # Only direct assignments and literal spawns are evidence here. Symbol
@@ -467,6 +505,10 @@ def binding_summary(rows, losses):
     summary = counts(groups)
     if routines:
         summary["routine"]["byAssignment"] = counts(routines)
+    if speaker_changes:
+        summary["speakerExchanges"] = dict(calls=len(speaker_changes),
+                                           actors=len({actor for actor, _ in speaker_changes}),
+                                           routines=len({routine for _, routine in speaker_changes}))
     if switches:
         summary["routine"]["byExchange"] = counts(switches)
     return summary

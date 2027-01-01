@@ -582,3 +582,29 @@ reviewed correction. Of 54 non-routine requests, two have reviewed fixes,
 51 occur in one test-level helper and one in another function outside
 the startup graph. These are static counts. Indirect invocations, including
 changes addressed to the current speaker, remain unverified in the client.
+
+### Current speaker and original saves (1 January 2027)
+
+On the 119,666-record Classic catalog, 113 direct routine changes name the
+current actor. The [offline check](../../../docs/asset-migration-converter.md#gothic-i-coverage-audit)
+matched 95 calls in response handlers and 16 in explicit choices to 34
+speakers and 81 distinct routines. Two calls in a shared helper lack a
+direct dialogue owner. None of the matched routines accounts for a missing
+waypoint request. Keep all seven reviewed corrections unchanged.
+
+Read ten distinct world saves from one unmodified Classic session. Match
+the actor by instance symbol, then compare the saved current routine with
+both the initial assignment and the dialogue targets. For each match, check
+the saved script waypoint against the target routine's activity arguments.
+
+| Per save | Actors |
+| --- | ---: |
+| Unique instance in the saved world | 25 |
+| No unique match in this world | 9 |
+| Current routine matches a dialogue target and contains the saved waypoint | 11 |
+| Of those, also matches the initial assignment | 10 |
+| Of those, differs from the initial assignment | 1 |
+
+The same actor held the noninitial routine throughout the ten snapshots.
+These observations confirm saved assignments. They cannot establish which
+call ran or when the change occurred. No new game session was required.

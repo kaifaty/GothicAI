@@ -284,9 +284,20 @@ exchanges and the Classic helper that forwards both arguments.
 Each matching request counts once, with `worldStartup` taking precedence over
 `dialogue`, then `other`. The dialogue graph starts at information handlers
 and follows direct calls and explicit response choices. It includes guarded
-calls without evaluating their conditions. The checker cannot resolve dynamic
-actors such as the current speaker or computed names. Neither a static path
-nor its absence proves what the client executes.
+calls without evaluating their conditions.
+
+For a direct exchange on `SELF`, the checker uses the NPC assigned to the
+dialogue. A choice belongs to the dialogue named by the first argument of
+its registration. Both bindings use linked symbol indices in the same program.
+Only the NPC's own ID supplies the final part of the routine name. Conflicting
+owners, conditional speaker assignments and a preceding write to `SELF`
+prevent attribution. Ordinary helper calls do not inherit speaker identity.
+Computed names remain unresolved.
+
+`missingBindings.speakerExchanges` counts matched calls, distinct actors and
+distinct target routines, including routines with valid destinations. The
+optional group describes static coverage. Neither a static path nor its
+absence proves what the client executes.
 
 Routine changes, inheritance and indirect spawns can affect runtime use.
 `outsideStartupGraph` does not prove that code is unused.
