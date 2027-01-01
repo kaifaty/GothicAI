@@ -878,6 +878,7 @@ void RpgStoryProgramRunner::initFromCatalog(StockStoryPrograms::Catalog programC
   indexDialogs();
   syncAmbientFromRegistry();
   loaded = true;
+  ++catalogRev;
   syncRegistryPatches();
   }
 

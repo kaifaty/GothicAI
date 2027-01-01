@@ -15,6 +15,7 @@
 #include "modkit/rpg_story_programs.h"
 #include "resources.h"
 #include "sound/soundfx.h"
+#include "utils/ascii.h"
 #include "utils/hotpath.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
@@ -22,6 +23,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -770,6 +772,414 @@ void testInvokeStateZeroAllocAndParity(GameSession& session, modkit::ModGameRule
   CHECK(rules.invokeState(actor, hero, nullptr, ScriptFn(kStockTalkLoop)) == 0); // now ZS_DEAD_LOOP
   }
 
+void testPerceptionAndFunctionLookupZeroAlloc(GameSession& session, modkit::ModGameRules& rules) {
+  auto* world = session.world();
+  CHECK(world != nullptr);
+  if(world == nullptr)
+    return;
+  Npc* actor = world->findNpcByInstance(world->rules().findSymbolIndex("GUARD"));
+  if(actor == nullptr)
+    actor = world->player();
+  CHECK(actor != nullptr);
+  if(actor == nullptr)
+    return;
+
+  auto toMixedCase = [](std::string_view sv) {
+    std::string out(sv);
+    for(size_t i = 0; i < out.size(); ++i)
+      out[i] = (i % 2u == 0u) ? GothicText::asciiLower(out[i]) : GothicText::asciiUpper(out[i]);
+    return out;
+    };
+
+  // 1. Exhaustive O(1) perception lookup parity (49 built-ins + 2 aliases + negatives + >128 B).
+  constexpr size_t kPercCount = size_t(modkit::RpgPerceptionRuntime::PerceptionFn::Count);
+  std::vector<std::string> mixedPercNames;
+  mixedPercNames.reserve(kPercCount + 2u);
+  for(size_t i = 0; i < kPercCount; ++i) {
+    const auto pfn = static_cast<modkit::RpgPerceptionRuntime::PerceptionFn>(i);
+    const std::string_view nm = modkit::RpgPerceptionRuntime::functionName(pfn);
+    CHECK(!nm.empty());
+    mixedPercNames.push_back(toMixedCase(nm));
+    }
+  mixedPercNames.push_back(toMixedCase("B_MM_ASSESSQUIETSOUND"));
+  mixedPercNames.push_back(toMixedCase("B_MM_ASSESSTALK"));
+  const std::string longUnknown(160u, 'X');
+
+  {
+    uint64_t allocs = 0, bytes = 0;
+    {
+      ScopedAllocCounter counter(allocs, bytes);
+      for(size_t i = 0; i < kPercCount; ++i) {
+        const auto pfn = static_cast<modkit::RpgPerceptionRuntime::PerceptionFn>(i);
+        const std::string_view nm = modkit::RpgPerceptionRuntime::functionName(pfn);
+        const ScriptFn expected(modkit::RpgPerceptionRuntime::PerceptionFnIdBase + i);
+        CHECK(modkit::RpgPerceptionRuntime::findFunction(nm) == expected);
+        CHECK(modkit::RpgPerceptionRuntime::findFunction(mixedPercNames[i]) == expected);
+        CHECK(modkit::RpgPerceptionRuntime::resolveFunction(nm) == pfn);
+        CHECK(modkit::RpgPerceptionRuntime::resolveFunction(mixedPercNames[i]) == pfn);
+        }
+      CHECK(modkit::RpgPerceptionRuntime::resolveFunction(mixedPercNames[kPercCount]) ==
+            modkit::RpgPerceptionRuntime::PerceptionFn::MmAssessQuietSound);
+      CHECK(modkit::RpgPerceptionRuntime::resolveFunction(mixedPercNames[kPercCount + 1u]) ==
+            modkit::RpgPerceptionRuntime::PerceptionFn::MmAssessTalk);
+      CHECK(!modkit::RpgPerceptionRuntime::findFunction("B_MM_ASSESSQUIETSOUND").isValid());
+      CHECK(!modkit::RpgPerceptionRuntime::findFunction("B_MM_ASSESSTALK").isValid());
+      CHECK(!modkit::RpgPerceptionRuntime::findFunction("").isValid());
+      CHECK(!modkit::RpgPerceptionRuntime::findFunction("B_UNKNOWN_PERCEPTION").isValid());
+      CHECK(!modkit::RpgPerceptionRuntime::findFunction(longUnknown).isValid());
+      CHECK(modkit::RpgPerceptionRuntime::resolveFunction(longUnknown) ==
+            modkit::RpgPerceptionRuntime::PerceptionFn::Invalid);
+    }
+    (void)bytes;
+    if(kCanCountAllocs)
+      CHECK(allocs == 0u);
+  }
+
+  // 2. Exhaustive O(1) combat FSM phase lookup parity (all 34 states x 3 phases + negatives + >128 B).
+  constexpr size_t kCombatCount = size_t(modkit::RpgCombatFsmRuntime::StateKind::Count);
+  std::vector<std::string> mixedCombatNames;
+  mixedCombatNames.reserve(kCombatCount * 3u);
+  for(size_t i = 0; i < kCombatCount; ++i) {
+    const auto kind = static_cast<modkit::RpgCombatFsmRuntime::StateKind>(i);
+    const std::string_view base = modkit::RpgCombatFsmRuntime::stateName(kind);
+    CHECK(!base.empty());
+    mixedCombatNames.push_back(toMixedCase(base));
+    mixedCombatNames.push_back(toMixedCase(std::string(base) + "_LOOP"));
+    mixedCombatNames.push_back(toMixedCase(std::string(base) + "_END"));
+    }
+  {
+    uint64_t allocs = 0, bytes = 0;
+    {
+      ScopedAllocCounter counter(allocs, bytes);
+      for(size_t i = 0; i < kCombatCount; ++i) {
+        for(size_t ph = 0; ph < 3u; ++ph) {
+          const ScriptFn expected(modkit::RpgCombatFsmRuntime::CombatStateIdBase + i * 3u + ph);
+          CHECK(modkit::RpgCombatFsmRuntime::findFunction(mixedCombatNames[i * 3u + ph]) == expected);
+          }
+        }
+      CHECK(!modkit::RpgCombatFsmRuntime::findFunction("").isValid());
+      CHECK(!modkit::RpgCombatFsmRuntime::findFunction("_LOOP").isValid());
+      CHECK(!modkit::RpgCombatFsmRuntime::findFunction("_END").isValid());
+      CHECK(!modkit::RpgCombatFsmRuntime::findFunction("B_ASSESSPLAYER").isValid());
+      CHECK(!modkit::RpgCombatFsmRuntime::findFunction(longUnknown).isValid());
+    }
+    (void)bytes;
+    if(kCanCountAllocs)
+      CHECK(allocs == 0u);
+  }
+
+  // 3. RpgRoutineRuntime transparent zero-alloc lookup parity (hits, shorthands, suffixes, misses, >128 B).
+  const auto& rt = rules.routineRuntime();
+  const ScriptFn fnStandInit = rt.findStateInit("ZS_STAND_WP");
+  const ScriptFn fnStandLoop = rt.findPhaseFunction("ZS_STAND_WP_LOOP");
+  const ScriptFn fnStandEnd  = rt.findPhaseFunction("ZS_STAND_WP_END");
+  const ScriptFn fnSleepInit = rt.findStateInit("ZS_SLEEP");
+  const ScriptFn fnRoamInit  = rt.findStateInit("ZS_MM_RTN_ROAM");
+  CHECK(fnStandInit.isValid() && fnStandLoop.isValid() && fnStandEnd.isValid());
+  CHECK(fnSleepInit.isValid() && fnRoamInit.isValid());
+  {
+    uint64_t allocs = 0, bytes = 0;
+    {
+      ScopedAllocCounter counter(allocs, bytes);
+      for(int rep = 0; rep < 32; ++rep) {
+        CHECK(rt.findPhaseFunction("zs_stand_wp") == fnStandInit);
+        CHECK(rt.findPhaseFunction("base_gothic:zs_stand_wp") == fnStandInit);
+        CHECK(rt.findPhaseFunction("Zs_StAnD_Wp_LoOp") == fnStandLoop);
+        CHECK(rt.findPhaseFunction("base_gothic:zs_stand_wp_end") == fnStandEnd);
+        CHECK(rt.findStateInit("stand") == fnStandInit);
+        CHECK(rt.findStateInit("IDLE") == fnStandInit);
+        CHECK(rt.findStateInit("stand_wp") == fnStandInit);
+        CHECK(rt.findStateInit("sleep") == fnSleepInit);
+        CHECK(rt.findStateInit("roam") == fnRoamInit);
+        CHECK(!rt.findPhaseFunction("B_ASSESSPLAYER").isValid());
+        CHECK(!rt.findPhaseFunction("B_ASSESSPORTALCOLLISION").isValid());
+        CHECK(!rt.findRoutineId("RTN_NONEXISTENT_999").isValid());
+        CHECK(rt.schemeToBodystate("bench") == BS_SIT);
+        CHECK(rt.schemeToBodystate("BedHigh") == BS_LIE);
+        CHECK(rt.schemeToBodystate("ladder") == BS_CLIMB);
+        CHECK(rt.schemeToBodystate("UNKNOWN_SCHEME") == BS_MOBINTERACT_INTERRUPT);
+        }
+    }
+    (void)bytes;
+    if(kCanCountAllocs)
+      CHECK(allocs == 0u);
+  }
+  // >128 B stack-fold fallback still behaves cleanly without crashing.
+  CHECK(!rt.findPhaseFunction(longUnknown).isValid());
+  CHECK(rt.schemeToBodystate(longUnknown) == BS_MOBINTERACT_INTERRUPT);
+
+  // 4. Cached PerceptionFnTable exact precedence + auto-invalidation on direct initFromCatalog (even without syncStockRoutineIds).
+  auto verifyTableMatchesFindFunction = [&]() {
+    const auto& tbl = rules.perceptionFnTable();
+    for(size_t i = 0; i < kPercCount; ++i) {
+      const auto pfn = static_cast<modkit::RpgPerceptionRuntime::PerceptionFn>(i);
+      const std::string_view nm = modkit::RpgPerceptionRuntime::functionName(pfn);
+      ScriptFn expected = rules.findFunction(nm);
+      if(!expected.isValid())
+        expected = ScriptFn(modkit::RpgPerceptionRuntime::PerceptionFnIdBase + i);
+      CHECK(tbl[i] == expected);
+      }
+    };
+  verifyTableMatchesFindFunction();
+
+  // Direct catalog reload without calling syncStockRoutineIds() must refresh cachedPerceptionFns via catalogRevision(),
+  // install the updated B_ASSESSENEMY callback into the real NPC perception slot (cold + warm paths), and still allow
+  // story overrides for aliases like B_MM_ASSESSQUIETSOUND without canonicalizing them away.
+  constexpr uint32_t kOverrideAssessPlayer = 810001u;
+  constexpr uint32_t kOverrideAssessEnemy  = 810002u;
+  constexpr uint32_t kOverrideMmQuiet      = 810003u;
+  {
+    NativeBaseCatalog::Selection catalog;
+    catalog.directorFirstId = 900000u;
+    NativeBaseCatalog::State s1;
+    s1.id   = kOverrideAssessPlayer;
+    s1.name = "B_ASSESSPLAYER";
+    NativeBaseCatalog::State s2;
+    s2.id   = kOverrideAssessEnemy;
+    s2.name = "B_ASSESSENEMY";
+    NativeBaseCatalog::State s3;
+    s3.id   = kOverrideMmQuiet;
+    s3.name = "B_MM_ASSESSQUIETSOUND";
+    catalog.states.push_back(std::move(s1));
+    catalog.states.push_back(std::move(s2));
+    catalog.states.push_back(std::move(s3));
+    rules.ensureStoryPrograms().initFromCatalog({}, std::move(catalog));
+  }
+  // Cold path right after direct reload (no syncStockRoutineIds() called): applyPreset refreshes cache & installs real slot.
+  modkit::RpgPerceptionRuntime::applyPreset(*world, *actor, modkit::PerceptionPreset::Clear);
+  modkit::RpgPerceptionRuntime::applyPreset(*world, *actor, modkit::PerceptionPreset::Normal, nullptr);
+  const uint32_t tblColdDirect = actor->perceptionTableIdForContract();
+  CHECK(tblColdDirect != 0u);
+  // Prove the real PERC_ASSESSENEMY slot on `actor` equals kOverrideAssessEnemy (setting same ID is a no-op, different ID changes table).
+  actor->setPerceptionEnable(PERC_ASSESSENEMY, kOverrideAssessEnemy);
+  CHECK(actor->perceptionTableIdForContract() == tblColdDirect);
+  actor->setPerceptionEnable(PERC_ASSESSENEMY, kOverrideAssessEnemy + 1u);
+  CHECK(actor->perceptionTableIdForContract() != tblColdDirect);
+  actor->setPerceptionEnable(PERC_ASSESSENEMY, kOverrideAssessEnemy);
+  CHECK(actor->perceptionTableIdForContract() == tblColdDirect);
+  // Warm path after direct reload: exact Clear (from tblColdDirect) -> Normal transition must be 0-alloc & 0 HotPath::slow.
+  modkit::RpgPerceptionRuntime::applyPreset(*world, *actor, modkit::PerceptionPreset::Clear);
+  modkit::RpgPerceptionRuntime::applyPreset(*world, *actor, modkit::PerceptionPreset::Normal, nullptr);
+  CHECK(actor->perceptionTableIdForContract() == tblColdDirect);
+  HotPath::resetCount();
+  {
+    HotPath::Scope hot;
+    uint64_t warmDirectAllocs = 0, warmDirectBytes = 0;
+    {
+      ScopedAllocCounter counter(warmDirectAllocs, warmDirectBytes);
+      for(int rep = 0; rep < 8; ++rep) {
+        modkit::RpgPerceptionRuntime::applyPreset(*world, *actor, modkit::PerceptionPreset::Clear);
+        modkit::RpgPerceptionRuntime::applyPreset(*world, *actor, modkit::PerceptionPreset::Normal, nullptr);
+        }
+    }
+    (void)warmDirectBytes;
+    CHECK(actor->perceptionTableIdForContract() == tblColdDirect);
+    if(kCanCountAllocs)
+      CHECK(warmDirectAllocs == 0u);
+    CHECK(HotPath::slowCount() == 0);
+  }
+  HotPath::resetCount();
+  // Alias story override check: enablePerceptionByName must resolve story override for B_MM_ASSESSQUIETSOUND.
+  modkit::RpgPerceptionRuntime::applyPreset(*world, *actor, modkit::PerceptionPreset::Clear);
+  modkit::RpgPerceptionRuntime::enablePerceptionByName(*world, *actor, PERC_ASSESSQUIETSOUND, "B_MM_ASSESSQUIETSOUND");
+  const uint32_t tblAlias = actor->perceptionTableIdForContract();
+  CHECK(tblAlias != 0u);
+  actor->setPerceptionEnable(PERC_ASSESSQUIETSOUND, kOverrideMmQuiet);
+  CHECK(actor->perceptionTableIdForContract() == tblAlias);
+  actor->setPerceptionEnable(PERC_ASSESSQUIETSOUND, kOverrideMmQuiet + 1u);
+  CHECK(actor->perceptionTableIdForContract() != tblAlias);
+  CHECK(rules.perceptionFnTable()[size_t(modkit::RpgPerceptionRuntime::PerceptionFn::AssessPlayer)] ==
+        ScriptFn(kOverrideAssessPlayer));
+  CHECK(rules.perceptionFnTable()[size_t(modkit::RpgPerceptionRuntime::PerceptionFn::AssessEnemy)] ==
+        ScriptFn(kOverrideAssessEnemy));
+  verifyTableMatchesFindFunction();
+
+  // Reload with swapped IDs and verify applyPreset installs the updated perception table.
+  modkit::RpgPerceptionRuntime::applyPreset(*world, *actor, modkit::PerceptionPreset::Clear);
+  modkit::RpgPerceptionRuntime::applyPreset(*world, *actor, modkit::PerceptionPreset::Normal, nullptr);
+  const uint32_t tblBeforeSwap = actor->perceptionTableIdForContract();
+  {
+    NativeBaseCatalog::Selection catalog;
+    catalog.directorFirstId = 900000u;
+    NativeBaseCatalog::State s1;
+    s1.id   = kOverrideAssessEnemy;
+    s1.name = "B_ASSESSPLAYER";
+    NativeBaseCatalog::State s2;
+    s2.id   = kOverrideAssessPlayer;
+    s2.name = "B_ASSESSENEMY";
+    catalog.states.push_back(std::move(s1));
+    catalog.states.push_back(std::move(s2));
+    rules.ensureStoryPrograms().initFromCatalog({}, std::move(catalog));
+    rules.syncStockRoutineIds();
+  }
+  verifyTableMatchesFindFunction();
+  modkit::RpgPerceptionRuntime::applyPreset(*world, *actor, modkit::PerceptionPreset::Clear);
+  modkit::RpgPerceptionRuntime::applyPreset(*world, *actor, modkit::PerceptionPreset::Normal, nullptr);
+  const uint32_t tblAfterSwap = actor->perceptionTableIdForContract();
+  CHECK(tblAfterSwap != tblBeforeSwap);
+  actor->setPerceptionEnable(PERC_ASSESSENEMY, kOverrideAssessPlayer);
+  CHECK(actor->perceptionTableIdForContract() == tblAfterSwap);
+
+  // 5. Warm applyPreset (all 7 presets) + applyPresetByName + enablePerceptionByName: 0 allocs & 0 HotPath::slow.
+  modkit::RulesDef customRules;
+  customRules.perceptionRanges["active_max"] = 3000;
+  constexpr modkit::PerceptionPreset kAllPresets[] = {
+    modkit::PerceptionPreset::Normal,
+    modkit::PerceptionPreset::Minimal,
+    modkit::PerceptionPreset::MonsterRtn,
+    modkit::PerceptionPreset::Sleep,
+    modkit::PerceptionPreset::Combat,
+    modkit::PerceptionPreset::WatchFight,
+    modkit::PerceptionPreset::Clear,
+    };
+  auto runPresetCycle = [&]() {
+    for(const auto p : kAllPresets)
+      modkit::RpgPerceptionRuntime::applyPreset(*world, *actor, p, &customRules);
+    modkit::RpgPerceptionRuntime::applyPresetByName(*world, *actor, "PERCEPTION_SET_NORMAL", &customRules,
+                                                    false, &rules.perceptionFnTable());
+    modkit::RpgPerceptionRuntime::applyPresetByName(*world, *actor, "PERCEPTION_SET_COMBAT", &customRules);
+    modkit::RpgPerceptionRuntime::enablePerceptionByName(*world, *actor, PERC_ASSESSMAGIC, "B_ASSESSMAGIC");
+    };
+  // Warm the exact same preset transition cycle twice so every intermediate interned table is already populated.
+  runPresetCycle();
+  runPresetCycle();
+
+  HotPath::resetCount();
+  {
+    HotPath::Scope hot;
+    uint64_t allocs = 0, bytes = 0;
+    {
+      ScopedAllocCounter counter(allocs, bytes);
+      for(int rep = 0; rep < 16; ++rep)
+        runPresetCycle();
+    }
+    (void)bytes;
+    if(kCanCountAllocs && allocs != 0u) {
+      std::fprintf(stderr, "FAIL: applyPreset hot path allocated %llu times (%llu bytes)\n",
+                   static_cast<unsigned long long>(allocs),
+                   static_cast<unsigned long long>(bytes));
+      ++failures;
+      }
+    CHECK(HotPath::slowCount() == 0);
+  }
+  HotPath::resetCount();
+
+  // 6. Paired A/B/B/A microbenchmark comparing the current string-cascade path (15 x rules.findFunction + 3 Combat)
+  // vs the cached PerceptionFnTable path across a realistic Clear -> Normal -> Combat -> Clear transition cycle.
+  // Note: stringCascade already benefits from transparent RpgRoutineRuntime & O(1) static lookup tables (not pre-PR checkout).
+  static constexpr std::pair<PercType, std::string_view> kNormalRows[] = {
+    {PERC_ASSESSPLAYER,     "B_ASSESSPLAYER"},
+    {PERC_ASSESSENEMY,      "B_ASSESSENEMY"},
+    {PERC_ASSESSMAGIC,      "B_ASSESSMAGIC"},
+    {PERC_ASSESSDAMAGE,     "B_ASSESSDAMAGE"},
+    {PERC_ASSESSMURDER,     "B_ASSESSMURDER"},
+    {PERC_ASSESSTHEFT,      "B_ASSESSTHEFT"},
+    {PERC_ASSESSUSEMOB,     "B_ASSESSUSEMOB"},
+    {PERC_ASSESSENTERROOM,  "B_ASSESSPORTALCOLLISION"},
+    {PERC_ASSESSTHREAT,     "B_ASSESSTHREAT"},
+    {PERC_DRAWWEAPON,       "B_ASSESSDRAWWEAPON"},
+    {PERC_ASSESSFIGHTSOUND, "B_ASSESSFIGHTSOUND"},
+    {PERC_ASSESSQUIETSOUND, "B_ASSESSQUIETSOUND"},
+    {PERC_ASSESSWARN,       "B_ASSESSWARN"},
+    {PERC_ASSESSTALK,       "B_ASSESSTALK"},
+    {PERC_MOVEMOB,          "B_MOVEMOB"},
+    };
+  static constexpr std::pair<PercType, std::string_view> kCombatRows[] = {
+    {PERC_ASSESSDAMAGE, "B_ASSESSDAMAGE"},
+    {PERC_ASSESSMAGIC,  "B_ASSESSMAGIC"},
+    {PERC_ASSESSMURDER, "B_ASSESSMURDER"},
+    };
+  auto stringCascadeTransition = [&]() {
+    modkit::RpgPerceptionRuntime::clearPerceptions(*actor);
+    actor->setSenses(int32_t(SensesBit::SENSE_SEE | SensesBit::SENSE_HEAR));
+    actor->setSensesRange(3000);
+    actor->setPerceptionTime(1000);
+    for(const auto& [perc, fnName] : kNormalRows) {
+      ScriptFn fn = world->rules().findFunction(fnName);
+      if(!fn.isValid())
+        fn = modkit::RpgPerceptionRuntime::findFunction(fnName);
+      if(fn.isValid())
+        actor->setPerceptionEnable(perc, fn.ptr);
+      }
+    actor->setPerceptionTime(1000);
+    for(const auto& [perc, fnName] : kCombatRows) {
+      ScriptFn fn = world->rules().findFunction(fnName);
+      if(!fn.isValid())
+        fn = modkit::RpgPerceptionRuntime::findFunction(fnName);
+      if(fn.isValid())
+        actor->setPerceptionEnable(perc, fn.ptr);
+      }
+    };
+  auto enumCacheTransition = [&]() {
+    modkit::RpgPerceptionRuntime::applyPreset(*world, *actor, modkit::PerceptionPreset::Clear);
+    modkit::RpgPerceptionRuntime::applyPreset(*world, *actor, modkit::PerceptionPreset::Normal, &customRules,
+                                              false, &rules.perceptionFnTable());
+    modkit::RpgPerceptionRuntime::applyPreset(*world, *actor, modkit::PerceptionPreset::Combat, &customRules,
+                                              false, &rules.perceptionFnTable());
+    };
+
+  // Warm exact transition cycle on both arms and verify bit-identical final perception table.
+  stringCascadeTransition();
+  const uint32_t cascadeTableId = actor->perceptionTableIdForContract();
+  enumCacheTransition();
+  CHECK(actor->perceptionTableIdForContract() == cascadeTableId);
+  stringCascadeTransition();
+  enumCacheTransition();
+
+  constexpr size_t BenchIters = 500;
+  constexpr size_t Batch      = 10;
+  uint64_t cascadeAllocs = 0, cascadeBytes = 0;
+  uint64_t cacheAllocs   = 0, cacheBytes   = 0;
+  {
+    ScopedAllocCounter counter(cascadeAllocs, cascadeBytes);
+    for(size_t i = 0; i < BenchIters; ++i)
+      stringCascadeTransition();
+  }
+  {
+    ScopedAllocCounter counter(cacheAllocs, cacheBytes);
+    for(size_t i = 0; i < BenchIters; ++i)
+      enumCacheTransition();
+  }
+  if(kCanCountAllocs)
+    CHECK(cacheAllocs == 0u);
+
+  std::vector<double> cascadeUs, cacheUs;
+  cascadeUs.reserve((BenchIters / Batch) * 2u);
+  cacheUs.reserve((BenchIters / Batch) * 2u);
+  auto benchArm = [&](auto&& fn, std::vector<double>& out) {
+    for(size_t i = 0; i < BenchIters; i += Batch) {
+      const auto t0 = std::chrono::steady_clock::now();
+      for(size_t k = 0; k < Batch; ++k)
+        fn();
+      const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / double(Batch);
+      out.push_back(us);
+      }
+    };
+  benchArm(stringCascadeTransition, cascadeUs);
+  benchArm(enumCacheTransition,     cacheUs);
+  benchArm(enumCacheTransition,     cacheUs);
+  benchArm(stringCascadeTransition, cascadeUs);
+
+  auto pct = [](std::vector<double> v, double p) {
+    if(v.empty())
+      return 0.0;
+    std::sort(v.begin(), v.end());
+    const size_t idx = std::min(v.size() - 1u, size_t(p * double(v.size() - 1u) + 0.5));
+    return v[idx];
+    };
+  std::printf("bench[applyPreset_transition_stringCascade_vs_enumCache] iters=%zu "
+              "string_cascade_allocs=%llu enum_cache_allocs=%llu "
+              "string_cascade_p50_us=%.3f string_cascade_p95_us=%.3f string_cascade_p99_us=%.3f "
+              "enum_cache_p50_us=%.3f enum_cache_p95_us=%.3f enum_cache_p99_us=%.3f\n",
+              BenchIters,
+              static_cast<unsigned long long>(cascadeAllocs),
+              static_cast<unsigned long long>(cacheAllocs),
+              pct(cascadeUs, 0.50), pct(cascadeUs, 0.95), pct(cascadeUs, 0.99),
+              pct(cacheUs, 0.50),   pct(cacheUs, 0.95),   pct(cacheUs, 0.99));
+  (void)cascadeBytes;
+  (void)cacheBytes;
+  }
+
 void testSoundCacheHotPathAndZeroAlloc(Gothic& gothic) {
   // #2715: SoundFx::selectSample(), Gothic::prepareSoundFx/loadSoundFx/loadSoundWavFx/emitGlobalSoundWav,
   // and SoundFx::Cache::load must perform 0 getenv calls and 0 heap allocations on cache hits.
@@ -845,6 +1255,7 @@ int main() {
     testGuard(*rules);
     testNpcFrames(*session, *rules);
     testInvokeStateZeroAllocAndParity(*session, *rules);
+    testPerceptionAndFunctionLookupZeroAlloc(*session, *rules);
     testSoundCacheHotPathAndZeroAlloc(*app.gothic);
     }
   catch(const std::exception& e) {
