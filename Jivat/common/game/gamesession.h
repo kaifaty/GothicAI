@@ -109,6 +109,8 @@ class GameSession final {
     void         setTime(gtime t);
     bool         tick(uint64_t dt);
     uint32_t     bindInput(PlayerId id, uint32_t participant = 0, uint32_t party = 0);
+    // Persistent ownership includes disconnected players, independent of input routes.
+    std::map<uint32_t,modkit::EntityId> participantActors() const;
     uint32_t     reconnectInput(PlayerId slot, uint32_t participant, std::optional<uint32_t> party = {});
     // The host chooses the event and authorized object. Only payload values may come from a client.
     bool         dispatchModEvent(uint32_t source, modkit::EntityId object, const modkit::ModEvent& event,

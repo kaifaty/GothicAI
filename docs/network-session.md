@@ -86,6 +86,70 @@ movement input, campaign selection, or saved-world browser. Re-entry
 works during the host's session. There is no live host handover.
 Closing the transport alone does not certify that a save was committed.
 
+### Dedicated server
+
+Enable `JIVAT_ENABLE_NETWORK=ON` and build only `jivat-server`. The
+[server entry point](../Jivat/network/servermain.cpp) has no dependency
+on the example game builder. Supply a prepared standalone package with
+`mod.json` and world chunks separately. Run from a checkout with the
+engine resources. Keep saves and logs outside the package. Its relative
+file names and contents must match the clients' package fingerprint.
+
+```text
+jivat-server PACKAGE NEW_SAVE IPv4:PORT [--resume OLD_SAVE]
+```
+
+Choose a reachable LAN address and a free UDP port. The same endpoint
+is used for listening and invitations. Use a supervisor with private
+stdin and stdout pipes. Keep stdin open and continuously drain stdout.
+The [shared runtime](../Jivat/network/coopruntime.cpp) runs the same
+simulation and transport as the launcher host with four remote places
+and no local player. The clock keeps advancing after the last departure.
+Omit the executable to disable this entry point.
+
+#### Access and diagnostics
+
+- Parse lines starting with `COOP ` as JSON on stdout. Wait for
+  `state=hosting` and send `INVITE 1 1` followed by a newline for
+  character 1 and request 1. Use a new positive request number each
+  time. Match the reply by `request`. Send its one-minute invitation
+  and address privately to the intended player. Whoever holds the
+  invitation can claim the character. A fresh code does not revoke
+  an outstanding one. Invite character 2 with `INVITE 2 2`.
+- Players join through the launcher. Each server roster reports
+  `seconds`, participant `id`, stable `body` as a decimal string and
+  `online`. Reconnecting during regional transit waits for the same
+  body. If the guest times out, retry after arrival with a new code.
+- Record stderr for startup errors, simulation time, roster changes
+  and save outcomes. The roster and online masks use bit zero for
+  character 1 through bit three for character 4. Never log stdout
+  because it contains invitations. A startup failure exits nonzero.
+  Check the package manifest, save compatibility and the UDP endpoint
+  before restarting.
+
+#### Stop and recovery
+
+1. Choose an unused output path in a writable directory. Send `LEAVE`
+   and wait for `closed` with reason `saved` and a successful exit.
+   After `save_failed`, keep the pipes open, correct the filesystem
+   problem or wait for a pending region transfer, then retry. EOF
+   requests a final save without a retry opportunity.
+2. Keep the last successfully published save together with its companion
+   regional data. Pass that save as `--resume OLD_SAVE` and select a
+   different, unused `NEW_SAVE`. The server validates the save header,
+   package requirements and participant bodies. It restores ownership
+   and world time with every player offline. Issue fresh invitations
+   after the restart. Existing output files are rejected.
+3. After an abrupt termination, recover from the last successful save.
+   Changes since that save can be lost. There is no live host migration.
+
+To check continuity, connect two guests, disconnect both, observe
+increasing world time and invite them again. Compare body IDs before
+and after. Stop and resume in a new process and reconnect in reverse
+order. Repeat with the launcher host, excluding its own character
+from the guest list. Check the original save stays unchanged and an
+incompatible package is rejected.
+
 ### Joining a private game
 
 On a LAN, use the host's reachable IPv4 address and UDP port. The host
@@ -329,3 +393,7 @@ M8 (#2799) checks shared pickup, private replies and trade retries over UDP.
 M13a (#2806) distinguishes terminal guest outcomes locally. The two-bit admission decision stays unchanged.
 
 M13a (#2806) connects the launcher to a private Meadow session, rebinds players and publishes the host save before shutdown.
+
+M13b (#2807) separates the dedicated entry point and permits a world with no local participant.
+
+M13b (#2807) restores the saved participant registry and world clock, reports stable body IDs and waits for returning actors during regional transfers.

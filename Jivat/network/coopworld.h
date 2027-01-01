@@ -9,8 +9,10 @@ namespace Jivat::Network {
 // One headless game per host process. Keep all calls on the simulation thread.
 class CoopWorld final {
   public:
-    explicit CoopWorld(const std::string& packageDir);
+    explicit CoopWorld(const std::string& packageDir,const std::string& resume = {});
     ~CoopWorld();
+    uint8_t known() const;
+    uint64_t bodyId(uint32_t id) const;
     bool join(uint32_t id);
     void leave(uint32_t id);
     void tick(uint64_t ms);

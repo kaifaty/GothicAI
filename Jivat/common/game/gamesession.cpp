@@ -1126,6 +1126,13 @@ uint32_t GameSession::bindInput(PlayerId id, uint32_t participant, uint32_t part
   return source;
   }
 
+std::map<uint32_t,modkit::EntityId> GameSession::participantActors() const {
+  std::map<uint32_t,modkit::EntityId> result;
+  for(const auto& [id,member]:participantBodies)
+    result.emplace(id,member.body);
+  return result;
+  }
+
 uint32_t GameSession::reconnectInput(PlayerId slot, uint32_t participant, std::optional<uint32_t> party) {
   const auto prior = participantBodies.find(participant);
   if(!wrld || !nextSource || prior==participantBodies.end() || wrld->player(slot))
