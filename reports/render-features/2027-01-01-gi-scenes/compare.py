@@ -42,7 +42,7 @@ def compare(gi, pt, out):
         raise ValueError('shot names')
     with (out/'views.csv').open('w', newline='') as stream:
         writer = csv.writer(stream, lineterminator='\n')
-        writer.writerow('view aligned x y z dx dy dz time rain gi_y pt_y mean_abs stable large px py delta noise gi_linear pt_linear'.split())
+        writer.writerow('view aligned x y z dx dy dz time rain gi_y pt_y mean_abs stable large px py delta noise gi_linear pt_linear linear_noise'.split())
         for i in range(0, len(names), 2):
             for j in (i, i+1):
                 if int(a[j][0]) != j+1 or int(a[j][3]) or int(b[j][3]) != j+1:
@@ -54,6 +54,7 @@ def compare(gi, pt, out):
             images, values, linear = zip(*raw)
             g, p = np.array(values).reshape(2, 2, 22, 40)
             lg, lp = np.array(linear).reshape(2, 2, 22, 40).mean(axis=1)
+            linear_noise = abs(linear[0]-linear[1])+abs(linear[2]-linear[3])
             d = g.mean(axis=0)-p.mean(axis=0)
             noise = abs(g[0]-g[1])+abs(p[0]-p[1])
             stable = abs(d) > np.maximum(3, 3*noise)
@@ -61,7 +62,7 @@ def compare(gi, pt, out):
             writer.writerow([names[i], int(aligned), *a[i][4:10], a[i][2], a[i][-1],
                              *[round(float(k), 3) for k in (g.mean(), p.mean(), abs(d).mean())],
                              stable.sum(), (stable & (abs(d)>=10)).sum(), x*32, y*32,
-                             *[round(float(k[y, x]), 6) for k in (d, noise, lg, lp)]])
+                             *[round(float(k[y, x]), 6) for k in (d, noise, lg, lp, linear_noise)]])
             if i%8 == 0:
                 sheet = Image.new('RGB', (960, 1080))
                 crops = Image.new('RGB', (896, 640))
