@@ -346,3 +346,30 @@ and segment names as literal strings. Only one distinct printable
 segment filename occurred in this check. This supports the two catalog
 candidates but does not trace an actual file read. No fallback link
 was inferred from a string match.
+
+## Classic default resource probes (1 January 2027)
+
+Three isolated Windows copies used the same client and startup settings.
+Only the two controls changed resource availability. The original
+installation and the imported catalog were left intact.
+
+- **Reference.** Two of four requested particle effects reported that
+  they started. The first request produced a default texture warning for
+  the seventh missing texture. The second produced no additional warning.
+  The other two commands did not confirm a start. The positive control
+  reproduced the two splash warnings. The nighttime encounter reproduced
+  the missing segment warning.
+- **Without the default segment.** The client did not acquire game focus
+  during the input window. No encounter was triggered. The log cannot
+  establish whether Classic opened the candidate segment.
+- **Without the compiled default texture.** Hiding one directory entry
+  in the copied texture archive caused a fatal lookup naming the logical
+  default texture during world loading. The client exited before any
+  particle command. This confirms the global dependency. It does not trace
+  which bytes were displayed by an individual effect.
+
+The [offline log check](../../../docs/asset-migration-converter.md#classic-client-warnings)
+keeps the fatal lookup separate from substitution warnings. Across the
+reference and previous logs, all seven missing particle texture names
+now have client evidence. These probes do not establish normal gameplay
+reachability or equivalent rendering. No audit diagnostic was removed.

@@ -333,6 +333,10 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     assert observed["music"] == [dict(file="DAY.SGT", lines=[7], sources=["script:CAMP"],
         defaultCandidate=None, sites=[
             dict(script="script:CAMP", pc=26, field="C_MUSICTHEME.FILE", reported=True, scriptLinksDefault=False)])]
+    fatal = "-1- 00:04 Fatal:-1 D: Default Texture 'Base.tga' not found! .... <zTexture.cpp,#9>"
+    failed = failures(rows, bindings, [fatal.replace("zTexture", "Other"), fatal])
+    assert failed["defaultTextureFailures"] == [dict(file="BASE.TGA", line=2)]
+    assert not failed["textures"] and not observed["defaultTextureFailures"]
     with pytest.raises(ValueError, match="no supported"):
         failures(rows, losses, ["POST GUARD orb.3DS"])
 

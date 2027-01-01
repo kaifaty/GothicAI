@@ -357,6 +357,10 @@ loader diagnostics. Each group lists one-based log line numbers.
 - `textures` and `music` record explicit substitutions of a default texture or
   music segment. These four file lists retain all missing script bindings for
   the filename. A warning can have no matching source.
+- `defaultTextureFailures` records the logical filename and one-based line
+  of each fatal default texture lookup. This is separate from requests
+  that triggered substitution. It does not identify a script or prove
+  that a replacement was loaded.
 
 For texture and music warnings, `sites` also searches literal particle visual,
 trail, mark and theme file assignments, including scripts without a loss.
