@@ -724,9 +724,9 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     walk.update(path="program", links=[])
     event, other = walk["data"]["events"]
     fingerprint = hashlib.sha256(json.dumps([key, event], sort_keys=True).encode()).hexdigest()
-    monkeypatch.setitem(audit_module["ROUTINE_EDITS"], fingerprint, ("POST", "POSTS"))
+    monkeypatch.setitem(audit_module["WAYPOINT_EDITS"], fingerprint, ("POST", "POSTS"))
     rows[target] = row("waypoint", target, path="net")
-    repair = audit_module["correct_routines"]
+    repair = audit_module["correct_waypoints"]
     files = {"program", "net"}
     assert not repair(rows, missing, files)
     start = "waypoint:WORLD.ZEN/ROAD"
@@ -738,11 +738,24 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     del rows[duplicate]
     assert not repair(rows, missing, {"program"})
     assert not repair(rows, [], files)
-    assert repair(rows, missing, files) == [dict(script=key, pc=0, requested="POST", destination=target)]
+    assert repair(rows, missing, files) == [dict(script=key, pc=0, requested="POST", destination=target,
+                                                  siteHash=fingerprint)]
     assert event["args"][-1] == '"POSTS"' and other["args"][-1] == '"Post"'
     assert walk["links"] == [target] and select(rows, key) == [walk, rows[target]]
     assert not repair(rows, missing, files)
     assert failures(rows, missing, [route])["routes"][0]["sites"] == traced["routes"][0]["sites"]
+
+    spawn = rows["script:CAMP"]
+    spawn.update(path="program", links=[])
+    first, second, unrelated = spawn["data"]["events"]
+    for entry in (first, second):
+        site = hashlib.sha256(json.dumps([spawn["key"], entry], sort_keys=True).encode()).hexdigest()
+        monkeypatch.setitem(audit_module["WAYPOINT_EDITS"], site, ("POST", "POSTS"))
+    assert [edit["pc"] for edit in repair(rows, losses, files)] == [7, 9]
+    assert first["args"] == second["args"] == ["GUARD", '"POSTS"']
+    assert unrelated["args"][-1] == '"POST"'
+    assert spawn["links"] == [target] and select(rows, spawn["key"]) == [spawn, rows[target]]
+    assert failures(rows, losses, [warning])["spawns"][0]["sites"] == client["spawns"][0]["sites"]
     assert client["meshes"][0]["sites"] == [dict(script="script:SPARK", pc=23, resource="ORB.MRM")]
     assert not client["meshes"][1]["sites"]
     progressive = "-3- 00:01 Warn: 0 D: zProgMeshProto(::Load): Could not load Mesh: Cam.3DS .... <zProgMeshProto.cpp,#2>"

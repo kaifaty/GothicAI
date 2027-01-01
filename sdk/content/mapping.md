@@ -173,11 +173,12 @@ code, guarded effects and returns. Placements can carry lens flare and camera co
 The root audit supplies game, edition, language, counts, hashes and loss details. Keys only
 resolve within that audit. This index has no ready-package consumer.
 
-- Each `routineCorrections` entry in a new audit identifies the script and instruction
+- Each entry in `routineCorrections` or `spawnCorrections` identifies the script and instruction
   (`script`, `pc`), original name (`requested`) and linked waypoint key (`destination`).
-  In a routine query, the event retains `requestedWaypoint` and uses the corrected
-  literal in its last argument. The routine links to the destination once even when
-  multiple activities use it. See the [Classic audit](../../docs/asset-migration-converter.md#gothic-i-coverage-audit).
+  New entries include `siteHash`, the SHA-256 of the script key and original event.
+  Older audits verify against their original fields and set of reviewed sites.
+  In a routine or corrected startup query, the event retains `requestedWaypoint` and uses the corrected
+  literal in its last argument. The script links to each destination once. See the [Classic audit](../../docs/asset-migration-converter.md#gothic-i-coverage-audit).
 - A placement with `lensFlareIndex` also links to the flare archive. The zero-based index
   selects a matching name in `data.presets`. Each preset preserves the ordered textures,
   types and numeric parameters. An absent upper range stays absent.
