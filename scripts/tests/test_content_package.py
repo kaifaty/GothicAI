@@ -207,6 +207,13 @@ import sys
 from pathlib import Path
 sys.path.insert(0, "converters/gothic3")
 import catalog
+from routines import role_at
+
+for species, hours, expected in ((0, (5.99, 6, 19.99, 20), "SWWR"),
+                                 (5, (0, 6, 20), "SWR"), (9, (4, 5, 23), "SWS"),
+                                 (10, (3, 4, 6), "WSW"), (13, (5, 6, 20), "WSW"),
+                                 (99, (0, 12, 21), "WWW")):
+    assert "".join(role_at(species, h)[0] for h in hours) == expected
 
 root = Path("reference")
 root.mkdir()
@@ -290,9 +297,12 @@ for path in (root / "Extra.pak", root / "extra.tple", archive):
                           field(33, 25, pair + bytes(20) + pack("<16xI", 1)), sleep)
     visitor = pack("<HI??HB20s84xH2x20s6xB10xH", 83, 1, True, True, 35, 1, creator, 83, bytes(range(3, 23)), 1, 23)
     visitor += identity * 2 + bytes(123) + pack("<I", 2)
-    for block in (subclass(8), navigation):
+    visitor_names = strings + [b"Species", b"bTPropertyContainer<enum gESpecies>"]
+    npc = subclass(8, b"", field(34, 35, pack("<HI", 1, 0)))
+    for block in (npc, navigation):
         visitor += bytes(2) + block + pack("<I", 0xDEADC0DE)
     visitor += end
+    visitor = genome(visitor, visitor_names)
 
     def legacy_table(body):
         table = pack("<HBI", 1, 1, len(strings)) + b"".join(map(entry, strings))
@@ -324,7 +334,7 @@ for path in (root / "Extra.pak", root / "extra.tple", archive):
     unfinished = pack("<8sHI8sH", b"GENOMFLE", 1, 0, b"GENOMEDL", 83)
     unfinished += marker + pack("<HB2xHHIHI", 0, 1, 83, 83, 0, 30, 2)
     unfinished += field(1, 2, bytes(24)) + field(3, 4, bytes(20)) + pack("<HBff", 83, 1, 1., 1.)
-    worlds = {"valley.node": genome(node), "ridge.node": genome(visitor),
+    worlds = {"valley.node": genome(node), "ridge.node": visitor,
               "inline.node": inline, "indexed.node": legacy_table(pack("<I", 1) + static + end),
               "moving.lrentdat": b"GENOMEDL" + legacy_table(context), "loose.lrentdat": layer,
               "empty.lrentdat": pack("<8sH", b"GENOMEDL", 56), "unfinished.lrentdat": unfinished,
@@ -350,7 +360,13 @@ for path in (root / "Extra.pak", root / "extra.tple", archive):
     assert report["version"] == "synthetic" and report["reference"] is False
     assert report["status"] == "incomplete" and not (output / "manifest.json").exists()
     assert report["cross_world_links"] == 2
+    fallback = dict(work_fallback=1)
+    selection = dict(summary=dict(owners=1, two_valid_ids=1, unique_start_name=1, start_counter_mismatch=1),
+                     start=dict(exact=1, unset=1, missing=1), named=dict(unset=3, counter_only=2, invalid=1),
+                     human_orc=dict(Working=dict(exact=1), Relaxing=fallback, Sleeping=fallback),
+                     hourly=[fallback] * 6 + [dict(exact=1)] * 14 + [fallback] * 4)
     assert report["routine_points"] == dict(
+        selection=selection,
         placement=dict(exact=1, start_counter_mismatch=1, counter_mismatch=1, also_in_template=1, absent=1),
         template=dict(exact=1, counter_mismatch=1, absent=1), distinct_missing_ids=4, top_three_occurrences=5,
         npc_templates=dict(owners=dict(direct=1), resolved=dict(missing_point=1),
