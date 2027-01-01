@@ -87,6 +87,24 @@ and translations. Component counts overlap. A serialized file can survive even
 when some classes cannot be interpreted. Members without readable record counts
 have a diagnostic and no guessed entity count.
 
+### Legacy world members
+
+Static nodes use inline strings at version 30 and string tables at versions
+56 and 72. Dynamic layers can start with an inline context or a version 56
+`GENOMEDL` header and a table. The [format study](https://github.com/HenrySchwerdt/gothic-reforged/blob/ad8c561515b5c93f978e46704df4c492fa8a8656/docs/research/WORLD_SURVEY.md#L102-L137)
+describes the separate document and entity versions. The audit checks the
+component lengths and parent list before adding a member's placements.
+Spans in dynamic contexts are relative to the decoded member, including
+the bytes preceding the context body. Version 39 mesh collision shapes of type 1
+have cached bounds without a previous position.
+
+A version 56 header with no following bytes counts as `region.header_only`.
+The observed 124-byte fragments with an unfinished context and no string
+table count as `region.unfinished` and remain in the loss report. Both retain
+their payloads. Neither contributes a guessed entity count. Other truncated
+layouts still report parse failures. The [comparison](../../docs/asset-migration-converter.md#legacy-world-follow-up)
+counts archive placements regardless of which sectors load them in game.
+
 ### Routine points
 
 The `routine_points` section in `coverage.json` counts work, rest and sleep
