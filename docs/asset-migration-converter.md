@@ -374,6 +374,14 @@ before source) or default segment, or null without an available payload.
 may account for that link. Neither the warning nor the link identifies
 the bytes used by Classic or proves equivalent playback or rendering.
 
+For a missing literal particle texture, new imports link the verified
+default texture and record `fallbackTextureCandidate` on that assignment.
+The offline check requires the original missing binding, a direct link and
+the default texture payload. The client comparison copies this field to
+the matching site only. Older catalogs, missing default payloads at import
+and music assignments receive no inferred site link. The original request
+and diagnostic remain. This metadata does not change rendering or playback.
+
 Repeated warnings do not identify which instruction ran. Verify log provenance
 and separate ordinary play, triggered events and direct console commands. A
 failed lookup during a direct command cannot establish that normal gameplay

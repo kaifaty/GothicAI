@@ -355,8 +355,16 @@ class ScriptIndex {
          (((cls=="C_MUSICTHEME" || cls=="C_SFX") && to.name=="FILE") ||
           (cls=="C_PARTICLEFX" && (to.name=="VISNAME_S" || to.name=="SHPMESH_S" ||
                                    to.name=="TRLTEXTURE_S" || to.name=="MRKTEXTURE_S")) ||
-          ((cls=="C_MENU" || cls=="C_MENU_ITEM") && (to.name=="BACKPIC" || to.name=="FONTNAME"))))
-        resource(row,value.text);
+          ((cls=="C_MENU" || cls=="C_MENU_ITEM") && (to.name=="BACKPIC" || to.name=="FONTNAME")))) {
+        const auto key=resource(row,value.text);
+        // Keep the failed request. Classic names its default on loader failure,
+        // but the log cannot identify which assignment used the replacement.
+        if(key.empty() && cls=="C_PARTICLEFX" && to.name!="SHPMESH_S" &&
+           upper(value.text).ends_with(".TGA") && !catalog.defaultTexture.empty()) {
+          row.links.insert(catalog.defaultTexture);
+          out.Key("fallbackTextureCandidate"); text(out,catalog.defaultTexture);
+          }
+        }
       if(cls=="C_MENU" && to.name=="ITEMS" && value.kind==Expr::Str && !value.text.empty()) {
         if(auto* item=script.find_symbol_by_name(value.text))
           row.links.insert(rows[item->index()].key);

@@ -373,3 +373,47 @@ keeps the fatal lookup separate from substitution warnings. Across the
 reference and previous logs, all seven missing particle texture names
 now have client evidence. These probes do not establish normal gameplay
 reachability or equivalent rendering. No audit diagnostic was removed.
+
+## Particle texture candidates and outstanding requests (1 January 2027)
+
+The importer now preserves a verified default candidate on each missing
+particle texture assignment. The original filename and diagnostic remain.
+An older catalog may contain a script-level link for another reason.
+Only the event annotation identifies a candidate for that assignment.
+
+On the Windows Classic installation the offline check retained all 119,666
+keys, all earlier links and the same 416 diagnostics. Fifteen assignments
+(ten sprites and five trails) across seven missing names gained candidate
+annotations. This added 14 distinct script-to-texture links. All fifteen
+sites matched the archived client warnings by filename. The check covers
+the direct, unindexed fields and ASCII asset names in this installation.
+It does not establish that each assignment executed.
+
+Repeat the full Windows import in a separate directory. Compare every key,
+the previous link sets and the full list of diagnostics. Check that each
+new edge targets the verified default texture. Replay the reference, zone
+and particle logs with the [offline reader](../../../docs/asset-migration-converter.md#classic-client-warnings)
+and compare the candidate on each site with the default available in the
+catalog.
+
+| Outstanding requests | Occurrences |
+| --- | ---: |
+| Waypoints | 154 |
+| Script sounds | 133 |
+| Material textures | 55 |
+| Particle effect definitions | 23 |
+| Particle textures | 15 |
+| Meshes | 13 |
+| Voices | 10 |
+| World targets | 9 |
+| Destination levels | 2 |
+| Animation script | 1 |
+| Music segment | 1 |
+| **Total** | **416** |
+
+These counts include repeated lookups and original client failures.
+There are 145 distinct missing script filenames across the sound, particle
+texture, mesh, animation script and music rows. The music default remains
+unconfirmed. Direct sound probes do not establish normal gameplay use.
+The quest sample also needs an exact check of the three additional output
+blocks from another handler of the same state. Keep readiness false.

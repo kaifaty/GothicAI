@@ -12,6 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check import check as check_sample
 
 
+PARTICLE_TEXTURE_FIELDS = ("C_PARTICLEFX.VISNAME_S", "C_PARTICLEFX.TRLTEXTURE_S", "C_PARTICLEFX.MRKTEXTURE_S")
+DEFAULT_TEXTURE_KEYS = ("texture:DEFAULT-C.TEX", "texture:DEFAULT.TGA")
+
+
 def digest(path):
     value = hashlib.sha256()
     with path.open("rb") as stream:
@@ -58,6 +62,7 @@ def audit(base, files):
                     break
             else:
                 read[kind] += 1
+    missing = {(loss["source"], loss["reason"]) for loss in losses if loss["kind"] == "script_binding"}
     graph = hashlib.sha256()
     for key, row in sorted(rows.items()):
         graph.update(json.dumps([key, row["kind"], row["links"]]).encode() + b"\n")
@@ -66,6 +71,17 @@ def audit(base, files):
                 losses.append(dict(kind="link", source=key, reason="missing " + target))
         data = row["data"]
         for event in data.get("events", []):
+            if "fallbackTextureCandidate" in event:
+                candidate = event["fallbackTextureCandidate"]
+                value = event.get("value", "").upper()
+                name = re.split(r"[/\\]", value[1:-1])[-1]
+                if (event.get("target") not in PARTICLE_TEXTURE_FIELDS
+                        or not value.startswith('"') or not value.endswith('.TGA"')
+                        or (key, "missing resource: " + name) not in missing
+                        or candidate not in DEFAULT_TEXTURE_KEYS or candidate not in row["links"]
+                        or candidate not in rows or rows[candidate]["kind"] != "texture"
+                        or not rows[candidate]["path"] or rows[candidate]["path"] not in files):
+                    raise ValueError(f"invalid particle texture candidate {key}")
             if "routinePoint" not in event:
                 continue
             point = event["routinePoint"]
@@ -418,7 +434,7 @@ def client_failures(rows, losses, lines):
     # Scan even scripts without a loss: older imports omitted trail and mark bindings.
     if textures or music:
         missing_payloads = {loss["source"] for loss in losses if loss["reason"].startswith("missing payload ")}
-        for group, kind, candidates in ((textures, "texture", ("texture:DEFAULT-C.TEX", "texture:DEFAULT.TGA")),
+        for group, kind, candidates in ((textures, "texture", DEFAULT_TEXTURE_KEYS),
                                         (music, "music", ("music:DEFAULT.SGT",))):
             candidate = next((key for key in candidates if key in rows and rows[key]["kind"] == kind
                               and rows[key]["path"] and key not in missing_payloads), None)
@@ -427,7 +443,7 @@ def client_failures(rows, losses, lines):
         for source, row in sorted(rows.items()):
             for event in row["data"].get("events", []):
                 field = event.get("target")
-                if field in ("C_PARTICLEFX.VISNAME_S", "C_PARTICLEFX.TRLTEXTURE_S", "C_PARTICLEFX.MRKTEXTURE_S"):
+                if field in PARTICLE_TEXTURE_FIELDS:
                     group = textures
                 elif field == "C_MUSICTHEME.FILE":
                     group = music
@@ -439,9 +455,11 @@ def client_failures(rows, losses, lines):
                 name = re.split(r"[/\\]", value[1:-1].upper())[-1]
                 if name in group:
                     record = group[name]
-                    record["sites"].append(dict(script=source, pc=event["pc"], field=field,
-                                                reported=source in record["sources"],
-                                                scriptLinksDefault=record["defaultCandidate"] in row["links"]))
+                    site = dict(script=source, pc=event["pc"], field=field, reported=source in record["sources"],
+                                scriptLinksDefault=record["defaultCandidate"] in row["links"])
+                    if "fallbackTextureCandidate" in event:
+                        site["fallbackTextureCandidate"] = event["fallbackTextureCandidate"]
+                    record["sites"].append(site)
     for source in sorted({key for key, _ in bindings}):
         for event in rows[source]["data"].get("events", []):
             args = event.get("args", [])
