@@ -65,8 +65,10 @@ def test_manifest_compatibility(package, change):
 
 
 def test_gothic3_package(tmp_path):
-    """One placed resident, one capsule and one skinned triangle, without engine sources."""
+    """Convert a placed resident and audit mixed Genome versions without engine sources."""
+    from contextlib import closing
     import hashlib
+    import sqlite3
     from struct import pack
     import zlib
 
@@ -105,8 +107,8 @@ def test_gothic3_package(tmp_path):
 
     marker = b"\x01\0\x01\x01\0\x01"
 
-    def subclass(name, fields=b"", *props):
-        body = pack("<HI", 30, len(props)) + b"".join(props) + pack("<H", 9 if name == 10 else 0) + fields
+    def subclass(name, fields=b"", *props, version=0):
+        body = pack("<HI", 30, len(props)) + b"".join(props) + pack("<H", 9 if name == 10 else version) + fields
         return marker + pack("<HBHHHI", name, 1, 0, 83, 83, len(body)) + body
 
     def field(key, kind, value):
@@ -255,7 +257,43 @@ def test_gothic3_package(tmp_path):
                           field(33, 25, pair + bytes(20) + pack("<16xI", 1)), sleep)
     visitor = pack("<HI??HB84xH2x20s6xB10xH", 83, 1, False, False, 35, 0, 83, bytes(range(3, 23)), 1, 23)
     visitor += identity * 2 + bytes(123) + pack("<I2x", 1) + navigation + pack("<I", 0xDEADC0DE) + end
-    archive("Projects_compiled.p00", {"valley.node": genome(node), "ridge.node": genome(visitor)})
+
+    def legacy_table(body):
+        table = pack("<HBI", 1, 1, len(strings)) + b"".join(map(entry, strings))
+        return pack("<H", 56) + table + pack("<I", len(body)) + body
+
+    def old_node(version, guid, name):
+        prefix = pack("<??H?HH20s", False, False, 34, False, version, 1, guid)
+        return (prefix + bytes(19 if version == 59 else 18) + name + identity * 2
+                + bytes(113 if version == 42 else 117) + pack("<I", 0))
+
+    parent, child, indexed, moving, loose, broken = (bytes([i]) * 20 for i in range(10, 16))
+    root = old_node(42, parent, entry(b"tree"))
+    leaf = old_node(56, child, entry(b"leaf"))
+    inline = pack("<HI", 30, 2) + root + leaf + pack("<ii", 0, 1) + end
+    static = old_node(59, indexed, pack("<H", 23))
+    truncated = pack("<HI", 30, 1) + old_node(42, broken, entry(b"broken")) + end[:-1]
+    strings.extend([b"eCEntityDynamicContext", b"Target"])
+    target = subclass(8, b"", field(35, 22, pack("<HB20s", 1, 1, child)))
+    shape = subclass(6, pack("<HHH24x", 18, 2, 1), field(7, 0, pack("<Hi", 1, 1)), version=39)
+    collision = subclass(5, pack("<I", 1) + shape)
+    dynamic = pack("<HH??HH20s18xH", 64, 1, False, False, 63, 1, moving, 23)
+    dynamic += identity * 2 + pack("<123xI", 2)
+    for kind, block in ((8, target), (5, collision)):
+        dynamic += pack("<HIH", 1, len(block), kind) + block + pack("<I", 0xDEADC0DE)
+    context = subclass(34, pack("<33xI", 1) + dynamic + end)
+    unwrapped = pack("<HH??HH20s18x", 36, 1, False, False, 56, 1, loose) + entry(b"bird")
+    unwrapped += identity * 2 + pack("<117xI", 0)
+    layer = resource(b"eCEntityDynamicContext", 83, pack("<HIH33xI", 30, 0, 0, 1) + unwrapped + end)
+    unfinished = pack("<8sHI8sH", b"GENOMFLE", 1, 0, b"GENOMEDL", 83)
+    unfinished += marker + pack("<HB2xHHIHI", 0, 1, 83, 83, 0, 30, 2)
+    unfinished += field(1, 2, bytes(24)) + field(3, 4, bytes(20)) + pack("<HBff", 83, 1, 1., 1.)
+    worlds = {"valley.node": genome(node), "ridge.node": genome(visitor),
+              "inline.node": inline, "indexed.node": legacy_table(pack("<I", 1) + static + end),
+              "moving.lrentdat": b"GENOMEDL" + legacy_table(context), "loose.lrentdat": layer,
+              "empty.lrentdat": pack("<8sH", b"GENOMEDL", 56), "unfinished.lrentdat": unfinished,
+              "broken.node": truncated}
+    archive("Projects_compiled.p00", worlds)
 
     def catalog(*args, code=0):
         result = subprocess.run([sys.executable, "-I", "converters/gothic3", *args],
@@ -272,17 +310,19 @@ def test_gothic3_package(tmp_path):
         catalog("audit", "Data", name, *options, code=2)
     report = json.loads((output / "coverage.json").read_bytes())
     assert report["status"] == "incomplete" and not (output / "manifest.json").exists()
-    assert report["cross_world_links"] == 1
+    assert report["cross_world_links"] == 2
     assert report["routine_points"] == dict(
         placement=dict(exact=1, start_counter_mismatch=1, counter_mismatch=1, also_in_template=1, absent=1),
         template=dict(absent=1), distinct_missing_ids=3, top_three_occurrences=5)
     assert report["unresolved_by_relation"]["gCNavigation_PS.WorkingPoints[1]"] == 1
     assert report["fingerprint"] == json.loads((tmp_path / "repeat/coverage.json").read_bytes())["fingerprint"]
-    # One Info deliberately lacks an identity. Its loss must survive the round trip.
+    # Missing Info identity and a truncated parent list must survive as losses.
     counts = report["categories"]
     assert counts["support"] == dict(found=2, written=2, reread=2)
     assert counts["info"] == dict(found=2, written=1, reread=1)
-    for category, count in (("placement", 2), ("template", 2), ("motion", 1), ("event", 1), ("quest", 1), ("text", 2)):
+    assert counts["placement"] == dict(found=8, written=7, reread=7)
+    for category, count in (("region.header_only", 1), ("region.unfinished", 1), ("template", 2),
+                            ("motion", 1), ("event", 1), ("quest", 1), ("text", 2)):
         assert counts[category] == dict(found=count, written=count, reread=count)
     catalog("audit", "Data", "audit", *options, code=1)
     catalog("audit", "Data", "gothic2", *options, code=1)
@@ -291,7 +331,20 @@ def test_gothic3_package(tmp_path):
     archive("_compiledImage.pak", {"other.ximg": b"unrelated"})
     catalog("audit", "Data", "missing-image", *options, code=2)
     hidden = data.rename(tmp_path / "hidden")
-    catalog("verify", "audit")
+    assert json.loads(catalog("verify", "audit")) == report
+    with closing(sqlite3.connect(output / "evidence/catalog.sqlite")) as db:
+        rows = {key: (source, json.loads(fields)) for key, source, fields in db.execute(
+            "SELECT key,source,fields FROM records WHERE category='placement'")}
+        assert broken.hex() not in rows
+        losses = dict(db.execute("SELECT source,missing FROM losses"))
+        assert losses["broken.node"] == 1 and losses["unfinished.lrentdat"] == 0
+        assert "empty.lrentdat" not in losses
+        assert rows[child.hex()][1]["parent"] == parent.hex()
+        assert rows[moving.hex()][1]["shapes"] == [dict(type=1, file="blade.xcmsh", index=2)]
+        for guid, expected in ((parent, root), (child, leaf), (indexed, static), (moving, dynamic), (loose, unwrapped)):
+            source, fields = rows[guid.hex()]
+            start, stop = fields["span"]
+            assert worlds[source][start:stop] == expected
     catalog("select", "missing-image", "item", "blade", code=1)
     for kind, name, expected in (("item", "blade", {"template", "mesh", "material", "texture"}),
                                  ("animation", "step.xmot", {"motion", "actor"}),

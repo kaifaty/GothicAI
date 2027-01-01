@@ -65,3 +65,5 @@ Payload decoding, embedded references, game semantics and reproducible regenerat
 [Coverage audit #2919](https://github.com/kaifaty/GothicAI/issues/2919) extends enumeration and offline selection to an installation. The remaining coverage gaps keep the audit incomplete.
 
 The [routine point diagnostics](mapping.md#routine-points) in #2919 distinguish repeated template values from counter mismatches. Rebuild older reports before running `verify` with this version.
+
+The [legacy world follow-up](../../docs/asset-migration-converter.md#legacy-world-follow-up) in #2919 recovers placements in ten members and distinguishes header-only and unfinished dynamic layers.

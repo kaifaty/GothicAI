@@ -24,7 +24,7 @@ class Reader:
         return self.read(fmt)[0]
 
     def expect(self, fmt, expected):
-        value = self.number(fmt)
+        value = self.read(fmt) if isinstance(expected, tuple) else self.number(fmt)
         if value != expected:
             raise ValueError(f"Unexpected Genome field {value!r}, expected {expected!r} at {self.pos}")
 
@@ -176,8 +176,8 @@ def _subclass(reader, record=None, report=None):
         else:
             continue
         value.finish()
-    if name != "gCInventory_PS":
-        body.take(2)  # The selected inventory checks its own class version.
+    if name not in ("gCInventory_PS", "eCCollisionShape"):
+        body.take(2)  # Inventories and shapes read their own class version.
     return name, props, body
 
 
@@ -219,6 +219,7 @@ def _shape(reader, report=None):
     name, properties, body = _subclass(reader, report=report)
     if name != "eCCollisionShape" or "ShapeType" not in properties:
         raise ValueError("Missing collision shape type")
+    version = body.number("H")
     kind = properties.pop("ShapeType")
     shape = dict(type=kind, **properties)
     if kind in (1, 6):
@@ -234,7 +235,11 @@ def _shape(reader, report=None):
         shape.update(center=body.floats(3))
     else:
         raise ValueError(f"Unsupported collision shape type {kind}")
-    body.take(38)  # Base version, cached local bounds and previous position.
+    if version == 39 and kind == 1:
+        body.expect("H", 1)
+        body.floats(6)  # Cached bounds only, without the previous position.
+    else:
+        body.take(38)  # Base version, cached local bounds and previous position.
     body.finish()
     return shape
 
@@ -254,17 +259,21 @@ def _animation(body):
         body.take(1)
 
 
-def _components(reader, record, template=False, inventory=False, report=None, bare=False):
+def _components(reader, record, template=False, inventory=False, report=None, bare=False, legacy_world=False):
     record.update(classes=[], slots=[], shapes=[])
+    named = legacy_world or (template and not bare)
     for _ in range(reader.number()):
         if not bare:
             reader.take(2)
-        if template and not bare:
-            reader.take(4)  # The inner class size bounds the property set.
+        if named:
+            size = reader.number()
             declared = reader.text()
+            start = reader.pos
         name, _, body = _subclass(reader, record if report else None, report)
-        if template and not bare and declared != name:
-            raise ValueError(f"Template class {name} differs from {declared}")
+        if legacy_world and reader.pos - start != size:
+            raise ValueError(f"Invalid legacy property set size for {name}")
+        if named and declared != name:
+            raise ValueError(f"Property set {name} differs from {declared}")
         record["classes"].append(name)
         if not bare:
             reader.expect("I", 0xDEADC0DE)
@@ -432,39 +441,73 @@ def parse_template(data: bytes):
     return reference
 
 
-def _legacy_table(reader):
+def _legacy_table(reader, *, world=False):
     reader.expect("H", 1)
     reader.expect("B", 1)
     reader.table = [reader.text() for _ in range(reader.number())]
-    reader.take(4)
+    size = reader.number()
+    if world and size != len(reader.data) - reader.pos:
+        raise ValueError("Invalid legacy world payload size")
 
 
-def _legacy_nodes(reader, count, version, report):
+def _legacy_nodes(reader, count, version, report, *, offset=0):
+    # Static documents carry the node version. Dynamic contexts prefix each
+    # record with the derived entity version instead.
+    dynamic = version in (36, 64)
+    allowed = {30: (42, 56), 56: (59,), 72: (63,), 36: (56,), 64: (63,)}[version]
     records = []
     for _ in range(count):
-        start = reader.pos
-        has_creator, disabled = reader.read("??")
-        reader.expect("H", 35 if version == 72 else 34)
+        start = offset + reader.pos
+        if dynamic:
+            reader.expect("H", version)
+            reader.expect("H", 1)
+            reader.take(1)
+            trailing_creator = False
+        else:
+            has_creator, disabled = reader.read("??")
+            trailing_creator = has_creator and not disabled
+            reader.expect("H", 35 if version == 72 else 34)
         creator = reader.take(20).hex() if reader.number("?") else ""
         if version == 72:
             reader.take(84)
-        reader.expect("H", 63 if version == 72 else 59)
-        reader.take(2)
+        entity_version = reader.number("H")
+        if entity_version not in allowed:
+            raise ValueError(f"Unsupported legacy entity version {entity_version}")
+        reader.expect("H", 1)
         guid = reader.take(20).hex()
-        reader.take(18)
+        reader.take(19 if entity_version == 59 else 18)
         record = dict(guid=guid, creator=creator, name=reader.text(), parent=None)
         reader.floats(32)
-        reader.take(118 if version == 56 else 123)
-        _components(reader, record, template=True, report=report)
-        if has_creator and not disabled:
+        reader.take({42: 113, 56: 117, 59: 117, 63: 123}[entity_version])
+        _components(reader, record, legacy_world=True, report=report)
+        if trailing_creator:
             reader.take(20)
-        record["span"] = (start, reader.pos)
+        record["span"] = (start, offset + reader.pos)
         records.append(record)
     _parents(reader, records)
     return records
 
 
-def catalog_entities(path, raw, loss):
+def _unfinished_layer(raw):
+    # The observed fragments end at the scale fields. A zero table offset
+    # alone is insufficient to identify this layout.
+    if len(raw) != 124 or not raw.startswith(b"GENOMFLE") or raw[10:14] != bytes(4):
+        return False
+    reader = Reader(raw)
+    reader.expect("8sHI8sH", (b"GENOMFLE", 1, 0, b"GENOMEDL", 83))
+    reader.expect("6s", b"\x01\0\x01\x01\0\x01")
+    reader.expect("H3sHHI", (0, b"\x01\0\0", 83, 83, 0))
+    reader.expect("HI", (30, 2))
+    for key, size in ((1, 24), (3, 20)):
+        reader.expect("HHHI", (key, key + 1, 30, size))
+        reader.take(size)
+    reader.expect("HB", (83, 1))
+    reader.floats(2)
+    reader.finish()
+    return True
+
+
+def catalog_entities(path, raw, loss, member):
     """Index all headers or placements per member, including template helpers."""
     def report(reason):
         loss(path, reason)
@@ -490,16 +533,35 @@ def catalog_entities(path, raw, loss):
         elif path.endswith(".node") and not raw.startswith(b"GENOMFLE"):
             reader = Reader(raw, None)
             version = reader.number("H")
-            if version == 30:
-                count = reader.number()
-                raise ValueError("Unsupported inline node version 30")
-            if version not in (56, 72):
+            if version not in (30, 56, 72):
                 raise ValueError(f"Unsupported node version {version}")
-            _legacy_table(reader)
+            if version != 30:
+                _legacy_table(reader, world=True)
             count = reader.number()
             records = _legacy_nodes(reader, count, version, report)
-        elif not raw.startswith(b"GENOMFLE"):
-            raise ValueError("Unsupported unwrapped dynamic context")
+        elif path.endswith(".lrentdat") and _unfinished_layer(raw):
+            member["layer"] = "unfinished"
+            report("Unfinished dynamic context without an entity count or string table")
+            return
+        elif path.endswith(".lrentdat") and not raw.startswith(b"GENOMFLE"):
+            reader = Reader(raw, None)
+            entity_type = 36
+            if raw.startswith(b"GENOMEDL"):
+                reader.take(8)
+                reader.expect("H", 56)
+                if reader.pos == len(raw):
+                    member["layer"] = "header_only"
+                    return
+                entity_type = 64
+                _legacy_table(reader, world=True)
+            name, _, context = _subclass(reader, report=report)
+            reader.finish()
+            if name != "eCEntityDynamicContext":
+                raise ValueError("Expected a legacy dynamic context")
+            context.take(33)
+            count = context.number()
+            records = _legacy_nodes(context, count, entity_type, report,
+                                    offset=len(raw) - len(context.data))
         else:
             reader, dynamic, offset = _world_reader(raw)
             count = reader.number()

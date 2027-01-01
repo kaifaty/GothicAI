@@ -95,6 +95,8 @@ def components(kind, fields):
         inventory = fields.get("inventory", {})
         for group in ("stacks", "slots"):
             yield group, len(inventory.get(group, ()))
+    elif kind == "region" and "layer" in fields:
+        yield "region." + fields["layer"], 1
     elif kind == "motion":
         yield "event", len(fields.get("events", ()))
         yield "channel", fields.get("channels", 0)
@@ -188,7 +190,7 @@ class Catalog:
     def inspect(self, path, raw, fields):
         kind = self.types[path]
         if path.endswith((".node", ".lrentdat", ".tple")):
-            for category, key, entity in catalog_entities(path, raw, self.loss):
+            for category, key, entity in catalog_entities(path, raw, self.loss, fields):
                 self.entity(category, key, path, entity)
         elif kind == "actor":
             actor = parse_actor(raw)

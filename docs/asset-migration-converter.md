@@ -515,7 +515,7 @@ which recording the game plays.
 See the [index format and known gaps](../sdk/content/mapping.md#gothic-iii-diagnostic-index)
 and the [synthetic regression](../scripts/tests/test_content_package.py).
 
-### Installation results and gaps
+### Original installation results and gaps
 
 One installation with the English profile and default archive layers yielded
 104934 files and 392487 catalogue records including those files. The first
@@ -557,8 +557,9 @@ sources and zone references. They describe the original scan, which skipped
 IDs with an all-zero core. Regenerate the audit to include nonzero counters
 on such IDs and inspect the [routine breakdown](../sdk/content/mapping.md#routine-points).
 
-Six version 30 nodes and one version 56 node account for 455 missing placements.
-Twelve dynamic contexts lack a reliable count. Six template identities collided.
+Six version 30 nodes and one version 56 node originally accounted for 455
+missing placements. Twelve dynamic layers had no readable count in that scan.
+See the [world follow-up](#legacy-world-follow-up). Six template identities collided.
 Conflicting paths excluded four interface and support files. Two actors and
 three motion files failed decoding. Twenty Infos have uneven script columns
 and thirteen translation rows have unexpected widths. The original columns
@@ -569,6 +570,28 @@ one motion with a compatible skeleton and one quest with five Infos, two
 characters and 25 text keys. The synthetic test repeats the import and compares
 fingerprints and query results with the input hidden. Reproducibility of the
 entire installation and full semantic coverage remain open.
+
+### Legacy world follow-up
+
+The [world reader](../converters/gothic3/world.py) now distinguishes these
+cases in the same archive profile. Run the audit and verification commands
+above on a fresh output directory to include the new placements.
+
+| Members previously unreadable | Files | Additional placements |
+|---|---:|---:|
+| Version 30 nodes with inline names | 6 | 452 |
+| Version 56 node with indexed names | 1 | 3 |
+| Inline dynamic context | 1 | 2 |
+| Version 56 dynamic contexts with tables | 2 | 93 |
+| Version 56 layer headers only | 7 | No payload |
+| Unfinished version 83 contexts | 2 | No entity section |
+
+The world and template comparison kept all 229787 previous placements and
+added 550 distinct IDs, bringing the total to 230337. All 10420 links across
+placement files survived. None of the new IDs matched a missing navigation
+target, even when comparing just the core. The set of 42864 unresolved
+navigation references was unchanged. This check covers the world graph.
+The original installation totals above also include media and story content.
 
 ## Component archives
 
