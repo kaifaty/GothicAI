@@ -11,6 +11,7 @@ import sqlite3
 from actor import parse_actor
 from pak import Member, index
 from quest import catalog_story, voice_links
+from routines import selection
 from visuals import motion_index, visual_refs
 from world import catalog_entities
 
@@ -490,22 +491,28 @@ def routine_points(db, sources):
         else:
             missing.append((kind, owner, role, index, guid))
 
-    # A bCPropertyID contains a 16-byte core and a 4-byte counter. Even a
-    # unique core match does not establish identity. Keep both IDs intact.
+    # Keep full archive IDs for the loss report. Index the 16-byte cores
+    # separately for the CP lookup, retaining collisions as ambiguous.
     cores = {guid[:32] for *_, guid in missing}
-    candidates = Counter()
+    owners = sources["placement"]
+    replay = any("Species" in owner.get("properties", {}) for owner in owners.values())
+    if replay:
+        cores.update(key[:32] for key in owners)
+        cores.update(guid[:32] for points in placements.values() for _, _, guid, _ in points)
+    candidates = {}
     if cores:
         for key, in db.execute("SELECT key FROM records WHERE category='placement'"):
-            if key[:32] in cores:
-                candidates[key[:32]] += 1
+            core = key[:32]
+            if core in cores:
+                candidates[core] = None if core in candidates else key
     frequencies = Counter()
     for kind, owner, role, index, guid in missing:
         frequencies[guid] += 1
-        if not candidates[guid[:32]]:
+        if guid[:32] not in candidates:
             repeated = kind == "placement" and (role, guid) in defaults
             counts[kind]["also_in_template" if repeated else "absent"] += 1
             continue
-        if candidates[guid[:32]] > 1:
+        if candidates[guid[:32]] is None:
             counts[kind]["multiple_counters"] += 1
             continue
         start = starts.get((kind, owner, role))
@@ -520,6 +527,11 @@ def routine_points(db, sources):
         counts[kind]["counter_mismatch"] += 1
     frequent = sorted(frequencies, key=lambda key: (-frequencies[key], key))[:3]
     duplicates = set(db.execute("SELECT category,key FROM duplicates"))
+    if replay:
+        for kind, key in duplicates:
+            if kind == "placement":
+                candidates[key[:32]] = None
+        counts["selection"] = selection(owners, placements, candidates)
     return dict(**counts, npc_templates=_npc_templates(sources, duplicates, placements, slots, frequent),
                 distinct_missing_ids=len(frequencies),
                 top_three_occurrences=sum(frequencies[key] for key in frequent))

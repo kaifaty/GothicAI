@@ -599,6 +599,12 @@ the game. Each query follows only those relationships. Candidate voices are
 available in the catalogue separately, since the archive name cannot establish
 which recording the game plays.
 
+With NPC species data the audit also [replays routine selection](../sdk/content/mapping.md#routine-selection)
+for each hour using the CP rules. The [binary and archive study](../reports/engine/2027-01-01-genome-routines/README.md)
+explains the distinction between stored IDs, helper results and actual movement.
+Omit the audit to skip the replay. Earlier v2 indexes need a fresh import
+to include species.
+
 See the [index format and known gaps](../sdk/content/mapping.md#gothic-iii-diagnostic-index)
 and the [synthetic regression](../scripts/tests/test_content_package.py).
 

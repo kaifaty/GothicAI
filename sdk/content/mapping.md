@@ -149,6 +149,31 @@ missing IDs across both categories, breaking ties by ascending full ID.
 These comparisons describe stored values. They cannot establish which point
 the game selects at runtime.
 
+### Routine selection
+
+The [CP replay](../../reports/engine/2027-01-01-genome-routines/README.md)
+adds `routine_points.selection` when navigation placements carry
+`gCNPC_PS.Species`. It applies CP rules to the input, including comparison
+editions. The raw links, counts and losses retain their full IDs.
+
+- `summary` separates replayed owners from ambiguous owners and unknown
+  species. It reports whether at least two scalar IDs are valid and whether
+  two resolve exactly. It also counts unique start names and named slots
+  differing only in counter from an exact, same-role start point.
+- `start` counts three scalar slots per owner. `named` counts three per
+  routine name by array index. `unset` includes absent and zero fields.
+  `invalid` has a zero core and a nonzero counter. `missing` has no matching
+  core. A unique placement gives `exact` or `counter_only`. Duplicate
+  definitions or multiple placements with the same core give `ambiguous`.
+  Multiple references for one slot give `repeated_slot`.
+- `hourly` holds 24 independent snapshots at integer game hours starting
+  at midnight. `human_orc` groups these species by requested role.
+  Both use the scalar points. A missing, invalid or unset sleep or relax
+  point can give `work_fallback` for an exact working point. No remaining
+  candidate gives `none`. Ambiguity and counter-only results remain
+  undecided. These snapshots assume every eligible archive target is
+  available and omit dispatch checks, reservations and movement.
+
 ### Limitations
 
 The catalogue preserves source-space bytes. It does not convert an entire game to

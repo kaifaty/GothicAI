@@ -88,6 +88,12 @@ def _catalog_property(record, name, key, kind, value):
             value.finish()
             return
 
+    if name == "gCNPC_PS" and key == "Species" and kind == "bTPropertyContainer<enum gESpecies>":
+        value.expect("H", 1)
+        species = value.number("I")
+        value.finish()
+        record.setdefault("properties", {})[key] = species
+        return
     if name == "gCNavigation_PS" and kind == "bTObjArray<class bCString>" and key == "RoutineNames":
         record["routines"] = [value.text() for _ in range(value.number("xI"))]
         value.finish()
