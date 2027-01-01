@@ -6,7 +6,7 @@ from statistics import median
 from packed_perf import profile
 
 
-def measure(name):
+def aligned(name):
     path, metrics, frames = profile(name)
     with (Path(name)/'frameprofile.csv').open() as stream:
         first = next(r for r in csv.DictReader(stream) if r['segment'] == 'perf-relight/view-1')
@@ -19,6 +19,11 @@ def measure(name):
     print(name, 'bench_ms', (start-begin)/1e6)
     if len(metrics) != 112:
         raise ValueError(name)
+    return path, metrics, frames, start
+
+
+def measure(name):
+    path, metrics, frames, start = aligned(name)
     p95 = metrics['relight', 'gpu', 95]
     for lo, hi in [(-float('inf'), 0), (0, 320), (320, 1900), (1900, float('inf'))]:
         group = [f for f in frames if lo <= (f['begin_ns']-start)/1e6 < hi]
