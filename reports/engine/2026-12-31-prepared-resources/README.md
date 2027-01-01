@@ -89,6 +89,39 @@ In the final bow pair, `npc_pose` and `npc_sampled_pose` fired at 4249.60 and 53
 
 Both B runs ended the segment at 5,299,616 decoded bytes, also the sample high-water mark, within 8 MiB. No budget misses or decode failures. The CPU snapshots include other animation storage. They cannot establish its continuous peak or memory after unloading.
 
+### Animation memory
+
+[Issue #3300](https://github.com/kaifaty/GothicAI/issues/3300) needs an identical action sequence and a high-water mark spanning load, play and teardown. The original [walk comparison](../../../scripts/bench/hero-walk-startstop.bench) in [#3335](https://github.com/kaifaty/GothicAI/pull/3335) matched 1,068 frame keys and 16 selected events. Later autonomous fights took different branches. Use the fixed parries and stamina check above for event parity and exhaustion respectively.
+
+The [animation lookup contract](../../../Jivat/tests/animation_lookup_contract.cpp) covers a stalled reader, shared requests, cancellation, pinned samples, eviction and corrupt data. The [skeleton](../../../Jivat/tests/skeleton_lookup_contract.cpp) and [pose](../../../Jivat/tests/pose_contract.cpp) contracts exercise logical playback without sampling and delayed phase recovery. The [base content contract](../../../Jivat/tests/basecontent_contract.cpp) exercises overlay selection and removal. The new owner check follows a lease through reset and release.
+
+For the Windows pair, use one executable and two fresh application caches with identical worlds, GPA1 and JSA2. Add JCA1 only in B. Keep OS and driver caches. Run [fixed parries](../../../scripts/bench/melee-parry-fixed.bench) at 30 Hz in NEWWORLD with seed 73013, 800×600 Vulkan, isolated animation RNG and body tracing. Insert a world check and use the same two memory markers as for the bow. Require equal contact frames, parry choices, damage, stamina and sounds. Compare root and layer state exactly and hand, ankle and toe positions within 1 cm.
+
+The first pair used the default moving physics window. After the initial move to the farm, A logged five window stalls and B four. The simulation steps differed before recording. The 167 ms wait put the first block on frame 69 in A and 68 in B. Contact at 69 hit in A and was blocked in B. Both emitted three parry sounds. Exclude these 275 vs 274 frames from the identical-input comparison. A peaked at 58,426,200 animation bytes and B at 12,747,973.
+
+For the matched pair, use `JIVAT_NPC_SIM_TIER=full` in both profiles to keep terrain resident. On Windows with an RTX 3080, base `2331d381d5d5` and executable SHA-256 prefix `1852245a0a88`, both processes exited successfully under one exclusive reservation. The recorded positions agreed exactly on all 274 frames. Paired views at each block and five frames later showed matching motion. Contacts, branch choices, seven stamina charges, damage and sounds matched the Linux fixed trace above.
+
+| Load probe | A, direct | B, JCA1 |
+|---|---:|---:|
+| Libraries / unique requests | 45 / 3,488 | 45 / 3,488 |
+| Library load time / attributed bytes | 740.958 ms / 43,402,804 | 38.457 ms / 3,531,896 |
+| Index open / index bytes / pose reads at open | — | 13.639 ms / 1,773,064 / 0 |
+| First request to ready block | — | 85.7 µs |
+| First sampled NPC from load clock | 29,686.986 ms | 28,532.590 ms |
+| Reads / decodes / sample bytes after combat | — | 348 / 348 / 6,114,920 |
+| Worker read and decode time | — | 37.539 ms |
+| Acquire lock wait, total / longest | — | 1.266 ms / 73.5 µs |
+| Animation bytes after loading | 58,426,200 | 8,902,989 |
+| Animation bytes before / after combat | 58,426,200 / 58,426,200 | 12,826,205 / 13,355,969 |
+| Peak animation bytes | 58,426,200 | 13,355,969 |
+| Animation bytes before resource destruction | 58,426,200 | 7,224,345 |
+
+Keep JCA1. Its decoded poses peaked at 6,114,920 bytes within the 8 MiB budget and fell to zero before resource destruction. No failed reads, pending requests at exit or budget misses. The remaining storage includes the libraries and archive index. The earlier Linux combat comparison in #3335 measured 58,874,734 vs 9,328,751 bytes after loading with the same 82 prepared blocks (1,674,708 sample bytes) as the current Windows load. Compare within each pair because layouts and builds differ.
+
+#### Limitations
+
+[Default window timing](https://github.com/kaifaty/GothicAI/issues/3435) remains open. A single matched pair isolates pose storage under full simulation. It cannot establish a typical startup speedup or event parity at different simulation steps. The [owner estimate](../../../docs/asset-migration-converter.md#animation-pose-archives) excludes transient buffers and allocator overhead. Library bytes describe memory, not physical disk reads. The direct path has no sample worker or acquisition lock.
+
 ## Windows performance
 
 The profiled game and both converters built successfully. For the control converter only, omit the calls `ClipCook::prepare(base,key,false)` and `SkinCook::prepare(base,key,false)` in `ContentPrepare::prepareResolved`. The two profiles share the game executable, including the two timestamp probes added here.

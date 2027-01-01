@@ -328,9 +328,11 @@ void Resources::indexBaseContent() {
       const auto start=std::chrono::steady_clock::now();
       const auto archive=ClipArchive::open(file,baseFingerprint);
       clipCache=std::make_shared<ClipCache>(archive);
-      if(LoadProbe::enabled())
+      if(LoadProbe::enabled()) {
         Log::i("[animation-cache] open_ns=",std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count(),
                " index_bytes=",archive->indexBytes()," reads=",clipCache->stats().reads);
+        clipCache->probeLibraryBytes(animationLibraryBytes);
+        }
       }
     }
   catch(const std::exception& e) {
@@ -573,6 +575,11 @@ void Resources::setExtraContentDirs(std::vector<std::filesystem::path> dirs) {
     inst->xsomaSkeletonCache.clear();
     resetAnimationReads();
     inst->animCache.clear();
+    if(LoadProbe::enabled()) {
+      inst->animationLibraryBytes=0;
+      if(inst->clipCache)
+        inst->clipCache->probeLibraryBytes(0);
+      }
     inst->xsomaSidecars.reset();
     inst->indexMeshOverrides();
     inst->indexCharacterHeads();

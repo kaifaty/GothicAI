@@ -671,6 +671,8 @@ Inside ZenKit VM and classes of scripts no one except themselves, so after trans
 
 ## Plan and log
 
+2026-12-31 — #3300 measured [animation memory](../reports/engine/2026-12-31-prepared-resources/README.md#animation-memory) through fixed combat and shutdown. The load probe now reports a combined peak for libraries and cached poses alongside the separate sample budget.
+
 2026-12-31 — #3309 confirmed the prepared animation and skin archives on two cold and two warm Windows pairs after the bow fix. See [measurements and remaining limits](../reports/engine/2026-12-31-prepared-resources/README.md#windows-verification-after-the-bow-fix).
 
 2026-12-31 — #3413 requests ranged aim transitions at draw time and distinguishes a sampled NPC skeleton from a reported pose change. See [combat parity](../reports/engine/2026-12-31-prepared-resources/README.md#combat-parity).
