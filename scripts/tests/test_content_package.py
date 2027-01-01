@@ -744,6 +744,19 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     first, second = shared["data"]["events"]
     assert resolve(rows, speakers, shared, first) == actor["key"]
     assert resolve(rows, speakers, shared, second) == rival["key"]
+    rival["data"]["events"] = [dict(target="C_NPC.ID", when="1", value="8")]
+    rows["script:RTN_OFF_8"] = row("routine", "script:RTN_OFF_8")
+    handler["links"].append("script:SECOND")
+    handler["data"]["events"].append(dict(choice, args=["SECOND", '"Leave"', "MOVE"]))
+    shared["links"] = [stage, actor["key"]]
+    first["pc"], second["pc"] = 11, 12
+    repeat = dict(first, pc=13, args=["HLP_GETNPC(MINER)", '"Off"'])
+    shared["data"]["events"].append(repeat)
+    summary = audit_module["binding_summary"](rows, [])
+    stages = summary["speakerExchanges"]["stages"]
+    assert stages[0]["assignments"] == [
+        dict(pc=pc, actor=actor["key"], routine="script:RTN_OFF_7") for pc in (11, 13)]
+    assert stages[1]["assignments"] == [dict(pc=12, actor=rival["key"], routine="script:RTN_OFF_8")]
     switch["data"]["events"][0]["value"] = "1"
     assert resolve(rows, speakers, shared, first) is None
     switch["data"]["events"][0]["when"] = "conditional"

@@ -488,7 +488,7 @@ def routine_exchanges(rows, speakers):
                 continue
             target = "script:RTN_" + name[1:-1] + "_" + ids[0]["value"]
             if target in rows and rows[target]["kind"] == "routine" and rows[target]["source"] == row["source"]:
-                yield key, target, npc["key"] if current else None
+                yield key, target, npc["key"], current, event
 
 
 def binding_summary(rows, losses):
@@ -499,9 +499,17 @@ def binding_summary(rows, losses):
     dialogue = called_scripts(rows, handlers, choices=True)
     exchanges = {}
     speaker_changes = []
-    for caller, routine, speaker in routine_exchanges(rows, speakers):
-        if speaker:
-            speaker_changes.append((speaker, routine))
+    stages = {}
+    for caller, routine, actor, current, event in routine_exchanges(rows, speakers):
+        if current:
+            speaker_changes.append((actor, routine))
+        # An inherited speaker starts the stage. Preserve subsequent literal
+        # assignments in script order, including a second write to the same NPC.
+        branch = (caller, event.get("when"))
+        if current and caller not in speakers:
+            stages[branch] = []
+        if branch in stages:
+            stages[branch].append(dict(pc=event["pc"], actor=actor, routine=routine))
         exchanges.setdefault(routine, set()).add(caller)
 
     # Only direct assignments and literal spawns are evidence here. Symbol
@@ -559,6 +567,10 @@ def binding_summary(rows, losses):
         summary["speakerExchanges"] = dict(calls=len(speaker_changes),
                                            actors=len({actor for actor, _ in speaker_changes}),
                                            routines=len({routine for _, routine in speaker_changes}))
+    if stages:
+        summary["speakerExchanges"]["stages"] = [
+            dict(script=key, when=guard, assignments=entries) for (key, guard), entries in stages.items()
+        ]
     if switches:
         summary["routine"]["byExchange"] = counts(switches)
     return summary
