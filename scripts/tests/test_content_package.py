@@ -652,6 +652,33 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     actor["data"]["events"][0]["when"] = "conditional"
     assert exchange_counts() is None
 
+    # Callback ownership uses symbol indices. Routine suffixes use the actor ID.
+    actor["data"].update(index=71, events=[dict(target="C_NPC.ID", when="1", value="7")])
+    info = rows["script:ASK"]
+    info["links"] = [*info["links"], actor["key"]]
+    info["data"]["events"] = [dict(target="C_INFO.NPC", value="71", when="1"),
+                              dict(target="C_INFO.INFORMATION", value="9", when="1")]
+    handler["links"] = [*handler["links"], info["key"]]
+    choice = handler["data"]["events"][0]
+    choice["args"] = ["ask", '"Leave"', "MOVE"]
+    change = dict(call="NPC_EXCHANGEROUTINE", args=["self", '"Off"'])
+    switch["data"]["events"] = [change]
+    handler["data"]["events"].append(change)
+    assert exchange_counts() == {"dialogue": dict(requests=2, distinct=1)}
+    assert audit_module["binding_summary"](rows, [])["speakerExchanges"] == dict(calls=2, actors=1, routines=1)
+    handler["data"]["events"].insert(1, dict(target="self", value="other"))
+    assert exchange_counts() == {"dialogue": dict(requests=2, distinct=1)}
+    rival = row("npc", "script:RIVAL", index=72)
+    rows[rival["key"]] = rival
+    rows["script:SECOND"] = row("dialogue", "script:SECOND", rival["key"], events=[
+        dict(target="C_INFO.NPC", value="72", when="1")])
+    handler["links"].append("script:SECOND")
+    handler["data"]["events"].append(dict(choice, args=["SECOND", '"Stay"', "MOVE"]))
+    assert exchange_counts() is None
+    handler["data"]["events"].pop()
+    choice["args"][0] = "unknown"
+    assert exchange_counts() is None
+
     opening = dict(lines=[])
     story = dict(librarySha256="library", quest=dict(state="STATE", opening=opening, choices=[],
                                                       success=dict(lines=[]), failure=dict(lines=[])))
