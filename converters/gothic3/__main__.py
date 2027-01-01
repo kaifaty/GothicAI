@@ -5,10 +5,12 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import runpy
+import sys
 import tempfile
 
 from actor import parse_actor, validate_skin
 from pak import index
+from story import build_story, check_story
 from world import Reader, parse_template, parse_world
 
 
@@ -87,7 +89,7 @@ def encoded(value):
     return json.dumps(value, separators=(",", ":"), allow_nan=False).encode("utf-8") + b"\n"
 
 
-def resident(entity, template, models, materials, store):
+def resident(entity, template, load):
     slots = entity["slots"]
     if ("gCNPC_PS" not in entity["classes"] or not template["slots"] or len(slots) < 2
             or slots[0] != template["slots"][0] or slots[0][0] != "main"):
@@ -98,8 +100,7 @@ def resident(entity, template, models, materials, store):
         path = PurePosixPath(filename.replace("\\", "/"))
         if path.suffix.lower() != ".fxa":
             raise ValueError(f"Unsupported actor reference {filename}")
-        member = resolve(models, str(path.with_suffix(".xact")))
-        raw = member.read()
+        model, raw = load(str(path.with_suffix(".xact")))
         actor = parse_actor(raw)
         if not parts:
             rig = actor
@@ -118,11 +119,10 @@ def resident(entity, template, models, materials, store):
         for name in actor.pop("materials"):
             if not name.lower().endswith(".xshmat"):
                 raise ValueError(f"Unsupported material reference {name}")
-            shader = resolve(materials, name)
-            data = shader.read()
+            shader, data = load(name)
             check_material(data)
-            links.append(store(shader, data))
-        parts.append(dict(slot=slot, switch=switch, alternate=alternate, model=store(member, raw),
+            links.append(shader)
+        parts.append(dict(slot=slot, switch=switch, alternate=alternate, model=model,
                           materials=links, **actor))
     # Compare asymmetric extents before changing basis. A swapped axis or a
     # metres/centimetres mix-up must not silently produce a plausible pose.
@@ -135,7 +135,25 @@ def resident(entity, template, models, materials, store):
                 capsules=capsules(entity), parts=parts)
 
 
-def convert(data, output, region, template_path, balance):
+def validate(output, story):
+    reader = runpy.run_path(str(Path(__file__).resolve().parents[2] / "sdk/content/validate.py"))
+    manifest = reader["validate"](output)
+    if not story:
+        return
+
+    def rebuild(entity, template, assets):
+        def load(reference):
+            resource = resolve(assets, reference)
+            if resource["codec"] != "genome" + PurePosixPath(reference).suffix.lower():
+                raise ValueError(f"Incorrect resident resource type for {reference}")
+            return resource["id"], (output / resource["path"]).read_bytes()
+
+        return json.loads(encoded(resident(entity, template, load)))
+
+    check_story(output, manifest, rebuild)
+
+
+def convert(data, output, region, template_path, balance, quest, motion):
     def family(name):
         return index(data, name, balance=balance)
 
@@ -154,7 +172,8 @@ def convert(data, output, region, template_path, balance):
                                        archive=member.archive.name, member=member.name)
         return resource
 
-    reference = resolve(family("Templates"), template_path)
+    templates = family("Templates")
+    reference = resolve(templates, template_path)
     if not reference.name.lower().endswith(".tple"):
         raise ValueError("Expected a .tple template")
     raw = reference.read()
@@ -168,7 +187,7 @@ def convert(data, output, region, template_path, balance):
         if not region or region.lower() not in key or not key.endswith((".lrentdat", ".node")):
             continue
         raw = member.read()
-        entities = parse_world(raw)
+        entities = parse_world(raw, resident_guid=template["guid"] if quest else None)
         source = store(member, raw)
         sources.append(source)
         for row, entity in zip(placements(entities), entities):
@@ -179,38 +198,67 @@ def convert(data, output, region, template_path, balance):
             instances.append(row)
     if len(selected) != 1:
         raise ValueError(f"Expected one placement for {template_path}, found {len(selected)}")
-    binding = resident(selected[0], template, family("_compiledAnimation"), family("_compiledMaterial"), store)
-    payload = encoded(binding)
-    (output / "resident.json").write_bytes(payload)
-    resources["gothic3:resident"] = dict(id="gothic3:resident", path="resident.json", codec="genome.resident.v1",
-                                         sha256=hashlib.sha256(payload).hexdigest())
-    manifest = dict(schema=1, coordinates="right-handed-y-up-cm", locales=[], resources=list(resources.values()),
+
+    def publish(name, record):
+        payload = encoded(record)
+        path = name + ".json"
+        (output / path).write_bytes(payload)
+        key = "gothic3:" + name
+        resources[key] = dict(id=key, path=path, codec=f"genome.{name}.v1",
+                              sha256=hashlib.sha256(payload).hexdigest())
+
+    animations = family("_compiledAnimation")
+    materials = family("_compiledMaterial")
+
+    def load(reference):
+        member = resolve(animations if reference.lower().endswith(".xact") else materials, reference)
+        raw = member.read()
+        return store(member, raw), raw
+
+    binding = resident(selected[0], template, load)
+    publish("resident", binding)
+    manifest = dict(schema=1, coordinates="right-handed-y-up-cm", locales=[],
                     templates=[dict(id="gothic3_template:placement", resources=sources),
                                dict(id=template_id, resources=[k for k in resources if k not in sources])],
                     instances=instances, extensions=[dict(id="gothic3:genome", version=1, required=False,
                                                           resources=list(resources))])
+    if quest:
+        story = build_story(selected[0], binding, templates, family, quest, resolve(animations, motion), manifest, store)
+        publish("story", story)
+        manifest["extensions"].append(dict(id="gothic3:quest_links", version=1, required=False, resources=list(resources)))
+    manifest["resources"] = list(resources.values())
     (output / "manifest.json").write_bytes(encoded(manifest))
-    validate = runpy.run_path(str(Path(__file__).resolve().parents[2] / "sdk/content/validate.py"))["validate"]
-    validate(output)
+    validate(output, bool(quest))
     print(f"{len(sources)} world files, {len(instances)} placements, {len(selected)} resolved resident, "
           f"{len(binding['parts'])} model bindings, {len(binding['capsules'])} capsules")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["check-story"]:
+        parser.add_argument("package", type=Path)
+        try:
+            validate(parser.parse_args(sys.argv[2:]).package, True)
+        except (ValueError, OSError) as exc:
+            parser.exit(1, f"Genome story check failed: {exc}\n")
+        return
     parser.add_argument("data", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--region", required=True, help="Substring of the virtual world path")
     parser.add_argument("--template", required=True, help="Resident .tple path in Templates")
     parser.add_argument("--balance", action="store_true", help="Include Alternative Balancing layers")
+    parser.add_argument("--quest", help="Delivery quest name in Quests")
+    parser.add_argument("--motion", help="Compatible .xmot member in _compiledAnimation")
     args = parser.parse_args()
+    if (args.quest is not None or args.motion is not None) and not (args.quest and args.motion):
+        parser.error("--quest and --motion must be supplied together")
     try:
         if args.output.exists():
             raise ValueError(f"Output already exists: {args.output}")
         with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:
             stage = Path(temp) / "package"
             stage.mkdir()
-            convert(args.data, stage, args.region, args.template, args.balance)
+            convert(args.data, stage, args.region, args.template, args.balance, args.quest, args.motion)
             stage.rename(args.output)
     except (ValueError, OSError) as exc:
         parser.exit(1, f"Genome import failed: {exc}\n")

@@ -58,6 +58,17 @@ def genome(data):
     return Reader(payload, table)
 
 
+def _proxy(reader):
+    reader.expect("H", 1)
+    present = reader.number("B")
+    if present == 0:
+        return None
+    guid = reader.take(20)
+    if present != 1 or not any(guid):
+        raise ValueError("Invalid inventory reference")
+    return guid.hex()
+
+
 def _subclass(reader):
     reader.expect("6s", b"\x01\0\x01\x01\0\x01")
     name = reader.text()
@@ -69,17 +80,59 @@ def _subclass(reader):
         key = body.text()
         body.text()  # Property type.
         value = Reader(body.take(body.number("2xI")), reader.table)
-        if name != "eCCollisionShape":
-            continue
-        if key in ("ShapeType", "Group", "Material"):
+        if name in ("gCInventoryStack", "gCInventorySlot"):
+            if key in props:
+                raise ValueError(f"Duplicate {name} field {key}")
+            if key in ("Template", "Item"):
+                props[key] = _proxy(value)
+            elif key == "Amount":
+                props[key] = value.number("i")
+            elif key == "Slot":
+                value.expect("H", 1)
+                props[key] = value.number("i")
+            else:
+                continue
+        elif name == "eCCollisionShape" and key in ("ShapeType", "Group", "Material"):
             props[key] = value.number("2xi")
-        elif key == "DisableCollision":
+        elif name == "eCCollisionShape" and key == "DisableCollision":
             props[key] = value.number("?")
         else:
             continue
         value.finish()
-    body.take(2)  # Class-specific version.
+    if name != "gCInventory_PS":
+        body.take(2)  # The selected inventory checks its own class version.
     return name, props, body
+
+
+def _inventory(body):
+    def entry(expected):
+        name, props, _ = _subclass(body)
+        if name != expected or not props.get("Template"):
+            raise ValueError(f"Missing inventory template in {expected}")
+        return props
+
+    stacks, slots = [], []
+    body.expect("H", 9)
+    body.expect("H", 1)
+    for _ in range(body.number()):
+        props = entry("gCInventoryStack")
+        if props.get("Amount", 0) <= 0:
+            raise ValueError("Invalid inventory stack amount")
+        stacks.append(dict(template=props["Template"], item=props.get("Item"), amount=props["Amount"]))
+    body.expect("H", 1)
+    for index in range(body.number()):
+        if body.data[body.pos:body.pos + 3] == b"\x01\0\0":
+            body.take(3)
+            continue
+        props = entry("gCInventorySlot")
+        if props.get("Slot") != index or not props.get("Item"):
+            raise ValueError(f"Invalid equipment slot {index}")
+        slots.append(dict(index=index, slot=props["Slot"], template=props["Template"], item=props["Item"]))
+    for _ in range(5):
+        if _proxy(body) is not None:
+            raise ValueError("Unsupported inventory generator reference")
+    body.finish()
+    return dict(stacks=stacks, slots=slots)
 
 
 def _shape(reader):
@@ -121,7 +174,7 @@ def _animation(body):
         body.take(1)
 
 
-def _components(reader, record, template=False):
+def _components(reader, record, template=False, inventory=False):
     record.update(classes=[], slots=[], shapes=[])
     for _ in range(reader.number()):
         reader.take(2)
@@ -132,6 +185,10 @@ def _components(reader, record, template=False):
         if template and declared != name:
             raise ValueError(f"Template class {name} differs from {declared}")
         record["classes"].append(name)
+        if inventory and name == "gCInventory_PS":
+            if "inventory" in record:
+                raise ValueError("Duplicate resident inventory")
+            record["inventory"] = _inventory(body)
         if name == "eCVisualAnimation_PS":
             record["slots"].extend(_animation(body))
         if name == "eCCollisionShape_PS":
@@ -159,7 +216,7 @@ def _parents(reader, records):
         checked.update(path)
 
 
-def parse_world(data: bytes):
+def parse_world(data: bytes, *, resident_guid=None):
     reader = genome(data)
     dynamic = reader.data[:8] == b"GENOMEDL"
     if dynamic:
@@ -191,11 +248,25 @@ def parse_world(data: bytes):
         reader.take(24)  # Subtree bounds.
         entity["local_bounds"] = reader.floats(6)
         reader.take(75)  # World bounds, spheres, culling flags and timestamp.
-        _components(reader, entity)
+        _components(reader, entity, inventory=creator == resident_guid)
+        if creator == resident_guid and "inventory" not in entity:
+            raise ValueError(f"Missing inventory for resident {guid}")
         if not dynamic and has_creator and not disabled:
             reader.take(20)
         entities.append(entity)
     _parents(reader, entities)
+    for index, owner in enumerate(entities):
+        if "inventory" not in owner:
+            continue
+        # Equipped pieces are placed child entities. A stack can exist
+        # solely as a template and quantity, without a placed item.
+        children = {e["guid"]: e for e in entities if e["parent"] == index}
+        for slot in owner["inventory"]["slots"] + owner["inventory"]["stacks"]:
+            if not slot["item"]:
+                continue
+            child = children.pop(slot["item"], None)
+            if not child or child["creator"] != slot["template"] or "gCItem_PS" not in child["classes"]:
+                raise ValueError(f"Missing or mismatched inventory item {slot['item']}")
     return entities
 
 
