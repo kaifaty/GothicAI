@@ -175,7 +175,51 @@ def select(rows, key):
     return [result[k] for k in sorted(result)]
 
 
-def check_examples(rows, sample):
+def check_quest_outputs(records, story, blocks):
+    quest = story["quest"]
+    state = records["script:" + quest["state"]]
+    # The standalone sample pins this Classic program and library. Its 16
+    # lines exclude the repayment handler, another writer of the same state.
+    writers = [records[k] for k in state["links"] if k in records and records[k]["kind"] == "rule"
+               and records[k]["data"].get("index") == 11579]
+    if len(writers) != 1:
+        raise ValueError("unexpected repayment handler")
+    writer = writers[0]
+    events = writer["data"]["events"]
+    enough = "NPC_HASITEMS(other, ITMINUGGET) >= 100"
+    if [(e["when"], e["value"]) for e in events if e.get("target") == quest["state"]] != [(enough, "LOG_OBSOLETE")]:
+        raise ValueError("unexpected repayment state change")
+    expected = {}
+    for part in (quest["opening"], *quest["choices"], quest["success"], quest["failure"]):
+        for line in part["lines"]:
+            expected["ou:" + line["name"].upper()] = line
+    calls, outputs = [], set()
+    for index, guard, speaker, listener in ((1833, "1", "other", "self"), (1831, enough, "self", "other"),
+                                            (1832, "NPC_HASITEMS(other, ITMINUGGET) < 100", "self", "other")):
+        block = blocks[index]
+        message = block["block"]["message"]
+        key = "ou:" + block["name"].upper()
+        outputs.add(key)
+        expected[key] = dict(block=index, text=message["text"], audio=message["name"])
+        calls.append((guard, [speaker, listener, '"' + block["name"] + '"']))
+    if ([(e["when"], e["args"]) for e in events if e.get("call") == "AI_OUTPUT"] != calls
+            or {k for k in writer["links"] if k.startswith("ou:")} != outputs):
+        raise ValueError("unexpected repayment outputs")
+    if len(expected) != 19 or {k for k, v in records.items() if v["kind"] == "ou"} != expected.keys():
+        raise ValueError("unexpected quest output set")
+    for key, line in expected.items():
+        row = records[key]
+        data = row["data"]
+        voice = "sound:" + line["audio"].upper()
+        if not voice.endswith((".WAV", ".OGG")):
+            voice += ".WAV"
+        if (data["library"] != story["librarySha256"] or "ou:" + data["name"].upper() != key
+                or any(line[k] != data[k] for k in ("block", "text", "audio"))
+                or list(row["links"]) != [voice] or records[voice]["kind"] != "speech"):
+            raise ValueError("quest output differs from sample or library")
+
+
+def check_examples(rows, sample, files):
     story = json.loads((sample / "story_ru.json").read_bytes())
     item, quest = story["item"], story["quest"]
     item_key = "script:" + item["symbol"]
@@ -194,11 +238,13 @@ def check_examples(rows, sample):
     required.extend(choice["function"] for choice in quest["choices"])
     if item_key not in records or any("script:" + name not in records for name in required):
         raise ValueError("missing quest dependency")
-    for part in (quest["opening"], *quest["choices"], quest["success"], quest["failure"]):
-        for line in part["lines"]:
-            block = records["ou:" + line["name"].upper()]
-            if not block["links"] or any(line[k] != block["data"][k] for k in ("block", "text", "audio")):
-                raise ValueError("quest output differs from sample")
+    path = records["ou:" + quest["opening"]["lines"][0]["name"].upper()]["path"]
+    if path not in files or not path.startswith("outputunits/"):
+        raise ValueError("missing quest output library")
+    blocks = json.loads((sample.parent / "base" / path).read_bytes())["blocks"]
+    if len(blocks) <= 1833:
+        raise ValueError("incomplete quest output library")
+    check_quest_outputs(records, story, blocks)
     return {name: Counter(r["kind"] for r in result) for name, result in
             (("item", resources), ("animation", animation), ("quest", related))}
 
@@ -209,7 +255,7 @@ def inspect(root):
     files = inventory(base)
     rows, report = audit(base, files)
     try:
-        report["examples"] = check_examples(rows, root / "sample")
+        report["examples"] = check_examples(rows, root / "sample", files)
     except (KeyError, ValueError) as error:
         report["losses"].append(dict(kind="sample", source="Old Camp", reason=str(error)))
     # This profile has no complete representation of runtime script behavior.
@@ -235,7 +281,31 @@ def binding_summary(rows, losses):
                 if target in rows[key]["links"]:
                     pending.append(target)
 
-    groups = {}
+    # Only direct assignments and literal spawns are evidence here. Symbol
+    # indices are local to a program. An NPC may have several routine links.
+    spawned = set()
+    for key in startup:
+        for event in rows[key]["data"].get("events", []):
+            args = event.get("args", [])
+            if event.get("call") == "WLD_INSERTNPC" and len(args) == 2:
+                actor = "script:" + args[0].upper()
+                if actor in rows[key]["links"]:
+                    spawned.add(actor)
+    assigned, initial = set(), set()
+    for key, npc in rows.items():
+        if npc["kind"] != "npc":
+            continue
+        indices = {e.get("value") for e in npc["data"].get("events", [])
+                   if e.get("target") == "C_NPC.DAILY_ROUTINE" and e.get("when") == "1"}
+        for target in npc["links"]:
+            routine = rows.get(target)
+            if (routine and routine["kind"] == "routine" and routine["source"] == npc["source"]
+                    and str(routine["data"].get("index")) in indices):
+                assigned.add(target)
+                if key in spawned:
+                    initial.add(target)
+
+    groups, routines = {}, {}
     for loss in losses:
         if loss["kind"] != "script_binding":
             continue
@@ -248,6 +318,8 @@ def binding_summary(rows, losses):
                 group = "unknownSource"
             elif rows[source]["kind"] == "routine":
                 group = "routine"
+                owner = "startupNpc" if source in initial else "otherNpc" if source in assigned else "noDirectOwner"
+                routines.setdefault(owner, []).append(name)
             elif source in startup:
                 group = "worldStartup"
             else:
@@ -255,8 +327,14 @@ def binding_summary(rows, losses):
         else:
             continue
         groups.setdefault(group, []).append(name)
-    return {group: dict(requests=len(names), distinct=len(set(names)))
-            for group, names in sorted(groups.items())}
+
+    def counts(values):
+        return {key: dict(requests=len(names), distinct=len(set(names))) for key, names in sorted(values.items())}
+
+    summary = counts(groups)
+    if routines:
+        summary["routine"]["byAssignment"] = counts(routines)
+    return summary
 
 
 def voice_tables(rows, missing):

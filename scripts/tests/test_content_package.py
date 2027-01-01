@@ -246,10 +246,56 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     assert audit_module["binding_summary"](rows, missing) == {
         ".WAV": dict(requests=2, distinct=1),
         "unknownSource": dict(requests=1, distinct=1),
-        "routine": dict(requests=1, distinct=1),
+        "routine": dict(requests=1, distinct=1, byAssignment={"noDirectOwner": dict(requests=1, distinct=1)}),
         "worldStartup": dict(requests=1, distinct=1),
         "outsideStartupGraph": dict(requests=1, distinct=1),
     }
+
+    rows["script:RTN_WALK"]["data"]["index"] = 42
+    rows["script:WORKER"] = row("npc", "script:WORKER", "script:RTN_WALK", events=[
+        dict(target="C_NPC.DAILY_ROUTINE", when="1", value="42")])
+    helper = rows["script:HELPER"]
+    helper["links"] = [*helper["links"], "script:WORKER"]
+    helper["data"]["events"].append(dict(call="WLD_INSERTNPC", args=["worker", '"POST"']))
+
+    def assignments():
+        return audit_module["binding_summary"](rows, missing)["routine"]["byAssignment"]
+
+    assert assignments() == {"startupNpc": dict(requests=1, distinct=1)}
+    helper["data"]["events"].pop()
+    assert assignments() == {"otherNpc": dict(requests=1, distinct=1)}
+    rows["script:WORKER"]["source"] = "other program"
+    assert assignments() == {"noDirectOwner": dict(requests=1, distinct=1)}
+
+    opening = dict(lines=[])
+    story = dict(librarySha256="library", quest=dict(state="STATE", opening=opening, choices=[],
+                                                      success=dict(lines=[]), failure=dict(lines=[])))
+    events, blocks = [], {}
+    records = {"script:STATE": row("quest", "script:STATE", "repay")}
+    guards = ["1", "NPC_HASITEMS(other, ITMINUGGET) >= 100", "NPC_HASITEMS(other, ITMINUGGET) < 100"]
+    for index in [*range(16), 1833, 1831, 1832]:
+        name = f"TEST_{index}"
+        line = dict(name=name, text="test", audio=name + ".WAV", block=index)
+        voice = "sound:" + line["audio"]
+        records[voice] = row("speech", voice)
+        records["ou:" + name] = row("ou", "ou:" + name, voice, library="library", **line)
+        if index < 16:
+            opening["lines"].append(line)
+        else:
+            blocks[index] = dict(name=name, block=dict(message=dict(text="test", name=line["audio"])))
+            pair = ["self", "other"] if events else ["other", "self"]
+            events.append(dict(call="AI_OUTPUT", when=guards[len(events)], args=[*pair, f'"{name}"']))
+    events.insert(2, dict(target="STATE", when=guards[1], value="LOG_OBSOLETE"))
+    records["repay"] = row("rule", "repay", *("ou:TEST_" + str(i) for i in blocks), index=11579, events=events)
+    verify = audit_module["check_quest_outputs"]
+    verify(records, story, blocks)
+    events[-1]["when"] = guards[1]
+    with pytest.raises(ValueError, match="repayment outputs"):
+        verify(records, story, blocks)
+    events[-1]["when"] = guards[2]
+    records["ou:TEST_1831"]["links"] = ["sound:TEST_1832.WAV"]
+    with pytest.raises(ValueError, match="quest output differs"):
+        verify(records, story, blocks)
 
     trace = dict.fromkeys(("failure", "broken", "progress", "firstRead", "repeatRead"), [])
     trace.update(unlock=[dict(symbol="BELL", file="BELL.WAV")],
