@@ -4,7 +4,7 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 
 | Feature | How to disable | Module | Verification | Document |
 |---|---|---|---|---|
-| Prepared SDK game and mod packages | Omit `distribution` | `scripts/gothic_mod_prepared.py`, `gothic_launcher/prepared.py`, `common/modkit/modcontent.cpp` | `test_prepared_packages`, `test_prepared_install_pins_active_generation`, `--prepared-scene` | [Package workflow](../modding.md#prepared-game-and-mod-packages) |
+| Prepared SDK game and mod packages with JSK1 clip validation | Omit `distribution` | `scripts/gothic_mod_prepared.py`, `gothic_launcher/prepared.py`, `common/modkit/modcontent.cpp` | `test_prepared_packages`, `test_prepared_install_pins_active_generation`, `--prepared-scene` | [Package workflow](../modding.md#prepared-game-and-mod-packages) |
 | Prepare world and model caches without the original installation | Omit `prepare` | `Jivat/tools/prepare/` | Run `content-convert prepare <base>` twice and compare cache modification times | [Offline preparation](../world-streaming.md#offline-preparation) |
 | Gothic I client warnings | Omit `client` | [Client loader diagnostics](../../converters/gothic1/full.py) | `full.py client DIRECTORY LOG` | [Formats and limitations](../asset-migration-converter.md#classic-client-warnings) |
 | Gothic I resource usage | Omit `usage` | [Classic script probes](../../converters/gothic1/soundusage.cpp) and [speech tables](../../converters/gothic1/full.py) | `full.py usage TOOL DIRECTORY` | [Evidence and scope](../asset-migration-converter.md#gothic-i-coverage-audit) |

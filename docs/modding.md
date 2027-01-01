@@ -537,6 +537,8 @@ A prepared overlay sets `"dependencies":{"sample_game":"1.0.0"}` and lists the m
 
 Install a new archive with the same ID to update. The installer checks the profile, exact game version, references, sizes and digests, writes a new directory and switches `current` atomically. An incompatible game upgrade is refused while dependent packages require the old version. Remove those overlays first and install compatible versions after updating the game. A failed stage leaves the previous pointer intact. Correct the reported resource or free space and retry. To roll back, reinstall a verified previous archive. Old generations remain until package removal so readers can keep using their paths. Export includes only the active generation.
 
+The [shared package reader](../launcher/core/src/gothic_launcher/prepared.py) checks JSK1 clip metadata during packing, verification and installation. Tracks must reference distinct bones in increasing order within the skeleton's palette of 1–255 nodes. A synthesized idle must be a single `S_RUN` frame on node 0. For a clip error, rebuild the model and its embedded tracks together. The [runtime decoder](../Jivat/common/graphics/mesh/cookedglb.cpp) checks the mesh, rig and individual pose values when loading the selected model.
+
 **Limits and checks**
 
 The 512 MiB expanded archive limit still applies. This profile covers one game per installation with its overlays. External animation libraries, AI packs, additional worlds, custom landscape textures and custom material properties are outside this profile. Omit `distribution` to use ordinary SDK packaging for other content. Keep a separate installation for loose packages. Never redistribute original game data or its derivatives.
@@ -602,6 +604,8 @@ Any author or community can keep their page in a separate repository: compile a 
 ---
 
 ## Plan and log
+
+- #3298 checks JSK1 track bindings and synthesized idle metadata before [activating an update](#prepared-game-and-mod-packages).
 
 - #3308 added prepared game and overlay packages, clip offsets and atomic generation selection. See [the workflow](#prepared-game-and-mod-packages).
 

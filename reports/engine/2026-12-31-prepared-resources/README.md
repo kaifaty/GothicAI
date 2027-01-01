@@ -39,6 +39,15 @@ The rebuilt standalone island completed its 900-frame route with four crossings,
 
 The three SDK scenes passed again after relinking with the final renderer. The check installed three packages into an empty directory with a private home and engine core. With both mods installed, the scene selected BLUE and 46 frames. Updating the order to put mod A last selected RED and 31 frames. A truncated JSK1 failed digest verification and left the active game pointer unchanged. Disabling both overlays then loaded CLOTH and 16 frames. Each scene checked the Luau player and a 4×4 DXT1 texture. File tracing found no source GLB or converter opens.
 
+### Package updates and installation on a converted game (#3298)
+
+The [resource compiler contract](../../../Jivat/tools/prepare/resourcecooktest.cpp) interrupts publication after reading a staged block and checks that the active manifest and data survive. The installation checks above cover reuse and reversal of overrides. The following Linux checks exercise the package reader and the installed game.
+
+- Install the prepared `sample_game` in an empty directory. In separate updates, mark the 16-frame clip as a synthesized idle or change its only track to node 1 on a one-node skeleton. Recompute the block and package digests. The old reader accepted the invalid idle in the [package test](../../../scripts/tests/test_gothic_mod.py). The corrected Mod Kit and launcher rejected both updates before activation. The active generation stayed unchanged and the prepared scene still loaded HERO.GLB, the Luau probe, 16 S_RUN frames and the 4×4 DXT1 CLOTH texture.
+- Pack, verify and install the ordinary [Ember Smithing](../../../mods/examples/ember_smithing) overlay into an empty mod directory alongside the previously converted local catalog above. Run [modkit-crafting-ui](../../../scripts/bench/modkit-crafting-ui.bench) in NEWWORLD. The Linux Vulkan run loaded the base and overlay, initialized the static and skin caches and drew the preview 15 times at the first check. Two crafts consumed four blanks and produced two blades. The scenario reached `done` before a log excerpt command hit a closed pipe. The queue and game logs identify the Linux run despite the local bench wrapper writing `mac` in its host file.
+
+The package checks cover clip metadata. Mesh, rig and sample decoding still require [runtime validation](../../../Jivat/common/graphics/mesh/cookedglb.cpp). The converted catalog stayed local and outside the mod package.
+
 ## Linux gameplay
 
 Use NEWWORLD at noon, seed 73013, 800×600 Vulkan offscreen with 48 kHz loopback. Compare by segment and simulation frame at 30 Hz. No overlay packages were active. The Linux profiles logged the static cache and both NPC timestamps. Only B opened JCA1 and logged prepared skin and morph reads. On the view route B read 82 clips (1,674,708 bytes, 490,468 ns to the first ready cache entry) with zero decode failures or budget misses.
@@ -264,7 +273,7 @@ B reduced peak working set by 74.00 and 100.84 MiB cold, 48.32 and 38.58 MiB war
 
 Keep automatic world preparation, GPA1 and compatible JCA1 and JSA2 archives with the [reader and override rules](#resource-decisions). The measured benefit applies to the combined animation and skin archives. Keep DDS material resolution at runtime, per-device graphics caches and lazy pipeline creation. Distribute compatible standalone games and mods with the declared JSK1 and DDS profile. Retain ordinary SDK packaging for unsupported inputs.
 
-This decision combines Linux installation and gameplay checks, the corrected Linux combat comparison and the new Windows Vulkan measurements. It covers the engine and tools built from source. Retail installer packaging, Metal performance, long-session memory stability and removal of the cold flight pause remain outside this result.
+This decision combines Linux installation and gameplay checks, the corrected Linux combat comparison and the new Windows Vulkan measurements. It covers the engine and tools built from source. The [Vulkan follow-up](../2026-12-31-pipeline-warmup/README.md#lighting-transition-acceptance-3399) addresses the cold flight pause. Retail installer packaging, Metal performance and long-session memory stability remain outside this result.
 
 ## Recovery
 
