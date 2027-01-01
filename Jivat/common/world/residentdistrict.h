@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -147,6 +148,7 @@ class ResidentDistrict final {
     struct BgWave;
     struct TickScratch;
     struct CombatState;
+    struct LinkPathCache;
     class  PrepPool;
 
     struct ActiveBody {
@@ -270,6 +272,7 @@ class ResidentDistrict final {
     void syncRegionHeaps(Region& r);
     void recomputeNextWake() const;
     void rebuildLinkIndex();
+    void invalidateLinkPathCache() const noexcept;
     void rebuildBorderIndices();
     void updateBorderDue(uint32_t residentId, Society::Time dueAt);
     void cancelJourney(uint32_t residentId);
@@ -287,6 +290,8 @@ class ResidentDistrict final {
     CurrentLoc currentLocate(uint32_t globalId) const;
     std::string residentKey(uint32_t globalId) const;
     std::string_view residentInstanceId(uint32_t globalId) const;
+    // Returns a view into the cached directed-pair path (valid until the next shortestLinkPathView / invalidation).
+    std::span<const uint32_t> shortestLinkPathView(uint32_t fromRegion, uint32_t toRegion) const;
     std::vector<uint32_t> shortestLinkPath(uint32_t fromRegion, uint32_t toRegion) const;
     void registerBody(uint32_t globalId, Npc* npc, uint64_t tickMs, bool pinned,
                       std::vector<std::pair<std::string,uint32_t>> baseItems = {});
@@ -329,6 +334,7 @@ class ResidentDistrict final {
     std::unordered_map<std::string,uint32_t>          regionByName;
     std::vector<BorderLink>                           links;
     std::vector<std::vector<uint32_t>>                linksFrom;
+    mutable std::unique_ptr<LinkPathCache>            linkPathCache;
     std::unique_ptr<PrepPool>                         pool;
     std::unique_ptr<BgWave>                           bgWave;
     std::unique_ptr<CombatState>                      combat;

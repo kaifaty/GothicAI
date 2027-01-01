@@ -6,8 +6,9 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <functional>
 #include <limits>
-#include <queue>
+#include <span>
 #include <stdexcept>
 #include <vector>
 
@@ -58,6 +59,12 @@ void ResidentDistrict::rebuildLinkIndex() {
     if(lk.fromRegion<linksFrom.size())
       linksFrom[lk.fromRegion].push_back(li);
     }
+  invalidateLinkPathCache();
+  }
+
+void ResidentDistrict::invalidateLinkPathCache() const noexcept {
+  if(linkPathCache)
+    linkPathCache->clear();
   }
 
 void ResidentDistrict::updateBorderDue(uint32_t residentId, Society::Time dueAt) {
@@ -188,45 +195,127 @@ void ResidentDistrict::collectBorderDueRegions(Society::Time now, std::vector<ui
     });
   }
 
-std::vector<uint32_t> ResidentDistrict::shortestLinkPath(uint32_t fromRegion, uint32_t toRegion) const {
+std::span<const uint32_t> ResidentDistrict::shortestLinkPathView(uint32_t fromRegion, uint32_t toRegion) const {
   if(fromRegion==toRegion)
     return {};
   const size_t n = regions.size();
   if(fromRegion>=n || toRegion>=n || links.empty() || linksFrom.size()!=n)
     return {};
+
+  if(!linkPathCache)
+    linkPathCache = std::make_unique<LinkPathCache>();
+  auto& cache = *linkPathCache;
+  if(cache.cachedRegionCount!=n || cache.cachedLinkCount!=links.size()) {
+    cache.clear();
+    cache.cachedRegionCount = n;
+    cache.cachedLinkCount   = links.size();
+    }
+
+  const uint64_t key = LinkPathCache::packPair(fromRegion,toRegion);
+  if(!cache.table.empty()) {
+    const size_t mask = cache.table.size() - 1u;
+    size_t idx = LinkPathCache::hashPair(key) & mask;
+    for(;;) {
+      const auto& slot = cache.table[idx];
+      if(slot.key==LinkPathCache::EmptyKey)
+        break;
+      if(slot.key==key) {
+        ++cache.hits;
+        if(slot.len==0u)
+          return {};
+        return std::span<const uint32_t>(cache.storage.data() + slot.offset,slot.len);
+        }
+      idx = (idx + 1u) & mask;
+      }
+    }
+
+  ++cache.misses;
+  if(cache.dist.size()<n) {
+    cache.dist.resize(n);
+    cache.distStamp.resize(n,0u);
+    cache.prevNode.resize(n,Society::NoNpc);
+    cache.prevLink.resize(n,Society::NoNpc);
+    }
+  ++cache.stamp;
+  if(cache.stamp==0u) {
+    std::fill(cache.distStamp.begin(),cache.distStamp.end(),0u);
+    cache.stamp = 1u;
+    }
+  const uint32_t curStamp = cache.stamp;
+
   constexpr uint64_t Inf = std::numeric_limits<uint64_t>::max();
-  std::vector<uint64_t> dist(n,Inf);
-  std::vector<uint32_t> prevNode(n,Society::NoNpc);
-  std::vector<uint32_t> prevLink(n,Society::NoNpc);
-  using Node = std::pair<uint64_t,uint32_t>;
-  std::priority_queue<Node,std::vector<Node>,std::greater<Node>> pq;
-  dist[fromRegion] = 0;
-  pq.push({0,fromRegion});
-  while(!pq.empty()) {
-    const auto [d,u] = pq.top();
-    pq.pop();
-    if(d>dist[u])
+  constexpr std::greater<LinkPathCache::HeapNode> heapCmp{};
+  cache.distStamp[fromRegion] = curStamp;
+  cache.dist[fromRegion]      = 0u;
+  cache.heap.clear();
+  cache.heap.push_back({0u,fromRegion});
+  while(!cache.heap.empty()) {
+    std::pop_heap(cache.heap.begin(),cache.heap.end(),heapCmp);
+    const auto [d,u] = cache.heap.back();
+    cache.heap.pop_back();
+    if(d>cache.dist[u])
       continue;
     if(u==toRegion)
       break;
     for(uint32_t li:linksFrom[u]) {
       const auto& lk = links[li];
-      const uint64_t cost = uint64_t(lk.transitSec)+1;
-      if(d+cost<dist[lk.toRegion]) {
-        dist[lk.toRegion]     = d+cost;
-        prevNode[lk.toRegion] = u;
-        prevLink[lk.toRegion] = li;
-        pq.push({d+cost,lk.toRegion});
+      const uint32_t v = lk.toRegion;
+      if(v>=n)
+        continue;
+      const uint64_t cost = uint64_t(lk.transitSec)<Inf ? (uint64_t(lk.transitSec)+1u) : Inf;
+      if(cost>=Inf-d)
+        continue;
+      const uint64_t nd = d+cost;
+      const uint64_t curDist = (cache.distStamp[v]==curStamp) ? cache.dist[v] : Inf;
+      if(nd<curDist) {
+        cache.distStamp[v] = curStamp;
+        cache.dist[v]      = nd;
+        cache.prevNode[v]  = u;
+        cache.prevLink[v]  = li;
+        cache.heap.push_back({nd,v});
+        std::push_heap(cache.heap.begin(),cache.heap.end(),heapCmp);
         }
       }
     }
-  if(dist[toRegion]==Inf)
+
+  cache.tmpPath.clear();
+  if(cache.distStamp[toRegion]==curStamp) {
+    for(uint32_t cur=toRegion; cur!=fromRegion; cur=cache.prevNode[cur])
+      cache.tmpPath.push_back(cache.prevLink[cur]);
+    std::reverse(cache.tmpPath.begin(),cache.tmpPath.end());
+    }
+
+  const size_t pathLen = cache.tmpPath.size();
+  if(cache.entryCount<cache.maxCachedPairs &&
+     pathLen<=cache.maxStorageEntries &&
+     cache.storage.size()<=cache.maxStorageEntries-pathLen) {
+    if(cache.table.empty()) {
+      cache.rehash(LinkPathCache::InitialCapacity);
+      } else if((cache.entryCount+1u)*10u>cache.table.size()*7u) {
+      cache.rehash(cache.table.size()*2u);
+      }
+    const uint32_t offset = uint32_t(cache.storage.size());
+    if(pathLen>0u)
+      cache.storage.insert(cache.storage.end(),cache.tmpPath.begin(),cache.tmpPath.end());
+    const size_t mask = cache.table.size() - 1u;
+    size_t idx = LinkPathCache::hashPair(key) & mask;
+    while(cache.table[idx].key!=LinkPathCache::EmptyKey)
+      idx = (idx + 1u) & mask;
+    cache.table[idx] = {key,offset,uint32_t(pathLen)};
+    ++cache.entryCount;
+    if(pathLen==0u)
+      return {};
+    return std::span<const uint32_t>(cache.storage.data()+offset,pathLen);
+    }
+
+  if(pathLen==0u)
     return {};
-  std::vector<uint32_t> path;
-  for(uint32_t cur=toRegion; cur!=fromRegion; cur=prevNode[cur])
-    path.push_back(prevLink[cur]);
-  std::reverse(path.begin(),path.end());
-  return path;
+  return std::span<const uint32_t>(cache.tmpPath.data(),pathLen);
+  }
+
+std::vector<uint32_t> ResidentDistrict::shortestLinkPath(uint32_t fromRegion, uint32_t toRegion) const {
+  const auto view = shortestLinkPathView(fromRegion,toRegion);
+  return std::vector<uint32_t>(view.begin(),view.end());
   }
 
 bool ResidentDistrict::startTravel(const World& owner, uint32_t id,
@@ -272,9 +361,10 @@ bool ResidentDistrict::startTravelInternal(uint32_t id, uint32_t targetRegIdx, u
     }
   std::vector<uint32_t> path;
   if(fromReg!=targetRegIdx) {
-    path = shortestLinkPath(fromReg,targetRegIdx);
-    if(path.empty())
+    const auto cachedPath = shortestLinkPathView(fromReg,targetRegIdx);
+    if(cachedPath.empty())
       return false;
+    path.assign(cachedPath.begin(),cachedPath.end());
     }
   cancelJourney(id);
 
@@ -378,7 +468,7 @@ void ResidentDistrict::initMigrationStreams(const std::vector<RawMigrationRule>&
       if(fixedTarget!=Society::NoNpc) {
         if(fixedTarget==fromIdx)
           continue;
-        if(shortestLinkPath(fromIdx,fixedTarget).empty())
+        if(shortestLinkPathView(fromIdx,fixedTarget).empty())
           continue;
         } else if(linksFrom[fromIdx].empty()) {
         continue;
@@ -1006,6 +1096,7 @@ void ResidentDistrict::saveTravel(Serialize& out, bool socialTransit) const {
   }
 
 void ResidentDistrict::loadTravel(Serialize& in, bool socialTransit) {
+  invalidateLinkPathCache();
   uint32_t linkCount = 0;
   in.read(linkCount);
   links.resize(linkCount);
