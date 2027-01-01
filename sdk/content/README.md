@@ -22,6 +22,8 @@ For Gothic III, the [region command](../../docs/asset-migration-converter.md#got
 
 With [a delivery quest and motion](../../docs/asset-migration-converter.md#following-a-delivery-quest), optional extension `gothic3:quest_links` version 1 also links the item templates, motion and `gothic3:story` resource (`story.json`). Its `instance` joins the resident binding. Inventory entries retain the source item and template IDs. The separate `delivery` points to an SDK template. The motion index records channels and the original clip resource. The quest keeps condition fields, dialogue rows, journal keys and localized values in source order. The shared validator checks the package graph and hashes. Run `check-story` for the additional Genome checks. This extension supplies source evidence for one delivery without simulating quest state.
 
+The [Gothic III audit](../../docs/asset-migration-converter.md#gothic-iii-coverage-audit) places an SDK v1 evidence package under a private report directory. Its optional [diagnostic index](mapping.md#gothic-iii-diagnostic-index) records source members, graph links and losses. It cannot replace an installed base.
+
 ### Directory contract
 
 Each directory has a UTF-8 JSON object in `manifest.json`. Use unique JSON member names. All fields below are required unless marked optional. See the [mapping and rebuild criteria](mapping.md) for codec choices and game boundaries.
@@ -59,3 +61,5 @@ Payload decoding, embedded references, game semantics and reproducible regenerat
 [Gothic III import #2917](https://github.com/kaifaty/GothicAI/issues/2917) adds an independent Genome reader and repeatable regional sample.
 
 [Character links #2918](https://github.com/kaifaty/GothicAI/issues/2918) adds an offline inventory, animation and dialogue check to that sample.
+
+[Coverage audit #2919](https://github.com/kaifaty/GothicAI/issues/2919) extends enumeration and offline selection to an installation. The remaining coverage gaps keep the audit incomplete.

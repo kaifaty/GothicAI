@@ -20,6 +20,9 @@ class Member:
         with self.archive.open('rb') as stream:
             stream.seek(self.offset)
             data = stream.read(self.stored)
+        return self.decode(data)
+
+    def decode(self, data: bytes) -> bytes:
         if len(data) != self.stored:
             raise ValueError(f'{self.archive}: truncated member {self.name}')
         if not self.compression or not self.stored:
@@ -46,7 +49,9 @@ def entries(path: Path) -> dict[str, Member]:
         stream.seek(0)
         version, magic, revision, encryption, compression, _, start, directory, end = header.unpack(
             stream.read(header.size))
-        if (version, magic, revision, encryption, compression) != (0, b'G3V0', 0, 0, 1):
+        # Patch containers can declare mode 2. Each member still declares
+        # its own encoding and must pass the same size and stream checks.
+        if (version, magic, revision, encryption) != (0, b'G3V0', 0, 0) or compression not in (1, 2):
             raise ValueError(f'{path}: unsupported archive version or encoding')
         if start != directory or not header.size <= directory < end or end + 4 != size:
             raise ValueError(f'{path}: invalid archive directory bounds')
@@ -109,7 +114,7 @@ def index(root: Path, family: str, *, balance=False) -> dict[str, Member]:
     """Resolve each full member path, stopping each layer at its first gap."""
     files = {}
     for path in root.iterdir():
-        if path.stem.lower() != family.lower() or not path.is_file():
+        if path.stem.lower() != family.lower() or path.is_symlink() or not path.is_file():
             continue
         suffix = path.suffix.lower()
         if suffix in files:

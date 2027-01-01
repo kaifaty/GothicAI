@@ -1,0 +1,451 @@
+"""Audit one Genome installation into a private SDK evidence directory."""
+
+from collections import Counter, defaultdict
+from contextlib import closing, ExitStack
+import hashlib
+import json
+from pathlib import Path, PurePosixPath
+import re
+import sqlite3
+
+from actor import parse_actor
+from pak import Member, index
+from quest import catalog_story, voice_links
+from visuals import motion_index, visual_refs
+from world import catalog_entities
+
+
+# Units here are active files. Semantic records, including individual entities
+# and translations, are counted separately from their backing files.
+TYPES = {
+    "world": "wrl wrldat wrldatasc prj prjdat", "sector": "sec secdat",
+    "terrain": "lrgeo lrgeodat", "region": "lrent lrentdat node", "navigation": "xnav",
+    "template_file": "tple lrtpl lrtpldat lrtpldatasc", "collision": "xnvmsh",
+    "mesh": "xcmsh xlmsh spt", "material": "xshmat", "texture": "ximg tga dds xlmp",
+    "actor": "xact", "motion": "xmot", "lip": "xlip", "effect": "efm fx bfx",
+    "animation_set": "ams", "story_file": "info quest", "video": "bik",
+    "interface": "res thm", "font": "ttf otf", "support": "ini txt dat db dbdat wks wksdat g3ws smp mul igl",
+    "sound": "wav ogg",
+}
+SUFFIXES = {"." + suffix: kind for kind, group in TYPES.items() for suffix in group.split()}
+
+
+def category(path, archive):
+    family = archive.stem.lower()
+    if path.endswith((".ttf", ".otf")):
+        return "font"
+    if family == "gui":
+        return "interface"
+    if family == "music":
+        return "music"
+    if family.startswith("speech_") and path.endswith(".ogg"):
+        return "voice"
+    return SUFFIXES.get(PurePosixPath(path).suffix, "unknown")
+
+
+def discover(data, balance, loss):
+    files = {}
+    conflicts = set()
+
+    def put(path, member):
+        if path in files or path in conflicts:
+            if path in files:
+                first = files.pop(path)
+                loss(first.archive.name, f"Conflicting member {path}", category(path, first.archive))
+            conflicts.add(path)
+            loss(member.archive.name, f"Conflicting member {path}", category(path, member.archive))
+        else:
+            files[path] = member
+
+    families = set()
+    for path in sorted(data.rglob("*")):
+        name = path.relative_to(data).as_posix()
+        if path.is_symlink():
+            loss(name, "Symlink outside the regular file profile", "unknown")
+        elif path.is_file():
+            if path.parent == data and re.fullmatch(r"\.(pak|cpt|mod|nod|[pcmn][0-9]{2})", path.suffix.lower()):
+                families.add(path.stem.lower())
+            else:
+                size = path.stat().st_size
+                put(name.lower(), Member(path, name, 0, size, size, 0, False))
+    for family in sorted(families):
+        try:
+            active = index(data, family, balance=balance)
+        except (ValueError, OSError) as exc:
+            loss(family, f"Unreadable archive family: {exc}")
+            continue
+        if not active:
+            loss(family, "No active base archive or members for this family")
+        for path, member in active.items():
+            put(path, member)
+    return files
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def components(kind, fields):
+    """Count nested records separately from their file or entity."""
+    if kind in ("template", "placement"):
+        for component in set(fields["classes"]):
+            yield kind + "." + component, 1
+        yield "routine", len(fields.get("routines", ()))
+        yield "shape", len(fields.get("shapes", ()))
+        inventory = fields.get("inventory", {})
+        for group in ("stacks", "slots"):
+            yield group, len(inventory.get(group, ()))
+    elif kind == "motion":
+        yield "event", len(fields.get("events", ()))
+        yield "channel", fields.get("channels", 0)
+    elif kind == "actor":
+        yield "skeleton", int(bool(fields.get("bones")))
+    elif kind == "info":
+        yield "script_row", len(fields.get("script", ()))
+    elif kind == "quest":
+        yield "journal_topic", int(bool(fields["fields"].get("logtopic")))
+
+
+class Catalog:
+    def __init__(self, db):
+        self.db = db
+        self.found = Counter()
+        self.written = Counter()
+        self.names = defaultdict(list)
+        self.basenames = defaultdict(list)
+        self.types = {}
+        self.rigs = {}
+        self.vertices = {}
+        self.clips = {}
+        db.executescript("""
+            CREATE TABLE records(category TEXT, key TEXT, source TEXT, fields TEXT, PRIMARY KEY(category,key));
+            CREATE TABLE links(category TEXT, key TEXT, relation TEXT, target TEXT, destination TEXT);
+            CREATE TABLE duplicates(category TEXT, key TEXT, PRIMARY KEY(category,key));
+            CREATE TABLE losses(source TEXT, reason TEXT, category TEXT, missing INTEGER);
+            CREATE TABLE payloads(path TEXT PRIMARY KEY, offset INTEGER, stored INTEGER,
+                                  size INTEGER, compression INTEGER, digest TEXT);
+            CREATE TABLE profile(version TEXT, language TEXT, balance INTEGER);
+        """)
+
+    def loss(self, source, reason, category=None, count=1):
+        if category:
+            self.found[category] += count
+        self.db.execute("INSERT INTO losses VALUES(?,?,?,?)", (source, reason, category, count if category else 0))
+
+    def link(self, category, key, target, destination, relation):
+        self.db.execute("INSERT INTO links VALUES(?,?,?,?,?)", (category, key, relation, target, destination))
+
+    def add(self, category, key, path, fields):
+        for label, amount in components(category, fields):
+            self.found[label] += amount
+        try:
+            self.db.execute("INSERT INTO records VALUES(?,?,?,?)", (category, key, path, encode(fields)))
+        except sqlite3.IntegrityError:
+            self.db.execute("INSERT OR IGNORE INTO duplicates VALUES(?,?)", (category, key))
+            self.loss(path, f"Duplicate {category} identity {key}", category)
+            return False
+        self.found[category] += 1
+        self.written[category] += 1
+        for label, amount in components(category, fields):
+            self.written[label] += amount
+        return True
+
+    def resource(self, kind, key, relation, reference):
+        path = reference.replace("\\", "/").lower()
+        if "/" not in path or path not in self.types:
+            candidates = self.basenames[path] if "/" not in path else []
+            if len(candidates) == 1:
+                path = candidates[0]
+            else:
+                self.link(kind, key, "ambiguous" if candidates else "missing", path, relation)
+                return
+        self.link(kind, key, self.types[path], path, relation)
+
+    def entity(self, kind, key, path, fields):
+        if not self.add(kind, key, path, fields):
+            return
+        if fields.get("parent"):
+            self.link(kind, key, kind, fields["parent"], "parent")
+        if fields.get("creator"):
+            self.link(kind, key, "template", fields["creator"], "creator")
+        for relation, target, guid in fields.get("references", ()):
+            self.link(kind, key, target, guid, relation)
+        if fields.get("name"):
+            if kind == "placement" and "gCNPC_PS" in fields["classes"]:
+                self.names["npc", fields["name"]].append(key)
+            if (kind == "template" and "gCItem_PS" in fields["classes"]
+                    and not (fields["helper"] or fields["deleted"] or fields["creator"])):
+                self.names["item", fields["name"]].append(key)
+        if fields.get("mesh"):
+            self.resource(kind, key, "mesh", fields["mesh"])
+        for slot, filename, _, _ in fields.get("slots", ()):
+            if filename:
+                self.resource(kind, key, "actor." + slot, re.sub(r"(?i)\.fxa$", ".xact", filename))
+        for shape in fields.get("shapes", ()):
+            if shape.get("file"):
+                self.resource(kind, key, "collision", shape["file"])
+
+    def inspect(self, path, raw, fields):
+        kind = self.types[path]
+        if path.endswith((".node", ".lrentdat", ".tple")):
+            for category, key, entity in catalog_entities(path, raw, self.loss):
+                self.entity(category, key, path, entity)
+        elif kind == "actor":
+            actor = parse_actor(raw)
+            fields["bones"] = actor["bones"]
+            self.vertices[path] = fields["vertices"] = actor["vertices"]
+            self.rigs[path] = {node["name"] for node in actor["bones"]}
+            for material in actor["materials"]:
+                self.resource(kind, path, "material", material)
+        elif kind == "motion":
+            fields.update(motion_index(raw))
+            self.clips[path] = frozenset(fields["bones"])
+        elif kind in ("mesh", "material"):
+            for relation, target in visual_refs(path, raw):
+                self.resource(kind, path, relation, target)
+        elif kind == "unknown":
+            self.loss(path, "Unclassified file type")
+
+    def pack(self, files, stream):
+        for path, member in files.items():
+            self.types[path] = category(path, member.archive)
+            self.basenames[path.rsplit("/", 1)[-1]].append(path)
+        with ExitStack() as stack:
+            archives = {}
+            for path, member in sorted(files.items()):
+                kind = self.types[path]
+                try:
+                    if member.stored == 0:
+                        stored = b""
+                    elif member.offset == 0:
+                        stored = member.archive.read_bytes()
+                    else:
+                        if member.archive not in archives:
+                            archives[member.archive] = stack.enter_context(member.archive.open("rb"))
+                        source = archives[member.archive]
+                        source.seek(member.offset)
+                        stored = source.read(member.stored)
+                    raw = member.decode(stored)
+                except (ValueError, OSError) as exc:
+                    self.loss(path, str(exc), kind)
+                    continue
+                self.db.execute("INSERT INTO payloads VALUES(?,?,?,?,?,?)",
+                                (path, stream.tell(), len(stored), len(raw), member.compression,
+                                 hashlib.sha256(raw).hexdigest()))
+                stream.write(stored)
+                fields = dict(archive=member.archive.name, member=member.name)
+                if kind in ("voice", "lip"):
+                    fields["language"] = member.archive.stem.partition("_")[2]
+                try:
+                    self.inspect(path, raw, fields)
+                except ValueError as exc:
+                    self.loss(path, str(exc))
+                    fields["unparsed"] = True
+                self.add(kind, path, path, fields)
+                del stored, raw
+
+    def bind(self, files):
+        # Prefer a skeleton-only actor, then the smallest compatible hierarchy.
+        rigs = sorted(self.rigs, key=lambda path: (self.vertices[path] != 0, len(self.rigs[path]), path))
+        for path, bones in self.clips.items():
+            if not bones:
+                continue
+            rig = next((name for name in rigs if bones <= self.rigs[name]), None)
+            if rig:
+                self.link("motion", path, "actor", rig, "compatible")
+            else:
+                self.loss(path, "No compatible actor for all keyed channels")
+        catalog_story(files, self.add, self.link, self.loss)
+        texts = (r[0] for r in self.db.execute("SELECT key FROM records WHERE category='text'"))
+        voices = (p for p, k in self.types.items() if k in ("voice", "lip"))
+        for key, path in voice_links(voices, texts):
+            self.link("text", key, self.types[path], path, "voice-candidate")
+        for kind, key, encoded in self.db.execute("SELECT category,key,fields FROM records WHERE category IN ('quest','info')"):
+            fields = json.loads(encoded)["fields"]
+            delivery = "item" if fields.get("type") == "0" else "npc"
+            for field, role in (("owner", "npc"), ("destinationentity", "npc"), ("deliveryentities", delivery)):
+                for name in fields.get(field, "").split(";"):
+                    if not name:
+                        continue
+                    matches = self.names[role, name]
+                    if len(matches) == 1:
+                        self.link(kind, key, "placement" if role == "npc" else "template", matches[0], field)
+                    else:
+                        self.link(kind, key, "ambiguous" if matches else "missing", name, field)
+        self.db.executescript("""
+            CREATE INDEX outgoing ON links(category,key);
+            CREATE INDEX incoming ON links(target,destination);
+            UPDATE links SET target='ambiguous' WHERE (target,destination) IN (SELECT category,key FROM duplicates);
+            INSERT INTO losses
+                SELECT r.source, r.category || ' ' || r.key || ' ' || l.relation || ' -> ' ||
+                       l.target || ' ' || l.destination, NULL, 0
+                FROM links l JOIN records r USING(category,key)
+                LEFT JOIN records t ON t.category=l.target AND t.key=l.destination
+                WHERE t.key IS NULL;
+        """)
+
+
+def digest(path):
+    result = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            result.update(chunk)
+    return result.hexdigest()
+
+
+ASSETS = {"catalog.sqlite": "genome.catalog.v1", "payloads.bin": "genome.members.v1"}
+
+
+def manifest(root):
+    resources = [dict(id="gothic3:" + name, path=name, codec=codec, sha256=digest(root / name))
+                 for name, codec in ASSETS.items()]
+    extension = dict(id="gothic3:audit", version=1, required=False, resources=[r["id"] for r in resources])
+    return dict(schema=1, coordinates="right-handed-y-up-cm", locales=[], resources=resources,
+                templates=[], instances=[], extensions=[extension])
+
+
+def open_catalog(output, validate):
+    root = output / "evidence"
+    if root.is_symlink():
+        raise ValueError("Invalid catalogue directory")
+    data = validate(root)
+    expected = [("gothic3:" + name, name, codec) for name, codec in ASSETS.items()]
+    if ([(r["id"], r["path"], r["codec"]) for r in data["resources"]] != expected
+            or data["extensions"] != [dict(id="gothic3:audit", version=1, required=False,
+                                           resources=[r[0] for r in expected])]):
+        raise ValueError("Expected a Gothic III audit package")
+    return sqlite3.connect((root / "catalog.sqlite").resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+
+
+def reread(output, validate):
+    root = output / "evidence"
+    read = Counter()
+    with closing(open_catalog(output, validate)) as db:
+        with (root / "payloads.bin").open("rb") as stream:
+            for path, offset, stored, size, compression, checksum in db.execute("SELECT * FROM payloads ORDER BY rowid"):
+                if offset != stream.tell() or stored < 0 or size < 0 or compression not in (0, 2):
+                    raise ValueError(f"Invalid member extent for {path}")
+                member = Member(Path("payloads.bin"), path, offset, stored, size, compression, False)
+                raw = member.decode(stream.read(stored))
+                if len(raw) != size or hashlib.sha256(raw).hexdigest() != checksum:
+                    raise ValueError(f"Damaged member {path}")
+                del raw
+            if stream.read(1):
+                raise ValueError("Unindexed member bytes")
+        query = """SELECT r.category,r.source,r.fields,p.size FROM records r
+                   LEFT JOIN payloads p ON p.path=r.source"""
+        for kind, source, fields, size in db.execute(query):
+            value = json.loads(fields)
+            if size is None or not isinstance(value, dict):
+                raise ValueError(f"Missing payload or fields for {source}")
+            if kind in ("template", "placement"):
+                start, end = value["span"]
+                if not 0 <= start < end <= size:
+                    raise ValueError(f"Invalid entity span in {source}")
+            for label, amount in components(kind, value):
+                read[label] += amount
+            read[kind] += 1
+        counts = {}
+        for category, found, written in db.execute("SELECT * FROM counts"):
+            actual = read.pop(category, 0)
+            if actual != written or found < written:
+                raise ValueError(f"Inconsistent catalogue counts for {category}")
+            counts[category] = dict(found=found, written=written, reread=actual)
+        if read:
+            raise ValueError("Unaccounted catalogue records")
+        cross, = db.execute("""SELECT count(*) FROM links l JOIN records a USING(category,key)
+            JOIN records b ON b.category=l.target AND b.key=l.destination
+            WHERE l.category='placement' AND l.target='placement' AND a.source!=b.source""").fetchone()
+        missing = dict(db.execute("""SELECT l.relation,count(*) FROM links l LEFT JOIN records t
+            ON t.category=l.target AND t.key=l.destination WHERE t.key IS NULL GROUP BY l.relation"""))
+        total, = db.execute("SELECT count(*) FROM losses").fetchone()
+        version, language, balance = db.execute("SELECT * FROM profile").fetchone()
+        # A file inventory alone cannot certify semantic conversion. Keep the
+        # evidence below the report, never at the root of a loadable base.
+        return dict(status="incomplete", fingerprint=digest(root / "manifest.json"),
+                    game="gothic3", version=version, language=language, balance=bool(balance),
+                    categories=counts, cross_world_links=cross,
+                    unresolved=sum(missing.values()), unresolved_by_relation=missing, losses=total)
+
+
+def audit(data, output, version, language, balance, validate):
+    if not data.is_dir() or not version.strip() or not language.strip():
+        raise ValueError("Expected a Data directory, edition and language")
+    root = output / "evidence"
+    root.mkdir()
+    with closing(sqlite3.connect(root / "catalog.sqlite")) as db:
+        catalog = Catalog(db)
+        db.execute("INSERT INTO profile VALUES(?,?,?)", (version, language, balance))
+        files = discover(data, balance, catalog.loss)
+        if not any(path.endswith((".tple", ".lrentdat", ".node")) for path in files):
+            raise ValueError("No Genome world or template members in Data")
+        with (root / "payloads.bin").open("wb") as stream:
+            catalog.pack(files, stream)
+        catalog.bind(files)
+        db.execute("CREATE TABLE counts(category TEXT PRIMARY KEY, found INTEGER, written INTEGER)")
+        for kind in sorted(set(TYPES) | set(catalog.found) | {"template", "placement", "info", "quest", "text"}):
+            db.execute("INSERT INTO counts VALUES(?,?,?)", (kind, catalog.found[kind], catalog.written[kind]))
+            if not catalog.found[kind]:
+                catalog.loss("Data", f"No records detected for {kind}")
+        db.commit()
+    (root / "manifest.json").write_text(encode(manifest(root)), encoding="utf-8")
+    report = reread(output, validate)
+    (output / "coverage.json").write_text(encode(report), encoding="utf-8")
+    return report
+
+
+def select(db, kind, name):
+    if kind == "item":
+        roots = []
+        for key, fields in db.execute("SELECT key,fields FROM records WHERE category='template'"):
+            row = json.loads(fields)
+            if (row["name"] == name and "gCItem_PS" in row["classes"]
+                    and not (row["helper"] or row["deleted"] or row["creator"])):
+                roots.append(("template", key))
+    elif kind == "animation":
+        roots = [("motion", key) for key, in db.execute("SELECT key FROM records WHERE category='motion'")
+                 if key == name.lower() or ("/" not in name and key.endswith("/" + name.lower()))]
+    else:
+        roots = [("quest", name)]
+    if len(roots) != 1:
+        raise ValueError(f"Expected one {kind}, found {len(roots)}")
+    todo = list(roots)
+    if kind == "quest":
+        todo.extend(db.execute("""SELECT category,key FROM links WHERE target='quest'
+                                AND destination=? AND relation='quest' AND category='info'""", (name,)))
+        if len(todo) == 1:
+            raise ValueError("Quest has no linked Infos")
+    records = {}
+    relations = {"item": {"mesh", "material", "texture"}, "animation": {"compatible"},
+                 "quest": {"quest", "speech", "script", "logtopic", "logtext", "owner", "destinationentity", "deliveryentities"}}
+    edges = []
+    payloads = {}
+    while todo:
+        node = todo.pop()
+        if node in records:
+            continue
+        row = db.execute("SELECT source,fields FROM records WHERE category=? AND key=?", node).fetchone()
+        if not row:
+            raise ValueError(f"Missing {node[0]} dependency {node[1]}")
+        if db.execute("SELECT 1 FROM duplicates WHERE category=? AND key=?", node).fetchone():
+            raise ValueError(f"Ambiguous {node[0]} dependency {node[1]}")
+        source, fields = row
+        fields = json.loads(fields)
+        if (fields.get("unparsed") or (node[0] == "info" and "script" not in fields)
+                or (node[0] == "text" and not any(fields.get("texts", ())))):
+            raise ValueError(f"Incomplete dependency {source}")
+        records[node] = dict(category=node[0], key=node[1], source=source, fields=fields)
+        if source not in payloads:
+            location = db.execute("SELECT offset,stored,size,compression,digest FROM payloads WHERE path=?", (source,)).fetchone()
+            if not location:
+                raise ValueError(f"Missing payload {source}")
+            payloads[source] = dict(zip(("offset", "stored", "size", "compression", "sha256"), location))
+        for label, target, key in db.execute("""SELECT relation,target,destination FROM links
+                                             WHERE category=? AND key=? ORDER BY rowid""", node):
+            if label in relations[kind]:
+                edges.append([*node, label, target, key])
+                todo.append((target, key))
+    required = {"item": {"mesh", "material"}, "animation": {"actor"}, "quest": {"info", "placement", "text"}}
+    if required[kind] - {node[0] for node in records}:
+        raise ValueError(f"Incomplete {kind} dependency set")
+    return dict(game="gothic3", records=list(records.values()), links=edges, payloads=payloads)

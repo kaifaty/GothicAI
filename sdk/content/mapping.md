@@ -62,6 +62,44 @@ A full package must supply every selected payload, index, locale, definition inp
 
 On a clean worker with only the package and matching offline tools, verify digests and resolve all references. Recreate the native projection where applicable, world pages and packed meshes into an empty output directory. Compare stable keys, placements, resource and locale bindings, and counts with the same profile's baseline. Repeat after discarding derived outputs without modifying the package. This is the acceptance test for a full importer. Passing the standalone manifest check alone establishes only the checks documented in the [contract](README.md).
 
+## Gothic III diagnostic index
+
+The [audit command](../../docs/asset-migration-converter.md#gothic-iii-coverage-audit)
+writes optional extension `gothic3:audit` version 1 under `evidence/`.
+The SDK binds two resources by SHA-256. The index uses `genome.catalog.v1`
+(SQLite) and the data file uses `genome.members.v1` (concatenated member bytes).
+The index has no references to other games' catalogues.
+
+| Table | Meaning |
+|---|---|
+| profile | Supplied version, language and archive balance choice |
+| records | Category and key identify one record within this Gothic III catalogue. Source is a lowercase virtual path. JSON fields retain the original spelling, ordered source data or entity byte span where applicable. |
+| payloads | Virtual path, byte offset, stored and decoded byte counts, compression (0 raw, 2 zlib) and decoded SHA-256. Use the span on the decoded member. |
+| links | Source category and key, relation, destination category and key. Missing or ambiguous targets stay visible. Match full 20-byte identities. |
+| duplicates | Identities with multiple definitions, excluded from dependency selection |
+| counts | Found and written counts by category, compared with offline reads |
+| losses | Source and reason per failure, with a record category and count when the source supplies a reliable count |
+
+For private investigation, open the SQLite database read-only and use
+`SELECT source,reason,category,missing FROM losses ORDER BY source`.
+Counts distinguish file entries from decoded placements, headers, dialogue records
+and translations. Component counts overlap. A serialized file can survive even
+when some classes cannot be interpreted. Members without readable record counts
+have a diagnostic and no guessed entity count.
+
+### Limitations
+
+The catalogue preserves source-space bytes. It does not convert an entire game to
+native meshes or runnable rules. Some older world and component encodings remain
+unsupported. The reader indexes named navigation targets, inventory references,
+clip events and dialogue operands. Terrain, path networks, transition graphs,
+settlement control, reputation changes, interface layouts and embedded fonts still
+need semantic checks. Media counts refer to files. Speech matches use the longest
+unambiguous token sequence in a filename and remain candidates. Animation selection
+checks keyed names without validating playback or deriving transitions. Keep
+[#2919](https://github.com/kaifaty/GothicAI/issues/2919) open for unresolved targets
+and missing coverage.
+
 ## Gothic I diagnostic index
 
 The [optional audit](../../docs/asset-migration-converter.md#gothic-i-coverage-audit)

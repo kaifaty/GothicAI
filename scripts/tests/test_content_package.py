@@ -81,8 +81,9 @@ def test_gothic3_package(tmp_path):
         payload = bytearray()
         directory = bytearray(pack("<32xI8xI", 16, len(members)))
         for path, body in members.items():
-            compressed = zlib.compress(body)
-            directory += pack("<36xQQQII", 48 + len(payload), len(compressed), len(body), 0, 2)
+            compressed = zlib.compress(body) if body else b""
+            offset = 48 + len(payload) if body else 0
+            directory += pack("<36xQQQII", offset, len(compressed), len(body), 0, 2 if body else 0)
             directory += pack("<I", len(path)) + path.encode() + bytes(5)
             payload += compressed
         start = 48 + len(payload)
@@ -91,7 +92,9 @@ def test_gothic3_package(tmp_path):
 
     strings = [b"resident", b"eCVisualAnimation_PS", b"rig.fxa", b"Slot_Body", b"body.fxa",
                b"eCCollisionShape_PS", b"eCCollisionShape", b"ShapeType", b"gCNPC_PS", b"cloth.xshmat",
-               b"gCInventory_PS", b"gCInventoryStack", b"Template", b"Amount", b"blade", b"gCItem_PS"]
+               b"gCInventory_PS", b"gCInventoryStack", b"Template", b"Amount", b"blade", b"gCItem_PS",
+               b"eCVisualMeshDynamic_PS", b"ResourceFileName", b"blade.xcmsh", b"bCString",
+               b"gCNavigation_PS", b"WorkingPoint", b"eCEntityProxy", b"visitor"]
 
     def genome(body):
         table = pack("<IBI", 0xDEADBEEF, 1, len(strings))
@@ -133,9 +136,11 @@ def test_gothic3_package(tmp_path):
     ref = pack("<HH20s5xB12x", 62, 0, creator, 1) + identity * 2 + bytes(93) + components(True)
     template = genome(pack("<8sHHBII", b"GENOMETP", 62, 1, 0, 4 + len(ref) + len(end), 1) + ref + end)
     item = bytes(range(2, 22))
-    block = subclass(15)
+    model = subclass(16, b"", pack("<HHHIH", 17, 19, 30, 2, 18))
     blade = pack("<HH20s5xB10xH", 62, 0, item, 1, 14) + identity * 2 + bytes(93)
-    blade += pack("<IHIH", 1, 1, len(block), 15) + block + pack("<I", 0xDEADC0DE)
+    blade += pack("<I", 2)
+    for kind, block in ((15, subclass(15)), (16, model)):
+        blade += pack("<HIH", 1, len(block), kind) + block + pack("<I", 0xDEADC0DE)
     weapon = genome(pack("<8sHHBII", b"GENOMETP", 62, 1, 0, 4 + len(blade) + len(end), 1) + blade + end)
     archive("Templates.pak", {"NPC/resident.tple": template, "Items/weapon.tple": weapon})
     node = pack("<HI??HB20s84xH2x20s6xB12x", 83, 1, True, True, 35, 1, creator, 83, placed, 1)
@@ -213,6 +218,76 @@ def test_gothic3_package(tmp_path):
     assert story["quest"]["texts"]["answer"] == ["Hello", "Ciao"]
     assert story["quest"]["text_extras"]["answer"] == ["note", ""]
     assert story["quest"]["texts"]["task"] == ["Delivery", ""]
+
+    def entry(text):
+        return pack("<H", len(text)) + text
+
+    def resource(kind, version, body):
+        return marker + entry(kind) + pack("<B2xHHI", 1, version, version, len(body)) + body
+
+    mesh = pack("<HIHHIfI", 30, 0, 1, 30, 0, 1., 1) + pack("<H32x", 1) + entry(b"steel.xshmat") + bytes(4)
+    event_clip = genome(pack("<H28xHHHI", 5, 1, 4, 3, len(motion)) + motion)
+    archive("_compiledAnimation.pak", {"rig.xact": actor(False), "body.xact": actor(True), "step.xmot": event_clip})
+    archive("_compiledMesh.pak", {"blade.xcmsh": resource(b"eCResourceMeshComplex_PS", 83, mesh)})
+    texture = entry(b"steel.tga")
+    image = entry(b"ImageFilePath") + entry(b"bCImageResourceString") + pack("<HI", 30, len(texture)) + texture
+    archive("_compiledMaterial.pak", {"cloth.xshmat": material, "steel.xshmat": resource(shader, 81, bytes(20) + image)})
+    archive("_compiledImage.pak", {"steel.ximg": b"synthetic", "empty.ini": b""})
+    navigation = subclass(20, b"", pack("<HHHIHB20s", 21, 22, 30, 23, 1, 1, placed))
+    visitor = pack("<HI??HB84xH2x20s6xB10xH", 83, 1, False, False, 35, 0, 83, bytes(range(3, 23)), 1, 23)
+    visitor += identity * 2 + bytes(123) + pack("<I2x", 1) + navigation + pack("<I", 0xDEADC0DE) + end
+    archive("Projects_compiled.p00", {"valley.node": genome(node), "ridge.node": genome(visitor)})
+
+    def catalog(*args, code=0):
+        result = subprocess.run([sys.executable, "-I", "converters/gothic3", *args],
+                                cwd=tmp_path, capture_output=True, text=True)
+        assert result.returncode == code and "Traceback" not in result.stderr, result.stderr
+        return result.stdout
+
+    options = ["--version", "synthetic", "--language", "English"]
+    output = tmp_path / "audit"
+    other_game = tmp_path / "gothic2"
+    other_game.mkdir()
+    (other_game / "steel.ximg").write_bytes(b"foreign")
+    for name in ("audit", "repeat"):
+        catalog("audit", "Data", name, *options, code=2)
+    report = json.loads((output / "coverage.json").read_bytes())
+    assert report["status"] == "incomplete" and not (output / "manifest.json").exists()
+    assert report["cross_world_links"] == 1
+    assert report["fingerprint"] == json.loads((tmp_path / "repeat/coverage.json").read_bytes())["fingerprint"]
+    # One Info deliberately lacks an identity. Its loss must survive the round trip.
+    counts = report["categories"]
+    assert counts["support"] == dict(found=2, written=2, reread=2)
+    assert counts["info"] == dict(found=2, written=1, reread=1)
+    for category, count in (("placement", 2), ("template", 2), ("motion", 1), ("event", 1), ("quest", 1), ("text", 2)):
+        assert counts[category] == dict(found=count, written=count, reread=count)
+    catalog("audit", "Data", "audit", *options, code=1)
+    catalog("audit", "Data", "gothic2", *options, code=1)
+    assert (other_game / "steel.ximg").read_bytes() == b"foreign"
+
+    archive("_compiledImage.pak", {"other.ximg": b"unrelated"})
+    catalog("audit", "Data", "missing-image", *options, code=2)
+    hidden = data.rename(tmp_path / "hidden")
+    catalog("verify", "audit")
+    catalog("select", "missing-image", "item", "blade", code=1)
+    for kind, name, expected in (("item", "blade", {"template", "mesh", "material", "texture"}),
+                                 ("animation", "step.xmot", {"motion", "actor"}),
+                                 ("quest", "job", {"quest", "info", "text", "placement"})):
+        selection = json.loads(catalog("select", "audit", kind, name))
+        assert selection == json.loads(catalog("select", "repeat", kind, name))
+        assert expected <= {r["category"] for r in selection["records"]}
+        assert set(selection["payloads"]) == {r["source"] for r in selection["records"]}
+        if kind == "quest":
+            assert ["info", "offer", "quest", "quest", "job"] in selection["links"]
+        if kind == "item":
+            assert {r["source"] for r in selection["records"]} == {
+                "items/weapon.tple", "blade.xcmsh", "steel.xshmat", "steel.ximg"}
+    evidence = output / "evidence"
+    files = json.loads((evidence / "manifest.json").read_bytes())["resources"]
+    (evidence / files[0]["path"]).write_bytes(b"damaged")
+    catalog("verify", "audit", code=1)
+    hidden.rename(data)
+
     archive("_compiledAnimation.pak", {"rig.xact": actor(False), "body.xact": actor(True),
                                        "step.xmot": clip.replace(b"root", b"lost")})
     assert "motion bone" in convert("broken-motion", error=True, extra=args)

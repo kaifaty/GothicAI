@@ -1,14 +1,17 @@
 """Publish a Genome region's placement graph and one animated resident as SDK v1."""
 
 import argparse
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import runpy
+import sqlite3
 import sys
 import tempfile
 
 from actor import parse_actor, validate_skin
+import catalog
 from pak import index
 from story import build_story, check_story
 from world import Reader, parse_template, parse_world
@@ -135,9 +138,13 @@ def resident(entity, template, load):
                 capsules=capsules(entity), parts=parts)
 
 
-def validate(output, story):
+def sdk_validate(output):
     reader = runpy.run_path(str(Path(__file__).resolve().parents[2] / "sdk/content/validate.py"))
-    manifest = reader["validate"](output)
+    return reader["validate"](output)
+
+
+def validate(output, story):
+    manifest = sdk_validate(output)
     if not story:
         return
 
@@ -233,7 +240,45 @@ def convert(data, output, region, template_path, balance, quest, motion):
           f"{len(binding['parts'])} model bindings, {len(binding['capsules'])} capsules")
 
 
+def audit_command(command):
+    parser = argparse.ArgumentParser(prog=f"gothic3 {command}")
+    if command == "audit":
+        parser.add_argument("data", type=Path)
+        parser.add_argument("--version", required=True, help="Source edition and patch level")
+        parser.add_argument("--language", required=True, help="Source language")
+        parser.add_argument("--balance", action="store_true")
+    parser.add_argument("output", type=Path)
+    if command == "select":
+        parser.add_argument("kind", choices=("item", "animation", "quest"))
+        parser.add_argument("name")
+    args = parser.parse_args(sys.argv[2:])
+    try:
+        if command == "audit":
+            if args.output.exists() or args.output.is_symlink() or args.data.resolve() in args.output.resolve().parents:
+                raise ValueError("Use a new output directory outside Data")
+            with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:
+                stage = Path(temp) / "audit"
+                stage.mkdir()
+                report = catalog.audit(args.data, stage, args.version, args.language, args.balance, sdk_validate)
+                stage.rename(args.output)
+        elif command == "verify":
+            report = catalog.reread(args.output, sdk_validate)
+            if report != json.loads((args.output / "coverage.json").read_bytes()):
+                raise ValueError("Coverage report differs from the catalogue")
+        else:
+            with closing(catalog.open_catalog(args.output, sdk_validate)) as db:
+                print(json.dumps(catalog.select(db, args.kind, args.name)))
+            return
+        print(json.dumps(report, sort_keys=True))
+        if command == "audit" and report["status"] == "incomplete":
+            parser.exit(2)
+    except (OSError, ValueError, sqlite3.Error, TypeError, KeyError) as exc:
+        parser.exit(1, f"Genome {command} failed: {exc}\n")
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] in ("audit", "verify", "select"):
+        return audit_command(sys.argv[1])
     parser = argparse.ArgumentParser(description=__doc__)
     if sys.argv[1:2] == ["check-story"]:
         parser.add_argument("package", type=Path)
