@@ -71,17 +71,23 @@ def audit(base, files):
                 losses.append(dict(kind="link", source=key, reason="missing " + target))
         data = row["data"]
         for event in data.get("events", []):
-            if "fallbackTextureCandidate" in event:
-                candidate = event["fallbackTextureCandidate"]
+            if "fallbackTextureCandidate" in event or "fallbackSegmentCandidate" in event:
+                if "fallbackSegmentCandidate" in event:
+                    candidate = event["fallbackSegmentCandidate"]
+                    valid = (event.get("target") == "C_MUSICTHEME.FILE" and candidate == "music:DEFAULT.SGT"
+                             and "fallbackTextureCandidate" not in event)
+                    kind, suffix, label = "music", '.SGT"', "music segment"
+                else:
+                    candidate = event["fallbackTextureCandidate"]
+                    valid = event.get("target") in PARTICLE_TEXTURE_FIELDS and candidate in DEFAULT_TEXTURE_KEYS
+                    kind, suffix, label = "texture", '.TGA"', "particle texture"
                 value = event.get("value", "").upper()
                 name = re.split(r"[/\\]", value[1:-1])[-1]
-                if (event.get("target") not in PARTICLE_TEXTURE_FIELDS
-                        or not value.startswith('"') or not value.endswith('.TGA"')
+                if (not valid or not value.startswith('"') or not value.endswith(suffix)
                         or (key, "missing resource: " + name) not in missing
-                        or candidate not in DEFAULT_TEXTURE_KEYS or candidate not in row["links"]
-                        or candidate not in rows or rows[candidate]["kind"] != "texture"
+                        or candidate not in row["links"] or candidate not in rows or rows[candidate]["kind"] != kind
                         or not rows[candidate]["path"] or rows[candidate]["path"] not in files):
-                    raise ValueError(f"invalid particle texture candidate {key}")
+                    raise ValueError(f"invalid {label} candidate {key}")
             if "routinePoint" not in event:
                 continue
             point = event["routinePoint"]
@@ -457,8 +463,9 @@ def client_failures(rows, losses, lines):
                     record = group[name]
                     site = dict(script=source, pc=event["pc"], field=field, reported=source in record["sources"],
                                 scriptLinksDefault=record["defaultCandidate"] in row["links"])
-                    if "fallbackTextureCandidate" in event:
-                        site["fallbackTextureCandidate"] = event["fallbackTextureCandidate"]
+                    for annotation in ("fallbackTextureCandidate", "fallbackSegmentCandidate"):
+                        if annotation in event:
+                            site[annotation] = event[annotation]
                     record["sites"].append(site)
     for source in sorted({key for key, _ in bindings}):
         for event in rows[source]["data"].get("events", []):

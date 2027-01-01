@@ -358,6 +358,19 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     audit_module["audit"](tmp_path, {"default.dds": "verified"})
     with pytest.raises(ValueError, match="particle texture candidate"):
         audit_module["audit"](tmp_path, {})
+    default = "music:DEFAULT.SGT"
+    theme = row("script", "script:THEME", default, events=[
+        dict(pc=27, target="C_MUSICTHEME.FILE", value='"Day.sgt"', fallbackSegmentCandidate=default)])
+    with catalog.open("a") as stream:
+        for record in (row("music", default, path="default.wav"), theme,
+                       dict(kind="script_binding", source="script:THEME", reason="missing resource: DAY.SGT")):
+            stream.write(json.dumps(record) + "\n")
+    verified, report = audit_module["audit"](tmp_path, {"default.dds": "verified", "default.wav": "verified"})
+    assert failures(verified, report["losses"], [segment])["music"][0]["sites"] == [
+        dict(script="script:THEME", pc=27, field="C_MUSICTHEME.FILE", reported=True,
+             scriptLinksDefault=True, fallbackSegmentCandidate=default)]
+    with pytest.raises(ValueError, match="music segment candidate"):
+        audit_module["audit"](tmp_path, {"default.dds": "verified"})
     with catalog.open("a") as stream:
         stream.write(json.dumps(entries[0]))
     with pytest.raises(ValueError, match="duplicate"):
