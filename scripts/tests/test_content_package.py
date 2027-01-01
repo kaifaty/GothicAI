@@ -469,6 +469,19 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     client = failures(rows, losses, [warning, "info POST", warning, mesh, mesh.replace("orb", "other")])
     assert client["spawns"] == [dict(point="POST", npc="GUARD", lines=[1, 3],
                                      sites=[dict(script="script:CAMP", pc=i) for i in (7, 9)])]
+    route = r"-3- 01:23 Warn: 0 U: NPC: No Route found :Worker \ WORKER (POST) .... <oNpc_Move.cpp,#1459>"
+    rows["script:WORKER"]["source"] = "fixture"
+    hours = [["22", "0", "7", "0"], ["7", "0", "22", "0"]]
+    rows["script:RTN_WALK"]["data"]["events"] = [
+        dict(pc=i, call="TA_WALK", args=[*clock, '"Post"']) for i, clock in enumerate(hours)]
+    traced = failures(rows, missing, [route, route.replace("WORKER", "OTHER"), route, route.replace("oNpc_Move", "other")])
+    assert traced["routes"] == [
+        dict(npc="WORKER", point="POST", lines=[1, 3], sites=[
+            dict(script="script:RTN_WALK", pc=i, activity="TA_WALK", hours=clock)
+            for i, clock in enumerate(hours)]),
+        dict(npc="OTHER", point="POST", lines=[2], sites=[])]
+    assert not traced["spawns"]
+    assert not failures(rows, losses, [route])["routes"][0]["sites"]
     assert client["meshes"][0]["sites"] == [dict(script="script:SPARK", pc=23, resource="ORB.MRM")]
     assert not client["meshes"][1]["sites"]
     progressive = "-3- 00:01 Warn: 0 D: zProgMeshProto(::Load): Could not load Mesh: Cam.3DS .... <zProgMeshProto.cpp,#2>"

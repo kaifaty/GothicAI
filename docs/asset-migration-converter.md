@@ -359,9 +359,15 @@ python3 -I converters/gothic1/full.py client "$AUDIT" "$ZSPY_LOG" > "$AUDIT.clie
 ```
 
 The command reads Windows-1251 logs and recognizes specific English Classic
-loader diagnostics. Each group lists one-based log line numbers.
+loader and movement diagnostics. Each group lists one-based log line numbers.
 
 - `spawns` matches NPC and waypoint names to literal unresolved spawn sites.
+- `routes` groups movement failures by NPC and requested waypoint. Only a
+  direct daily routine assignment in the same program and a recorded missing
+  waypoint in that routine yield candidate sites. The activity and four clock
+  arguments come from each matching literal schedule entry. Session timestamps
+  cannot distinguish morning and evening requests. An empty list of sites
+  leaves the warning unmatched. A failed route does not imply zero movement.
 - `meshes` combines mesh and progressive mesh warnings for the same bare 3DS
   name. Candidate sites are particle shapes and item visuals with a missing
   MRM binding in that script.

@@ -451,3 +451,34 @@ names. Two names differ from existing world points by a letter or separator.
 The guard post has multiple plausible neighbours. Similar spelling cannot
 establish a destination. Preserve all requests and avoid redirecting movement.
 The two startup failures observed in Classic concern a separate spawn.
+
+### Classic route observations (1 January 2027)
+
+On a private Classic copy, move the player near the previous activity
+before the schedule boundary. Set the clock before the transition and
+let game time advance through it. Keep the observer still. Do not insert
+or reposition the NPC. Capture the window, zSpy log and separate menu
+saves. Verify a fresh world save for each sample. Match the packed world
+transform by NPC instance and compare the saved script waypoint with
+the schedule. Read game time from the save metadata. Exclude zero
+transforms from positional comparisons.
+
+| Transition | Evidence from the original client |
+| --- | --- |
+| Afternoon seating | The actor moved about 5.4 m between 16:53 and 17:05. At 17:01 and 17:05 the saved request still named the missing point. Even the closer sample was 5.6 m from the similarly named bench. |
+| Evening campfire | Between 17:56 and 18:04 the saved request changed to the missing name while the actor remained within 3 cm of the earlier position. The player was near the doorway, which may affect movement. |
+
+Both actors produced explicit route failures. These samples do not
+establish a continuous path or an automatic spelling correction. The
+[client comparison](../../../docs/asset-migration-converter.md#classic-client-warnings)
+keeps the original line numbers and all candidate intervals. It does
+not infer execution counts from repeated warnings.
+
+The five matching warnings project to three candidate entries across
+two actors. A conversation interrupted the morning comparison and the
+guard observation. Later copies repeated the last world save. The guard
+had the missing script waypoint but only zero transforms in the fresh
+samples. Neither a nearby character on screen nor the absence of a log
+warning identifies the guard's position. Repeat the guard check first
+in a fresh game and verify that the world save changes on both sides
+of the boundary. All 154 waypoint diagnostics remain open.
