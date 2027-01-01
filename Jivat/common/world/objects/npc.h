@@ -1113,6 +1113,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      isTargetableBySpell(TargetType t) const;
 
     void      emitSoundEffect(std::string_view sound, float range, bool freeSlot) override;
+    void      prefetchAnimationSounds(uint64_t now);
     void      emitSoundGround(std::string_view sound, float range, bool freeSlot) override;
     void      emitSoundSVM   (std::string_view sound);
 

@@ -22,9 +22,11 @@ SoundFx::Cache::Cache(size_t budget) : budget(budget) {
   }
 
 SoundFx::Cache::~Cache() {
+  if(warming.valid())
+    warming.wait();
   if(LoadProbe::enabled())
     Tempest::Log::i("[sound-cache] bytes=",bytes," peak=",peak," entries=",files.size(),
-                    " hits=",hits," evictions=",evictions," bypasses=",bypasses);
+                    " hits=",hits," evictions=",evictions," bypasses=",bypasses," warmed=",warmed," used=",used);
   }
 
 uint32_t SoundFx::Cache::allocateSlot() {
@@ -92,7 +94,12 @@ SoundFx::Buffer SoundFx::Cache::load(std::string_view file) {
   if(auto it=files.find(file); it!=files.end()) {
     ++hits;
     moveToFront(it->second);
-    return slots[it->second].sound;
+    auto& slot=slots[it->second];
+    if(slot.prefetched) {
+      ++used;
+      slot.prefetched=false;
+      }
+    return slot.sound;
     }
 
   // Resource loading can call an external content provider.
@@ -100,10 +107,14 @@ SoundFx::Buffer SoundFx::Cache::load(std::string_view file) {
   FrameProfile::Scope timing(FrameProfile::Zone::SoundBufferLoad);
   auto decoded=Resources::loadSoundBuffer(file);
   timing.finish();
+  return store(file,std::move(decoded),false);
+  }
+
+SoundFx::Buffer SoundFx::Cache::store(std::string_view file, Tempest::Sound decoded, bool predicted) {
   if(decoded.isEmpty())
     return {};
   auto sound=std::make_shared<Tempest::Sound>(std::move(decoded));
-  lock.lock();
+  std::lock_guard lock(sync);
   const auto size=Tempest::SoundDevice::bufferSize(*sound);
   if(size>budget) {
     ++bypasses;
@@ -130,6 +141,8 @@ SoundFx::Buffer SoundFx::Cache::load(std::string_view file) {
   auto& slot=slots[idx];
   slot.key=&it->first;
   slot.sound=sound;
+  slot.prefetched=predicted;
+  warmed+=predicted;
   slot.size=size;
   pushFront(idx);
   bytes+=size;
@@ -232,6 +245,42 @@ void forEachVariant(std::string_view s, F add) {
     }
   }
 }
+
+void SoundFx::Cache::prefetch(std::string_view name, bool wav) {
+  if(warming.valid() && warming.wait_for(std::chrono::seconds(0))!=std::future_status::ready)
+    return;
+
+  // Resolve definitions and provider callbacks on the caller. A prediction
+  // never selects a random variant or publishes a playable effect.
+  using Read = std::pair<std::string,std::function<Tempest::Sound()>>;
+  std::vector<Read> reads;
+  auto queue = [&](std::string_view file) {
+    if(file.empty() || reads.size()>=8)
+      return false;
+    {
+      std::lock_guard lock(sync);
+      if(files.find(file)!=files.end())
+        return true;
+      }
+    reads.emplace_back(file,Resources::soundReader(std::string(file)));
+    return true;
+    };
+  try {
+    if(wav)
+      queue(name);
+    else
+      forEachVariant(name,[&](const Def::SoundEffect& fx) { return queue(fx.file); });
+    if(reads.empty())
+      return;
+    warming=std::async(std::launch::async,[this,reads=std::move(reads)]() mutable {
+      for(auto& [file,read]:reads)
+        store(file,read(),true);
+      });
+    }
+  catch(const std::exception&) {
+    // The real event retries through load(), including error reporting.
+    }
+  }
 
 SoundFx::Candidates SoundFx::candidates(std::string_view name) {
   Candidates groups;

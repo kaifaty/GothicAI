@@ -1343,7 +1343,6 @@ asset::MorphMesh Resources::loadMorphData(std::string_view name) {
   }
 
 Tempest::Sound Resources::loadSoundBuffer(std::string_view name) {
-  std::lock_guard<std::recursive_mutex> g(inst->sync);
   return inst->implLoadSoundBuffer(name);
   }
 

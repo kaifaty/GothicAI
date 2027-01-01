@@ -2,6 +2,7 @@
 #include "resources.h"
 #include "gothic.h"
 #include "utils/ascii.h"
+#include "utils/fileext.h"
 #include "settings.h"
 #include "loadprobe.h"
 
@@ -728,6 +729,19 @@ void Gothic::setLoadingProgress(int v) {
 
 const Tempest::Texture2d* Gothic::loadingBanner() const {
   return loadTex.isEmpty() ? &saveTex : &loadTex;
+  }
+
+void Gothic::prefetchAnimationSound(std::string_view name) {
+  if(name.empty() || !Resources::canPrefetchSound())
+    return;
+  const bool wav=FileExt::hasExt(name,"WAV");
+  {
+    std::unique_lock guard(syncSnd,std::try_to_lock);
+    const auto& cache=wav ? sndWavCache : sndFxCache;
+    if(!guard || cache.find(name)!=cache.end())
+      return;
+    }
+  soundBuffers.prefetch(name,wav);
   }
 
 bool Gothic::prepareSoundFx(std::string_view name) {

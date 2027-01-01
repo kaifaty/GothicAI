@@ -393,7 +393,9 @@ std::filesystem::path Resources::resolveMusicAsset(std::string_view fileOrName,
 bool Resources::prepareSoundBuffers(const std::vector<std::string_view>& names) {
   if(names.empty())
     return true;
-  std::lock_guard<std::recursive_mutex> guard(inst->sync);
+  std::unique_lock guard(inst->audioBatchSync,std::try_to_lock);
+  if(!guard.owns_lock())
+    return false;
   const auto* first=inst->baseAudio.find(names.front());
   if(first==nullptr)
     return true;
@@ -483,12 +485,22 @@ Tempest::Sound Resources::implLoadSoundBuffer(std::string_view name) {
   if(name.empty())
     return Tempest::Sound();
 
+  // As in soundReader, snapshot the callback result and search roots before
+  // doing file IO. The base index stays immutable for the resource lifetime.
+  std::vector<uint8_t> buffer;
+  std::unique_lock guard(sync);
   auto& external = GameServices::inst().externalSoundFn;
-  if(external && external(name,fBuff))
-    return decodeSound(name,fBuff);
-  const auto source = locateSound(name);
+  if(external && external(name,buffer)) {
+    guard.unlock();
+    return decodeSound(name,buffer);
+    }
+  const auto dirs=contentDirs();
+  guard.unlock();
+  const auto source = locateSound(name,dirs);
   if(source.file.empty() && source.base!=nullptr) {
-    // Bytes that prepareSoundBuffers() has already read. Only this thread takes them.
+    // Only the pending batch is shared. Waiting for its read must never
+    // hold the global resource lock or block a new preparation hint.
+    std::unique_lock batch(audioBatchSync);
     try {
       if(pendingAudio.valid() && pendingAudioPayload==source.base->payload)
         preparedAudio=pendingAudio.get();
@@ -497,18 +509,20 @@ Tempest::Sound Resources::implLoadSoundBuffer(std::string_view name) {
       // Read it again below, which reports the error.
       }
     if(auto bytes=preparedAudio.extract(source.base->payload); !bytes.empty()) {
-      fBuff=std::move(bytes.mapped());
-      if(census)
+      batch.unlock();
+      if(census) {
+        std::lock_guard<std::recursive_mutex> g(sync);
         census->audioLoaded(name,*source.base);
-      return decodeSound(name,fBuff);
+        }
+      return decodeSound(name,bytes.mapped());
       }
     }
-  return readSound(name,source,fBuff);
+  return readSound(name,source,buffer);
   }
 
-Resources::SoundSource Resources::locateSound(std::string_view name) const {
+Resources::SoundSource Resources::locateSound(std::string_view name, const std::vector<std::filesystem::path>& dirs) const {
   SoundSource source;
-  source.file = findSoundOverride(name,contentDirs());
+  source.file = findSoundOverride(name,dirs);
   if(source.file.empty())
     source.base = baseAudio.find(name);
   return source;
@@ -572,7 +586,7 @@ bool Resources::requestSpeech(std::string_view name) {
   return inst->speech.request(name,[&]() -> SpeechLoader::Job {
     // The file is looked for here: the content folders belong to the main thread
     std::lock_guard<std::recursive_mutex> g(inst->sync);
-    auto source = inst->locateSound(name);
+    auto source = inst->locateSound(name,contentDirs());
     if(source.file.empty() && source.base==nullptr)
       return nullptr;
     return [r=inst,cue=std::string(name),source=std::move(source)] {

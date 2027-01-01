@@ -140,6 +140,7 @@ class Gothic final : public GameServices, public GameHost {
     int          loadingProgress() const override;
     void         setLoadingProgress(int v);
 
+    void         prefetchAnimationSound(std::string_view name) override;
     bool         prepareSoundFx(std::string_view name) override;
     SoundFx*     loadSoundFx   (std::string_view name) override;
     SoundFx*     loadSoundWavFx(std::string_view name) override;

@@ -185,6 +185,14 @@ and restored ownership and transforms with `gothic-worlddata-contract`.
 
 Check `prefetch_reads` and `prefetch_hits` in the physics window probe. Hits include in-flight reads. Run `gothic-worldcollision-chunks-contract --d4`, `gothic-chunkresidency-contract`, `gothic-world-npccells-contract` and `sdk-region-seam`.
 
+## Animation sound prefetch
+
+Before the parallel NPC pass, [WorldObjects](../Jivat/common/world/worldobjects_animation.cpp) checks one eighth of the active dispatch set per frame. Within 7 m of the normal listening boundary, [NPCs](../Jivat/common/world/objects/npc_output.cpp) preview the next 350 ms of active layers through the existing sound event traversal. The preview uses the current ground material. It cannot play sounds, reserve voices or advance the playback cursor.
+
+The host submits one group of up to eight uncached WAV or scripted variant reads at a time. [SoundFx](../Jivat/common/sound/soundfx.cpp) resolves providers on the caller, decodes copied inputs in the background and inserts samples into the existing 16 MiB, 256-entry LRU. The real event still checks range, slots and playable variants and makes the random choice. A late prediction falls back to the regular load and can duplicate an in-flight read. [Resources](../Jivat/common/resources_media.cpp) keeps the VOB preparation slot separate and releases the shared resource lock before file reads and decoding.
+
+There is no independent player switch. Content census runs skip prediction to preserve the record of actual reads. With `JIVAT_LOADPROBE=1`, compare `warmed` (predicted insertions) and `used` (first subsequent cache hits) in `[sound-cache]`. Hits include variant validation. Changed animation layers, ground or direction can invalidate a prediction. Check the asset and base audio contracts and the Khorinis route below.
+
 ## Streaming resource timings
 
 Landscape packing workers resolve the material for each submesh of a streamed cell or far tile in the same texture-tail mode used at publication. The packed result owns the ordered material list until publication or cancellation. Synchronous loads still resolve materials inline. Page allocation, draw registration, texture demand and seam swaps stay on the publishing thread. This shifts CPU work and may load texture metadata for cancelled jobs. There is no separate runtime switch.
@@ -293,6 +301,25 @@ Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
 ## Plan and log
+
+2027-01-01 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) tested [animation sound prefetch](#animation-sound-prefetch) against `048e0ff5f` on the same Khorinis route and Windows settings below. One quiet reservation, six processes. A1 and B4 exceeded 10% background CPU. The four accepted runs appear in execution order. Both builds recorded sound timers. Playback output was disabled while events and decoding remained active.
+
+| Metric (ms unless noted) | A2 control | B3 prefetch | B5 prefetch | A6 control |
+|---|---:|---:|---:|---:|
+| Running synchronous buffer load sum | 10.40 | 3.32 | 3.44 | 10.11 |
+| Running NPC pass max | 3.96 | 1.97 | 2.73 | 3.88 |
+| Running frame p99 | 7.11 | 8.62 | 6.48 | 6.55 |
+| Forced synchronous buffer load sum | 41.35 | 2.63 | 3.21 | 26.57 |
+| Forced frames with synchronous loads | 27 | 9 | 10 | 25 |
+| Forced NPC pass p99 / max | 2.62 / 7.57 | 1.72 / 1.98 | 2.61 / 2.85 | 2.68 / 5.21 |
+| Forced terrain publish p95 | 2.29 | 2.35 | 2.26 | 2.30 |
+| Forced frame p95 / p99 | 7.96 / 8.86 | 8.36 / 9.04 | 7.99 / 8.88 | 7.90 / 8.83 |
+| Peak decoded cache (MiB) | 11.71 | 14.34 | 14.52 | 11.19 |
+| Peak working set (MiB) | 1,324 | 1,342 | 1,346 | 1,343 |
+
+The synchronous sums include all cache misses in each segment and exclude background work. Both B runs kept the worst NPC pass below 3 ms, down from 6.68 and 7.16 ms in the previous series. Cache hits consumed 70 of 93 and 73 of 97 predicted buffers, including variant validation. No cache eviction or bypass occurred. Every accepted run finished 634.61 m with 89 terrain publications, 87 releases, zero missing near visuals and zero physics stalls. Forced frame p99 still exceeded 8.33 ms. The two pairs establish a reduction in synchronous audio work but do not establish an overall frame time improvement.
+
+In B3, 323 of 6,226 forced frame intervals exceeded 8.33 ms. The longest interval (23.19 ms) included 17.96 ms in the simplified NPC simulation tick. In B5, 163 of 5,750 exceeded budget. The longest interval (13.71 ms) included 8.17 ms of bench processing. Controls had 155 of 5,753 and 140 of 5,736 over budget. On these slow frames median fence polling took 3.31–3.49 ms across all four runs. Animation time outside the NPC pass, including prediction, was 0.195–0.196 ms at p99 versus 0.176–0.178 ms in the controls. Next, isolate the simplified simulation tick and fence waits while retaining the reduced synchronous sound cost.
 
 2027-01-01 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) moved terrain material resolution to the packing workers and added [NPC timing probes](#streaming-resource-timings). Repeated the Windows route below with the same base, settings, profiler and idle criteria. Control A used `32d266b45`. B included the new probes, so small changes in frame timing also include instrumentation overhead. Five attempts exceeded 10% background CPU and were excluded.
 

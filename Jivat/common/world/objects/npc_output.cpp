@@ -1,6 +1,7 @@
 #include "npc.h"
 
 #include "game/gamerules.h"
+#include "game/gamehost.h"
 #include "game/rpgvocabulary.h"
 #include "graphics/effect.h"
 #include "graphics/visualfx.h"
@@ -80,6 +81,27 @@ void Npc::setAiOutputBarrier(uint64_t dt, bool overlay) {
   aiOutputBarrier = owner.tickCount()+dt;
   if(!overlay)
     outWaitTime = aiOutputBarrier;
+  }
+
+void Npc::prefetchAnimationSounds(uint64_t now) {
+  if(inTransit() || !owner.isInSfxRange(position(),700.f) || !visual.pose().hasAnimSfx())
+    return;
+  struct Preview final : AnimationGroundSound {
+    explicit Preview(const Npc& npc) : npc(npc) {}
+    const Npc& npc;
+    bool isInAir() const override { return npc.isInAir(); }
+    void emitSoundEffect(std::string_view sound, float, bool) override {
+      GameHost::inst().prefetchAnimationSound(sound);
+      }
+    void emitSoundGround(std::string_view sound, float, bool) override {
+      const auto mat=npc.mvAlgo.groundMaterial();
+      string_frm name(sound,"_",MaterialGroupNames[uint8_t(mat)]);
+      GameHost::inst().prefetchAnimationSound(name);
+      }
+    } preview(*this);
+  // At 20 m/s the extra 7 m cover the next 350 ms. The preview sink
+  // leaves playback, animation cursors and the real sound barrier untouched.
+  visual.pose().processSfx(preview,now+350,now);
   }
 
 void Npc::emitSoundEffect(std::string_view sound, float range, bool freeSlot) {

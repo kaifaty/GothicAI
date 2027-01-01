@@ -132,6 +132,12 @@ void WorldObjects::updateAnimation(uint64_t dt) {
   const bool sparseTail = persistent && !AnimationTail::checking();
   if(persistent)
     refreshSocietyPoseDispatch();
+  // Stagger predictions across frames, using only the active dispatch set.
+  if(!frozen) {
+    const auto count=persistent ? nativePoseIndices.size() : npcArr.size();
+    for(size_t i=frame%8;i<count;i+=8)
+      npcArr[persistent ? nativePoseIndices[i] : i]->prefetchAnimationSounds(now);
+    }
   if(sparseTail) {
     if(tailPlan.size()!=npcArr.size())
       tailPlan.assign(npcArr.size(),0);
