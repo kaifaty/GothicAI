@@ -62,6 +62,9 @@ class Probe final : public BenchHooks {
     uint64_t frameDt(uint64_t dt) override {
       return TestBench::frameDt(dt);
       }
+    void commitFrameDt() override {
+      TestBench::commitFrameDt();
+      }
     bool deterministic() override {
       return TestBench::deterministic();
       }

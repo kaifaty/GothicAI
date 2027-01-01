@@ -2069,6 +2069,14 @@ struct Bench : OverlayBench, CameraBench {
   bool        heldNow   = false;
   uint64_t    time      = 0;    // game time since the start, ms
   uint64_t    step      = 0;    // fixed steps made
+  // Keep the published step stable until the world accepts it.
+  struct PendingFrame {
+    enum Source { Grid, Explicit, Slow } source = Grid;
+    uint64_t dt = 0;
+    uint64_t remainder = 0;
+    bool     started = false;
+    };
+  std::optional<PendingFrame> pendingFrame;
   std::chrono::steady_clock::time_point heartbeatStart, heartbeatNext;
 
   using NpcTierTest = testbench_detail::NpcTierTest;

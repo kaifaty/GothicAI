@@ -51,8 +51,10 @@ namespace TestBench {
   uint64_t nativeChoices();
   // Explicit scenario participants for a passive body_watch, including duplicate script symbols.
   std::vector<Npc*> bodyObservationActors();
-  // Fixed time step while a scenario runs: the video and the metrics do not depend on the frame rate
+  // Fixed time step while a scenario runs: the video and the metrics do not depend on the frame rate.
+  // The pending frame is spent once by commitFrameDt() after the world accepts the step.
   uint64_t frameDt(uint64_t dt, bool fixedStep = false);
+  void     commitFrameDt();
   // `deterministic on` (streaming-shots): every frame is a step, wall time does not skip one (MainWindow::tick)
   bool     deterministic();
   // ... and while `streaming wait` waits, the world takes no step at all

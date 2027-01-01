@@ -264,6 +264,30 @@ game's worlds the trim keeps the process peak at 683–734 MiB over ten rounds o
 it ([measurements](../../reports/engine/2026-12-20-world-components/implementation.md#195-startup)). Compare
 runs with a ready world cache only: the process that cooks it holds about 220 MiB more after the first load.
 
+### Fixed step and refused attempts
+
+`TestBench::frameDt` publishes the next step number and prepares its duration once.
+If terrain is still loading, `GameHost::tick` refuses the step. The next attempt reuses
+the same number and duration. `SimulationStep::worldStep` commits the frame on success,
+consuming one explicit duration or saving the slow-motion remainder. This keeps the
+30 Hz sequence (33, 33, 34 ms) stable even before recording starts. The same rule
+applies with `JIVAT_BENCH_REALTIME=1`. Wall time can still vary. There is no separate switch.
+
+F9 pauses the window. F10 supplies the ordinary 16 ms manual step to the clock.
+An active bench uses its prepared duration, including explicit frames with
+`deterministic off`. For example, a refused 50 ms frame survives pause and retry.
+
+During loading the headless runner leaves the session to the loader.
+`SimulationStep::holdHeadlessFrame` calls the runner's completion handler to join
+the loader before the zero-time finalize frame. A deterministic `streaming wait`
+progresses at zero game time in both the runner and the window. The next frame
+resumes with the same queue and fractional remainder.
+
+Linux C++ CI runs `gothic-combat-clock-test` without game data. With a prepared
+installation, run `gothic-combat-clock-test -g <game-directory>` to exercise world
+loading, streaming and resume. Use [fixed parries](melee-parry-fixed.bench)
+to verify the contacts, damage, defence windows and stamina in the game.
+
 ### Offscreen (`TEMPEST_OFFSCREEN`)
 
 `TEMPEST_OFFSCREEN=1` (Linux/Vulkan; macOS ignores it) runs the windowed game without a window. Tempest
@@ -539,6 +563,16 @@ and its landscape BLAS is freed) run as a copy named `streaming-flythrough` for 
 1 FPS, and its streaming waits then time out.
 
 ## Plan and log
+
+2027-01-01. [#3435](https://github.com/kaifaty/GothicAI/issues/3435) fixed the bench clock
+across terrain stalls. A test build refused step 2 four or five times after the first
+`goto`, before calling the world. The moving physics window also caused four or five
+natural refusals. Direct and JCA1 reads both produced 363 accepted steps, 274 recorded
+frames, a hit at frame 6 and blocks at 69, 143 and 217. Defence times were 33, 33 and
+100 ms. Selected variants were 2, 0 and 1 with no fallback calls. The runs differed
+in timing, torso gap, gaze pitch and unused random draws. The injection was removed.
+The [clock contract](#fixed-step-and-refused-attempts) now covers manual stepping with
+either deterministic setting and shares the runner's loading and streaming code.
 
 2026-12-30. [Three-region flight](jharkendar-flight.bench) records a
 continuous shot from the tower to the pirate camp. The held overhead view

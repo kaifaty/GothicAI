@@ -148,7 +148,11 @@ Sources: [`MainWindow::tick/render`](../Jivat/common/mainwindow.cpp), [`Gothic::
 
 For the 3 step, design a general `post_simulation_post_animation` image after completion world/player/animation updates. For the k step, the action record is associated with `observation_seq`, the pre-solution state and the subsequent transition; events within the step keep their phase/substep. V headless the same processing mechanics must be maintained animation events, movement and pose update; just removing render is not enough.
 
-Existing bench uses 30 Hz: 33/33/34 ms. `JIVAT_BENCH_REALTIME` additionally tie-in wall clock;  fixed simulated dt does not guarantee a given acceleration factor. At 30 Hz, the found edges of boolean windows are quantized by step; "first/Last true"does not give an exact duration assets. The window that lies between the pictures can be missed. For precise intervals, you need metadata windows or event crossings for each window sim step. Source: [`TestBench::frameDt`](../Jivat/common/testbench.cpp).
+The [bench clock](../scripts/bench/README.md#fixed-step-and-refused-attempts) uses 30 Hz (33/33/34 ms).
+A terrain stall retries the prepared step without spending its duration. `JIVAT_BENCH_REALTIME`
+paces the bench against wall time. The first and last samples with an active defence window
+only bound its duration. A window shorter than a step can be missed. Use animation metadata
+or event crossings for precise timing.
 
 ## 6. Numerical observation: fields, units, availability
 
