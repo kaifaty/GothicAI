@@ -2,6 +2,7 @@
 #include "resources.h"
 #include "mdlvisual_internal.h"
 #include "frameprofile.h"
+#include "loadprobe.h"
 
 #include "graphics/hair/hairhelmet.h"
 #include "graphics/mesh/ikmath.h"
@@ -341,6 +342,13 @@ void MdlVisual::endBodyPoseBatch(const Npc* npc) {
     bodyPoseDirty = false;
     FrameProfile::Scope timing(FrameProfile::Zone::PaletteCpu,FrameProfile::watchedActor(npc));
     pushBodyPose();
+    // A retargeted render rig can fall back to bind even when its source pose is ready.
+    if(npc!=nullptr && LoadProbe::enabled() && skeleton && !bodyRig && view.protoMesh() && skInst->hasSampledPose()) {
+      static std::once_flag first;
+      std::call_once(first,[] {
+        Tempest::Log::i("[loadprobe-ready] name=npc_sampled_pose t_ms=",LoadProbe::msSince(LoadProbe::origin()));
+        });
+      }
     }
   }
 
@@ -528,6 +536,12 @@ void MdlVisual::implSetBody(Npc* npc, World& world, MeshObjects::Mesh&& body, co
   updateHelmetHairVisibility();
   if(rigChanged)
     syncAttaches();  // the head and the hands: from the rig's sockets or back on Gothic's nodes
+  if(npc!=nullptr && LoadProbe::enabled() && view.protoMesh()!=nullptr) {
+    static std::once_flag first;
+    std::call_once(first,[] {
+      Tempest::Log::i("[loadprobe-ready] name=npc_body t_ms=",LoadProbe::msSince(LoadProbe::origin()));
+      });
+    }
   }
 
 void MdlVisual::updateHelmetHairVisibility() {

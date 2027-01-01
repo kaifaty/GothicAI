@@ -51,3 +51,29 @@ PT can now be used as the reference at joints. It still lets light through a one
 ## Game views
 
 The [sampling study](../2026-12-28-probe-sampling/README.md) provides the masks. The shelf at night gives GI 0.00437 and 0.00399 against PT 0.00333 and 0.00334. The wall under the wheel gives 0.00655 and 0.00672 against 0.00492 and 0.00496. The upper board is slightly brighter and the lower board darker than PT in both samples. The geometry, material, illumination and camera framing differ between views. These regions establish brightness differences. None isolates transport through a sealed wall.
+
+## Splitting the shelf and the wheel (#3366)
+
+[Issue #3366](https://github.com/kaifaty/GothicAI/issues/3366), first step on the saved frames of leak-game-gi and leak-game-pt, no new launches. These are variant A on 3f722ce28 with the shadow ray of PT before #3209. Variant C and the corrected PT were not kept as frames. Their mask errors are close ([motion.md](motion.md#matched-pt-after-the-shadow-ray-correction)), so the split is expected to hold for them, but it was not measured. Run `python split.py > split.csv` with the [reader](split.py) next to the two captures. All regions are in [split.csv](split.csv).
+
+**Part of the shelf excess is not light.** Movable objects are not in the ray scene, so PT shows bare wall where the frame has a flask and a bowl. These 8 % of the mask give 33 and 41 % of its excess in the two samples. A strip of wall above the top board, 5 % of the mask, gives another 12 and 15 %. Do not use the whole shelf mask as a measure of GI. PT also lacks the chest and the saw of the night view and the small chest beside the bed in leak-sun-day.
+
+**The rest is a real difference on static walls, and it follows occlusion.** Open wall is close to PT or darker. Wall behind the boards or the wheel is brighter.
+
+| Region | Error of indirect Y, two samples | Excess against direct + PT |
+|---|---:|---:|
+| Shelf, wall in the open bay | +12.9 / +3.8 % | +9.6 / +2.8 % |
+| Shelf, lower left | +3.1 / −6.9 % | +2.1 / −4.6 % |
+| Shelf, lower right | +91.0 / +77.2 % | +68.5 / +58.7 % |
+| Shelf, second bay | +54.4 / +45.6 % | +52.0 / +43.6 % |
+| Wall above the top board | +204.8 / +180.2 % | +191.1 / +168.6 % |
+| Wheel, open wall | −9.5 / −7.5 % | −4.7 / −3.6 % |
+| Wheel, wall beside it | −7.6 / −10.5 % | −3.2 / −4.5 % |
+| Wheel, detail of the issue | +33.1 / +35.5 % | +14.6 / +15.8 % |
+| Wheel, wall inside the rim | +80.1 / +78.5 % | +36.1 / +35.9 % |
+
+The last column divides the excess by the local lamps' direct target plus indirect PT. It has no sunlight, exposure or tone mapping in it, so it is not a change of the displayed picture.
+
+**The spread between the shelf samples is one factor, not noise of the spot.** Over 10 s the whole ambient target of the night view fell to 0.925 and the direct one to 0.978. The middle 80 % of the 12×12 cells lie within 0.887–0.956. In the day views the ratio is 1.010 and 1.005. The lamps' flicker or a history that is still settling could do this. The frames do not tell which.
+
+**Hypothesis, not tested.** Near the camera the probes stand 25 cm apart, and a pixel blends the probes on its side of the surface without asking whether a board or a rim stands between them. The visibility test of C removes solid planes and leaves both errors, which fits thin and interrupted occluders. The same pattern could come from the probes' own light, the bounce or contact AO. To separate them, compare on the wall regions above, without the objects: one reflection against all, the lamps without the sky, C without its planes, without AO and at full resolution on the same probes, and a 12.5 cm grid.

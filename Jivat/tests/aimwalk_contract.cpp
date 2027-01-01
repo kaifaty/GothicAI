@@ -297,6 +297,28 @@ void testWalkingRootMotion(const Fixture& fixture) {
     }
   }
 
+void testPacedClipKeepsItsWay(const Fixture& fixture) {
+  // a clip at 0.9 of its pace goes as far in short steps as in long ones (#3349)
+  Animation::Sequence walk = fixture.sequence;
+  walk.name    = "S_PACED";
+  walk.animCls = Animation::Loop;
+  for(uint64_t step:{1,2,4,5,16}) {
+    Pose            pose;
+    AnimationSolver solver;
+    pose.setSkeleton(&fixture.skeleton);
+    pose.setAnimSpeed(walk.name,.9f);
+    require(pose.startAnim(solver,&walk,0,BS_RUN,Pose::Force,0),"the paced clip must start");
+    Vec3 way;
+    for(uint64_t tick=0; tick<2000; tick+=step) {
+      const Vec3 dp = pose.animMoveSpeed(tick,step);
+      // a step without a way is told from a clip without one: a standalone game walks on at its own speed there
+      require((dp==Vec3())==pose.isMoveHeld(tick,step),"a held step must be told from a clip without a way");
+      way += dp;
+      }
+    near(way,{0,0,180.f},.2f,"a paced clip must keep its way at any step");
+    }
+  }
+
 void testStop(const Fixture& fixture, float direction, bool blocked, int warmFrames) {
   Actor actor(fixture,{},0.f,blocked ? 6.f : 0.f);
   warm(actor,direction,warmFrames);
@@ -623,6 +645,7 @@ int main() {
   testImportedHierarchyAndSamples();
   const Fixture fixture;
   testWalkingRootMotion(fixture);
+  testPacedClipKeepsItsWay(fixture);
   for(float direction:{-1.f,1.f})
     for(bool blocked:{false,true})
       testStop(fixture,direction,blocked,direction>0.f ? 40 : 48);

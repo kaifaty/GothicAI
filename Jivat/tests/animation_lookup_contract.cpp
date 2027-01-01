@@ -39,8 +39,8 @@ static_assert(sizeof(Animation) <= 240, "sizeof(Animation) must stay <= 240 B");
 static_assert(sizeof(AnimationSolver) <= 104, "sizeof(AnimationSolver) must stay <= 104 B");
 
 struct AnimationLookupContract final {
-  static ClipCache cache(size_t bytes, ClipCache::Reader read) {
-    return ClipCache({}, bytes, std::move(read));
+  static auto cache(size_t bytes, ClipCache::Reader read) {
+    return std::shared_ptr<ClipCache>(new ClipCache({}, bytes, std::move(read)));
     }
 
   static_assert(sizeof(Animation::HashSlot) == 8, "HashSlot must be 8 B");
@@ -256,12 +256,12 @@ void testClipCache() {
   broken.name="broken";
   oversized.bytes=2*bytes;
   oversized.frameCount=2;
-  std::promise<void> started,release;
+  std::promise<void> started[2],release[2];
   unsigned reads=0;
-  auto cache=AnimationLookupContract::cache(bytes,[&](const ClipCache::Clip& clip) {
-    if(++reads==1) {
-      started.set_value();
-      if(release.get_future().wait_for(5s)!=std::future_status::ready)
+  auto owner=AnimationLookupContract::cache(bytes,[&](const ClipCache::Clip& clip) {
+    if(++reads<=2) {
+      started[reads-1].set_value();
+      if(release[reads-1].get_future().wait_for(5s)!=std::future_status::ready)
         throw std::runtime_error("blocked on the reader");
       }
     if(&clip==&broken) throw std::runtime_error("invalid pose block");
@@ -269,6 +269,9 @@ void testClipCache() {
     data.front().position.x=float(reads);
     return data;
     });
+  auto& cache=*owner;
+  cache.probeLibraryBytes(0);
+  const auto emptyBytes=cache.stats().animationBytes;
   auto drain=[&] {
     const auto deadline=std::chrono::steady_clock::now()+5s;
     while(cache.stats().pending!=0) {
@@ -280,15 +283,23 @@ void testClipCache() {
   ClipCache::Clip empty;
   require(cache.acquire(empty)->empty() && cache.stats().reads==0,"empty track requested poses");
   require(!cache.acquire(current),"cold request waited for the reader");
-  require(started.get_future().wait_for(5s)==std::future_status::ready,"pose reader did not start");
+  require(started[0].get_future().wait_for(5s)==std::future_status::ready,"pose reader did not start");
   std::thread consumer([&] { require(!cache.acquire(current),"pending pose visible to another thread"); });
   consumer.join();
   require(cache.stats().pending==1 && cache.stats().reads==1,"duplicate read of a cold pose");
   require(!cache.acquire(next),"queued transition published before reading");
   cache.reset();
+  cache.probeLibraryBytes(2048);
   require(!cache.acquire(current),"cache retained a cancelled pose");
-  release.set_value();
+  const auto queued=cache.stats().animationBytes;
+  release[0].set_value();
+  require(started[1].get_future().wait_for(5s)==std::future_status::ready,"replacement reader did not start");
+  require(cache.stats().peakAnimationBytes==queued && cache.stats().peakBytes==0,
+          "cancelled decode charged the replacement library");
+  release[1].set_value();
   drain();
+  require(cache.stats().peakAnimationBytes==queued+bytes,"published sample missing from owner peak");
+  cache.probeLibraryBytes(0);
   auto first=cache.acquire(current), second=cache.acquire(current);
   require(first && first==second && first->front().position.x==2.f,"stale pose or duplicate storage");
   require(cache.stats().cancellations==2 && cache.stats().reads==2,"reset left obsolete requests");
@@ -302,10 +313,18 @@ void testClipCache() {
   drain();
   auto lease=cache.acquire(next);
   require(lease && !cache.budgetBlocked(next) && lease->front().position.x==3.f && cache.stats().evictions==1,"budget retry failed");
+  cache.probeLibraryBytes(4096);
+  const auto full=cache.stats();
+  require(full.animationBytes>emptyBytes+4096+bytes && full.peakAnimationBytes==full.animationBytes,
+          "owner peak missed simultaneous library, sample and cache storage");
   cache.reset();
+  cache.probeLibraryBytes(0);
+  require(cache.stats().animationBytes==emptyBytes+bytes,"reset dropped pinned memory or retained metadata");
   require(cache.stats().residentBytes==bytes && lease->front().position.x==3.f,"reset invalidated a lease");
   lease.reset();
   require(cache.stats().residentBytes==0 && cache.stats().peakBytes==bytes,"incorrect pose accounting");
+  require(cache.stats().animationBytes==emptyBytes && cache.stats().peakAnimationBytes==full.animationBytes,
+          "releasing a lease changed the owner peak or retained samples");
   require(!cache.acquire(oversized) && cache.failed(oversized),"oversized block was queued");
   cache.acquire(broken);
   drain();
@@ -323,8 +342,9 @@ inline void doNotOptimize(const T& value) {
 #if defined(__clang__) || defined(__GNUC__)
   asm volatile("" : : "g"(&value) : "memory");
 #else
+  // A fence alone lets MSVC discard a pure lookup whose result is unused.
+  [[maybe_unused]] T volatile sink=value;
   std::atomic_signal_fence(std::memory_order_seq_cst);
-  (void)value;
 #endif
   }
 
@@ -1155,6 +1175,38 @@ void testParityAndEdgeCases() {
     require(singleAnim.sequence("S_MISSING") == nullptr, "single Animation sequence() miss");
     require(singleAnim.sequenceAsc("S_ONLY_ONE") != nullptr, "single Animation sequenceAsc() hit");
     require(singleAnim.aliasTarget("ANY").empty(), "single Animation aliasTarget() miss");
+  }
+
+  // The first request for a ranged transition must precede the aim input.
+  {
+    SyntheticFixture ranged;
+    const char* names[] = {"T_BOWRUN_2_BOWAIM","T_CBOWWALK_2_CBOWAIM"};
+    for(auto name:names)
+      appendAnim(ranged,name);
+    ClipCache::Clip clips[std::size(names)];
+    Animation actions(ranged.script, "RANGED", true, ranged.preloaded);
+    Skeleton rig(hierarchy, &actions, "RANGED");
+    AnimationSolver rangedSolver;
+    rangedSolver.setSkeleton(&rig);
+    Pose standing;
+    auto cache=AnimationLookupContract::cache(1024,[](const ClipCache::Clip& clip) {
+      return ClipCache::Samples(clip.frameCount);
+      });
+    for(size_t i=0;i<std::size(names);++i) {
+      const auto* seq=actions.sequence(names[i]);
+      require(seq && seq->data,"missing ranged transition");
+      auto& data=*seq->data;
+      clips[i].frameCount=data.numFrames;
+      clips[i].bytes=data.samples.size()*sizeof(asset::AnimationSample);
+      clips[i].nodeIndex=data.nodeIndex;
+      data.samples.clear();
+      data.clip=&clips[i];
+      data.cache=cache;
+      }
+    rangedSolver.prefetchWeapon(WeaponState::Bow,standing);
+    require(cache->stats().misses==1,"bow draw must request just the bow transition");
+    rangedSolver.prefetchWeapon(WeaponState::CBow,standing);
+    require(cache->stats().misses==2,"crossbow draw must request the walking transition");
   }
 
   // 3e. Overlay priority & solveNext with baseSk == nullptr

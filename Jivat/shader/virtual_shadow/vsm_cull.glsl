@@ -18,13 +18,18 @@ uint vsmSunLodBit(int mip) {
 // Use exactly the same comparison on both sides of a replacement, even
 // when a cluster straddles two pages. Lamps keep the camera cut.
 // From mip 2 up the cut may be off by 1<<farTexels texels: those shadows are seen from afar. The two finest mips keep
-// one texel, a coarser crown there visibly closes the gaps between its branches.
-uint vsmCrownMask(float errorCm, uint farTexels, bool refineLamps) {
+// one texel for all receivers. Only loosen the far cut on distant cached
+// crowns. Keep the one-texel reference and the eight-texel ceiling.
+uint vsmCrownMask(float errorCm, uint passFlags, uint instanceFlags, bool refineLamps) {
+  const uint budget = (passFlags>>VsmCrownTexels)&3u;
+  const bool cached = ((passFlags>>12u)&3u)!=0u;
+  const bool distant = cached && budget!=0u && (instanceFlags & VsmDistantCrown)!=0u;
   const float texels = errorCm * (float(VSM_CLIPMAP_SIZE) / 2048.0);
   // Number of powers of two strictly below texels. Taking the exponent
   // of its predecessor keeps an exact power of two on the coarse side.
   const uint prev = floatBitsToUint(max(1.0,texels))-1u;
   const uint count = min(14u,(prev >> 23u)-126u);
+  const uint farTexels = min(3u,budget+uint(distant));
   return (refineLamps ? VsmOmniLod : 0u) | (((1u << count)-1u) & 3u) | ((1u << (count-min(count,farTexels)))-1u);
   }
 

@@ -8,26 +8,163 @@
 #include <Tempest/MemWriter>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
+#include <functional>
 #include <limits>
 #include <memory>
+#include <new>
+#include <queue>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32)
+#  include <malloc.h>
+#endif
+
+#if defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+#    define GOTHIC_DISTRICT_TRAVEL_HAS_ASAN 1
+#  endif
+#endif
+#if !defined(GOTHIC_DISTRICT_TRAVEL_HAS_ASAN) && defined(__SANITIZE_ADDRESS__)
+#  define GOTHIC_DISTRICT_TRAVEL_HAS_ASAN 1
+#endif
+#if !defined(GOTHIC_DISTRICT_TRAVEL_HAS_ASAN)
+#  define GOTHIC_DISTRICT_TRAVEL_HAS_ASAN 0
+#endif
+
 namespace {
+
+constexpr bool kCanCountAllocs = (GOTHIC_DISTRICT_TRAVEL_HAS_ASAN == 0);
+
+#if !GOTHIC_DISTRICT_TRAVEL_HAS_ASAN
+struct AllocTrackerState final {
+  bool     active = false;
+  uint64_t count  = 0;
+  uint64_t bytes  = 0;
+  };
+
+thread_local AllocTrackerState g_allocTracker{};
+
+void* trackedMallocNoThrow(std::size_t size) noexcept {
+  if(size == 0)
+    size = 1;
+  void* p = std::malloc(size);
+  if(p != nullptr && g_allocTracker.active) {
+    ++g_allocTracker.count;
+    g_allocTracker.bytes += uint64_t(size);
+    }
+  return p;
+  }
+
+void* trackedMalloc(std::size_t size) {
+  void* p = trackedMallocNoThrow(size);
+  if(p == nullptr)
+    throw std::bad_alloc();
+  return p;
+  }
+
+void* trackedAlignedMallocNoThrow(std::size_t size, std::align_val_t al) noexcept {
+  if(size == 0)
+    size = 1;
+  const std::size_t align = std::max(static_cast<std::size_t>(al), sizeof(void*));
+  if(size > std::numeric_limits<std::size_t>::max() - align + 1u)
+    return nullptr;
+  const std::size_t padded = ((size + align - 1u) / align) * align;
+#if defined(_WIN32)
+  void* p = _aligned_malloc(padded, align);
+#else
+  void* p = std::aligned_alloc(align, padded);
+#endif
+  if(p != nullptr && g_allocTracker.active) {
+    ++g_allocTracker.count;
+    g_allocTracker.bytes += uint64_t(size);
+    }
+  return p;
+  }
+
+void* trackedAlignedMalloc(std::size_t size, std::align_val_t al) {
+  void* p = trackedAlignedMallocNoThrow(size, al);
+  if(p == nullptr)
+    throw std::bad_alloc();
+  return p;
+  }
+
+void trackedFree(void* ptr) noexcept {
+  std::free(ptr);
+  }
+
+void trackedAlignedFree(void* ptr) noexcept {
+#if defined(_WIN32)
+  _aligned_free(ptr);
+#else
+  std::free(ptr);
+#endif
+  }
+
+struct ScopedAllocCounter final {
+  uint64_t& outCount;
+  uint64_t& outBytes;
+
+  ScopedAllocCounter(uint64_t& countDst, uint64_t& bytesDst) noexcept
+    : outCount(countDst), outBytes(bytesDst) {
+    g_allocTracker.count = 0;
+    g_allocTracker.bytes = 0;
+    std::atomic_signal_fence(std::memory_order_acq_rel);
+    g_allocTracker.active = true;
+    }
+
+  ~ScopedAllocCounter() noexcept {
+    g_allocTracker.active = false;
+    std::atomic_signal_fence(std::memory_order_acq_rel);
+    outCount = g_allocTracker.count;
+    outBytes = g_allocTracker.bytes;
+    }
+
+  ScopedAllocCounter(const ScopedAllocCounter&)            = delete;
+  ScopedAllocCounter& operator=(const ScopedAllocCounter&) = delete;
+  };
+#else
+struct ScopedAllocCounter final {
+  uint64_t& outCount;
+  uint64_t& outBytes;
+
+  ScopedAllocCounter(uint64_t& countDst, uint64_t& bytesDst) noexcept
+    : outCount(countDst), outBytes(bytesDst) {
+    outCount = 0;
+    outBytes = 0;
+    }
+
+  ~ScopedAllocCounter() noexcept = default;
+  ScopedAllocCounter(const ScopedAllocCounter&)            = delete;
+  ScopedAllocCounter& operator=(const ScopedAllocCounter&) = delete;
+  };
+#endif
 
 size_t checks = 0;
 
-void require(bool cond, const std::string& msg) {
+void require(bool cond, std::string_view msg) {
   ++checks;
   if(!cond)
-    throw std::runtime_error("district travel contract: "+msg);
+    throw std::runtime_error("district travel contract: "+std::string(msg));
+  }
+
+double percentileUs(std::vector<double> samples, double p) {
+  if(samples.empty())
+    return 0.0;
+  std::sort(samples.begin(),samples.end());
+  const double pos = p * double(samples.size() - 1u);
+  const size_t idx = std::min(samples.size() - 1u, size_t(pos + 0.5));
+  return samples[idx];
   }
 
 // 100 m from the home to the border, 100 s on foot. T1 and T2 share one clock, S1 has its own.
@@ -52,6 +189,34 @@ constexpr const char* Town = R"({"format":"society-world","version":3,"world":"T
 ]})";
 
 }
+
+#if !GOTHIC_DISTRICT_TRAVEL_HAS_ASAN
+void* operator new(std::size_t size) { return trackedMalloc(size); }
+void* operator new[](std::size_t size) { return trackedMalloc(size); }
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept { return trackedMallocNoThrow(size); }
+void* operator new[](std::size_t size, const std::nothrow_t&) noexcept { return trackedMallocNoThrow(size); }
+void* operator new(std::size_t size, std::align_val_t al) { return trackedAlignedMalloc(size, al); }
+void* operator new[](std::size_t size, std::align_val_t al) { return trackedAlignedMalloc(size, al); }
+void* operator new(std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept {
+  return trackedAlignedMallocNoThrow(size, al);
+  }
+void* operator new[](std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept {
+  return trackedAlignedMallocNoThrow(size, al);
+  }
+
+void operator delete(void* ptr) noexcept { trackedFree(ptr); }
+void operator delete[](void* ptr) noexcept { trackedFree(ptr); }
+void operator delete(void* ptr, std::size_t) noexcept { trackedFree(ptr); }
+void operator delete[](void* ptr, std::size_t) noexcept { trackedFree(ptr); }
+void operator delete(void* ptr, const std::nothrow_t&) noexcept { trackedFree(ptr); }
+void operator delete[](void* ptr, const std::nothrow_t&) noexcept { trackedFree(ptr); }
+void operator delete(void* ptr, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete[](void* ptr, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete(void* ptr, std::size_t, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete[](void* ptr, std::size_t, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { trackedAlignedFree(ptr); }
+void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { trackedAlignedFree(ptr); }
+#endif
 
 struct DistrictTravelContract final {
   using Time = Society::Time;
@@ -433,7 +598,431 @@ struct DistrictTravelContract final {
     std::printf("a night of %u people in %u regions, %zu of them away: %.1f ms\n",Regions*People,Regions,away,ms.count());
     }
 
+  // Verbatim pre-optimization Dijkstra oracle used for exact tie-breaking parity and paired A/B/B/A baselines.
+  static std::vector<uint32_t> legacyShortestLinkPath(const ResidentDistrict& d, uint32_t fromRegion, uint32_t toRegion) {
+    if(fromRegion==toRegion)
+      return {};
+    const size_t n = d.regions.size();
+    if(fromRegion>=n || toRegion>=n || d.links.empty() || d.linksFrom.size()!=n)
+      return {};
+    constexpr uint64_t Inf = std::numeric_limits<uint64_t>::max();
+    std::vector<uint64_t> dist(n,Inf);
+    std::vector<uint32_t> prevNode(n,Society::NoNpc);
+    std::vector<uint32_t> prevLink(n,Society::NoNpc);
+    using Node = std::pair<uint64_t,uint32_t>;
+    std::priority_queue<Node,std::vector<Node>,std::greater<Node>> pq;
+    dist[fromRegion] = 0;
+    pq.push({0,fromRegion});
+    while(!pq.empty()) {
+      const auto [dCur,u] = pq.top();
+      pq.pop();
+      if(dCur>dist[u])
+        continue;
+      if(u==toRegion)
+        break;
+      for(uint32_t li:d.linksFrom[u]) {
+        const auto& lk = d.links[li];
+        const uint64_t cost = uint64_t(lk.transitSec)+1;
+        if(dCur+cost<dist[lk.toRegion]) {
+          dist[lk.toRegion]     = dCur+cost;
+          prevNode[lk.toRegion] = u;
+          prevLink[lk.toRegion] = li;
+          pq.push({dCur+cost,lk.toRegion});
+          }
+        }
+      }
+    if(dist[toRegion]==Inf)
+      return {};
+    std::vector<uint32_t> path;
+    for(uint32_t cur=toRegion; cur!=fromRegion; cur=prevNode[cur])
+      path.push_back(prevLink[cur]);
+    std::reverse(path.begin(),path.end());
+    return path;
+    }
+
+  static std::unique_ptr<ResidentDistrict> buildSyntheticDistrict(uint32_t regionCount, uint32_t peoplePerRegion) {
+    std::string crowd(Town);
+    crowd.resize(crowd.rfind(" {\"id\":\"T\",\"key\":\"T1\"",crowd.find("\"T2\"")));
+    for(uint32_t i=0; i<peoplePerRegion; ++i)
+      crowd += (i>0 ? std::string(",") : std::string())+R"({"id":"T","key":"T)"+std::to_string(i)+R"(","name":"t","guild":1,"person":true,
+        "start_waypoint":0,"start_aistate":null,"walk_cm_per_s":100.0,"mm_schedule":null,
+        "routine":[{"start":480,"end":1200,"state":"ZS_STAND","waypoint":0,"waypoint_name":"HOME"},
+                   {"start":1200,"end":480,"state":"ZS_STAND","waypoint":0,"waypoint_name":"HOME"}]})";
+    crowd += "]}";
+    std::vector<std::shared_ptr<const ResidentDistrict::WorldTemplate>> tpl{ResidentDistrict::WorldTemplate::parse(crowd,{},{})};
+    std::vector<ResidentDistrict::LoadedRegionSpec> specs;
+    specs.reserve(regionCount);
+    for(uint32_t r=0; r<regionCount; ++r)
+      specs.push_back({0,"R"+std::to_string(r),"r"+std::to_string(r)+":",r+1u,{}});
+    return std::unique_ptr<ResidentDistrict>(new ResidentDistrict(std::move(tpl),std::move(specs),false));
+    }
+
+  static void shortestLinkPathParityAndCache() {
+    constexpr uint32_t N = 12;
+    auto dist = buildSyntheticDistrict(N,2);
+    const uint32_t border = dist->regions[0]->tpl->findPointId("BORDER");
+    auto addLink = [&](uint32_t from, uint32_t to, Time transit) {
+      dist->links.push_back({from,border,to,border,transit});
+      };
+
+    // Parallel edges (equal and unequal cost) -> exact link-index tie-breaking.
+    addLink(0,1,40);
+    addLink(0,1,40);
+    addLink(0,1,55);
+    addLink(1,0,30);
+    // Self-loop should never disturb shortest paths or from==to.
+    addLink(0,0,5);
+    // Equal-cost diamond: 0->2->5 (20+1 + 30+1 = 52) vs 0->3->5 (30+1 + 20+1 = 52), plus asymmetric return.
+    addLink(0,2,20);
+    addLink(2,5,30);
+    addLink(0,3,30);
+    addLink(3,5,20);
+    addLink(5,3,15);
+    addLink(3,0,15);
+    // Multi-hop strictly cheaper than direct 1-hop: 0->4 (500+1=501) vs 0->8->9->4 (3*11=33).
+    const size_t direct04Idx = dist->links.size();
+    addLink(0,4,500);
+    addLink(0,8,10);
+    addLink(8,9,10);
+    addLink(9,4,10);
+    addLink(4,0,25);
+    // Asymmetric directed links: (0,6) direct, (6,7->0) two-hop, (7,6) unreachable.
+    addLink(0,6,10);
+    addLink(6,7,12);
+    addLink(7,0,14);
+    addLink(5,6,5);
+    addLink(1,2,18);
+    addLink(2,4,22);
+    // Isolated component 10 <-> 11 (unreachable from 0..9 and vice versa).
+    addLink(10,11,15);
+    addLink(11,10,25);
+    dist->rebuildLinkIndex();
+
+    // Precompute legacy oracle paths for all N*N directed pairs.
+    std::vector<std::vector<uint32_t>> expected(size_t(N)*N);
+    for(uint32_t u=0; u<N; ++u)
+      for(uint32_t v=0; v<N; ++v)
+        expected[size_t(u)*N+v] = legacyShortestLinkPath(*dist,u,v);
+
+    // Verify asymmetric directed pair property and multi-hop optimality in fixture itself.
+    require(expected[size_t(0)*N+6]!=expected[size_t(6)*N+0],"fixture: directed pair asymmetry");
+    require(expected[size_t(0)*N+4].size()==3u,"fixture: 3-hop path cheaper than direct 1-hop");
+    require(expected[size_t(0)*N+10].empty() && expected[size_t(10)*N+0].empty(),"fixture: unreachable island");
+
+    // Pass 1 (cold): populate cache and verify exact parity.
+    for(uint32_t u=0; u<N; ++u) {
+      for(uint32_t v=0; v<N; ++v) {
+        const auto got = dist->shortestLinkPath(u,v);
+        require(got==expected[size_t(u)*N+v],"cold shortestLinkPath parity");
+        }
+      }
+    require(dist->linkPathCache!=nullptr,"cache allocated on demand");
+    const uint64_t expectedPairs = uint64_t(N)*(N-1u);
+    require(dist->linkPathCache->misses==expectedPairs,"exact cold misses across all u!=v pairs");
+    require(dist->linkPathCache->hits==0u,"no hits on first pass");
+    require(dist->linkPathCache->entryCount==size_t(expectedPairs),"both reachable and negative pairs cached");
+
+    // Pass 2 (warm): 0 heap allocations on repeated shortestLinkPathView across ALL pairs (reachable, negative, u==v, OOB).
+    uint64_t warmAllocs = 0, warmBytes = 0;
+    bool allMatched = true;
+    {
+      ScopedAllocCounter counter(warmAllocs,warmBytes);
+      for(uint32_t u=0; u<N; ++u) {
+        for(uint32_t v=0; v<N; ++v) {
+          const auto view = dist->shortestLinkPathView(u,v);
+          const auto& exp = expected[size_t(u)*N+v];
+          if(view.size()!=exp.size() || !std::equal(view.begin(),view.end(),exp.begin()))
+            allMatched = false;
+          }
+        }
+      if(!dist->shortestLinkPathView(N,0).empty() || !dist->shortestLinkPathView(0,N).empty())
+        allMatched = false;
+    }
+    require(allMatched,"warm shortestLinkPathView parity");
+    require(dist->linkPathCache->hits==expectedPairs,"all u!=v pairs hit cache on second pass");
+    require(dist->linkPathCache->misses==expectedPairs,"no extra misses on second pass");
+    if(kCanCountAllocs)
+      require(warmAllocs==0u,"warm shortestLinkPathView must perform 0 heap allocations");
+
+    // Stamp wraparound boundary (UINT32_MAX -> 0 -> 1) parity.
+    dist->invalidateLinkPathCache();
+    dist->linkPathCache->stamp = std::numeric_limits<uint32_t>::max() - 1u;
+    for(uint32_t v=0; v<N; ++v) {
+      const auto got = dist->shortestLinkPath(0,v);
+      require(got==expected[v],"stamp wraparound parity");
+      }
+
+    // In-place link edit (unchanged links.size()) + rebuildLinkIndex invalidates cache.
+    // Lowering direct 0->4 transitSec from 500 to 1 makes direct 1-hop beat the 3-hop route.
+    require(dist->links[direct04Idx].fromRegion==0u && dist->links[direct04Idx].toRegion==4u,"fixture direct04Idx is 0->4");
+    dist->links[direct04Idx].transitSec = 1;
+    dist->rebuildLinkIndex();
+    require(dist->linkPathCache->entryCount==0u,"rebuildLinkIndex clears cached entries");
+    const auto updatedExp = legacyShortestLinkPath(*dist,0,4);
+    const auto updatedGot = dist->shortestLinkPath(0,4);
+    require(updatedExp.size()==1u && updatedGot==updatedExp,"in-place link weight edit invalidated cache");
+
+    // Exercise initMigrationStreams fixed-target reachability check via shortestLinkPathView (reachable + unreachable).
+    ResidentDistrict::RawMigrationRule fixedReachable;
+    fixedReachable.from        = "R0";
+    fixedReachable.to          = "R4";
+    fixedReachable.ratePerHour = 10.0;
+    fixedReachable.dwellMin    = 5;
+    fixedReachable.dwellMax    = 5;
+    ResidentDistrict::RawMigrationRule fixedUnreachable = fixedReachable;
+    fixedUnreachable.to = "R10";
+    dist->initMigrationStreams({fixedReachable,fixedUnreachable},dist->lastAdvanceNow);
+    require(dist->streams.size()==1u && dist->streams[0].targetRegion==4u,
+            "initMigrationStreams keeps reachable fixed target and skips unreachable");
+
+    // Direct loadTravel() warm-cache invalidation (before rebuildLinkIndex() is called).
+    require(dist->linkPathCache->entryCount>0u,"cache is warm before loadTravel");
+    std::vector<uint8_t> travelBytes;
+    {
+      Tempest::MemWriter writer(travelBytes);
+      Serialize          out(writer);
+      out.setEntry("travel");
+      dist->saveTravel(out,false);
+    }
+    {
+      Tempest::MemReader reader(travelBytes);
+      Serialize          in(reader);
+      require(in.setEntry("travel"),"saved travel entry present for loadTravel invalidation check");
+      dist->loadTravel(in,false);
+    }
+    require(dist->linkPathCache->entryCount==0u,"loadTravel invalidates warm linkPathCache immediately");
+    dist->rebuildLinkIndex();
+
+    // Cache cap enforcement: bounded table/storage with exact fallback via reusable scratch (0 allocs once warmed).
+    dist->invalidateLinkPathCache();
+    dist->linkPathCache->maxCachedPairs    = 4;
+    dist->linkPathCache->maxStorageEntries = 6;
+    for(uint32_t u=0; u<N; ++u)
+      for(uint32_t v=0; v<N; ++v)
+        expected[size_t(u)*N+v] = legacyShortestLinkPath(*dist,u,v);
+    for(uint32_t u=0; u<N; ++u)
+      for(uint32_t v=0; v<N; ++v)
+        require(dist->shortestLinkPath(u,v)==expected[size_t(u)*N+v],"capped cache pass 1 parity");
+    require(dist->linkPathCache->entryCount<=4u,"cache respects maxCachedPairs cap");
+    require(dist->linkPathCache->storage.size()<=6u,"cache respects maxStorageEntries cap");
+    uint64_t cappedAllocs = 0, cappedBytes = 0;
+    bool cappedOk = true;
+    {
+      ScopedAllocCounter counter(cappedAllocs,cappedBytes);
+      for(uint32_t u=0; u<N; ++u) {
+        for(uint32_t v=0; v<N; ++v) {
+          const auto view = dist->shortestLinkPathView(u,v);
+          const auto& exp = expected[size_t(u)*N+v];
+          if(view.size()!=exp.size() || !std::equal(view.begin(),view.end(),exp.begin()))
+            cappedOk = false;
+          }
+        }
+    }
+    require(cappedOk,"capped cache pass 2 parity");
+    if(kCanCountAllocs)
+      require(cappedAllocs==0u,"capped cache reuses Dijkstra scratch with 0 heap allocations once warm");
+
+    // Zero-alloc cached refusal in startTravelInternal with zero mutation to an active journey.
+    for(uint32_t id:{Shared,Single}) {
+      DistrictTravelContract d;
+      d.sendByStream(id,0);
+      for(Time t=1; t<=OnFoot; ++t)
+        d.to(t);
+      const std::string beforeState = d.state();
+      require(!d.it->startTravelInternal(id,C,Society::NoPoint,d.zero+OnFoot,0,Society::NoNpc,true),
+              "initial refusal to unreachable C");
+      require(d.state()==beforeState,"initial refusal leaves district state unchanged");
+      require(d.it->linkPathCache!=nullptr,"refusal populated negative link cache");
+      const uint64_t hitsBefore   = d.it->linkPathCache->hits;
+      const uint64_t missesBefore = d.it->linkPathCache->misses;
+      uint64_t refuseAllocs = 0, refuseBytes = 0;
+      bool anyAccepted = false;
+      {
+        ScopedAllocCounter counter(refuseAllocs,refuseBytes);
+        for(int rep=0; rep<64; ++rep) {
+          if(d.it->startTravelInternal(id,C,Society::NoPoint,d.zero+OnFoot,0,Society::NoNpc,true))
+            anyAccepted = true;
+          }
+      }
+      require(!anyAccepted,"repeated refusals remain false");
+      require(d.it->linkPathCache->hits==hitsBefore+64u && d.it->linkPathCache->misses==missesBefore,
+              "repeated refusals hit negative cache without running Dijkstra");
+      if(kCanCountAllocs)
+        require(refuseAllocs==0u,"cached refused startTravelInternal must perform 0 heap allocations");
+      require(d.state()==beforeState,"repeated cached refusals leave district state unchanged");
+      }
+    }
+
+  // Separate baselines: (1) shortestLinkPath directed-pair reuse vs legacy Dijkstra (allocations, p50/p95/p99),
+  // and (2) Timeline snapshot (Society::Sim copy + Timeline construction) measured independently without modification.
+  static void migrationAndTimelineBaselines() {
+    constexpr uint32_t Regions = 100, ReachableRegions = 90, People = 200;
+    auto dist = buildSyntheticDistrict(Regions,People);
+    const uint32_t border = dist->regions[0]->tpl->findPointId("BORDER");
+    // Ring + chordal express links on regions [0..89]; [90..99] remain unreachable islands for refused-order queries.
+    for(uint32_t r=0; r<ReachableRegions; ++r) {
+      const uint32_t next = (r+1u)%ReachableRegions;
+      dist->links.push_back({r,border,next,border,Transit});
+      dist->links.push_back({next,border,r,border,Transit});
+      if(r%5u==0u) {
+        const uint32_t jump = (r+11u)%ReachableRegions;
+        dist->links.push_back({r,border,jump,border,Transit+30});
+        }
+      }
+    dist->rebuildLinkIndex();
+
+    // 80 hot directed pairs (mix of neighbor, multi-hop, and unreachable refused pairs), queried 2,000 times.
+    std::vector<std::pair<uint32_t,uint32_t>> hotPairs;
+    hotPairs.reserve(80);
+    for(uint32_t i=0; i<64; ++i) {
+      const uint32_t from = (i*7u)%ReachableRegions;
+      const uint32_t to   = (from + 1u + (i*13u)%29u)%ReachableRegions;
+      hotPairs.push_back({from,to});
+      }
+    for(uint32_t i=0; i<16; ++i) {
+      const uint32_t from = (i*5u)%ReachableRegions;
+      const uint32_t to   = ReachableRegions + (i%(Regions-ReachableRegions));
+      hotPairs.push_back({from,to});
+      }
+    constexpr size_t QueryCount = 2000;
+    std::vector<std::pair<uint32_t,uint32_t>> workload;
+    workload.reserve(QueryCount);
+    for(size_t q=0; q<QueryCount; ++q)
+      workload.push_back(hotPairs[(q*37u + q/80u)%hotPairs.size()]);
+
+    // Verify 100% parity on all 80 hot pairs and measure cold miss allocations vs legacy.
+    uint64_t legacyColdAllocs = 0, legacyColdBytes = 0;
+    std::vector<std::vector<uint32_t>> expected(hotPairs.size());
+    {
+      ScopedAllocCounter counter(legacyColdAllocs,legacyColdBytes);
+      for(size_t i=0; i<hotPairs.size(); ++i)
+        expected[i] = legacyShortestLinkPath(*dist,hotPairs[i].first,hotPairs[i].second);
+    }
+    dist->invalidateLinkPathCache();
+    // Count all 80 cold misses (including lazy cache creation, reusable stamped scratch, and table growth).
+    uint64_t coldScratchAllocs = 0, coldScratchBytes = 0;
+    bool coldParityOk = true;
+    {
+      ScopedAllocCounter counter(coldScratchAllocs,coldScratchBytes);
+      for(size_t i=0; i<hotPairs.size(); ++i) {
+        const auto view = dist->shortestLinkPathView(hotPairs[i].first,hotPairs[i].second);
+        const auto& exp = expected[i];
+        if(view.size()!=exp.size() || !std::equal(view.begin(),view.end(),exp.begin()))
+          coldParityOk = false;
+        }
+    }
+    require(coldParityOk,"100-region baseline cold parity");
+    if(kCanCountAllocs)
+      require(coldScratchAllocs<legacyColdAllocs,"reusable stamped scratch cuts cold-miss allocations vs legacy");
+
+    // Paired A/B/B/A steady-state benchmark (batch of 10 queries per timing sample -> 200 samples/run, 400 per arm).
+    constexpr size_t Batch = 10;
+    std::vector<double> legacySamplesUs;
+    std::vector<double> cachedSamplesUs;
+    legacySamplesUs.reserve((QueryCount/Batch)*2u);
+    cachedSamplesUs.reserve((QueryCount/Batch)*2u);
+    uint64_t legacyWarmAllocs = 0, legacyWarmBytes = 0;
+    uint64_t cachedWarmAllocs = 0, cachedWarmBytes = 0;
+    size_t legacySink = 0, cachedSink = 0;
+
+    auto runLegacy = [&]() {
+      for(size_t i=0; i<QueryCount; i+=Batch) {
+        const auto t0 = std::chrono::steady_clock::now();
+        size_t acc = 0;
+        for(size_t k=0; k<Batch; ++k) {
+          const auto [u,v] = workload[i+k];
+          acc += legacyShortestLinkPath(*dist,u,v).size();
+          }
+        const double us = std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-t0).count()/double(Batch);
+        legacySink += acc;
+        legacySamplesUs.push_back(us);
+        }
+      };
+
+    auto runCached = [&]() {
+      for(size_t i=0; i<QueryCount; i+=Batch) {
+        const auto t0 = std::chrono::steady_clock::now();
+        size_t acc = 0;
+        for(size_t k=0; k<Batch; ++k) {
+          const auto [u,v] = workload[i+k];
+          acc += dist->shortestLinkPathView(u,v).size();
+          }
+        const double us = std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-t0).count()/double(Batch);
+        cachedSink += acc;
+        cachedSamplesUs.push_back(us);
+        }
+      };
+
+    // Measure allocations cleanly outside timing vector push_back.
+    {
+      ScopedAllocCounter counter(legacyWarmAllocs,legacyWarmBytes);
+      size_t acc = 0;
+      for(const auto& [u,v]:workload)
+        acc += legacyShortestLinkPath(*dist,u,v).size();
+      legacySink += acc;
+    }
+    {
+      ScopedAllocCounter counter(cachedWarmAllocs,cachedWarmBytes);
+      size_t acc = 0;
+      for(const auto& [u,v]:workload)
+        acc += dist->shortestLinkPathView(u,v).size();
+      cachedSink += acc;
+    }
+    runLegacy();
+    runCached();
+    runCached();
+    runLegacy();
+    require(legacySink>0u && legacySink==cachedSink,"A/B/B/A legacy and cached total hop counts must match");
+
+    if(kCanCountAllocs) {
+      require(cachedWarmAllocs==0u,"warm 2,000-query shortestLinkPathView workload must perform 0 heap allocations");
+      require(legacyWarmAllocs>0u,"legacy Dijkstra performs heap allocations on the same workload");
+      }
+
+    std::printf("baseline[shortestLinkPath] regions=%u queries=%zu hot_pairs=%zu "
+                "legacy_cold_allocs=%llu scratch_cold_allocs=%llu legacy_warm_allocs=%llu warm_allocs=%llu "
+                "legacy_p50_us=%.3f legacy_p95_us=%.3f legacy_p99_us=%.3f "
+                "cached_p50_us=%.3f cached_p95_us=%.3f cached_p99_us=%.3f hits=%llu misses=%llu\n",
+                Regions,QueryCount,hotPairs.size(),
+                static_cast<unsigned long long>(legacyColdAllocs),
+                static_cast<unsigned long long>(coldScratchAllocs),
+                static_cast<unsigned long long>(legacyWarmAllocs),
+                static_cast<unsigned long long>(cachedWarmAllocs),
+                percentileUs(legacySamplesUs,0.50),percentileUs(legacySamplesUs,0.95),percentileUs(legacySamplesUs,0.99),
+                percentileUs(cachedSamplesUs,0.50),percentileUs(cachedSamplesUs,0.95),percentileUs(cachedSamplesUs,0.99),
+                static_cast<unsigned long long>(dist->linkPathCache->hits),
+                static_cast<unsigned long long>(dist->linkPathCache->misses));
+
+    // Separate Baseline 2: Timeline snapshot (Society::Sim copy + deferred-bounds Timeline construction, untouched),
+    // measured on a multi-clock district (bigTown, 142 independent clocks) so snapshot cost is realistic.
+    constexpr size_t SnapSamples = 64;
+    DistrictTravelContract multiClock(true);
+    const auto& r0 = *multiClock.it->regions[0];
+    std::vector<double> snapSamplesUs;
+    snapSamplesUs.reserve(SnapSamples);
+    uint64_t snapTotalAllocs = 0, snapTotalBytes = 0;
+    {
+      ScopedAllocCounter counter(snapTotalAllocs,snapTotalBytes);
+      for(size_t s=0; s<SnapSamples; ++s) {
+        const auto t0 = std::chrono::steady_clock::now();
+        Society::Sim simCopy = r0.front->sim;
+        auto tl = std::make_shared<ResidentDistrict::Timeline>(*r0.tpl,std::move(simCopy),true);
+        const double us = std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-t0).count();
+        require(tl->boundsDeferred && !tl->spatialBuilt,"Timeline snapshot preserves deferred bounds and lazy spatial index");
+        snapSamplesUs.push_back(us);
+        }
+    }
+    std::printf("baseline[timeline_snapshot] clocks=%zu residents=%zu samples=%zu "
+                "allocs_per_snap=%.1f bytes_per_snap=%.1f p50_us=%.3f p95_us=%.3f p99_us=%.3f\n",
+                r0.clocks(),r0.size(),SnapSamples,
+                double(snapTotalAllocs)/double(SnapSamples),
+                double(snapTotalBytes)/double(SnapSamples),
+                percentileUs(snapSamplesUs,0.50),percentileUs(snapSamplesUs,0.95),percentileUs(snapSamplesUs,0.99));
+    }
+
   static void run() {
+    shortestLinkPathParityAndCache();
+    migrationAndTimelineBaselines();
     skips();
     night();
     for(Time length:{599,600,601,3600})

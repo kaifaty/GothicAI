@@ -273,6 +273,16 @@ def test_prepared_packages(tmp_path: Path) -> None:
                 data = stream.read(clip["size"])
                 assert len(data) == clip["size"] > 0
                 assert hashlib.sha256(data).hexdigest() == clip["sha256"]
+            if game:
+                # The converter wrote one multi-frame S_RUN on a single-bone rig.
+                block = zf.read(prefix + model)
+                first_node = clip["offset"] + 4 + len("S_RUN") + 12
+                for offset, reason in ((clip["offset"] - 8, "idle"), (first_node, "node")):
+                    changed = bytearray(block[:-64])
+                    struct.pack_into("<I", changed, offset, 1)
+                    changed.extend(hashlib.sha256(changed).hexdigest().encode())
+                    with pytest.raises(ValueError, match=reason):
+                        gothic_mod.prepared.clip_index(bytes(changed))
         assert gothic_mod.main(["install", str(archive), str(mods)]) == 0
     assert gothic_mod.main(["validate", "--python-only", str(mods)]) == 0
     assert gothic_mod.main(["install", str(tmp_path / "mod_a_last.gmod"), str(mods)]) == 0

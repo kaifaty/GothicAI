@@ -149,6 +149,12 @@ with a reference to the shared `hasPrev` field. `Spot` / `SpotKind` and shared h
 `testbench_internal.h`; `findSpots` lives in `testbench_aim_spots.cpp` and `expandForeach` in `testbench_exec.cpp`.
 
 Melee-shadow and melee-physics fixtures, dodge / AI-response helpers and commands live in `common/testbench_melee.cpp`.
+[melee-parry-fixed](melee-parry-fixed.bench) uses `melee-shadow swing` for the controlled bandit's attack
+and `melee-shadow block` for the hero's seeded response. Run in NEWWORLD at 30 Hz with
+`JIVAT_BODY_TRACE=1 JIVAT_BODY_ANIMATION_RNG=isolated` and `[GAME] melee_blade_shadow=1`.
+Expect one unblocked hit, then variants 2, 0, 1 with one `D_PARADE` each and no fallback calls.
+Keep `melee-parry` for autonomous AI behaviour.
+
 Routine-return and guard fixtures, observations, shared hazard-site helpers and commands live in `common/testbench_routine.cpp`.
 Their `Melee` / `Routine` state types and context references are in `testbench_internal.h`;
 `meleeCommand` and `routineCommand` run at their groups' first original branches.
@@ -257,6 +263,30 @@ to disable trimming. Each trim emits `malloc_trim after world load:` with separa
 game's worlds the trim keeps the process peak at 683–734 MiB over ten rounds of reloads, against 931–938 without
 it ([measurements](../../reports/engine/2026-12-20-world-components/implementation.md#195-startup)). Compare
 runs with a ready world cache only: the process that cooks it holds about 220 MiB more after the first load.
+
+### Fixed step and refused attempts
+
+`TestBench::frameDt` publishes the next step number and prepares its duration once.
+If terrain is still loading, `GameHost::tick` refuses the step. The next attempt reuses
+the same number and duration. `SimulationStep::worldStep` commits the frame on success,
+consuming one explicit duration or saving the slow-motion remainder. This keeps the
+30 Hz sequence (33, 33, 34 ms) stable even before recording starts. The same rule
+applies with `JIVAT_BENCH_REALTIME=1`. Wall time can still vary. There is no separate switch.
+
+F9 pauses the window. F10 supplies the ordinary 16 ms manual step to the clock.
+An active bench uses its prepared duration, including explicit frames with
+`deterministic off`. For example, a refused 50 ms frame survives pause and retry.
+
+During loading the headless runner leaves the session to the loader.
+`SimulationStep::holdHeadlessFrame` calls the runner's completion handler to join
+the loader before the zero-time finalize frame. A deterministic `streaming wait`
+progresses at zero game time in both the runner and the window. The next frame
+resumes with the same queue and fractional remainder.
+
+Linux C++ CI runs `gothic-combat-clock-test` without game data. With a prepared
+installation, run `gothic-combat-clock-test -g <game-directory>` to exercise world
+loading, streaming and resume. Use [fixed parries](melee-parry-fixed.bench)
+to verify the contacts, damage, defence windows and stamina in the game.
 
 ### Offscreen (`TEMPEST_OFFSCREEN`)
 
@@ -533,6 +563,16 @@ and its landscape BLAS is freed) run as a copy named `streaming-flythrough` for 
 1 FPS, and its streaming waits then time out.
 
 ## Plan and log
+
+2027-01-01. [#3435](https://github.com/kaifaty/GothicAI/issues/3435) fixed the bench clock
+across terrain stalls. A test build refused step 2 four or five times after the first
+`goto`, before calling the world. The moving physics window also caused four or five
+natural refusals. Direct and JCA1 reads both produced 363 accepted steps, 274 recorded
+frames, a hit at frame 6 and blocks at 69, 143 and 217. Defence times were 33, 33 and
+100 ms. Selected variants were 2, 0 and 1 with no fallback calls. The runs differed
+in timing, torso gap, gaze pitch and unused random draws. The injection was removed.
+The [clock contract](#fixed-step-and-refused-attempts) now covers manual stepping with
+either deterministic setting and shares the runner's loading and streaming code.
 
 2026-12-30. [Three-region flight](jharkendar-flight.bench) records a
 continuous shot from the tower to the pirate camp. The held overhead view

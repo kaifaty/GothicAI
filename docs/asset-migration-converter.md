@@ -66,9 +66,15 @@ JCA1 keeps the existing seven float32 values per sample. Blocks are contiguous i
 
 Visible layers request the current clip and its next transition. One worker verifies each requested block and shares its sample array between consumers. Cold layers retain the previous pose until the next sample at the current clock time. The 8 MiB sample budget includes live references across world changes. Unpinned entries are evicted in least recently used order. Requests retry when pins prevent allocation. A bad block fails for the current generation. Changing the world or content set discards pending publications. An absent or invalid index leaves the source reader available. To use it explicitly, omit the derived archive when launching directly against a prepared base. Mod records and retargeted clips keep their existing precedence and storage.
 
+When drawing a bow or crossbow, the solver requests the run and walk transitions into aim, the aim and shot clips and the reload. Direct equips use the same requests when entering a physical fighting stance. These hints use the existing asynchronous queue and sample budget. They do not delay input or guarantee residency.
+
 Drawing a melee weapon or entering a physical fighting stance requests standing and running attacks and the possible parries. This also covers direct equips. Only the actual block chooses a random variant. A physical attack needs the hand trajectory before it can start. Player input retains one cold strike for up to the tap threshold (200 ms), including retries under temporary memory pressure. A new command, an interruption or a change of world, actor, weapon or target cancels it. Damage windows start only after the pose is ready. Logical actors continue to use event times. When a block fails or cannot fit, bones without an available driver return to the bind pose and other layers keep moving.
 
-Check with `content-convert --self-test`, the animation, skeleton and pose contracts, then `hero-walk-startstop` and `melee-parry`. With `JIVAT_LOADPROBE=1`, compare `[animation-cache]` index bytes, reads, first pose latency, failed requests, lock contention and sample high-water mark with the session's `animation_cpu` total. The budget covers decoded base poses only. The session total includes the animation index, scripts, root tracks and package-owned poses.
+With `JIVAT_LOADPROBE=1`, distinguish the first available sample block from the first reported pose change (`npc_pose`) and the first NPC skeleton published after successful layer sampling (`npc_sampled_pose`). The last marker excludes pending reads, fallback poses, retargeted rigs and sidecar animation. These process-wide milestones can belong to different actors. None measures display latency.
+
+Check with `content-convert --self-test`, the animation, skeleton and pose contracts, then `hero-walk-startstop`, `melee-parry` and [fixed parries](../scripts/bench/melee-parry-fixed.bench). With `JIVAT_LOADPROBE=1`, compare `[animation-cache]` index bytes, reads, first pose latency, failed requests and lock contention. Its `peak_bytes` covers the decoded base samples subject to the 8 MiB budget.
+
+The `[loadprobe-owner]` line for `animation_cpu` reports current `bytes` and the largest simultaneous `peak_bytes` since resource initialization. It includes published animation libraries, their scripts, root tracks and owned poses, the archive index, live sample leases and estimated cache entry and queue storage. Updating these counters on growth avoids scanning libraries every frame. The estimate excludes separate glTF retargeting sources, allocator overhead, temporary reader buffers, skeletons and GPU allocations. The `session_end` marker ends world loading. Use `stream_warm_5s` during play and `resources_shutdown` for the final snapshot before resource destruction. See [the fixed combat comparison](../reports/engine/2026-12-31-prepared-resources/README.md#animation-memory).
 
 ### Prepared skeletons and skins
 
@@ -308,8 +314,10 @@ runs the requested sound constructors to recover the actual filenames.
   source definitions. `calls` records a VM request for the matching symbol and file.
 - `references` covers direct catalog links, animation sound events, literal effect
   sounds, placed sources, pickups, particles and candidate zone themes. A
-  `variantOf` entry is a conditional lookup, including the first unavailable
-  numbered variant. Ground material selection and dynamic names are outside this pass.
+  `variantOf` entry is a conditional lookup. Follow consecutive numbered
+  definitions even when an earlier definition names a missing WAV. Stop at a
+  gap in the definitions. Ground material selection and dynamic names are
+  outside this pass.
 - `voiceTables` checks missing WAVs whose names match numbered SVM sound
   definitions. For each voice it lists explicit NPC voice assignments, direct
   speech table entries and how many entries link through output units to audio.
@@ -325,7 +333,8 @@ Omit `usage` to skip this step.
 
 ### Classic client warnings
 
-The importer checks literal particle shape meshes as well as particle visuals.
+The importer checks literal particle shape meshes, sprite textures, trail
+textures and mark textures. Empty assignments add no dependency.
 Reimport into a new directory to include these links and diagnostics. Older
 catalogs retain the assignments but may lack the corresponding losses.
 
@@ -336,14 +345,39 @@ run the following command. Keep the log and output outside the audit and Git.
 python3 -I converters/gothic1/full.py client "$AUDIT" "$ZSPY_LOG" > "$AUDIT.client.json"
 ```
 
-The command reads Windows-1251 text and recognizes two English Classic warning
-formats. A failed NPC spawn is grouped by both waypoint and NPC. A failed mesh
-load is grouped by bare 3DS filename, ignoring case. The command lists one-based
-log line numbers separately from candidate script sites. It matches literal
-spawn arguments with unresolved points and literal particle shape names with
-missing MRM files in the same source. A warning can have no matching sites.
-Repeated warnings do not identify which instruction ran. The caller must verify
-log provenance. Other messages are ignored and a log without supported failures
+The command reads Windows-1251 logs and recognizes specific English Classic
+loader diagnostics. Each group lists one-based log line numbers.
+
+- `spawns` matches NPC and waypoint names to literal unresolved spawn sites.
+- `meshes` combines mesh and progressive mesh warnings for the same bare 3DS
+  name. Candidate sites are particle shapes and item visuals with a missing
+  MRM binding in that script.
+- `waves` and `models` record failed WAV and MDS loads. An unknown sound symbol
+  or a line mentioning a file does not establish a failed lookup.
+- `textures` and `music` record explicit substitutions of a default texture or
+  music segment. These four file lists retain all missing script bindings for
+  the filename. A warning can have no matching source.
+- `defaultTextureFailures` records the logical filename and one-based line
+  of each fatal default texture lookup. This is separate from requests
+  that triggered substitution. It does not identify a script or prove
+  that a replacement was loaded.
+
+For texture and music warnings, `sites` also searches literal particle visual,
+trail, mark and theme file assignments, including scripts without a loss.
+Each site gives the script, bytecode offset and field. `reported` means the
+audit recorded a missing binding for that script and filename. It cannot
+distinguish multiple assignments of the same name within one script.
+
+`defaultCandidate` is the catalog key for the standard texture (compiled
+before source) or default segment, or null without an available payload.
+`scriptLinksDefault` checks the script's direct links only. Another field
+may account for that link. Neither the warning nor the link identifies
+the bytes used by Classic or proves equivalent playback or rendering.
+
+Repeated warnings do not identify which instruction ran. Verify log provenance
+and separate ordinary play, triggered events and direct console commands. A
+failed lookup during a direct command cannot establish that normal gameplay
+uses that resource. Other messages are ignored. A log without supported failures
 raises an error. This optional comparison never changes readiness.
 
 ## Standalone Gothic II package

@@ -2,6 +2,7 @@
 
 #include "game/herodeed.h"
 #include "game/npcactivityhost.h"
+#include "modkit/modgamerules.h"
 #include "modkit/modhooks.h"
 #include "modkit/modhost.h"
 #include "modkit/rpg_npc_util.h"
@@ -78,6 +79,50 @@ constexpr std::array<std::string_view, 49> kPerceptionFunctions = {
   "B_MM_ASSESSQUIETSOUND_SLEEP",
   };
 static_assert(size_t(RpgPerceptionRuntime::PerceptionFn::Count) == kPerceptionFunctions.size());
+static_assert(size_t(RpgPerceptionRuntime::PerceptionFn::MmAssessQuietSound) >= kPerceptionFunctions.size());
+static_assert(size_t(RpgPerceptionRuntime::PerceptionFn::MmAssessTalk) >= kPerceptionFunctions.size());
+
+constexpr uint64_t hashUpperAscii(std::string_view s) noexcept {
+  uint64_t h = 14695981039346656037ull;
+  for(const char ch : s) {
+    unsigned char c = static_cast<unsigned char>(ch);
+    if(c >= 'a' && c <= 'z')
+      c = static_cast<unsigned char>(c - ('a' - 'A'));
+    h ^= uint64_t(c);
+    h *= 1099511628211ull;
+    }
+  return h;
+  }
+
+struct PercLookupSlot final {
+  std::string_view                   name{};
+  RpgPerceptionRuntime::PerceptionFn fn = RpgPerceptionRuntime::PerceptionFn::Invalid;
+  };
+
+constexpr size_t kPercLookupCap = 128; // power of 2; 51 entries -> 39.8% load
+constexpr auto kPercLookupTable = []() constexpr {
+  std::array<PercLookupSlot, kPercLookupCap> tbl{};
+  auto insert = [&](std::string_view nm, RpgPerceptionRuntime::PerceptionFn fn) {
+    size_t idx = size_t(hashUpperAscii(nm)) & (kPercLookupCap - 1u);
+    while(!tbl[idx].name.empty())
+      idx = (idx + 1u) & (kPercLookupCap - 1u);
+    tbl[idx] = {nm, fn};
+    };
+  for(size_t i = 0; i < kPerceptionFunctions.size(); ++i)
+    insert(kPerceptionFunctions[i], static_cast<RpgPerceptionRuntime::PerceptionFn>(i));
+  insert("B_MM_ASSESSQUIETSOUND", RpgPerceptionRuntime::PerceptionFn::MmAssessQuietSound);
+  insert("B_MM_ASSESSTALK",       RpgPerceptionRuntime::PerceptionFn::MmAssessTalk);
+  return tbl;
+  }();
+
+const RpgPerceptionRuntime::PerceptionFnTable* resolveFnTable(
+    World& world, const RpgPerceptionRuntime::PerceptionFnTable* fnTable) {
+  if(fnTable != nullptr)
+    return fnTable;
+  if(const auto* mr = dynamic_cast<const ModGameRules*>(&world.rules()))
+    return &mr->perceptionFnTable();
+  return nullptr;
+  }
 
 int32_t percRangeOr(const RulesDef* rules, std::string_view key, int32_t fallback) {
   if(rules == nullptr || rules->perceptionRanges.empty())
@@ -108,38 +153,28 @@ int32_t percRangeOr(const RulesDef* rules, std::string_view key, int32_t fallbac
   return fallback;
   }
 
-void enableCb(World& world, Npc& npc, PercType perc, std::string_view fnName) {
-  ScriptFn fn = world.rules().findFunction(fnName);
-  if(!fn.isValid())
-    fn = RpgPerceptionRuntime::findFunction(fnName);
-  if(fn.isValid())
-    npc.setPerceptionEnable(perc, fn.ptr);
-  }
-
 } // namespace
 
 ScriptFn RpgPerceptionRuntime::findFunction(std::string_view name) noexcept {
-  if(name.empty())
-    return ScriptFn();
-  for(size_t i = 0; i < kPerceptionFunctions.size(); ++i) {
-    if(eqIgnoreCase(kPerceptionFunctions[i], name))
-      return ScriptFn(PerceptionFnIdBase + i);
-    }
+  const PerceptionFn fn = resolveFunction(name);
+  const size_t idx = size_t(fn);
+  if(idx < kPerceptionFunctions.size())
+    return ScriptFn(PerceptionFnIdBase + idx);
   return ScriptFn();
   }
 
 RpgPerceptionRuntime::PerceptionFn RpgPerceptionRuntime::resolveFunction(std::string_view name) noexcept {
   if(name.empty())
     return PerceptionFn::Invalid;
-  for(size_t i = 0; i < kPerceptionFunctions.size(); ++i) {
-    if(eqIgnoreCase(kPerceptionFunctions[i], name))
-      return static_cast<PerceptionFn>(i);
+  size_t idx = size_t(hashUpperAscii(name)) & (kPercLookupCap - 1u);
+  for(;;) {
+    const auto& slot = kPercLookupTable[idx];
+    if(slot.name.empty())
+      return PerceptionFn::Invalid;
+    if(slot.name.size() == name.size() && eqIgnoreCase(slot.name, name))
+      return slot.fn;
+    idx = (idx + 1u) & (kPercLookupCap - 1u);
     }
-  if(eqIgnoreCase(name, "B_MM_ASSESSQUIETSOUND"))
-    return PerceptionFn::MmAssessQuietSound;
-  if(eqIgnoreCase(name, "B_MM_ASSESSTALK"))
-    return PerceptionFn::MmAssessTalk;
-  return PerceptionFn::Invalid;
   }
 
 RpgPerceptionRuntime::PerceptionFn RpgPerceptionRuntime::perceptionFn(ScriptFn fn) noexcept {
@@ -182,45 +217,96 @@ void RpgPerceptionRuntime::clearPerceptions(Npc& npc) {
     npc.setPerceptionDisable(p);
   }
 
+void RpgPerceptionRuntime::enablePerception(World& world, Npc& npc, PercType perc, PerceptionFn pfn,
+                                            const PerceptionFnTable* fnTable) {
+  const size_t idx = size_t(pfn);
+  if(idx >= kPerceptionFunctions.size())
+    return;
+  if(const auto* tbl = resolveFnTable(world, fnTable)) {
+    const ScriptFn fn = (*tbl)[idx];
+    if(fn.isValid())
+      npc.setPerceptionEnable(perc, fn.ptr);
+    return;
+    }
+  ScriptFn fn = world.rules().findFunction(kPerceptionFunctions[idx]);
+  if(!fn.isValid())
+    fn = ScriptFn(PerceptionFnIdBase + idx);
+  if(fn.isValid())
+    npc.setPerceptionEnable(perc, fn.ptr);
+  }
+
+void RpgPerceptionRuntime::enablePerceptionByName(World& world, Npc& npc, PercType perc, std::string_view fnName,
+                                                  const PerceptionFnTable* fnTable) {
+  if(fnName.empty())
+    return;
+  const PerceptionFn pfn = resolveFunction(fnName);
+  if(size_t(pfn) < kPerceptionFunctions.size()) {
+    enablePerception(world, npc, perc, pfn, fnTable);
+    return;
+    }
+  ScriptFn fn = world.rules().findFunction(fnName);
+  if(fn.isValid())
+    npc.setPerceptionEnable(perc, fn.ptr);
+  }
+
 void RpgPerceptionRuntime::applyPreset(World& world, Npc& npc, PerceptionPreset preset,
-                                       const RulesDef* rules, bool fastPoll) {
+                                       const RulesDef* rules, bool fastPoll,
+                                       const PerceptionFnTable* fnTable) {
   if(preset == PerceptionPreset::Clear) {
     clearPerceptions(npc);
     return;
     }
 
+  const auto* resolvedTable = resolveFnTable(world, fnTable);
+  const auto enable = [&](PercType perc, PerceptionFn pfn) {
+    const size_t idx = size_t(pfn);
+    if(idx >= kPerceptionFunctions.size())
+      return;
+    if(resolvedTable != nullptr) {
+      const ScriptFn fn = (*resolvedTable)[idx];
+      if(fn.isValid())
+        npc.setPerceptionEnable(perc, fn.ptr);
+      return;
+      }
+    ScriptFn fn = world.rules().findFunction(kPerceptionFunctions[idx]);
+    if(!fn.isValid())
+      fn = ScriptFn(PerceptionFnIdBase + idx);
+    if(fn.isValid())
+      npc.setPerceptionEnable(perc, fn.ptr);
+    };
+
   const int32_t activeMax = percRangeOr(rules, "active_max", 3000);
   if(preset == PerceptionPreset::MonsterRtn) {
     npc.setPerceptionTime(1000);
-    enableCb(world, npc, PERC_ASSESSENEMY,        "B_MM_ASSESSENEMY");
-    enableCb(world, npc, PERC_ASSESSBODY,         "B_MM_ASSESSBODY");
-    enableCb(world, npc, PERC_ASSESSMAGIC,        "B_ASSESSMAGIC");
-    enableCb(world, npc, PERC_ASSESSDAMAGE,       "B_MM_ASSESSDAMAGE");
-    enableCb(world, npc, PERC_ASSESSOTHERSDAMAGE, "B_MM_ASSESSOTHERSDAMAGE");
-    enableCb(world, npc, PERC_ASSESSMURDER,       "B_MM_ASSESSOTHERSDAMAGE");
-    enableCb(world, npc, PERC_ASSESSWARN,         "B_MM_ASSESSWARN");
+    enable(PERC_ASSESSENEMY,        PerceptionFn::MmAssessEnemy);
+    enable(PERC_ASSESSBODY,         PerceptionFn::MmAssessBody);
+    enable(PERC_ASSESSMAGIC,        PerceptionFn::AssessMagic);
+    enable(PERC_ASSESSDAMAGE,       PerceptionFn::MmAssessDamage);
+    enable(PERC_ASSESSOTHERSDAMAGE, PerceptionFn::MmAssessOthersDamage);
+    enable(PERC_ASSESSMURDER,       PerceptionFn::MmAssessOthersDamage);
+    enable(PERC_ASSESSWARN,         PerceptionFn::MmAssessWarn);
     return;
     }
 
   if(preset == PerceptionPreset::Sleep) {
-    enableCb(world, npc, PERC_ASSESSQUIETSOUND, "B_ASSESSQUIETSOUND");
-    enableCb(world, npc, PERC_ASSESSDAMAGE,     "B_ASSESSDAMAGE");
-    enableCb(world, npc, PERC_ASSESSTALK,       "B_ASSESSSLEEPTALK");
+    enable(PERC_ASSESSQUIETSOUND, PerceptionFn::AssessQuietSound);
+    enable(PERC_ASSESSDAMAGE,     PerceptionFn::AssessDamage);
+    enable(PERC_ASSESSTALK,       PerceptionFn::AssessSleepTalk);
     return;
     }
 
   if(preset == PerceptionPreset::Combat) {
     npc.setPerceptionTime(1000);
-    enableCb(world, npc, PERC_ASSESSDAMAGE, "B_ASSESSDAMAGE");
-    enableCb(world, npc, PERC_ASSESSMAGIC,  "B_ASSESSMAGIC");
-    enableCb(world, npc, PERC_ASSESSMURDER, "B_ASSESSMURDER");
+    enable(PERC_ASSESSDAMAGE, PerceptionFn::AssessDamage);
+    enable(PERC_ASSESSMAGIC,  PerceptionFn::AssessMagic);
+    enable(PERC_ASSESSMURDER, PerceptionFn::AssessMurder);
     return;
     }
 
   if(preset == PerceptionPreset::WatchFight) {
-    enableCb(world, npc, PERC_ASSESSDEFEAT,       "B_ASSESSDEFEAT");
-    enableCb(world, npc, PERC_ASSESSOTHERSDAMAGE, "B_CHEERFIGHT");
-    applyPreset(world, npc, PerceptionPreset::Minimal, rules, false);
+    enable(PERC_ASSESSDEFEAT,       PerceptionFn::AssessDefeat);
+    enable(PERC_ASSESSOTHERSDAMAGE, PerceptionFn::CheerFight);
+    applyPreset(world, npc, PerceptionPreset::Minimal, rules, false, resolvedTable);
     return;
     }
 
@@ -231,48 +317,49 @@ void RpgPerceptionRuntime::applyPreset(World& world, Npc& npc, PerceptionPreset 
     npc.setPerceptionTime(fastPoll ? 300 : 1000);
 
   static constexpr struct {
-    PercType         perc;
-    std::string_view cb;
-    bool             normalOnly;
+    PercType     perc;
+    PerceptionFn cb;
+    bool         normalOnly;
     } kTable[] = {
-    {PERC_ASSESSPLAYER,     "B_ASSESSPLAYER",          true},
-    {PERC_ASSESSENEMY,      "B_ASSESSENEMY",           true},
-    {PERC_ASSESSMAGIC,      "B_ASSESSMAGIC",           false},
-    {PERC_ASSESSDAMAGE,     "B_ASSESSDAMAGE",          false},
-    {PERC_ASSESSMURDER,     "B_ASSESSMURDER",          false},
-    {PERC_ASSESSTHEFT,      "B_ASSESSTHEFT",           false},
-    {PERC_ASSESSUSEMOB,     "B_ASSESSUSEMOB",          false},
-    {PERC_ASSESSENTERROOM,  "B_ASSESSPORTALCOLLISION", false},
-    {PERC_ASSESSTHREAT,     "B_ASSESSTHREAT",          true},
-    {PERC_DRAWWEAPON,       "B_ASSESSDRAWWEAPON",      true},
-    {PERC_ASSESSFIGHTSOUND, "B_ASSESSFIGHTSOUND",      true},
-    {PERC_ASSESSQUIETSOUND, "B_ASSESSQUIETSOUND",      true},
-    {PERC_ASSESSWARN,       "B_ASSESSWARN",            true},
-    {PERC_ASSESSTALK,       "B_ASSESSTALK",            true},
-    {PERC_MOVEMOB,          "B_MOVEMOB",               true},
+    {PERC_ASSESSPLAYER,     PerceptionFn::AssessPlayer,          true},
+    {PERC_ASSESSENEMY,      PerceptionFn::AssessEnemy,           true},
+    {PERC_ASSESSMAGIC,      PerceptionFn::AssessMagic,           false},
+    {PERC_ASSESSDAMAGE,     PerceptionFn::AssessDamage,          false},
+    {PERC_ASSESSMURDER,     PerceptionFn::AssessMurder,          false},
+    {PERC_ASSESSTHEFT,      PerceptionFn::AssessTheft,           false},
+    {PERC_ASSESSUSEMOB,     PerceptionFn::AssessUseMob,          false},
+    {PERC_ASSESSENTERROOM,  PerceptionFn::AssessPortalCollision, false},
+    {PERC_ASSESSTHREAT,     PerceptionFn::AssessThreat,          true},
+    {PERC_DRAWWEAPON,       PerceptionFn::AssessDrawWeapon,      true},
+    {PERC_ASSESSFIGHTSOUND, PerceptionFn::AssessFightSound,      true},
+    {PERC_ASSESSQUIETSOUND, PerceptionFn::AssessQuietSound,      true},
+    {PERC_ASSESSWARN,       PerceptionFn::AssessWarn,            true},
+    {PERC_ASSESSTALK,       PerceptionFn::AssessTalk,            true},
+    {PERC_MOVEMOB,          PerceptionFn::MoveMob,               true},
     };
   for(const auto& row : kTable) {
     if(normal || !row.normalOnly)
-      enableCb(world, npc, row.perc, row.cb);
+      enable(row.perc, row.cb);
     }
   }
 
 void RpgPerceptionRuntime::applyPresetByName(World& world, Npc& npc, std::string_view presetName,
-                                             const RulesDef* rules, bool fastPoll) {
+                                             const RulesDef* rules, bool fastPoll,
+                                             const PerceptionFnTable* fnTable) {
   if(eqIgnoreCase(presetName, "PERCEPTION_SET_MONSTER_RTN") || eqIgnoreCase(presetName, "MONSTER_RTN"))
-    applyPreset(world, npc, PerceptionPreset::MonsterRtn, rules, fastPoll);
+    applyPreset(world, npc, PerceptionPreset::MonsterRtn, rules, fastPoll, fnTable);
   else if(eqIgnoreCase(presetName, "PERCEPTION_SET_MINIMAL") || eqIgnoreCase(presetName, "MINIMAL"))
-    applyPreset(world, npc, PerceptionPreset::Minimal, rules, fastPoll);
+    applyPreset(world, npc, PerceptionPreset::Minimal, rules, fastPoll, fnTable);
   else if(eqIgnoreCase(presetName, "PERCEPTION_SET_SLEEP") || eqIgnoreCase(presetName, "SLEEP"))
-    applyPreset(world, npc, PerceptionPreset::Sleep, rules, fastPoll);
+    applyPreset(world, npc, PerceptionPreset::Sleep, rules, fastPoll, fnTable);
   else if(eqIgnoreCase(presetName, "PERCEPTION_SET_COMBAT") || eqIgnoreCase(presetName, "COMBAT"))
-    applyPreset(world, npc, PerceptionPreset::Combat, rules, fastPoll);
+    applyPreset(world, npc, PerceptionPreset::Combat, rules, fastPoll, fnTable);
   else if(eqIgnoreCase(presetName, "PERCEPTION_SET_WATCHFIGHT") || eqIgnoreCase(presetName, "WATCHFIGHT"))
-    applyPreset(world, npc, PerceptionPreset::WatchFight, rules, fastPoll);
+    applyPreset(world, npc, PerceptionPreset::WatchFight, rules, fastPoll, fnTable);
   else if(eqIgnoreCase(presetName, "CLEAR") || eqIgnoreCase(presetName, "NONE"))
-    applyPreset(world, npc, PerceptionPreset::Clear, rules, fastPoll);
+    applyPreset(world, npc, PerceptionPreset::Clear, rules, fastPoll, fnTable);
   else
-    applyPreset(world, npc, PerceptionPreset::Normal, rules, fastPoll);
+    applyPreset(world, npc, PerceptionPreset::Normal, rules, fastPoll, fnTable);
   }
 
 bool RpgPerceptionRuntime::isMonsterPrey(uint32_t predatorGuild, uint32_t preyGuild, const RulesDef* rules) noexcept {
@@ -433,7 +520,7 @@ bool RpgPerceptionRuntime::dispatch(World& world, Npc& self, Npc* other, Npc* vi
     case PerceptionFn::StopMagicBurnShort:
     case PerceptionFn::StopPyro:
     case PerceptionFn::StopZapped:
-      enableCb(world, self, PERC_ASSESSMAGIC, "B_ASSESSMAGIC");
+      enablePerception(world, self, PERC_ASSESSMAGIC, PerceptionFn::AssessMagic);
       self.clearAiQueue();
       self.aiPush(AiQueue::aiStandup());
       if(isHuman) {

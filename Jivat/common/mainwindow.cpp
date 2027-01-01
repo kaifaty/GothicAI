@@ -1064,19 +1064,15 @@ void MainWindow::onMarvinKey() {
 
     case Event::K_F9: {
       const bool useQuickSaveKeys = Settings::getI("GAME", "useQuickSaveKeys")!=0;
-      if(Gothic::inst().isMarvinEnabled()) {
-        if(runtimeMode==R_Normal)
-          runtimeMode = R_Suspended; else
-          runtimeMode = R_Normal;
-        }
+      if(Gothic::inst().isMarvinEnabled())
+        framePacing.togglePause();
       else if(!Gothic::inst().isPause() && useQuickSaveKeys) {
         Gothic::inst().quickLoad();
         }
       break;
       }
     case Event::K_F10:
-      if(runtimeMode==R_Suspended)
-        runtimeMode = R_Step;
+      framePacing.requestSingleStep();
       break;
     case Event::K_P:
       if(Gothic::inst().isMarvinEnabled()) {
@@ -1095,21 +1091,11 @@ std::optional<uint64_t> MainWindow::tick() {
   handMotion.tick();
   auto time = Application::tickCount();
   auto dt   = time-lastTick;
-  // NOTE: limit to ~200 FPS in game logic to avoid math issues; a deterministic bench steps every frame
-  // (its step is fixed, Bench::frameDt), so how fast frames come does not change their count
-  if(dt<5 && !Bench::deterministic()) {
-    auto& game = Gothic::inst();
-    if(runtimeMode!=R_Normal || game.checkLoading()!=Gothic::LoadState::Idle || !game.isInGame() ||
-       game.isPause() || video.isActive() || Bench::simulationFrozen())
-      return 0;
-    // Avoid submitting a duplicate scene that can block the next simulation frame on its GPU slot.
-    FrameProfile::Scope timing(FrameProfile::Zone::Limiter);
-    std::this_thread::sleep_for(std::chrono::milliseconds(5-dt));
-    time = Application::tickCount();
-    dt = time-lastTick;
-    if(dt<5)
-      return 0;
-    }
+  // The world moves in every frame: at a longer least step fast frames without one alternate with full ones and the pace
+  // breaks (#3349). Time comes in whole milliseconds, what is less waits for the next frame. A deterministic bench has
+  // a fixed step (Bench::frameDt) and takes it in every frame, however fast they come
+  if(dt<1 && !Bench::deterministic())
+    return 0;
   lastTick  = time;
 
   auto st = Gothic::inst().checkLoading();
@@ -1148,13 +1134,8 @@ std::optional<uint64_t> MainWindow::tick() {
 
   if(dt>50)
     dt=50;
-  dt = Bench::frameDt(dt);
 
-  if(runtimeMode==R_Step) {
-    runtimeMode = R_Suspended;
-    dt = 1000/60; //60 fps
-    }
-  else if(runtimeMode==R_Suspended) {
+  if(framePacing.suspended()) {
     auto camera = Gothic::inst().camera();
     if(camera!=nullptr && camera->isFree()) {
       tickMouse(dt);
@@ -1162,6 +1143,8 @@ std::optional<uint64_t> MainWindow::tick() {
     update();
     return 0;
     }
+
+  dt = framePacing.prepare(dt);
 
   dialogs.tick(dt);
   inventory.tick(dt);

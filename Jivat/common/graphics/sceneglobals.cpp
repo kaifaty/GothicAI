@@ -522,8 +522,11 @@ void SceneGlobals::setTime(uint64_t time) {
 
 void SceneGlobals::commitUbo(uint8_t fId) {
   // the tree's wind fades by its size in the main view's pixels, in the shadow views as well (graphics/treewindfade.h)
+  // Forest59 probe. Bit 0 selects rig and sector detail, bit 1 cached sun updates.
+  static const int windLod = Settings::has("INTERNAL","forestWindLod") ?
+      Settings::getI("INTERNAL","forestWindLod") : 0;
   uboGlobalCpu.foliageFade = Tempest::Vec4(TreeWindFade::enabled() ? FoliageTree::fadeScale(proj.at(1,1), uboGlobalCpu.screenRes.y) : 0.f,
-                                           0.f, 0.f, 0.f);
+                                           float(windLod), treeFrontKPrev.z, treeFrontKPrev.w);
   treeViewPrev = treeView;
   const auto eye = uboGlobalCpu.camPos;
   treeView.eyeFade = {eye.x, eye.y, eye.z, uboGlobalCpu.foliageFade.x};

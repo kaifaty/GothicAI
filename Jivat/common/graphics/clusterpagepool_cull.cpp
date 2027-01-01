@@ -80,7 +80,6 @@ void ClusterPagePool::cullView(const void* ownerTag,
   const auto& visIndBuf   = routeVis ? visDrawIndirectGpu_ : dummySsbo_;
   const auto& visPayBuf   = routeVis ? visPayloadGpu_      : dummySsbo_;
   const auto& visIdxBuf   = routeVis ? visIndexListsGpu_   : dummySsbo_;
-  const auto& visDisocBuf = routeVis ? visDisoccludedGpu_  : dummySsbo_;
 
   const bool mainOrHiZ     = (viewId == SceneGlobals::V_Main || viewId == SceneGlobals::V_HiZ);
   const bool hideStatic    = ((hiddenTypes >> DrawCommands::Static) & 1u) != 0u;
@@ -166,10 +165,23 @@ void ClusterPagePool::cullView(const void* ownerTag,
       cmd.setBinding(6, bvhNodesGpu_);
       cmd.setBinding(7, bvhIndirectGpu_);
       cmd.setBinding(8, bvhLeavesGpu_);
-      if(withHiZ && hiZ != nullptr)
+      if(withHiZ && hiZ != nullptr) {
         cmd.setBinding(9, *hiZ, Sampler::nearest(ClampMode::ClampToEdge));
+        cmd.setBinding(10, treeCellsGpu_.isEmpty() ? dummySsbo_ : treeCellsGpu_);
+        }
       cmd.setPipeline((withHiZ && hiZ != nullptr) ? Shaders::inst().clusterBvhTraverseHiZ
                                                   : Shaders::inst().clusterBvhTraverse);
+      if(routeVis && visOnly && withHiZ && hiZ!=nullptr && !ordered && treeCellCount_>0 && treeCellCount_<=maxGroupsX) {
+        push.pairCap = treeCellCount_;
+        if(batchFirst==range.first) {
+          push.pad2 = 1u;
+          cmd.setDebugMarker("VisBuffer-TreeCells");
+          cmd.setPushData(push);
+          cmd.dispatchThreads(treeCellCount_);
+          cmd.setDebugMarker("VisBuffer-Cull-P1");
+          }
+        push.pad2 = 2u;
+        }
       if(ordered) {
         push.instCount  = batchCount;
         push.instOffset = batchFirst;
@@ -208,10 +220,8 @@ void ClusterPagePool::cullView(const void* ownerTag,
       cmd.setBinding(14, visIndBuf);
       cmd.setBinding(15, visPayBuf);
       cmd.setBinding(16, visIdxBuf);
-      if(usePrevHiZ) {
+      if(usePrevHiZ)
         cmd.setBinding(17, *prevHiZ, Sampler::nearest(ClampMode::ClampToEdge));
-        cmd.setBinding(18, visDisocBuf);
-        }
       ensureDummyBuffers();
       cmd.setBinding(19, matLutGpu_.isEmpty() ? dummySsbo_ : matLutGpu_);
       cmd.setPushData(push);
@@ -306,10 +316,8 @@ void ClusterPagePool::cullView(const void* ownerTag,
   cmd.setBinding(13, visIndBuf);
   cmd.setBinding(14, visPayBuf);
   cmd.setBinding(15, visIdxBuf);
-  if(usePrevHiZ) {
+  if(usePrevHiZ)
     cmd.setBinding(16, *prevHiZ, Sampler::nearest(ClampMode::ClampToEdge));
-    cmd.setBinding(17, visDisocBuf);
-    }
   ensureDummyBuffers();
   cmd.setBinding(18, matLutGpu_.isEmpty() ? dummySsbo_ : matLutGpu_);
   cmd.setPipeline(usePrevHiZ ? Shaders::inst().clusterPageCullHiZ2
@@ -340,7 +348,7 @@ void ClusterPagePool::retestVisDisoccluded(Encoder<CommandBuffer>& cmd,
                                            float visSwThresholdPx) {
   std::lock_guard<std::mutex> lk(mutex_);
   if(!visQueueReady_ || poolGpu_.isEmpty() || instancesGpu_.isEmpty() ||
-     visDrawIndirectGpu_.isEmpty() || visDisoccludedGpu_.isEmpty() ||
+     visDrawIndirectGpu_.isEmpty() || visIndexListsGpu_.isEmpty() ||
      Shaders::inst().visHiZRetest.isEmpty())
     return;
 
@@ -404,7 +412,6 @@ void ClusterPagePool::retestVisDisoccluded(Encoder<CommandBuffer>& cmd,
   cmd.setBinding(6,  visDrawIndirectPass2Gpu_);
   cmd.setBinding(7,  visPayloadGpu_);
   cmd.setBinding(8,  visIndexListsGpu_);
-  cmd.setBinding(9,  visDisoccludedGpu_);
   cmd.setBinding(10, hiZ, Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(11, visClusters);
   cmd.setBinding(12, indirectCmd);

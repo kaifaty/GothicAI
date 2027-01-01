@@ -255,7 +255,7 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     trace.update(unlock=[dict(symbol="BELL", file="BELL.WAV")],
                  placements=[dict(placement="yard", sound="WIND")])
     audio = [dict(kind="script_binding", source="script:SFX.DAT/" + name,
-                  reason="missing resource: " + name + ".WAV") for name in ("BELL", "WIND", "RAIN", "WIND_A1", "WIND_A2")]
+                  reason="missing resource: " + name + ".WAV") for name in ("BELL", "WIND", "RAIN", "WIND_A1", "WIND_A2", "WIND_A4")]
     voice = "script:SVM_7"
     rows[voice] = row("script", voice, **{"class": "C_SVM"}, events=[
         dict(target="C_SVM.HELLO", when="1", value='"Greeting"')])
@@ -276,7 +276,8 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     assert usage["BELL.WAV"]["calls"] == [dict(case="unlock", source="script:SFX.DAT/BELL")]
     assert not usage["WIND.WAV"]["calls"] and usage["WIND.WAV"]["references"] == trace["placements"]
     assert usage["WIND_A1.WAV"]["references"] == [dict(trace["placements"][0], variantOf="script:SFX.DAT/WIND")]
-    assert not usage["WIND_A2.WAV"]["references"]
+    assert usage["WIND_A2.WAV"]["references"] == usage["WIND_A1.WAV"]["references"]
+    assert not usage["WIND_A4.WAV"]["references"]
     assert not usage["RAIN.WAV"]["calls"] and not usage["RAIN.WAV"]["references"]
     with pytest.raises(ValueError, match="unaccounted sound"):
         audit_module["resource_usage"](tmp_path, rows, audio[1:], trace)
@@ -296,6 +297,46 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
                                      sites=[dict(script="script:CAMP", pc=i) for i in (7, 9)])]
     assert client["meshes"][0]["sites"] == [dict(script="script:SPARK", pc=23, resource="ORB.MRM")]
     assert not client["meshes"][1]["sites"]
+    progressive = "-3- 00:01 Warn: 0 D: zProgMeshProto(::Load): Could not load Mesh: Cam.3DS .... <zProgMeshProto.cpp,#2>"
+    wave = "-3- 00:02 Warn: 0 C: zSndMSS.h(zCWaveData::zCWaveData): Wave not found: Wind.wav .... <zSndMSS.cpp,#3>"
+    model = "-2- 00:03 Fault: 0 D: zModel(zCModelProto::LoadModelScript): MDS not found: Run.mds .... <zModelProto.cpp,#4>"
+    texture = "-3- 00:04 Warn: 0 D: Texture not found 'Fog.tga', using default-texture .... <zTexture.cpp,#6>"
+    segment = ("-3- 00:05 Warn: 0 C: zCMusicSys_DirectMusic :: LoadThemeByScript(): "
+               "could not load segment: Day.sgt, using default segment .... <zMusic_DM.cpp,#5>")
+    rows["script:TOOL"] = row("item", "script:TOOL", events=[dict(pc=9, target="C_ITEM.VISUAL", value='"CAM.3DS"')])
+    rows["script:SFX.DAT/WIND"] = row("script", "script:SFX.DAT/WIND")
+    bindings = [audio[1], dict(kind="script_binding", source="script:TOOL", reason="missing resource: CAM.MRM"),
+                dict(kind="script_binding", source="script:CAMP", reason="missing resource: RUN.MDS"),
+                dict(kind="script_binding", source="script:SPARK", reason="missing resource: FOG.TGA"),
+                dict(kind="script_binding", source="script:CAMP", reason="missing resource: DAY.SGT")]
+    rows["texture:DEFAULT-C.TEX"] = row("texture", "texture:DEFAULT-C.TEX", path="default.dds")
+    rows["music:DEFAULT.SGT"] = row("music", "music:DEFAULT.SGT", path="missing.wav")
+    bindings.append(dict(kind="music", source="music:DEFAULT.SGT", reason="missing payload missing.wav"))
+    rows["script:SPARK"]["data"]["events"].append(dict(pc=24, target="C_PARTICLEFX.VISNAME_S", value='"Fog.TGA"'))
+    rows["script:TRAIL"] = row("effect", "script:TRAIL", "texture:DEFAULT-C.TEX", events=[
+        dict(pc=25, target="C_PARTICLEFX.TRLTEXTURE_S", value='"fx/fog.tga"')])
+    rows["script:CAMP"]["data"]["events"].append(dict(pc=26, target="C_MUSICTHEME.FILE", value='"day.sgt"'))
+    observed = failures(rows, bindings, [wave, progressive, wave.upper(), wave.replace("Wind", "Other"), model, texture, segment])
+    assert observed["waves"] == [dict(file="WIND.WAV", lines=[1, 3], sources=["script:SFX.DAT/WIND"]),
+                                 dict(file="OTHER.WAV", lines=[4], sources=[])]
+    assert observed["meshes"][0]["sites"] == [dict(script="script:TOOL", pc=9, resource="CAM.MRM")]
+    assert observed["models"] == [dict(file="RUN.MDS", lines=[5], sources=["script:CAMP"])]
+    assert observed["textures"] == [dict(file="FOG.TGA", lines=[6], sources=["script:SPARK"],
+        defaultCandidate="texture:DEFAULT-C.TEX", sites=[
+            dict(script="script:SPARK", pc=24, field="C_PARTICLEFX.VISNAME_S", reported=True, scriptLinksDefault=False),
+            dict(script="script:TRAIL", pc=25, field="C_PARTICLEFX.TRLTEXTURE_S", reported=False, scriptLinksDefault=True)])]
+    rows["script:TRAIL"]["data"]["events"].append(dict(pc=27, target="C_PARTICLEFX.MRKTEXTURE_S", value='"Fog.TGA"'))
+    bindings.append(dict(kind="script_binding", source="script:TRAIL", reason="missing resource: FOG.TGA"))
+    sites = failures(rows, bindings, [texture])["textures"][0]["sites"]
+    assert [(site["field"], site["reported"]) for site in sites if site["script"] == "script:TRAIL"] == [
+        ("C_PARTICLEFX.TRLTEXTURE_S", True), ("C_PARTICLEFX.MRKTEXTURE_S", True)]
+    assert observed["music"] == [dict(file="DAY.SGT", lines=[7], sources=["script:CAMP"],
+        defaultCandidate=None, sites=[
+            dict(script="script:CAMP", pc=26, field="C_MUSICTHEME.FILE", reported=True, scriptLinksDefault=False)])]
+    fatal = "-1- 00:04 Fatal:-1 D: Default Texture 'Base.tga' not found! .... <zTexture.cpp,#9>"
+    failed = failures(rows, bindings, [fatal.replace("zTexture", "Other"), fatal])
+    assert failed["defaultTextureFailures"] == [dict(file="BASE.TGA", line=2)]
+    assert not failed["textures"] and not observed["defaultTextureFailures"]
     with pytest.raises(ValueError, match="no supported"):
         failures(rows, losses, ["POST GUARD orb.3DS"])
 

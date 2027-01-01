@@ -28,6 +28,7 @@
 #include "world/world.h"
 #include "world/focus.h"
 #include "game/playercontrol.h"
+#include "game/simulationstep.h"
 #include "graphics/renderer.h"
 #include "ui/gameframe.h"
 #include "ui/dialogmenu.h"
@@ -117,12 +118,6 @@ class MainWindow : public Tempest::Window {
 
     Camera::Mode solveCameraMode() const;
 
-    enum RuntimeMode : uint8_t {
-      R_Normal,
-      R_Suspended,
-      R_Step,
-      };
-
     Tempest::Device&      device;
     Tempest::Swapchain    swapchain;
     // TEMPEST_OFFSCREEN=1 (Linux): no swapchain, the frame goes into this image of the window's size
@@ -178,7 +173,7 @@ class MainWindow : public Tempest::Window {
 #if defined(__MOBILE_PLATFORM__)
     TouchInput                mobileUi;
 #endif
-    RuntimeMode               runtimeMode = R_Normal;
+    SimulationStep::FramePacing framePacing;
 
     Tempest::Widget*          uiKeyUp=nullptr;
     Tempest::Point            dMouse;

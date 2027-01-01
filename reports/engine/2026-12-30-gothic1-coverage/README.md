@@ -238,3 +238,138 @@ The full Windows reimport passed offline verification, including five worlds,
 158 because the audit now includes the three shape assignments. The two spawn
 failures were already represented in the 154 unresolved waypoint occurrences.
 There are 411 diagnostics in total, up from 408. Readiness remains false.
+
+## Original client resource checks, 31 December 2026
+
+### Getting past the startup crash
+
+On this Classic installation, two window sizes failed in the virtual file
+system just after world initialization. The next startup script call plays
+the introduction. A private copy with an empty video search directory got
+past that point. With the original video directory restored, changing only
+`FixBink` from 1 to 0 in the copy's SystemPack configuration also got past
+that point. The ordinary startup reached dialogue camera loading. Subsequent
+developer runs reached the starting conversation with sound and music enabled.
+
+This isolates the crash to the video playback path on the tested setup.
+It does not establish a defect in the DLL itself. The converter changes no
+installation settings. The test copy's SystemPack configuration was restored.
+
+### What the client actually requested
+
+The [offline comparison](../../../docs/asset-migration-converter.md#classic-client-warnings)
+matched all 143 distinct missing script resource names across ten private
+logs. The comparison used the catalog verified against the Windows audit.
+Counts below give precedence to observations outside direct sound commands.
+
+| How the lookup was triggered | Distinct files | Result |
+| --- | ---: | --- |
+| World loading | 1 | Three failed attempts to load a particle shape mesh |
+| Triggered swimming animation | 3 | The wave loader tried all three consecutive variants |
+| Nighttime encounter in a music zone | 1 | The music system selected its default segment |
+| Explicitly started particle effects | 5 | The texture loader substituted the default texture |
+| Inserted items and an NPC | 8 | Seven missing meshes and one missing animation script |
+| Direct sound commands without a matching event in this sample | 125 | Failed WAV lookups |
+
+Direct requests establish loader behavior only. They do not prove that all
+these sounds occur during a playthrough. The isolated lock and document
+callbacks remain separate evidence. An ice creature attacked in a separate
+session without a matching attack WAV warning. The spell sound was tested
+directly, without establishing that its charge phase requested it.
+
+The camera loader also reported missing visuals for eight cameras and sixteen
+keys. These warnings are outside the 143 script filenames. One item test
+ended in a separate collision-related crash. Its earlier warnings were
+retained and the remaining items were tested in shorter sessions. Neither
+the new log evidence nor the additional variant reference removes a loss.
+The audit remains unready with 411 diagnostics and 119,666 records.
+
+## Default resources in Classic and the converted catalog (1 January 2027)
+
+Compare the same installation's [client warnings](../../../docs/asset-migration-converter.md#classic-client-warnings)
+with the catalog. Count distinct requested names across logs and deduplicate
+assignments by script and bytecode offset. The warnings show that Classic
+itself failed these lookups. Losing the requested files during conversion
+alone cannot explain them.
+
+| Classic substitution | Names | Literal assignments | Missing bindings reported |
+| --- | ---: | ---: | ---: |
+| Particle visual | 5 | 10 | 10 |
+| Particle trail | 1 | 1 | 0 |
+| Music segment | 1 | 1 | 1 |
+
+The trail warning came from the same session as a missing particle visual.
+The previous count of 143 covered names with missing bindings. The trail is
+additional. Its assignment survived conversion, but the importer does not
+track that field as a resource dependency. The audit still has 411 diagnostics
+and 119,666 records. Both default candidates are present. None of these
+assignments' scripts links directly to the corresponding candidate.
+
+### Runtime comparison
+
+- [Particle materials](../../../Jivat/common/graphics/material.cpp) request
+  the sprite's albedo. A null result can prevent [emitter creation](../../../Jivat/common/world/objects/pfxemitter.cpp).
+  [Trail and mark lookups](../../../Jivat/common/graphics/pfx/particlefx.cpp)
+  use black on failure.
+- [Zone selection](../../../Jivat/common/world/worldsound.cpp) tries other
+  themes when a definition is absent. [Theme submission](../../../Jivat/common/gothichost.cpp)
+  succeeds before the file loads. A missing asset can then cancel the current
+  [music request](../../../Jivat/common/gamemusic.cpp).
+
+This comparison uses source inspection for Jivat. The Classic warnings give
+no replacement filename. Verify the selected bytes before adding fallback
+links or claiming equivalent visuals or sound. Keep the audit unready.
+
+## Trail and mark texture dependencies (1 January 2027)
+
+A fresh Windows import and offline check preserved all 119,666 keys,
+all previous links and all 411 previous diagnostics. The importer added
+37 distinct script-to-texture links and five missing bindings for two
+distinct filenames. The audit now reports 416 diagnostics and remains
+unready. These are newly tracked references in the same installation.
+
+To reproduce the comparison, group literal trail and mark assignments
+by script. Check each filename against the compiled texture first, then
+the source texture. Compare the resulting direct links as sets and the
+missing bindings with their multiplicities. Empty values and the
+extensionless strings `=` and `0` remain in the events. They are outside
+the filename count. Their behavior in Classic was not established.
+
+The [client comparison](../../../docs/asset-migration-converter.md#classic-client-warnings)
+now matches all six previously observed texture substitutions to missing
+bindings. One of the five new requests is the trail seen in the log.
+The other four name a seventh texture without a matching warning in
+the 16 logs. Static assignments alone do not establish use during play.
+
+Both copies of the Classic executable contained the standard texture
+and segment names as literal strings. Only one distinct printable
+segment filename occurred in this check. This supports the two catalog
+candidates but does not trace an actual file read. No fallback link
+was inferred from a string match.
+
+## Classic default resource probes (1 January 2027)
+
+Three isolated Windows copies used the same client and startup settings.
+Only the two controls changed resource availability. The original
+installation and the imported catalog were left intact.
+
+- **Reference.** Two of four requested particle effects reported that
+  they started. The first request produced a default texture warning for
+  the seventh missing texture. The second produced no additional warning.
+  The other two commands did not confirm a start. The positive control
+  reproduced the two splash warnings. The nighttime encounter reproduced
+  the missing segment warning.
+- **Without the default segment.** The client did not acquire game focus
+  during the input window. No encounter was triggered. The log cannot
+  establish whether Classic opened the candidate segment.
+- **Without the compiled default texture.** Hiding one directory entry
+  in the copied texture archive caused a fatal lookup naming the logical
+  default texture during world loading. The client exited before any
+  particle command. This confirms the global dependency. It does not trace
+  which bytes were displayed by an individual effect.
+
+The [offline log check](../../../docs/asset-migration-converter.md#classic-client-warnings)
+keeps the fatal lookup separate from substitution warnings. Across the
+reference and previous logs, all seven missing particle texture names
+now have client evidence. These probes do not establish normal gameplay
+reachability or equivalent rendering. No audit diagnostic was removed.

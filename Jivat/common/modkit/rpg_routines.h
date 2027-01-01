@@ -258,18 +258,31 @@ class RpgRoutineRuntime final {
       bool                       eventEligible = false;
       };
 
+    struct TransparentStringHash final {
+      using is_transparent = void;
+      size_t operator()(std::string_view sv) const noexcept { return std::hash<std::string_view>{}(sv); }
+      size_t operator()(const std::string& s) const noexcept { return std::hash<std::string_view>{}(s); }
+      size_t operator()(const char* s) const noexcept { return std::hash<std::string_view>{}(s); }
+      };
+
+    template<class V>
+    using StringMap = std::unordered_map<std::string, V, TransparentStringHash, std::equal_to<>>;
+
     static std::string toUpperAscii(std::string_view s);
     static std::string toLowerAscii(std::string_view s);
     static std::string upperSuffix(std::string_view canonicalOrSymbol);
+
+    ScriptFn findStateInitWithUpper(std::string_view nameOrCanonicalId, std::string_view upper) const;
+    ScriptFn findRoutineIdWithUpper(std::string_view nameOrCanonicalId, std::string_view upper) const;
 
     void registerCompiledState(StateEntry entry, const ContentRegistry* reg);
     void initDefaultSchemeBodystates();
 
     bool standalone = true;
-    std::unordered_map<std::string, StateEntry>                         statesByKey;       // canonicalId -> StateEntry
-    std::unordered_map<std::string, std::string>                        upperToKey;        // "ZS_..." -> canonicalId
-    std::unordered_map<std::string, ActivityDefinitions::MobActivity>   mobActivities;     // canonicalId -> MobActivity
-    std::unordered_map<std::string, ActivityDefinitions::PointActivity> pointActivities;   // canonicalId -> PointActivity
+    StringMap<StateEntry>                                               statesByKey;       // canonicalId -> StateEntry
+    StringMap<std::string>                                              upperToKey;        // "ZS_..." -> canonicalId
+    StringMap<ActivityDefinitions::MobActivity>                         mobActivities;     // canonicalId -> MobActivity
+    StringMap<ActivityDefinitions::PointActivity>                       pointActivities;   // canonicalId -> PointActivity
     std::unordered_map<uint32_t, PhaseSlot>                             phasesByFn;        // ScriptFn.ptr -> PhaseSlot
     std::unordered_map<uint32_t, const AiState*>                        aiStateByInit;     // Init ptr -> AiState*
     std::unordered_map<uint32_t, const StateEntry*>                     wakeOverrideByLoop;// Loop ptr -> StateEntry*
@@ -277,10 +290,10 @@ class RpgRoutineRuntime final {
     std::vector<const StateEntry*>                                      monsterWindowStates;
 
     std::unordered_map<uint32_t, RoutineEntry>                          routinesById;      // Routine ScriptFn.ptr -> RoutineEntry
-    std::unordered_map<std::string, uint32_t>                           routineKeyToId;    // canonical or UPPER -> Routine ScriptFn.ptr
-    std::unordered_map<std::string, uint32_t>                           npcToRoutineId;    // npc canonicalId -> Routine ScriptFn.ptr
+    StringMap<uint32_t>                                                 routineKeyToId;    // canonical or UPPER -> Routine ScriptFn.ptr
+    StringMap<uint32_t>                                                 npcToRoutineId;    // npc canonicalId -> Routine ScriptFn.ptr
 
-    std::unordered_map<std::string, BodyState>                          schemeBodystates;  // UPPER scheme -> BodyState
+    StringMap<BodyState>                                                schemeBodystates;  // UPPER scheme -> BodyState
 
     uint32_t monsterSchedulerInitPtr  = 0;
     uint32_t monsterRestInitPtr       = 0;
@@ -289,10 +302,10 @@ class RpgRoutineRuntime final {
     // Retains previous rebuild storage so live Npc::activityEvents.activity and Npc::aiState.hint
     // references remain valid across hot `mod reload --data` until session teardown.
     struct RetiredStorage final {
-      std::unordered_map<std::string, StateEntry>                         statesByKey;
-      std::unordered_map<std::string, ActivityDefinitions::MobActivity>   mobActivities;
-      std::unordered_map<std::string, ActivityDefinitions::PointActivity> pointActivities;
-      std::unordered_map<uint32_t, PhaseSlot>                             phasesByFn;
+      StringMap<StateEntry>                         statesByKey;
+      StringMap<ActivityDefinitions::MobActivity>   mobActivities;
+      StringMap<ActivityDefinitions::PointActivity> pointActivities;
+      std::unordered_map<uint32_t, PhaseSlot>       phasesByFn;
       };
     std::vector<std::unique_ptr<RetiredStorage>> retiredStorage;
   };

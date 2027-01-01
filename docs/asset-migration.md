@@ -14,6 +14,8 @@ The goal is to first transfer all Gothic resources to their open formats, and im
 
 [Reading, importing and preparing caches](asset-migration-converter.md#reading-importing-and-preparing-caches) describes the compatibility rules, checks and rollback.
 
+For a clean local installation, run `content-convert resolve <game>` with the engine tools build. Keep the printed base and its matching cache together. The engine selects compatible world, mesh, animation and skin archives automatically. Check the [accepted profiles](../reports/engine/2026-12-31-prepared-resources/README.md#resource-decisions) before copying a cache to a different installation. Run the same command after an update. A second resolve can reuse valid generations. The [release check](../reports/engine/2026-12-31-prepared-resources/README.md) explains how to verify the selected readers and isolate a damaged cache without changing the installation.
+
 [Prepared skeletons and skins](asset-migration-converter.md#prepared-skeletons-and-skins) let the runtime share rig tables and publish packed models without parsing GLB attributes.
 
 [World preparation](#world-preparation) binds motion rates, terrain classes, streaming eligibility and cape profiles during import. Rebuild the base and repack waterfall effects to pick up these hints.
@@ -669,7 +671,17 @@ Inside ZenKit VM and classes of scripts no one except themselves, so after trans
 
 ## Plan and log
 
-2026-12-31 — #3307 added a bounded [Vulkan pipeline catalogue](../reports/engine/2026-12-31-pipeline-warmup/README.md) for the first scene and nearby transitions. The release comparison remains in #3309.
+2026-12-31 — #3300 measured [animation memory](../reports/engine/2026-12-31-prepared-resources/README.md#animation-memory) through fixed combat and shutdown. The load probe now reports a combined peak for libraries and cached poses alongside the separate sample budget.
+
+2026-12-31 — #3309 confirmed the prepared animation and skin archives on two cold and two warm Windows pairs after the bow fix. See [measurements and remaining limits](../reports/engine/2026-12-31-prepared-resources/README.md#windows-verification-after-the-bow-fix).
+
+2026-12-31 — #3413 requests ranged aim transitions at draw time and distinguishes a sampled NPC skeleton from a reported pose change. See [combat parity](../reports/engine/2026-12-31-prepared-resources/README.md#combat-parity).
+
+2026-12-31 — #3309 added first NPC body and reported pose change timestamps to the existing load probe and compared [prepared resource profiles](../reports/engine/2026-12-31-prepared-resources/README.md).
+
+2026-12-31 — #3399 replaced the experimental catalogue with automatic [Vulkan lighting warmup](../reports/engine/2026-12-31-pipeline-warmup/README.md) for transitions out of regions with synthesized material properties.
+
+2026-12-31 — #3307 added a bounded [Vulkan pipeline catalogue](../reports/engine/2026-12-31-pipeline-warmup/README.md) for the first scene and nearby transitions. The [release comparison](../reports/engine/2026-12-31-prepared-resources/README.md#route-timing) kept warmup opt-in until #3399.
 
 2026-12-30 — #3306 linked [material names](asset-migration-converter.md#material-references) to packed meshes and made missing DDS bindings retryable on layer reload.
 

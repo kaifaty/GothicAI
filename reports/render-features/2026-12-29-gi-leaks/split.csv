@@ -1,0 +1,35 @@
+view,region,sample,pixels,gi,pt,error_pct,excess_share_pct,of_direct_and_pt_pct
+shelf,mask,1,64800,0.004703,0.003287,43.1,100.0,26.1
+shelf,flask,1,4195,0.009006,0.002403,274.8,30.2,68.1
+shelf,bowl,1,989,0.007500,0.004722,58.8,3.0,30.3
+shelf,above top board,1,3360,0.004320,0.001124,284.4,11.7,282.4
+shelf,rest,1,56256,0.004356,0.003457,26.0,55.1,17.0
+shelf,"wall, open bay",1,8100,0.005884,0.005211,12.9,,9.6
+shelf,"wall, lower left",1,3600,0.004378,0.004245,3.1,,2.1
+shelf,"wall, lower right",1,3850,0.004058,0.002125,91.0,,68.5
+shelf,"board, front face",1,2100,0.001056,0.000909,16.2,,9.8
+shelf,wall above top board,1,10000,0.004596,0.001508,204.8,,191.1
+shelf,"wall, second bay",1,3600,0.002064,0.001337,54.4,,52.0
+shelf,mask,2,64800,0.004292,0.003290,30.5,100.0,18.8
+shelf,flask,2,4195,0.008247,0.002401,243.5,37.8,62.6
+shelf,bowl,2,989,0.006946,0.004586,51.5,3.6,26.6
+shelf,above top board,2,3360,0.004071,0.001119,263.8,15.3,263.8
+shelf,rest,2,56256,0.003963,0.003463,14.4,43.4,9.6
+shelf,"wall, open bay",2,8100,0.005324,0.005131,3.8,,2.8
+shelf,"wall, lower left",2,3600,0.003964,0.004258,-6.9,,-4.6
+shelf,"wall, lower right",2,3850,0.003760,0.002122,77.2,,58.7
+shelf,"board, front face",2,2100,0.000936,0.000922,1.5,,1.0
+shelf,wall above top board,2,10000,0.004221,0.001506,180.2,,168.6
+shelf,"wall, second bay",2,3600,0.001896,0.001303,45.6,,43.6
+wheel,mask,1,64800,0.006652,0.005706,16.6,100.0,7.1
+wheel,detail of the issue,1,920,0.006552,0.004921,33.1,,14.6
+wheel,wall inside the rim,1,2400,0.006263,0.003478,80.1,,36.1
+wheel,wall under the rim,1,2500,0.008586,0.006091,41.0,,16.7
+wheel,wall beside the wheel,1,1600,0.012520,0.013550,-7.6,,-3.2
+wheel,open wall,1,14400,0.006513,0.007196,-9.5,,-4.7
+wheel,mask,2,64800,0.006737,0.005758,17.0,100.0,7.3
+wheel,detail of the issue,2,920,0.006723,0.004961,35.5,,15.8
+wheel,wall inside the rim,2,2400,0.006400,0.003587,78.5,,35.9
+wheel,wall under the rim,2,2500,0.008645,0.006169,40.1,,16.5
+wheel,wall beside the wheel,2,1600,0.012686,0.014167,-10.5,,-4.5
+wheel,open wall,2,14400,0.006588,0.007120,-7.5,,-3.6

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <limits>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace modkit {
@@ -774,6 +775,17 @@ void ModHost::bindV2TxMethods(ModRuntime& mod, lua_State* L) {
   bindStoryTxMethods(mod, L);
   }
 
+void ModHost::invalidateZoneCache() noexcept {
+  ++zoneCacheEpoch;
+  cachedZoneRegistry      = nullptr;
+  cachedZoneWorldCount    = 0;
+  cachedZoneWorldRevision = 0;
+  cachedZoneWorldId.clear();
+  cachedZoneWorldDef      = nullptr;
+  cachedZoneInside.clear();
+  cachedZoneDuplicateIds  = false;
+  }
+
 void ModHost::tickV2(IWorldAdapter& world, uint64_t dtMs) {
   if((fastFlags & FlagTickListener) != 0u) {
     ModEvent ev;
@@ -786,7 +798,36 @@ void ModHost::tickV2(IWorldAdapter& world, uint64_t dtMs) {
   if(activeRegistry == nullptr || activeRegistry->worldCount() == 0)
     return;
   const std::string_view wid = world.worldId();
-  const auto* wdef = activeRegistry->findWorldByFile(wid);
+  const size_t   worldCount  = activeRegistry->worldCount();
+  const uint64_t worldRev    = activeRegistry->worldRevision();
+  if(cachedZoneRegistry != activeRegistry ||
+     cachedZoneWorldCount != worldCount ||
+     cachedZoneWorldRevision != worldRev ||
+     cachedZoneWorldId != wid) {
+    ++zoneCacheEpoch;
+    cachedZoneRegistry      = activeRegistry;
+    cachedZoneWorldCount    = worldCount;
+    cachedZoneWorldRevision = worldRev;
+    cachedZoneWorldId.assign(wid);
+    cachedZoneWorldDef      = activeRegistry->findWorldByFile(wid);
+    cachedZoneInside.clear();
+    cachedZoneDuplicateIds  = false;
+    if(cachedZoneWorldDef != nullptr && !cachedZoneWorldDef->zones.empty()) {
+      const size_t n = cachedZoneWorldDef->zones.size();
+      cachedZoneInside.resize(n, uint8_t{0});
+      std::unordered_set<std::string_view> seenIds;
+      if(n > 1)
+        seenIds.reserve(n);
+      for(size_t i = 0; i < n; ++i) {
+        const auto& zid = cachedZoneWorldDef->zones[i].id;
+        cachedZoneInside[i] = activeHeroZones.count(zid) != 0 ? uint8_t{1} : uint8_t{0};
+        if(n > 1 && !seenIds.insert(zid).second)
+          cachedZoneDuplicateIds = true;
+        }
+      }
+    }
+
+  const auto* wdef = cachedZoneWorldDef;
   if(wdef == nullptr || wdef->zones.empty())
     return;
   const EntityId hero = world.heroId();
@@ -794,41 +835,85 @@ void ModHost::tickV2(IWorldAdapter& world, uint64_t dtMs) {
   if(!pose.has_value())
     return;
 
-  for(const auto& zone : wdef->zones) {
+  const uint64_t epoch = zoneCacheEpoch;
+  const size_t n = wdef->zones.size();
+  auto isZoneCacheValid = [&]() noexcept -> bool {
+    return zoneCacheEpoch == epoch &&
+           activeRegistry != nullptr &&
+           cachedZoneRegistry == activeRegistry &&
+           activeRegistry->worldCount() == worldCount &&
+           activeRegistry->worldRevision() == worldRev &&
+           cachedZoneWorldDef == wdef &&
+           cachedZoneInside.size() == n;
+    };
+
+  for(size_t i = 0; i < n; ++i) {
+    const auto& zone  = wdef->zones[i];
     const bool inside = pointInsideZone(*pose, zone);
-    const bool wasIn  = activeHeroZones.count(zone.id) != 0;
+    const bool wasIn  = cachedZoneDuplicateIds
+                            ? (activeHeroZones.count(zone.id) != 0)
+                            : (cachedZoneInside[i] != uint8_t{0});
     if(inside && !wasIn) {
-      activeHeroZones.insert(zone.id);
-      if(!zone.applyStatus.empty())
-        world.applyStatus(hero, zone.applyStatus);
+      const std::string zoneId       = zone.id;
+      const std::string zoneName     = zone.name;
+      const std::string applyStatus  = zone.applyStatus;
+      const std::string onEnterEvent = zone.onEnterEvent;
+      const std::string worldIdCopy  = cachedZoneWorldId;
+      activeHeroZones.insert(zoneId);
+      if(!cachedZoneDuplicateIds)
+        cachedZoneInside[i] = uint8_t{1};
+      if(!applyStatus.empty()) {
+        world.applyStatus(hero, applyStatus);
+        if(!isZoneCacheValid())
+          return;
+        }
       ModEvent ev;
       ev.name = "modkit:zone_enter";
-      ev.payload.emplace("zone_id",   zone.id);
-      ev.payload.emplace("zone_name", zone.name);
+      ev.payload.emplace("zone_id",   zoneId);
+      ev.payload.emplace("zone_name", zoneName);
       ev.payload.emplace("entity",    int64_t(hero.raw));
-      ev.payload.emplace("world_id",  std::string(wid));
+      ev.payload.emplace("world_id",  worldIdCopy);
       emitEvent(world, ev, 0);
-      if(!zone.onEnterEvent.empty()) {
+      if(!isZoneCacheValid())
+        return;
+      if(!onEnterEvent.empty()) {
         ModEvent custom = ev;
-        custom.name = zone.onEnterEvent;
+        custom.name = onEnterEvent;
         emitEvent(world, custom, 0);
+        if(!isZoneCacheValid())
+          return;
         }
       }
     else if(!inside && wasIn) {
-      activeHeroZones.erase(zone.id);
-      if(!zone.applyStatus.empty() && zone.removeStatusOnExit)
-        world.removeStatus(hero, zone.applyStatus);
+      const std::string zoneId       = zone.id;
+      const std::string zoneName     = zone.name;
+      const std::string applyStatus  = zone.applyStatus;
+      const bool        removeOnExit = zone.removeStatusOnExit;
+      const std::string onExitEvent  = zone.onExitEvent;
+      const std::string worldIdCopy  = cachedZoneWorldId;
+      activeHeroZones.erase(zoneId);
+      if(!cachedZoneDuplicateIds)
+        cachedZoneInside[i] = uint8_t{0};
+      if(!applyStatus.empty() && removeOnExit) {
+        world.removeStatus(hero, applyStatus);
+        if(!isZoneCacheValid())
+          return;
+        }
       ModEvent ev;
       ev.name = "modkit:zone_exit";
-      ev.payload.emplace("zone_id",   zone.id);
-      ev.payload.emplace("zone_name", zone.name);
+      ev.payload.emplace("zone_id",   zoneId);
+      ev.payload.emplace("zone_name", zoneName);
       ev.payload.emplace("entity",    int64_t(hero.raw));
-      ev.payload.emplace("world_id",  std::string(wid));
+      ev.payload.emplace("world_id",  worldIdCopy);
       emitEvent(world, ev, 0);
-      if(!zone.onExitEvent.empty()) {
+      if(!isZoneCacheValid())
+        return;
+      if(!onExitEvent.empty()) {
         ModEvent custom = ev;
-        custom.name = zone.onExitEvent;
+        custom.name = onExitEvent;
         emitEvent(world, custom, 0);
+        if(!isZoneCacheValid())
+          return;
         }
       }
     }
@@ -836,6 +921,7 @@ void ModHost::tickV2(IWorldAdapter& world, uint64_t dtMs) {
 
 void ModHost::dispatchWorldLoaded(IWorldAdapter& world) {
   activeHeroZones.clear();
+  invalidateZoneCache();
   ModEvent ev;
   ev.name = "modkit:world_loaded";
   ev.payload.emplace("world_id", std::string(world.worldId()));
@@ -947,7 +1033,7 @@ CombatFormulaResult ModHost::evaluateCombatFormula(IWorldAdapter& world, const C
     bool                      outCritical = false;
     };
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectHooksForKeys("combat.formula", {in.kind, in.attackerSymbol, in.victimSymbol}, targets);
   for(const auto& entry : targets) {
     if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
@@ -1040,7 +1126,7 @@ LevelUpHookResult ModHost::evaluateLevelUp(IWorldAdapter& world, const LevelUpHo
   if(effectsIndex.byId.find("level.up") != effectsIndex.byId.end())
     npcSym = world.npcSymbol(in.entity);
 
-  std::vector<IndexedHookRef> targets;
+  SmallHookList targets;
   collectHooksForKeys("level.up", {npcSym}, targets);
   for(const auto& entry : targets) {
     if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)

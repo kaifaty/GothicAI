@@ -302,13 +302,13 @@ def resource_usage(base, rows, losses, trace):
             missing[name]["references"].append(site)
 
     def variants(key, site):
-        # SoundFx::forEachVariant tries A1 even when the base is absent, then
-        # stops on the first failed variant. These are conditional lookups.
+        # Classic tries consecutive definitions even when an earlier WAV is
+        # absent. A gap in the definitions still ends the candidate sequence.
         for index in range(1, 100):
             variant = f"{key}_A{index}"
             if variant in owners:
                 reference(variant, dict(site, variantOf=key))
-                break
+                continue
             if not any(t.startswith("sound:") and t in rows for t in rows.get(variant, {}).get("links", [])):
                 break
 
@@ -362,25 +362,86 @@ def resource_usage(base, rows, losses, trace):
 
 
 def client_failures(rows, losses, lines):
-    """Match Classic zSpy warnings to candidate script sites, never to individual executions."""
+    """Match Classic zSpy diagnostics to candidate script sites, never to individual executions."""
     spawns, meshes = {}, {}
+    default_failures = []
+    waves, models, textures, music = {}, {}, {}, {}
     spawn = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ U:\s+SPAWN: Spawnpoint (\w+) not found\. "
                        r"Npc (\w+) cannot be spawned\. \.{4} <oSpawn\.cpp,#\d+>$")
     mesh = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ D:\s+z3d\(zCMesh::Load\): Could not load Mesh: "
                       r"([\w.-]+\.3ds) \.{4} <zMesh\.cpp,#\d+>$", re.IGNORECASE)
+    progressive = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ D:\s+zProgMeshProto\(::Load\): Could not load Mesh: "
+                             r"([\w.-]+\.3ds) \.{4} <zProgMeshProto\.cpp,#\d+>$", re.IGNORECASE)
+    wave = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ C:\s+zSndMSS\.h\(zCWaveData::zCWaveData\): "
+                      r"Wave not found: ([\w.-]+\.wav) \.{4} <zSndMSS\.cpp,#\d+>$", re.IGNORECASE)
+    model = re.compile(r"^-\d+-\s+\d+:\d+ Fault:\s+\d+ D:\s+zModel\(zCModelProto::LoadModelScript\): "
+                       r"MDS not found: ([\w.-]+\.mds) \.{4} <zModelProto\.cpp,#\d+>$", re.IGNORECASE)
+    texture = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ D:\s+Texture not found '([\w.-]+\.tga)', "
+                         r"using default-texture \.{4} <zTexture\.cpp,#\d+>$", re.IGNORECASE)
+    default_texture = re.compile(r"^-\d+-\s+\d+:\d+ Fatal:\s*-1 D:\s+Default Texture '([\w.-]+\.tga)' "
+                                 r"not found! \.{4} <zTexture\.cpp,#\d+>$", re.IGNORECASE)
+    segment = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ C:\s+zCMusicSys_DirectMusic :: LoadThemeByScript\(\): "
+                         r"could not load segment: ([\w.-]+\.sgt), using default segment \.{4} <zMusic_DM\.cpp,#\d+>$",
+                         re.IGNORECASE)
+    loaders = ((wave, waves), (model, models), (texture, textures), (segment, music))
     for number, line in enumerate(lines, 1):
-        if hit := spawn.fullmatch(line.strip()):
+        line = line.strip()
+        if hit := default_texture.fullmatch(line):
+            default_failures.append(dict(file=hit[1].upper(), line=number))
+        elif hit := spawn.fullmatch(line):
             point, actor = (value.upper() for value in hit.groups())
             record = spawns.setdefault((point, actor), dict(point=point, npc=actor, lines=[], sites=[]))
             record["lines"].append(number)
-        elif hit := mesh.fullmatch(line.strip()):
+        elif hit := mesh.fullmatch(line) or progressive.fullmatch(line):
             name = hit[1].upper()
             record = meshes.setdefault(name, dict(mesh=name, lines=[], sites=[]))
             record["lines"].append(number)
-    if not spawns and not meshes:
+        else:
+            for pattern, group in loaders:
+                if hit := pattern.fullmatch(line):
+                    name = hit[1].upper()
+                    record = group.setdefault(name, dict(file=name, lines=[], sources=[]))
+                    record["lines"].append(number)
+                    break
+    if not default_failures and not spawns and not meshes and not any(group for _, group in loaders):
         raise ValueError("no supported client failures in log")
 
     bindings = {(loss["source"], loss["reason"]) for loss in losses if loss["kind"] == "script_binding"}
+    for source, reason in sorted(bindings):
+        if not reason.startswith("missing resource: "):
+            continue
+        name = reason.removeprefix("missing resource: ")
+        for _, group in loaders:
+            if name in group:
+                group[name]["sources"].append(source)
+    # Classic names the replacement role, not the file it actually loaded.
+    # Scan even scripts without a loss: older imports omitted trail and mark bindings.
+    if textures or music:
+        missing_payloads = {loss["source"] for loss in losses if loss["reason"].startswith("missing payload ")}
+        for group, kind, candidates in ((textures, "texture", ("texture:DEFAULT-C.TEX", "texture:DEFAULT.TGA")),
+                                        (music, "music", ("music:DEFAULT.SGT",))):
+            candidate = next((key for key in candidates if key in rows and rows[key]["kind"] == kind
+                              and rows[key]["path"] and key not in missing_payloads), None)
+            for record in group.values():
+                record.update(defaultCandidate=candidate, sites=[])
+        for source, row in sorted(rows.items()):
+            for event in row["data"].get("events", []):
+                field = event.get("target")
+                if field in ("C_PARTICLEFX.VISNAME_S", "C_PARTICLEFX.TRLTEXTURE_S", "C_PARTICLEFX.MRKTEXTURE_S"):
+                    group = textures
+                elif field == "C_MUSICTHEME.FILE":
+                    group = music
+                else:
+                    continue
+                value = event["value"]
+                if not (value.startswith('"') and value.endswith('"')):
+                    continue
+                name = re.split(r"[/\\]", value[1:-1].upper())[-1]
+                if name in group:
+                    record = group[name]
+                    record["sites"].append(dict(script=source, pc=event["pc"], field=field,
+                                                reported=source in record["sources"],
+                                                scriptLinksDefault=record["defaultCandidate"] in row["links"]))
     for source in sorted({key for key, _ in bindings}):
         for event in rows[source]["data"].get("events", []):
             args = event.get("args", [])
@@ -391,14 +452,16 @@ def client_failures(rows, losses, lines):
                     match = spawns.get((name, actor))
                     if match and (source, "unresolved waypoint: " + name) in bindings:
                         match["sites"].append(dict(script=source, pc=event["pc"]))
-            if event.get("target") == "C_PARTICLEFX.SHPMESH_S":
+            if event.get("target") in ("C_PARTICLEFX.SHPMESH_S", "C_ITEM.VISUAL", "C_ITEM.VISUAL_CHANGE"):
                 value = event["value"].upper()
                 if value.startswith('"') and value.endswith('"'):
                     name = value[1:-1]
                     resource = name.removesuffix(".3DS") + ".MRM"
                     if name in meshes and (source, "missing resource: " + resource) in bindings:
                         meshes[name]["sites"].append(dict(script=source, pc=event["pc"], resource=resource))
-    return dict(spawns=list(spawns.values()), meshes=list(meshes.values()))
+    return dict(spawns=list(spawns.values()), meshes=list(meshes.values()),
+                waves=list(waves.values()), models=list(models.values()), textures=list(textures.values()),
+                music=list(music.values()), defaultTextureFailures=default_failures)
 
 
 def main():

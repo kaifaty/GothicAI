@@ -3,6 +3,7 @@
 #extension GL_ARB_separate_shader_objects : enable
 #extension GL_GOOGLE_include_directive : enable
 
+#include "materials/vis_queue.glsl"
 #include "common.glsl"
 #include "scene.glsl"
 #include "materials/vis_displacement.glsl"
@@ -139,7 +140,7 @@ void main() {
 
   for(uint dIdx = gl_WorkGroupID.x; dIdx < dispCount; dIdx += gl_NumWorkGroups.x) {
     if(lane == 0u) {
-      const uint visClusterIdx = visIndexLists[push.visCap * 2u + dIdx];
+      const uint visClusterIdx = visIndexLists[visDispIndex(push.visCap, dIdx)];
       const uvec4 cl           = visPayload[visClusterIdx];
       const uvec2 counts       = pagedProcessMeshlet(cl.y);
       const Bucket b           = bucket[cl.z];

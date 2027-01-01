@@ -870,3 +870,72 @@ struct ResidentDistrict::CombatState {
 
   explicit CombatState(Society::Combat::Millis nowMs) : encounters(nowMs), clockMs(nowMs) {}
   };
+
+// Main-thread directed-pair memoization and reusable stamped Dijkstra scratch for shortestLinkPath().
+struct ResidentDistrict::LinkPathCache {
+  using HeapNode = std::pair<uint64_t,uint32_t>;
+
+  static constexpr uint64_t EmptyKey                 = std::numeric_limits<uint64_t>::max();
+  static constexpr size_t   InitialCapacity          = 64;
+  static constexpr size_t   DefaultMaxCachedPairs    = 65536;
+  static constexpr size_t   DefaultMaxStorageEntries = 262144;
+
+  struct Slot {
+    uint64_t key    = EmptyKey;
+    uint32_t offset = 0;
+    uint32_t len    = 0;
+    };
+
+  static uint64_t packPair(uint32_t fromRegion, uint32_t toRegion) noexcept {
+    return (uint64_t(fromRegion) << 32) | uint64_t(toRegion);
+    }
+
+  static size_t hashPair(uint64_t key) noexcept {
+    uint64_t z = key + 0x9e3779b97f4a7c15ull;
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+    return size_t(z ^ (z >> 31));
+    }
+
+  void clear() noexcept {
+    if(entryCount>0u && !table.empty())
+      std::fill(table.begin(),table.end(),Slot{});
+    storage.clear();
+    entryCount        = 0;
+    cachedRegionCount = 0;
+    cachedLinkCount   = 0;
+    }
+
+  void rehash(size_t newCapacity) {
+    std::vector<Slot> next(newCapacity);
+    const size_t mask = newCapacity - 1u;
+    for(const auto& slot:table) {
+      if(slot.key==EmptyKey)
+        continue;
+      size_t idx = hashPair(slot.key) & mask;
+      while(next[idx].key!=EmptyKey)
+        idx = (idx + 1u) & mask;
+      next[idx] = slot;
+      }
+    table = std::move(next);
+    }
+
+  std::vector<Slot>     table;
+  std::vector<uint32_t> storage;
+  size_t                entryCount        = 0;
+  size_t                cachedRegionCount = 0;
+  size_t                cachedLinkCount   = 0;
+  size_t                maxCachedPairs    = DefaultMaxCachedPairs;
+  size_t                maxStorageEntries = DefaultMaxStorageEntries;
+  uint64_t              hits              = 0;
+  uint64_t              misses            = 0;
+
+  // Reusable stamped Dijkstra scratch (exact std::greater heap tie-breaking parity).
+  std::vector<uint64_t> dist;
+  std::vector<uint32_t> distStamp;
+  std::vector<uint32_t> prevNode;
+  std::vector<uint32_t> prevLink;
+  std::vector<HeapNode> heap;
+  std::vector<uint32_t> tmpPath;
+  uint32_t              stamp = 0;
+  };

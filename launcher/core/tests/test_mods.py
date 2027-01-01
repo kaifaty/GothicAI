@@ -34,6 +34,9 @@ from gothic_launcher.settings import Config
 from gothic_launcher.versions import is_version_range, version_satisfies
 from tests.test_control import Window, call
 
+# Also read by Jivat/tests/manifest_contract.cpp.
+MOD_RULES = json.loads((Path(__file__).parents[3] / "Jivat/tests/mod_rules.json").read_text(encoding="utf-8"))
+
 PORTS = Ports(server=50001, asr=50002, tts=50003)
 LAYOUT = Layout(
     Path("/repo"), Path("/bin/uv"), Path("/repo/Gothic2Notr"), Path("/games/G2"), Path("/home/game")
@@ -432,30 +435,41 @@ def test_inspect_real_repo_example_mods_and_manifest_variants(tmp_path: Path) ->
     inv_both = inspect_mods(examples_dir, include_games=True)
     assert any("несколько игровых пакетов" in err for err in inv_both.errors)
 
-    # Dict-style dependencies + base_gothic always-first ordering match C++ ContentRegistry.
-    custom = tmp_path / "custom"
-    _write_mod(custom, "zeta_mod", sdk_api="^4.0", dependencies={"alpha_dep": "^1.0"})
-    _write_mod(custom, "alpha_dep", sdk_api="^4.0")
-    _write_mod(custom, "base_gothic", sdk_api="^4.0")
-    inv2 = inspect_mods(custom)
-    assert inv2.errors == []
-    assert inv2.load_order == ["base_gothic", "alpha_dep", "zeta_mod"]
-
 
 def test_version_ranges_match_the_engine() -> None:
-    # The same table is in Jivat/tests/modkit_upgrade_contract.cpp.
-    for version, requirement, ok in (
-        ("1.2.3", "*", True), ("nightly", "*", True), ("1.2.3", "1.2.3", True), ("1.2.4", "1.2.3", False),
-        ("4.0.0", "4.0", True), ("1.2.0", "^1.2", True), ("1.9.9", "^1.2", True), ("1.1.9", "^1.2", False),
-        ("2.0.0", "^1.2", False), ("0.2.7", "^0.2.3", True), ("0.3.0", "^0.2.3", False),
-        ("0.0.3", "^0.0.3", True),
-        ("0.0.4", "^0.0.3", False), ("0.9.0", "^0", True), ("1.0.0", "^0", False), ("3.0.0", ">=1.2", True),
-        ("1.1.0", ">=1.2", False), ("1.10.0", ">=1.9", True), ("1.2.0-beta", "^1.2", True),
-        ("nightly", "^1.0", False),
-    ):
+    for version, requirement, ok in MOD_RULES["ranges"]:
+        assert is_version_range(requirement), requirement
         assert version_satisfies(version, requirement) is ok, (version, requirement)
-    for bad in ("", "^", "1.", "1.2.3.4", "~1.2", "^1.x", "1.2 ", "-1", "99999999999", 1, None):
+    for bad in (*MOD_RULES["invalid_ranges"], 1, None):
         assert not is_version_range(bad), bad
+
+
+@pytest.mark.parametrize("case", MOD_RULES["sets"], ids=lambda case: case["name"])
+def test_load_order_matches_the_engine(case: dict, tmp_path: Path) -> None:
+    for i, manifest in enumerate(case["mods"]):
+        (tmp_path / f"{i:02}").mkdir()
+        (tmp_path / f"{i:02}" / "mod.json").write_text(json.dumps(manifest), encoding="utf-8")
+    inv = inspect_mods(tmp_path, case.get("disabled", ()), include_games=True)
+    assert inv.errors == case.get("launcher", [])
+    assert ("engine" in case) == bool(inv.errors)
+    if "order" in case:
+        assert inv.load_order == case["order"]
+
+
+def test_mods_resolve_with_the_active_game(tmp_path: Path) -> None:
+    game = _write_mod(tmp_path / "games", "zoo", version="2.1.0", kind="game",
+                      game={"entry_world": "MEADOW.ZEN"}, conflicts=["foe"])
+    root = tmp_path / "mods"
+    _write_mod(root, "for_gothic", dependencies={"base_gothic": "^1.0"})
+    _write_mod(root, "for_zoo", dependencies={"zoo": "^2.0"})
+    _write_mod(root, "foe")
+    gothic = inspect_mods(root)
+    assert gothic.errors == ["for_zoo: Требует отсутствующий мод 'zoo'"]
+    zoo = inspect_mods(root, active_game_dir=game)
+    assert zoo.errors == ["for_gothic: Требует отсутствующий мод 'base_gothic'",
+                          "zoo: Конфликтует с включённым модом 'foe'"]
+    for inv in (gothic, zoo):
+        assert inv.load_order == [m.id for m in inv.mods] == ["foe", "for_gothic", "for_zoo"]
 
 
 def test_inspect_mods_names_the_dependency_of_a_wrong_version(tmp_path: Path) -> None:

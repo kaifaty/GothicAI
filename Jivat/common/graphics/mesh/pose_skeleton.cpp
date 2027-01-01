@@ -104,6 +104,7 @@ Animation::SampleLease Pose::samplesFor(const Animation::AnimData& data) const {
   }
 
 bool Pose::update(uint64_t tickCount, bool force, const AnimationSolver* solver) {
+  sampledLayers = false;
   if(stopUntil!=0 && tickCount>=stopUntil)
     endHitStop();
   const bool physActive = hasRagdollPose();
@@ -139,6 +140,8 @@ bool Pose::update(uint64_t tickCount, bool force, const AnimationSolver* solver)
     needToUpdate = pendingLayerPose = true;
     } else if(sample) {
     bool hasDynamicFrame = false;
+    bool complete = !tracks.retry && !tracks.fallback;
+    bool sampled = false;
     rootNow = RootDriver();
     if(tracks.fallback) {
       // An unavailable track must not freeze other layers or mask a lower layer.
@@ -174,6 +177,10 @@ bool Pose::update(uint64_t tickCount, bool force, const AnimationSolver* solver)
       const bool isXsoma = useXsomaSidecars && seq->xsoma!=nullptr;
       const bool skipBlendDrive = singleLayer && !isXsoma && blend && blend.prepared && blend->isSteadySingleLayer(seq,i.sOrigin,tickCount);
       const bool frameChanged = updateFrame(*seq,i.bs,i.sAnim,i.sOrigin,layerTime(i,tickCount),skipBlendDrive);
+      // A timing update alone or a track outside this skeleton writes no bones.
+      complete &= frameChanged && !isXsoma &&
+                  std::any_of(d.nodeIndex.begin(),d.nodeIndex.end(),[this](auto idx) { return idx<numBones; });
+      sampled |= frameChanged;
       needMkSkeleton |= frameChanged;
       if(numFrames>1 && frameChanged)
         hasDynamicFrame = true;
@@ -206,6 +213,7 @@ bool Pose::update(uint64_t tickCount, bool force, const AnimationSolver* solver)
       blend->markSteadySingleLayer(singleSeq,singleOrigin);
     needMkSkeleton |= blendingLayerPose;
     const bool haltChanged = applyHalt(tickCount);
+    sampledLayers = sampled && complete && (!haltSeq || haltK<=0.f || haltChanged);
     needMkSkeleton |= haltChanged;
     lastUpdate   = tickCount;
     needToUpdate = tracks.retry || hasDynamicFrame || rootChanged || blendingLayerPose || haltChanged;

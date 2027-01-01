@@ -195,7 +195,7 @@ There is no independent player switch. Content census runs skip prediction to pr
 
 ## Streaming resource timings
 
-During normal active play, [MainWindow](../Jivat/common/mainwindow.cpp) sleeps for the remainder of the existing 5 ms minimum logic interval and samples the actual clock again. This also limits how often the scene can refresh during play. Sleep can overshoot on coarse timers. The wait appears inside both `tick_ns` and `limiter_ns`. Deterministic steps, frozen simulation, pauses, loading, video and menus retain their existing timing. There is no separate pacing switch.
+[MainWindow](../Jivat/common/mainwindow.cpp) advances the world whenever at least one whole millisecond has elapsed, as in [#3349](https://github.com/kaifaty/GothicAI/pull/3349). Deterministic benchmarks use their fixed step. The earlier 5 ms sleep experiment below is not active.
 
 [NpcSimTick](../Jivat/common/world/npcsimtick.cpp) tests the age of the latest scheduled step against the frame duration. A deferred simplified NPC reuses its eligibility for idle parking unless a Society callback could have changed it. Tick periods and accumulated time are unchanged.
 
@@ -307,6 +307,8 @@ Neither format has a runtime switch. Run `gothic-worlddata-contract` against
 a prepared base to exercise both codecs.
 
 ## Plan and log
+
+2027-01-01 — The second Windows pair used the same binaries in reverse order. B14 (`1fbb45a88`, 9.97% maximum background CPU) and A16 (`d388c8024`, 9.31%) qualified. B13 and A15 exceeded 10%. Forced movement frame p99 fell from 8.85 to 7.61 ms, with 23/5,595 intervals over 8.33 ms versus 152/5,718. Mean frame time rose from 5.55 to 5.67 ms. Running p99 was 6.67 ms in A16 and 6.69 ms in B14. Peak working set rose from 1,339 to 1,343 MiB and peak private bytes from 2,733 to 2,864 MiB. Both runs completed 634.61 m without physics stalls or missing near visuals. The Windows standalone island passed 835 assertions and 900 frames with no forbidden paths. These measurements predate integration of #3349 and do not establish performance of the combined build.
 
 2027-01-01 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) compared frame pacing and simplified NPC scheduling with `d388c8024` on the same Windows Khorinis route below. In the previous B3 and B5 traces, 307/323 and 137/163 forced intervals over 8.33 ms followed a zero-step frame. The new build waits for the next permitted simulation step instead of submitting another scene during that gap.
 

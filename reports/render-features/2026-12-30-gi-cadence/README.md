@@ -56,6 +56,6 @@ Times in ms. Begin lag is the correlation of adjacent begin intervals. Each row 
 
 There is at most one skipped step per run in the turn, forest and fast segments. On the fast route, the fraction over 8.33 ms falls from 3.06 / 2.67% in A to 1.56 / 1.49% in C and 1.59 / 1.56% in D. Turn fractions are 0.65 / 0.43%, 0.29 / 0.39% and 0.40 / 0.49% respectively. D still improves all 28 metrics against A, but loses 0.099 ms of the turn and 0.062 ms of the fast begin P95 gain versus C. These segments do not establish a causal penalty from the clock change.
 
-Continue GI quality work on C. Preserve D for [simulation safety and pacing #3349](https://github.com/kaifaty/GothicAI/issues/3349). The threshold protects game math and lowering it may move the same discontinuity from 200 to 250 updates per second. Check short-step simulation and normal pipelined rendering before changing the game.
+Continue GI quality work on C. Preserve D for [simulation safety and pacing #3349](https://github.com/kaifaty/GothicAI/issues/3349). The threshold protects game math and lowering it may move the same discontinuity from 200 to 250 updates per second. Check short-step simulation and normal pipelined rendering before changing the game. [Done in #3349](../2026-12-31-short-steps/README.md): the world now steps in every frame.
 
 To reproduce the CPU tables, use the commands above with prefix fresh3202 and folders a3202-3 c3202-1 d3202-1 d3202-2 c3202-2 a3202-2. The step script uses four milliseconds for the d3202- prefix. Other inputs use five.

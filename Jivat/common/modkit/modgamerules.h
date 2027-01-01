@@ -160,6 +160,7 @@ class ModGameRules final : public GameRules {
     ScriptFn playerPercAssessMagic() override;
     const PerDist& percRanges() const override;
     PerDist&       percRangesMut() noexcept { return perRanges; }
+    const RpgPerceptionRuntime::PerceptionFnTable& perceptionFnTable() const;
 
     // Guilds and attitudes.
     const GuildTraits& guildTraits() const override { return guildTable.guildTraits(); }
@@ -285,6 +286,8 @@ class ModGameRules final : public GameRules {
     void initDefaults();
     void syncPatchCaches();
     void rebuildStateTraits();
+    void rebuildPerceptionFnCache() const;
+    ScriptFn resolveFunctionNoSlow(std::string_view name) const;
     RpgEffectEnv makeEffectEnv(World& wrld) const;
     void populateDefaultNpcRecord(NpcRecord& rec, size_t instance) const;
     std::shared_ptr<NpcInstance> makeDefaultNpcInstance(size_t instance) const;
@@ -370,6 +373,10 @@ class ModGameRules final : public GameRules {
 
     // Hot-path caches refreshed in initDefaults() and syncPatchCaches().
     ScriptFn                                    cachedFnZsTalk{};
+    mutable RpgPerceptionRuntime::PerceptionFnTable cachedPerceptionFns{};
+    mutable uint64_t                            cachedPerceptionCatalogRev     = 0;
+    mutable uint32_t                            cachedPerceptionRoutineRev     = 0;
+    mutable bool                                cachedPerceptionFnsValid       = false;
     std::unordered_map<size_t, AiStateTraits>   stateTraits; // by init function, see rebuildStateTraits()
     size_t                                      cachedGoldItemId               = size_t(-1);
     std::optional<uint32_t>                     cachedPlayerRuntimeId;

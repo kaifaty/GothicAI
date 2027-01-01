@@ -1103,35 +1103,54 @@ uint64_t TestBench::frameDt(uint64_t dt, bool fixedStep) {
 #ifdef JIVAT_ENABLE_APP_CADENCE
   if(AppCadence::normalClock()) { ++bench.step;bench.frameMs=dt;return dt; }
 #endif
-  ++bench.step;
+  if(bench.pendingFrame)
+    return bench.pendingFrame->dt;
+  const uint64_t step = bench.step+1;
   if(realtime && !fixedStep) {
     using namespace std::chrono;
     const auto now = steady_clock::now();
-    if(bench.step==1)
+    if(step==1)
       bench.wallStart = now;
-    const auto due = bench.wallStart + microseconds(int64_t(bench.step)*1000000/Fps);
+    const auto due = bench.wallStart + microseconds(int64_t(step)*1000000/Fps);
     if(now<due)
       std::this_thread::sleep_until(due); else
       bench.lagMs = std::max<int64_t>(bench.lagMs,duration_cast<milliseconds>(now-due).count());
     }
-  bench.frameMs = fixedStep ? dt : (bench.step*1000)/Fps - ((bench.step-1)*1000)/Fps;
+  bench.step = step;
+  bench.frameMs = fixedStep ? dt : (step*1000)/Fps - ((step-1)*1000)/Fps;
+  using Frame = testbench_detail::Bench::PendingFrame;
+  auto& frame = bench.pendingFrame.emplace();
   if(!bench.gameFrames.empty()) {
-    const auto next=bench.gameFrames.front();
-    bench.gameFrames.pop_front();
-    return next;
+    frame.source = Frame::Explicit;
+    frame.dt = bench.gameFrames.front();
+    return frame.dt;
     }
-  const auto healingStep=[&](uint64_t step) {
+
+  frame.dt = bench.frameMs;
+  if(bench.slow>1.f) {
+    frame.source = Frame::Slow;
+    const auto us = bench.slowAcc + uint64_t(float(bench.frameMs*1000)/bench.slow);
+    frame.dt = us/1000;
+    frame.remainder = us%1000;
+    }
+  if(const auto strike=bench.healing.test.strikeAt) {
     const auto* world=Gothic::inst().world();
-    if(world && bench.healing.test.strikeAt>world->tickCount())
-      return std::min(step,bench.healing.test.strikeAt-world->tickCount());
-    return step;
-    };
-  if(bench.slow<=1.f)
-    return healingStep(bench.frameMs);
-  bench.slowAcc += uint64_t(float(bench.frameMs*1000)/bench.slow);
-  const uint64_t dtGame = bench.slowAcc/1000;
-  bench.slowAcc -= dtGame*1000;
-  return healingStep(dtGame);
+    if(world && strike>world->tickCount())
+      frame.dt = std::min(frame.dt,strike-world->tickCount());
+    }
+  return frame.dt;
+  }
+
+void TestBench::commitFrameDt() {
+  if(!bench.pendingFrame)
+    return;
+  using Frame = testbench_detail::Bench::PendingFrame;
+  const auto& frame = *bench.pendingFrame;
+  if(frame.source==Frame::Explicit)
+    bench.gameFrames.pop_front();
+  else if(frame.source==Frame::Slow)
+    bench.slowAcc = frame.remainder;
+  bench.pendingFrame.reset();
   }
 
 BenchNpcTick TestBench::beforeNpcTick(Npc& npc) {
@@ -1148,7 +1167,11 @@ BenchNpcTick TestBench::beforeNpcTick(Npc& npc) {
   }
 
 void TestBench::beforeWorldTick(uint64_t dt) {
-  if(scenarioPath!=nullptr && bench.started && !bench.done && dt!=0)
+  // Time-integrating fixture updates belong to one pending simulation step; a
+  // refused attempt retries the same step without applying them again. Positional
+  // and input guards below stay active on every attempt.
+  const bool advance = !bench.pendingFrame || !std::exchange(bench.pendingFrame->started,true);
+  if(advance && scenarioPath!=nullptr && bench.started && !bench.done && dt!=0)
     if(auto* world=Gothic::inst().world())
       tickNpcCombatHandoff(*world);
 
@@ -1166,7 +1189,7 @@ void TestBench::beforeWorldTick(uint64_t dt) {
     bench.ctrl->clearInput();
   // The live bridge stand has no bench program, but uses the same real sword
   // animation and its normal hit frame as the scripted destruction fixture.
-  if(scenarioPath==nullptr && bench.destruction.destructionTraceDebug && bench.destruction.destructionMeleeRunning && dt!=0) {
+  if(advance && scenarioPath==nullptr && bench.destruction.destructionTraceDebug && bench.destruction.destructionMeleeRunning && dt!=0) {
     auto* world=Gothic::inst().world();
     if(world && world==bench.destruction.destructionTraceWorld)destructionMeleeTick(bench.destruction,destructionContext(),*world);
     else {bench.destruction.destructionTraceDebug=false;bench.destruction.destructionMeleeRunning=false;}
@@ -1181,7 +1204,7 @@ void TestBench::beforeWorldTick(uint64_t dt) {
     // projectile, so a nearby tavern host cannot steal the cast mid-animation.
     if(auto* world=Gothic::inst().world();world && world->player())world->player()->setTarget(bench.movables.spellActors[0].npc);
     }
-  if(scenarioPath==nullptr || !bench.started || bench.done || !bench.character.characterRideMoving || !bench.character.characterPlatform || dt==0)return;
+  if(!advance || scenarioPath==nullptr || !bench.started || bench.done || !bench.character.characterRideMoving || !bench.character.characterPlatform || dt==0)return;
   auto matrix=bench.character.characterRideMatrixStart;
   if(bench.character.characterRideRotating) {
     bench.character.characterRideAngle+=25.f*float(dt)*.001f;

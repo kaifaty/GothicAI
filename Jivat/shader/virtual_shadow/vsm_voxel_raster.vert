@@ -290,6 +290,17 @@ BrickQuad projectVoxelBrickVsm(const uvec4 cl, const VoxelClusterHeader hdr,
   return q;
   }
 
+mat4x3 voxelInstance(uvec4 cl) {
+  mat4x3 instMat = mat4x3(1.0);
+  if(cl.x != 0xFFFFFFFFu) {
+    Instance obj = pullInstance(cl.x);
+    if((bucket[cl.z].flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
+      applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+    instMat = obj.mat;
+    }
+  return instMat;
+  }
+
 #if defined(GL_VERTEX_SHADER)
 out gl_PerVertex {
   invariant vec4 gl_Position;
@@ -308,17 +319,9 @@ void main() {
   const uint  corner   = uint(gl_VertexIndex) - brickIdx * 6u;
   const uvec4 cl       = vsmVoxelClusters[pairIdx];
 
-  const bool hasInst = (cl.x != 0xFFFFFFFFu);
-  mat4x3 instMat = mat4x3(1.0);
-  if(hasInst) {
-    Instance obj = pullInstance(cl.x);
-    if((bucket[cl.z].flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
-      applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
-    instMat = obj.mat;
-    }
-
+  const mat4x3 instMat = voxelInstance(cl);
   const VoxelClusterHeader hdr = rasterHeader(cl.y);
-  const BrickQuad q = projectVoxelBrickVsm(cl, hdr, instMat, hasInst, cl.w >> 16u, brickIdx);
+  const BrickQuad q = projectVoxelBrickVsm(cl, hdr, instMat, cl.x != 0xFFFFFFFFu, cl.w >> 16u, brickIdx);
 #ifdef VOXEL_STATS
   if(corner==0u && !vsmPageIsOmni(vsm.pageList[cl.w&0x1fffu]))
     rasterProjection(cl.y,brickIdx,hdr.brickCount,q.valid);
@@ -361,15 +364,6 @@ layout(location = 4) out vec3       vRayOrig[];
 layout(location = 5) flat out vec3  vRayDir[];
 layout(location = 6) flat out uvec3 vCells[];
 
-shared uvec4  sCl;
-shared mat4x3 sInstMat;
-shared uint   sHasInst;
-shared vec3   sOriginCm;
-shared float  sVoxelSizeCm;
-shared uint   sBrickCount;
-shared uint   sBrickWordOff;
-shared uint   sAttrWordOff;
-shared uint   sSurface;
 shared uint   sEmitCount;
 
 void main() {
@@ -383,47 +377,26 @@ void main() {
     return;
     }
 
-  if(lane == 0u) {
-    const uvec4 cl = vsmVoxelClusters[pairIdx];
-    sCl      = cl;
-    sHasInst = (cl.x != 0xFFFFFFFFu) ? 1u : 0u;
-    sInstMat = mat4x3(1.0);
-    if(sHasInst != 0u) {
-      Instance obj = pullInstance(cl.x);
-      if((bucket[cl.z].flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
-        applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
-      sInstMat = obj.mat;
-      }
-    const VoxelClusterHeader hdr = rasterHeader(cl.y);
-    sOriginCm     = hdr.originCm;
-    sVoxelSizeCm  = hdr.voxelSizeCm;
-    sBrickCount   = min(hdr.brickCount, 64u);
-    sBrickWordOff = hdr.brickWordOff;
-    sAttrWordOff  = hdr.attrWordOff;
-    sSurface      = hdr.surfaceWords;
-    sEmitCount    = 0u;
-    }
-  barrier();
-
+  // Four workgroups share a pair. Skip empty ranges before loading its
+  // instance and wind data. The header and transform are uniform per group.
+  const uvec4 cl = vsmVoxelClusters[pairIdx];
+  const VoxelClusterHeader hdr = rasterHeader(cl.y);
   const uint brickBase = sub * 16u;
-  if(brickBase >= sBrickCount) {
+  if(brickBase >= hdr.brickCount) {
     SetMeshOutputsEXT(0u, 0u);
     return;
     }
 
-  VoxelClusterHeader hdr;
-  hdr.originCm     = sOriginCm;
-  hdr.voxelSizeCm  = sVoxelSizeCm;
-  hdr.brickCount   = sBrickCount;
-  hdr.brickWordOff = sBrickWordOff;
-  hdr.attrWordOff  = sAttrWordOff;
-  hdr.surfaceWords = sSurface;
+  if(lane == 0u)
+    sEmitCount = 0u;
+  barrier();
 
+  const mat4x3 instMat = voxelInstance(cl);
   const uint brickIdx = brickBase + lane;
-  const BrickQuad q = projectVoxelBrickVsm(sCl, hdr, sInstMat, sHasInst != 0u, sCl.w >> 16u, brickIdx);
+  const BrickQuad q = projectVoxelBrickVsm(cl, hdr, instMat, cl.x != 0xFFFFFFFFu, cl.w >> 16u, brickIdx);
 #ifdef VOXEL_STATS
-  if(!vsmPageIsOmni(vsm.pageList[sCl.w&0x1fffu]))
-    rasterProjection(sCl.y,brickIdx,hdr.brickCount,q.valid);
+  if(!vsmPageIsOmni(vsm.pageList[cl.w&0x1fffu]))
+    rasterProjection(cl.y,brickIdx,hdr.brickCount,q.valid);
 #endif
   uint mySlot = 0xFFFFFFFFu;
   if(q.valid)

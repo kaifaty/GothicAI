@@ -12,6 +12,19 @@ Frames:
 
 ## How it works now
 
+### Forest59 sector experiment
+
+The native probe reads [offline wood cuts and sector meshes](../scripts/bench/forest59/README.md#crown-sectors)
+next to the FGP2 crown cache. Run `Forest cook-wood` on the source
+tile before rendering. Omit `FIR_SECTORS` for the individual tree path.
+This conversion is specific to the fixed comparison asset and repeated
+tile. It does not change installed game content.
+
+The renderer pairs visibility queues within the existing payload limit.
+Tree poses need a second slot only for motion vectors. Check five static
+distances and both flight and cut tracks with wind on and off, including
+overflow counters and paired frames. See the [memory layout](../scripts/bench/forest59/README.md#visibility-memory).
+
 ### Mixed grove pilot at Akil's farm
 
 The [layout sidecar](../scripts/content/tree_grove.json) is input to the offline
@@ -437,6 +450,268 @@ In a dense forest, the full-frame P95 changed sign in both species. On the landi
 In a tight landing recorded 5 470 intervals. The poster process ended with a Vulkan error when freeing up resources after the `[bench] done`. All eight windows and GPU timers were preserved and checked. After the life of the pipeline bench, the rarefied series ended with 8 352 intervals. Raw data on storage in `fir-root-abba-20261123T090744Z/timing/` and `fir-sparse-abba-20261123T091453Z/timing/`.
 
 ## Log
+
+### 2026-12-31 · Offline Forest59 wood and small-scene memory (#3054)
+
+The goal was to keep the appearance and frame time of `f1a507ab7` while
+removing the memory increase over `ed6ba2e04` at 1,024 and 4,096 trees.
+The [converter](../scripts/bench/forest59/README.md#crown-sectors) produced
+one rigged CLOD and 175 sector CLODs, 2,525,052 bytes in total. The
+6,422 / 2,134 / 612 / 234 triangle cuts and 128 triangles per distant
+stem are unchanged. The loader rejected a substituted sector.
+
+Changing pose growth alone saved 36 MiB in a fixed 1,024-tree replay.
+The peak visibility request reached 13.1 MiB. Pairing queues and packing
+Hi-Z candidates saves 24 bytes per slot, or 95.9 MiB at 4,190,208 slots.
+That is a buffer size difference. The measured device peaks also reflect
+allocation granularity and buffers retained across frames. Before the
+last pose change a 128 MiB step still occurred in repeated runs.
+
+RTX 3080, Vulkan 1440p, daylight, TAA off. Three interleaved runs per
+build and condition in one exclusive session, 32,508 measured frames.
+VRAM is the median peak increase above the pre-launch device usage.
+P95 uses frame intervals pooled across the three runs.
+
+| Trees | Wind | Flight FPS before / after | Flight P95 ms | Cut P95 ms | Peak MiB pre-wood / before / after |
+|---:|:---:|---:|---:|---:|---:|
+| 1,024 | Off | 87.4 / 87.0 | 23.84 / 23.90 | 15.80 / 14.55 | 1881 / 2009 / 1834 |
+| 1,024 | On | 82.8 / 83.2 | 24.39 / 24.29 | 17.09 / 15.32 | 1881 / 2009 / 1769 |
+| 4,096 | Off | 85.1 / 84.8 | 24.16 / 24.02 | 16.43 / 15.64 | 1962 / 2009 / 1770 |
+| 4,096 | On | 81.7 / 80.8 | 25.10 / 24.37 | 17.34 / 16.60 | 1962 / 2009 / 1830 |
+| 16,384 | Off | 81.2 / 80.6 | 24.83 / 25.19 | 14.67 / 19.03 | 2645 / 2011 / 1899 |
+| 16,384 | On | 78.2 / 78.5 | 25.72 / 24.62 | 19.60 / 15.38 | 2637 / 2042 / 1959 |
+
+The calm 16,384-tree cut regression appeared in all three initial pairs.
+In a separate exclusive series of six counterbalanced pairs, pooled
+cut P95 was 17.40 / 16.87 ms and four pairs favored the new build.
+Keep the two results separate. The direction is not stable.
+
+With a matched sector schedule, at most 0.0803% of pixels in 156 pairs
+differed by more than 8/255 in any RGB channel. The largest change was
+on a windy camera cut at 1,024 trees. Diagnostics reported no overflows
+or dropped voxel work. A separate windy TAA run completed. The shared
+queue layout also affects other VisBuffer materials. Check those paths
+before rollout. The density sweep at fixed area remains separate.
+
+### 2026-12-31 · Wood hierarchy and sector handoff in Forest59 (#3054)
+
+The SW admission study found only terminal LOD0 wood in the opaque
+software queue. Keep the stable shadow build `ed6ba2e04` as the direct
+control. The independent SW shader experiment `dda10082d` had worse
+cut P95 and is excluded here. The goal is lower frame time and P95 on
+both tracks while retaining close detail and bounding memory growth.
+
+[Geometry and handoff](../scripts/bench/forest59/README.md#crown-sectors)
+use 6,422 / 2,134 / 612 / 234 wood triangles per individual and 128 per
+tree in the far sector. BVH and reference CPU cuts agreed at 350 distances
+from 1 to 350 m. At 300 m with 16,384 windy trees the active paged instance
+count dropped from 19,184 to 5,600. Each of the 2,800 sectors keeps one
+wood mesh and one voxel crown. Root pages rose from 260 to 440.
+
+Compare Z2 (`9a62a31fc`), the direct control and this probe on an RTX 3080
+at 1440p with 1,024 / 4,096 / 16,384 adaptive spruces at fixed density,
+wind off and on, 57° sun and no TAA or GI. Three interleaved repetitions
+per case gave 32,508 frames. Median flight FPS gains were 25.0% over Z2
+and 25.5% over the direct control. With wind at 16,384 trees, flight
+improved from 44.4 to 78.3 FPS and frame interval P95 from 29.87 to
+25.72 ms. Cut P95 fell from 27.00 to 18.01 ms. At 300 m the main SW pass
+fell from 4.086 to 0.176 ms and GPU time from 13.89 to 5.09 ms.
+Peak board usage above idle changed by +128 / +47 / −602 MiB with wind
+and +128 / +47 / −595 MiB in calm. The small scenes need an allocation
+trace before attributing the increase to a specific buffer.
+
+Across 156 paired images with matched sector schedules, at most 0.205%
+of pixels changed by more than 8/255 in any RGB channel. The worst frame
+was a camera cut with a delayed sector. This is a fixed-asset research
+probe. Before game integration, bake the geometry offline, check cuts
+under live budgets and test density independently of area.
+
+### 2026-12-31 · Select crown geometry for distant sun shadows (#2861)
+
+Starting at Z2 (`9a62a31fc`), reuse the existing crown hierarchy and
+[choose the solar level](../scripts/bench/forest59/README.md#crown-sectors)
+independently of the visible tree. The goal is less VSM work without
+closing nearby gaps, increasing P95 or allocating another instance buffer.
+An initial tier in the cache key made flight 15.19% slower by median FPS.
+In calm at 10° with 4,096 trees, static page draws rose from 3,517 to
+8,611. Choosing the tier on normal refresh and keeping both finest
+mips at one texel brought the count back to 3,520.
+
+Forest59 at 1440p on RTX 3080, three interleaved runs per build,
+1,024 / 4,096 / 16,384 spruces, calm and wind, 57° and 10° sun.
+Against Z2, total static voxel pairs in flight fell 6.62%. Median
+per-case changes were −0.132 ms for VSM, −0.323 ms for frame P95,
++0.57% for FPS and 0 MiB for peak board memory above idle. Against
+the earlier W, flight FPS rose 1.13% and cut P95 fell 1.404 ms.
+These small timing differences include run-to-run variation.
+
+Keep this as a research candidate. At 16,384 trees with daytime wind,
+flight went from 44.2 to 43.6 FPS. At 4,096 with daytime wind, cut
+P95 rose 1.189 ms. Of 312 matched images the largest fraction of pixels
+changing by more than 8/255 in any RGB channel was 0.952% on cut 80.
+Check shadow gaps under the lowest branches at 15 and 30 m before
+promotion. Next isolate the third and fourth sun levels and compare
+against both Z2 and this cut without invalidating pages on camera motion.
+
+### 2026-12-30 · Limit the cost of the two protected frames (#3105)
+
+The 256-page near budget left 111 of 367 near pages for a second
+pass on a cut into 4,096 spruces. Z2 admitted all 367. The [sector
+policy](../scripts/bench/forest59/README.md#crown-sectors) keeps the
+two urgent frames, refills the free list faster when slots run short
+and keeps a compact BVH list for up to 640 pages per instance. Raising
+admission alone made static work spike under long shadows. Below
+30 degrees the original admission and release rates apply.
+
+On a 1440p RTX 3080 in Forest59, three interleaved runs per condition
+gave the following P95 frame intervals in ms on the five-cut track.
+The last two columns include four simultaneous crown edits at a sector
+exchange, once in flight and once on the third frame of the close view.
+
+| Spruces | Wind | Q 57° | W 57° | Z2 57° | W 10° | Z2 10° |
+|---:|:---:|---:|---:|---:|---:|---:|
+| 1,024 | off | 24.75 | 19.92 | 22.54 | 36.76 | 43.58 |
+| 1,024 | on | 24.51 | 25.23 | 19.66 | 51.84 | 42.00 |
+| 4,096 | off | 25.64 | 28.66 | 24.34 | 46.28 | 45.81 |
+| 4,096 | on | 26.92 | 25.21 | 21.38 | 51.49 | 43.83 |
+| 16,384 | off | 32.39 | 23.68 | 23.60 | 41.14 | 40.38 |
+| 16,384 | on | 34.84 | 32.62 | 24.65 | 38.31 | 41.74 |
+
+In daylight with wind the new policy beat W in all six paired repeats
+per size across Z and Z2, which take the same path at 57 degrees.
+Without wind the 4,096-spruce improvement held in four of six repeats.
+At 10 degrees the 16,384-spruce wind case regressed in all three Z2
+pairs. Peak board memory above idle changed by at most 8 MiB.
+
+Across 27 matched samples per condition the largest W to Z2 difference
+above 8/255 in any RGB channel covered 0.117% of pixels in daylight
+and 0.0025% under the low sun. Both still differed from a full redraw
+on up to 5.79% of pixels at 5 m in daylight with wind. Keep this as
+a Forest59 candidate. Check repeated cuts with matched streaming
+timing, the transition around 30 degrees and close wind shadows before
+extending sector use to game content.
+
+### 2026-12-30 · Protect the first two shadow frames after a cut (#3105)
+
+Replaying Q's sector creation and release counts isolated the effect of
+the handoff from the loader's time budget. On the second frame after a
+cut into 16,384 spruces, U differed from a full redraw by over 8/255 in
+at least one channel on 4.53% of pixels. W restores urgent crown updates
+on an explicit camera cut and the next frame. That sample now has zero
+pixels above the threshold at all three forest sizes. A guard based on
+TAA continuity also disabled reuse in fast flight, so W uses the camera
+cut counter. Callers must signal cuts.
+
+On the matched 16,384-spruce flight, changed sun pages per frame went
+from 32.88 in Q to 29.85 in W. On cuts they went from 27.07 to 22.27.
+The previous U timing table below predates this correction. The two
+guarded frames do not guarantee identical lighting later in the shot.
+Check lower sun angles and mixed edits before enabling sector proxies
+outside Forest59.
+
+### 2026-12-30 · Reuse sun shadows during crown sector handoffs (#3105)
+
+The CPU already marked the sector bounds for gradual refresh. A second
+invalidation from the dense GPU crown list made the same pages urgent
+when individual jobs appeared or left. [Crown sectors](../scripts/bench/forest59/README.md#crown-sectors)
+now keep valid pages until their turn. The membership flag travels with
+the history entry. No extra storage for distant trees is needed.
+
+Forest59, RTX 3080, Vulkan 1440p, three interleaved runs per case in an
+exclusive session. The table shows median flight FPS, pooled P95 frame
+intervals in ms and median sampled peak MiB above the idle board.
+A predates the compact BVH lists, Q retains them and U adds the guarded
+handoff. All use the same 40 cm sectors and full wind detail.
+
+| Spruces | Wind FPS A / Q / U | Calm FPS Q / U | Wind flight P95 Q / U | Wind cuts P95 Q / U | MiB Q / U |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,024 | 53.72 / 70.54 / 71.95 | 75.80 / 79.46 | 26.59 / 28.26 | 22.50 / 20.09 | 1881 / 1881 |
+| 4,096 | 48.26 / 62.32 / 63.61 | 67.05 / 69.24 | 27.55 / 27.40 | 26.98 / 23.73 | 1962 / 1962 |
+| 16,384 | 33.91 / 43.15 / 44.35 | 46.52 / 47.44 | 31.48 / 29.92 | 33.86 / 30.93 | 2637 / 2637 |
+
+Wind flight VSM time fell from 6.55 / 7.01 / 8.04 to 6.37 / 6.74 / 7.84 ms.
+Flight FPS improved in all nine wind and nine calm pairs. The small
+forest's wind P95 still needs investigation. The 5 m view of 16,384
+spruces varied from −6.9% to +4.7% in paired FPS. Keep the gain on cuts
+while checking low sun and simultaneous caster edits before release.
+
+
+### 2026-12-30 · Dense sun page lists in Forest59 (#2861)
+
+A moving camera needs new shadow pages even with wind disabled. In the
+16,384-tree flight with [shadow wind LOD C](../scripts/bench/forest59/README.md#wind-lod-study)
+and the larger list, 350.90 of 488.25 active sun pages per frame were
+reused. Of 130.11 static draws, 97.98 had no matching current cache entry.
+There were no sun epoch changes. Of the 32.13 redraws of existing entries,
+13.12 carried the mandatory dirty bit. This includes caster changes and
+retries. On frames that created or released sector data the mean was
+17.65 mandatory redraws versus 1.06 on other frames. This association
+does not isolate sector changes from camera motion.
+
+Above 128 intersecting pages per instance, BVH traversal used to lose
+the sun row mask and cluster evaluation lost the compact page slice.
+Both could scan the entire list repeatedly. Raising the local limit to
+384 costs 1 KiB of extra workgroup memory. The shared global allocation,
+cache rules, resolution, range and overflow fallback are unchanged.
+The pass timer covers the whole dirty traversal. There is no separate
+counter for how often a node takes the fallback.
+
+Forest59 package F on RTX 3080, Vulkan, 2560×1440, fixed sun, no TAA.
+Three interleaved runs per mode in one exclusive session. Median flight
+FPS, mean VSM times, P95 of frame intervals and median peak board memory
+above the pre-run baseline. A uses the original wind, C changes shadow
+cadence only, Q adds the larger list to A and T adds it to C.
+
+| Spruces | FPS A / C / Q / T | VSM ms A → T | Frame P95 ms A → T | Extra peak MiB A / T |
+|---:|---:|---:|---:|---:|
+| 1024 | 53.73 / 54.09 / 71.27 / 71.38 | 11.02 → 6.49 | 47.67 → 26.92 | 1882 / 1882 |
+| 4096 | 47.71 / 48.89 / 62.34 / 61.28 | 11.84 → 7.18 | 48.85 → 29.10 | 1963 / 1963 |
+| 16384 | 33.83 / 33.42 / 43.72 / 44.07 | 14.77 → 8.05 | 60.09 → 30.18 | 2638 / 2638 |
+
+At 16,384 the dirty pass fell from 8.32 to 1.61 ms. The dynamic overlay
+stayed near 0.67 ms. Even with wind off at 1024, flight FPS rose from
+58.58 to 76.79. At rest there was no consistent gain. At 15 m, results
+changed sign between series. Keep the larger list with the existing wind
+by default. C remains a bench option.
+
+A separate trial aligned update phases and deferred recent wind-only
+refreshes. At 16,384 it reduced draws from 130.11 to 126.80 per frame,
+but raised frame P95 from 30.53 to 31.85 ms. Both P95 and P99 increased
+at all sizes. The extra age buffer and scheduling logic were discarded.
+Separate TAA captures compared a calm-to-gust-to-calm cycle and a flight.
+On full frames sampled every 66 ms, less than 0.0028% of pixels exceeded
+8/255 in any RGB channel at a fixed camera (A vs T). In flight at 16,384
+the mean was 0.0114% and the peak was 0.210% near the forest edge.
+This sampling cannot exclude single-frame artifacts.
+Local measurements and capture details are in
+`.bench-out/grove/spruce/vsm51/report.md`.
+
+### 2026-12-30 · Tree and shadow wind detail (#3056, #2861)
+
+Forest59, package F, RTX 3080 at 2560×1440, adaptive 40 cm sectors,
+constant density. Median flight FPS from three runs per mode.
+
+| Spruces | Original | Tree LOD | Sun LOD | Both | Calm |
+|---:|---:|---:|---:|---:|---:|
+| 1024 | 71.37 | 71.92 | 72.25 | 71.39 | 76.46 |
+| 4096 | 63.87 | 64.08 | 64.56 | 63.25 | 71.19 |
+| 16384 | 33.65 | 33.95 | 34.01 | 33.86 | 36.67 |
+
+Use the replacement 16,384 block. Core clocks fell mid-comparison in
+the original block. The repeated block held 1335–1365 MHz under load.
+The two smaller sizes have a slower third round for all modes. Compare
+within a size. Median incremental VRAM stayed within 1 MiB across modes.
+The sun-only variant gained 1.0–1.2% by median FPS. Its mean VSM time at
+16,384 decreased from 15.03 to 14.68 ms. These differences are small
+relative to run variability. Keep the original algorithm as default.
+
+Separate TAA captures compared a calm-to-gust cycle and the flight.
+At 16,384 trees the combined option changed 9.45% of the 30 m crop
+against control on average, with a threshold of 8/255 in any RGB channel.
+The sun option changed 0.0045%. Temporal sampling cannot rule out
+single-frame defects. One sector still shares a single tilt and the
+HLOD restoration backlog survives abrupt cuts. See the [mode definitions](../scripts/bench/forest59/README.md#wind-lod-study).
+Local results are in `.bench-out/grove/spruce/wind49/report.md`.
 
 2026-12-25 — Added two alternative crown forms per spruce age, applied
 after placement. See the [repeatability and game measurements](forest-architecture.md#разнообразие-еловых-крон-у-nw_farm2-25122026).

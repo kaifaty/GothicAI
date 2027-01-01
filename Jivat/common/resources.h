@@ -563,6 +563,9 @@ class Resources final {
     bool                  replaceModelMesh(asset::ModelMesh& mesh, std::unique_ptr<Skeleton>& skeleton,
                                            std::string_view visual, std::string_view meshFile);
     std::unique_ptr<Animation> implLoadAnimation(std::string name);
+    size_t cacheAnimation(const std::string& name, std::unique_ptr<Animation> animation);
+    void probeAnimationMemory(std::string_view stage);
+    size_t animationLibraryBytes=0, peakLibraryBytes=0;
     ProtoMesh*            implDecalMesh(const asset::VisualDecal& decal);
     Tempest::Sound        implLoadSoundBuffer(std::string_view name);
     // Where the sound lies: a file of the content or an entry of the base; neither: there is no such sound

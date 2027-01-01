@@ -35,21 +35,45 @@ def clip_index(data: bytes) -> dict:
     def number() -> int:
         return int.from_bytes(take(4), "little")
 
-    for magic in (b"JSR1", b"SKB1"):
-        if take(number())[:4] != magic:
-            raise ValueError(f"invalid {magic.decode()} block")
-    take(number())
+    def text() -> bytes:
+        size = number()
+        if not 1 <= size <= 4096:
+            raise ValueError("invalid JSK1 text length")
+        return bytes(take(size))
+
+    # SkinRig stores the palette size immediately after its magic. Check each
+    # track against it before indexing the sample range, as CookedGlb does.
+    rig = take(number())
+    if len(rig) < 8 or rig[:4] != b"JSR1":
+        raise ValueError("invalid JSR1 block")
+    palette = int.from_bytes(rig[4:8], "little")
+    if not 1 <= palette <= 255:
+        raise ValueError("invalid JSR1 node count")
+    if take(number())[:4] != b"SKB1":
+        raise ValueError("invalid SKB1 block")
+    text()  # skeleton name
     idle, count = number(), number()
     if idle > 1 or not 1 <= count <= 65535:
         raise ValueError("invalid JSK1 header")
     clips = {}
     for _ in range(count):
         start = cursor
-        name = bytes(take(number())).decode().upper()
+        raw_name = text()
+        name = raw_name.decode().upper()
         frames, fps, nodes = struct.unpack("<IfI", take(12))
-        if not name or name in clips or not frames or not nodes or not 0 < fps < float("inf"):
+        if name in clips or not frames or not 0 < fps < float("inf"):
             raise ValueError(f"invalid JSK1 clip {name}")
-        take(nodes * (4 + frames * 28))
+        if not 1 <= nodes <= palette:
+            raise ValueError(f"invalid JSK1 node count for {name}")
+        previous = -1
+        for _ in range(nodes):
+            node = number()
+            if not previous < node < palette:
+                raise ValueError(f"invalid JSK1 node {node} for {name}")
+            previous = node
+        if idle and (count != 1 or raw_name != b"S_RUN" or frames != 1 or nodes != 1 or previous != 0):
+            raise ValueError("invalid JSK1 synthesized idle clip")
+        take(nodes * frames * 28)
         clips[name] = {"offset": start, **record(payload[start:cursor])}
     if cursor != len(payload):
         raise ValueError("trailing JSK1 data")

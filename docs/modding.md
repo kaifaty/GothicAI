@@ -229,7 +229,7 @@ Limitations: only mods are checked, not a standalone game package or the base ga
 Rules:
 - **`id`**: `^[a-z][a-z0-9_]{0,63}$`. All entities created by the mode must use the prefix `<mod_id>:` (for example, the prefix, `ember_smithing:ember_blade`).  `gothic:` Prefix Reserved Behind Basic Game.
 - `sdk_api` is mandatory for each game, add-on, core package and catalogue entry. The runtime, packer and launcher accept `4.0`, `^4.0`, `4.0.0` and `^4.0.0`. Resolve the entire enabled dependency set before running scripts. Use `JIVAT_MODS_DISABLED` to exclude an unused package. An enabled dependent still requires it.
-- **Deterministic loading order:** topological sorting by `dependencies` (hard dependence) and `load_after` (soft if the mod is installed), with equality - lexicographically `id`. Cycles and active `conflicts` veer away.
+- **Deterministic loading order:** topological sorting by `dependencies` (hard dependence) and `load_after` (soft if the mod is installed), with equality - lexicographically `id`. Cycles and active `conflicts` veer away. The active game counts as an installed package, so a mod may name it in `dependencies` (`base_gothic` for Gothic II). The engine and the launcher are checked on the same cases, [`mod_rules.json`](../Jivat/tests/mod_rules.json).
 - **`dependencies`**: a list of ids, or an object that also names the required version: `"*"` (any), `"1.2.3"` (exactly this one), `"^1.2"` (from 1.2.0 up to the next breaking version; in `0.x` every minor version is a breaking one) or `">=1.2"`. Missing parts are zero and a suffix such as `-beta` is not compared. With a wrong version the engine and the launcher load no mods and name both packages, the required and the installed version.
 - **`state_schema`**: whole `>= 1`. If the save version is smaller than the current one, the engine will call `migrate(from_schema, to_schema, state)` from the `scripts/migrations.luau`.
 - **`scripts`** *(optionally)*: an array of Luau scripts relative paths (e.g, `["scripts/items.luau", "scripts/spells.luau"]`;  `..` paths or absolute deviations). If the field is not specified, the engine sequentially connects the found `scripts/items.luau`, `scripts/spells.luau` and `scripts/main.luau` to one isolated `lua_State` mode.
@@ -537,9 +537,13 @@ A prepared overlay sets `"dependencies":{"sample_game":"1.0.0"}` and lists the m
 
 Install a new archive with the same ID to update. The installer checks the profile, exact game version, references, sizes and digests, writes a new directory and switches `current` atomically. An incompatible game upgrade is refused while dependent packages require the old version. Remove those overlays first and install compatible versions after updating the game. A failed stage leaves the previous pointer intact. Correct the reported resource or free space and retry. To roll back, reinstall a verified previous archive. Old generations remain until package removal so readers can keep using their paths. Export includes only the active generation.
 
+The [shared package reader](../launcher/core/src/gothic_launcher/prepared.py) checks JSK1 clip metadata during packing, verification and installation. Tracks must reference distinct bones in increasing order within the skeleton's palette of 1–255 nodes. A synthesized idle must be a single `S_RUN` frame on node 0. For a clip error, rebuild the model and its embedded tracks together. The [runtime decoder](../Jivat/common/graphics/mesh/cookedglb.cpp) checks the mesh, rig and individual pose values when loading the selected model.
+
 **Limits and checks**
 
 The 512 MiB expanded archive limit still applies. This profile covers one game per installation with its overlays. External animation libraries, AI packs, additional worlds, custom landscape textures and custom material properties are outside this profile. Omit `distribution` to use ordinary SDK packaging for other content. Keep a separate installation for loose packages. Never redistribute original game data or its derivatives.
+
+For the [prepared package release check](../reports/engine/2026-12-31-prepared-resources/README.md#installation), install into an empty directory on a machine without the source tree. Check both the material and the clip length after changing overlay order. Reject a damaged update and verify that the active generation still starts. Disable the overlays and repeat the check against the game alone.
 
 To reproduce the test, run `gothic-standalone-game-contract --write-world <new-directory>`, set `GOTHIC_TEST_MEADOW` to its `content/worlds/meadow` and `GOTHIC_CONTENT_CONVERT` to the engine converter. Run `pytest scripts/tests/test_gothic_mod.py::test_prepared_packages` and use its installed `mods` in a clean directory with the engine-core files. Run `gothic-modkit-assets-contract --prepared-scene MODS ENGINE_CORE 46 BLUE.TGA`. Install `mod_a_last.gmod` and expect `31 RED.TGA`. Disable both overlays and expect `16 CLOTH.TGA`. The contract loads the player in a headless game session, calls Luau and checks the actual GPU texture in a second resource session.
 
@@ -600,6 +604,8 @@ Any author or community can keep their page in a separate repository: compile a 
 ---
 
 ## Plan and log
+
+- #3298 checks JSK1 track bindings and synthesized idle metadata before [activating an update](#prepared-game-and-mod-packages).
 
 - #3308 added prepared game and overlay packages, clip offsets and atomic generation selection. See [the workflow](#prepared-game-and-mod-packages).
 
@@ -664,6 +670,7 @@ checks resolved spawns against the raw lists.
   - `M8f`: updated `sdkschema.h` + exported `sdk/v4/{gothic_sdk.d.luau,api.md}`, updated `sdk/v4/llms.txt` and `sdk/v4/schemas/` (51 schemas), showcased M8 features in `mods/examples/ashvale_demo/`, and updated docs/registries.
 - **2026-12-15 — Worktree freshness.** Handle divergent branches in both helpers, fail on fetch errors and keep navigation benchmarks pinned to their recorded revision.
 - **2026-12-26 — Updates of dependent mods ([#2291](https://github.com/kaifaty/GothicAI/issues/2291)).** The versions in `dependencies` were read and dropped, now they are checked. Since the component saves any change of a script rejected the slot before `migrations.luau` could run, so no update of a mod could keep a save. A package that raises `state_schema` within its major version and ships a migration is now let through, everything else stays as strict as before. A failed migration stops the load instead of leaving a warning in the log. Added `make-save`, `check-upgrade` and `mods/upgrade_example/`. Not run in the game.
+- **2026-12-31 — Shared cases for mod versions and load order ([#2896](https://github.com/kaifaty/GothicAI/issues/2896)).** The engine and the launcher repeat these rules in C++ and Python, now both read `mod_rules.json`. The launcher no longer calls the active game a missing dependency and refuses three rare sets that the engine refuses. A common Rust library was [declined](../reports/infra/2026-12-31-mod-rules/README.md).
 
 - #2600 added the [standalone application](#running-without-the-rpg-library) and separated its slots from those of the full RPG application.
 - #2601 added [Beacon Relay](#beacon-relay) and text HUD support for standalone games.

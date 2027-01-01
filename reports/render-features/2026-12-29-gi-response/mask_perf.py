@@ -6,7 +6,7 @@ from pathlib import Path
 from perf_report import percentile, samples_from_profile
 
 
-def measure(name):
+def segments(name):
     folder = Path(name)
     events = [json.loads(s) for s in (folder/'events.jsonl').read_text(encoding='utf-8').splitlines() if s]
     ends = [e for e in events if e.get('kind') == 'route_end']
@@ -17,12 +17,17 @@ def measure(name):
     samples, warnings = samples_from_profile(folder/'frameprofile.csv')
     if warnings or {s[0] for s in samples} != set('entry interior relight market forest turn fast'.split()):
         raise ValueError((warnings, list(samples)))
-    result = {}
     for (view, _), frames in samples.items():
         valid = [f for f in frames if f['gpu_ms'] and 'GI-Integrate' in f['gpu_passes']
                  and 'GI-Ambient-Half' in f['gpu_passes']]
         if len(valid) < .95*len(frames) or not valid:
             raise ValueError((view, len(valid), len(frames)))
+        yield view, frames, valid
+
+
+def summarize(segments):
+    result = {}
+    for view, frames, valid in segments:
         times = {'frame': [f['frame_ms'] for f in frames], 'gpu': [f['gpu_ms'] for f in valid]}
         for k in ('SSAO', 'SSAO-blur', 'SSAO-depth', 'Async-wait', 'GI-Integrate', 'GI-Ambient-Half'):
             times[k] = [f['gpu_passes'][k] for f in valid if k in f['gpu_passes']]
@@ -31,6 +36,10 @@ def measure(name):
                 for p in (50, 95):
                     result[view, metric, p] = percentile(values, p/100)
     return result
+
+
+def measure(name):
+    return summarize(segments(name))
 
 
 if __name__ == '__main__':

@@ -699,6 +699,8 @@ class Renderer final {
       Tempest::StorageBuffer    cacheTags;
       Tempest::StorageBuffer    crownHistory;
       uint32_t                  crownCount = 0;
+      uint32_t                  crownViewCuts = 0;
+      bool                      previousViewCut = false;
       Tempest::StorageBuffer    cacheAlloc;
       Tempest::StorageBuffer    cacheAllocZero;
       Tempest::Vec3             nearEye;
@@ -819,6 +821,7 @@ class Renderer final {
     Tempest::CommandBuffer    asyncComputeCmd[ResourceTypes::MaxFramesInFlight];
 
     Shaders&                  shaders = Shaders::inst(false);
+    bool                      lightingWarmupStarted = false;
     BloodDecals               blood;
     WorldDecals               worldDecals;
   };

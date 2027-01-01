@@ -17,6 +17,7 @@ const uint VSM_LATE_TURNS   = 16u;     // frames a late page may wait. VsmCache:
 const float VSM_DEPTH_STEPS = 256.0;   // the sun's depth range snaps by 1/256 of itself. VsmSunGrid::DepthSnapCm
 const uint VsmSkinnedCrown = 1u << 14u;
 const uint VsmRestedCrown  = 1u << 15u;
+const uint VsmDistantCrown = 1u << 24u; // GpuInstance.flags, after the sector bits (16..23)
 // The static pages of the finest mips refreshed in one frame, halved after each frame that did not fit
 const int  VSM_NEAR_MIPS   = 2;
 const uint VSM_NEAR_PAGES  = 256u;

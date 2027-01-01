@@ -268,8 +268,7 @@ std::string_view ModGameRules::symbolName(size_t id) {
   return {};
   }
 
-ScriptFn ModGameRules::findFunction(std::string_view name) {
-  HotPath::slow("GameRules::findFunction");
+ScriptFn ModGameRules::resolveFunctionNoSlow(std::string_view name) const {
   if(ScriptFn fn = routineTable.findPhaseFunction(name); fn.isValid())
     return fn;
   if(storyProgramRunner && storyProgramRunner->isLoaded()) {
@@ -281,6 +280,37 @@ ScriptFn ModGameRules::findFunction(std::string_view name) {
   if(ScriptFn fn = RpgPerceptionRuntime::findFunction(name); fn.isValid())
     return fn;
   return {};
+  }
+
+void ModGameRules::rebuildPerceptionFnCache() const {
+  HotPath::Event ev;
+  for(size_t i = 0; i < cachedPerceptionFns.size(); ++i) {
+    const auto pfn = static_cast<RpgPerceptionRuntime::PerceptionFn>(i);
+    ScriptFn fn = resolveFunctionNoSlow(RpgPerceptionRuntime::functionName(pfn));
+    if(!fn.isValid())
+      fn = ScriptFn(RpgPerceptionRuntime::PerceptionFnIdBase + i);
+    cachedPerceptionFns[i] = fn;
+    }
+  cachedPerceptionCatalogRev = (storyProgramRunner && storyProgramRunner->isLoaded())
+      ? storyProgramRunner->catalogRevision()
+      : 0u;
+  cachedPerceptionRoutineRev = routineTable.revision();
+  cachedPerceptionFnsValid = true;
+  }
+
+const RpgPerceptionRuntime::PerceptionFnTable& ModGameRules::perceptionFnTable() const {
+  const uint64_t rev = (storyProgramRunner && storyProgramRunner->isLoaded())
+      ? storyProgramRunner->catalogRevision()
+      : 0u;
+  if(!cachedPerceptionFnsValid || cachedPerceptionCatalogRev != rev ||
+     cachedPerceptionRoutineRev != routineTable.revision())
+    rebuildPerceptionFnCache();
+  return cachedPerceptionFns;
+  }
+
+ScriptFn ModGameRules::findFunction(std::string_view name) {
+  HotPath::slow("GameRules::findFunction");
+  return resolveFunctionNoSlow(name);
   }
 
 int32_t ModGameRules::intSymbol(std::string_view name, int32_t fallback) {

@@ -431,6 +431,126 @@ def test_local_wrapper_parent_death_cancels_own_job(env, tmp_path):
                 gq_cli(env, "cancel", "--force", job["id"])
 
 
+DESKTOP_CLIENT = r"""
+import ctypes, json, os, sys
+from ctypes import wintypes
+sys.path.insert(0, sys.argv[1])
+import gq, winproc
+os.environ.update(json.loads(open(sys.argv[2], encoding="utf-8").read()))
+gq.RECONCILE_INTERVAL = 0
+pid = int(sys.argv[3])
+handle = winproc._k32.OpenProcess(winproc.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+refused = not handle and ctypes.get_last_error() == winproc.ERROR_ACCESS_DENIED
+queue = gq.Queue()
+queue.reconcile()
+print(json.dumps({"refused": refused, "token": winproc.process_creation_token(pid)}), flush=True)
+"""
+
+
+def desktop_client(tmp_path, env, pid):
+    """Reconcile the queue as a client on the desktop: another logon without the administrators' rights."""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    class SidAndAttributes(ctypes.Structure):
+        _fields_ = [("sid", ctypes.c_void_p), ("attributes", wintypes.DWORD)]
+
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    own, limited = wintypes.HANDLE(), wintypes.HANDLE()
+    assert advapi.OpenProcessToken(wintypes.HANDLE(kernel.GetCurrentProcess()), 0xF01FF, ctypes.byref(own))
+    size = wintypes.DWORD()
+    advapi.GetTokenInformation(own, 2, None, 0, ctypes.byref(size))  # TokenGroups
+    buffer = ctypes.create_string_buffer(size.value)
+    assert advapi.GetTokenInformation(own, 2, buffer, size, ctypes.byref(size))
+    count = wintypes.DWORD.from_buffer(buffer).value
+    groups = (SidAndAttributes * count).from_buffer(buffer, ctypes.sizeof(ctypes.c_void_p))
+    logon = [SidAndAttributes(g.sid, 0) for g in groups if g.attributes & 0xC0000000 == 0xC0000000]
+    # LUA_TOKEN drops the administrators, the disabled SID the access of the same logon
+    assert advapi.CreateRestrictedToken(own, 4, len(logon), (SidAndAttributes * len(logon))(*logon),
+                                        0, None, 0, None, ctypes.byref(limited))
+
+    script = script_file(tmp_path, "desktop_client.py", DESKTOP_CLIENT)
+    variables = tmp_path / "desktop_env.json"
+    variables.write_text(json.dumps({k: v for k, v in env.items() if k.startswith(("GQ_", "GOTHIC_"))}
+                                    | {"USERPROFILE": str(tmp_path), "GQ_OWNER": "desktop"}), encoding="utf-8")
+    output = tmp_path / "desktop_client.out"
+    with output.open("wb") as stream:
+        handle = msvcrt.get_osfhandle(stream.fileno())
+        os.set_handle_inheritable(handle, True)
+        startup = (ctypes.c_byte * 104)()  # STARTUPINFOW, 64 bit
+        ctypes.c_uint32.from_buffer(startup, 0).value = 104
+        ctypes.c_uint32.from_buffer(startup, 60).value = 0x100  # STARTF_USESTDHANDLES
+        ctypes.c_uint64.from_buffer(startup, 88).value = handle
+        ctypes.c_uint64.from_buffer(startup, 96).value = handle
+        info = (ctypes.c_byte * 24)()  # PROCESS_INFORMATION
+        command = ctypes.create_unicode_buffer(subprocess.list2cmdline(
+            [sys.executable, str(script), str(ROOT / "scripts"), str(variables), str(pid)]))
+        # DETACHED_PROCESS: a restricted token may not attach to the console of this logon
+        assert advapi.CreateProcessAsUserW(limited, None, command, None, None, True, 0x8, None, None,
+                                           startup, info), ctypes.get_last_error()
+        process, thread = (ctypes.c_uint64.from_buffer(info, offset).value for offset in (0, 8))
+        done = kernel.WaitForSingleObject(process, 30000)
+        kernel.CloseHandle(process)
+        kernel.CloseHandle(thread)
+    kernel.CloseHandle(limited)
+    kernel.CloseHandle(own)
+    text = output.read_text(encoding="utf-8", errors="replace")
+    assert done == 0 and text.strip(), text
+    return json.loads(text.strip().splitlines()[-1])
+
+
+def test_client_without_rights_leaves_jobs_of_live_clients_alone(env, tmp_path):
+    import ctypes
+    if not ctypes.windll.shell32.IsUserAnAdmin():
+        pytest.skip("needs an elevated session, as over SSH")
+    script = script_file(tmp_path, "job.py", JOB_SCRIPT)
+    marker = tmp_path / "active.marker"
+    display = ("--display", "--display-exclusive")
+    clients = []
+
+    def run(name, path):
+        clients.append(subprocess.Popen(
+            [sys.executable, str(GQ), "run", "--class", "quick", "--threads", "1", "--mem", "1G",
+             "--max", "60", "--name", name, *display, "--", sys.executable, str(script), str(path), "60"],
+            env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        return clients[-1]
+
+    def named(name):
+        return next((j for j in read_state(tmp_path / "queue") if j["name"] == name), None)
+
+    try:
+        active = run("active", marker)
+        wait_for(marker.exists, message="active job start")
+        run("waiting", tmp_path / "waiting.marker")
+        wait_for(lambda: named("waiting"), message="waiting job")
+        seen = desktop_client(tmp_path, env, named("active")["waiter"]["pid"])
+        assert seen["refused"], "the client must not be allowed to open the owner's process"
+        assert seen["token"] == named("active")["waiter"]["start"]
+        assert named("active")["status"] == "running" and not named("active").get("cancel_reason")
+        assert named("waiting")["status"] == "queued"
+        # an owner that is really gone still loses its job
+        active.kill()
+        active.wait(timeout=10)
+        desktop_client(tmp_path, env, os.getpid())
+        final = wait_for(lambda: named("active")["status"] == "cancelled" and named("active"),
+                         message="cancel after the owner's death")
+        assert final["code"] == 143 and final["cancel_by"]["why"] == "client gone"
+        record = next(r for r in read_journal(tmp_path / "queue")
+                      if r["event"] == "finished" and r["id"] == final["id"])
+        assert record["cancel_by"] == final["cancel_by"]
+    finally:
+        for client in clients:
+            if client.poll() is None:
+                client.kill()
+            client.wait(timeout=10)
+            client.stdin.close()
+
+
 def test_spawn_suspended_assign_failure_runs_no_code_and_leaks_no_process(tmp_path, monkeypatch):
     script = script_file(tmp_path, "marker.py", (
         "import pathlib, sys\n"

@@ -74,7 +74,7 @@ struct SceneDesc {
   vec4  foliageFrontK;    // xy: their turns per cm of z; z: the wind's scale; w: 1 when the front runs
   // a tree's wind fades with the distance (foliageTreeFade, materials/foliage_tree.glsl): x the pixels of the main
   // view a unit of the tangent is, in every view; 0 without the fade
-  vec4  foliageFade;
+  vec4  foliageFade; // y: Forest59 wind LOD bits, zw: previous gust scale and enable
   // grass (grass/grass_common.glsl): x full density to here, cm; y the blades go into the ground from here; z the
   // ring's radius; w 1 with blades, 0.5 the ground's mark alone, 0 off
   vec4  grassRing;
@@ -160,14 +160,37 @@ const uint GpuWindTag   = 0x40000000u;
 const uint GpuWindMask  = 0xC0000000u;
 const uint GpuWindValue = 0x00FFFFFFu;
 
-void applyWorldWind(inout mat4x3 mat, uint deformPtr, uint deformCount, vec4 w) {
+#include "materials/foliage_wind.glsl"
+
+// SceneDesc precedes the per-stage uniform binding.
+#define treeWindLodFlags() uint(scene.foliageFade.y)
+#define applyWorldWind(m,p,n,w) applyInstanceWind(m,p,n,w,treeWindLodFlags(),scene.foliageFront.xy,scene.foliageFrontK,scene.foliageWind)
+#define applyPreviousWorldWind(m,p,n,w) applyInstanceWind(m,p,n,w,treeWindLodFlags(),scene.foliageFront.zw,vec4(scene.foliageFrontK.xy,scene.foliageFade.zw),scene.foliageWindPrev)
+
+void applyInstanceWind(inout mat4x3 mat, uint deformPtr, uint deformCount, vec4 w,
+                       uint lod, vec2 phase, vec4 front, vec4 wind) {
   if(deformCount==0u && (deformPtr & GpuWindMask)==GpuWindTag && w.w>0.5) {
     const float magnitude = float(deformPtr & GpuWindValue) * (0.1 / float(GpuWindValue));
+    if((lod & 1u)!=0u && (deformPtr & (1u<<24u))!=0u) {
+      // The rig and its distant proxy sample the same front. Keep the
+      // original shear bound and leave the local ground plane fixed.
+      const float pressure = foliageFrontAt(mat[3].z,phase,front,wind,vec4(0.0)).x;
+      const float lean = magnitude*clamp(pressure,0.0,1.0)*wind.w;
+      mat[1].xz += wind.xy*lean;
+      return;
+      }
     const float shift     = mat[3][0]*w.x + mat[3][2]*w.y;
     const float amount    = magnitude * cos(w.z + shift*0.0001);
     mat[1][0] += w.x * amount;
     mat[1][2] += w.y * amount;
     }
+  }
+
+// Levels 1..128 are reserved for the LOD diagnostic. A higher low byte
+// identifies a complementary pair of voxel masks, leaving the pose intact.
+uint crownVisibilityWord(uint flags, uint level, uint pose) {
+  const uint mask = (flags>>16u)&127u;
+  return (pose<<8u) | (mask!=0u ? 128u+mask : (level&255u));
   }
 
 struct IndirectCmd {

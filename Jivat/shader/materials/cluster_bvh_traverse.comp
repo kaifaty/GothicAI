@@ -26,7 +26,9 @@ const uint STACK_CAP             = 512u;
 const uint STACK_DRAIN_THRESHOLD = 256u;
 const uint LEAF_Q_CAP            = 128u;
 const uint LEAF_Q_FLUSH          = 64u;
-const uint INST_PAGE_CAP         = 128u;
+// Keep the row mask and compact slice when a cut admits up to 512
+// near pages alongside coarser pages. Larger sets use the full list.
+const uint INST_PAGE_CAP         = 640u;
 
 layout(binding = 0, std140) uniform           UboScene        { SceneDesc     scene;            };
 layout(binding = 1, std430) readonly  buffer  Mem             { uint          instanceMem[];    };
@@ -44,6 +46,7 @@ layout(binding = 11, std430) writeonly buffer InstSliceBuf    { uvec2         vs
 layout(binding = 12, std430) writeonly buffer InstPagesBuf    { uint          vsmInstPages[];   };
 #elif defined(HIZ)
 layout(binding = 9)          uniform sampler2D hiZ;
+layout(binding = 10, std430) buffer TreeCells { uint cells[]; };
 #endif
 #include "materials/vis_tree_deform.glsl"
 
@@ -333,7 +336,7 @@ bool childMaySurvive(const BvhChild ch,
     const bool camera = pagedClipsFar(lodBnd) || pagedProjectError(lodBnd, maxParErrCm) * 1.0001 >= push.lodPx;
 #if defined(VSM)
     if((instanceFlags & VsmSkinnedCrown)!=0u) {
-      lodMask = vsmCrownMask(maxParErrCm * 1.0001, (push.flags>>VsmCrownTexels)&3u, camera && !skipOmni);
+      lodMask = vsmCrownMask(maxParErrCm * 1.0001, push.flags, instanceFlags, camera && !skipOmni);
       if(lodMask==0u)
         return false;
       } else
@@ -387,7 +390,8 @@ bool loadInstanceState(const PagedInstance inst,
      (bucket[inst.bucketId].flags & BK_CANOPY) != 0u)
     return false;
 #if defined(VSM)
-  if(vsm.header.pageCount == 0u)
+  // Individual crowns remain the sole casters until their retirement.
+  if((inst.flags & (64u<<16u))!=0u || vsm.header.pageCount == 0u)
     return false;
   const uint casterMask = (push.flags >> 12u) & 3u;
   if(casterMask != 0u) {
@@ -492,7 +496,53 @@ void runInstanceOrdered(const uint pagedInstIdx, const bool forceL0, const bool 
   }
 #endif
 
+#if defined(HIZ) && !defined(VSM)
+// Every corner must be covered by the current frame. The previous depth
+// pyramid is not sufficient when the camera crosses an occluding ridge.
+uint treeReject(const uint at) {
+  const vec3 lo = uintBitsToFloat(uvec3(cells[at],cells[at+1u],cells[at+2u]));
+  const vec3 hi = uintBitsToFloat(uvec3(cells[at+4u],cells[at+5u],cells[at+6u]));
+  for(int j=0;j<6;++j) {
+    const vec4 plane = scene.frustrum[j];
+    if(dot(plane,vec4(mix(lo,hi,greaterThan(plane.xyz,vec3(0))),1)) < -1.0)
+      return 1u;
+    }
+  vec2 low = vec2(1), high = vec2(0);
+  float z = 1.0;
+  for(uint j=0u;j<8u;++j) {
+    const vec3 p = mix(lo,hi,notEqual(uvec3(j)&uvec3(1,2,4),uvec3(0)));
+    const vec4 q = scene.viewProject*vec4(p,1);
+    if(!(q.w>push.znear && q.z>0.0) || any(isnan(q)) || any(isinf(q)))
+      return 0u;
+    const vec3 ndc = q.xyz/q.w;
+    const vec2 uv = ndc.xy*0.5+0.5;
+    low = min(low,uv);
+    high = max(high,uv);
+    z = min(z,ndc.z);
+    }
+  const vec2 res = vec2(scene.screenRes);
+  const ivec2 a = ivec2(clamp(low*res-1.0,vec2(0),res-1.0))/scene.hiZTileSize;
+  const ivec2 b = ivec2(clamp(high*res+1.0,vec2(0),res-1.0))/scene.hiZTileSize;
+  if(any(greaterThanEqual(b,textureSize(hiZ,0))))
+    return 0u;
+  const float front = min(packHiZ(z),1.0);
+  for(int y=a.y;y<=b.y;++y)
+    for(int x=a.x;x<=b.x;++x)
+      if(!(front>texelFetch(hiZ,ivec2(x,y),0).x))
+        return 0u;
+  return 2u;
+  }
+#endif
+
 void main() {
+#if defined(HIZ) && !defined(VSM)
+  if(push.pad2==1u) {
+    const uint cell = gl_GlobalInvocationID.x;
+    if(cell<push.pairCap)
+      cells[cell*8u+3u] = treeReject(cell*8u);
+    return;
+    }
+#endif
   const bool forceL0  = !(push.lodHeight > 0.0) || !(abs(push.lodProjection) > 0.0) || !(push.lodPx > 0.0);
   const bool forceTop = !forceL0 && (floatBitsToUint(push.lodPx) == INFINITY_BITS);
 
@@ -515,6 +565,13 @@ void main() {
   if(instSlot >= push.instCount)
     return;
 
+#if defined(HIZ) && !defined(VSM)
+  if(push.pad2==2u) {
+    const uint cell = cells[push.pairCap*8u+push.instOffset+instSlot];
+    if(cell!=0u && cells[(cell-1u)*8u+3u]!=0u)
+      return;
+    }
+#endif
   const uint pagedInstIdx = ownerInstIds[push.instOffset + instSlot];
   const PagedInstance inst = pagedInstances[pagedInstIdx];
   bool hasTransform;

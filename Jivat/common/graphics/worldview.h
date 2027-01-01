@@ -204,6 +204,12 @@ class WorldView {
     MeshObjects::Mesh   addStaticView(const ProtoMesh* visual, bool staticDraw = false,
                                       const Tempest::Matrix4x4* placement = nullptr);
     MeshObjects::Mesh   addStaticView(std::string_view visual);
+    // A paged material can have its own lifetime independently of the rest of the mesh.
+    VisualObjects::Item addPagedPart(const StaticMesh& mesh, uint32_t index, const Tempest::Matrix4x4& at,
+                                     uint32_t capacity, const ClusterPageAsset* sector = nullptr) {
+      const auto& sub = mesh.sub.at(index);
+      return visuals.get(mesh,sub.material,sub.iboOffset,sub.iboLength,true,index,&at,sector,capacity);
+      }
     MeshObjects::Mesh   addDecalView (const asset::VisualDecal& vob);
     LightGroup::Light   addLight     (std::string_view preset, const uint64_t timeOffset);
     LightGroup::Light   addLight     (const asset::LightPreset& preset, const uint64_t timeOffset);
