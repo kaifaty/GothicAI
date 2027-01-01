@@ -114,6 +114,10 @@ def test_gothic3_package(tmp_path):
     def field(key, kind, value):
         return pack("<HHHI", key, kind, 30, len(value)) + value
 
+    creator, placed, item = bytes(range(20)), bytes(range(1, 21)), bytes(range(2, 22))
+    day, night = (placed[:16] + pack("<I", counter) for counter in (7, 8))
+    pair = pack("<BI", 1, 2)
+    routine = field(27, 19, pack("<H", 31))
     sleep = field(32, 24, bytes(range(4, 24)))
 
     def components(template, alternate=False):
@@ -136,21 +140,21 @@ def test_gothic3_package(tmp_path):
         result = pack("<I", len(records))
         for name, fields in records:
             if name == 20:
-                # The template-local proxy cannot resolve a world placement.
-                block = subclass(name, fields, sleep, field(21, 22, pack("<HB20s", 1, 1, creator)))
+                # Only night matches by name in the reversed list. The local
+                # proxy and the day entry cannot supply a world start point.
+                block = subclass(name, fields, sleep, field(21, 22, pack("<HB20s", 1, 1, item)), routine,
+                                 field(28, 29, pair + pack("<HH", 31, 30)), field(26, 25, pair + night + placed))
             else:
                 block = subclass(name, fields)
             result += pack("<HIH", 1, len(block), name) if template else bytes(2)
             result += block + pack("<I", 0xDEADC0DE)
         return result
 
-    creator, placed = bytes(range(20)), bytes(range(1, 21))
     identity = pack("<16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
     pose = pack("<16f", 0, 0, 2, 0, 0, 2, 0, 0, -2, 0, 0, 0, 5, 6, 7, 1)
     end = pack("<ii", -1, -1)
     ref = pack("<HH20s5xB12x", 62, 0, creator, 1) + identity * 2 + bytes(93) + components(True)
     template = genome(pack("<8sHHBII", b"GENOMETP", 62, 1, 0, 4 + len(ref) + len(end), 1) + ref + end)
-    item = bytes(range(2, 22))
     model = subclass(16, b"", pack("<HHHIH", 17, 19, 30, 2, 18))
     blade = pack("<HH20s5xB10xH", 62, 0, item, 1, 14) + identity * 2 + bytes(93)
     blade += pack("<I", 2)
@@ -250,13 +254,14 @@ def test_gothic3_package(tmp_path):
     archive("_compiledImage.pak", {"steel.ximg": b"synthetic", "empty.ini": b""})
     # The second routine is active. Both list IDs differ from its exact start
     # point only in the counter. Neither can replace the original ID.
-    changed = placed[:16] + pack("<I", 7)
-    pair = pack("<BI", 1, 2)
-    navigation = subclass(20, b"", field(21, 22, pack("<HB20s", 1, 1, placed)), field(27, 19, pack("<H", 31)),
-                          field(28, 29, pair + pack("<HH", 30, 31)), field(26, 25, pair + changed * 2),
+    navigation = subclass(20, b"", field(21, 22, pack("<HB20s", 1, 1, placed)), routine,
+                          field(28, 29, pair + pack("<HH", 30, 31)), field(26, 25, pair + day + night),
                           field(33, 25, pair + bytes(20) + pack("<16xI", 1)), sleep)
-    visitor = pack("<HI??HB84xH2x20s6xB10xH", 83, 1, False, False, 35, 0, 83, bytes(range(3, 23)), 1, 23)
-    visitor += identity * 2 + bytes(123) + pack("<I2x", 1) + navigation + pack("<I", 0xDEADC0DE) + end
+    visitor = pack("<HI??HB20s84xH2x20s6xB10xH", 83, 1, True, True, 35, 1, creator, 83, bytes(range(3, 23)), 1, 23)
+    visitor += identity * 2 + bytes(123) + pack("<I", 2)
+    for block in (subclass(8), navigation):
+        visitor += bytes(2) + block + pack("<I", 0xDEADC0DE)
+    visitor += end
 
     def legacy_table(body):
         table = pack("<HBI", 1, 1, len(strings)) + b"".join(map(entry, strings))
@@ -313,7 +318,10 @@ def test_gothic3_package(tmp_path):
     assert report["cross_world_links"] == 2
     assert report["routine_points"] == dict(
         placement=dict(exact=1, start_counter_mismatch=1, counter_mismatch=1, also_in_template=1, absent=1),
-        template=dict(absent=1), distinct_missing_ids=3, top_three_occurrences=5)
+        template=dict(exact=1, counter_mismatch=1, absent=1), distinct_missing_ids=4, top_three_occurrences=5,
+        npc_templates=dict(owners=dict(direct=1), resolved=dict(missing_point=1),
+                           unresolved=dict(same=2, counter_mismatch=1, missing_point=1),
+                           top_three=dict(same=2, missing_point=1)))
     assert report["unresolved_by_relation"]["gCNavigation_PS.WorkingPoints[1]"] == 1
     assert report["fingerprint"] == json.loads((tmp_path / "repeat/coverage.json").read_bytes())["fingerprint"]
     # Missing Info identity and a truncated parent list must survive as losses.
@@ -327,6 +335,18 @@ def test_gothic3_package(tmp_path):
     catalog("audit", "Data", "audit", *options, code=1)
     catalog("audit", "Data", "gothic2", *options, code=1)
     assert (other_game / "steel.ximg").read_bytes() == b"foreign"
+
+    # A duplicate target of the template-local proxy cannot create a world point.
+    archive("Templates.p00", {"Items/duplicate.tple": weapon})
+    catalog("audit", "Data", "local-proxy", *options, code=2)
+    proxy = json.loads((tmp_path / "local-proxy/coverage.json").read_bytes())
+    assert proxy["routine_points"] == report["routine_points"]
+    archive("Templates.p00", {"NPC/duplicate.tple": template})
+    catalog("audit", "Data", "ambiguous", *options, code=2)
+    duplicate = json.loads((tmp_path / "ambiguous/coverage.json").read_bytes())["routine_points"]["npc_templates"]
+    assert duplicate["owners"] == dict(duplicate=1)
+    assert duplicate["unresolved"] == dict(unavailable=4)
+    archive("Templates.p00", {})
 
     archive("_compiledImage.pak", {"other.ximg": b"unrelated"})
     catalog("audit", "Data", "missing-image", *options, code=2)

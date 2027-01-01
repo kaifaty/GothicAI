@@ -608,6 +608,30 @@ target, even when comparing just the core. The set of 42864 unresolved
 navigation references was unchanged. This check covers the world graph.
 The original installation totals above also include media and story content.
 
+### NPC template comparison
+
+The [routine point audit](../sdk/content/mapping.md#routine-points) found
+7581 NPC placements with point references. Of these, 7579 had a unique
+direct creator. Duplicate template IDs prevented comparison for two NPCs.
+The earlier role-only search found 34118 unresolved references in some
+template. Requiring the NPC's own creator, the same routine name, role and
+start or list position type gave the following breakdown.
+
+| Comparison with the NPC's template | Unresolved NPC references |
+|---|---:|
+| Identical full ID | 31735 |
+| Same core with a different counter | 2369 |
+| Different core | 1240 |
+| No matching routine | 166 |
+| Creator unavailable | 12 |
+| Total | 35522 |
+
+For the three most frequent missing IDs, 31307 of 31315 NPC references
+matched exactly. Only three of the 10335 resolved NPC references matched
+their template exactly. This pattern is consistent with copied defaults.
+It supplies no replacement targets. All 42864 unresolved navigation
+references remain in the report, including template and zone links.
+
 ## Component archives
 
 `content-convert prepare <base>` validates each world's catalogue and prepares
