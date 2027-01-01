@@ -126,7 +126,7 @@ class Catalog:
             CREATE TABLE losses(source TEXT, reason TEXT, category TEXT, missing INTEGER);
             CREATE TABLE payloads(path TEXT PRIMARY KEY, offset INTEGER, stored INTEGER,
                                   size INTEGER, compression INTEGER, digest TEXT);
-            CREATE TABLE profile(version TEXT, language TEXT, balance INTEGER);
+            CREATE TABLE profile(version TEXT, language TEXT, balance INTEGER, reference INTEGER);
         """)
 
     def loss(self, source, reason, category=None, count=1):
@@ -295,7 +295,67 @@ def digest(path):
     return result.hexdigest()
 
 
-ASSETS = {"catalog.sqlite": "genome.catalog.v1", "payloads.bin": "genome.members.v1"}
+REFERENCE_VERSION = "1.75.14"
+# Active, language-independent archives of the full international Community Patch.
+REFERENCE_ARCHIVES = {
+    "_compiledanimation.pak": "3f08357946fdd9932b5bf99aa8ef7ade9a4f24e030356f1415a4a297a1019281",
+    "_compiledimage.pak": "73ec30209f6dda901986257f0bcb8bec61259cb0e4c05b2a0460bcc9d2db4d8a",
+    "_compiledmaterial.pak": "fed8e05a07ef06b9d3dd9e061b168fa363ac4b90f7643e29c8042fd76f2ec615",
+    "_compiledmesh.p00": "6e9ca3de41a1c866194d7bfbed6dd17b4ecaaea0a1404d924e8c31115d8ca9f2",
+    "_compiledmesh.pak": "057f969522acc0863052eb0f0c832e53e626329af10339352026f0b02bb106fa",
+    "_compiledphysic.pak": "1a33e89fdb5bc9f80df5f14448b72699c4d49df1a2f5253abccbdc28746de6c8",
+    "_intern.pak": "6acd54ca7af6040aa282b542c6390ab42efbb5829335817efc3aa9aeef8a44bd",
+    "gui.pak": "183d27234f9910a96f0078f9fcffbd453c8d05e2c91ed405bfcf590d0167005e",
+    "infos.pak": "50dafdaca9a6bd78c5fffcb193577c2275ceb99e22d1023a2efabb7a485a0dde",
+    "library.pak": "2a56f90a9c4c0d86aacd520dc6a4241301f94a4ca08e6916851d5cf57dfa46c7",
+    "lightmaps.pak": "76f8bcbe530ee87979bb40c96be34f457f54749c30e643e24da726d62e742305",
+    "materials.pak": "196ccc8e27b541791802a9a6df11e1ca23d3c8096b1113af0eb6a07d5894c988",
+    "music.p00": "4ebb91d2e2e64c0e0b9202d851ae8fb04f9b173d24d6573335054cdc402c0391",
+    "music.pak": "10135b1e639f7c1f34d763f08355050833a72cb724656a0318a9a432ac31fca4",
+    "projects_compiled.p00": "232fdc71107dbc9c52c0cfe9001e0ec2ad3e08d5998a94c203593d42c2bed751",
+    "projects_compiled.pak": "8fe5e3f5810f3648e527fe275a5ff45089b8fa91e1a90ed4b019fa97fffd2307",
+    "quests.pak": "118e0fee68afff604263e16fed5d944d59a83afeb74cbac32e35ef4975799f0e",
+    "sound.pak": "c4f8528b8c5e585a5a341c813e42a82dd95d55fffb46745eca2948a0b8e38ebe",
+    "speedtrees.pak": "2e5d44b317a8828d671487c1e82781808fc1e75abffde6373ddf4b6fffa229f5",
+    "strings.pak": "e4047ea8cc865701c78001411a8af2f16b7af05131763e577312a6b3b45f65dd",
+    "templates.pak": "06d6cbce8ca5b363e12ed597dd4dd93131712f02ce6e46cbaf9f13dc46406034",
+    "workspace.pak": "c06798a532ed0742c19f6ba7a2bf361e84ac86f2473c4f16d227d40a0ec999dd",
+}
+
+
+def check_source(data, version, balance):
+    """Use the verified edition by default. Keep named comparison inputs distinct."""
+    if not version.strip() or version != version.strip():
+        raise ValueError("Expected a source edition")
+    if version != REFERENCE_VERSION:
+        return False
+    files = {}
+    for path in data.rglob("*"):
+        if path.is_dir() and not path.is_symlink():
+            continue
+        name = path.name.lower()
+        suffix = path.suffix.lower()
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Expected regular Community Patch files: {name}")
+        if suffix == ".bik":
+            continue
+        if path.parent != data:
+            raise ValueError(f"Unexpected loose file for Community Patch {REFERENCE_VERSION}: {name}")
+        if suffix == ".cpt" or re.fullmatch(r"speech_[a-z_]+\.(pak|p00)", name):
+            continue
+        if name not in REFERENCE_ARCHIVES:
+            raise ValueError(f"Unexpected file for Community Patch {REFERENCE_VERSION}: {name}")
+        if name in files:
+            raise ValueError(f"Ambiguous source archive {name}")
+        files[name] = path
+    for name, checksum in REFERENCE_ARCHIVES.items():
+        path = files.get(name)
+        if not path or digest(path) != checksum:
+            raise ValueError(f"Expected Community Patch {REFERENCE_VERSION} archive {name}")
+    return not balance
+
+
+ASSETS = {"catalog.sqlite": "genome.catalog.v2", "payloads.bin": "genome.members.v1"}
 
 
 def manifest(root):
@@ -513,23 +573,26 @@ def reread(output, validate):
         missing = dict(db.execute("""SELECT l.relation,count(*) FROM links l LEFT JOIN records t
             ON t.category=l.target AND t.key=l.destination WHERE t.key IS NULL GROUP BY l.relation"""))
         total, = db.execute("SELECT count(*) FROM losses").fetchone()
-        version, language, balance = db.execute("SELECT * FROM profile").fetchone()
+        version, language, balance, reference = db.execute(
+            "SELECT version,language,balance,reference FROM profile").fetchone()
         # A file inventory alone cannot certify semantic conversion. Keep the
         # evidence below the report, never at the root of a loadable base.
         return dict(status="incomplete", fingerprint=digest(root / "manifest.json"),
                     game="gothic3", version=version, language=language, balance=bool(balance),
+                    reference=bool(reference),
                     categories=counts, cross_world_links=cross, routine_points=routine_points(db, sources),
                     unresolved=sum(missing.values()), unresolved_by_relation=missing, losses=total)
 
 
 def audit(data, output, version, language, balance, validate):
-    if not data.is_dir() or not version.strip() or not language.strip():
+    if not data.is_dir() or not language.strip():
         raise ValueError("Expected a Data directory, edition and language")
+    reference = check_source(data, version, balance)
     root = output / "evidence"
     root.mkdir()
     with closing(sqlite3.connect(root / "catalog.sqlite")) as db:
         catalog = Catalog(db)
-        db.execute("INSERT INTO profile VALUES(?,?,?)", (version, language, balance))
+        db.execute("INSERT INTO profile VALUES(?,?,?,?)", (version, language, balance, reference))
         files = discover(data, balance, catalog.loss)
         if not any(path.endswith((".tple", ".lrentdat", ".node")) for path in files):
             raise ValueError("No Genome world or template members in Data")

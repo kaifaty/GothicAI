@@ -66,13 +66,13 @@ On a clean worker with only the package and matching offline tools, verify diges
 
 The [audit command](../../docs/asset-migration-converter.md#gothic-iii-coverage-audit)
 writes optional extension `gothic3:audit` version 1 under `evidence/`.
-The SDK binds two resources by SHA-256. The index uses `genome.catalog.v1`
+The SDK binds two resources by SHA-256. The index uses `genome.catalog.v2`
 (SQLite) and the data file uses `genome.members.v1` (concatenated member bytes).
 The index has no references to other games' catalogues.
 
 | Table | Meaning |
 |---|---|
-| profile | Supplied version, language and archive balance choice |
+| profile | Source version, language, balance choice and verified reference status |
 | records | Category and key identify one record within this Gothic III catalogue. Source is a lowercase virtual path. JSON fields retain the original spelling, ordered source data or entity byte span where applicable. |
 | payloads | Virtual path, byte offset, stored and decoded byte counts, compression (0 raw, 2 zlib) and decoded SHA-256. Use the span on the decoded member. |
 | links | Source category and key, relation, destination category and key. Missing or ambiguous targets stay visible. Match full 20-byte identities. |

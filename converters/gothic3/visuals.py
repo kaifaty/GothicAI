@@ -87,10 +87,14 @@ def _part(data):
     return material
 
 
+def material_payload(raw):
+    return _resource(raw, "eCResourceShaderMaterial_PS")
+
+
 def _textures(raw):
     # Nested properties use either inline strings or indices into the wrapper.
     # Match the name and type together to exclude unrelated string literals.
-    data = _resource(raw, "eCResourceShaderMaterial_PS")
+    data = material_payload(raw)
     if data.table is None:
         marker = b"\x0d\0ImageFilePath\x15\0bCImageResourceString"
     else:
