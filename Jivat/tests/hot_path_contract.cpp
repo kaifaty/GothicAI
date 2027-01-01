@@ -1412,28 +1412,28 @@ void testStoryProgramCatalogIndexParityAndPerf(modkit::ModGameRules& rules) {
         return nm;
     return {};
     };
-  auto legacySymbolKind = [&](std::string_view name) -> std::optional<modkit::StorySymbolKind> {
+  auto legacySymbolKind = [&](std::string_view name) -> std::optional<StorySymbolKind> {
     if(NativeBaseCatalog::findIdentity(legacyCatalog.identities.npcs, name) != nullptr)
-      return modkit::StorySymbolKind::Npc;
+      return StorySymbolKind::Npc;
     if(NativeBaseCatalog::findIdentity(legacyCatalog.identities.items, name) != nullptr)
-      return modkit::StorySymbolKind::Item;
+      return StorySymbolKind::Item;
     if(NativeBaseCatalog::findIdentity(legacyCatalog.identities.dialogs, name) != nullptr)
-      return modkit::StorySymbolKind::Info;
+      return StorySymbolKind::Info;
     if(const auto* e = runner.ownSymbols().find(name))
-      return e->kind == OwnSymbols::Kind::Int ? modkit::StorySymbolKind::Variable : modkit::StorySymbolKind::Npc;
+      return e->kind == OwnSymbols::Kind::Int ? StorySymbolKind::Variable : StorySymbolKind::Npc;
     if(const auto id = runner.runtimeState().id(name)) {
       const auto row = std::ranges::lower_bound(legacyCatalog.initialState, *id, {}, &NativeBaseCatalog::InitialRow::id);
       if(row != legacyCatalog.initialState.end() && row->id == *id) {
         if(const auto* alias = std::get_if<NativeBaseCatalog::Alias>(&row->value))
-          return *alias == NativeBaseCatalog::Alias::Npc ? modkit::StorySymbolKind::Npc : modkit::StorySymbolKind::Item;
+          return *alias == NativeBaseCatalog::Alias::Npc ? StorySymbolKind::Npc : StorySymbolKind::Item;
         }
-      return modkit::StorySymbolKind::Variable;
+      return StorySymbolKind::Variable;
       }
     if(NativeBaseCatalog::findConstant(legacyCatalog, name) != nullptr ||
        legacyPrepared.integers.contains(name) || legacyPrepared.strings.contains(name))
-      return modkit::StorySymbolKind::Constant;
+      return StorySymbolKind::Constant;
     if(runner.externals().contains(toUpperStd(name)) || legacyScriptFnId(name).has_value())
-      return modkit::StorySymbolKind::Function;
+      return StorySymbolKind::Function;
     return std::nullopt;
     };
   auto legacyRoutineVariants = [&](int32_t npcId) -> std::vector<std::string_view> {
@@ -1477,9 +1477,9 @@ void testStoryProgramCatalogIndexParityAndPerf(modkit::ModGameRules& rules) {
   CHECK(runner.symbolIndex("Const_Mixed_Key_Over_SSO") == int32_t(kConstBase + 100u));
   CHECK(runner.symbolIndex("const_mixed_key_over_sso") == int32_t(kConstBase + 101u));
   CHECK(runner.symbolIndex("const_long_chapter_threshold_49") == int32_t(kConstBase + 49u));
-  CHECK(runner.symbolKind("const_long_chapter_threshold_49") == modkit::StorySymbolKind::Constant);
+  CHECK(runner.symbolKind("const_long_chapter_threshold_49") == StorySymbolKind::Constant);
   CHECK(runner.symbolIndex("var_long_quest_stage_alpha") == int32_t(kVarBase + 1u));
-  CHECK(runner.symbolKind("var_long_quest_stage_alpha") == modkit::StorySymbolKind::Variable);
+  CHECK(runner.symbolKind("var_long_quest_stage_alpha") == StorySymbolKind::Variable);
 
   CHECK(runner.programName(kProgBase + 1u) == "FN_PREPARED_WIN");
   CHECK(runner.programName(kStateBase + 199u) == "ZS_SYNTH_STATE_LONG_199");
@@ -1583,11 +1583,11 @@ void testStoryProgramCatalogIndexParityAndPerf(modkit::ModGameRules& rules) {
         CHECK(runner.symbolIndex("const_long_chapter_threshold_49") == int32_t(kConstBase + 49u));
         CHECK(runner.symbolIndex("ctor_call_long_name_49") == int32_t(kCtorBase + 49u));
         CHECK(!runner.symbolIndex("unknown_symbol_over_sso_xyz99").has_value());
-        CHECK(runner.symbolKind("vlk_citizen_long_name_499") == modkit::StorySymbolKind::Npc);
-        CHECK(runner.symbolKind("itmw_sword_long_name_499") == modkit::StorySymbolKind::Item);
-        CHECK(runner.symbolKind("dia_talk_long_name_999") == modkit::StorySymbolKind::Info);
-        CHECK(runner.symbolKind("const_long_chapter_threshold_49") == modkit::StorySymbolKind::Constant);
-        CHECK(runner.symbolKind("ctor_call_long_name_49") == modkit::StorySymbolKind::Function);
+        CHECK(runner.symbolKind("vlk_citizen_long_name_499") == StorySymbolKind::Npc);
+        CHECK(runner.symbolKind("itmw_sword_long_name_499") == StorySymbolKind::Item);
+        CHECK(runner.symbolKind("dia_talk_long_name_999") == StorySymbolKind::Info);
+        CHECK(runner.symbolKind("const_long_chapter_threshold_49") == StorySymbolKind::Constant);
+        CHECK(runner.symbolKind("ctor_call_long_name_49") == StorySymbolKind::Function);
         CHECK(!runner.symbolKind("unknown_symbol_over_sso_xyz99").has_value());
         CHECK(runner.slotWritable("var_long_quest_stage_alpha"));
         CHECK(!runner.slotWritable("vlk_citizen_long_name_499"));
