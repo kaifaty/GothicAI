@@ -269,7 +269,13 @@ operation names. Particle references require matching particle definitions.
 The import and offline check print `missingBindings` with request and distinct-name
 counts per extension and waypoint group. `worldStartup` follows direct calls from
 the imported worlds' startup functions, including guarded calls. Routine requests
-are counted separately. `outsideStartupGraph` does not prove that code is unused.
+are counted separately. Within `routine.byAssignment`, `startupNpc` takes
+precedence when a direct spawn in that graph names an NPC with a matching
+unconditional daily routine assignment. `otherNpc` has a direct assignment
+but no such spawn. `noDirectOwner` lacks either kind of assignment. These
+groups count requests once even for shared routines. Distinct names may overlap.
+Routine changes, inheritance and indirect spawns can affect runtime use.
+`outsideStartupGraph` does not prove that code is unused.
 An interrupted script pass can leave a loss with an unknown source. The private
 audit retains each occurrence even if the same name is requested several times.
 
@@ -292,6 +298,13 @@ references, actors, items and voiced lines. Other dialogues of an actor and the 
 shared helpers are outside this projection. The returned records keep their original links and
 paths relative to `base/`. Shared files can contain additional records. See the
 [coverage and limitations](../reports/engine/2026-12-30-gothic1-coverage/README.md).
+
+The Classic quest check compares the 16 standalone sample lines and the three
+additional repayment outputs with the selected records. For the latter it
+reads the original block positions in the converted dialogue library and checks
+the handler's speakers, order, inventory guards and state assignment. All 19
+blocks must link to their corresponding speech records. The symbol index and
+block positions apply only to the sample's fixed program and library.
 
 ### Missing resource consumers
 

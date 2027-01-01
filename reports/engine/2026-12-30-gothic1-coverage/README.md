@@ -430,3 +430,24 @@ to the game interface. This provides no evidence about omission.
 
 The importer now links a verified default segment on a missing direct
 theme file assignment. It keeps both the request and its diagnostic.
+
+### Quest repayment and unresolved routines (1 January 2027)
+
+Run the [offline check](../../../docs/asset-migration-converter.md#gothic-i-coverage-audit)
+on the existing Classic import. Compare the selected quest with the 16 lines
+from the independent sample. For the other three, read the converted library
+at the original block positions in call order. The first call is unconditional.
+The other two split at 100 units of ore. Only the branch with enough ore marks
+the state obsolete. Check all 19 voice targets against the message filenames.
+This verifies stored dependencies and guards without executing the quest.
+
+For the 100 unresolved routine calls, match a literal daily routine assignment
+to a linked function index in the same program. Cross-check each owner against
+literal NPC insertions in the world startup graph. Count a shared routine once
+per failed request. The graph includes guarded calls and excludes indirect ones.
+
+Three NPCs with startup insertions account for five requests at three absent
+names. Two names differ from existing world points by a letter or separator.
+The guard post has multiple plausible neighbours. Similar spelling cannot
+establish a destination. Preserve all requests and avoid redirecting movement.
+The two startup failures observed in Classic concern a separate spawn.
