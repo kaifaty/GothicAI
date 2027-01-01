@@ -427,6 +427,27 @@ Compare `OUTPUT/base` with the same edition's [combined baseline](../reports/eng
 
 The package keeps the original scene keys, imported program records and media. The game expects a native projection and Jivat owns derived caches. With the matching engine tools, run `content-convert native-base-v3 "$OUTPUT/base" "$NATIVE"` into a new directory. Select it with `JIVAT_BASE="$NATIVE"` for the mod and save replay. Server comparisons that require programs use `JIVAT_BASE="$OUTPUT/base"`. The [migration replay](../reports/engine/2026-12-28-import-baseline/README.md#migration-replay) describes both checks. Omit the package command to keep using the existing launcher workflow. The reader ID and published video format remain compatible. Changed implementation inputs can still invalidate automatic import reuse.
 
+## Gothic III region sample
+
+The [Genome importer](../converters/gothic3/) exports the placement graph of a region and resolves one resident through the template, collision, models and materials. Run Python 3.9 or later from a tree containing only `converters/gothic3/` and `sdk/content/validate.py`. Use a new output directory. Skipping this command leaves existing installations unchanged.
+
+```sh
+python3 -I converters/gothic3 "$DATA" "$OUT" --region "$REGION" --template "$TEMPLATE"
+python3 -I sdk/content/validate.py "$OUT"
+```
+
+Set `DATA` to the installation's Data directory, `REGION` to a case-insensitive substring of the virtual world path and `TEMPLATE` to an unambiguous .tple member in Templates. For the [Trelis study](../reports/engine/2026-12-28-genome-sources/README.md#following-one-delivery-quest), use Trelis and the city resident's reference template from the one-sword delivery. Exactly one placement must identify this template by its full 20-byte creator ID.
+
+The reader follows the [archive order](../reports/engine/2026-12-28-genome-sources/README.md#selecting-the-same-input) independently per family. Add `--balance` for the balance and balance-mod layers. A missing numeric generation stops that chain. A deleted member masks earlier versions. Loose files are outside this profile. The importer supports the observed G3V0 archives, GENOMFLE 1, world 83, template 62 and XACT 54 with FXA 1.1. It validates the staged directory before publishing beside the destination.
+
+### Verification and limitations
+
+Genome stores poses in centimetres with Y up. For the SDK, transpose the row-vector convention and reflect Z on both sides of each transform. This keeps east at +X and places north at −Z. The northward offset from Trelis to Geldern, eastward offset to Montera and southward offset to Braga check the horizontal axes. A primary capsule spans about 200 cm. The combined body and head extents agree with the stored local box on all axes within 0.01 cm. The importer checks parent composition against the stored world position within 0.01 cm and linear components within 0.00001.
+
+The [synthetic test](../scripts/tests/test_content_package.py) exercises generation precedence, a gap, rotation and scale, a changed bone, a missing shader, an unknown version and truncation in an isolated tree. Two imports of the Trelis sample produced byte-identical packages accepted by the standalone validator. The 12 source files supplied 770 placements and 758 parent links. Two primary parts share a 112-bone rig and bind 7,527 vertices to 12,359 influences. The resident has two capsules and three distinct materials.
+
+Other placements retain their transforms and source records. Only the selected resident has resolved model bindings. The importer preserves source payloads and material switches. It checks the alternate face's own skin, leaving animation playback, shader evaluation and texture selection to later stages. This sample does not launch a playable game. See [the next character step](https://github.com/kaifaty/GothicAI/issues/2918) and [full coverage](https://github.com/kaifaty/GothicAI/issues/2919).
+
 ## Component archives
 
 `content-convert prepare <base>` validates each world's catalogue and prepares

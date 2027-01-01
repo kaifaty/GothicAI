@@ -64,6 +64,134 @@ def test_manifest_compatibility(package, change):
         assert record["id"] in result.stderr
 
 
+def test_gothic3_package(tmp_path):
+    """One placed resident, one capsule and one skinned triangle, without engine sources."""
+    from struct import pack
+    import zlib
+
+    shutil.copytree(CONTENT.parents[1] / "converters/gothic3", tmp_path / "converters/gothic3")
+    sdk = tmp_path / "sdk/content"
+    sdk.mkdir(parents=True)
+    shutil.copy(CONTENT / "validate.py", sdk)
+    data = tmp_path / "Data"
+    data.mkdir()
+
+    def archive(file, members):
+        payload = bytearray()
+        directory = bytearray(pack("<32xI8xI", 16, len(members)))
+        for path, body in members.items():
+            compressed = zlib.compress(body)
+            directory += pack("<36xQQQII", 48 + len(payload), len(compressed), len(body), 0, 2)
+            directory += pack("<I", len(path)) + path.encode() + bytes(5)
+            payload += compressed
+        start = 48 + len(payload)
+        header = pack("<I4sIIIIQQQ", 0, b"G3V0", 0, 0, 1, 0, start, start, start + len(directory))
+        (data / file).write_bytes(header + payload + directory + bytes(4))
+
+    strings = [b"resident", b"eCVisualAnimation_PS", b"rig.fxa", b"Slot_Body", b"body.fxa",
+               b"eCCollisionShape_PS", b"eCCollisionShape", b"ShapeType", b"gCNPC_PS", b"cloth.xshmat"]
+
+    def genome(body):
+        table = pack("<IBI", 0xDEADBEEF, 1, len(strings))
+        table += b"".join(pack("<H", len(s)) + s for s in strings)
+        return pack("<8sHI", b"GENOMFLE", 1, 14 + len(body)) + body + table
+
+    marker = b"\x01\0\x01\x01\0\x01"
+
+    def subclass(name, fields=b"", prop=b""):
+        body = pack("<HI", 30, int(bool(prop))) + prop + bytes(2) + fields
+        return marker + pack("<HBHHHI", name, 1, 0, 83, 83, len(body)) + body
+
+    def components(template, alternate=False):
+        main = pack("<4xHiBI", 2, 0, 0, int(not template))
+        visual = main
+        if not template:
+            visual += pack("<H2xHiB", 3, 4, 2, alternate)
+            if alternate:
+                visual += pack("<2xHi", 2, 2)  # Rig-only file instead of an alternate mesh.
+            visual += bytes(1)
+        capsule = pack("<14f38x", 80, 20, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 60, 0)
+        shape = subclass(6, capsule, pack("<HHHIHi", 7, 0, 30, 6, 1, 4))
+        records = [(1, visual), (5, pack("<I", 1) + shape), (8, b"")]
+        result = pack("<I", len(records))
+        for name, fields in records:
+            block = subclass(name, fields)
+            result += pack("<HIH", 1, len(block), name) if template else bytes(2)
+            result += block + pack("<I", 0xDEADC0DE)
+        return result
+
+    creator, placed = bytes(range(20)), bytes(range(1, 21))
+    identity = pack("<16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+    pose = pack("<16f", 0, 0, 2, 0, 0, 2, 0, 0, -2, 0, 0, 0, 5, 6, 7, 1)
+    end = pack("<ii", -1, -1)
+    ref = pack("<HH20s5xB12x", 62, 0, creator, 1) + identity * 2 + bytes(93) + components(True)
+    template = genome(pack("<8sHHBII", b"GENOMETP", 62, 1, 0, 4 + len(ref) + len(end), 1) + ref + end)
+    archive("Templates.pak", {"NPC/resident.tple": template})
+    node = pack("<HI??HB20s84xH2x20s6xB12x", 83, 1, True, True, 35, 1, creator, 83, placed, 1)
+    header = node + pose * 2 + pack("<24x6f75x", 0, 0, 0, 40, 120, 0)
+    node = header + components(False) + end
+    archive("Projects_compiled.pak", {"Valley.node": b"superseded"})
+    archive("Projects_compiled.p00", {"valley.node": genome(node)})
+    archive("Projects_compiled.p02", {"valley.node": b"after a generation gap"})
+
+    def actor(mesh):
+        bone = pack("<68xI4sI", 4, b"root", 0)
+        chunks = b"FXA \x01\x01" + pack("<III", 0, len(bone), 3) + bone
+        if mesh:
+            triangle = pack("<6IB3xB3xII", 0, 3, 3, 3, 1, 0, 0, 0, 3, 3)
+            for i, (x, y) in enumerate(((0, 0), (40, 0), (0, 120))):
+                triangle += pack("<I6f", i, x, y, 0, 0, 0, 1)
+            triangle += pack("<3I", 0, 1, 2)
+            skin = bytes(4) + pack("<BH2xf", 1, 0, 1) * 3
+            chunks += pack("<III", 3, len(triangle), 3) + triangle + pack("<III", 4, len(skin), 1) + skin
+        bindings = pack("<I4xH", 1, 9) if mesh else bytes(4)
+        return genome(pack("<H52x4sHI", 54, b"gena", 4, len(chunks)) + chunks + bindings + bytes(5))
+
+    archive("_compiledAnimation.pak", {"rig.xact": actor(False), "body.xact": actor(True)})
+    shader = b"eCResourceShaderMaterial_PS"
+    material = marker + pack("<H", len(shader)) + shader + pack("<B2xHHI32x", 1, 81, 81, 32)
+    archive("_compiledMaterial.pak", {"cloth.xshmat": material})
+
+    def convert(name, error=False):
+        result = subprocess.run([sys.executable, "-I", "converters/gothic3", "Data", name, "--region", "Valley",
+                                 "--template", "NPC/resident.tple"], cwd=tmp_path, capture_output=True, text=True)
+        manifest = tmp_path / name / "manifest.json"
+        if error:
+            assert result.returncode and "Traceback" not in result.stderr and not manifest.exists()
+            return result.stderr
+        assert result.returncode == 0, result.stderr
+        subprocess.run([sys.executable, "-I", sdk / "validate.py", manifest.parent], check=True)
+        return json.loads(manifest.read_bytes())
+
+    first = convert("first")
+    assert first == convert("again")
+    instance, = first["instances"]
+    assert instance["id"] == "gothic3:" + placed.hex()
+    assert instance["template"] == "gothic3_template:" + creator.hex()
+    assert instance["transform"] == [0, 0, -2, 0, 0, 2, 0, 0, 2, 0, 0, 0, 5, 6, -7, 1]
+    binding = json.loads((tmp_path / "first/resident.json").read_bytes())
+    assert binding["instance"] == instance["id"] and binding["creator"] == creator.hex()
+    assert binding["capsules"][0]["radius"] == 20
+    body = binding["parts"][1]
+    assert body["switch"] == 2 and body["weighted"] == ["root"] and body["influences"] == 3
+    resources = {r["id"]: r for r in first["resources"]}
+    assert resources[body["materials"][0]]["member"] == "cloth.xshmat"
+
+    archive("_compiledAnimation.pak", {"rig.xact": actor(False), "body.xact": actor(True).replace(b"root", b"lost")})
+    assert "bone" in convert("broken-rig", error=True)
+    archive("_compiledAnimation.pak", {"rig.xact": actor(False), "body.xact": actor(True)})
+
+    archive("_compiledMaterial.pak", {"other.xshmat": material})
+    assert "cloth.xshmat" in convert("missing", error=True)
+    archive("_compiledMaterial.pak", {"cloth.xshmat": material})
+    archive("Projects_compiled.p00", {"valley.node": genome(header + components(False, alternate=True) + end)})
+    assert "skinned mesh" in convert("empty-alternate", error=True)
+    archive("Projects_compiled.p00", {"valley.node": genome(pack("<H", 999) + node[2:])})
+    assert "999" in convert("unknown", error=True)
+    archive("Projects_compiled.p00", {"valley.node": genome(node)[:-1]})
+    assert "truncated" in convert("short", error=True).lower()
+
+
 def test_gothic2_package(tmp_path):
     import hashlib
     import runpy
