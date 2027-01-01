@@ -39,14 +39,29 @@ void votePlane(vec3 normal, vec3 dir, float rayT) {
 
 uint gatherPlanes() {
   uint first = 0xFFFFu, second = 0xFFFFu;
+  uint corner = probeCornerTag;
+  uint axes = 0u, count = 0u;
   for(uint i=0u;i<6u;++i) {
     const uint bits = consensus[i];
     const uint plane = bits & 0xFFFFu;
     if(votes[i]<16u || (plane & (bits>>16u))!=0u)
       continue;
+    ++count;
+    // At a box corner two closer walls can displace the separating slab.
+    // Only use the compact form when all three decoded normals are axial.
+    const uint axis = i/2u;
+    vec3 n = vec3(0);
+    n[axis] = (i&1u)==0u ? 1.0 : -1.0;
+    uvec2 code = uvec2(round(unpackSnorm2x16(octahedral_32(n))*15.0)+15.0);
+    if((plane&1023u)==((code.y<<5u)|code.x)) {
+      axes |= 1u<<axis;
+      corner |= ((plane>>10u) | ((i&1u)<<6u)) << (5u+7u*axis);
+      }
     second = min(second,max(first,plane));
     first = min(first,plane);
     }
+  if(count==3u && axes==7u)
+    return corner;
   return (first==0xFFFFu ? 0u : first) | (second==0xFFFFu ? 0u : second<<16u);
   }
 
