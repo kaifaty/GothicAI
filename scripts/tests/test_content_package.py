@@ -325,6 +325,11 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
         defaultCandidate="texture:DEFAULT-C.TEX", sites=[
             dict(script="script:SPARK", pc=24, field="C_PARTICLEFX.VISNAME_S", reported=True, scriptLinksDefault=False),
             dict(script="script:TRAIL", pc=25, field="C_PARTICLEFX.TRLTEXTURE_S", reported=False, scriptLinksDefault=True)])]
+    rows["script:TRAIL"]["data"]["events"].append(dict(pc=27, target="C_PARTICLEFX.MRKTEXTURE_S", value='"Fog.TGA"'))
+    bindings.append(dict(kind="script_binding", source="script:TRAIL", reason="missing resource: FOG.TGA"))
+    sites = failures(rows, bindings, [texture])["textures"][0]["sites"]
+    assert [(site["field"], site["reported"]) for site in sites if site["script"] == "script:TRAIL"] == [
+        ("C_PARTICLEFX.TRLTEXTURE_S", True), ("C_PARTICLEFX.MRKTEXTURE_S", True)]
     assert observed["music"] == [dict(file="DAY.SGT", lines=[7], sources=["script:CAMP"],
         defaultCandidate=None, sites=[
             dict(script="script:CAMP", pc=26, field="C_MUSICTHEME.FILE", reported=True, scriptLinksDefault=False)])]
