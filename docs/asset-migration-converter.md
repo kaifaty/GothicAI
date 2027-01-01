@@ -446,13 +446,30 @@ Set `DATA` to the installation's Data directory, `REGION` to a case-insensitive 
 
 The reader follows the [archive order](../reports/engine/2026-12-28-genome-sources/README.md#selecting-the-same-input) independently per family. Add `--balance` for the balance and balance-mod layers. A missing numeric generation stops that chain. A deleted member masks earlier versions. Loose files are outside this profile. The importer supports the observed G3V0 archives, GENOMFLE 1, world 83, template 62 and XACT 54 with FXA 1.1. It validates the staged directory before publishing beside the destination.
 
+### Following a delivery quest
+
+To include the selected resident's inventory and dialogue, pass both the quest's exact source name and one compatible motion member. Omit both for the placement sample. The second command reads only the resulting directory.
+
+```sh
+python3 -I converters/gothic3 "$DATA" "$OUT" --region "$REGION" --template "$TEMPLATE" --quest "$QUEST" --motion "$MOTION"
+python3 -I converters/gothic3 check-story "$OUT"
+```
+
+The [story reader](../converters/gothic3/story.py) follows version 9 inventory slots to child placements and item template headers. Stacks can have a quantity without a placed instance. The one required delivery item resolves separately by template name. A quest requirement alone conveys no ownership. Inventory generators are unsupported. The [motion reader](../converters/gothic3/motion.py) checks version 5 XMOT with LMA 1.1 against the main XACT skeleton. Every keyed translation, rotation or scale channel needs a bone and increasing key times. Static helpers outside the rig are listed separately. The source clip supplies the key values. Compatibility here concerns channel targets, without inferring which clip the game selects or how it blends.
+
+The [quest reader](../converters/gothic3/quest.py) joins the delivery definition to all matching Infos by quest name. Keep each owner's condition and response codes with the six aligned script columns, including empty cells. Read the journal and speech keys in StringTable language order. Commands, event targets and reward fields describe possible effects. The importer executes no scripts and makes no claim about runtime ordering, active translations, journal updates or awarded items.
+
 ### Verification and limitations
 
 Genome stores poses in centimetres with Y up. For the SDK, transpose the row-vector convention and reflect Z on both sides of each transform. This keeps east at +X and places north at −Z. The northward offset from Trelis to Geldern, eastward offset to Montera and southward offset to Braga check the horizontal axes. A primary capsule spans about 200 cm. The combined body and head extents agree with the stored local box on all axes within 0.01 cm. The importer checks parent composition against the stored world position within 0.01 cm and linear components within 0.00001.
 
 The [synthetic test](../scripts/tests/test_content_package.py) exercises generation precedence, a gap, rotation and scale, a changed bone, a missing shader, an unknown version and truncation in an isolated tree. Two imports of the Trelis sample produced byte-identical packages accepted by the standalone validator. The 12 source files supplied 770 placements and 758 parent links. Two primary parts share a 112-bone rig and bind 7,527 vertices to 12,359 influences. The resident has two capsules and three distinct materials.
 
-Other placements retain their transforms and source records. Only the selected resident has resolved model bindings. The importer preserves source payloads and material switches. It checks the alternate face's own skin, leaving animation playback, shader evaluation and texture selection to later stages. This sample does not launch a playable game. See [the next character step](https://github.com/kaifaty/GothicAI/issues/2918) and [full coverage](https://github.com/kaifaty/GothicAI/issues/2919).
+The Trelis inventory has two equipped child items and no stacks. One motion binds 58 channels with four additional static helpers. The archived delivery recipient matches the resident. Four of the five linked Infos belong to this resident. The other speaker's record remains distinct. The five condition codes cover 27 script rows. The extracted actions include setting an event, granting currency and enabling teaching. The definition also records experience and reputation fields. The 24 speech keys and one journal topic resolved across five language columns. This quest has no separate journal text. Five speech rows have additional data in the second cell of a language pair. The reader preserves those cells without interpreting them.
+
+The synthetic case exercises a stack, a dialogue action, two language columns and an empty translation. It rejects a missing motion bone during import. The offline check rejects a dropped model, a different recipient and a missing response even after updating each resource hash.
+
+Other placements retain their transforms and source records. Only the selected resident has resolved model bindings. The importer preserves source payloads and material switches. It checks the alternate face's own skin, leaving animation playback, shader evaluation and texture selection to later stages. This sample does not launch a playable game. See [full coverage](https://github.com/kaifaty/GothicAI/issues/2919).
 
 ## Component archives
 

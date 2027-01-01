@@ -66,6 +66,7 @@ def test_manifest_compatibility(package, change):
 
 def test_gothic3_package(tmp_path):
     """One placed resident, one capsule and one skinned triangle, without engine sources."""
+    import hashlib
     from struct import pack
     import zlib
 
@@ -89,7 +90,8 @@ def test_gothic3_package(tmp_path):
         (data / file).write_bytes(header + payload + directory + bytes(4))
 
     strings = [b"resident", b"eCVisualAnimation_PS", b"rig.fxa", b"Slot_Body", b"body.fxa",
-               b"eCCollisionShape_PS", b"eCCollisionShape", b"ShapeType", b"gCNPC_PS", b"cloth.xshmat"]
+               b"eCCollisionShape_PS", b"eCCollisionShape", b"ShapeType", b"gCNPC_PS", b"cloth.xshmat",
+               b"gCInventory_PS", b"gCInventoryStack", b"Template", b"Amount", b"blade", b"gCItem_PS"]
 
     def genome(body):
         table = pack("<IBI", 0xDEADBEEF, 1, len(strings))
@@ -98,8 +100,8 @@ def test_gothic3_package(tmp_path):
 
     marker = b"\x01\0\x01\x01\0\x01"
 
-    def subclass(name, fields=b"", prop=b""):
-        body = pack("<HI", 30, int(bool(prop))) + prop + bytes(2) + fields
+    def subclass(name, fields=b"", *props):
+        body = pack("<HI", 30, len(props)) + b"".join(props) + pack("<H", 9 if name == 10 else 0) + fields
         return marker + pack("<HBHHHI", name, 1, 0, 83, 83, len(body)) + body
 
     def components(template, alternate=False):
@@ -113,6 +115,10 @@ def test_gothic3_package(tmp_path):
         capsule = pack("<14f38x", 80, 20, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 60, 0)
         shape = subclass(6, capsule, pack("<HHHIHi", 7, 0, 30, 6, 1, 4))
         records = [(1, visual), (5, pack("<I", 1) + shape), (8, b"")]
+        if not template:
+            stack = subclass(11, b"", pack("<HHHIHB20s", 12, 0, 30, 23, 1, 1, item),
+                             pack("<HHHIi", 13, 0, 30, 4, 2))
+            records.append((10, pack("<HI", 1, 1) + stack + pack("<HI", 1, 0) + pack("<HB", 1, 0) * 5))
         result = pack("<I", len(records))
         for name, fields in records:
             block = subclass(name, fields)
@@ -126,7 +132,12 @@ def test_gothic3_package(tmp_path):
     end = pack("<ii", -1, -1)
     ref = pack("<HH20s5xB12x", 62, 0, creator, 1) + identity * 2 + bytes(93) + components(True)
     template = genome(pack("<8sHHBII", b"GENOMETP", 62, 1, 0, 4 + len(ref) + len(end), 1) + ref + end)
-    archive("Templates.pak", {"NPC/resident.tple": template})
+    item = bytes(range(2, 22))
+    block = subclass(15)
+    blade = pack("<HH20s5xB10xH", 62, 0, item, 1, 14) + identity * 2 + bytes(93)
+    blade += pack("<IHIH", 1, 1, len(block), 15) + block + pack("<I", 0xDEADC0DE)
+    weapon = genome(pack("<8sHHBII", b"GENOMETP", 62, 1, 0, 4 + len(blade) + len(end), 1) + blade + end)
+    archive("Templates.pak", {"NPC/resident.tple": template, "Items/weapon.tple": weapon})
     node = pack("<HI??HB20s84xH2x20s6xB12x", 83, 1, True, True, 35, 1, creator, 83, placed, 1)
     header = node + pose * 2 + pack("<24x6f75x", 0, 0, 0, 40, 120, 0)
     node = header + components(False) + end
@@ -152,9 +163,9 @@ def test_gothic3_package(tmp_path):
     material = marker + pack("<H", len(shader)) + shader + pack("<B2xHHI32x", 1, 81, 81, 32)
     archive("_compiledMaterial.pak", {"cloth.xshmat": material})
 
-    def convert(name, error=False):
+    def convert(name, error=False, extra=()):
         result = subprocess.run([sys.executable, "-I", "converters/gothic3", "Data", name, "--region", "Valley",
-                                 "--template", "NPC/resident.tple"], cwd=tmp_path, capture_output=True, text=True)
+                                 "--template", "NPC/resident.tple", *extra], cwd=tmp_path, capture_output=True, text=True)
         manifest = tmp_path / name / "manifest.json"
         if error:
             assert result.returncode and "Traceback" not in result.stderr and not manifest.exists()
@@ -176,6 +187,58 @@ def test_gothic3_package(tmp_path):
     assert body["switch"] == 2 and body["weighted"] == ["root"] and body["influences"] == 3
     resources = {r["id"]: r for r in first["resources"]}
     assert resources[body["materials"][0]]["member"] == "cloth.xshmat"
+
+    part = pack("<80xI4s", 4, b"root")
+    keys = pack("<Icc2x8f", 2, b"L", b"P", 0, 0, 0, 0, 1, 0, 0, 1)
+    motion = b"LMA \x01\x01\0" + pack("<III", 1, len(part), 3) + part + pack("<III", 2, len(keys), 1) + keys
+    clip = genome(pack("<H30xI", 5, len(motion)) + motion)
+    archive("_compiledAnimation.pak", {"rig.xact": actor(False), "body.xact": actor(True), "step.xmot": clip})
+    archive("Quests.pak", {"job.quest": b"Name=job\nDeliveryEntities=blade\nDeliveryAmounts=1\n"
+                                        b"DestinationEntity=resident\nType=0\nExperiencePoints=10\nLogTopic=task\nLogText=\n"})
+    archive("Infos.pak", {"other.info": b"Quest=other\nPermanent=1\nPermanent=0\n",
+                          "offer.info": b"Name=offer\nOwner=resident\nQuest=job\nConditionType=1\nInfoType=1\n"
+                                       b"InfoScript_Commands=Say;Give\nInfoScript_Entities1=resident;resident\n"
+                                       b"InfoScript_Entities2=player;player\nInfoScript_IDs1=;gold\n"
+                                       b"InfoScript_IDs2=;1\nInfoScript_Texts=answer;\n"})
+    archive("Strings.pak", {"StringTable.ini": "[LocAdmin_Languages]\nLanguages=English;Italian\n"
+                                              "[LocAdmin_Strings]\nanswer=Hello;note;Ciao;\ntask=Delivery;;;\n".encode("utf-16")})
+    args = ["--quest", "job", "--motion", "step.xmot"]
+    linked = convert("linked", extra=args)
+    story_path = tmp_path / "linked/story.json"
+    story = json.loads(story_path.read_bytes())
+    assert story["inventory"]["stacks"] == [dict(template=item.hex(), amount=2, item=None)]
+    assert story["delivery"] == "gothic3_template:" + item.hex()
+    assert story["motion"]["tracks"][0]["bone"] == "root"
+    assert story["quest"]["infos"][0]["script"][1] == ["Give", "resident", "player", "gold", "1", ""]
+    assert story["quest"]["texts"]["answer"] == ["Hello", "Ciao"]
+    assert story["quest"]["text_extras"]["answer"] == ["note", ""]
+    assert story["quest"]["texts"]["task"] == ["Delivery", ""]
+    archive("_compiledAnimation.pak", {"rig.xact": actor(False), "body.xact": actor(True),
+                                       "step.xmot": clip.replace(b"root", b"lost")})
+    assert "motion bone" in convert("broken-motion", error=True, extra=args)
+
+    # A consistent digest does not guarantee that the dependency still exists.
+    def reject(path, changed, expected):
+        original = path.read_bytes()
+        path.write_text(json.dumps(changed), encoding="utf-8")
+        resource = next(r for r in linked["resources"] if r["path"] == path.name)
+        resource["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        (path.parent / "manifest.json").write_text(json.dumps(linked), encoding="utf-8")
+        check = subprocess.run([sys.executable, "-I", "converters/gothic3", "check-story", "linked"],
+                               cwd=tmp_path, capture_output=True, text=True)
+        assert check.returncode and expected in check.stderr and "Traceback" not in check.stderr
+        path.write_bytes(original)
+        resource["sha256"] = hashlib.sha256(original).hexdigest()
+
+    resident_path = story_path.with_name("resident.json")
+    altered = json.loads(resident_path.read_bytes())
+    altered["parts"].pop()
+    reject(resident_path, altered, "Resident binding")
+    story["quest"]["fields"]["destinationentity"] = "stranger"
+    reject(story_path, story, "expected delivery")
+    story["quest"]["fields"]["destinationentity"] = "resident"
+    del story["quest"]["texts"]["answer"]
+    reject(story_path, story, "answer")
 
     archive("_compiledAnimation.pak", {"rig.xact": actor(False), "body.xact": actor(True).replace(b"root", b"lost")})
     assert "bone" in convert("broken-rig", error=True)
