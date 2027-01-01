@@ -538,3 +538,25 @@ and player positions varied. These checks establish destination selection
 and approach, not the exact path or a completed campfire interaction.
 Keep the 154 original waypoint diagnostics, including the ambiguous guard
 post, and leave the full audit unready.
+
+### Paired posts and startup insertions
+
+The two guards share a startup location, passage assignment and shift
+boundaries. Both shifts of the second guard refer to the numbered second
+post. The unnumbered post has no other routine claim. Both posts connect
+directly to the same junction. In ten unmodified Classic saves the first
+guard had zero coordinates, no active state and no entry in the world
+tree or spawn queue. A pending guard state alone did not establish presence.
+
+Mirror only the four new literal edits in a private Classic copy. At
+22:53, 23:05, 06:54 and 07:05 both guards were in the world tree with
+active passage routines at distinct posts. Horizontal error was under
+1 cm for each guard. The second guard kept the original post. The clock
+was advanced for sampling around each shift boundary. These snapshots
+verify placement and activity, without measuring continuous travel.
+
+A separate startup sequence inserts four creatures at one point and two
+at a missing name. The reviewed spelling identifies a directly connected
+second point also used by a quest condition. Keep all 154 original waypoint
+diagnostics and `ready=false`. The projection now corrects five routine
+calls and two insertions. The original graph and payloads stay unchanged.

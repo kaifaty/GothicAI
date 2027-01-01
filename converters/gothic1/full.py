@@ -117,9 +117,9 @@ def audit(base, files):
     return rows, dict(counts=counts, graph=graph.hexdigest(), losses=losses)
 
 
-# SHA-256 of [routine key, original event] in the pinned Classic profile.
+# SHA-256 of [script key, original event] in the pinned Classic profile.
 # Match the entire call, including its address, guard, hours and literal.
-ROUTINE_EDITS = {
+ORIGINAL_ROUTINE_EDITS = {
     # Afternoon seating, morning standing and evening campfire.
     "a0aba0ea4ca255ec7d3969cce0cbad46a3cb32b3bcd46c757c5933e9ce177e32": ("_2", "2"),
     "85ac5856b77830aec0d26958e9439dc0e4ba9c4ca663c0f518836cdc98d19102": ("OUSIDE", "OUTSIDE"),
@@ -127,7 +127,18 @@ ROUTINE_EDITS = {
 }
 
 
-def correct_routines(rows, losses, files):
+WAYPOINT_EDITS = {
+    **ORIGINAL_ROUTINE_EDITS,
+    # The unnumbered guard post opposite the occupied second post.
+    "fa3756882b1c82f833b58851c63d1584be813bf375a01750b0b2d29695f446ad": ("GUARD1", "GUARD"),
+    "2523988c51dc8db4c4224dcbc4957f66f05cb0479ac1b3b573d75e12dff28ba9": ("GUARD1", "GUARD"),
+    # Two startup insertions at the second point of a connected pair.
+    "90cd9b002c693f5fed133eca5e13925b48f459099fb5d635bd0bccaea2682f50": ("E02", "E_02"),
+    "fecfbd42590fff79283ba507208cc2ea3bad11d6dd610ef7bc2a23764268c63b": ("E02", "E_02"),
+}
+
+
+def correct_waypoints(rows, losses, files):
     """Project reviewed destinations without changing the source program or its diagnostics."""
     missing = {(loss["source"], loss["reason"]) for loss in losses if loss["kind"] == "script_binding"}
     names = Counter(key.split("/")[-1] for key, row in rows.items() if row["kind"] == "waypoint")
@@ -136,12 +147,15 @@ def correct_routines(rows, losses, files):
                  and all(link in rows and link.startswith("waypoint:WORLD.ZEN/") for link in row["links"])
                  for end in row["links"]}
     corrections = []
+    unresolved = {source for source, reason in missing if reason.startswith("unresolved waypoint: ")}
     for key, row in rows.items():
-        if row["kind"] != "routine" or row["path"] not in files:
+        if key not in unresolved or row["kind"] not in ("routine", "rule") or row["path"] not in files:
             continue
         for event in row["data"].get("events", []):
+            if row["kind"] == "rule" and (event.get("call") != "WLD_INSERTNPC" or "routinePoint" in event):
+                continue
             fingerprint = hashlib.sha256(json.dumps([key, event], sort_keys=True).encode()).hexdigest()
-            edit = ROUTINE_EDITS.get(fingerprint)
+            edit = WAYPOINT_EDITS.get(fingerprint)
             if not edit:
                 continue
             request = event["args"][-1][1:-1].upper()
@@ -157,7 +171,8 @@ def correct_routines(rows, losses, files):
             event["args"][-1] = '"' + name + '"'
             if target not in row["links"]:
                 row["links"].append(target)
-            corrections.append(dict(script=key, pc=event["pc"], requested=request, destination=target))
+            corrections.append(dict(script=key, pc=event["pc"], requested=request, destination=target,
+                                    siteHash=fingerprint))
     return corrections
 
 
@@ -173,7 +188,9 @@ def select(rows, key):
                 result[target] = child
                 yield child
 
-    if root["kind"] == "routine":
+    corrected_spawn = root["kind"] == "rule" and any(
+        e.get("call") == "WLD_INSERTNPC" and "requestedWaypoint" in e for e in root["data"].get("events", []))
+    if root["kind"] == "routine" or corrected_spawn:
         list(follow(root, {"waypoint"}))
     elif root["kind"] == "item":
         # Follow each visual slot to the nearest assignment. Explicit clears and
@@ -217,7 +234,7 @@ def select(rows, key):
                     elif child["kind"] == "rule" and child["key"] in choices:
                         handlers.append(child)
     else:
-        raise ValueError("select expects an item, animation, routine or quest")
+        raise ValueError("select expects an item, animation, routine, corrected spawn rule or quest")
     return [result[k] for k in sorted(result)]
 
 
@@ -304,7 +321,9 @@ def inspect(root):
         report["examples"] = check_examples(rows, root / "sample", files)
     except (KeyError, ValueError) as error:
         report["losses"].append(dict(kind="sample", source="Old Camp", reason=str(error)))
-    report["routineCorrections"] = correct_routines(rows, report["losses"], files)
+    edits = correct_waypoints(rows, report["losses"], files)
+    report["routineCorrections"] = [e for e in edits if rows[e["script"]]["kind"] == "routine"]
+    report["spawnCorrections"] = [e for e in edits if rows[e["script"]]["kind"] == "rule"]
     # This profile has no complete representation of runtime script behavior.
     # Never install a diagnostic tree in the coordinator's ready cache.
     report.update(game="gothic1", edition="steam-classic", language="ru",
@@ -624,7 +643,7 @@ def client_failures(rows, losses, lines):
             if event.get("call") == "WLD_INSERTNPC" and len(args) == 2 and "routinePoint" not in event:
                 actor, point = args[0].upper(), args[1].upper()
                 if point.startswith('"') and point.endswith('"'):
-                    name = point[1:-1]
+                    name = event.get("requestedWaypoint", point[1:-1])
                     match = spawns.get((name, actor))
                     if match and (source, "unresolved waypoint: " + name) in bindings:
                         match["sites"].append(dict(script=source, pc=event["pc"]))
@@ -672,8 +691,14 @@ def main():
         # Compare legacy audits against the raw graph, then serve the same
         # corrected projection as a new import without rewriting their files.
         stored = report.copy()
-        if "routineCorrections" not in expected:
-            del stored["routineCorrections"]
+        if "spawnCorrections" not in expected:
+            del stored["spawnCorrections"]
+            edits = stored.pop("routineCorrections")
+            if "routineCorrections" in expected:
+                stored["routineCorrections"] = [
+                    {k: v for k, v in edit.items() if k != "siteHash"}
+                    for edit in edits if edit["siteHash"] in ORIGINAL_ROUTINE_EDITS
+                ]
         if stored != expected:
             raise ValueError("catalog, payloads or coverage differ from import")
         if args.command == "check" and "examples" not in report:
@@ -691,7 +716,7 @@ def main():
             print(json.dumps(select(rows, args.key)))
             return 0
     print(json.dumps(dict(ready=False, graph=report["graph"], counts=report["counts"],
-                          correctedCalls=len(report["routineCorrections"]),
+                          correctedCalls=len(report["routineCorrections"]) + len(report["spawnCorrections"]),
                           missingBindings=binding_summary(rows, report["losses"]),
                           losses=Counter(r["kind"] for r in report["losses"]))))
     return 2 if args.command == "import" else 0
