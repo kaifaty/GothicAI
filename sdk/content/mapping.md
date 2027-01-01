@@ -87,6 +87,32 @@ and translations. Component counts overlap. A serialized file can survive even
 when some classes cannot be interpreted. Members without readable record counts
 have a diagnostic and no guessed entity count.
 
+### Routine points
+
+The `routine_points` section in `coverage.json` counts work, rest and sleep
+references separately for placements and templates. Zone links remain in
+`unresolved_by_relation`. Each occurrence counts once, including a start point
+that also occurs in the routine list. Missing targets stay in the loss report.
+
+The [property ID layout](https://github.com/georgeto/gothic3sdk/blob/master/g3/SharedBase/include/g3sdk/SharedBase/propertysystem/base/ge_propertyid.h)
+consists of a 16-byte core and a 4-byte counter. Only twenty zero bytes denote
+an empty point in this audit. The [routine checker](https://github.com/georgeto/g3dit/blob/master/g3dit/src/main/java/de/george/g3dit/scripts/ScriptSpotNonExistentRoutineGuids.java)
+illustrates how to pair each list entry with its name in `RoutineNames`.
+
+| Result | Evidence |
+|---|---|
+| `exact` | One placement matches the entire ID. |
+| `ambiguous` | The full ID has duplicate definitions. |
+| `start_counter_mismatch` | A list entry differs only in the counter from the resolved start point for the same role. The start name occurs once at that index. |
+| `counter_mismatch` | Only the core matches a single placement, without that start confirmation. |
+| `multiple_counters` | More than one placement ID shares the core and none matches in full. |
+| `also_in_template` | No placement shares the core. A template uses this full ID in the same role. This alone cannot establish inheritance or a placeholder. |
+| `absent` | Any remaining missing point. |
+
+`distinct_missing_ids` and `top_three_occurrences` summarize missing full IDs
+across both source categories, excluding ambiguous definitions. No counter
+is discarded or repaired. The audit never redirects a link by core alone.
+
 ### Limitations
 
 The catalogue preserves source-space bytes. It does not convert an entire game to

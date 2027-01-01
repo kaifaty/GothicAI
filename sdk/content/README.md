@@ -63,3 +63,5 @@ Payload decoding, embedded references, game semantics and reproducible regenerat
 [Character links #2918](https://github.com/kaifaty/GothicAI/issues/2918) adds an offline inventory, animation and dialogue check to that sample.
 
 [Coverage audit #2919](https://github.com/kaifaty/GothicAI/issues/2919) extends enumeration and offline selection to an installation. The remaining coverage gaps keep the audit incomplete.
+
+The [routine point diagnostics](mapping.md#routine-points) in #2919 distinguish repeated template values from counter mismatches. Rebuild older reports before running `verify` with this version.
