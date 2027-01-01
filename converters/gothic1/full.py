@@ -410,7 +410,7 @@ def client_failures(rows, losses, lines):
             if name in group:
                 group[name]["sources"].append(source)
     # Classic names the replacement role, not the file it actually loaded.
-    # Scan even scripts without a loss: trail and mark fields can be untracked.
+    # Scan even scripts without a loss: older imports omitted trail and mark bindings.
     if textures or music:
         missing_payloads = {loss["source"] for loss in losses if loss["reason"].startswith("missing payload ")}
         for group, kind, candidates in ((textures, "texture", ("texture:DEFAULT-C.TEX", "texture:DEFAULT.TGA")),

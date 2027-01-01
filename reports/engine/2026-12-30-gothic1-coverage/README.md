@@ -319,3 +319,30 @@ assignments' scripts links directly to the corresponding candidate.
 This comparison uses source inspection for Jivat. The Classic warnings give
 no replacement filename. Verify the selected bytes before adding fallback
 links or claiming equivalent visuals or sound. Keep the audit unready.
+
+## Trail and mark texture dependencies (1 January 2027)
+
+A fresh Windows import and offline check preserved all 119,666 keys,
+all previous links and all 411 previous diagnostics. The importer added
+37 distinct script-to-texture links and five missing bindings for two
+distinct filenames. The audit now reports 416 diagnostics and remains
+unready. These are newly tracked references in the same installation.
+
+To reproduce the comparison, group literal trail and mark assignments
+by script. Check each filename against the compiled texture first, then
+the source texture. Compare the resulting direct links as sets and the
+missing bindings with their multiplicities. Empty values and the
+extensionless strings `=` and `0` remain in the events. They are outside
+the filename count. Their behavior in Classic was not established.
+
+The [client comparison](../../../docs/asset-migration-converter.md#classic-client-warnings)
+now matches all six previously observed texture substitutions to missing
+bindings. One of the five new requests is the trail seen in the log.
+The other four name a seventh texture without a matching warning in
+the 16 logs. Static assignments alone do not establish use during play.
+
+Both copies of the Classic executable contained the standard texture
+and segment names as literal strings. Only one distinct printable
+segment filename occurred in this check. This supports the two catalog
+candidates but does not trace an actual file read. No fallback link
+was inferred from a string match.

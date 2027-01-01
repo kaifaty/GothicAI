@@ -333,7 +333,8 @@ Omit `usage` to skip this step.
 
 ### Classic client warnings
 
-The importer checks literal particle shape meshes as well as particle visuals.
+The importer checks literal particle shape meshes, sprite textures, trail
+textures and mark textures. Empty assignments add no dependency.
 Reimport into a new directory to include these links and diagnostics. Older
 catalogs retain the assignments but may lack the corresponding losses.
 
