@@ -1,0 +1,339 @@
+seed 73013
+cheat god
+overlay off
+ui off
+view full
+cam lift off
+
+set time 22 0
+goto pos 3924 -73 -6663
+clear 3000
+watch player
+cam look 110
+cam world 160 170 270
+wait 6500
+cam hold
+wait 2500
+shot interior-night-1
+wait 500
+shot interior-night-1-b
+wait 1200
+
+set time 22 0
+goto pos 3924 -73 -6663
+clear 3000
+watch player
+cam look 110
+cam world 160 170 180
+wait 6500
+cam hold
+wait 2500
+shot interior-night-2
+wait 500
+shot interior-night-2-b
+wait 1200
+
+set time 21 26
+goto NW_CITY_HABOUR_POOR_AREA_HUT_01_IN
+clear 3000
+watch player
+cam look 110
+cam world 180 170 0
+wait 6500
+cam hold
+wait 2500
+shot dusk-hut
+wait 500
+shot dusk-hut-b
+wait 1200
+
+set time 12 0
+goto NW_CITY_HABOUR_POOR_AREA_HUT_01_IN
+clear 3000
+watch player
+cam look 110
+cam world 180 170 180
+wait 6500
+cam hold
+wait 2500
+shot hut-day-2
+wait 500
+shot hut-day-2-b
+wait 1200
+
+set time 12 0
+goto NW_BIGFARM_STABLE_01_02
+clear 3000
+watch player
+cam look 120
+cam world 300 200 0
+wait 6500
+cam hold
+wait 2500
+shot stable-day-1
+wait 500
+shot stable-day-1-b
+wait 1200
+
+set time 12 0
+goto NW_BIGFARM_STABLE_01_02
+clear 3000
+watch player
+cam look 120
+cam world 300 200 180
+wait 6500
+cam hold
+wait 2500
+shot stable-day-2
+wait 500
+shot stable-day-2-b
+wait 1200
+
+set time 12 0
+goto NW_FARM1_INHOUSE_02
+clear 3000
+watch player
+cam look 110
+cam world 140 160 45
+wait 6500
+cam hold
+wait 2500
+shot farmhouse-day-1
+wait 500
+shot farmhouse-day-1-b
+wait 1200
+
+set time 12 0
+goto NW_FARM1_INHOUSE_02
+clear 3000
+watch player
+cam look 110
+cam world 180 170 180
+wait 6500
+cam hold
+wait 2500
+shot farmhouse-day-2
+wait 500
+shot farmhouse-day-2-b
+wait 1200
+
+set time 0 0
+goto NW_CITY_HABOUR_POOR_AREA_PATH_06
+clear 3000
+watch player
+cam look 120
+cam world 500 200 270
+wait 6500
+cam hold
+wait 2500
+shot harbour-night-1
+wait 500
+shot harbour-night-1-b
+wait 1200
+
+set time 0 0
+goto NW_CITY_HABOUR_POOR_AREA_PATH_06
+clear 3000
+watch player
+cam look 120
+cam world 500 200 180
+wait 6500
+cam hold
+wait 2500
+shot harbour-night-2
+wait 500
+shot harbour-night-2-b
+wait 1200
+
+set time 12 0
+goto NW_FOREST_PATH_66
+clear 3000
+watch player
+cam look 130
+cam world 400 140 90
+wait 6500
+cam hold
+wait 2500
+shot forest-1
+wait 500
+shot forest-1-b
+wait 1200
+
+set time 12 0
+goto NW_FOREST_PATH_66
+clear 3000
+watch player
+cam look 130
+cam world 400 140 180
+wait 6500
+cam hold
+wait 2500
+shot forest-2
+wait 500
+shot forest-2-b
+wait 1200
+
+set time 12 0
+goto NW_FARM1_BANDITS_CAVE_02
+clear 3000
+watch player
+cam look 120
+cam world 350 180 0
+wait 6500
+cam hold
+wait 2500
+shot cave-day-1
+wait 500
+shot cave-day-1-b
+wait 1200
+
+set time 23 0
+goto NW_FARM1_BANDITS_CAVE_02
+clear 3000
+watch player
+cam look 120
+cam world 350 180 180
+wait 6500
+cam hold
+wait 2500
+shot cave-night-2
+wait 500
+shot cave-night-2-b
+wait 1200
+
+set time 12 0
+goto NW_CITY_MERCHANT_TRADE_04
+clear 3000
+watch player
+cam look 120
+cam world 700 280 90
+wait 6500
+cam hold
+wait 2500
+shot market-day
+wait 500
+shot market-day-b
+wait 1200
+
+set time 23 0
+goto pos 1950 -120 -4700
+clear 3000
+watch player
+cam look 180
+cam world 200 170 105
+wait 6500
+cam hold
+wait 2500
+shot leak-lamp-night
+wait 500
+shot leak-lamp-night-b
+wait 1200
+
+set time 23 0
+goto pos 3837 -110 -4450
+clear 3000
+watch player
+cam look 110
+cam world 200 150 90
+wait 6500
+cam hold
+wait 2500
+shot leak-fire-night
+wait 500
+shot leak-fire-night-b
+wait 1200
+
+set time 12 0
+goto NW_CITY_HABOUR_POOR_AREA_HUT_06_IN
+clear 3000
+watch player
+cam look 110
+cam world 180 170 0
+wait 6500
+cam hold
+wait 2500
+shot leak-sun-day
+wait 500
+shot leak-sun-day-b
+wait 1200
+
+set time 20 30
+goto NW_CITY_MERCHANT_TRADE_04
+clear 3000
+watch player
+cam look 120
+cam world 700 280 0
+wait 6500
+cam hold
+wait 2500
+shot low-sun-market
+wait 500
+shot low-sun-market-b
+wait 1200
+
+set time 20 30
+goto pos 5391 320 -5822
+clear 3000
+watch player
+cam look 120
+cam world 850 300 0
+wait 6500
+cam hold
+wait 2500
+shot low-sun-harbour
+wait 500
+shot low-sun-harbour-b
+wait 1200
+
+set time 20 30
+goto NW_FOREST_PATH_16
+clear 3000
+watch player
+cam look 150
+cam world 500 230 0
+wait 6500
+cam hold
+wait 2500
+shot low-sun-forest
+wait 500
+shot low-sun-forest-b
+wait 1200
+
+set time 12 0
+goto NW_FARM1_FIELD_01
+clear 3000
+watch player
+cam at 11397 1535 -15229 10990 1274 -12919
+wait 6500
+cam hold
+wait 2500
+shot lobart-eye
+wait 500
+shot lobart-eye-b
+wait 1200
+
+set time 12 0
+goto NW_BIGFARM_FARM4_PATH_04
+clear 3000
+watch player
+cam at 66137 2617 -8501 61058 2358 -7605
+wait 6500
+cam hold
+wait 2500
+shot onar-eye
+wait 500
+shot onar-eye-b
+wait 1200
+
+set time 12 0
+goto NW_FARM3_FIELD_01
+clear 3000
+watch player
+cam at 50624 3119 -24578 50945 3129 -22759
+wait 6500
+cam hold
+wait 2500
+shot sekob-eye
+wait 500
+shot sekob-eye-b
+wait 1200

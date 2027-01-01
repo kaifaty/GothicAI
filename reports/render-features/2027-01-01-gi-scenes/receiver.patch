@@ -1,0 +1,277 @@
+diff --git a/Jivat/common/graphics/renderer.cpp b/Jivat/common/graphics/renderer.cpp
+index c311b9f26..904498709 100644
+--- a/Jivat/common/graphics/renderer.cpp
++++ b/Jivat/common/graphics/renderer.cpp
+@@ -1062,6 +1062,9 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
+     frameGraph.recordPass("LightingPrep", ResGBuffer | ResSky | ResDepth | ResShadows, clouds | ResGI, QueueKind::AsyncCompute);
+     }
+
++  if(taa.shot && std::getenv("JIVAT_SCENE_PT")!=nullptr)
++    drawPathtrace(cmd,wview,fId);
++
+   if(grassStudy!=GrassContact::None) {
+     // Capture the shader's classes directly, before any exposure, fog or antialiasing.
+     grassContactDiagnostic = Resources::device().attachment(TextureFormat::RGBA8, uint32_t(zbuffer.w()), uint32_t(zbuffer.h()));
+@@ -1077,6 +1080,13 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
+     } else {
+     cmd.setFramebuffer({{sceneLinear, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+     }
++  if(taa.shot) {
++    if(pt.indirect.size()!=sceneLinear.size())
++      pt.indirect = Resources::device().attachment(TextureFormat::RGBA16F,sceneLinear.size());
++    cmd.setFramebuffer({{pt.indirect,Vec4(),Tempest::Preserve}}, {zbuffer,Tempest::Readonly});
++    drawAmbient(cmd, wview);
++    cmd.setFramebuffer({{sceneLinear,Tempest::Preserve,Tempest::Preserve}}, {zbuffer,Tempest::Readonly});
++    }
+   drawAmbient(cmd, wview);
+   drawLights(cmd, wview);
+   drawSky(cmd, wview);
+@@ -1598,6 +1608,14 @@ Tempest::Attachment Renderer::screenshoot(uint8_t frameId, Tempest::Attachment&&
+
+   auto sync = device.submit(cmd);
+   sync.wait();
++  static unsigned shotIndex = 0;
++  auto pixels = device.readPixels(pt.indirect);
++  std::ofstream out("indirect-"+std::to_string(++shotIndex)+".rgba16f",std::ios::binary);
++  out.write(reinterpret_cast<const char*>(pixels.data()),pixels.dataSize());
++  const auto cam = camera->listenerPosition();
++  Log::i("pair ",shotIndex," ",gi.frame," ",gi.dayTime," ",pt.numFrames," ",
++         cam.pos.x," ",cam.pos.y," ",cam.pos.z," ",cam.front.x," ",cam.front.y," ",cam.front.z,
++         " rain ",wet.state.rainIntensity);
+   if(landscapeCoverage!=nullptr) {
+     const auto depth = device.readPixels(landscapeDepth);
+     *landscapeCoverage = Pixmap(depth.w(),depth.h(),TextureFormat::RGBA8);
+diff --git a/Jivat/common/graphics/renderer.h b/Jivat/common/graphics/renderer.h
+index 511b0a1ad..37ed4411d 100644
+--- a/Jivat/common/graphics/renderer.h
++++ b/Jivat/common/graphics/renderer.h
+@@ -680,6 +680,7 @@ class Renderer final {
+       Tempest::Attachment       frame;
+       uint32_t                  numFrames = 0;
+       Tempest::Matrix4x4        mvpLast;
++      Tempest::Attachment       indirect;
+       } pt;
+
+     struct {
+diff --git a/Jivat/common/graphics/renderer_gi.cpp b/Jivat/common/graphics/renderer_gi.cpp
+index 4b872b426..59142ca84 100644
+--- a/Jivat/common/graphics/renderer_gi.cpp
++++ b/Jivat/common/graphics/renderer_gi.cpp
+@@ -100,7 +100,7 @@ void Renderer::prepareLightsBvh(Tempest::Encoder<Tempest::CommandBuffer>& cmd, W
+
+   // the stochastic tree of the path tracer; the bounding boxes of the lamps' ranges for the surfels and the probes of
+   // -gi 1 (all lamps at a hit, probe_lighting.comp)
+-  const bool ltree = settings.pathTraceEnabled;
++  const bool ltree = settings.pathTraceEnabled || (taa.shot && std::getenv("JIVAT_SCENE_PT")!=nullptr);
+   const bool lbvh  = (settings.giMethod==GiMethod::IrrC || settings.giMethod==GiMethod::Probes);
+
+   cmd.setDebugMarker("LightsTree");
+@@ -794,46 +794,18 @@ void Renderer::drawPathtrace(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Worl
+   if(!enable)
+     return;
+
+-  if(!settings.pathTraceEnabled)
+-    return;
+-
+   if(pt.frame.size()!=sceneLinear.size()) {
+     Resources::recycle(std::move(pt.frame));
+     pt.frame = Resources::device().attachment(Tempest::RGBA16F, sceneLinear.size());
+     }
+
+-  wview.visibilityPass(cmd, 0);
+-  wview.visibilityPass(cmd, 1);
+-
+-  cmd.setFramebuffer({});
+-  prepareSky(cmd, wview);
+-  prepareIrradiance(cmd,wview);
+-  prepareExposure(cmd,wview);
+-
+-  drawShadowMap(cmd,fId,wview);
+-
+-  static float eps = 2.f;
+-  for(int i=0; i<16; ++i) {
+-    float a = viewProj.data()[i];
+-    float b = pt.mvpLast.data()[i];
+-    if(std::abs(a-b)>eps) {
+-      pt.numFrames = 0;
+-      break;
+-      }
+-    }
+-
+-  if(pt.numFrames==0)
+-    pt.mvpLast = viewProj;
+-
+   struct Push {
+     uint32_t numFrames;
+     };
+   Push push;
+   push.numFrames = pt.numFrames; ++pt.numFrames;
+
+-  if(push.numFrames==0)
+-    cmd.setFramebuffer({{pt.frame, Vec4(0), Tempest::Preserve}}, {zbuffer, 1, Tempest::Preserve}); else
+-    cmd.setFramebuffer({{pt.frame, Tempest::Preserve, Tempest::Preserve}}, {zbuffer, 1, Tempest::Preserve});
++  cmd.setFramebuffer({{pt.frame,Vec4(),Tempest::Preserve}});
+   auto& scene = wview.sceneGlobals();
+   cmd.setDebugMarker("Pathtrace");
+   cmd.setPushData(push);
+@@ -851,29 +823,11 @@ void Renderer::drawPathtrace(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Worl
+   cmd.setBinding(10,scene.rtScene.ibo);
+   cmd.setBinding(11,scene.rtScene.rtDesc);
+
++  cmd.setBinding(12,zbuffer,Sampler::nearest());
++  cmd.setBinding(13,activeGbufNormal(),Sampler::nearest());
+   cmd.setPipeline(shaders.rtPathtrace);
+   cmd.draw(nullptr, 0, 3);
+-
+-  cmd.setFramebuffer({{sceneLinear, Tempest::Discard, Tempest::Preserve}});
+-  cmd.setDebugMarker("Blit");
+-  cmd.setBinding(0, pt.frame, Sampler::nearest());
+-  cmd.setPipeline(shaders.copy);
+-  cmd.draw(nullptr, 0, 3);
+-
+-  if(!prepOverview) {
+-    prepareFogSkyVis(cmd, wview);
+-    prepareFog(cmd,wview);
+-    }
+-
+-  cmd.setFramebuffer({{sceneLinear, Tempest::Discard, Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+-  cmd.setDebugMarker("Sky");
+-  drawSky(cmd,wview);
+-  drawSunMoon(cmd,wview);
+-
+-  if(!prepOverview) {
+-    cmd.setDebugMarker("Fog");
+-    drawFog(cmd, wview);
+-    }
++  cmd.setFramebuffer({});
+   }
+
+ void Renderer::drawRayQueryDbg(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {
+@@ -993,6 +947,10 @@ void Renderer::drawAmbient(Encoder<CommandBuffer>& cmd, const WorldView& view) {
+     cmd.setPipeline(shaders.ambientLightSurf);
+     }
+   else if(settings.giMethod==GiMethod::Probes && settings.zCloudShadowScale) {
++    if(taa.shot && std::getenv("JIVAT_SCENE_PT")!=nullptr)
++      cmd.setBinding(15,pt.frame,Sampler::nearest());
++    else
++      cmd.setBinding(15,Resources::fallbackBlack(),Sampler::nearest());
+     if(ContactAo::enabled())
+       cmd.setBinding(3, ssao.ssaoBlur, Sampler::nearest(ClampMode::ClampToEdge)); else
+       cmd.setBinding(3, Resources::fallbackBlack(), Sampler::nearest());
+diff --git a/Jivat/common/graphics/shaders.cpp b/Jivat/common/graphics/shaders.cpp
+index 40ea9f6dc..59c81b1a7 100644
+--- a/Jivat/common/graphics/shaders.cpp
++++ b/Jivat/common/graphics/shaders.cpp
+@@ -615,7 +615,7 @@ void Shaders::compileHiZAndDebugShaders() {
+   if(opts.doRayQuery) {
+     RenderState state;
+     state.setZTestMode    (RenderState::ZTestMode::Always);
+-    state.setZWriteEnabled(true);
++    state.setZWriteEnabled(false);
+     state.setBlendSource  (RenderState::BlendMode::SrcAlpha);
+     state.setBlendDest    (RenderState::BlendMode::OneMinusSrcAlpha);
+
+diff --git a/Jivat/shader/lighting/pt/pathtrace.frag b/Jivat/shader/lighting/pt/pathtrace.frag
+index a010f7f06..107bd085f 100644
+--- a/Jivat/shader/lighting/pt/pathtrace.frag
++++ b/Jivat/shader/lighting/pt/pathtrace.frag
+@@ -224,17 +224,21 @@ vec3 sampleLocalLight(vec3 norm, vec3 geom, vec3 rayOrigin, inout Random rngStat
+   return (intensity * color) / pdf;
+   }
+
+-vec4 pathtrace(vec3 rayOrigin, vec3 rayDirection) {
++layout(binding = 12) uniform sampler2D receiverDepth;
++layout(binding = 13) uniform usampler2D receiverNormal;
++
++vec4 pathtrace(vec3 rayOrigin, vec3 normal, uint sampleIndex) {
+   // Bound work even for paths trapped between nearly lossless surfaces.
+   const int numBounces = 129;
+
+-  Random rngState   = srand(uvec2(gl_FragCoord.xy), scene.tickCount32);
++  Random rngState   = srand(uvec2(gl_FragCoord.xy), sampleIndex);
++  vec3 rayDirection = randCosWeightedHemisphereDirection(normal,rngState);
+   vec3   thruput    = vec3(1);
+   vec3   color      = vec3(0);
+   bool   underWater = (scene.underWater!=0);
+   float  depth      = 0;
+
+-  for(int bounce=0; bounce<numBounces; ++bounce) {
++  for(int bounce=1; bounce<numBounces; ++bounce) {
+     // Keep the first four indirect bounces. Estimate the tail by Russian
+     // roulette, compensating surviving paths independently of sun and exposure.
+     if(bounce>=5) {
+@@ -330,20 +334,17 @@ vec2 halton(uint index) {
+   }
+
+ void main() {
+-  const vec2 subpixel = (halton(srand(uvec2(gl_FragCoord.xy),frameId).state)-0.5) * scene.screenResInv;
+-
+-  const mat4 inv = scene.viewProjectInv;
+-  const vec2 uv  = inUV + subpixel;
+-  const vec4 s   = inv*vec4(uv * 2.0 - 1.0, 0.0, 1);
+-  const vec4 e   = inv*vec4(uv * 2.0 - 1.0, 1.0, 1);
+-
+-  const vec3 origin = s.xyz/s.w;
+-  const vec3 dir    = normalize(e.xyz/e.w - origin);
+-
+-  const vec4 pt = pathtrace(origin, dir);
+-  if(pt.a==0)
++  ivec2 pixel = ivec2(gl_FragCoord.xy);
++  float z = texelFetch(receiverDepth,pixel,0).r;
++  if(z>=1.0)
+     discard;
+-
+-  outColor = vec4(pt.rgb * scene.exposure, 1.0/(frameId+1.0));
+-  gl_FragDepth = nonLinearDepth(pt.a, scene.clipInfo);
++  vec3 normal = normalFetch(receiverNormal,pixel);
++  vec2 xy = 2.0*gl_FragCoord.xy/vec2(textureSize(receiverDepth,0))-1.0;
++  vec4 h = scene.viewProjectInv*vec4(xy,z,1.0);
++  vec3 pos = h.xyz/h.w;
++  vec3 origin = pos+normal*max(0.01,length(pos)*1e-6);
++  vec3 sum = vec3(0);
++  for(uint i=0u;i<32u;++i)
++    sum += pathtrace(origin,normal,frameId*32u+i).rgb;
++  outColor = vec4(sum/32.0,1.0);
+   }
+diff --git a/Jivat/shader/lighting/rt/probe_ambient.frag b/Jivat/shader/lighting/rt/probe_ambient.frag
+index 11ccfa710..e110e6518 100644
+--- a/Jivat/shader/lighting/rt/probe_ambient.frag
++++ b/Jivat/shader/lighting/rt/probe_ambient.frag
+@@ -43,6 +43,7 @@ layout(binding = 13) uniform sampler2D skyViewLut;
+
+ #include "lighting/rt/probe_ambient_common.glsl"
+
++layout(binding = 15) uniform sampler2D referenceLight;
+ layout(location = 0) out vec4 outColor;
+
+ void main() {
+@@ -118,7 +119,7 @@ void main() {
+ #endif
+
+   vec3 color = linear;
+-  color *= luminance * ao;
++  color *= textureSize(referenceLight,0).x>1 ? texelFetch(referenceLight,fragCoord,0).rgb : luminance * ao;
+ #if defined(MATERIAL_MAPS)
+   if(orm.a>0.5 && isGBufHair(diff4.a)) {
+     color *= hairMultiScatterTint(linear, orm.r);
+diff --git a/Jivat/shader/lighting/rt/probe_ambient_apply.frag b/Jivat/shader/lighting/rt/probe_ambient_apply.frag
+index 49c6c0a27..de04c37fb 100644
+--- a/Jivat/shader/lighting/rt/probe_ambient_apply.frag
++++ b/Jivat/shader/lighting/rt/probe_ambient_apply.frag
+@@ -33,6 +33,7 @@ layout(binding = 12) uniform sampler2D  gbufOrm;
+ layout(binding = 13) uniform sampler2D  skyViewLut;
+ #endif
+
++layout(binding = 15) uniform sampler2D referenceLight;
+ layout(location = 0) out vec4 outColor;
+
+ vec3 unprojectDepthAt(ivec2 fragCoord, float z, ivec2 screenSize, mat4 viewProjectInv) {
+@@ -158,7 +159,7 @@ void main() {
+ #endif
+
+   vec3 color = linear;
+-  color *= ambient * ao;
++  color *= textureSize(referenceLight,0).x>1 ? texelFetch(referenceLight,fragCoord,0).rgb : ambient * ao;
+ #if defined(MATERIAL_MAPS)
+   if(orm.a > 0.5 && isGBufHair(diff4.a)) {
+     color *= hairMultiScatterTint(linear, orm.r);
