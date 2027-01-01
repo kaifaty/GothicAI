@@ -608,3 +608,20 @@ the saved script waypoint against the target routine's activity arguments.
 The same actor held the noninitial routine throughout the ten snapshots.
 These observations confirm saved assignments. They cannot establish which
 call ran or when the change occurred. No new game session was required.
+
+### Stage-specific speakers in a shared helper
+
+The last two current-speaker exchanges occur in the same function. Five
+dialogue callbacks assign a stage before calling it. Three choices enter
+the first stage with one speaker. The middle stage changes no routine.
+A different speaker enters the final stage. Counting each exchange site
+once gives 113 resolved calls, 35 speakers and 83 target routines in the
+[offline check](../../../docs/asset-migration-converter.md#gothic-i-coverage-audit).
+
+The first stage assigns five distinct routines. The final stage makes
+five assignments to four actors. The current speaker receives the same
+routine again through a literal reference. The first speaker receives
+no reset from that branch. All nine distinct routines have resolved
+waypoint references. This is a script observation, insufficient evidence
+for changing the original assignments. The seven reviewed waypoint
+corrections and original diagnostics are unchanged.

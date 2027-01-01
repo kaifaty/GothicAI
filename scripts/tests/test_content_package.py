@@ -713,6 +713,26 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     choice["args"][0] = "unknown"
     assert exchange_counts() is None
 
+    # Different speakers enter different branches of the same script.
+    stage = "script:PHASE"
+    rows[stage] = row("variable", stage)
+    shared = row("rule", "script:SHARED", stage, events=[
+        dict(change, when="PHASE == 1"), dict(change, when="(PHASE != 1) && (PHASE == 2)")])
+    rows[shared["key"]] = shared
+    for n, callback in enumerate((handler, switch), 1):
+        callback["links"] = [stage, shared["key"]]
+        callback["data"]["events"] = [dict(target="PHASE", when="1", value=str(n)),
+                                      dict(call="AI_STOPPROCESSINFOS"), dict(call="SHARED", args=[])]
+    speakers = {handler["key"]: actor["key"], switch["key"]: rival["key"]}
+    resolve = audit_module["stage_speaker"]
+    first, second = shared["data"]["events"]
+    assert resolve(rows, speakers, shared, first) == actor["key"]
+    assert resolve(rows, speakers, shared, second) == rival["key"]
+    switch["data"]["events"][0]["value"] = "1"
+    assert resolve(rows, speakers, shared, first) is None
+    switch["data"]["events"][0]["when"] = "conditional"
+    assert resolve(rows, speakers, shared, first) is None
+
     opening = dict(lines=[])
     story = dict(librarySha256="library", quest=dict(state="STATE", opening=opening, choices=[],
                                                       success=dict(lines=[]), failure=dict(lines=[])))
