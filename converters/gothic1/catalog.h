@@ -15,7 +15,7 @@ struct Catalog {
   std::ofstream stream;
   std::map<std::string,std::vector<std::string>> waypointKeys;
 
-  std::string defaultTexture;
+  std::string defaultTexture, defaultSegment;
 
   // path is relative to root, possibly shared between rows. Rows can also
   // carry inline JSON fields under data (one object per row, UTF-8).

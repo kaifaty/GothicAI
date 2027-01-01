@@ -417,3 +417,16 @@ texture, mesh, animation script and music rows. The music default remains
 unconfirmed. Direct sound probes do not establish normal gameplay use.
 The quest sample also needs an exact check of the three additional output
 blocks from another handler of the same state. Keep readiness false.
+
+### Music segment candidate
+
+In a separate Classic copy, the first observed access conflict on the
+default segment coincided with the client's missing segment warning during
+a nighttime encounter. A nighttime reference segment had already triggered
+the observer. A daytime comparison segment did not. The file notification
+does not identify the reader or confirm playback. A second copy without
+the default did not reach the same encounter because console input went
+to the game interface. This provides no evidence about omission.
+
+The importer now links a verified default segment on a missing direct
+theme file assignment. It keeps both the request and its diagnostic.

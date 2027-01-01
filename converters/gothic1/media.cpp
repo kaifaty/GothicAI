@@ -202,6 +202,8 @@ void music(Catalog& catalog, const Names& requests) {
       continue;
       }
     catalog.add("music","music:"+name,track->path,"music/"+track->file);
+    if(name=="DEFAULT.SGT")
+      catalog.defaultSegment="music:"+name;
     }
   }
 

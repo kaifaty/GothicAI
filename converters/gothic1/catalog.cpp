@@ -161,7 +161,7 @@ void scan(const fs::path& game, const fs::path& root) {
   zenkit::Vfs files;
   fs::path work;
   const auto archives=BaseImport::mountRuntime(files,game,work);
-  Catalog catalog{game,root,files,{},{},{}};
+  Catalog catalog{game,root,files,{},{},{},{}};
   catalog.stream.exceptions(std::ios::badbit|std::ios::failbit);
   catalog.stream.open(root/"catalog.jsonl",std::ios::binary);
   for(const auto& archive:archives)
@@ -218,8 +218,9 @@ void scan(const fs::path& game, const fs::path& root) {
     else if(name!="OUINFO.INF" && !name.ends_with("-C.TEX") && !supported.contains(fs::path(name).extension().string()))
       catalog.loss("unclassified",name,"no reader for selected file");
     }
-  run("scripts",scripts);
+  // Script candidates may only reference verified texture and music payloads.
   run("media",media);
+  run("scripts",scripts);
   catalog.stream.close();
   }
 }
