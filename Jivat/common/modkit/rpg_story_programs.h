@@ -219,7 +219,18 @@ class RpgStoryProgramRunner final {
       int32_t from;
       int32_t to;
       };
+    struct StoryIdentityRef final {
+      const NativeBaseCatalog::Identity* entry = nullptr;
+      StorySymbolKind                    kind  = StorySymbolKind::Other;
+      };
     std::optional<ChapterChange> pendingChapter;
+    void clearCatalogIndices() noexcept;
+    void rebuildCatalogIndices();
+    const StockStoryPrograms::Entry* programByUpperName(std::string_view upperName) const noexcept;
+    std::optional<uint32_t> scriptFunctionIdByUpperName(std::string_view upperName) const noexcept;
+    const NativeBaseCatalog::Constant* findConstantByName(std::string_view name, std::string_view upperName) const noexcept;
+    StoryIdentityRef findStoryIdentityByUpperName(std::string_view upperName) const noexcept;
+    StoryIdentityRef findStoryIdentityById(uint32_t id) const noexcept;
     void indexDialogs();
     void rebuildDialogsByNpc();
     void syncAmbientFromRegistry();
@@ -231,6 +242,15 @@ class RpgStoryProgramRunner final {
     uint64_t                                      catalogRev = 0;
     StockStoryPrograms::Catalog                   prepared;
     NativeBaseCatalog::Selection                  catalog;
+    // Non-owning catalog indices rebuilt once in initFromCatalog() (declared after prepared/catalog for RAII teardown).
+    std::unordered_map<std::string_view, uint32_t>                           preparedSymbolByName;
+    std::unordered_map<std::string_view, uint32_t>                           scriptFnIdByName;
+    std::unordered_map<uint32_t, std::string_view>                           programNameById;
+    std::unordered_map<std::string_view, StoryIdentityRef>                   storyIdentityByName;
+    std::unordered_map<uint32_t, StoryIdentityRef>                           storyIdentityById;
+    std::unordered_map<std::string_view, const NativeBaseCatalog::Identity*> dialogIdentityByName;
+    std::unordered_map<uint32_t, const NativeBaseCatalog::Identity*>         dialogIdentityById;
+    std::unordered_map<int32_t, std::vector<std::string_view>>               routineVariantsByNpcId;
     ScriptVars::State                             state;
     OwnSymbols                                    own;
     storygraph::NativeExternals                   nativeExternals;

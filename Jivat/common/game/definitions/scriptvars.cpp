@@ -162,6 +162,13 @@ std::optional<uint32_t> ScriptVars::State::id(std::string_view name) const {
   const auto lower = [](unsigned char ch) { return std::islower(ch)!=0; };
   if(std::ranges::none_of(name,lower))
     return std::nullopt;
+  char buf[128];
+  if(name.size()<=sizeof(buf)) {
+    for(size_t i=0; i<name.size(); ++i)
+      buf[i] = char(std::toupper(static_cast<unsigned char>(name[i])));
+    const auto it = names.find(std::string_view(buf,name.size()));
+    return it==names.end() ? std::nullopt : std::optional(it->second);
+    }
   std::string upper(name);
   std::ranges::transform(upper,upper.begin(),[](unsigned char ch) { return char(std::toupper(ch)); });
   const auto it = names.find(upper);
