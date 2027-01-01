@@ -362,8 +362,9 @@ def resource_usage(base, rows, losses, trace):
 
 
 def client_failures(rows, losses, lines):
-    """Match Classic zSpy warnings to candidate script sites, never to individual executions."""
+    """Match Classic zSpy diagnostics to candidate script sites, never to individual executions."""
     spawns, meshes = {}, {}
+    default_failures = []
     waves, models, textures, music = {}, {}, {}, {}
     spawn = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ U:\s+SPAWN: Spawnpoint (\w+) not found\. "
                        r"Npc (\w+) cannot be spawned\. \.{4} <oSpawn\.cpp,#\d+>$")
@@ -377,13 +378,17 @@ def client_failures(rows, losses, lines):
                        r"MDS not found: ([\w.-]+\.mds) \.{4} <zModelProto\.cpp,#\d+>$", re.IGNORECASE)
     texture = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ D:\s+Texture not found '([\w.-]+\.tga)', "
                          r"using default-texture \.{4} <zTexture\.cpp,#\d+>$", re.IGNORECASE)
+    default_texture = re.compile(r"^-\d+-\s+\d+:\d+ Fatal:\s*-1 D:\s+Default Texture '([\w.-]+\.tga)' "
+                                 r"not found! \.{4} <zTexture\.cpp,#\d+>$", re.IGNORECASE)
     segment = re.compile(r"^-\d+-\s+\d+:\d+ Warn:\s+\d+ C:\s+zCMusicSys_DirectMusic :: LoadThemeByScript\(\): "
                          r"could not load segment: ([\w.-]+\.sgt), using default segment \.{4} <zMusic_DM\.cpp,#\d+>$",
                          re.IGNORECASE)
     loaders = ((wave, waves), (model, models), (texture, textures), (segment, music))
     for number, line in enumerate(lines, 1):
         line = line.strip()
-        if hit := spawn.fullmatch(line):
+        if hit := default_texture.fullmatch(line):
+            default_failures.append(dict(file=hit[1].upper(), line=number))
+        elif hit := spawn.fullmatch(line):
             point, actor = (value.upper() for value in hit.groups())
             record = spawns.setdefault((point, actor), dict(point=point, npc=actor, lines=[], sites=[]))
             record["lines"].append(number)
@@ -398,7 +403,7 @@ def client_failures(rows, losses, lines):
                     record = group.setdefault(name, dict(file=name, lines=[], sources=[]))
                     record["lines"].append(number)
                     break
-    if not spawns and not meshes and not any(group for _, group in loaders):
+    if not default_failures and not spawns and not meshes and not any(group for _, group in loaders):
         raise ValueError("no supported client failures in log")
 
     bindings = {(loss["source"], loss["reason"]) for loss in losses if loss["kind"] == "script_binding"}
@@ -456,7 +461,7 @@ def client_failures(rows, losses, lines):
                         meshes[name]["sites"].append(dict(script=source, pc=event["pc"], resource=resource))
     return dict(spawns=list(spawns.values()), meshes=list(meshes.values()),
                 waves=list(waves.values()), models=list(models.values()), textures=list(textures.values()),
-                music=list(music.values()))
+                music=list(music.values()), defaultTextureFailures=default_failures)
 
 
 def main():
