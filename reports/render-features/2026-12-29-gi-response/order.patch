@@ -1,0 +1,14 @@
+diff --git a/Jivat/common/graphics/renderer.cpp b/Jivat/common/graphics/renderer.cpp
+--- a/Jivat/common/graphics/renderer.cpp
++++ b/Jivat/common/graphics/renderer.cpp
+@@ -1019,9 +1019,9 @@
+       acmd = device.computeCommandBuffer();
+     {
+       auto aenc = acmd.startEncoding(device);
+-      prepareSSAO(aenc, wview);
+       prepareGi(aenc, fId, wview);
++      prepareSSAO(aenc, wview);
+       prepareGiAmbientHalf(aenc, wview);
+     }
+     cmd.setFramebuffer({});
+     cmd.forkAsyncCompute(acmd);

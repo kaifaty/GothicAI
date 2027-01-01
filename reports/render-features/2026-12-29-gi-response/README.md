@@ -535,3 +535,70 @@ is ready relative to the async launch and which graphics work can
 safely overlap it. Preserve nearest depth and explicit class addressing.
 Check early overlap, whole-frame cost and pixel parity before adopting
 a scheduling change. The remaining quality gates still apply.
+
+## GI before SSAO (#3372)
+
+Apply [order.patch](order.patch) to the single-pass P build above on
+`d429b1bf0`. Q moves prepareGi before prepareSSAO on the async queue.
+Both read the G-buffer and maintain separate histories. Ambient-half
+remains last. The graphics queue consumes blurred AO after the join.
+The diagnostic patch leaves the graph declaration order unchanged.
+Use GPU timestamps to verify execution order. Update the declaration
+if adopting Q. No production changes or pixel parity claim here.
+
+One exclusive RTX 3080 reservation ran the same P executable twice
+around one Q run. All three 1920×1080 routes covered 546.176 m in
+27.320–27.322 seconds. Each log reported two time jumps. With scripts
+on PYTHONPATH run [order_perf.py](order_perf.py) with the same four
+inputs in costP-3, costQ-1 and costP-4. The [122 rows](order-perf.csv)
+compare Q to mean P, with the absolute P difference as spread. For
+the early window use the first async marker through the start of
+Async-wait on each of the 33, 32 and 33 frames in the 320 ms group
+defined above. The reader verifies GI-Alloc versus SSAO-depth order.
+
+| Metric | Q − mean P (ms) | Below spread | Above spread |
+|---|---:|---:|---:|
+| GPU p50 | −0.0620 | 4/7 | 0/7 |
+| GPU p95 | −0.0128 | 2/7 | 3/7 |
+| Submission interval p50 | −0.0488 | 5/7 | 0/7 |
+| Submission interval p95 | −0.0313 | 0/7 | 0/7 |
+| SSAO p50 | −0.0481 | 7/7 | 0/7 |
+| SSAO-blur p50 | −0.0763 | 6/7 | 0/7 |
+| GI-Integrate p50 | +0.1172 | 0/7 | 7/7 |
+
+Rows summarize seven segment deltas by median. GPU p95 exceeded
+spread in relight (+0.0618 ms), turn (+0.0279) and market (+0.0015).
+In relight, GPU p50 fell 0.0880 ms overall but rose 0.0652 ms early.
+Early median overlap changed by −0.0010 ms within 0.0164 ms spread.
+Async duration fell 0.0799 ms at p50 and wait fell 0.0729 ms at p95.
+Early GPU p95 changed by +0.0099 ms within 0.1892 ms spread. A shorter
+wait did not produce the targeted improvement in slow frames.
+
+### Integration under matched load
+
+Run [order_dispatch.py](order_dispatch.py) with scripts and
+[the matching helper](../2026-12-30-gi-sun/match3313.py) directory on
+PYTHONPATH. Read probe counts on the next use of the same command slot
+within the segment. Match each Q dispatch to one P dispatch with the
+same integrated count, without reuse within each comparison. Intersect
+the actual integration dispatch with graphics work excluding waits.
+VSM and fog columns select VSM-* and Fog-* markers respectively.
+Values are mean paired differences in ms, Q minus the named P run.
+
+| Segment | Control | Pairs | Integrate | Graphics overlap | VSM | Fog |
+|---|---|---:|---:|---:|---:|---:|
+| Forest | P3 | 331 | +0.306 | +0.547 | +0.375 | +0.166 |
+| Forest | P4 | 481 | +0.261 | +0.422 | +0.330 | +0.089 |
+| Market | P3 | 923 | +0.166 | +0.385 | +0.352 | +0.054 |
+| Market | P4 | 210 | +0.216 | +0.380 | +0.297 | +0.084 |
+| Turn | P3 | 189 | +0.185 | +0.283 | +0.179 | +0.096 |
+| Turn | P4 | 226 | +0.180 | +0.250 | +0.135 | +0.095 |
+
+Only three exact pairs per control survived in relight. The table
+cannot explain that segment or distinguish resource contention from
+other timing effects. A and C were absent from this reservation.
+Keep Q's route gains for comparison with P. Next try running depth
+and SSAO before GI while leaving blur after GI. Test whether this
+reduces integration overlap with shadows while retaining cheap blur.
+Require matched checks against C and A and visual acceptance before
+shipping.
