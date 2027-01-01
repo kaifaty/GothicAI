@@ -39,8 +39,6 @@ void main(void) {
     discard;
 
   Probe p    = probe[instanceIndex];
-  //vec3  norm = normalize((pos0+view*t) - p.pos);
-  //vec3  clr  = probeReadAmbient(probesLighting, instanceIndex, norm, p.normal) * scene.exposure;
   vec3 clr = vec3(0);
   clr = debugColors[instanceIndex%debugColors.length()];
 

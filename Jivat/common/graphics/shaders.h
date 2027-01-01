@@ -84,7 +84,7 @@ class Shaders {
     Tempest::RenderPipeline  stash;
     Tempest::RenderPipeline  bink;
 
-    Tempest::ComputePipeline ssao, ssaoBlur, ssaoDepth;
+    Tempest::ComputePipeline ssao, ssaoBlur, ssaoDepth, ssaoCache;
 
     Tempest::ComputePipeline irradiance;
 
