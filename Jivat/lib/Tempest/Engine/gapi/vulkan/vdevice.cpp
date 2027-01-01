@@ -1326,7 +1326,15 @@ VkResult VDevice::waitFence(VFence& t, uint64_t timeout) {
   static const uint64_t toNano = uint64_t(1000*1000);
   const uint64_t vkTime = timeout < std::numeric_limits<uint64_t>::max()/toNano ? timeout*toNano  // millis to nano
                                                                                 : std::numeric_limits<uint64_t>::max();
+#if defined(JIVAT_ENABLE_FRAME_PROFILE) && JIVAT_ENABLE_FRAME_PROFILE
+  const bool frameWait = FrameProfile::frameFenceActive();
+  FrameProfile::Scope driverWait(FrameProfile::Zone::VkFrameWait,frameWait);
+#endif
   const auto ret = vkWaitForFences(device.impl, 1, &fence, VK_TRUE, vkTime);
+#if defined(JIVAT_ENABLE_FRAME_PROFILE) && JIVAT_ENABLE_FRAME_PROFILE
+  driverWait.finish();
+  FrameProfile::Scope retire(FrameProfile::Zone::VkFrameRetire,frameWait);
+#endif
 
   std::lock_guard<std::mutex> guard(timeline.sync);
   --t.waiters;

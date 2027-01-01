@@ -34,6 +34,8 @@ class TerrainWindow final {
       size_t waterTriangles=0;
       uint64_t pageBytes=0, reservedBytes=0, peakBytes=0;
       uint64_t reads=0, installs=0, evictions=0, cancelled=0, discarded=0;
+      uint64_t prefetchReads=0, prefetchHits=0;
+      size_t prefetched=0;
       uint64_t bytesRead=0, decodedBytes=0, surfaceBytes=0, peakSurfaceBytes=0;
       size_t   stalls=0, pendingMax=0;
       bool prepared=false;
@@ -44,6 +46,8 @@ class TerrainWindow final {
     TerrainWindow(TerrainQueries& owner,std::shared_ptr<const CollisionPages> pages,Limits limits,Read read,
                   const PhysicVbo* originalCloth);
     ~TerrainWindow();
+    // Replace the ordered read-only forecast. An empty span drops all predictions.
+    void prefetch(std::span<const TerrainDemand> forecasts);
     // Start the same read without replacing the active surface during a cast.
     void prepare(std::span<const TerrainDemand> demands);
     void prepare(const TerrainDemand& demand) { return prepare({&demand,1}); }

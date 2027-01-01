@@ -1,6 +1,8 @@
 #include "worldview.h"
 #include "worldview_internal.h"
 
+#include "frameprofile.h"
+
 #include "asset/worldmesh.h"
 #include "graphics/foliageauto.h"
 #include "graphics/forestfield.h"
@@ -156,6 +158,7 @@ void WorldView::LandscapeStreaming::releaseChunk(size_t i, bool immediateSeamCom
   chunk.queuedRelease = false;
   if(!chunk.gpu)
     return;
+  FrameProfile::Scope timing(FrameProfile::Zone::LandRelease);
   const auto id = residency.table().entries[i].id;
   chunk.gpu.reset();
   residency.recordRelease();
@@ -284,6 +287,17 @@ WorldView::LandscapeStreaming::Job WorldView::LandscapeStreaming::popBestJobLock
   return ret;
   }
 
+// Resolve texture references and classify surfaces on the packing worker.
+// Only publication owns draw buckets, seam keys and texture demand.
+static std::vector<Material> prepareLandscapeMaterials(const PackedMesh& mesh) {
+  Resources::TextureLoadScope textureLoadScope(true);
+  std::vector<Material> result;
+  result.reserve(mesh.subMeshes.size());
+  for(const auto& sub:mesh.subMeshes)
+    result.push_back(Resources::loadMaterial(sub.material,true));
+  return result;
+  }
+
 void WorldView::LandscapeStreaming::run() {
   Workers::setThreadName("Landscape packing");
   for(;;) {
@@ -320,8 +334,10 @@ void WorldView::LandscapeStreaming::run() {
         packedTile = farTiles->packTile(job.index);
         if(translated)
           packedTile->mesh->translateLandscape(shift);
+        packedTile->materials = prepareLandscapeMaterials(*packedTile->mesh);
         }
       catch(...) {
+        packedTile.reset();
         error = std::current_exception();
         }
       std::lock_guard guard(mutex);
@@ -351,8 +367,10 @@ void WorldView::LandscapeStreaming::run() {
         } else {
         packed = pack(job.index, job.retryCurrentFile);
         }
+      packed->materials = prepareLandscapeMaterials(*packed->mesh);
       }
     catch(...) {
+      packed.reset();
       error=std::current_exception();
       }
     std::lock_guard guard(mutex);
@@ -435,6 +453,7 @@ std::unique_ptr<WorldView::LandscapeStreaming::PackedChunk> WorldView::Landscape
   }
 
 void WorldView::LandscapeStreaming::publish(size_t i, const PackedChunk& packed, bool immediateSeamCommit) {
+  FrameProfile::Scope timing(FrameProfile::Zone::LandPublish);
   const auto t=ChunkResidency::Clock::now();
   const auto id=residency.table().entries[i].id;
   const Vec3 texturePosition((float(id.x)+0.5f)*ChunkId::Size,0,(float(id.z)+0.5f)*ChunkId::Size);
@@ -442,7 +461,7 @@ void WorldView::LandscapeStreaming::publish(size_t i, const PackedChunk& packed,
   const auto& mesh = *packed.mesh;
   chunks[i].gpu=std::make_unique<Landscape>(view.visuals,mesh,pages,texturePosition+shift,
                                             translated ? nullptr : &view.landscapeSeams,&id,
-                                            &packed.seams,immediateSeamCommit);
+                                            &packed.seams,immediateSeamCommit,packed.materials);
   // The GPU mesh and page pool now own their data. Drop the source's full
   // WCB file while keeping the cell resident and any in-flight readers alive.
   source->cooked().evictHierarchy(i);
@@ -463,6 +482,7 @@ void WorldView::LandscapeStreaming::publish(size_t i, const PackedChunk& packed,
   }
 
 void WorldView::LandscapeStreaming::publishTile(size_t ti, const LandscapeFarTiles::PackedTile& packed) {
+  FrameProfile::Scope timing(FrameProfile::Zone::LandPublish);
   const auto t = ChunkResidency::Clock::now();
   const auto& m = farTiles->meta(ti);
   const auto seamId = LandscapeFarTiles::seamChunkId(m.tileX,m.tileZ);
@@ -471,8 +491,9 @@ void WorldView::LandscapeStreaming::publishTile(size_t ti, const LandscapeFarTil
   auto& tile = farTiles->tile(ti);
   tile.gpu = std::make_unique<Landscape>(view.visuals,*packed.mesh,pages,texPos+shift,
                                          translated ? nullptr : &view.landscapeSeams,&seamId,
-                                         &packed.seams,false);
+                                         &packed.seams,false,packed.materials);
   tile.meshlets = packed.mesh->meshletBounds.size();
+  timing.finish(); // Replaced chunks have their own release scope.
   for(const uint32_t c : farTiles->cellsOf(ti)) {
     {
     std::lock_guard guard(mutex);

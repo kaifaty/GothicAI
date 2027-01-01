@@ -810,6 +810,7 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
   const bool  persistent = owner.persistentIdleEnabled();
   const bool  farIdleActive = !frozen && farIdleEnabled();
   uint64_t simTicked = 0, simDeferred = 0, simNative = 0;
+  uint64_t simMaxNs = 0;
   uint64_t societySkipped = 0;
   size_t idleDeferred = 0;
   size_t idleNativeDeferred = 0;
@@ -918,16 +919,25 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
         }
       if(pref!=nullptr)
         npc.mvAlgo.setMovePrefetch(pref);
-      stepNpc(npc,owed,simplified);
+      if(profiled && simplified) {
+        const auto start = Clock::now();
+        stepNpc(npc,owed,simplified);
+        const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start);
+        simMaxNs = std::max(simMaxNs,uint64_t(elapsed.count()));
+        } else {
+        stepNpc(npc,owed,simplified);
+        }
       stepped = true;
       if(pref!=nullptr)
         npc.mvAlgo.setMovePrefetch(nullptr);
       }
     const bool graphFallbackAfter = stepped ? npc.graphMovementFallback() : graphFallback;
     const bool nativeCombatAfter = simplified && (nativeCombat || (stepped && npc.nativeCombatMovement()));
+    // A deferred NPC already qualified. Only the Society callback could have changed it since.
+    const bool stillQualified = !stepped && !hasSociety;
     if(idlePeriod!=0 && !idleCadenceInvalid && !npcDispatchDirty && npc.inNpcArr && dt<idlePeriod && &npc!=pl && simplified &&
        (!hasSociety || state.walkScheduled || npc.weaponState()==WeaponState::Fist) &&
-       !graphFallbackAfter && NpcSimTick::qualifies(npc,cfg.scope))
+       !graphFallbackAfter && (stillQualified || NpcSimTick::qualifies(npc,cfg.scope)))
       parkIdleNpc(npc,nativeCombatAfter);
     if(nativeCombatAfter)
       ++simTiers.nativeCombatNpcTicks;
@@ -982,6 +992,8 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
   simTiers.simplifiedNpcTicks   += tierTicks[size_t(NpcSimTier::Simplified)];
   ++simTiers.ticks;
   FrameProfile::add(FrameProfile::Amount::NpcSimplifiedTicked,simTicked);
+  if(profiled)
+    FrameProfile::add(FrameProfile::Amount::NpcSimplifiedMaxNs,simMaxNs);
   FrameProfile::add(FrameProfile::Amount::NpcSimplifiedDeferred,simDeferred);
   FrameProfile::add(FrameProfile::Amount::NpcSimplifiedNative,simNative);
   if(societySkipped!=0)

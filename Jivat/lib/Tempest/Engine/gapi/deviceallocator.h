@@ -34,7 +34,7 @@ class DeviceAllocator {
       };
 
     Allocation alloc(size_t size, size_t align, uint32_t heapId, uint32_t typeId, bool hostVisible,
-                     uint32_t pageSize=0) {
+                     uint32_t pageSize=0, bool oldestFirst=false) {
       std::lock_guard<std::mutex> guard(sync);
       for(auto& i:pages){
         if(i.heapId==heapId && i.allocated+size<=i.allSize){
@@ -43,7 +43,7 @@ class DeviceAllocator {
             return ret;
           }
         }
-      return rawAlloc(size,align,heapId,typeId,hostVisible,pageSize==0 ? defPageSize : pageSize);
+      return rawAlloc(size,align,heapId,typeId,hostVisible,pageSize==0 ? defPageSize : pageSize,oldestFirst);
       }
 
     void free(const Allocation& a){
@@ -105,7 +105,7 @@ class DeviceAllocator {
       }
 
   private:
-    Allocation rawAlloc(size_t size, size_t align, uint32_t heapId, uint32_t typeId, bool hostVisible, uint32_t minPageSize){
+    Allocation rawAlloc(size_t size, size_t align, uint32_t heapId, uint32_t typeId, bool hostVisible, uint32_t minPageSize, bool oldestFirst=false){
       const uint32_t pgSize = std::max(minPageSize,uint32_t(size));
       Page pg(pgSize);
       pg.memory      = device.alloc(pg.allSize,typeId);
@@ -114,15 +114,20 @@ class DeviceAllocator {
       pg.hostVisible = hostVisible;
       if(pg.memory==null)
         return Allocation();
+      // Append only on a miss. First fit then fills holes in older pages
+      // before splitting the contiguous space in the newest page.
+      auto pos = pages.before_begin();
+      if(oldestFirst)
+        for(auto it=pages.begin(); it!=pages.end(); ++it)
+          pos = it;
       try {
-        pages.push_front(Page(0));
+        pos = pages.insert_after(pos,std::move(pg));
         }
       catch(...){
         device.free(pg.memory,pg.allSize,pg.typeId);
         throw;
         }
-      pages.front() = std::move(pg);
-      return pages.front().alloc(size,align,device);
+      return pos->alloc(size,align,device);
       }
 
     void       freeDevMemory(Memory mem){

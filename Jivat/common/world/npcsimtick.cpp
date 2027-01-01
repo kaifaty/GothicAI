@@ -100,7 +100,6 @@ bool NpcSimTick::due(uint64_t clock, uint64_t dt, uint64_t owed, uint64_t phase,
     return true; // one more frame like this would stretch the NPC's step past 1.5 periods
   if(dt==0 || clock<dt)
     return false;
-  // Nodes phase + k*period up to t; one in (clock - dt, clock] is this NPC's turn.
-  const auto nodes = [&](uint64_t t) { return t<phase ? 0 : (t-phase)/periodMs+1; };
-  return nodes(clock)>nodes(clock-dt);
+  // The last node phase + k*period lies in (clock - dt, clock] iff its age is below dt.
+  return clock>=phase && (clock-phase)%periodMs<dt;
   }

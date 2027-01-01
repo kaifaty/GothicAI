@@ -74,7 +74,7 @@ Status: step 1 (streaming one `NEWWORLD` over pieces 64 m) started 2026-10-30. [
 
 - **Shared coordinates.** [WorldRegions](../Jivat/common/worldbase.h) places the Valley of Mines south of Khorinis. `toggle chunks` shows their grid next to the active world's residency map. The overlay and `world-check <ZEN> regions` request the index on demand. Gameplay and saves use the starting map’s coordinate frame. See [regional stage 1](../reports/engine/2026-10-seamless-world/README.md#regional-stage-1).
 
-- **Vulkan startup memory.** [VAllocator](../Jivat/lib/Tempest/Engine/gapi/vulkan/vallocator.cpp) starts shared pages at 1 MiB for readbacks, transfer-only uploads such as texture staging, and the preferred upload path to host-visible device-local memory. Larger requests still fit in one allocation. Dedicated buffers and the images themselves keep their existing sizing rules. This is automatic on Vulkan. Compare `JIVAT_LOADPROBE=1` at the first frame and after warm-up with OS memory samples. The Vulkan counter includes memory visible to the CPU and cannot be added to process memory.
+- **Vulkan startup memory.** [VAllocator](../Jivat/lib/Tempest/Engine/gapi/vulkan/vallocator.cpp) starts shared pages at 1 MiB for readbacks, transfer-only uploads such as texture staging, and the preferred upload path to host-visible device-local memory. Larger requests still fit in one allocation. Dedicated buffers and the images themselves keep their existing sizing rules. Device buffers on non-host-visible memory with separate image and buffer groups fill older pages first to preserve contiguous space for landscape uploads. Shared groups retain their original order. This is automatic on Vulkan. Compare `JIVAT_LOADPROBE=1` at the first frame and after warm-up with OS memory samples. The Vulkan counter includes memory visible to the CPU and cannot be added to process memory.
 
 - **Ground checks during teleportation.** [FootIk](../Jivat/common/graphics/mesh/footik.cpp) checks coverage before casting vertical rays for a pose. An uncovered ankle defers ground correction until the next pose. An uncovered toe or stance point skips only the corresponding adjustment. This also applies when NPC animation catches up after the physics window moves. During the camera transition, `World::updateLandscape` skips wake effects for actors outside the prepared physics window. Synchronous collision queries still require coverage.
 
@@ -101,7 +101,7 @@ Status: step 1 (streaming one `NEWWORLD` over pieces 64 m) started 2026-10-30. [
 - **Retreat at the edge.** [World::preparePhysicsStep](../Jivat/common/world/world.cpp) allows movement inside the published terrain and placement coverage. If a failed request leaves the next step outside either range, the hero returns to the previous covered position, retaining airborne vertical motion. This keeps input and simulation running. The recovery requires an installed window and a covered pose. The initial window still requires valid terrain. Teleportation uses its own return path.
 - **Changing the controlled NPC.** If the target needs additional coverage, local control waits for the physics window to be ready before releasing the previous actor. A failed preparation keeps control with the original actor.
 - **Level changes.** [World](../Jivat/common/world/world.cpp) stops its terrain window before disconnecting the component queue. Workers finish any read or shape build already in progress, discard late results and join before their dependencies are destroyed. The old surface remains available during teardown. This barrier applies whenever the moving window is active. Saving a continuing session does not close it. A blocked file operation can delay the transition.
-- **Moving physics window.** [World::terrainDemand](../Jivat/common/world/worldphysics.cpp) keeps the 128 m interaction radius. Two workers read terrain in 64 m cells with at least 16 m of prefetch. Placements follow a 4 m grid with 8 m of reserve. [TerrainWindow](../Jivat/common/physics/terrainwindow.cpp) clips placements to the installed terrain. While walking, the current surface can accept updated placements. If collision shapes in the reserve are still loading, a step can use the installed batch only while both the surface and placements cover the entire interaction radius. Teleports wait for the full destination batch and publish both together. Queries wait for placement coverage even when the terrain page is present. If mandatory terrain is late, the session clock, rules, movement and animation wait together. Rendering continues and the next frame retries. See the [stage 4 checks and limits](../reports/engine/2026-12-18-physics-streaming/stage-4.md).
+- **Moving physics window.** [Predictive reads](#predictive-reads) warm upcoming terrain and static models. [World::terrainDemand](../Jivat/common/world/worldphysics.cpp) keeps the 128 m interaction radius. Two workers read terrain in 64 m cells with at least 16 m of prefetch. Placements follow a 4 m grid with 8 m of reserve. [TerrainWindow](../Jivat/common/physics/terrainwindow.cpp) clips placements to the installed terrain. While walking, the current surface can accept updated placements. If collision shapes in the reserve are still loading, a step can use the installed batch only while both the surface and placements cover the entire interaction radius. Teleports wait for the full destination batch and publish both together. Queries wait for placement coverage even when the terrain page is present. If mandatory terrain is late, the session clock, rules, movement and animation wait together. Rendering continues and the next frame retries. See the [stage 4 checks and limits](../reports/engine/2026-12-18-physics-streaming/stage-4.md).
 
 - **Block read timing.** With `JIVAT_LOADPROBE=1`, [TerrainWindow](../Jivat/common/physics/terrainwindow.cpp) logs `[physics-read]` for each newly decoded block accepted by a pending window. Workers buffer up to 256 samples each. The [S0 route](../reports/engine/2026-10-seamless-world/s0.md) separates read and decode time from total wait until the block is available for surface construction. Publication has its own `[physics-install]` timer.
 
@@ -179,6 +179,41 @@ Check descriptor variants, independent overrides and page retirement with
 `gothic-world-catalogue-contract`, queued compaction with `gothic-mesh-gltf-test`
 and restored ownership and transforms with `gothic-worlddata-contract`.
 
+## Predictive reads
+
+[World](../Jivat/common/world/worldphysics.cpp) samples each player's horizontal displacement over the previous completed step. It projects 800 ms ahead, capped at one 64 m cell. Jumps over 50 m reset the direction. When the player can reach a seam within 1.6 seconds, the forecast uses that longer horizon along the current heading, still capped at 64 m. SDK links use the signed crossing direction. Paired worlds compare the current and projected regions. An approached or stationary portal within 30 m takes precedence. SDK endpoints work in either direction in the entry map's frame. Joined games use enabled triggers and their actual destination waypoints. Activation and teleport readiness stay with the transfer.
+
+[TerrainWindow](../Jivat/common/physics/terrainwindow.cpp) spends spare page capacity on this union after walking. One reader can fetch ahead. A walking request takes over matching reads. Already started reads for later steps can stay in the space left after reserving both the current and incoming windows. The next forecast drops obsolete pages and admits new work after publication. Turning away or dropping the last observer removes demand on the next step. Prediction never publishes collision. Budget pressure or an explicit transfer can still evict unrelated predictions. The local view also offers these cells to the existing static model queue without changing residency. This follows the moving window automatically, with no separate switch.
+
+Check `prefetch_reads` and `prefetch_hits` in the physics window probe. Hits include in-flight reads. Run `gothic-worldcollision-chunks-contract --d4`, `gothic-chunkresidency-contract`, `gothic-world-npccells-contract` and `sdk-region-seam`.
+
+## Animation sound prefetch
+
+Before the parallel NPC pass, [WorldObjects](../Jivat/common/world/worldobjects_animation.cpp) checks one eighth of the active dispatch set per frame. Within 7 m of the normal listening boundary, [NPCs](../Jivat/common/world/objects/npc_output.cpp) preview the next 350 ms of active layers through the existing sound event traversal. The preview uses the current ground material. It cannot play sounds, reserve voices or advance the playback cursor.
+
+The host submits one group of up to eight uncached WAV or scripted variant reads at a time. [SoundFx](../Jivat/common/sound/soundfx.cpp) resolves providers on the caller, decodes copied inputs in the background and inserts samples into the existing 16 MiB, 256-entry LRU. The real event still checks range, slots and playable variants and makes the random choice. A late prediction falls back to the regular load and can duplicate an in-flight read. [Resources](../Jivat/common/resources_media.cpp) keeps the VOB preparation slot separate and releases the shared resource lock before file reads and decoding.
+
+There is no independent player switch. Content census runs skip prediction to preserve the record of actual reads. With `JIVAT_LOADPROBE=1`, compare `warmed` (predicted insertions) and `used` (first subsequent cache hits) in `[sound-cache]`. Hits include variant validation. Changed animation layers, ground or direction can invalidate a prediction. Check the asset and base audio contracts and the Khorinis route below.
+
+## Streaming resource timings
+
+[MainWindow](../Jivat/common/mainwindow.cpp) advances the world whenever at least one whole millisecond has elapsed, as in [#3349](https://github.com/kaifaty/GothicAI/pull/3349). Deterministic benchmarks use their fixed step. The earlier 5 ms sleep experiment below is not active.
+
+[NpcSimTick](../Jivat/common/world/npcsimtick.cpp) tests the age of the latest scheduled step against the frame duration. A deferred simplified NPC reuses its eligibility for idle parking unless a Society callback could have changed it. Tick periods and accumulated time are unchanged.
+
+Landscape packing workers resolve the material for each submesh of a streamed cell or far tile in the same texture-tail mode used at publication. The packed result owns the ordered material list until publication or cancellation. Synchronous loads still resolve materials inline. Page allocation, draw registration, texture demand and seam swaps stay on the publishing thread. This shifts CPU work and may load texture metadata for cancelled jobs. There is no separate runtime switch.
+
+To investigate NPC spikes, compare `animation_npc_pass_ns` with `animation_dispatch_ns` around the parallel loop. For a single dispatch with updates, subtract `npc_update_last_ns` from `animation_dispatch_last_ns` to bound the tail after the last timed update. This includes remaining callback work and scheduling. `npc_update_max_ns` is the longest individual update. The `npc_update`, `npc_sfx`, `npc_pfx` and `sound_buffer_load` zones sum overlapping worker intervals. The last zone measures [sound cache misses](../Jivat/common/sound/soundfx.cpp) across the frame, including resource lock acquisition, reads and decoding. Sound events still run with audio output disabled.
+
+Use a frame-profile build and [the Khorinis route](../scripts/bench/streaming-physics-khorinis.bench). Set `JIVAT_FRAME_PROFILE` to an output CSV and enable `JIVAT_LOADPROBE=1` for the terrain counters. Leave the profiler unset to disable capture. Keep ordinary running separate from the forced 20 m/s route.
+
+- [Landscape cells and tiles](../Jivat/common/graphics/worldview_landscape.cpp) use `land_publish_ns` and `land_release_ns`. A tile replacement ends publication before releasing the old cells.
+- [Visual cells](../Jivat/common/graphics/worldview_visuals.cpp) use `vob_publish_ns` and `vob_release_ns`. These CPU intervals include resumable work and batch activation. A call may process multiple objects or yield before creating one. Count completed objects with `streaming.csv`.
+- `recycle_ns` covers the frame's CPU cleanup after the fence, including unrelated objects. A release can defer destruction.
+- `fence_poll_ns` covers the blocking wait before reusing a frame slot. In Vulkan, `vk_frame_wait_ns` measures the driver wait and `vk_frame_retire_ns` covers reacquiring the timeline lock and retiring completed submissions. The initial lookup and already-complete fast path belong only to the outer interval. Other threads' uploads are excluded from these nested timings.
+- Compare `npc_simplified_tick_ns` with `npc_simplified_ticked`, `npc_simplified_deferred` and `npc_simplified_max_ns`. The last counter measures the longest individual simplified NPC step in the frame. The tier interval also includes dispatch and eligibility checks.
+- For a separate diagnostic capture, enable `JIVAT_GPU_PASSES=1` and `JIVAT_GLOBALS_PROFILE_MARKERS=1`. Inspect valid `Globals-*` intervals in the [GPU profile](performance.md). These cover scene-wide GPU updates. They can overlap and include updates unrelated to streaming. GPU frame time requires `gpu_done=1`. There is no dedicated GPU pass for destroying a resource.
+
 ## Component range reads
 
 [ComponentStream](../Jivat/common/world/componentstream.cpp) shares a single decoded
@@ -188,7 +223,12 @@ priority tier and file generation, within the read and memory budgets. A missing
 request breaks the range. Separate lazy workers handle mandatory collision,
 ordinary reads and CPU model preparation. The collision reserve applies to file
 demand even for nearby views. Already scheduled cell work follows the normal
-publication order. A promotion joins an existing read of the same block.
+publication order. Each prediction has a consumer ID and deadline. Updating the
+same consumer refreshes its ticket. Other consumers can cancel or expire
+independently. The first actual demand takes over the read and retires all
+prediction tickets for that component. A later prediction cannot pin it.
+
+[ComponentStream](../Jivat/common/world/componentstream.cpp) serves support and collision before view work. A dense near cell can use the entire remaining deadline, including the time needed to release distant models. Every eighth ordinary pass reaching view work gives one admitted view, listener or animation ticket a turn before the near cells. The rotation finishes the current set of ticket numbers before including new arrivals. It shares the frame deadline and byte limits, skips speculative reads and never overrides a forced near update. An unfinished callback can run only once in the pass. There is no separate switch. Progress still requires time after mandatory work and enough space for the requested block. Check `PROBE component_queue` in `gothic-world-catalogue-contract`.
 
 [Archive reads](../sdk/content/native/common/worldentityarchive.cpp) use independent offsets
 and at most 1 MiB per transfer. A short response can only supply fully received,
@@ -270,7 +310,126 @@ a prepared base to exercise both codecs.
 
 ## Plan and log
 
+### Vulkan buffer placement (2027-01-01)
+
+Four Khorinis traces opened a fourth 128 MiB page despite 40–53 MiB free across three pages. The triggering requests came from landscape vertices or visible clusters. Replaying the same lifetimes oldest first fit in three pages. Check placement with `gothic-taa-test` and compare load probes, process CPU and frame tails on both walking and forced travel routes.
+
 2027-01-01 — [S7](https://github.com/kaifaty/GothicAI/issues/3230) separates player crossings from page residency. Network notification routing and party policy remain outside these events.
+
+2027-01-01 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) memory follow-up on the two pairs below. In A16 and B14, Vulkan allocations were 459 MiB at the first frame and 1,132.1 versus 1,258.0 MiB at the ten-second pipeline probe. Live textures were 66.4 MiB in both. At the end of forced travel the gap was 127.84 MiB. Two earlier runs of the same control executable (B3 and B5 in the sound experiment) differed by 127.64 MiB at that point. This is consistent with the allocator's 128 MiB page size. The totals include memory held for reuse and do not establish which allocation occupied the page. A repeated-route plateau still needs verification.
+
+2027-01-01 — The second Windows pair used the same binaries in reverse order. B14 (`1fbb45a88`, 9.97% maximum background CPU) and A16 (`d388c8024`, 9.31%) qualified. B13 and A15 exceeded 10%. Forced movement frame p99 fell from 8.85 to 7.61 ms, with 23/5,595 intervals over 8.33 ms versus 152/5,718. Mean frame time rose from 5.55 to 5.67 ms. Running p99 was 6.67 ms in A16 and 6.69 ms in B14. Peak working set rose from 1,339 to 1,343 MiB and peak private bytes from 2,733 to 2,864 MiB. Both runs completed 634.61 m without physics stalls or missing near visuals. The Windows standalone island passed 835 assertions and 900 frames with no forbidden paths. These measurements predate integration of #3349 and do not establish performance of the combined build.
+
+2027-01-01 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) compared frame pacing and simplified NPC scheduling with `d388c8024` on the same Windows Khorinis route below. In the previous B3 and B5 traces, 307/323 and 137/163 forced intervals over 8.33 ms followed a zero-step frame. The new build waits for the next permitted simulation step instead of submitting another scene during that gap.
+
+Two quiet reservations, 12 launches. Background CPU exceeded 10% in the first ten. The second reservation required 12 idle samples below 4.5% CPU. Only A11 and B12 qualified, with peak background CPU of 8.95% and 9.11%. This is one pair and cannot establish a repeatable gain.
+
+| Metric (ms unless noted) | A11 control | B12 paced |
+|---|---:|---:|
+| Running frame mean / p99 | 5.72 / 6.94 | 5.72 / 6.74 |
+| Forced frame mean / p95 / p99 | 5.56 / 8.03 / 8.87 | 5.69 / 6.84 / 7.64 |
+| Forced intervals over 8.33 ms with slot history | 158 / 5,704 | 40 / 5,579 |
+| Forced frame slot wait p99 | 3.48 | 1.12 |
+| Forced GPU p99 | 5.27 | 5.29 |
+| Forced simplified NPC tier p99 / max | 1.09 / 1.72 | 1.05 / 5.00 |
+| Forced animation pass max | 2.94 | 2.81 |
+| Running / forced synchronous audio sums | 3.38 / 2.92 | 3.43 / 2.99 |
+| Peak working set / private MiB | 1,351 / 2,863 | 1,335 / 2,850 |
+
+The slot comparison requires two earlier submissions and a following timestamp in the segment. A11 had 344 zero-step frames in that sample, followed by 131 over-budget intervals. B12 had none. B12 waited for the simulation deadline 412 times during forced travel (mean 1.53 ms). Vulkan driver wait p99 was 1.09 ms and retirement p99 was 0.041 ms. Smoother intervals cost some mean throughput. GPU work per frame stayed similar. One simplified NPC step reached 4.23 ms, so the tier still needs investigation. Both runs completed 634.61 m with both neighbours, no world reloads, 89 terrain publications, 87 releases, 289 hits from 482 predicted reads, zero missing near visuals and zero physics stalls.
+
+2027-01-01 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) tested [animation sound prefetch](#animation-sound-prefetch) against `048e0ff5f` on the same Khorinis route and Windows settings below. One quiet reservation, six processes. A1 and B4 exceeded 10% background CPU. The four accepted runs appear in execution order. Both builds recorded sound timers. Playback output was disabled while events and decoding remained active.
+
+| Metric (ms unless noted) | A2 control | B3 prefetch | B5 prefetch | A6 control |
+|---|---:|---:|---:|---:|
+| Running synchronous buffer load sum | 10.40 | 3.32 | 3.44 | 10.11 |
+| Running NPC pass max | 3.96 | 1.97 | 2.73 | 3.88 |
+| Running frame p99 | 7.11 | 8.62 | 6.48 | 6.55 |
+| Forced synchronous buffer load sum | 41.35 | 2.63 | 3.21 | 26.57 |
+| Forced frames with synchronous loads | 27 | 9 | 10 | 25 |
+| Forced NPC pass p99 / max | 2.62 / 7.57 | 1.72 / 1.98 | 2.61 / 2.85 | 2.68 / 5.21 |
+| Forced terrain publish p95 | 2.29 | 2.35 | 2.26 | 2.30 |
+| Forced frame p95 / p99 | 7.96 / 8.86 | 8.36 / 9.04 | 7.99 / 8.88 | 7.90 / 8.83 |
+| Peak decoded cache (MiB) | 11.71 | 14.34 | 14.52 | 11.19 |
+| Peak working set (MiB) | 1,324 | 1,342 | 1,346 | 1,343 |
+
+The synchronous sums include all cache misses in each segment and exclude background work. Both B runs kept the worst NPC pass below 3 ms, down from 6.68 and 7.16 ms in the previous series. Cache hits consumed 70 of 93 and 73 of 97 predicted buffers, including variant validation. No cache eviction or bypass occurred. Every accepted run finished 634.61 m with 89 terrain publications, 87 releases, zero missing near visuals and zero physics stalls. Forced frame p99 still exceeded 8.33 ms. The two pairs establish a reduction in synchronous audio work but do not establish an overall frame time improvement.
+
+In B3, 323 of 6,226 forced frame intervals exceeded 8.33 ms. The longest interval (23.19 ms) included 17.96 ms in the simplified NPC simulation tick. In B5, 163 of 5,750 exceeded budget. The longest interval (13.71 ms) included 8.17 ms of bench processing. Controls had 155 of 5,753 and 140 of 5,736 over budget. On these slow frames median fence polling took 3.31–3.49 ms across all four runs. Animation time outside the NPC pass, including prediction, was 0.195–0.196 ms at p99 versus 0.176–0.178 ms in the controls. Next, isolate the simplified simulation tick and fence waits while retaining the reduced synchronous sound cost.
+
+2027-01-01 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) moved terrain material resolution to the packing workers and added [NPC timing probes](#streaming-resource-timings). Repeated the Windows route below with the same base, settings, profiler and idle criteria. Control A used `32d266b45`. B included the new probes, so small changes in frame timing also include instrumentation overhead. Five attempts exceeded 10% background CPU and were excluded.
+
+| Metric (ms unless noted) | A3 | B5 | B7 |
+|---|---:|---:|---:|
+| Running frame p95 / p99 | 6.26 / 6.67 | 6.28 / 6.70 | 6.30 / 6.66 |
+| Forced frame p95 / p99 | 7.94 / 8.84 | 7.84 / 8.84 | 7.86 / 8.78 |
+| Forced NPC pass p99 / max | 2.71 / 7.28 | 2.71 / 6.68 | 2.73 / 7.16 |
+| Forced terrain publish p95 | 2.386 | 2.205 | 2.204 |
+| Forced terrain publish total | 42.72 | 37.92 | 39.23 |
+| Forced terrain release p95 | 0.320 | 0.325 | 0.323 |
+| Forced GPU p95 | 4.68 | 4.72 | 4.69 |
+| Peak working set (MiB) | 1,345 | 1,326 | 1,341 |
+
+Both B runs also improved on the previous 2.42 ms publication p95. Each accepted forced segment published 89 terrain cells and released 87. No near visuals were missing. The final probes showed 482 prefetch reads, 289 hits and zero stalls. Keep worker preparation for the reduction in publication time. The frame p99 still exceeds 8.33 ms on forced movement.
+
+On the longest NPC passes in B5 and B7, the slowest individual update took 6.46 and 6.37 ms, animation sound events summed to 6.40 and 6.31 ms, and sound buffer loads summed to 6.35 and 6.24 ms. Only 0.018 and 0.011 ms remained after the last update. A 32.61 ms pass with 31.55 ms of buffer loading appeared in an excluded run. The large spike needs confirmation under clean conditions. The [sound effect cache](../Jivat/common/sound/soundfx.cpp) validates variants synchronously, including reads and decoding under the resource lock. Next, measure lock wait separately and prepare upcoming animation sounds without changing playback timing, random selection or cache bounds.
+
+2027-01-01 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) measured [resource timings](#streaming-resource-timings) on Windows with an RTX 3080, Vulkan at 800×600, four physics threads, automatic NPC tiers, sound, music and external AI off. Use the linked route with seed 73030. Each process loaded Khorinis once with both neighbouring regions. A dedicated reservation required 12 consecutive three-second probes below 6% CPU and either below 10% GPU or P8 at up to 25 W, with no competing game or build. Discarded the first run at 24.03% background CPU. The next two peaked at 7.16% and 7.47% against a 10% cutoff.
+
+Times in ms, one column per accepted ordinary capture. Frame intervals use consecutive submitted frame starts within a segment. CPU cell statistics include only frames with calls to the specified operation, summed per frame. GPU times cover the graphics queue.
+
+| Metric | Run 1 | Run 2 |
+|---|---:|---:|
+| Running, frame p95 / p99 | 8.30 / 8.70 | 6.11 / 6.57 |
+| Running, cell CPU p95 (9 frames each) | 0.191 | 0.157 |
+| Running, GPU p95 | 4.18 | 4.12 |
+| Forced, frame p95 / p99 | 8.33 / 9.01 | 7.96 / 8.83 |
+| Forced, terrain publish CPU p95 (27 frames each) | 2.417 | 2.423 |
+| Forced, terrain release CPU p95 (12 frames each) | 0.319 | 0.311 |
+| Forced, visual publish CPU p95 (12 frames each) | 0.190 | 0.187 |
+| Forced, visual release CPU p95 (57 / 55 frames) | 0.220 | 0.213 |
+| Forced, recycle CPU p95 / max, all frames | 0.0008 / 2.685 | 0.0009 / 2.363 |
+| Forced, GPU p95 with / without cell work | 6.70 / 4.44 | 6.68 / 4.64 |
+
+Both runs released one terrain cell and 154 visuals while running, then published 89 terrain cells and released 87 cells and 1,240 visuals at 20 m/s. Neither segment recorded new visual creations, pending visuals or missing near visuals. Visual publication therefore measures processing already warm cells. Peak retired page storage reached 4,113,408 bytes on the forced route. Peak process working sets were 1,357 and 1,348 MiB. Both final physics probes reported 482 prefetch reads, 289 hits, one cancellation and zero stalls. The two repositionings and settlement periods are outside the timed segments.
+
+The separate GPU marker capture peaked at 8.97% background CPU. Join valid GPU samples to the forced segment by `attempt`, grouping by the four nonzero CPU call counts. Each row gives p95 in ms, except for the two release-only terrain frames where it gives maxima. The graphics column includes rendering the whole scene. The sample groups differ in view and workload, so their differences cannot isolate driver retirement cost.
+
+| Cell work | Frames | Graphics | Clusters | Instances | Draw commands | Buckets |
+|---|---:|---:|---:|---:|---:|---:|
+| Terrain publish | 17 | 7.405 | 0.026 | 0.035 | 0.005 | 0.016 |
+| Terrain publish and release | 10 | 6.108 | 0.022 | 0.033 | 0.004 | 0.030 |
+| Terrain release, max | 2 | 4.734 | 0.001 | 0.027 | 0.000 | 0.016 |
+| Visual publish | 12 | 4.313 | <0.001 | 0.039 | 0.001 | 0.001 |
+| Visual release | 56 | 5.652 | 0.001 | 0.043 | 0.001 | 0.017 |
+| None | 5,600 | 4.700 | 0.001 | 0.042 | 0.001 | 0.001 |
+
+Both ordinary runs completed the same 634.61 m forced route. Their longest submitted frame intervals (27.76 and 43.16 ms) included 23.75 and 39.25 ms in `animation_npc_pass`. The diagnostic run reproduced this pattern (21.49 of 24.67 ms). The longest running intervals included 7.98 and 8.31 ms in the bench itself. Next, separate NPC worker execution from waiting at the animation join and recheck terrain publication against the same route. These samples cover warm traversal and leave cold visual creation and isolated device memory retirement unmeasured.
+
+2026-12-31 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) tested [queue progress](#component-range-reads) and shared terrain under repeated player joins and departures. Saturating each frame with near work previously left both far callbacks at zero after 40 passes. With rotation the same 40 passes served the far cell three times and the release twice, with 40 collision and 40 near calls. Adding an asynchronous listener took one read and reached publication. Both callbacks got two turns in 48 passes.
+
+For `PROBE terrain_players` run `gothic-worldcollision-chunks-contract --d4`. Two pairs of demands share two zones, dropping to three, two and one consumer. Two warmups and 12 measured rounds used a hard limit of 14 blocks (24,752 bytes). Each round read the seven returning blocks exactly once. Across the 12 rounds that was 84 reads and 148,512 bytes. At home the same seven blocks held 12,376 reserved bytes, 12,320 decoded bytes and 16,184 bytes of collision shapes. These are separate counters, not total process memory.
+
+In one offscreen process with `JIVAT_LOADPROBE=1`, run the [Meadow scenario](../sdk/v4/regions.md) with the long holds below. Append five more round trips without repositioning. For each leg face X 2 and Z 26,000 outbound or 12,000 returning. Wait 400 ms, start a new metrics-only segment, wait 100 ms, hold forward for 33,000 ms, release, wait 250 ms and stop recording. Compare the last physics sample before each return segment ends.
+
+All 12 legs crossed Z 19,200 on supported ground. The first round matched the previous 72 promotions and 292,036 bytes. Each subsequent round added 96 reads and 96,396 bytes. All 552 speculative reads were promoted. No terrain stalls occurred. The largest pending batch held 156 blocks. Peak reserved page bytes stayed at 219,980 and the surface pair at 3,254,376 bytes. At each return the decoded blocks occupied 148,952 bytes. Process RSS at return was 542.32, 542.79, 543.07, 543.23, 543.05 and 543.05 MiB. This is a short single-player plateau observation. The four-consumer fixture tests shared terrain separately. Neither run measures GPU retirement cost or rules out slower growth.
+
+2026-12-31 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) limited seam prediction by speed and preserved started reads across walking window changes. The D4 contract now passes through an intermediate window that consumes only part of the forecast. It checks that the remaining blocks are reused without a second read.
+
+Offscreen Meadow with `JIVAT_LOADPROBE=1`, compared with `d069c097d`. Use `sdk-region-seam` unchanged for short and extend the two forward holds to 16,500 and 33,000 ms for long. Each row compares one completed run per version. A GPU interruption was excluded.
+
+| Route | Forecast reads | Promoted reads | Total block reads | Terrain bytes read | Matching XYZ samples |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Short | 48 → 0 | 0 → 0 | 264 → 216 | 267,332 → 219,980 | 136/136 |
+| Long | 192 → 72 | 72 → 72 | 408 → 288 | 410,756 → 292,036 | 1,507/1,507 |
+
+All four runs recorded zero terrain stalls, 219,980 peak reserved page bytes and 3,254,376 peak surface pair bytes. These counters cover terrain only. The routes do not establish frame-time gains or prediction accuracy for other worlds.
+
+2026-12-31 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) added [predictive reads](#predictive-reads) to the walking window and static model preparation. The Meadow contract covers both directions at the seam, the offset island gate and turning away before transfer.
+
+In the offscreen Meadow run, `sdk-region-seam` crossed and returned in 59 and 77 samples with zero terrain stalls. The player turned back before needing any of 48 speculative reads. With only the forward holds extended to 16,500 and 33,000 ms, the route went from Z 19,000 to 24,692 and back to 13,307 cm. The window took over 72 of 192 speculative reads with zero stalls. The next experiment should track unused reads across the seam and avoid dropping still-relevant blocks on window changes. These are functional probes, not a frame-time comparison.
+
+2026-12-31 — [S3](https://github.com/kaifaty/GothicAI/issues/3226) starts with independent prediction tickets in the existing component queue. Run `gothic-world-catalogue-contract` to check shared reads, expiry, cancellation and promotion. No new switch. Route and portal prediction are not wired into gameplay yet.
 
 2026-12-31 — SDK peers share the landscape renderer with the stock regions. The [Meadow contract](../Jivat/tests/world_npccells_contract.cpp) also exercises host and guest input bindings, including a guest reconnect while the host is on Ridge.
 

@@ -951,6 +951,50 @@ void componentStreaming(const fs::path& root) {
   require(caught && !stream.stats().pending && stream.stats().kinds[size_t(Kind::Collision)].failed==1,
           "failed transaction escaped the barrier");
   }
+  {
+  // A dense near cell can use the entire frame on every visit. Even a
+  // low-priority release must get a turn behind the mandatory work.
+  Stream stream(game,limits,{[](const auto&,const auto&){},[](const auto&,auto*){}});
+  unsigned safety=0,nearSlices=0,farSlices=0,releases=0;
+  bool collisionDone=false;
+  const auto collision=stream.schedule(Kind::Collision,Reason::Collision,0,[&](auto){
+    collisionDone=true;
+    ++safety;
+    return false;
+    });
+  const auto nearCell=stream.schedule(Kind::Model,Reason::NearView,0,[&](auto until){
+    require(collisionDone,"near cell ran before collision");
+    ++nearSlices;
+    std::this_thread::sleep_until(until);
+    return false;
+    });
+  const auto farCell=stream.schedule(Kind::Model,Reason::View,10,[&](auto){
+    require(collisionDone,"far cell ran before collision");
+    ++farSlices;
+    return false;
+    });
+  const auto release=stream.schedule(Kind::Model,Reason::View,INT32_MIN,[&](auto){
+    require(collisionDone,"release ran before collision");
+    return ++releases==2;
+    });
+  const auto listener=stream.request(a,Kind::Sound,{Reason::Listener});
+  require(collision && nearCell && farCell && release && listener,"could not queue mixed view work");
+  waitComponent([&]{
+    collisionDone=false;
+    stream.pump({UINT64_MAX,UINT64_MAX,Clock::now()+std::chrono::milliseconds(2)});
+    return nearSlices>=48 && (stream.status(listener)==Status::Resident || nearSlices>=96);
+    });
+  std::printf("PROBE component_queue safety=%u near=%u far=%u releases=%u peak=%zu\n",
+              safety,nearSlices,farSlices,releases,stream.stats().peakConsumers);
+  require(safety>=nearSlices && farSlices>=2 && releases==2 && stream.stats().pending==3,
+          "continuous near work starved the far queue");
+  require(stream.status(listener)==Status::Resident && stream.stats().ioReads==1,"far read or publication starved");
+  stream.cancel(listener);
+  stream.cancel(farCell);
+  stream.cancel(nearCell);
+  stream.cancel(collision);
+  require(stream.stats().pending==0,"cancelled slices remained pending");
+  }
   auto drain=[&](Stream& stream) {
     waitComponent([&]{ stream.pump(frame); return !stream.stats().pending && !stream.stats().reading; });
     };
@@ -1153,12 +1197,31 @@ void componentStreaming(const fs::path& root) {
   fence.reset();
   require(!stream.stats().bytes && !stream.stats().consumers,"leaked component block");
   require(!stream.prefetch(a,Kind::Sound,1,0) && !stream.prefetch(a,Kind::Sound,1000,1),"invalid look-ahead");
-  const auto ahead=stream.prefetch(a,Kind::Sound,0,1);
+  const auto alone=stream.request(a,Kind::Sound,{Reason::Prefetch,4,0,Clock::now()});
   stream.pump(frame);
+  require(alone && stream.status(alone)==Status::Missing && !stream.stats().consumers,
+          "last expired prediction kept a subscription");
+  const auto ahead=stream.prefetch(a,Kind::Sound,0,1);
+  const auto peer=stream.prefetch(a,Kind::Sound,0,1,1);
+  require(ahead && peer && ahead!=peer && stream.prefetch(a,Kind::Sound,0,1,1)==peer,
+          "predictions need stable per-consumer tickets");
+  // Use explicit deadlines so this does not depend on worker or scheduler speed.
+  stream.request(a,Kind::Sound,{Reason::Prefetch,0});
+  stream.request(a,Kind::Sound,{Reason::Prefetch,1});
+  const auto expired=stream.request(a,Kind::Sound,{Reason::Prefetch,2,-1,Clock::now()});
+  stream.pump(frame);
+  require(expired && stream.status(expired)==Status::Missing && stream.stats().consumers==2,
+          "expired prediction affected another consumer");
+  stream.cancel(ahead);
+  require(stream.status(peer)==Status::Pending && stream.stats().consumers==1,
+          "cancelling one prediction lost the shared read");
+  const auto predicted=stream.request(a,Kind::Sound,{Reason::Prefetch,3});
   game.setSound(a,true);
   const auto real=stream.request(a,Kind::Sound,{Reason::Listener});
   drain(stream);
-  require(ahead && stream.status(ahead)==Status::Missing && stream.status(real)==Status::Resident && latest &&
+  require(predicted && stream.status(peer)==Status::Missing && stream.status(predicted)==Status::Missing &&
+          stream.stats().consumers==1 && !stream.prefetch(a,Kind::Sound,0,1,4) &&
+          stream.status(real)==Status::Resident && latest &&
           stream.stats().kinds[size_t(Kind::Sound)].reads==2,"prefetch promotion or stale state");
   stream.retainMesh("old",asset::StaticMeshSource{});
   require(stream.stats().meshBytes>0,"source missing before world exit");

@@ -1020,10 +1020,102 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages,const fs::path& 
     require(disconnected.active==single.active && !window.coversStep(far) &&
             !window.coversObjects(far.requiredObjectsLo(),far.requiredObjectsHi()) && support(3200),
             "disconnect retained the guest window or evicted the host");
+    const auto surface=epoch(*pair);
+    const auto extra=both.active-single.active;
+    window.prefetch(std::array{start,far,far});
+    window.prefetch(std::array{far});
+    const auto readyBy=deadline();
+    while(window.stats().prefetchReads<extra) {
+      require(Clock::now()<readyBy,"terrain forecast did not start all missing reads");
+      std::this_thread::yield();
+      }
+    const auto warm=window.stats();
+    require(extra>0 && warm.prefetched==extra && warm.prefetchReads==extra &&
+            warm.installs==disconnected.installs && epoch(*pair)==surface &&
+            !window.coversStep(far) && support(3200),"shared forecast duplicated reads or published terrain");
+    // The guest walks through an intermediate window. Only part of the
+    // forecast becomes mandatory. The rest must survive until the next step.
+    const auto middle=request(2);
+    const auto across=std::array{start,middle};
+    const auto middleBlocks=pages->select(middle.lo,middle.hi);
+    expected.insert(middleBlocks.begin(),middleBlocks.end());
+    const auto walkBy=deadline();
+    while(!window.covers(middle.lo,middle.hi)) {
+      require(Clock::now()<walkBy && window.walk(across)!=State::Failed,"intermediate terrain stalled");
+      window.prefetch(std::array{far});
+      std::this_thread::yield();
+      }
+    const auto kept=window.stats();
+    require(kept.prefetchHits>0 && kept.prefetched>0 && kept.prefetchHits+kept.prefetched==extra &&
+            kept.prefetchReads==extra && !window.coversStep(far),"walk lost or reread part of the forecast");
     require(window.tryPrime(split) && window.stats().active==both.active && support(3200) && support(28800),
             "guest terrain did not recover on return");
+    const auto promoted=window.stats();
+    require(promoted.prefetchHits==extra && promoted.prefetched==0 && promoted.reads==disconnected.reads+expected.size()-single.active,
+            "guest return reread predicted terrain");
+    window.prefetch(std::array{back});
+    require(window.stats().prefetched>0,"turn test needs an uncached block");
+    window.prefetch({});
+    const auto releasedBy=deadline();
+    while(window.stats().reserved!=promoted.active) {
+      require(Clock::now()<releasedBy,"cancelled terrain forecast retained reservations");
+      std::this_thread::yield();
+      }
+    require(window.stats().prefetched==0 && window.installs()==promoted.installs &&
+            !window.coversStep(back) && support(3200) && support(28800),"turn changed published terrain");
     std::printf("Player terrain blocks: single=%zu overlap=%zu split=%zu disconnect=%zu return=%zu\n",
                 single.active,overlap.active,both.active,disconnected.active,window.stats().active);
+
+    // Two pairs share two disjoint windows. Give the readers exactly enough
+    // room for the union. A duplicate reservation would block the crossing.
+    auto shared=TerrainQueries::createMoving(pages,{both.active,both.pageBytes});
+    auto& terrain=shared->terrainWindow();
+    terrain.prime(start);
+    const auto publish=[&](std::span<const TerrainDemand> targets) {
+      const auto before=terrain.installs();
+      const auto until=deadline();
+      // Covered actors can walk before the replacement is visible. Each
+      // change of roster here needs a new publication, even on shared land.
+      while(terrain.installs()==before) {
+        require(Clock::now()<until && terrain.walk(targets)!=State::Failed,"shared terrain publication stalled");
+        std::this_thread::yield();
+        }
+      for(const auto& target:targets)
+        require(terrain.coversStep(target),"shared terrain dropped a player");
+      };
+    const auto roundTrip=[&] {
+      const auto before=terrain.stats();
+      terrain.prefetch(std::array{far,far});
+      publish(std::array{start,start,far,far});
+      publish(std::array{start,start,far});
+      const auto away=terrain.stats();
+      require(away.active==both.active && away.decodedBytes==both.decodedBytes &&
+              away.reads==before.reads+extra && away.evictions==before.evictions,
+              "shared pages reread or evicted before the last guest left");
+      publish(std::array{start,start});
+      publish(std::array{start});
+      const auto home=terrain.stats();
+      require(home.active==single.active && home.reads==away.reads && home.evictions==before.evictions+extra &&
+              !terrain.coversStep(far) && home.reserved==home.active && home.prefetched==0,
+              "guest disconnect leaked pages or reread host terrain");
+      return home;
+      };
+    roundTrip();
+    const auto baseline=roundTrip();
+    const auto shapeBytes=shared->collision().staticCollisionStats().mSizeBytes;
+    constexpr int cycles=12;
+    for(int i=0;i<cycles;++i) {
+      const auto home=roundTrip();
+      require(home.reservedBytes==baseline.reservedBytes && home.decodedBytes==baseline.decodedBytes &&
+              home.peakBytes==baseline.peakBytes && home.pendingMax==baseline.pendingMax &&
+              shared->collision().staticCollisionStats().mSizeBytes==shapeBytes,"shared terrain grew after warmup");
+      }
+    const auto final=terrain.stats();
+    std::printf("PROBE terrain_players players=4 warmup=2 cycles=%d reads=%llu bytes_read=%llu pending_max=%zu "
+                "home_pages=%zu home_bytes=%llu decoded_bytes=%llu shape_bytes=%zu peak_page_bytes=%llu\n",
+                cycles,(unsigned long long)(final.reads-baseline.reads),(unsigned long long)(final.bytesRead-baseline.bytesRead),
+                final.pendingMax,final.active,(unsigned long long)final.reservedBytes,(unsigned long long)final.decodedBytes,
+                size_t(shapeBytes),(unsigned long long)final.peakBytes);
     }
   const auto retreat=[&](DynamicWorld& world,const TerrainDemand& failed,const TerrainDemand& safe) {
     auto& window=world.terrainWindow();
@@ -1099,6 +1191,8 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages,const fs::path& 
   auto& limited=narrow->terrainWindow();
   finishWindow(limited,start);
   const auto saved=epoch(*narrow);
+  limited.prefetch(std::array{far});
+  require(limited.stats().prefetched==0 && limited.stats().prefetchReads==0,"forecast exceeded block budget");
   require(limited.update(far)==State::Failed && !limited.error().empty() && epoch(*narrow)==saved &&
           limited.covers(start.lo,start.hi) && limited.stats().reads==limited.stats().active,
           "partial group installed or read over budget");
@@ -1110,6 +1204,8 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages,const fs::path& 
   auto minimal=TerrainQueries::createMoving(pages,{routeLimits.blocks,requiredBytes});
   auto& reduced=minimal->terrainWindow();
   finishWindow(reduced,start);
+  reduced.prefetch(std::array{far});
+  require(reduced.stats().prefetched==0 && reduced.stats().prefetchReads==0,"forecast exceeded page byte budget");
   require(reduced.stats().peakBytes==requiredBytes && reduced.covers(start.requiredLo,start.requiredHi) &&
           !reduced.covers(start.lo,start.hi) && reduced.update(far)==State::Failed,
           "page byte budget removed mandatory blocks or exposed the missing reserve");

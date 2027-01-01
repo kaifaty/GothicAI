@@ -89,6 +89,7 @@ struct WorldView::LandscapeStreaming {
   struct PackedChunk {
     std::unique_ptr<PackedMesh>  mesh;
     LandscapeSeamField::RawChunk seams;
+    std::vector<Material>        materials;
     };
   struct Job {
     size_t   index            = 0;

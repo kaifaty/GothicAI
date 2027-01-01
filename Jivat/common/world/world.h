@@ -119,6 +119,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
   public:
     static TerrainDemand terrainDemand(const Tempest::Vec3& position,float reachCm,float speedCmSec,
                                        float leadSeconds,float maxStepCm);
+    std::optional<Tempest::Vec3> predictArrival(const Tempest::Vec3& position,const Tempest::Vec3& delta,
+                                                uint64_t elapsedMs) const;
     void setOriginalClothVisible(bool visible) override;
     PhysicsHost::PhysicalSpell physicalSpell(int32_t spellId) const override;
     std::weak_ptr<void> npcHandle(Npc& npc) const override;
@@ -675,7 +677,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     Npc*                                  npcPlayer=nullptr; // Local view and legacy player()
     bool withinPlayerRange(const Tempest::Vec3& lo,const Tempest::Vec3& hi,float range) const;
     std::span<const TerrainDemand> playerAreas(PlayerId replace={},const Tempest::Vec3& target={});
-    std::vector<TerrainDemand>             physicsAreas;
+    std::vector<TerrainDemand>             physicsAreas,forecasts;
+    uint64_t                              previousStepMs=0;
     std::unordered_map<Npc*,Tempest::Vec3> lastCoveredPosition;
     std::unordered_map<PlayerId,Npc*>      otherPlayers;
 

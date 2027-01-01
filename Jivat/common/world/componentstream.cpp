@@ -184,6 +184,8 @@ struct ComponentStream::Impl {
   std::map<const Block*,std::set<Target>> waiting;
   std::map<const Block*,std::shared_ptr<Job>> jobs;
   Ticket serial=0;
+  Ticket farCursor=0,farThrough=0;
+  unsigned viewFrames=0;
   Stats counters;
 
   std::mutex mutex;
@@ -388,6 +390,8 @@ struct ComponentStream::Impl {
 
   void clear(bool sameWorld) {
     ++epoch;
+    farCursor=farThrough=0;
+    viewFrames=0;
     for(auto* lane:{&background,&support})
       if(lane->batch.empty()) {
         lane->buffer.reset();
@@ -543,10 +547,11 @@ struct ComponentStream::Impl {
         enqueue(target,slot);
         return ticket;
         }
-      if(d.reason==Reason::Prefetch) return 0;
       }
-    // A real request takes over a speculative read without restarting it.
-    const bool promote=it!=slots.end() && std::get<0>(it->second.order())==4;
+    // Predictions can share a read, but must never pin an actual subscription.
+    const bool prediction=it!=slots.end() && std::get<0>(it->second.order())==tier(Reason::Prefetch);
+    if(d.reason==Reason::Prefetch && it!=slots.end() && !prediction) return 0;
+    const bool promote=prediction && d.reason!=Reason::Prefetch;
     if(!promote && !admit(d.reason,true)) return 0;
     const Ticket ticket=++serial;
     auto& slot=slots[target];
@@ -560,7 +565,7 @@ struct ComponentStream::Impl {
       }
     pending.erase(slot.order());
     if(promote) {
-      clients.erase(slot.needs.begin()->first);
+      for(const auto& entry:slot.needs) clients.erase(entry.first);
       slot.needs.clear();
       }
     slot.needs.emplace(ticket,d);
@@ -722,26 +727,85 @@ struct ComponentStream::Impl {
     changed.notify_all();
     }
 
+  // Rotate through a snapshot of the admitted far tickets. A continuous
+  // stream of new requests cannot keep a resumable cell from its next turn.
+  auto farTurn() {
+    const auto rank=tier(Reason::View);
+    auto oldest=pending.end(),next=pending.end();
+    auto it=pending.lower_bound(Order{rank,INT64_MIN,Time::min(),0});
+    for(;it!=pending.end() && std::get<0>(it->first)==rank;++it) {
+      const auto ticket=std::get<3>(it->first);
+      if(oldest==pending.end() || ticket<std::get<3>(oldest->first))
+        oldest=it;
+      if(ticket>farCursor && ticket<=farThrough && (next==pending.end() || ticket<std::get<3>(next->first)))
+        next=it;
+      }
+    if(next==pending.end()) {
+      farThrough=serial;
+      next=oldest;
+      }
+    if(next!=pending.end()) farCursor=std::get<3>(next->first);
+    return next;
+    }
+
   void pump(Frame budget) {
     sync();
     finish(support);
     finish(background);
+    bool viewStarted=false;
+    Ticket served=0;
     for(auto it=pending.begin();it!=pending.end();) {
-      const auto [order,target]=*it;
-      const bool required=budget.completeNear && std::get<0>(order)<=tier(Reason::NearView);
+      const auto resume=it->first;
+      const auto level=std::get<0>(resume);
+      const bool required=budget.completeNear && level<=tier(Reason::NearView);
       if(!required && Clock::now()>=budget.until) break;
+      // Safety and forced near publication always go first. Every eighth
+      // ordinary view pass offers one slice within the original deadline.
+      if(!viewStarted && !budget.completeNear && level>=tier(Reason::NearView)) {
+        viewStarted=true;
+        if(++viewFrames==8) {
+          viewFrames=0;
+          if(auto far=farTurn();far!=pending.end()) {
+            it=far;
+            served=std::get<3>(it->first);
+            }
+          }
+        }
+      else if(served && std::get<3>(resume)==served) {
+        ++it;
+        continue;
+        }
+      const auto [order,target]=*it;
+      const auto advance=[&] {
+        return order==resume ? pending.upper_bound(order) : pending.lower_bound(resume);
+        };
       if(!target.first) {
         dispatch(std::get<3>(order),required ? Time::max() : budget.until);
-        it=pending.upper_bound(order);
+        it=advance();
         continue;
         }
       // start() can evict lower-ranked prefetches, invalidating a saved successor.
       auto& slot=slots.at(target);
       const auto rank=std::get<0>(order);
       auto& m=metrics(target.second);
-      if(Clock::now()>=std::get<2>(order)) {
-        if(rank==4) { drop(target,true); it=pending.upper_bound(order); continue; }
-        if(rank<=2 && !slot.missed) { ++m.missed; slot.missed=true; }
+      const auto now=Clock::now();
+      if(rank==tier(Reason::Prefetch)) {
+        // A lower-priority prediction can expire before the queue head.
+        if(std::erase_if(slot.needs,[&](const auto& entry) {
+          if(entry.second.deadline>now) return false;
+          clients.erase(entry.first);
+          return true;
+          })) {
+          pending.erase(it);
+          if(slot.needs.empty()) drop(target,true);
+          else enqueue(target,slot);
+          it=pending.lower_bound(order);
+          continue;
+          }
+        }
+      else if(rank<=2 && now>=std::get<2>(order) && !slot.missed) {
+        ++m.missed;
+        slot.missed=true;
         }
       if(!slot.job) {
         start(target,slot,rank,budget);
@@ -772,7 +836,7 @@ struct ComponentStream::Impl {
                             " publish_ns=",std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count());
           }
         }
-      it=pending.upper_bound(order);
+      it=advance();
       }
     }
 
@@ -1105,13 +1169,13 @@ void ComponentStream::updateView(Ticket& ticket,EntityId id,Kind kind,const Chun
     }
   }
 
-ComponentStream::Ticket ComponentStream::prefetch(EntityId id,Kind kind,double distance,double speed) {
+ComponentStream::Ticket ComponentStream::prefetch(EntityId id,Kind kind,double distance,double speed,uint64_t consumer) {
   impl->sync();
   if(!(distance>=0 && speed>0) || !std::isfinite(speed)) return 0;
   auto latency=impl->metrics(kind).latency;
   const auto horizon=latency+std::chrono::microseconds(8334);
   if(distance/speed>std::chrono::duration<double>(horizon).count()) return 0;
-  return request(id,kind,{Reason::Prefetch,0,0,Clock::now()+2*horizon});
+  return request(id,kind,{Reason::Prefetch,consumer,0,Clock::now()+2*horizon});
   }
 
 bool ComponentStream::advance(Ticket& held,Ticket next) {

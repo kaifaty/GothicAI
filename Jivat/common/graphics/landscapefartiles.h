@@ -62,6 +62,7 @@ class LandscapeFarTiles final {
     struct PackedTile {
       std::unique_ptr<PackedMesh>  mesh;
       LandscapeSeamField::RawChunk seams;
+      std::vector<Material>        materials;
       };
 
     struct Tile {

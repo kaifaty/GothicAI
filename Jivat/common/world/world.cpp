@@ -521,8 +521,8 @@ WorldEntities::Mechanism* World::mechanism(const WorldEntities::SceneEntry& sour
   auto& state=components().mechanisms()[source.placement];
   if(source.role==WorldEntities::Role::Level && state.signal) {
     const auto& target=state.signal->destination;
-    if(!target.empty() && !(hasJoinedPass() && WorldRegions::find(target)) &&
-       Resources::worldContentDir({},target)!=Resources::worldContentDir({},wname)) {
+    if(!target.empty() && (joinedAddon || (!(hasJoinedPass() && WorldRegions::find(target)) &&
+       Resources::worldContentDir({},target)!=Resources::worldContentDir({},wname)))) {
       const auto path=std::string_view(source.placement.path);
       const bool other=hasJoinedPass() && path.substr(0,path.find('/'))!=components().activeWorld();
       levelPortals.push_back({source.bounds,&state,other});
@@ -930,6 +930,7 @@ bool World::releasePlayer(PlayerId id) {
 void World::forgetPlayer(Npc& npc) {
   lastCoveredPosition.erase(&npc);
   if(npcPlayer==&npc) {
+    if(residency) residency->predictArrival({});
     npcPlayer = nullptr;
     }
   else if(!otherPlayers.empty())
@@ -1114,6 +1115,7 @@ void World::resetPositionToTA(bool restoringWorld) {
   }
 
 std::unique_ptr<Npc> World::takeHero() {
+  if(residency) residency->predictArrival({});
   lastCoveredPosition.erase(npcPlayer);
   return wobj().takeNpc(npcPlayer);
   }
@@ -1183,15 +1185,31 @@ bool World::preparePhysicsStep(uint64_t dt,uint64_t& installed) {
             return false;
         }
       }
+    // Only completed steps advance the velocity sample. Retries reuse it.
+    forecasts.clear();
+    const auto observe=[&](Npc* actor) {
+      const auto p=actor->position();
+      const auto last=lastCoveredPosition.find(actor);
+      const auto delta=last==lastCoveredPosition.end() ? Tempest::Vec3{} : p-last->second;
+      const auto arrival=predictArrival(p,delta,previousStepMs);
+      if(actor==npcPlayer && residency)
+        residency->predictArrival(arrival);
+      if(arrival)
+        forecasts.push_back(terrainDemand(*arrival,NpcSimTiers::PhysicsRadius,0,0,0));
+      lastCoveredPosition[actor]=p;
+      };
     if(npcPlayer)
-      lastCoveredPosition[npcPlayer]=npcPlayer->position();
+      observe(npcPlayer);
     for(auto& entry:otherPlayers)
-      lastCoveredPosition[entry.second]=entry.second->position();
+      observe(entry.second);
+    previousStepMs=dt;
+    window.prefetch(forecasts);
     if(LoadProbe::enabled() && before!=window.installs())
       installed=window.installs();
     if(LoadProbe::enabled() && tickCount()%500<dt) {
       const auto s=window.stats();
       Tempest::Log::i("[physics-window] tick=",tickCount()," demand_ms=",demandMs," installs=",s.installs,
+                      " prefetch_reads=",s.prefetchReads," prefetch_hits=",s.prefetchHits,
                       " pending_max=",s.pendingMax," stalls=",s.stalls," cancelled=",s.cancelled,
                       " peak_pair=",s.peakSurfaceBytes," peak_pages=",s.peakBytes);
       }

@@ -2,6 +2,7 @@
 #include "resources.h"
 
 #include <Tempest/Log>
+#include <cassert>
 #include <cstddef>
 
 #include "graphics/aquaticflora.h"
@@ -20,14 +21,17 @@ Landscape::Landscape(VisualObjects& visual, const PackedMesh &packed, LandscapeS
 
 Landscape::Landscape(VisualObjects& visual, const PackedMesh& packed, LandscapePages& pages, const Vec3& texturePosition,
                      LandscapeSeamField* seams, const ChunkId* chunkId,
-                     const LandscapeSeamField::RawChunk* rawSeams, bool immediateSeamCommit)
+                     const LandscapeSeamField::RawChunk* rawSeams, bool immediateSeamCommit,
+                     std::span<const Material> materials)
   :visual(visual),mesh(packed,pages) {
-  init(packed,false,&texturePosition,seams,chunkId,rawSeams,immediateSeamCommit);
+  init(packed,false,&texturePosition,seams,chunkId,rawSeams,immediateSeamCommit,materials);
   }
 
 void Landscape::init(const PackedMesh& packed, bool wholeWorld, const Vec3* texturePosition,
                      LandscapeSeamField* seams, const ChunkId* chunkId,
-                     const LandscapeSeamField::RawChunk* rawSeams, bool immediateSeamCommit) {
+                     const LandscapeSeamField::RawChunk* rawSeams, bool immediateSeamCommit,
+                     std::span<const Material> materials) {
+  assert(materials.empty() || materials.size()==packed.subMeshes.size());
   if(packed.indices.empty())
     return;
   auto&      device = Resources::device();
@@ -48,7 +52,7 @@ void Landscape::init(const PackedMesh& packed, bool wholeWorld, const Vec3* text
   for(size_t i=0; i<packed.subMeshes.size(); ++i) {
     auto& sub      = packed.subMeshes[i];
     auto  id       = uint32_t(sub.iboOffset/PackedMesh::MaxInd);
-    auto  material = Resources::loadMaterial(sub.material,true);
+    auto  material = materials.empty() ? Resources::loadMaterial(sub.material,true) : materials[i];
     if(material.alpha==Material::AdditiveLight || sub.iboLength==0) {
       continue;
       }

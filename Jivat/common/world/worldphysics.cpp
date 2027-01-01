@@ -9,6 +9,7 @@
 #include "game/rpgvocabulary.h"
 #include "objects/item.h"
 #include "objects/npc.h"
+#include "waypoint.h"
 
 #include <algorithm>
 #include <cmath>
@@ -39,6 +40,86 @@ TerrainDemand World::terrainDemand(const Tempest::Vec3& position,float reachCm,f
   const double extent=double(reachCm)+objectReserve*TerrainObjects::CellSize;
   return {corner(-reachCm),corner(reachCm),corner(-reachCm-reserve),corner(reachCm+reserve),
           objects(-extent),objects(extent),objectReserve};
+  }
+
+std::optional<Tempest::Vec3> World::predictArrival(const Tempest::Vec3& p,const Tempest::Vec3& delta,
+                                                   uint64_t elapsedMs) const {
+  using Tempest::Vec3;
+  // Match the walking reserve's 800 ms horizon. A correction or teleport
+  // is a new sample, not a velocity across the intervening world.
+  const Vec3 horizontal{delta.x,0,delta.z};
+  const float distance=horizontal.length();
+  const bool moving=elapsedMs && distance>0 && distance<=ChunkResidency::JumpDistance*100;
+  const auto direction=moving ? horizontal/distance : Vec3{};
+  const float lead=moving ? std::min(float(ChunkId::Size),distance*800.f/float(elapsedMs)) : 0.f;
+  const auto ahead=p+direction*lead;
+  // Give a crossing one extra horizon, without snapping sideways to
+  // the authored gate or reading a whole cell beyond a slow walker.
+  const auto crossing=p+direction*std::min(float(ChunkId::Size),2*lead);
+  std::optional<Vec3> result;
+  if(moving) result=ahead;
+
+  // Only the nearest approached portal wins. Standing at the gate keeps
+  // its destination warm while the player decides whether to enter.
+  constexpr float portalRadius=3000.f;
+  float nearest=portalRadius*portalRadius;
+  std::optional<Vec3> destination;
+  const auto approaching=[&](const Vec3& gate) {
+    const auto offset=gate-p;
+    return offset.quadLength()<=nearest && (!moving || offset.x*direction.x+offset.z*direction.z>=0);
+    };
+  if(packageRegions) {
+    const auto& graph=packageRegions->graph;
+    const auto* region=packageRegionAt(p);
+    if(!region) return result;
+    const auto& home=graph.regions[packageRegions->entry].origin;
+    const auto local=[&](const auto& frame,const auto& end) {
+      const auto q=frame.toGlobal(end.position);
+      return Vec3{float(int64_t(q.x)-home.x),float(int64_t(q.y)-home.y),float(int64_t(q.z)-home.z)};
+      };
+    for(const auto& link:graph.links) {
+      const bool forward=link.from.region==region->id;
+      if(!forward && link.to.region!=region->id) continue;
+      const auto& from=forward ? link.from : link.to;
+      const auto& to=forward ? link.to : link.from;
+      const auto gate=local(*region,from);
+      if(link.kind=="portal") {
+        if(!approaching(gate)) continue;
+        nearest=(gate-p).quadLength();
+        destination=local(*graph.find(to.region),to);
+        }
+      else if(moving && !destination) {
+        const auto offset=gate-p;
+        if(offset.quadLength()>float(ChunkId::Size)*ChunkId::Size) continue;
+        const auto axis=graph.find(to.region)->toGlobal(to.position)-region->toGlobal(from.position);
+        const Vec3 normal{float(axis.x),0,float(axis.z)};
+        const auto projected=crossing-gate;
+        if(normal.x*direction.x+normal.z*direction.z>0 && normal.x*projected.x+normal.z*projected.z>=0)
+          result=crossing;
+        }
+      }
+    }
+  else if(hasJoinedPass()) {
+    if(moving && storyWorldAt(p)!=storyWorldAt(crossing))
+      result=crossing;
+    if(joinedAddon) {
+      for(const auto& portal:levelPortals) {
+        if(portal.mechanism->receiver.disabled || !portal.mechanism->signal) continue;
+        const auto& b=portal.bounds;
+        const Vec3 gate{std::clamp(p.x,b.min.x,b.max.x),std::clamp(p.y,b.min.y,b.max.y),
+                        std::clamp(p.z,b.min.z,b.max.z)};
+        if(!approaching(gate)) continue;
+        const auto& signal=*portal.mechanism->signal;
+        const auto* route=layout->portal(storyWorldAt(p),signal.destination);
+        if(!route || route->entry!=signal.entrance) continue;
+        if(const auto* to=findPoint(route->entry,false)) {
+          nearest=(gate-p).quadLength();
+          destination=to->position();
+          }
+        }
+      }
+    }
+  return destination ? destination : result;
   }
 
 void World::setOriginalClothVisible(bool visible) {

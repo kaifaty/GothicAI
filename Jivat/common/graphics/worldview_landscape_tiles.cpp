@@ -1,6 +1,8 @@
 #include "worldview.h"
 #include "worldview_internal.h"
 
+#include "frameprofile.h"
+
 #include "graphics/drawclusters.h"
 #include "graphics/landscapefartiles.h"
 #include "graphics/landscapeseamfield.h"
@@ -59,6 +61,7 @@ void WorldView::LandscapeStreaming::releaseTile(size_t ti, bool immediateSeamCom
   tile.queuedRelease = false;
   if(!tile.gpu)
     return;
+  FrameProfile::Scope timing(FrameProfile::Zone::LandRelease);
   const auto& m = farTiles->meta(ti);
   tile.gpu.reset();
   residency.recordRelease();

@@ -42,7 +42,9 @@ const char* names[]={"tick","finish_step","camera","observations","bench","fence
   "falls_skin","falls_wait","falls_miss","falls_discard","falls_allocate",
   "falls_upload","falls_wake","shore_map","river_map","npc_faces",
   "record_join","landscape_update","pipe_prepare","pipe_submit","pipe_present",
-  "water_setup","water_record","water_contacts","water_prepare","water_visual","water_foam","water_basins","water_impact_jobs"};
+  "water_setup","water_record","water_contacts","water_prepare","water_visual","water_foam","water_basins","water_impact_jobs",
+  "land_publish","land_release","vob_publish","vob_release",
+  "animation_dispatch","npc_update","npc_sfx","npc_pfx","sound_buffer_load","vk_frame_wait","vk_frame_retire"};
 static_assert(sizeof(names)/sizeof(names[0])==Zones,"FrameProfile::Zone names mismatch");
 const char* amountNames[Amounts]={"palette_calls","palette_bytes","identical_calls","identical_bytes",
   "patch_calls","patch_bytes","patch_blocks","grow_bytes","upload_execution_bytes","draw_calls","dispatch_calls",
@@ -73,7 +75,7 @@ const char* amountNames[Amounts]={"palette_calls","palette_bytes","identical_cal
   "falls_phase_extra","falls_detail_mask","falls_resident_bytes",
   "falls_slot","pipe_frame","npc_far_tiny","npc_far_small","npc_far_large",
   "npc_far_pinned","water_steps","water_hits","water_flying","water_task_ns",
-  "falls_sources","falls_scratch_bytes","falls_output_bytes"};
+  "falls_sources","falls_scratch_bytes","falls_output_bytes","npc_update_max_ns","npc_simplified_max_ns"};
 uint64_t ns() {
   return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
   }
@@ -467,9 +469,11 @@ TextureRecord* textureRecord(FrameProfile::TextureActivity activity) {
   return record;
   }
 thread_local unsigned actorDepth=0;
+thread_local unsigned frameFenceDepth=0;
 }
 
 bool FrameProfile::enabled() { return !recorder().path.empty() && !recorder().closed.load(); }
+bool FrameProfile::frameFenceActive() { return frameFenceDepth!=0; }
 bool FrameProfile::actorContext() { return actorDepth>0; }
 bool FrameProfile::watchedActor(const Npc* actor) {
   const auto& r=recorder();
@@ -516,6 +520,7 @@ FrameProfile::Scope::Scope(Zone zone, bool include):zone(zone) {
   if(record==nullptr && zone==Zone::StorageUploadWorker)
     record=acquire(recorder().latest);
   if(record!=nullptr) begin=ns();
+  if(record!=nullptr && zone==Zone::FencePoll) ++frameFenceDepth;
   if(record!=nullptr && zone==Zone::ActorAnimationCpu) { ++actorDepth; inActor=true; }
   }
 FrameProfile::Scope::~Scope() {
@@ -526,6 +531,7 @@ void FrameProfile::Scope::finish() {
   auto& slot=*static_cast<Slot*>(record);
   slot.record->addZone(size_t(zone),begin,ns());
   slot.release();
+  if(zone==Zone::FencePoll) --frameFenceDepth;
   if(inActor) { --actorDepth; inActor=false; }
   record=nullptr;
   }
@@ -551,18 +557,33 @@ FrameProfile::Attempt::~Attempt() {
 void FrameProfile::Attempt::simulation(uint64_t dt) { if(record!=nullptr) static_cast<Slot*>(record)->record->dt=dt; }
 void FrameProfile::Attempt::outcome(Outcome value) { if(record!=nullptr) static_cast<Slot*>(record)->record->outcome=value; }
 void FrameProfile::Attempt::flag(Flag value) { if(record!=nullptr) static_cast<Slot*>(record)->record->flags|=uint32_t(value); }
+static void recordPeak(std::atomic<uint64_t>& peak,uint64_t value) {
+  auto prev=peak.load(std::memory_order_relaxed);
+  while(prev<value && !peak.compare_exchange_weak(prev,value,std::memory_order_relaxed)) {}
+  }
+
 void FrameProfile::add(Amount amount,uint64_t value) {
   if(!enabled()) return;
   auto* slot=curRecord();
   if(slot==nullptr && amount==Amount::UploadBytes) slot=acquire(recorder().latest);
   if(slot!=nullptr) {
-    slot->record->amounts[size_t(amount)].fetch_add(value,std::memory_order_relaxed);
+    auto& counter=slot->record->amounts[size_t(amount)];
+    if(amount==Amount::NpcSimplifiedMaxNs)
+      recordPeak(counter,value);
+    else
+      counter.fetch_add(value,std::memory_order_relaxed);
     slot->release();
     }
   }
-void FrameProfile::npcAnimation(size_t tier,size_t policy,bool visible,uint64_t elapsedNs) {
+void FrameProfile::npcAnimation(size_t tier,size_t policy,bool visible, std::chrono::steady_clock::time_point start, std::chrono::steady_clock::time_point stop) {
   if(!enabled()) return;
   if(auto* slot=curRecord()) {
+    using namespace std::chrono;
+    const auto first=uint64_t(duration_cast<nanoseconds>(start.time_since_epoch()).count());
+    const auto last=uint64_t(duration_cast<nanoseconds>(stop.time_since_epoch()).count());
+    const auto elapsedNs=last-first;
+    slot->record->addZone(size_t(Zone::NpcUpdate),first,last);
+    recordPeak(slot->record->amounts[size_t(Amount::NpcUpdateMaxNs)],elapsedNs);
     auto& cell=slot->record->npcAnimation[(tier*4+policy)*2+size_t(visible)];
     cell.calls.fetch_add(1,std::memory_order_relaxed);
     cell.sum.fetch_add(elapsedNs,std::memory_order_relaxed);

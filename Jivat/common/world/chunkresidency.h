@@ -9,6 +9,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -81,6 +82,10 @@ class ChunkResidency {
     State cameraDesired(ChunkId id, State previous) const;
     // Camera window projected along movement, or around the cast destination.
     // No residency changes or exit margins for speculative demand.
+    void predictArrival(const std::optional<Tempest::Vec3>& position) {
+      if(position) arrival=ChunkId::fromPosition(position->x,position->z);
+      else arrival.reset();
+      }
     bool predicts(ChunkId id, bool casting) const;
     // Returns size_t(-1) for cells without a landscape entry.
     size_t indexOf(ChunkId id) const;
@@ -327,6 +332,7 @@ class ChunkResidency {
     double lookAhead = 0;
     VelocityWindow heroVelocity, cameraVelocity;
     Tempest::Vec3 heroAhead, cameraAhead, predictedEye;
+    std::optional<ChunkId> arrival;
     bool predicting=false;
     float farDistance = 0;
     // Cached 1-Lipschitz safety margin for O(1) chunk-scan fast path when hero/camera cells stay unchanged.

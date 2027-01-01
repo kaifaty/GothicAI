@@ -301,6 +301,7 @@ class Resources final {
     static asset::MorphMesh           loadMorphData(std::string_view name);
     static bool                      prepareSoundBuffers(const std::vector<std::string_view>& names);
     static std::function<Tempest::Sound()> soundReader(std::string name);
+    static bool                      canPrefetchSound() { return inst!=nullptr && !inst->census; }
     static Tempest::Sound            loadSoundBuffer(std::string_view name);
     // Starts to load a recorded line on the thread of the loader (sound/speechloader.h); true: it is here
     static bool                      requestSpeech(std::string_view name);
@@ -424,6 +425,7 @@ class Resources final {
     std::unique_ptr<RenderRigIndex> renderRigs;
     AudioData::Index baseAudio;
     using AudioBatch = std::map<std::string,std::vector<uint8_t>>;
+    std::mutex audioBatchSync;
     std::string pendingAudioPayload;
     std::future<AudioBatch> pendingAudio;
     AudioBatch preparedAudio;
@@ -571,7 +573,7 @@ class Resources final {
       std::filesystem::path   file;
       const AudioData::Sound* base = nullptr;
       };
-    SoundSource           locateSound(std::string_view name) const;
+    SoundSource           locateSound(std::string_view name, const std::vector<std::filesystem::path>& dirs) const;
     // Any thread: `buffer` is of the caller
     Tempest::Sound        readSound(std::string_view name, const SoundSource& source, std::vector<uint8_t>& buffer);
     static Tempest::Sound decodeSound(std::string_view name, const std::vector<uint8_t>& bytes);

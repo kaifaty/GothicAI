@@ -117,7 +117,8 @@ class ComponentStream final : public ComponentQueue {
     // Called for affected cells or moving instances. Other systems drive their
     // own demand independently of camera residency.
     void updateView(Ticket& ticket, EntityId id, Kind kind, const ChunkResidency& view);
-    Ticket prefetch(EntityId id, Kind kind, double distanceCm, double approachCmPerSec);
+    // Independent predictions share the read until the last cancellation or promotion.
+    Ticket prefetch(EntityId id, Kind kind, double distanceCm, double approachCmPerSec, uint64_t consumer=0);
     // Keep ownership of the old support until all required coverage is ready.
     bool advance(Ticket& held, Ticket next);
     bool advance(Ticket& held, Ticket next, TerrainWindow& terrain, const TerrainDemand& demand);

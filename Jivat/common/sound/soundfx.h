@@ -4,6 +4,7 @@
 #include <Tempest/Sound>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -26,6 +27,8 @@ class SoundFx {
         Cache(const Cache&) = delete;
         Cache& operator=(const Cache&) = delete;
         Buffer load(std::string_view file);
+        // Only the simulation thread submits predictions, before the NPC pass.
+        void prefetch(std::string_view name, bool wav);
 
       private:
         static constexpr uint32_t kInvalidSlot = uint32_t(-1);
@@ -42,16 +45,20 @@ class SoundFx {
           const std::string* key  = nullptr;
           Buffer             sound;
           size_t             size = 0;
+          bool               prefetched = false;
           uint32_t           prev = kInvalidSlot;
           uint32_t           next = kInvalidSlot;
           };
 
+        Buffer store(std::string_view file, Tempest::Sound decoded, bool predicted);
+        std::future<void> warming;
         uint32_t allocateSlot();
         void     pushFront(uint32_t idx) noexcept;
         void     moveToFront(uint32_t idx) noexcept;
         uint32_t popBack() noexcept;
 
         const size_t budget;
+        size_t warmed=0, used=0;
         size_t bytes=0, peak=0, hits=0, evictions=0, bypasses=0;
         std::mutex sync;
         std::vector<Slot> slots;
