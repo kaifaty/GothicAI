@@ -732,3 +732,39 @@ The same filename maps to four sound definitions and eight literal
 assignments in the visual effects program. Preserve all candidates.
 The warning cannot establish a specific assignment or audible playback.
 The full catalogue still reproduces 119,666 records and 416 diagnostics.
+
+### Forced material and voice lookups (2 January 2027)
+
+The full audit reproduced 119,666 records and 416 diagnostics. The
+`usage` report traces 28 missing texture names through 55 materials to
+37 owners (12 models, 11 skins, seven morphs and seven meshes). Each
+material links to a default texture with an available payload. Five skins
+have incoming links from an animation script. The other 32 owners have
+no recorded incoming links. No resolved item selection included these
+materials. Dynamic selection by name remains possible.
+
+A baseline of 36 earlier Classic logs had no matching material substitutions
+or missing-wave warnings for the eight remaining voices. For a controlled
+probe, use an isolated copy with sound on and music off. Change only the
+copied game script program. Keep the output library, effect programs,
+models, textures and client executable intact. Restore and compare the
+program and settings after exit.
+
+- Redirect the entry and loop of a populated daytime activity to the
+  original test dialogue handler and preaching loop. Keep the random
+  branches intact. The client requested all five test lines in sequence
+  (lines 125–129) and all three preaching variants (131–133). The script
+  scan found no direct call to the preaching schedule helper or direct
+  spawn of the test speaker. Ordinary story activation remains unverified.
+- Assign 17 representative visuals to items and five skins to test
+  characters with their armor override cleared. Load the world and insert
+  the test instances. The client reported default texture substitution
+  for 27 distinct names, matching 54 candidate materials. One warning can
+  match multiple materials. The remaining skin texture had no matching
+  warning. The log does not identify the replacement file.
+- Request all seven unresolved effect names through the particle console.
+  Both a known definition and an invented absent name received the same
+  start acknowledgement. A positive control produced two known texture
+  warnings (178–179), excluded from the material count. Testing two spell
+  scrolls did not establish which particle definitions loaded. Keep all
+  23 unresolved requests until the visual paths can be distinguished.

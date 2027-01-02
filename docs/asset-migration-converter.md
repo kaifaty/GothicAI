@@ -397,6 +397,11 @@ runs the requested sound constructors to recover the actual filenames.
   definitions even when an earlier definition names a missing WAV. Stop at a
   gap in the definitions. Ground material selection and dynamic names are
   outside this pass.
+- `materialTextures` groups missing texture filenames by material key.
+  Each material lists its recorded fallback key and maps each direct owner
+  to the catalog rows linking to that owner. An empty list means no recorded
+  incoming links. Runtime name lookups can still select the model. A skin
+  listed by an animation script need not be active in the world.
 - `audioSites` maps missing filenames to literal `SND_PLAY`, `SND_PLAY3D`
   and `AI_OUTPUT` calls through sound definitions and linked output blocks.
   Each entry retains the script, bytecode offset, guard and definition or

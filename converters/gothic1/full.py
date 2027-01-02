@@ -688,6 +688,36 @@ def effect_sounds(row):
                 yield literal[1].upper(), event
 
 
+def missing_materials(rows, losses):
+    for loss in losses:
+        if loss["kind"] != "materialTexture" or not loss["reason"].startswith("missing texture: "):
+            continue
+        key = "material:" + loss["source"]
+        material = rows.get(key)
+        if material and material["kind"] == "material":
+            name = re.split(r"[/\\]", material["data"]["texture"])[-1].upper()
+            yield name, key, material["data"].get("fallbackTexture")
+
+
+def material_usage(rows, losses):
+    """Trace material losses through two explicit links, including unplaced geometry."""
+    files, materials, geometry = {}, {}, {}
+    for name, key, fallback in missing_materials(rows, losses):
+        owners = materials.setdefault(key, {})
+        files.setdefault(name, {})[key] = dict(fallback=fallback, owners=owners)
+    if not files:
+        return files
+    for key, row in rows.items():
+        for target in row["links"]:
+            if target in materials:
+                materials[target][key] = geometry.setdefault(key, [])
+    for key, row in rows.items():
+        for target in row["links"]:
+            if target in geometry:
+                geometry[target].append(key)
+    return files
+
+
 def resource_usage(base, rows, losses, trace):
     """Private, per-file evidence. Absence of a hit does not establish dead content."""
     missing = {}
@@ -757,7 +787,8 @@ def resource_usage(base, rows, losses, trace):
             reference("script:" + site["item"], site)
 
     return dict(cases={k: v for k, v in trace.items() if k != "placements"}, files=missing,
-                voiceTables=voice_tables(rows, missing), audioSites=audio_sites(rows, losses))
+                voiceTables=voice_tables(rows, missing), audioSites=audio_sites(rows, losses),
+                materialTextures=material_usage(rows, losses))
 
 
 def audio_sites(rows, losses):
@@ -890,15 +921,9 @@ def client_failures(rows, losses, lines):
                 for name in wave_sources.get(source, ()):
                     waves[name].setdefault("effects", []).append(
                         dict(script=key, pc=event["pc"], field=event["target"], source=source))
-    for loss in losses:
-        if loss["kind"] != "materialTexture" or not loss["reason"].startswith("missing texture: "):
-            continue
-        key = "material:" + loss["source"]
-        material = rows.get(key)
-        if material and material["kind"] == "material":
-            name = re.split(r"[/\\]", material["data"]["texture"])[-1].upper()
-            if name in textures:
-                textures[name].setdefault("materials", []).append(key)
+    for name, key, _ in missing_materials(rows, losses):
+        if name in textures:
+            textures[name].setdefault("materials", []).append(key)
     # Classic names the replacement role, not the file it actually loaded.
     # Scan even scripts without a loss: older imports omitted trail and mark bindings.
     if textures or music:
