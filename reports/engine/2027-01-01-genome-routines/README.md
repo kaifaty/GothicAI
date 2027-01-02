@@ -249,3 +249,68 @@ matches all 216. Keep the existing bindings and refresh availability
 at selection time. These visits establish neither a streaming radius
 nor whether an NPC can reach or use the chosen object. Both runs
 returned exit code 1 after the complete traces and exit requests.
+
+## Quest sectors and routine owners
+
+The 26 missing rows belong to 26 different NPCs. To reproduce the
+grouping, take the full owner IDs that failed lookup in the initial
+[named row check](#all-named-rows). Find each placement in the private
+catalogue and group by `records.source`. For each of the five resulting
+`.lrentdat` files, check the layer name in the adjacent `.secdat`
+member and look up its sector in `[Sector.List]` in the world's
+`.wrldatasc`. Read the members through the verified payload index.
+Keep the original spelling of sector names for the game API.
+
+Bind a JSON array of the distinct absent owner IDs in lowercase hex
+to `?` in this read-only query. It returns one row per source without
+printing IDs or paths. The owner counts and routine counts both came
+back as 1, 3, 5, 8 and 9.
+
+```sql
+SELECT count(*) AS owners, sum(json_array_length(r.fields, '$.routines')) AS named_rows
+FROM records AS r
+JOIN json_each(?) AS ids ON ids.value = r.key
+WHERE r.category = 'placement'
+GROUP BY r.source
+ORDER BY owners;
+```
+
+### Registration and activation
+
+Start two new games in separate copies of the reference installation.
+Set the `ge3.ini` preset `ExtendedContent` to true in one and false in the
+other. In each, enumerate `gCWorld::GetSectorAt` and check each sector by
+name with `GetSector`. Request each sector on and off separately, then
+all five on and off together through `World::SetSectorStatus`. Take six
+samples before the first request and three after each of the twelve
+individual or grouped changes requested. Resolve all 7819 row owners
+afresh by full placement ID before attempting to set a routine.
+
+| Observation before any folder or import request | Preset on | Preset off |
+|---|---:|---:|
+| Registered sectors at startup | 274 | 274 |
+| Target sectors registered | 0 of 5 | 0 of 5 |
+| Sector status requests accepted | 0 of 20 | 0 of 20 |
+| Samples | 42 | 42 |
+| Target owners found per sample | 0 of 26 | 0 of 26 |
+| Other rows with a resolvable owner per sample | 7793 | 7793 |
+
+With the preset off, also check one available NPC from each of the
+32 other sectors with named owners and a stored `false` value. All
+32 sectors were registered and disabled. `GetSectorForEntity` matched
+the expected sector for every control. Filtering out all placements
+with that stored value would drop 535 available NPCs.
+
+In the same disposable session, `EnableSectorFolder` returned success
+but the folder still reported disabled. Direct `ImportSector` calls
+with the five virtual `.sec` paths returned no sectors. The registry
+still held 274 sectors. A second round of status requests in that
+session left all 26 owners unavailable.
+
+Keep the archive rows. Check the owner before evaluating its points.
+This accounts for the 78 untested slots at startup, including three
+exact bindings on one NPC. The other 75 slots still lack matching cores.
+The test never reached a registered state for these five sectors, so
+it cannot identify a quest trigger or establish that activation spawns
+the NPCs. Both completed runs returned 1 after the exit request. An
+earlier probe stopped at the first missing sector and is excluded.

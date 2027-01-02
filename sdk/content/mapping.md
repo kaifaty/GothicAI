@@ -151,6 +151,11 @@ the game selects at runtime.
 
 ### Routine selection
 
+For live replay, resolve the NPC's placement ID first. If the owner
+is absent, record the row as untested. A missing owner gives no evidence
+about the destination the NPC would choose. The [quest sector check](../../reports/engine/2027-01-01-genome-routines/README.md#quest-sectors-and-routine-owners)
+also found resolvable NPCs in disabled sectors. Keep their archive rows.
+
 For a named routine, read the NPC placement's optional
 `fields.routine_targets[routineName][role]`. Roles are `Working`,
 `Relaxing` and `Sleeping`. Each value is the full 20-byte placement ID
