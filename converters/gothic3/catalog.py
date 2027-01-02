@@ -86,14 +86,20 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
+def routine_counts(fields):
+    for category in ("routine_target", "routine_work_fallback"):
+        rows = fields.get(category + "s")
+        if rows:
+            yield category, sum(len(roles) for roles in rows.values())
+
+
 def components(kind, fields):
     """Count nested records separately from their file or entity."""
     if kind in ("template", "placement"):
         for component in set(fields["classes"]):
             yield kind + "." + component, 1
         yield "routine", len(fields.get("routines", ()))
-        if "routine_targets" in fields:
-            yield "routine_target", sum(len(points) for points in fields["routine_targets"].values())
+        yield from routine_counts(fields)
         yield "shape", len(fields.get("shapes", ()))
         inventory = fields.get("inventory", {})
         for group in ("stacks", "slots"):
@@ -266,14 +272,16 @@ class Catalog:
         for key in self.navigators:
             row = self.db.execute("SELECT fields FROM records WHERE category='placement' AND key=?", (key,))
             fields = json.loads(row.fetchone()[0])
-            targets = named_targets(fields, by_core)
+            targets, fallbacks = named_targets(fields, by_core)
             if targets:
                 fields["routine_targets"] = targets
+                if fallbacks:
+                    fields["routine_work_fallbacks"] = fallbacks
                 self.db.execute("UPDATE records SET fields=? WHERE category='placement' AND key=?",
                                 (encode(fields), key))
-                count = sum(len(points) for points in targets.values())
-                self.found["routine_target"] += count
-                self.written["routine_target"] += count
+                for category, count in routine_counts(fields):
+                    self.found[category] += count
+                    self.written[category] += count
 
     def bind(self, files):
         self.bind_routines()

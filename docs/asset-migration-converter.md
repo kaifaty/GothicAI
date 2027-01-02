@@ -627,7 +627,10 @@ which recording the game plays.
 
 After reading all regions the audit binds [named NPC routine points](../sdk/content/mapping.md#routine-selection)
 in `routine_targets`. The placement ID can differ from the archived reference
-in its counter. With NPC species data the audit also replays the CP helper
+in its counter. The separate `routine_work_fallbacks` map records which
+unbound roles can use work. Pass the available placement IDs to
+`named_destination` to account for bound points missing from the live world.
+With NPC species data the audit also replays the CP helper
 each hour using the scalar start points. The [Genome study](../reports/engine/2027-01-01-genome-routines/README.md)
 compares these inputs with live routine changes. Omit the audit to skip
 both steps. Reimport older v2 indexes to populate the new fields.
@@ -662,6 +665,7 @@ The remaining rows describe records and overlapping components.
 | Inventory stacks and slots | 9314 | 9295 | 9295 |
 | Routine names | 9105 | 9089 | 9089 |
 | Bound roles in named NPC routines (derived) | 6132 | 6132 | 6132 |
+| Unbound roles eligible for work fallback (derived) | 1954 | 1954 | 1954 |
 | Collision shapes | 106141 | 106099 | 106099 |
 | Animation events | 2969 | 2969 | 2969 |
 | Quests | 570 | 570 | 570 |

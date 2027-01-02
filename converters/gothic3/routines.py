@@ -5,12 +5,13 @@ import re
 
 
 POINT = re.compile(r"gCNavigation_PS\.(Working|Relaxing|Sleeping)Point(s)?(?:\[(\d+)\])?")
+ROLES = ("Working", "Relaxing", "Sleeping")
 
 
 def named_targets(owner, by_core):
-    """Project SetRoutine onto world placements, keeping the archived slots intact."""
+    """Keep SetRoutine bindings separate from the destination helper's work fallback."""
     if _point_status(owner["guid"], by_core) != "exact":
-        return {}
+        return {}, {}
     names = owner["routines"]
     occurrences = Counter(names)
     slots = defaultdict(list)
@@ -19,13 +20,38 @@ def named_targets(owner, by_core):
         if kind == "placement" and match and match[2]:
             slots[int(match[3] or 0), match[1]].append(guid)
 
-    targets = {}
-    for (index, role), ids in slots.items():
-        if index >= len(names) or not names[index] or occurrences[names[index]] != 1 or len(ids) != 1:
+    targets, fallbacks = {}, {}
+    for index, name in enumerate(names):
+        if not name or occurrences[name] != 1:
             continue
-        if _point_status(ids[0], by_core) in ("exact", "counter_only"):
-            targets.setdefault(names[index], {})[role] = by_core[ids[0][:32]]
-    return targets
+        points = {}
+        for role in ROLES:
+            ids = slots[index, role]
+            status = _slot_status(ids, by_core)
+            if status in ("exact", "counter_only"):
+                targets.setdefault(name, {})[role] = by_core[ids[0][:32]]
+                # SetRoutine has already supplied the placement's full ID.
+                status = "exact"
+            points[role] = status
+        for role in ("Relaxing", "Sleeping"):
+            if _choice(points, role) == "work_fallback":
+                fallbacks.setdefault(name, []).append(role)
+    return targets, fallbacks
+
+
+def named_destination(owner, name, role, available):
+    """Choose a full placement ID using the set of currently resolvable IDs."""
+    if role not in ROLES:
+        raise ValueError(f"Unknown routine role {role}")
+    points = owner.get("routine_targets", {}).get(name, {})
+    primary = points.get(role)
+    if primary is not None and primary in available:
+        return primary
+    # An absent binding may also indicate an ambiguous or repeated slot.
+    if primary is None and role not in owner.get("routine_work_fallbacks", {}).get(name, ()):
+        return None
+    work = points.get("Working")
+    return work if work is not None and work in available else None
 
 
 def role_at(species, hour):
@@ -55,6 +81,10 @@ def _point_status(guid, by_core):
     return "exact" if guid == target else "counter_only"
 
 
+def _slot_status(ids, by_core):
+    return "repeated_slot" if len(ids) > 1 else _point_status(ids[0] if ids else None, by_core)
+
+
 def _choice(points, role):
     # The helper tries work when the requested entity is None. A collision
     # or a different counter leaves the live lookup undecided.
@@ -69,10 +99,9 @@ def _choice(points, role):
 
 def selection(owners, placements, by_core):
     """Count potential destinations, without rewriting the evidence graph."""
-    roles = ("Working", "Relaxing", "Sleeping")
     summary = Counter()
     start, named = Counter(), Counter()
-    people = {role: Counter() for role in roles}
+    people = {role: Counter() for role in ROLES}
     hours = [Counter() for _ in range(24)]
     for key, owner in owners.items():
         if "gCNPC_PS" not in owner["classes"]:
@@ -89,10 +118,9 @@ def selection(owners, placements, by_core):
             slots[role, index].append(guid)
 
         def lookup(role, index):
-            ids = slots[role, index]
-            return "repeated_slot" if len(ids) > 1 else _point_status(ids[0] if ids else None, by_core)
+            return _slot_status(slots[role, index], by_core)
 
-        current = {role: lookup(role, None) for role in roles}
+        current = {role: lookup(role, None) for role in ROLES}
         summary["owners"] += 1
         if sum(status not in ("unset", "invalid", "repeated_slot") for status in current.values()) >= 2:
             summary["two_valid_ids"] += 1
@@ -101,7 +129,7 @@ def selection(owners, placements, by_core):
         start.update(current.values())
         species = props["Species"]
         if species in (0, 5):
-            for role in roles:
+            for role in ROLES:
                 people[role][_choice(current, role)] += 1
         for hour, counts in enumerate(hours):
             counts[_choice(current, role_at(species, hour))] += 1
@@ -110,10 +138,10 @@ def selection(owners, placements, by_core):
         if name and names.count(name) == 1:
             summary["unique_start_name"] += 1
             index = names.index(name)
-            for role in roles:
+            for role in ROLES:
                 if current[role] == "exact" and lookup(role, index) == "counter_only":
                     if slots[role, None][0][:32] == slots[role, index][0][:32]:
                         summary["start_counter_mismatch"] += 1
         for index in range(len(names)):
-            named.update(lookup(role, index) for role in roles)
+            named.update(lookup(role, index) for role in ROLES)
     return dict(summary=summary, start=start, named=named, human_orc=people, hourly=hours)
