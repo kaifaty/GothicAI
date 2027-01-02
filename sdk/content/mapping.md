@@ -159,7 +159,9 @@ Once all regions are indexed, it looks up the unique placement with the
 same nonzero 16-byte core. This supplies the placement's counter even when
 the list stores another counter. Both the NPC and the point must have
 unique cores and definitions. Empty or repeated names, repeated slots
-and unavailable targets produce no entry. The importer omits empty maps.
+and targets missing from the archives produce no entry. A placement
+that exists in the archives keeps its binding even when the running
+game cannot resolve it. The importer omits empty maps.
 
 The `routine_target` category counts bound roles across named rows. This
 CP projection also runs on comparison inputs. It leaves `references`,
@@ -170,6 +172,10 @@ currently resolvable full IDs to [`named_destination`](../../converters/gothic3/
 It prefers the direct target. When that target is bound but unavailable,
 it tries the same routine's `Working` point. If neither resolves it returns
 `None`. Use `role_at(species, hour)` to determine the requested role.
+Refresh the set for each decision. A [static point](../../reports/engine/2027-01-01-genome-routines/README.md#static-targets-near-the-player)
+can disappear and return while the routine name stays the same. Include
+it whenever its ID resolves, even outside the processing range or when
+`IsCachedIn()` is false.
 
 For roles without a direct binding, only those listed in
 `fields.routine_work_fallbacks[routineName]` may use work. The optional
