@@ -192,6 +192,8 @@ def select(rows, key):
         e.get("call") == "WLD_INSERTNPC" and "requestedWaypoint" in e for e in root["data"].get("events", []))
     if root["kind"] == "routine" or corrected_spawn:
         list(follow(root, {"waypoint"}))
+    elif root["kind"] == "rule" and any("requestedActor" in e for e in root["data"].get("events", [])):
+        list(follow(root, {"npc", "routine"}))
     elif root["kind"] == "item":
         # Follow each visual slot to the nearest assignment. Explicit clears and
         # unresolved overrides must not resurrect a prototype's old visual.
@@ -234,7 +236,7 @@ def select(rows, key):
                     elif child["kind"] == "rule" and child["key"] in choices:
                         handlers.append(child)
     else:
-        raise ValueError("select expects an item, animation, routine, corrected spawn rule or quest")
+        raise ValueError("select expects an item, animation, routine, corrected rule or quest")
     return [result[k] for k in sorted(result)]
 
 
@@ -324,6 +326,7 @@ def inspect(root):
     edits = correct_waypoints(rows, report["losses"], files)
     report["routineCorrections"] = [e for e in edits if rows[e["script"]]["kind"] == "routine"]
     report["spawnCorrections"] = [e for e in edits if rows[e["script"]]["kind"] == "rule"]
+    report["exchangeCorrections"] = correct_exchanges(rows, files)
     # This profile has no complete representation of runtime script behavior.
     # Never install a diagnostic tree in the coordinator's ready cache.
     report.update(game="gothic1", edition="steam-classic", language="ru",
@@ -489,6 +492,56 @@ def routine_exchanges(rows, speakers):
             target = "script:RTN_" + name[1:-1] + "_" + ids[0]["value"]
             if target in rows and rows[target]["kind"] == "routine" and rows[target]["source"] == row["source"]:
                 yield key, target, npc["key"], current, event
+
+
+# SHA-256 of [script key, complete events, resolved assignments] -> repeated exchange PC.
+EXCHANGE_EDITS = {
+    "9d47d6013ade6b7cf3326897ca133df90a1fe76fbcab74682c23c69f87ca3bdc": 39603,
+}
+
+
+def correct_exchanges(rows, files):
+    """Return the ritual leader to the normal routine at the second speaker's duplicate reset."""
+    _, speakers = dialogue_callbacks(rows)
+    assignments, inherited = {}, {}
+    for key, routine, actor, current, event in routine_exchanges(rows, speakers):
+        if key in speakers:
+            continue
+        assignments.setdefault(key, []).append([event.get("pc"), actor, routine])
+        if current:
+            inherited.setdefault(key, []).append((actor, routine))
+
+    for key, stages in inherited.items():
+        helper = rows[key]
+        events = helper["data"]["events"]
+        calls = assignments[key]
+        fingerprint = hashlib.sha256(json.dumps([key, events, calls], sort_keys=True).encode()).hexdigest()
+        pc = EXCHANGE_EDITS.get(fingerprint)
+        if pc is None:
+            continue
+
+        # The first speaker starts the ritual. The second restores their own
+        # routine through SELF, then looks themselves up again by instance.
+        (leader, ritual), (speaker, normal) = stages
+        target = normal.rsplit("_", 1)[0] + "_" + ritual.rsplit("_", 1)[1]
+        if (target not in rows or rows[target]["kind"] != "routine" or helper["path"] not in files
+                or rows[target]["source"] != helper["source"] or rows[target]["path"] != helper["path"]
+                or any(rows[k]["path"] != helper["path"] for _, npc, routine in calls for k in (npc, routine))):
+            continue
+
+        # The lifter exposes one lookup as a call, a local store and an
+        # inlined exchange operand. Keep the three representations together.
+        index = next(i for i, e in enumerate(events) if e["pc"] == pc)
+        lookup, store, change = events[index - 2:index + 1]
+        name = leader.removeprefix("script:")
+        lookup["args"][0] = name
+        store["value"] = change["args"][0] = f"HLP_GETNPC({name})"
+        change["requestedActor"] = speaker
+        for link in (leader, target):
+            if link not in helper["links"]:
+                helper["links"].append(link)
+        return [dict(script=key, pc=pc, requested=speaker, destination=leader, routine=target, siteHash=fingerprint)]
+    return []
 
 
 def binding_summary(rows, losses):
@@ -860,6 +913,8 @@ def main():
         # Compare legacy audits against the raw graph, then serve the same
         # corrected projection as a new import without rewriting their files.
         stored = report.copy()
+        if "exchangeCorrections" not in expected:
+            del stored["exchangeCorrections"]
         if "spawnCorrections" not in expected:
             del stored["spawnCorrections"]
             edits = stored.pop("routineCorrections")
@@ -885,7 +940,8 @@ def main():
             print(json.dumps(select(rows, args.key)))
             return 0
     print(json.dumps(dict(ready=False, graph=report["graph"], counts=report["counts"],
-                          correctedCalls=len(report["routineCorrections"]) + len(report["spawnCorrections"]),
+                          correctedCalls=sum(len(report[k]) for k in
+                                             ("routineCorrections", "spawnCorrections", "exchangeCorrections")),
                           missingBindings=binding_summary(rows, report["losses"]),
                           losses=Counter(r["kind"] for r in report["losses"]))))
     return 2 if args.command == "import" else 0
