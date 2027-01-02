@@ -136,7 +136,9 @@ to its own [creator template](https://github.com/georgeto/g3dit/blob/master/g3di
 `owners` counts placements once. A direct match uses the full creator ID.
 A linked match follows explicit [template references](https://github.com/georgeto/g3dit/blob/master/LrentNode/src/main/java/de/george/lrentnode/template/TemplateEntity.java#L232-L280).
 Missing, deleted, helper, duplicate or cyclic records and templates without
-NPC navigation leave the comparison unavailable.
+NPC navigation leave the comparison unavailable. Even when duplicate
+headers agree on [all three routine points](../../reports/engine/2027-01-01-genome-routines/README.md#origins-of-the-75-unresolved-slots),
+the creator's identity remains ambiguous.
 
 `resolved` and `unresolved` count point occurrences by world lookup result.
 Compare starts only with starts of the same routine and role. Pair list

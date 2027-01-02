@@ -367,3 +367,76 @@ in full, without filling gaps from the packed list. For these 26 NPCs,
 registration governed owner lookup. The boolean
 governed activation. Keep both observations separate from archive
 coverage and retain the original installation unchanged.
+
+### Origins of the 75 unresolved slots
+
+All 25 owners with missing points store the same three nonzero IDs,
+one per role. Each has one named routine. The three scalar start
+fields repeat the corresponding list entries byte for byte. The other
+owner in this 26-row sample uses one existing placement for all three roles.
+
+To reproduce the grouping, bind the same 26 owner IDs as in the
+[sector query](#quest-sectors-and-routine-owners). Group the named
+slots by their full 20-byte destination. Three destinations
+occur 25 times each. The control contributes three slots for a fourth
+destination.
+
+```sql
+SELECT count(*) AS slots, count(DISTINCT l.key) AS owners
+FROM links AS l
+JOIN json_each(?) AS ids ON ids.value = l.key
+WHERE l.category = 'placement'
+  AND l.relation IN ('gCNavigation_PS.WorkingPoints',
+                     'gCNavigation_PS.RelaxingPoints',
+                     'gCNavigation_PS.SleepingPoints')
+GROUP BY l.destination
+ORDER BY slots;
+```
+
+All three repeated IDs have a zero counter and distinct nonzero
+16-byte cores. Over the 7819 named rows in the [archive replay](#archive-replay),
+4350 owners use the same ordered triple of full IDs. These cores also
+account for all 16870 slots in the three most frequent missing-core
+groups. Count each role once per named row, excluding scalar fields.
+
+| Role | Same full ID | Same core, other counter |
+|---|---:|---:|
+| Work | 4355 | 670 |
+| Relax | 5147 | 767 |
+| Sleep | 5165 | 766 |
+
+Follow each placement's full creator ID. Compare the start fields
+and the named lists separately by routine name and role. For 24 NPCs,
+all 72 named slots match their 17 unique creator templates exactly.
+One more NPC references a duplicated creator ID. Read both headers
+from the template members, since the catalogue retains only the first.
+Both carry the same routine and all six matching fields. Keep the
+creator ambiguous. As a control, all three resolved slots on the
+remaining NPC differ from its creator's points even by core.
+
+In the effective template archives of 1.60.25931.29, 1006 NPC headers
+already carry this full triple in both the start fields and the sole
+named row. CP 1.75.14 has 1046 such headers. Count headers with NPC
+and navigation components, a matching start name and no helper or
+deletion flag. No placement parsed from the older world had any of
+the 25 owner IDs.
+
+Check all generations of `Projects_compiled` and `Templates` in both
+installations with `pak.entries`, including superseded members. No
+placement or template definition read by `world.catalog_entities`
+matched any of the three cores.
+
+A separate scan of the decoded member bytes found 156 additional
+core occurrences in two CP `.lrentdat` files with a zero string table
+offset. They form 26 groups of six, with the same role order twice.
+The spacing of the IDs fits three scalar properties followed by
+three single-entry arrays. Neither file contains any of the 25 owner
+cores. Without the string tables we cannot confirm the field names.
+Keep these byte matches out of the parsed counts.
+
+The evidence supports shared template defaults. It does not show
+that the engine reserves these IDs as null values or that 75 world
+objects were deleted. Preserve the references as unresolved. In the
+[activation experiment](#local-sector-list), the three point getters
+returned no object for any of the 25 owners even with all five sectors
+enabled.
