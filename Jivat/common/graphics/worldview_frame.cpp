@@ -221,7 +221,7 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
     }
   const bool gpuStreams=!streamSys->empty() && !Shaders::inst().waterfallExpand.isEmpty();
   streamSys->prepare(camera.originLwc(),fId,gpuStreams,sGlobal.viewProject());
-  sGlobal.plungeWaves = streamSys->waves();
+  sGlobal.poolFoam = streamSys->poolFoam();
   sGlobal.setTime(tickCount);
   if(grass) {
     FrameProfile::Scope z(FrameProfile::Zone::GrassUpdate);

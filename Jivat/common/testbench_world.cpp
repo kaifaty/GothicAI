@@ -871,7 +871,17 @@ bool worldCommand(const WorldContext& context,const std::string& line,const std:
         ",\"river_cells\":"+std::to_string(r.riverCells)+
         ",\"river_over_m\":["+number(r.river[0])+","+number(r.river[1])+","+number(r.river[2])+"]"+
         ",\"river_speed\":["+number(r.riverSpeed[0])+","+number(r.riverSpeed[1])+"]"+
-        ",\"map_speed\":["+number(r.mapSpeed[0])+","+number(r.mapSpeed[1])+"]");
+        ",\"map_speed\":["+number(r.mapSpeed[0])+","+number(r.mapSpeed[1])+"]"+
+        ",\"falls_m3\":["+[&] {
+          std::string out;
+          const auto& streams = w.view()->streams();
+          for(size_t i=0;i<streams.edges().size();++i) {
+            const auto b = streams.balance(i);
+            out += (i==0 ? "" : ",")+("{\"taken\":"+number(b.taken))+",\"landed\":"+number(b.landed)+",\"lost\":"+number(b.lost)+
+                   ",\"waiting\":"+number(b.waiting)+",\"flying\":"+number(b.flying)+"}";
+            }
+          return out;
+          }()+"]");
       }
     else if(a[1]=="view" && a.size()>2)
       Renderer::benchWaterSolver = a[2]=="speed" ? 3 : 2;

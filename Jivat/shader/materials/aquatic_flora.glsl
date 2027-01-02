@@ -49,7 +49,10 @@ bool plantWater(vec2 xz, out PlantWater w) {
   for(int i=0; i<4; ++i) {
     const ivec2 e = ivec2(i&1, i>>1);
     const ivec2 c = (first+e) & (SurfaceGrid-1);
-    const vec4  s = texelFetch(plantSurfaceMap, c, 0);
+    vec4  s = texelFetch(plantSurfaceMap, c, 0);
+    float level;
+    if(keptWater(s, level))
+      s = vec4(level+s.z, level, 0.0, -s.w);
     if(s.y<SurfaceWaterY)
       continue;
     const float k = mix(1.0-f.x, f.x, float(e.x))*mix(1.0-f.y, f.y, float(e.y));

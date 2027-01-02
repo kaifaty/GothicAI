@@ -209,7 +209,8 @@ void surfaceOf(ivec2 p) {
   const float bed = texelFetch(bedMap, a, 0).r;
   vec4 surface = vec4(NoWater, NoWater, here.z>0.0 ? here.z-1.0 : mean.z, 0.0);
   vec4 flow    = vec4(0.0);
-  if(!kept) {
+  const bool sheet = here.z==Kept && here.x!=NoWater && here.y!=NoWater;
+  if(!kept || sheet) {
     if(here.x!=NoWater) {
       surface.x = here.x;
       surface.w = max(here.x-bed, 0.0);
@@ -234,7 +235,11 @@ void surfaceOf(ivec2 p) {
     else if(weight.y>0.0)
       surface.y = mean.y;
     }
-  if(surface.x!=NoWater) {
+  if(sheet) {
+    surface = vec4(NoWater, KeptWater + here.y*100.0, (here.x-here.y)*100.0, -surface.w);
+    atomicOr(has, HasLevel);
+    }
+  else if(surface.x!=NoWater) {
     const vec2 next = vec2(cells[c+1].x, cells[c+Side].x);
     if(here.x!=NoWater ? any(greaterThan(abs(next-here.x)*vec2(notEqual(next, vec2(NoWater))), vec2(DropM))) : mean.x-surface.x>DropM)
       atomicOr(has, HasFall);
@@ -243,7 +248,7 @@ void surfaceOf(ivec2 p) {
     atomicMax(high, int(ceil(surface.x)));
     atomicMax(wave, int(ceil(surface.z)));
     }
-  if(surface.y!=NoWater) surface.y *= 100.0;
+  if(!sheet && surface.y!=NoWater) surface.y *= 100.0;
   if(surface.x!=NoWater || surface.y!=NoWater)
     atomicOr(has, HasLevel);
   imageStore(outSurface, a, surface);

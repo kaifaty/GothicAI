@@ -30,7 +30,6 @@ struct Params final {
   float                refraction        = 0.10f;  // screen-space normal refraction strength
   float                opacity           = 0.85f;  // base core opacity for waterfalls
   float                curlWarp          = 0.0f;   // 2-octave curl/domain-warp UV distortion for waterfalls [0..2]
-  float                boilHeightCm      = 0.0f;   // 3D plunge-pool boil dome & radial wave amplitude (cm) [0..250]
   float                foamScatter       = 0.0f;   // multiple light scattering in shadowed water foam [0..1]
   float                vatScaleCm        = 0.0f;   // max +/- displacement encoded in RGBA16 VAT atlas (cm) [0..500]
   float                vatFps            = 24.0f;  // playback frame rate for 64-frame looping VAT atlas [0..120]

@@ -15,7 +15,6 @@ layout(push_constant,std430) uniform Push {
   } pc;
 layout(std430,binding=0) readonly buffer InputData { vec4 src[]; };
 layout(std430,binding=1) readonly buffer Profiles { vec4 lut[]; };
-layout(std430,binding=2) readonly buffer Waves { float grid[]; };
 layout(std430,binding=3) buffer Lobes { Particle scratch[]; };
 layout(std430,binding=4) buffer Offsets { uvec4 offsets[]; };
 layout(std430,binding=5) writeonly buffer Commands { uvec4 draws[]; };
@@ -183,14 +182,6 @@ void parcel(uint i) {
       drop(pos+delta*(spread*1.65),v*.72,7.+fall*13.,seed,1.,.075*detail,fall,29.,0.);
     }
   }
-float surface(uint basin,vec2 xz) {
-  uint base=1+basin*(4+4*65*65);
-  vec2 q=(xz-vec2(grid[base],grid[base+2]))/grid[base+3]+32.;
-  if(any(lessThan(q,vec2(0))) || any(greaterThanEqual(q,vec2(64))))
-    return 0.;
-  uint i=base+4+uint(q.y)*65+uint(q.x);
-  return mix(mix(grid[i],grid[i+1],fract(q.x)),mix(grid[i+65],grid[i+66],fract(q.x)),fract(q.y));
-  }
 void spray(uint i) {
   for(uint j=0;j<pc.ranges;++j) {
     vec4 slice=src[pc.sprayOffset+2*j];
@@ -205,7 +196,7 @@ void spray(uint i) {
     p.xyz+=v.xyz*slice.w;
     float seed=random01(i), fade=(1.-abs(slice.z))*min(1.,(p.w-slice.w)*6.);
     if(p.y<pool.x+12. && v.w==0.) {
-      p.y=pool.x+surface(uint(pool.y),p.xz);
+      p.y=pool.x;
       drop(p.xyz,vec3(0,1,0),11.,seed,2.,fade*.25,.3,1.,0.);
       } else if(p.y>pool.x && dot(v.xyz,v.xyz)>1.) {
       bool mist=v.w==2. && seed>.6;

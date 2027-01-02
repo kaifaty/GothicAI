@@ -750,6 +750,8 @@ void WaterMap::columns(int32_t x0, int32_t z0, int32_t w, int32_t h, float cellC
   constexpr float StillSpeed = 0.3f;              // A lake and the river that leaves it are one body
   constexpr float OpenCm  = 300.f;                // from the shoreline
   constexpr float SeaBed  = 2000.f;               // below the level of a sea without ground
+  // Too small to be a reservoir and yet running down: a spring. Nothing feeds it, so it keeps its water as the map has it.
+  constexpr float SpringM2 = 10.f, SpringCm = 50.f;
   const size_t count = size_t(w) * size_t(h);
   std::fill_n(out, count, Column());
   std::vector<uint8_t> state(count, 0u); // 1: a bank, 2: water
@@ -830,7 +832,12 @@ void WaterMap::columns(int32_t x0, int32_t z0, int32_t w, int32_t h, float cellC
         const auto v = current((float(x0 + x) + 0.5f) * cellCm, (float(z0 + z) + 0.5f) * cellCm);
         o.currentX = v.vx;
         o.currentZ = v.vz;
-        if(bodies[sheet.firstBody + here->body - 1u].area < StillM2 || float(here->shore) < OpenCm ||
+        const auto& water = bodies[sheet.firstBody + here->body - 1u];
+        if(water.area >= SpringM2 && water.area < StillM2 && water.highest - water.lowest > SpringCm) {
+          o.hold = -1.f;
+          continue;
+          }
+        if(water.area < StillM2 || float(here->shore) < OpenCm ||
            std::hypot(v.vx, v.vz) >= StillSpeed)
           continue;
         const auto around = int32_t(AroundCm / sheet.cellCm);

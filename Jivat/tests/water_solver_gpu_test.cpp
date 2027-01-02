@@ -4,6 +4,7 @@
 //   - a window that flies along a river, and one that jumps, show neither a step on the rim nor a leap of the level
 //   - a fast river carries foam, more of it behind a rock; it does not notice the window; still water has none
 //   - the ground remembers how high the water was and for how long it has been gone
+//   - what goes over the edge of a fall leaves the water, and comes back where the fall lands
 //   - nothing runs away from water
 //   - with the state of the rivers (graphics/riverstate.h) a window starts as fast and as foamy as it goes on
 //
@@ -495,6 +496,52 @@ void testTrace(Bench& bench) {
   require(soon[2] > 1000, "it is dry where none was");
   }
 
+// A pond that empties over a cliff at x=4020 into a bowl 10 m below.
+void testFalls(Bench& bench) {
+  auto& solver = bench.solver;
+  constexpr WaterCascade::Fall edge{4014.f, -8.f, 4028.f, 8.f, 14.f};
+  solver.setFalls({&edge, 1});
+  bench.run(4030.f, 0.f, 0);
+  const auto before = solver.report();
+  double gone = 0;
+  const auto stay = [&](double seconds) {
+    for(double left = seconds; left > 0; left -= 0.05) {
+      bench.run(4030.f, 0.f, 50);
+      gone += solver.takeFallen()[0];
+      }
+    };
+  const auto settle = [&] {
+    for(uint32_t i = 0; i <= Resources::MaxFramesInFlight; ++i) {
+      bench.run(4030.f, 0.f, 0);
+      gone += solver.takeFallen()[0];
+      }
+    };
+  stay(10);
+  settle();
+  const auto  dry   = solver.report();
+  const float below = Bench::mean(bench.levels(4030.f, 0.f), 4025.f, 4050.f, -5.f, 5.f);
+  std::printf("%-14s %.3f m3 before, %.3f over the edge, %.3f left; the bowl stands at %.3f m\n", "fall", before.volume, gone, dry.volume, double(below));
+  sound(dry, "fall");
+  require(gone > 20., "the pond empties over the edge");
+  require(std::abs(dry.volume + gone - before.volume) < 0.005 * gone, "what leaves the water is counted");
+  // It would lift the bowl by 20 cm. The bowl still sways from the start.
+  require(std::abs(below - 10.f) < 0.08f, "and does not reach the bowl by itself");
+
+  const double had = gone, share = had / 200;
+  for(int i = 0; i < 200; ++i) {
+    const WaterCascade::Arrival a{4030.f + float(i % 7), float(i % 5) - 2.f, 10.f, float(share), 0.05f};
+    solver.land({&a, 1});
+    bench.run(4030.f, 0.f, 1000.0 / 60);
+    gone += solver.takeFallen()[0];
+    }
+  settle();
+  const auto after = solver.report();
+  std::printf("%-14s %.3f m3 after the landing\n", "", after.volume);
+  sound(after, "landing");
+  require(std::abs(after.volume + (gone - had) - before.volume) < 0.01 * had, "what lands is there again");
+  solver.setFalls({});
+  }
+
 // A river of 60 m between two lakes that hold their level.
 void testRivers(Tempest::Device& device, const Shaders& shaders) {
   const Height level = [](float x, float) { return 40.f - std::clamp(x - 40.f, 0.f, 60.f) * 0.02f; };
@@ -616,6 +663,12 @@ void testSolver(Tempest::Device& device, const Shaders& shaders) {
     return 40.f - (x - 3000.f) * 0.02f - 0.8f + 0.02f * z * z + 1.8f * std::exp(-r * r * r * r);
     }, false);
   ground.add(3000.f, 3200.f, -9.f, 9.f, 1.f, [](float x, float) { return 40.f - (x - 3000.f) * 0.02f; }, true);
+  ground.add(4000.f, 4060.f, -10.f, 10.f, 0.5f, [](float x, float z) {
+    const float wall = 8.f * std::clamp(std::max(std::abs(z) - 6.f, std::max(4002.f - x, x - 4056.f)), 0.f, 1.f);
+    return (x < 4020.f ? 20.f : 8.f) + wall;
+    }, false);
+  ground.add(4001.f, 4020.f, -7.f, 7.f, 1.f, [](float, float) { return 20.6f; }, true);
+  ground.add(4020.5f, 4058.5f, -7.f, 7.f, 1.f, [](float, float) { return 10.f; }, true);
   const auto map = ground.bake();
   for(const auto& b : map->waterBodies())
     std::printf("body %.0f m2, %.2f-%.2f m, %.2f m deep\n", double(b.area), double(b.lowest) / 100, double(b.highest) / 100, double(b.depth) / 100);
@@ -727,6 +780,7 @@ void testSolver(Tempest::Device& device, const Shaders& shaders) {
   testTrace(bench);
   testLive(bench);
   testDrift(bench);
+  testFalls(bench);
 
   bench.run(9000.f, 9000.f, 1000.0 / 60);
   require(!solver.active(), "nothing runs away from water");

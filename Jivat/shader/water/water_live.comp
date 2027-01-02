@@ -17,13 +17,16 @@ layout(binding = 4, std430) writeonly buffer Cells  { float cells[]; }; // LiveW
 void main() {
   const ivec2 a = (blocks[gl_WorkGroupID.x]*8 + ivec2(gl_LocalInvocationID.xy)) & (SurfaceGrid-1);
   const vec4  s = texelFetch(surfaceMap, a, 0);
-  vec4 cell = vec4(0.0, NoWater, 0.0, 0.0);
+  vec4  cell = vec4(0.0, NoWater, 0.0, 0.0);
+  float level;
   if(s.y>SurfaceWaterY) {
     cell.y = s.y;
     // Where the solver has run dry the level lies on the ground.
     cell.x = s.x>SurfaceWaterY ? s.x-s.y : min(texelFetch(bedMap, a, 0).r*100.0 - s.y, 0.0);
     cell.zw = texelFetch(surfaceFlowMap, a, 0).zw;
     }
+  else if(keptWater(s, level))
+    cell = vec4(s.z, level, texelFetch(surfaceFlowMap, a, 0).zw);
   for(uint i=0; i<4; ++i)
     cells[(gl_WorkGroupID.x*4u + i)*64u + gl_LocalInvocationIndex] = cell[i];
   }

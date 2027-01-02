@@ -138,10 +138,12 @@ RiverSample sampleRiverData(vec3 worldPos, vec3 geomNormal, bool enabled) {
 float riverStill(const RiverSample r) { return 1.0 - smoothstep(0.12, 0.65, r.flowSpeed); }
 
 // A texture in world space carried by the current. Two copies, each back at its start while the other one shows,
-// so that a current that differs from place to place does not pull the pattern apart.
-vec4 rfSampleDualFlow(sampler2D tex, vec2 worldXZ, vec2 velMs, float scaleInvCm, float timeSec) {
+// so that a current that differs from place to place does not pull the pattern apart. shift: rfShift() of the place.
+float rfShift(vec2 worldXZ) { return rfNoise2(worldXZ * 0.0045) * 0.35; }
+
+vec4 rfSampleDualFlow(sampler2D tex, vec2 worldXZ, vec2 velMs, float scaleInvCm, float timeSec, float shift) {
   const float cycle = 1.4;
-  const float t     = timeSec / cycle + rfNoise2(worldXZ * 0.0045) * 0.35;
+  const float t     = timeSec / cycle + shift;
   const float ph0   = fract(t);
   const float ph1   = fract(t + 0.5);
   const vec2  path  = velMs * (min(1.0, 4.5 / max(length(velMs), 1e-3)) * 95.0 * cycle * scaleInvCm);
@@ -166,9 +168,12 @@ void evalRiverSurfaceWaves(vec3 worldPos, vec3 geomNormal, float camDist, float 
   if(moving > 0.0) {
     vec2 ripple = vec2(0.0);
     if(distFade > 0.001) {
-      const vec4  fMacro    = rfSampleDualFlow(waterfallFluidTex, worldPos.xz, info.flowVelMs, 1.0 / 165.0, timeSec);
-      const vec4  fFine     = rfSampleDualFlow(waterfallFluidTex, worldPos.xz, info.flowVelMs, 1.0 / 62.0, timeSec * 1.18);
+      const float shift     = rfShift(worldPos.xz);
+      const vec4  fMacro    = rfSampleDualFlow(waterfallFluidTex, worldPos.xz, info.flowVelMs, 1.0 / 165.0, timeSec, shift);
       const float fineAtten = 1.0 - smoothstep(2.0, 14.0, minLength);
+      vec4        fFine     = vec4(0.5);
+      if(fineAtten > 0.0)
+        fFine = rfSampleDualFlow(waterfallFluidTex, worldPos.xz, info.flowVelMs, 1.0 / 62.0, timeSec * 1.18, shift);
       const float amp       = mix(0.18, 0.36, clamp(info.flowSpeed * 0.24 + info.rapids * 0.45, 0.0, 1.0));
       ripple = ((fMacro.ba * 2.0 - 1.0) * 0.65 + (fFine.ba * 2.0 - 1.0) * (0.45 * fineAtten)) * (amp * distFade);
       }
@@ -213,16 +218,21 @@ void applyRiverFoam(vec3 worldPos, vec3 waveNormal, float camDist, float minLeng
 
   // Sample tileable lacy spider-web bubble texture modulated by high-contrast froth plumes (fluidStr.g):
   // guarantees 65-80% clear glossy reflective water with crisp aerated whitewater threads on fast rapids!
-  const vec4  foamLace  = rfSampleDualFlow(waterfallFoamTex,  worldPos.xz, info.flowVelMs, 1.0 / 128.0, timeSec);
-  const vec4  fluidStr  = rfSampleDualFlow(waterfallFluidTex, worldPos.xz, info.flowVelMs, 1.0 / 245.0, timeSec * 0.94);
-  const float streakMod = 0.22 + 0.90 * smoothstep(0.24, 0.74, fluidStr.g * 0.72 + fluidStr.r * 0.35);
-  const float lace      = clamp(foamLace.r * streakMod, 0.0, 1.0);
+  const float detail   = 1.0 - smoothstep(5.0, 18.0, minLength); // of the solver's foam
+  const bool  textured = hasFlowFoam > 0.5 || hasSimFoam > 0.5 || detail > 0.0;
+  const float shift    = textured ? rfShift(worldPos.xz) : 0.0;
+  vec4        foamLace = vec4(0.0);
+  if(textured)
+    foamLace = rfSampleDualFlow(waterfallFoamTex, worldPos.xz, info.flowVelMs, 1.0 / 128.0, timeSec, shift);
 
   float foam = 0.0;
   vec2  relief = vec2(0.0);
 
   // A. Slope-driven whitewater rapids, crisp longitudinal foam ribbons & fast-current bank collars.
   if(hasFlowFoam > 0.5) {
+    const vec4  fluidStr  = rfSampleDualFlow(waterfallFluidTex, worldPos.xz, info.flowVelMs, 1.0 / 245.0, timeSec * 0.94, shift);
+    const float streakMod = 0.22 + 0.90 * smoothstep(0.24, 0.74, fluidStr.g * 0.72 + fluidStr.r * 0.35);
+    const float lace      = clamp(foamLace.r * streakMod, 0.0, 1.0);
     const float ribbons  = ribbonK * smoothstep(0.50, 0.84, fluidStr.g) *
                            smoothstep(0.32, 0.70, foamLace.r) * 0.48;
     // High-contrast eroded cellular lacy foam: bright frothy threads on crests, crystal-clear glossy water between streaks.
@@ -243,19 +253,23 @@ void applyRiverFoam(vec3 worldPos, vec3 waveNormal, float camDist, float minLeng
   // C. The solver's foam: froth in patches with a lace rim, the more of it the smaller the clear water between them. The
   // textures have no mips, so the lace goes first with the distance, and far away only the share is left.
   if(solverFoam >= 0.02) {
-    const vec2  round2  = vec2(1.0, 2.0); // the plumes of this texture are twice as long as wide
-    const float froth   = rfSampleDualFlow(waterfallFluidTex, worldPos.xz * round2, info.flowVelMs * round2, 1.0 / 520.0, timeSec * 0.82).g;
-    const float broad   = rfSampleDualFlow(waterfallFoamTex, worldPos.xz, info.flowVelMs, 1.0 / 310.0, timeSec * 0.88).r;
-    const float bubbles = froth * 0.60 + broad * 0.36 * (1.0 - 0.5 * smoothstep(2.0, 8.0, minLength)) +
-                          (foamLace.r - 0.25) * 0.26 * (1.0 - smoothstep(0.6, 2.5, minLength)) +
-                          (rfNoise2(worldPos.xz * (1.0 / 170.0)) - 0.5) * 0.30;
-    const float need    = mix(0.70, -0.15, pow(solverFoam, 0.6));
-    const float patches = smoothstep(need, need + 0.36, bubbles) * smoothstep(0.02, 0.20, solverFoam);
-    // Dense froth has no clear water left, so its own thick and thin places and bumps have to show, above all in the shade.
-    const float detail  = 1.0 - smoothstep(5.0, 18.0, minLength);
-    const float body    = mix(0.42, 1.0, smoothstep(0.16, 0.62, bubbles));
-    relief = (foamLace.ba * 2.0 - 1.0) * (0.55 * patches * detail);
-    foam   = max(foam, mix(smoothstep(0.03, 0.75, solverFoam) * 0.8, patches * body, detail) * 0.86);
+    float cover = smoothstep(0.03, 0.75, solverFoam) * 0.8;
+    if(detail > 0.0) {
+      const vec2  round2  = vec2(1.0, 2.0); // the plumes of this texture are twice as long as wide
+      const float froth   = rfSampleDualFlow(waterfallFluidTex, worldPos.xz * round2, info.flowVelMs * round2, 1.0 / 520.0, timeSec * 0.82,
+                                             rfShift(worldPos.xz * round2)).g;
+      const float broad   = rfSampleDualFlow(waterfallFoamTex, worldPos.xz, info.flowVelMs, 1.0 / 310.0, timeSec * 0.88, shift).r;
+      const float bubbles = froth * 0.60 + broad * 0.36 * (1.0 - 0.5 * smoothstep(2.0, 8.0, minLength)) +
+                            (foamLace.r - 0.25) * 0.26 * (1.0 - smoothstep(0.6, 2.5, minLength)) +
+                            (rfNoise2(worldPos.xz * (1.0 / 170.0)) - 0.5) * 0.30;
+      const float need    = mix(0.70, -0.15, pow(solverFoam, 0.6));
+      const float patches = smoothstep(need, need + 0.36, bubbles) * smoothstep(0.02, 0.20, solverFoam);
+      // Dense froth has no clear water left, so its own thick and thin places and bumps have to show, above all in the shade.
+      const float body    = mix(0.42, 1.0, smoothstep(0.16, 0.62, bubbles));
+      relief = (foamLace.ba * 2.0 - 1.0) * (0.55 * patches * detail);
+      cover  = mix(cover, patches * body, detail);
+      }
+    foam = max(foam, cover * 0.86);
     }
 
   foam = clamp(foam * distFade, 0.0, 0.86);

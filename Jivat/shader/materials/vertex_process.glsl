@@ -6,7 +6,7 @@
 #include "aquatic_flora.glsl"
 #if defined(WATER) && (MESH_TYPE!=T_PFX)
 #include "water/gerstner_wave.glsl"
-#include "water/water_boil.glsl"
+#include "water/water_bowl.glsl"
 #endif
 #if (MESH_TYPE==T_SKINING)
 #include "materials/skin_dqs.glsl"
@@ -410,7 +410,7 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
 #if defined(WATER) && (MESH_TYPE!=T_PFX)
   {
     vec3 wOff = vec3(0.0);
-    applyWaterBoilAndWaves(pos, normal, v.uv, bucketId, wOff);
+    applyWaterWaves(pos, normal, bucketId, wOff);
   }
 #endif
 

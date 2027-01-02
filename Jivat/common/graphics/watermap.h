@@ -101,7 +101,7 @@ class WaterMap final {
       float bed      = Wall;
       float depth    = 0.f;                // at rest
       float currentX = 0.f, currentZ = 0.f; // m/s
-      float hold     = 0.f;                // 1 in the open part of standing water, which keeps its level
+      float hold     = 0.f;                // 1 in the open part of standing water, which keeps its level; -1 in a spring, which keeps its slope and current too
       int32_t look   = -1;                 // of the water at rest here
       int32_t body   = -1;                 // its index
       };

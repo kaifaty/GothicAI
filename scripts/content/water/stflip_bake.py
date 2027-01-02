@@ -665,7 +665,7 @@ def cmd_extract(args: argparse.Namespace) -> int:
     crown_foam = np.clip((0.20 + 0.38 * v_bn) * smoothstep(0.05, 0.45, crown_edge), 0.0, 0.62).astype(np.float32)
     crown_z = np.zeros((bn, bn), dtype=np.float32)
 
-    # Submerged soft froth collar (no rigid 3-lobe skirt! Let 3D bowl boil_height_cm + splash bursts carry impact)
+    # Submerged soft froth collar (no rigid 3-lobe skirt! Let the solver's waves + splash bursts carry impact)
     col_u = smoothstep(0.06, 0.28, u_bn) * smoothstep(0.06, 0.28, 1.0 - u_bn)
     col_v = smoothstep(0.16, 0.40, v_bn) * (1.0 - smoothstep(0.50, 0.92, v_bn))
     collar_edge = np.clip(col_u * col_v * 0.78, 0.0, 1.0).astype(np.float32)
@@ -2321,14 +2321,12 @@ def cmd_pack(args: argparse.Namespace) -> int:
             "indoor_sky_vis": 1.0,
             "absorption": [4.2, 1.8, 1.0],
             "absorption_depth_cm": 4200.0,
-            "boil_height_cm": 68.0,
             "foam_scatter": 0.80,
         },
     }
     has_surface = False
     if hotspots.get("streams"):
         stream_path = out_root / "worlds" / site_meta["world"] / "waterfall-streams.json"
-        bowl_entry["water"]["boil_height_cm"] = 0.0
         if extra:
             stream_path = stream_path.parent / "waterfall-streams.d" / f"{slug}.json"
         stream_path.parent.mkdir(parents=True, exist_ok=True)

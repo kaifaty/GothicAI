@@ -35,6 +35,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -152,6 +153,32 @@ void WorldView::splashWater(std::span<const WaterImpact> falls, std::span<const 
       left -= splash.count();
       solver.addFoam(splash.foam);
       }
+  }
+
+void WorldView::setStreams(std::shared_ptr<WaterfallStream> s) {
+  streamSys = std::move(s);
+  const auto falls = streamSys->edges();
+  solver.setFalls(falls);
+  if(water==nullptr)
+    return;
+  const auto fed = [&](const WaterCascade::Fall& f) {
+    for(float z=f.z0; z<=f.z1; z+=0.5f)
+      for(float x=f.x0; x<=f.x1; x+=0.5f)
+        if(water->above(x*100.f, z*100.f, f.split*100.f, std::numeric_limits<float>::max(), true))
+          return true;
+    return false;
+    };
+  for(size_t i=0; i<falls.size(); ++i)
+    if(!fed(falls[i]))
+      streamSys->setUnfed(i);
+  }
+
+void WorldView::exchangeFalls() {
+  const auto arrivals = streamSys->takeArrivals();
+  if(!solver.active())
+    return;
+  solver.land(arrivals);
+  streamSys->take(solver.takeFallen());
   }
 
 void WorldView::dripWater(const Vec3& at) {

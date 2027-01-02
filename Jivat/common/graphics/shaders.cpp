@@ -317,6 +317,8 @@ void Shaders::compileWaterAndReflectionShaders() {
   waterLive            = computeShader("water_live.comp.sprv");
   waterBodies          = computeShader("water_bodies.comp.sprv");
   waterBodiesCopy      = computeShader("water_bodies_copy.comp.sprv");
+  waterFalls           = computeShader("water_falls.comp.sprv");
+  waterFallsCopy       = computeShader("water_falls_copy.comp.sprv");
   {
     // As the landscape's water (materialPipeline), but seen from both sides.
     RenderState state;

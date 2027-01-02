@@ -1,5 +1,6 @@
 #pragma once
 
+#include "watercascade.h"
 #include "waterfalls.h"
 
 #include <Tempest/Matrix4x4>
@@ -7,6 +8,7 @@
 #include <Tempest/IndexBuffer>
 #include <filesystem>
 #include <future>
+#include <utility>
 
 class DynamicWorld;
 
@@ -22,7 +24,17 @@ class WaterfallStream final {
       Vec firstContact, firstImpact;
       };
     const Stats& stats() const { return counts; }
+    // The solver's water on its way down, by pool. What was taken is split between the packets released next, each
+    // brings its part to where it lands: taken = landed + lost + waiting + in flight.
+    struct Balance { double taken = 0, landed = 0, lost = 0, waiting = 0, flying = 0; }; // m3
     void load(const std::filesystem::path& dir);
+    std::vector<WaterCascade::Fall> edges() const;
+    void take(const WaterCascade::Volumes& volume);
+    // The world has no water above this fall's edge. The level of its pool already holds what falls, so the packets
+    // bring no water, only their blow.
+    void setUnfed(size_t pool) { pools[pool].unfed=true; }
+    std::vector<WaterCascade::Arrival> takeArrivals() { return std::exchange(arrivals,{}); }
+    Balance balance(size_t pool) const;
     bool empty() const { return lanes.empty(); }
     void beginContacts();
     void obstacle(uint64_t id, Vec center, Vec halfSize, Vec velocity, bool actor);
@@ -43,10 +55,8 @@ class WaterfallStream final {
     const VisualFrame& visual() const { return visualGpu[slot]; }
     const Tempest::StorageBuffer& profiles() const { return atlas; }
     bool indirect() const { return visual().push.count!=0; }
-    float height(Vec pos) const;
-    Vec velocity(Vec pos) const;
     bool nearPool(Vec pos) const;
-    const Tempest::StorageBuffer* waves() const { return pools.empty() ? nullptr : &waveGpu[slot]; }
+    const Tempest::StorageBuffer* poolFoam() const { return pools.empty() ? nullptr : &foamGpu[slot]; }
     Tempest::Vec4 screenBounds(const Tempest::Matrix4x4& viewProject) const;
     // On-disk layout, also read as three packed words by waterfall_surface.vert.
     struct SurfaceVertex {
@@ -112,9 +122,11 @@ class WaterfallStream final {
       Page ready;
       std::future<Page> pending;
       size_t branchOffset=0, sprayOffset=0;
-      size_t previewStride=1, waveIndex=size_t(-1);
+      size_t previewStride=1, foamIndex=size_t(-1);
       uint32_t seedBase=0;
       bool nearDetail=false;
+      Balance water;
+      bool unfed=false;
       bool foamVisible=false;
       float detail=0.f;
       double lastTime=-1;
@@ -127,10 +139,8 @@ class WaterfallStream final {
       bool near(Vec p,float margin) const;
       struct Spray { float x,y,z,life,vx,vy,vz,kind; };
       std::vector<Spray> spray;
-      std::array<float,N*N> surface={}, speed={}, mask={};
-      void excite(Vec p,float impulse);
-      void propagate(float seconds);
-      float sample(Vec p,const std::array<float,N*N>& data) const;
+      std::array<float,N*N> mask={};
+      float wet(Vec p) const;
       };
     struct Site;
     void loadSite(const Site& site);
@@ -151,6 +161,7 @@ class WaterfallStream final {
       float major = 0, minor = 0, angle = 0;
       size_t release = 0;
       float phase = 0;
+      float volume = 0; // m3 of the solver's water
       uint64_t order = 0;
       int64_t born = 0;
       };
@@ -211,9 +222,9 @@ class WaterfallStream final {
     Stats counts;
     float fraction = 0, duration = 0;
     std::vector<Pool> pools;
-    std::vector<float> surfaceData;
-    void prepareWaves(Vec camera,const Tempest::Matrix4x4& viewProject);
-    std::array<Tempest::StorageBuffer,WaterfallSystem::MaxFrames> waveGpu;
+    std::vector<float> foamData;
+    void prepareFoam(Vec camera,const Tempest::Matrix4x4& viewProject);
+    std::array<Tempest::StorageBuffer,WaterfallSystem::MaxFrames> foamGpu;
     int64_t stepId = -1;
     std::vector<Lane> lanes;
     std::vector<std::vector<Vec>> hits;
@@ -224,6 +235,8 @@ class WaterfallStream final {
     std::vector<const Packet*> visible;
     std::vector<const Packet*> byRelease;
     std::vector<Impact> impacts;
+    std::vector<WaterCascade::Arrival> arrivals;
+    std::vector<Packet> released;
     std::vector<Body> bodies, previous;
     std::vector<Waterfalls::Particle> draw;
     uint32_t softCount = 0, fineCount = 0;

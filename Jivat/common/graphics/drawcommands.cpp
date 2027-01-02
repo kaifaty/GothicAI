@@ -433,7 +433,7 @@ void DrawCommands::setBindingsImpl(Tempest::Encoder<CommandBuffer>& cmd, const B
   if(v==SceneGlobals::V_Main && waterPass)
     cmd.setBinding(L_WaterParams, buckets.waterParams());
   if(v==SceneGlobals::V_Main && cx.alpha==Material::Water && cx.type==Landscape) {
-    cmd.setBinding(L_LandscapeSeam,scene.plungeWaves ? *scene.plungeWaves : scene.landscapeSeamsNone);
+    cmd.setBinding(L_LandscapeSeam,scene.poolFoam ? *scene.poolFoam : scene.landscapeSeamsNone);
     st.landscapeBound=false;
     st.treePoseBound=false;
     }

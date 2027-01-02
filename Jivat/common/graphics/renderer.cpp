@@ -636,6 +636,7 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
     const bool useSolver = benchWaterSolver<0 ? wview.simulatesWater() : benchWaterSolver!=0;
     const bool useWater  = useSolver && !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr;
     solver.update(camera.listenerPosition().pos, tickCount, useWater);
+    wview.exchangeFalls();
     wview.farRiver().update(useWater && benchWaterSolver<2);
     wview.sceneGlobals().farRiver = &wview.farRiver().buffer();
     if(solver.active())

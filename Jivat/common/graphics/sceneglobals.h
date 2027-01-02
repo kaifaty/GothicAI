@@ -259,7 +259,7 @@ class SceneGlobals final {
     // natural landscape material seam 3D spatial grid (LandscapeSeamField, shader/materials/landscape_blend.glsl)
     const Tempest::StorageBuffer*     landscapeSeams = nullptr;
     Tempest::StorageBuffer            landscapeSeamsNone;
-    const Tempest::StorageBuffer*     plungeWaves = nullptr;
+    const Tempest::StorageBuffer*     poolFoam = nullptr;
 
     const Tempest::Texture2d*         vsmPageData   = nullptr;
     const Tempest::StorageImage*      vsmPageTbl    = nullptr;

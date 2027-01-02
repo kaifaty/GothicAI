@@ -74,7 +74,7 @@ void testParsing() {
   require(p.on && p.kind==WaterMaterial::Kind::Waterfall, "waterfall kind");
   require(flow=="wfall_flow.dds", "flow path preserved");
   require(p.softEdgeCm==40.f && p.waveScale==0.f && p.roughness==0.25f && p.opacity==0.85f &&
-          p.curlWarp==0.f && p.boilHeightCm==0.f && p.foamScatter==0.f &&
+          p.curlWarp==0.f && p.foamScatter==0.f &&
           p.vatScaleCm==0.f && p.vatFps==24.f,
           "waterfall kind defaults");
 
@@ -85,17 +85,17 @@ void testParsing() {
   require(vat=="xardas-waterfall/wfall_vat.png" && std::fabs(p.vatScaleCm - 160.f)<1e-6f && std::fabs(p.vatFps - 24.f)<1e-6f,
           "VAT path and params preserved");
 
-  // New v2 fields (curl_warp, boil_height_cm, foam_scatter)
+  // New v2 fields (curl_warp, foam_scatter)
   require(parseWater(R"({"kind":"waterfall","curl_warp":0.32})", p, flow), "waterfall curl_warp");
-  require(std::fabs(p.curlWarp - 0.32f)<1e-6f && p.boilHeightCm==0.f && p.foamScatter==0.f,
+  require(std::fabs(p.curlWarp - 0.32f)<1e-6f && p.foamScatter==0.f,
           "curl_warp parsed and others default to 0");
-  require(parseWater(R"({"kind":"lake","boil_height_cm":52.5,"foam_scatter":0.75})", p, flow),
-          "lake boil_height_cm and foam_scatter");
-  require(p.curlWarp==0.f && std::fabs(p.boilHeightCm - 52.5f)<1e-6f && std::fabs(p.foamScatter - 0.75f)<1e-6f,
-          "boil_height_cm and foam_scatter parsed");
-  require(parseWater(R"({"kind":"sea","curl_warp":2.0,"boil_height_cm":250.0,"foam_scatter":1.0})", p, flow),
+  require(parseWater(R"({"kind":"lake","foam_scatter":0.75})", p, flow),
+          "lake foam_scatter");
+  require(p.curlWarp==0.f && std::fabs(p.foamScatter - 0.75f)<1e-6f,
+          "foam_scatter parsed");
+  require(parseWater(R"({"kind":"sea","curl_warp":2.0,"foam_scatter":1.0})", p, flow),
           "upper boundary values for v2 fields");
-  require(std::fabs(p.curlWarp - 2.0f)<1e-6f && std::fabs(p.boilHeightCm - 250.0f)<1e-6f &&
+  require(std::fabs(p.curlWarp - 2.0f)<1e-6f &&
           std::fabs(p.foamScatter - 1.0f)<1e-6f, "upper boundary values preserved");
 
   // Stream defaults & overrides
@@ -135,9 +135,6 @@ void testParsing() {
       R"({"curl_warp":-0.01})",
       R"({"curl_warp":2.01})",
       R"({"curl_warp":"0.3"})",
-      R"({"boil_height_cm":-1.0})",
-      R"({"boil_height_cm":250.1})",
-      R"({"boil_height_cm":true})",
       R"({"foam_scatter":-0.1})",
       R"({"foam_scatter":1.01})",
       R"({"foam_scatter":null})",
@@ -165,7 +162,7 @@ void testGpuPackAndSwitch() {
   require((gpu.flags & WaterMaterial::WF_HAS_FLOW)!=0u, "WF_HAS_FLOW flag set");
   require((gpu.flags & WaterMaterial::WF_STREAM)==0u, "WF_STREAM flag clear on waterfall");
   require(gpu.waveScale==0.f && gpu.softEdgeCm==40.f &&
-          gpu.curlWarp==0.f && gpu.boilHeightCm==0.f && gpu.foamScatter==0.f &&
+          gpu.curlWarp==0.f && gpu.foamScatter==0.f &&
           gpu.vatScaleCm==0.f && gpu.vatFps==0.f && (gpu.flags & WaterMaterial::WF_HAS_VAT)==0u,
           "default waterfall GPU params");
 
@@ -173,13 +170,11 @@ void testGpuPackAndSwitch() {
   custom.on           = true;
   custom.kind         = WaterMaterial::Kind::Lake;
   custom.curlWarp     = 0.28f;
-  custom.boilHeightCm = 54.0f;
   custom.foamScatter  = 0.76f;
   custom.vatScaleCm   = 150.0f;
   custom.vatFps       = 24.0f;
   const auto customGpu = WaterMaterial::packGpu(custom, false, true, false);
   require(std::fabs(customGpu.curlWarp - 0.28f)<1e-6f &&
-          std::fabs(customGpu.boilHeightCm - 54.0f)<1e-6f &&
           std::fabs(customGpu.foamScatter - 0.76f)<1e-6f &&
           customGpu.vatScaleCm==0.f && customGpu.vatFps==0.f &&
           (customGpu.flags & WaterMaterial::WF_HAS_VAT)==0u, "packGpu clears VAT when hasVat=false");
@@ -192,7 +187,7 @@ void testGpuPackAndSwitch() {
   WaterMaterial::Params off = custom;
   off.on = false;
   const auto offGpu = WaterMaterial::packGpu(off, true, true);
-  require(offGpu.curlWarp==0.f && offGpu.boilHeightCm==0.f && offGpu.foamScatter==0.f &&
+  require(offGpu.curlWarp==0.f && offGpu.foamScatter==0.f &&
           offGpu.flags==0u, "packGpu zeroes struct when off");
 
   WaterMaterial::setEnabled(false);
@@ -421,26 +416,6 @@ void testWaterVelocityField() {
   auto bounced = crossing(30,1,&wall);
   require(one.firstImpact.x>100 && bounced.rockHits>0 && bounced.firstImpact.x<100 &&
           bounced.diverted==bounced.landed,"rock deflects the stream before the pool");
-  // One measured section over a masked pool. Check the delayed response
-  // away from the source, after the actual physics step, without a renderer.
-  std::ofstream(streamFile) << R"({"format":1,"fps":30,"pool":[0,0,0,25],"frames":2,"mask":")"
-                            << std::string(65*65,'1') << R"(","streams":[{
-    "hits":[[0,0,1]],"lanes":[[[0,0,1000,0,1000,15],[1,0,0,0,1000,15]]]
-  }]})";
-  const float profile[]={0,0,10,.2f, 1,0,10,.2f, 0,0,14,.7f, 1,0,14,.7f};
-  std::ofstream(tmpRoot/"waterfall-streams.flow",std::ios::binary)
-      .write(reinterpret_cast<const char*>(profile),sizeof(profile));
-  WaterfallStream waves;
-  waves.load(tmpRoot);
-  waves.advance(&wall,0);
-  require(waves.height({150,0,0})==0,"pool excitation stays local at first");
-  float crest=0;
-  for(uint64_t t=10;t<1200;t+=10) {
-    waves.advance(&wall,t);
-    crest=std::max(crest,std::abs(waves.height({150,0,0})));
-    }
-  require(crest>.001f && waves.height({150,300,0})==0 && waves.height({1000,0,0})==0,
-          "waves propagate only inside the receiving lake");
   // A split release transports the same total flux through two trajectories.
   // The second crosses the far side of the gap and misses the obstacle.
   std::ofstream(streamFile) << R"({"format":2,"fps":30,"pool":[0,0,0,25],"frames":2,"mask":")"
@@ -456,6 +431,34 @@ void testWaterVelocityField() {
       }
     };
   branches(130.f,.25f);
+  {
+    // What the solver loses over the edge comes back where and when the packets land, to the last litre.
+    WaterfallStream fall;
+    fall.load(tmpRoot);
+    const auto edges = fall.edges();
+    require(edges.size()==1 && edges[0].split==5.f && edges[0].x0<0.f && edges[0].x1>0.f,"the edge lies halfway down");
+    fall.advance(&wall,0);
+    for(const auto& a:fall.takeArrivals())
+      require(a.volume==0.f,"a warm start brings no water");
+    double volume=0, first=-1;
+    for(uint64_t t=16;t<6000;t+=16) {
+      if(t<2000)
+        fall.take({.016});
+      fall.advance(&wall,t);
+      for(const auto& a:fall.takeArrivals()) {
+        require(a.level==0.f && std::hypot(a.x,a.z)<3.f,"it lands in the pool under the fall");
+        if(a.volume>0 && first<0)
+          first=double(t)*.001;
+        volume+=double(a.volume);
+        }
+      const auto b=fall.balance(0);
+      require(std::abs(b.taken-b.landed-b.lost-b.waiting-b.flying)<1e-4,"no water is lost on the way down");
+      }
+    const auto b=fall.balance(0);
+    std::printf("fall: %.4f m3 taken, %.4f landed, the first after %.3f s\n",b.taken,b.landed,first);
+    require(std::abs(volume-b.taken)<1e-3 && b.taken>1.9,"all of it lands");
+    require(first>.9 && first<1.15,"after the packets' own flight");
+    }
   // A tall obstacle inside the lane bounds but outside both actual streams
   // brings releases into the contact loop early. Compare with deferred
   // flight, including zero and multiple steps, a clock reset and a rock.
@@ -488,7 +491,7 @@ void testWaterVelocityField() {
              x.flyingFlux==y.flyingFlux && x.settledFlux==y.settledFlux;
     for(float px : {-40.f,0.f,100.f,130.f}) {
       const Tempest::Vec3 at(px,0,0);
-      equal &= early.height(at)==deferred.height(at) && early.velocity(at)==deferred.velocity(at);
+      equal &= early.nearPool(at)==deferred.nearPool(at);
       }
     clockMs+=frame%3==0 ? 1 : (frame%3==1 ? 25 : 11);
     }
@@ -942,6 +945,11 @@ void testRiverState() {
   add(100, 3000, 1400, true, top);
   add(3000, 5000, 400, true, top);
   add(5000, 7900, 1400, true, top);
+  // A spring on a slope that runs over a cliff: no lake feeds it.
+  const auto spring = [](float x, float) { return 6000.f-(x-12000.f)*0.2f; };
+  add(12000, 13500, 600, false, [&](float x, float z) { return spring(x,z)-60.f+0.001f*z*z+std::max(12300.f-x, 0.f); });
+  add(13500, 15000, 600, false, [](float, float) { return 5000.f; });
+  add(12000, 13500, 300, true, spring);
   std::array<WaterMap::Cell,2> cells;
   cells[0].add(mesh[0]);
   cells[1].add(mesh[1]);
@@ -958,6 +966,20 @@ void testRiverState() {
   require(std::abs(middle.rest-level(4012.5f))<2.f && std::abs(middle.over)<60.f, "its level belongs to the map's");
   require(one->water(160, 50, bank) && bank.rest<LiveWater::NoWater, "a bank has no water of the map");
   require(!one->water(4000, 0, middle) && one->cell(4000, 0)==nullptr, "nothing is known far from it");
+
+  WaterMap::Column pool, reach;
+  map->columns(504, 0, 1, 1, 25.f, &pool);
+  map->columns(160, 0, 1, 1, 25.f, &reach);
+  const auto* kept = one->cell(504, 0);
+  const auto* lip  = one->cell(530, 0);
+  require(pool.depth>0.4f && pool.hold==-1.f && reach.hold==0.f, "a spring keeps its water, a river between lakes runs");
+  require(kept!=nullptr && lip!=nullptr, "a spring is a river");
+  std::cout << "spring: " << kept->depth << " of " << pool.depth*1000.f << " mm, " << kept->speedX << " of " << pool.currentX*1000.f
+            << " mm/s, foam " << kept->foam << ", before the cliff " << lip->depth << " mm, " << lip->speedX << " mm/s\n";
+  // Six metres from where it starts the water is not yet as fast as the map has it.
+  require(float(kept->depth)>pool.depth*750.f && float(kept->depth)<pool.depth*1100.f, "it lies on its slope as the map has it");
+  require(float(kept->speedX)>pool.currentX*500.f && float(kept->speedX)<pool.currentX*1100.f, "with the map's current");
+  require(lip->depth>200 && lip->speedX>1000, "and runs over the cliff");
 
   namespace fs = std::filesystem;
   const auto root = fs::temp_directory_path()/"gothic_river_state_unit_test";
