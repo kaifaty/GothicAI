@@ -1,0 +1,165 @@
+deterministic on
+seed 73013
+cheat god
+blink off
+overlay off
+ui off
+view full
+set time 12 0
+# Start at the original crop-fields.bench eye. The camera looks into the field.
+goto pos 11397 1535 -15229
+clear 3000
+watch player
+wait 6500
+face 315
+cam lift off
+cam cut
+cam look 12
+cam world 110 64 280
+wait 300
+cam hold
+wait 2500
+shot edge-feet
+wait 400
+hold turnl 1200
+wait 300
+shot edge-turn1
+wait 300
+shot edge-turn2
+wait 300
+shot edge-turn3
+wait 700
+cam game
+# Four metres along the eye-to-field line. Allow the hero to settle on the slope.
+goto pos 11328 1535 -14835
+clear 3000
+watch player
+wait 6500
+face 315
+cam lift off
+cam cut
+cam look 12
+cam world 110 64 280
+wait 300
+cam hold
+wait 2500
+shot crop-feet
+wait 400
+hold turnl 1200
+wait 300
+shot crop-turn1
+wait 300
+shot crop-turn2
+wait 300
+shot crop-turn3
+wait 700
+cam cut
+cam look 12
+cam world 95 78 190
+wait 300
+cam hold
+wait 2500
+shot crop-side
+wait 400
+cam game
+# 1. The market's cobbles in the evening shade during a turn
+goto NW_CITY_MERCHANT_TRADE_04
+freeze PAL_203_LOTHAR
+watch player
+set time 20 30
+wait 4000
+cam lift off
+cam cut
+cam look 12
+cam world 110 30 90
+wait 300
+cam hold
+wait 2500
+shot shade-feet
+wait 400
+hold turnl 1600
+wait 300
+shot turn1
+wait 300
+shot turn2
+wait 300
+shot turn3
+wait 300
+shot turn4
+wait 700
+cam game
+# 2. A table of the upper city: by day
+set time 12 0
+goto NW_CITY_UPTOWN_HUT_01_COOK
+clear 3000
+wait 6000
+cam at 11778 1030 -5048 11739 1000 -5112
+wait 2500
+shot table-day
+wait 400
+# 3. A rich house: a silver cup by day
+set time 12 0
+goto NW_CITY_REICH03_BED_02
+clear 3000
+wait 6000
+cam at 12515 1480 -4409 12473 1450 -4465
+wait 2500
+shot cup-day
+wait 400
+cam at 12600 1520 -4640 12473 1450 -4465
+wait 2500
+shot cup-day-wide
+wait 400
+# 4. Meant as Xardas' tower; `place` after a `goto` lands in a room of the rich house instead: the hero by a bed
+set time 12 0
+place 110 0
+clear 3000
+wait 4000
+watch player
+cam cut
+cam look 12
+cam world 110 30 0
+wait 300
+cam hold
+wait 2500
+shot tower-feet
+wait 400
+cam game
+set time 12 0
+goto NW_FARM1_FIELD_01
+clear 3000
+watch player
+cam at 11397 1535 -15229 10990 1274 -12919
+wait 6500
+cam hold
+wait 2500
+shot lobart-eye
+wait 500
+shot lobart-eye-b
+wait 1200
+
+set time 12 0
+goto NW_BIGFARM_FARM4_PATH_04
+clear 3000
+watch player
+cam at 66137 2617 -8501 61058 2358 -7605
+wait 6500
+cam hold
+wait 2500
+shot onar-eye
+wait 500
+shot onar-eye-b
+wait 1200
+
+set time 12 0
+goto NW_FARM3_FIELD_01
+clear 3000
+watch player
+cam at 50624 3119 -24578 50945 3129 -22759
+wait 6500
+cam hold
+wait 2500
+shot sekob-eye
+wait 500
+shot sekob-eye-b
+wait 1200

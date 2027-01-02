@@ -165,6 +165,8 @@ void Renderer::prepareSurfels(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Wor
   push.tileSize  = uint32_t(TileSize);
   push.pass      = 0;
 
+  // Cloud resolve can leave a graphics pass open before the surfel dispatches.
+  cmd.setFramebuffer({});
   cmd.setDebugMarker("Surfels");
 
   if(surf.gbuffFree.isEmpty()) {

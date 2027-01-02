@@ -1,0 +1,70 @@
+deterministic on
+seed 73013
+overlay off
+ui off
+view hide animated morph pfx
+set time 22 0
+cam at 0 145 242 122 205 23
+wait 7000
+shot wall-lit1
+wait 5000
+shot wall-lit2
+wait 1
+cam at 0 145 -239 122 205 0
+wait 10500
+cam fly 40 148 -226 152 213 0 225
+wait 225
+shot wall-ona1
+wait 1
+cam fly 80 152 -213 182 222 0 225
+wait 225
+shot wall-onb1
+wait 500
+cam at 800 145 242 922 205 23
+wait 7000
+shot thin-lit1
+wait 5000
+shot thin-lit2
+wait 1
+cam at 800 145 -239 922 205 0
+wait 10500
+cam fly 840 148 -226 952 213 0 225
+wait 225
+shot thin-ona1
+wait 1
+cam fly 880 152 -213 982 222 0 225
+wait 225
+shot thin-onb1
+wait 500
+cam at 1600 145 242 1722 205 23
+wait 7000
+shot door-lit1
+wait 5000
+shot door-lit2
+wait 1
+cam at 1600 145 -239 1722 205 0
+wait 10500
+cam fly 1640 148 -226 1752 213 0 225
+wait 225
+shot door-ona1
+wait 1
+cam fly 1680 152 -213 1782 222 0 225
+wait 225
+shot door-onb1
+wait 500
+cam at 2400 500 -180 2555 320 155
+wait 7000
+shot floor-lit1
+wait 5000
+shot floor-lit2
+wait 1
+cam at 2400 115 -170 2555 305 150
+wait 10500
+cam fly 2440 125 -160 2577 305 150 225
+wait 225
+shot floor-ona1
+wait 1
+cam fly 2480 135 -150 2599 305 150 225
+wait 225
+shot floor-onb1
+wait 500
