@@ -217,8 +217,16 @@ for species, hours, expected in ((0, (5.99, 6, 19.99, 20), "SWWR"),
 
 owner = {"routine_targets": {"day": {"Working": "desk", "Sleeping": "bed"}, "night": {"Working": "gate"}},
          "routine_work_fallbacks": {"day": ["Relaxing"]}}
-assert named_destination(owner, "day", "Sleeping", {"bed", "desk"}) == "bed"
-assert named_destination(owner, "day", "Sleeping", {"desk"}) == "desk"
+# A static point can resolve, disappear and resolve again on the same row.
+available = {"desk"}
+for _ in range(2):
+    assert named_destination(owner, "day", "Sleeping", available) == "desk"
+    available.add("bed")
+    assert named_destination(owner, "day", "Sleeping", available) == "bed"
+    available.remove("bed")
+available.clear()
+assert named_destination(owner, "day", "Working", available) is None
+assert named_destination(owner, "day", "Sleeping", available) is None
 assert named_destination(owner, "day", "Relaxing", {"desk"}) == "desk"
 assert named_destination(owner, "day", "Relaxing", {"gate"}) is None
 assert named_destination(owner, "night", "Relaxing", {"gate"}) is None

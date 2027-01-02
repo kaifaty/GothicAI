@@ -201,3 +201,51 @@ Assuming every archived binding is available gave 38 incorrect predictions
 across the eight hours. Supplying the resolvable placement IDs to
 `named_destination` accounts for those six objects without changing the
 archive graph or hard-coding exceptions for individual NPCs.
+
+## Static targets near the player
+
+Group the 6132 named bindings by the source file of the target placement.
+At startup the game resolved all 4546 `shyb.node` and 1577 `.lrentdat`
+slots with available owners. Three more `shyb.node` slots belonged to
+unavailable owners. The six remaining slots each pointed into a different
+`cstat.node` file. They referenced three meshes, two trees and a light.
+
+For each target, read its world transform from the verified member.
+One mesh has an identity transform and bounds far from the origin. Use
+a nearby placement inside those bounds as the visit location. Select six
+other objects from the same file, including three with the same component
+list, and three dynamic points that resolved at startup. Require unique
+nonzero cores and unique placement records for the controls.
+
+In a new standard-balance game, use `Entity::Teleport` to visit each
+routine owner. Check all six rows at startup and five times per visit,
+about 2.5 seconds apart. Apply the same routine name and request the
+affected role at 12 for work, 2 for sleep or 22 for relaxation. Compare
+a fresh lookup of the target ID, the navigation getter and the destination
+helper. Restore the clock after each call. Finally move only the player
+back to the start with `MoveTo` and take five more samples of each row.
+
+All six targets were absent at startup. During all 30 local samples the
+camera was within three metres of the player. The target and all six
+same-file controls resolved and were cached. The helper picked the target
+in every case. The sleep target also resolved during a neighbouring visit,
+disappeared on a distant visit and returned on the local visit. When only
+the player moved back, the camera stayed over 700 metres away and the
+last target remained available. A separate run using only `MoveTo`
+resolved no static controls. Its 216 observations cannot demonstrate
+local availability.
+
+| Decision in the teleport run | Calls |
+|---|---:|
+| Requested static point | 55 |
+| Work instead of sleep or relaxation | 52 |
+| No work point available | 109 |
+
+Using all archive bindings as live IDs misses 161 of the 216 decisions.
+Excluding all static points misses 55. Requiring `IsCachedIn()` on the
+static point misses 15, and requiring `HasProcessingRangeEntered()`
+misses 20. Passing the currently resolvable IDs to `named_destination`
+matches all 216. Keep the existing bindings and refresh availability
+at selection time. These visits establish neither a streaming radius
+nor whether an NPC can reach or use the chosen object. Both runs
+returned exit code 1 after the complete traces and exit requests.
