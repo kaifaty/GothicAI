@@ -999,11 +999,19 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
         dict(pc=3, when="1", call="AI_OUTPUT", args=["self", "other", '"Gust"'])])
     extra = [dict(kind="voice", source="ou:GUST", reason="missing"),
              dict(kind="materialTexture", source="BOWL/0", reason="missing texture: FOG.TGA")]
+    effect = "script:VISUALFX.DAT/STORM"
+    rows[effect] = row("effect", effect, events=[
+        dict(pc=4, target="CFX_BASE.SFXID", value='"Wind"'),
+        dict(pc=5, target="C_PARTICLEFXEMITKEY.SFXID", value='"Wind"'),
+        dict(pc=6, target="CFX_BASE.SFXID", value='"Wind" + "Wind"')])
     matched = failures(rows, bindings + extra, [wave, wave.replace("Wind", "Other"), texture])
     sound, speech = matched["waves"]
     assert sound["sites"] == [dict(script="script:USE", pc=1, when="FIRST", call="SND_PLAY",
                                   source="script:SFX.DAT/WIND")]
     assert speech["sites"] == [dict(script="script:USE", pc=3, when="1", call="AI_OUTPUT", source="ou:GUST")]
+    assert sound["effects"] == [
+        dict(script=effect, pc=pc, field=field, source="script:SFX.DAT/WIND")
+        for pc, field in [(4, "CFX_BASE.SFXID"), (5, "C_PARTICLEFXEMITKEY.SFXID")]]
     assert not speech["sources"]
     assert matched["textures"][0]["materials"] == ["material:BOWL/0"]
     fatal = "-1- 00:04 Fatal:-1 D: Default Texture 'Base.tga' not found! .... <zTexture.cpp,#9>"

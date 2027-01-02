@@ -445,7 +445,11 @@ loader and movement diagnostics. Each group lists one-based log line numbers.
 - `waves` and `models` record failed WAV and MDS loads. An unknown sound symbol
   or a line mentioning a file does not establish a failed lookup.
   When a missing WAV matches `audioSites`, the wave's `sites` lists those
-  candidates. A match does not prove execution of a particular call.
+  candidates. The optional `effects` list traces a failed WAV through each
+  directly matching sound definition to literal visual effect and emitter
+  key `SFXID` assignments. Use `usage` for numbered variants. Multiple
+  assignments can share one file. A loader warning alone cannot identify
+  the active effect, charge level or call.
 - `textures` and `music` record explicit substitutions of a default texture or
   music segment. These four file lists retain all missing script bindings for
   the filename. A warning can have no matching source. For matching missing

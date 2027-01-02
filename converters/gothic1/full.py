@@ -680,6 +680,14 @@ def voice_tables(rows, missing):
     return tables
 
 
+def effect_sounds(row):
+    for event in row["data"].get("events", []):
+        if event.get("target") in ("CFX_BASE.SFXID", "C_PARTICLEFXEMITKEY.SFXID"):
+            literal = re.fullmatch(r'"([^"]+)"', event["value"])
+            if literal:
+                yield literal[1].upper(), event
+
+
 def resource_usage(base, rows, losses, trace):
     """Private, per-file evidence. Absence of a hit does not establish dead content."""
     missing = {}
@@ -725,11 +733,8 @@ def resource_usage(base, rows, losses, trace):
         for target in row["links"]:
             reference(target, dict(link=key))
         if key.startswith("script:VISUALFX.DAT/"):
-            for event in row["data"].get("events", []):
-                if event.get("target") in ("CFX_BASE.SFXID", "C_PARTICLEFXEMITKEY.SFXID"):
-                    value = event["value"]
-                    if value.startswith('"') and value.endswith('"'):
-                        sound_reference(value[1:-1].upper(), dict(effect=key, pc=event["pc"]))
+            for symbol, event in effect_sounds(row):
+                sound_reference(symbol, dict(effect=key, pc=event["pc"]))
 
     for path in sorted((base / "models").glob("*.MDS.json")):
         model = json.loads(path.read_bytes())
@@ -870,9 +875,21 @@ def client_failures(rows, losses, lines):
             if name in group:
                 group[name]["sources"].append(source)
     if waves:
+        wave_sources = {}
+        for name, wave_record in waves.items():
+            for source in wave_record["sources"]:
+                wave_sources.setdefault(source, []).append(name)
         for name, sites in audio_sites(rows, losses).items():
             if name in waves:
                 waves[name]["sites"] = sites
+        for key, row in rows.items():
+            if not key.startswith("script:VISUALFX.DAT/"):
+                continue
+            for symbol, event in effect_sounds(row):
+                source = "script:SFX.DAT/" + symbol
+                for name in wave_sources.get(source, ()):
+                    waves[name].setdefault("effects", []).append(
+                        dict(script=key, pc=event["pc"], field=event["target"], source=source))
     for loss in losses:
         if loss["kind"] != "materialTexture" or not loss["reason"].startswith("missing texture: "):
             continue
