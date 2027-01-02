@@ -591,6 +591,8 @@ def binding_summary(rows, losses):
         source = loss["source"]
         if reason == "missing resource":
             group = Path(name).suffix.upper()
+        elif reason == "missing particle effect":
+            group = "particleEffect"
         elif reason == "unresolved waypoint":
             if source not in rows:
                 group = "unknownSource"
@@ -750,7 +752,46 @@ def resource_usage(base, rows, losses, trace):
             reference("script:" + site["item"], site)
 
     return dict(cases={k: v for k, v in trace.items() if k != "placements"}, files=missing,
-                voiceTables=voice_tables(rows, missing))
+                voiceTables=voice_tables(rows, missing), audioSites=audio_sites(rows, losses))
+
+
+def audio_sites(rows, losses):
+    """Match literal calls through the requested SFX definition or output block."""
+    names = {}
+    for loss in losses:
+        source = loss["source"]
+        if (loss["kind"] == "script_binding" and source.startswith("script:SFX.DAT/")
+                and loss["reason"].startswith("missing resource: ") and source in rows):
+            names.setdefault(source, set()).add(loss["reason"].removeprefix("missing resource: "))
+        elif loss["kind"] == "voice" and source.startswith("ou:") and source in rows:
+            # Match the extension rule used by media.cpp for output messages.
+            name = rows[source]["data"]["audio"].upper()
+            if name:
+                names[source] = {name if name.endswith((".WAV", ".OGG")) else name + ".WAV"}
+
+    sites = {}
+    for key, row in rows.items():
+        if not key.startswith("script:") or "/" in key:
+            continue
+        for event in row["data"].get("events", []):
+            call = event.get("call")
+            args = event.get("args", [])
+            if call == "AI_OUTPUT" and len(args) == 3:
+                prefix = "ou:"
+            elif (call == "SND_PLAY" and len(args) == 1) or (call == "SND_PLAY3D" and len(args) == 2):
+                prefix = "script:SFX.DAT/"
+            else:
+                continue
+            literal = re.fullmatch(r'"(\w+)"', args[-1])
+            if not literal:
+                continue
+            source = prefix + literal[1].upper()
+            if prefix == "ou:" and source not in row["links"]:
+                continue
+            for name in names.get(source, ()):
+                sites.setdefault(name, []).append(dict(script=key, pc=event["pc"], when=event["when"],
+                                                       call=call, source=source))
+    return sites
 
 
 def client_failures(rows, losses, lines):
@@ -828,6 +869,19 @@ def client_failures(rows, losses, lines):
         for _, group in loaders:
             if name in group:
                 group[name]["sources"].append(source)
+    if waves:
+        for name, sites in audio_sites(rows, losses).items():
+            if name in waves:
+                waves[name]["sites"] = sites
+    for loss in losses:
+        if loss["kind"] != "materialTexture" or not loss["reason"].startswith("missing texture: "):
+            continue
+        key = "material:" + loss["source"]
+        material = rows.get(key)
+        if material and material["kind"] == "material":
+            name = re.split(r"[/\\]", material["data"]["texture"])[-1].upper()
+            if name in textures:
+                textures[name].setdefault("materials", []).append(key)
     # Classic names the replacement role, not the file it actually loaded.
     # Scan even scripts without a loss: older imports omitted trail and mark bindings.
     if textures or music:

@@ -670,3 +670,39 @@ entering the ritual each receive one normal routine on exit. The other
 rows, including the later chapter transition, are identical. The older
 audit still verifies, with seven waypoint corrections and one exchange
 correction applied on read. The diagnostic catalogue remains non-playable.
+
+### Matching loader warnings to consumers (2 January 2027)
+
+The full private catalogue still contains 119,666 rows and 416 diagnostics.
+The reader reproduced the stored audit. It found 12 literal audio call sites
+for 11 missing filenames, including two possible callers of the same
+meditation recording. A single warning cannot identify which caller ran.
+Keep the computed lock interaction in the separate VM evidence.
+
+In one isolated Classic session with sound enabled and music disabled,
+no direct sound commands were used. Compare the loader line numbers with
+the action markers and frames from the same run.
+
+- Entering the temple grounds near meditating actors produced a missing
+  wave at line 124. It recurred at lines 8652 and 8653.
+- Picking up a spawned book and opening inventory produced no matching
+  warning. First reading opened the page and produced one at line 126.
+  A second reading produced no further warning. Caching remains possible.
+- With the dialogue prerequisite prepared in a copied save, choosing
+  silence in the first conversation produced a missing voice lookup at
+  line 2442. The option disappeared. Silence may be intentional.
+- Forcing a spawned creature's attack animation under player control
+  raised its arms and produced the predicted wave warning at line 2405.
+  The earlier AI attack did not confirm that request.
+
+The lock interaction showed a broken pick. Successful unlocking remains
+unverified. Five test-character lines and three preaching lines have
+literal callers without matching playback evidence in this run.
+
+The audit separates 23 unresolved particle requests for seven names.
+Four names look like filenames. Matching stems in the compiled texture
+and mesh collections cannot establish particle behavior. The 55 material
+texture diagnostics refer to 28 names. No matching default texture
+warning established their substitution in the reviewed logs. Trace the
+actual effect and material consumers before accepting any replacement.
+All diagnostics remain in place and the catalogue stays non-playable.
