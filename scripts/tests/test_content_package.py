@@ -652,6 +652,61 @@ if __name__ == "__main__":
     with TemporaryDirectory() as directory:
         check_providers(Path(sys.argv[1]).resolve(), Path(directory).resolve())
 
+
+def test_gothic1_package(tmp_path, monkeypatch):
+    import hashlib
+    import runpy
+
+    module = runpy.run_path(str(CONTENT.parents[1] / "converters/gothic1/package.py"))
+    publish, read, encode = module["publish"], module["read"], module["encode"]
+    point = dict(name="gate", position=[2, 3, 4], direction=[-1, 0, 0], free_point=False)
+    network = dict(points=[point, dict(point, name="camp")], edges=[[0, 1]])
+    (tmp_path / "waynet.json").write_bytes(encode(dict(waynet=network)))
+    payload = module["project"](tmp_path, {
+        "world:MEADOW.ZEN": dict(source="MEADOW.ZEN", kind="world", path="world.json")})
+    world, = json.loads(payload)["worlds"]
+    assert world["id"] == "gothic1:meadow"
+    assert world["waypoints"][0] == dict(name="GATE", pos=[-2, 3, 4], dir=[1, 0, 0],
+                                         free_point=False, links=["CAMP"])
+    monkeypatch.setitem(publish.__globals__, "WORLD_HASH", hashlib.sha256(payload).hexdigest())
+    dest = tmp_path / "game"
+
+    def fail_replace(self, target):
+        raise OSError("interrupted publication")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", fail_replace)
+        with pytest.raises(OSError, match="interrupted"):
+            publish(dest, payload)
+    root = publish(dest, payload)
+    current = dest / "current"
+    assert len(root.name) == 32 and current.read_bytes() == root.name.encode("ascii")
+    read(root)
+
+    with pytest.raises(ValueError):
+        publish(dest, b"ZenGin Archive")
+    assert current.read_bytes() == root.name.encode("ascii")
+    read(root)
+
+    for name, field, value in (("mod.json", "id", "foreign"), ("manifest.json", "schema", 999)):
+        path = root / name
+        original = path.read_bytes()
+        path.write_bytes(encode({**json.loads(original), field: value}))
+        with pytest.raises(ValueError):
+            read(root)
+        path.write_bytes(original)
+
+    worlds = root / "worlds.json"
+    worlds.write_bytes(b"ZenGin Archive")
+    with pytest.raises(ValueError):
+        read(root)
+    worlds.write_bytes(payload)
+    read(root)
+    (root / "extra.dat").write_bytes(b"extra")
+    with pytest.raises(ValueError):
+        read(root)
+
+
 def test_gothic1_offline_audit(tmp_path, monkeypatch):
     import hashlib
     import runpy
