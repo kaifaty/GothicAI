@@ -1,0 +1,63 @@
+deterministic on
+seed 73013
+cheat god
+blink off
+overlay off
+ui off
+view full
+set time 12 0
+# Start at the original crop-fields.bench eye. The camera looks into the field.
+goto pos 11397 1535 -15229
+clear 3000
+watch player
+wait 6500
+face 315
+cam lift off
+cam cut
+cam look 12
+cam world 110 64 280
+wait 300
+cam hold
+wait 2500
+shot edge-feet
+wait 400
+hold turnl 1200
+wait 300
+shot edge-turn1
+wait 300
+shot edge-turn2
+wait 300
+shot edge-turn3
+wait 700
+cam game
+# Four metres along the eye-to-field line. Allow the hero to settle on the slope.
+goto pos 11328 1535 -14835
+clear 3000
+watch player
+wait 6500
+face 315
+cam lift off
+cam cut
+cam look 12
+cam world 110 64 280
+wait 300
+cam hold
+wait 2500
+shot crop-feet
+wait 400
+hold turnl 1200
+wait 300
+shot crop-turn1
+wait 300
+shot crop-turn2
+wait 300
+shot crop-turn3
+wait 700
+cam cut
+cam look 12
+cam world 95 78 190
+wait 300
+cam hold
+wait 2500
+shot crop-side
+wait 400

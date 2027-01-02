@@ -50,7 +50,7 @@ const float depthTolerance = 0.1;               // relative: a different surface
 
 ivec2 fragCoord;
 mat3  tangent;
-bool worldReceiver;
+uint ignoredClasses;
 bool  shortAo;   // the short sphere over the GI probes (push.flags)
 float sphereLen;
 float kHit;
@@ -84,6 +84,18 @@ uint cachedSample(vec2 ndc) {
   ivec2 size = textureSize(aoCache,0);
   ivec2 p = clamp(ivec2((ndc*0.5+0.5)*vec2(size)),ivec2(0),size-1);
   return texelFetch(aoCache,p,0).r;
+  }
+
+// Look just beyond the contact strip and blur footprint. A visible instance
+// outside the world and plant classes has both tag bits clear and depth < 1.
+bool nearInstance(ivec2 at) {
+  vec2 invSize = 1.0/vec2(textureSize(aoCache,0));
+  vec2 p = vec2(at);
+  uvec4 a = min(textureGather(aoCache,(p+vec2(-4, 0))*invSize),
+                textureGather(aoCache,(p+vec2( 5, 1))*invSize));
+  uvec4 b = min(textureGather(aoCache,(p+vec2( 1,-4))*invSize),
+                textureGather(aoCache,(p+vec2( 0, 5))*invSize));
+  return any(lessThan(min(a,b),uvec4(floatBitsToUint(1.0))));
   }
 
 float sampleRadius(uint i, uint maxSmp) {
@@ -120,11 +132,11 @@ void calcOcclussion(const vec3 pos0, const float f0, uint seed, uint step) {
       }
 
     uint sampleBits = textureLod(aoCache,at1.xy*0.5+vec2(0.5),0).r;
-    float z = uintBitsToFloat(sampleBits & 0x7fffffffu);
+    float z = uintBitsToFloat(sampleBits & 0x3fffffffu);
     bool  isHit  = floor(z*32768.0+0.5) < floor(at1.z*32768.0);
 
-    // Probe visibility already accounts for world geometry. Keep contacts with instances.
-    if(isHit && worldReceiver && (cachedSample(at1.xy)>>31u)!=0u)
+    // Probes already shade the world and cutout plants. Keep contacts with other instances.
+    if(isHit && ignoredClasses!=0u && (cachedSample(at1.xy) & ignoredClasses)!=0u)
       isHit = false;
     if(isHit) {
       // distance attenuation
@@ -194,7 +206,10 @@ void main() {
   const vec3 pos0  = unproject(at0);
 
   if(valid && !sky) {
-    worldReceiver = shortAo && (texelFetch(aoCache,fragCoord,0).r>>31u)!=0u;
+    uint receiver = texelFetch(aoCache,fragCoord,0).r;
+    ignoredClasses = shortAo ? (receiver & 0x80000000u) : 0u;
+    if(shortAo && (receiver & 0xc0000000u)!=0u && !nearInstance(fragCoord))
+      ignoredClasses |= 0x40000000u;
     const vec3 norm = reconstructNormal(at0, inPos.xy);
     // Compute a tangent frame and rotate the half vector to world space
     vec3 up   = abs(norm.z) < 0.999f ? vec3(0.0f, 0.0f, 1.0f) : vec3(1.0f, 0.0f, 0.0f);

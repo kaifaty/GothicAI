@@ -28,10 +28,13 @@ void main() {
   const ivec2 depthSize  = textureSize(depthBuf, 0);
   const ivec2 depthRatio = (depthSize + size - 1)/size;
 #ifdef SSAO_CACHE
-  // Window depth is nonnegative. Store the class in its unused sign bit.
+  // Window depth in [0,1] leaves bits 30 and 31 free.
   ivec2 p = min(at*depthRatio, depthSize-1);
-  uint z = floatBitsToUint(texelFetch(depthBuf,p,0).r) & 0x7fffffffu;
-  uint tag = isWorldMesh(texelFetch(surfaceHints,p,0).a) ? 0x80000000u : 0u;
+  uint z = floatBitsToUint(texelFetch(depthBuf,p,0).r) & 0x3fffffffu;
+  float hint = texelFetch(surfaceHints,p,0).a;
+  // Only alpha-tested foliage instances. Grass, crowns and world surfaces have other hints.
+  bool plant = int(hint*255.0+0.5)==(GBufFoliageBit | (1 << 2));
+  uint tag = isWorldMesh(hint) ? 0x80000000u : (plant ? 0x40000000u : 0u);
   imageStore(result, at, uvec4(z | tag));
 #else
   imageStore(result, at, vec4(texelFetch(depthBuf, min(at*depthRatio, depthSize-1), 0).r));

@@ -1,0 +1,32 @@
+diff --git a/Jivat/shader/ssao/ssao.comp b/Jivat/shader/ssao/ssao.comp
+index 765d8e078..e02a76dcb 100644
+--- a/Jivat/shader/ssao/ssao.comp
++++ b/Jivat/shader/ssao/ssao.comp
+@@ -86,6 +86,18 @@ uint cachedSample(vec2 ndc) {
+   return texelFetch(aoCache,p,0).r;
+   }
+
++// Look just beyond the contact strip and blur footprint. A visible instance
++// outside the world and plant classes has both tag bits clear and depth < 1.
++bool nearInstance(ivec2 at) {
++  vec2 invSize = 1.0/vec2(textureSize(aoCache,0));
++  vec2 p = vec2(at);
++  uvec4 a = min(textureGather(aoCache,(p+vec2(-4, 0))*invSize),
++                textureGather(aoCache,(p+vec2( 5, 1))*invSize));
++  uvec4 b = min(textureGather(aoCache,(p+vec2( 1,-4))*invSize),
++                textureGather(aoCache,(p+vec2( 0, 5))*invSize));
++  return any(lessThan(min(a,b),uvec4(floatBitsToUint(1.0))));
++  }
++
+ float sampleRadius(uint i, uint maxSmp) {
+   return 0.5+float(i)/float(maxSmp);
+   }
+@@ -196,7 +208,7 @@ void main() {
+   if(valid && !sky) {
+     uint receiver = texelFetch(aoCache,fragCoord,0).r;
+     ignoredClasses = shortAo ? (receiver & 0x80000000u) : 0u;
+-    if(shortAo && (push.flags & 4u)!=0u && (receiver & 0xc0000000u)!=0u)
++    if(shortAo && (push.flags & 4u)!=0u && (receiver & 0xc0000000u)!=0u && !nearInstance(fragCoord))
+       ignoredClasses |= 0x40000000u;
+     const vec3 norm = reconstructNormal(at0, inPos.xy);
+     // Compute a tangent frame and rotate the half vector to world space
