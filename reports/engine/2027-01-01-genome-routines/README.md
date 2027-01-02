@@ -310,7 +310,60 @@ session left all 26 owners unavailable.
 Keep the archive rows. Check the owner before evaluating its points.
 This accounts for the 78 untested slots at startup, including three
 exact bindings on one NPC. The other 75 slots still lack matching cores.
-The test never reached a registered state for these five sectors, so
-it cannot identify a quest trigger or establish that activation spawns
-the NPCs. Both completed runs returned 1 after the exit request. An
-earlier probe stopped at the first missing sector and is excluded.
+Neither preset registered the five sectors. Both completed runs
+returned 1 after the exit request. An earlier probe stopped at the
+first missing sector and is excluded.
+
+### Local sector list
+
+The tested installation contains two different lists for the main world.
+Check `Ini/G3_World_01_local.wrldatasc` alongside the packed `.wrldatasc`.
+Within `[Sector.List]`, ignore commented lines, match keys to the base
+names of the 296 main-world `.sec` files case-insensitively and keep
+absent keys distinct from `false`. Count only keys with a sector file.
+
+| Local entry | Packed entry | Sectors | Registered at startup |
+|---|---|---:|---:|
+| true | true | 226 | 226 enabled |
+| false | false | 48 | 48 disabled |
+| absent | true | 1 | 0 |
+| absent | false | 5 | 0 |
+| absent | absent | 16 | 0 |
+
+Use fresh, disposable copies with alternative balancing off. After the
+hero can move, enumerate the registry and check each entry by name,
+virtual path and enabled state. Read both files of each sector
+(`.sec`, `.secdat`), the five quest layer pairs (`.lrent`, `.lrentdat`)
+and the packed world list through Genome's archive manager. All 603
+reads matched the offline sizes and 32-bit FNV-1a checksums in each
+run. The sector count stayed the same across each read pass.
+
+In the second copy, insert only two keys into the local list. Set the
+quest sector with one owner to `false` and the one with three to `true`.
+The registry grew from 274 to 276 by exactly those sectors. All four
+owners resolved to the expected sectors. Only the three in the enabled
+sector returned true from `IsEnabled()`. The remaining 22 owners
+stayed absent.
+
+In the third copy, omit the local file. The 280 registered sectors
+matched the packed list, including the six omitted locally. All 26
+owners resolved in the five disabled quest sectors. Enable all five
+with `World::SetSectorStatus`, then disable them again. All ten calls
+succeeded. Take three samples per state. The number of enabled owners
+went from 0 to 26 and back to 0. All 26 remained addressable throughout.
+The other 7793 rows retained resolvable owners in all three runs.
+
+At the last sample of each state, call `SetRoutine` for every target
+owner and compare the three getters with direct ID lookup. In each
+state all 26 calls selected the requested name. One NPC returned all
+three expected points. The other 25 returned no points in any role,
+consistent with 75 slots lacking a matching core. These calls test the bindings.
+They do not establish which quest activates a sector or where an NPC
+walks. All three probes completed before the game returned 1 on exit.
+
+For new-game replay, record whether the local file is present and
+which sector names it lists. In these runs Genome used the local list
+in full, without filling gaps from the packed list. For these 26 NPCs,
+registration governed owner lookup. The boolean
+governed activation. Keep both observations separate from archive
+coverage and retain the original installation unchanged.

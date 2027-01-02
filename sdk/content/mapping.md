@@ -153,8 +153,12 @@ the game selects at runtime.
 
 For live replay, resolve the NPC's placement ID first. If the owner
 is absent, record the row as untested. A missing owner gives no evidence
-about the destination the NPC would choose. The [quest sector check](../../reports/engine/2027-01-01-genome-routines/README.md#quest-sectors-and-routine-owners)
-also found resolvable NPCs in disabled sectors. Keep their archive rows.
+about the destination the NPC would choose. Record which
+[sector list](../../reports/engine/2027-01-01-genome-routines/README.md#local-sector-list)
+was used for the replay. On the tested CP installation, the local list
+in `Ini` takes precedence over the packed list at new game start.
+A sector listed as `false` can still have resolvable owners. Keep all
+archive rows regardless of the installation's local settings.
 
 For a named routine, read the NPC placement's optional
 `fields.routine_targets[routineName][role]`. Roles are `Working`,
