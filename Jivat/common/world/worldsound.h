@@ -17,6 +17,7 @@
 #include "asset/worldtypes.h"
 #include "game/rpgvocabulary.h"
 #include "graphics/mesh/lipsync.h"
+#include "world/watersound.h"
 
 class gtime;
 class GameSession;
@@ -52,6 +53,10 @@ class WorldSound final {
     bool    wantsAttachment(const WorldEntities::Sound& source,const Tempest::Vec3& position) const;
     void    updateAttachment(Sound& voice,const WorldEntities::Sound& source,const Tempest::Vec3& position);
     void    tick(Npc& player);
+    // Rivers and falls sound by themselves from now on, once their state is there.
+    void    setRivers(std::shared_ptr<const RiverStateLoad> state);
+    // The world stands still: a menu, a video.
+    void    setPaused(bool paused);
     bool    execTriggerEvent(const TriggerEvent& e);
 
     bool    isInListenerRange(const Tempest::Vec3& pos, float sndRgn) const;
@@ -90,6 +95,8 @@ class WorldSound final {
     void        debugWorldEffSnapshots(std::vector<WorldEffDebugSnapshot>& out) const;
 
     void    tickSoundZone(Npc& player);
+    void    tickWater(uint64_t now);
+    bool    replacedByWater(std::string_view clip, const Tempest::Vec3& pos) const;
     void    tickSlot(std::vector<PEffect>& eff);
     void    tickSlot(Effect& slot);
     void    initSlot(Effect& slot);
@@ -129,6 +136,9 @@ class WorldSound final {
     size_t                                  lastExecTriggerVisited = 0;
 
     std::unique_ptr<Components>              components;
+    std::unique_ptr<WaterSound>              water; // null where the water does not run
+    uint64_t                                 fallsVersion = uint64_t(-1);
+    bool                                     underWater = false;
     std::mutex                              sync;
 
     static const float maxDist;

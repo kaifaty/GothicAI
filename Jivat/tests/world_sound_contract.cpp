@@ -18,6 +18,7 @@
 #include "world/triggers/abstracttrigger.h"
 #include "world/world.h"
 #include "world/componentstream.h"
+#include "world/watersound.h"
 #include "world/worldsound.h"
 #include "world/worldsound_internal.h"
 #include "world/worldsoundcomponents.h"
@@ -27,6 +28,7 @@
 #include <Tempest/MemReader>
 #include <Tempest/MemWriter>
 #include <Tempest/Pixmap>
+#include <Tempest/SoundDevice>
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 
@@ -2818,6 +2820,130 @@ void testWorldSoundComponentsContractAndBench(const fs::path& tmpRoot) {
 
 } // namespace
 
+// A river along x: a slow reach, a rapid, still water.
+std::vector<RiverState::Tile> soundingRiver() {
+  constexpr int32_t N = RiverState::TileSize;
+  std::vector<RiverState::Tile> tiles(3);
+  for(int32_t t = 0; t < 3; ++t) {
+    tiles[size_t(t)].x = t;
+    for(int32_t z = 24; z < 40; ++z)
+      for(int32_t x = 0; x < N; ++x) {
+        auto& c  = tiles[size_t(t)].cells[size_t(z * N + x)];
+        c.depth  = 500;
+        c.speedX = t == 0 ? 700 : (t == 1 ? 2500 : 20);
+        c.foam   = t == 1 ? 32768 : 0;
+        }
+    }
+  return tiles;
+  }
+
+void testWaterSound() {
+  using W = WaterSound;
+  const auto tiles   = soundingRiver();
+  const auto patches = W::gather(tiles);
+  float power[W::Kinds] = {};
+  for(const auto& p : patches) {
+    power[p.kind] += p.power;
+    CHECK(p.pos.x < 3200.f); // still water is silent
+    CHECK((p.kind == W::Rapid) == (p.pos.x > 1600.f));
+    }
+  CHECK(power[W::Reach] > 0.f && power[W::Rapid] > 5.f * power[W::Reach]);
+  CHECK(power[W::Fall] == 0.f);
+
+  const auto kind = [](const W::Mix& m, W::Kind k) {
+    float sum = 0.f;
+    for(size_t i = 0; i < W::Sides; ++i)
+      sum += m[size_t(k) * W::Sides + i].volume * m[size_t(k) * W::Sides + i].volume;
+    return std::sqrt(sum);
+    };
+  // The bank of the rapid, of the reach, of the still water, and far away.
+  const auto rapid = W::mix(patches, {2400, 170, 1100}), reach = W::mix(patches, {-400, 170, 800});
+  CHECK(kind(rapid, W::Rapid) > 2.f * kind(rapid, W::Reach));
+  CHECK(kind(reach, W::Reach) > 0.f);
+  CHECK(kind(rapid, W::Rapid) > 3.f * kind(W::mix(patches, {5200, 170, 1100}), W::Rapid));
+  CHECK(kind(W::mix(patches, {20000, 170, 1100}), W::Rapid) == 0.f);
+  // The rapid is at +x of the reach, and so is its voice.
+  size_t loudest = W::Rapid * W::Sides;
+  for(size_t i = 1; i < W::Sides; ++i)
+    if(reach[W::Rapid * W::Sides + i].volume > reach[loudest].volume)
+      loudest = W::Rapid * W::Sides + i;
+  CHECK(loudest == W::Rapid * W::Sides && reach[loudest].towards.x > 0.9f);
+
+  // A walk along the river and across it: no step of 10 cm is heard as a jump, wherever the patches begin and end.
+  auto  all = patches;
+  all.push_back(W::fall({4200, 0, 800}, 400, 900));
+  float jump = 0.f, turn = 0.f;
+  for(int path = 0; path < 2; ++path) {
+    W::Mix before;
+    for(int i = 0; i < 1400; ++i) {
+      const float s = float(i) * 10.f;
+      const auto  m = W::mix(all, path == 0 ? Tempest::Vec3(s - 4000.f, 170, 1100) : Tempest::Vec3(2300, 170, s - 6000.f));
+      for(size_t v = 0; v < W::Voices && i > 0; ++v) {
+        jump = std::max(jump, std::abs(m[v].volume - before[v].volume));
+        if(std::min(m[v].volume, before[v].volume) > 0.05f)
+          turn = std::max(turn, (m[v].towards - before[v].towards).length());
+        }
+      before = m;
+      }
+    }
+  std::printf("water sound: %zu patches, largest change in 10 cm: volume %.4f, direction %.3f\n", all.size(), double(jump), double(turn));
+  CHECK(jump < 0.02f);
+  CHECK(turn < 0.1f);
+
+  std::vector<W::Patch> many;
+  for(int i = 0; i < 20; ++i)
+    many.insert(many.end(), all.begin(), all.end());
+  float      sum = 0.f;
+  const auto t   = std::chrono::steady_clock::now();
+  for(int i = 0; i < 1000; ++i)
+    sum += W::mix(many, {float(i), 170, 1100})[0].volume;
+  const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t).count() / 1000.0;
+  std::printf("water sound: %.2f us for %zu patches (%.1f)\n", us, many.size(), double(sum));
+  }
+
+// The voices of the water loop by themselves: they must stop with the world and go on with it.
+void testWaterSoundPause() {
+#if defined(_WIN32)
+  _putenv_s("TEMPEST_AUDIO_LOOPBACK", "48000");
+#else
+  setenv("TEMPEST_AUDIO_LOOPBACK", "48000", 1);
+#endif
+  const std::array<WaterMap::Cell, 1> dry;
+  const auto rivers = std::make_shared<const RiverStateLoad>(WaterMap::build(dry), WaterMap::Cache{}, true);
+  Tempest::SoundDevice device;
+  const auto rendered = [] {
+    std::vector<int16_t> pcm(2 * 9600);
+    CHECK(Tempest::SoundDevice::renderLoopback(pcm.data(), pcm.size() / 2));
+    int most = 0;
+    for(size_t i = pcm.size() / 2; i < pcm.size(); ++i) // the first half may still fade
+      most = std::max(most, std::abs(int(pcm[i])));
+    return most;
+    };
+
+  WaterSound water;
+  water.setRivers(rivers);
+  water.update();
+  CHECK(water.ready());
+  water.setFalls({WaterSound::fall({500, 0, 0}, 400, 900)});
+  WaterSoundNames names;
+  names.fall = "TEST_LOOP_100MS.WAV";
+  uint64_t   now  = 1000;
+  const auto tick = [&] {
+    for(int i = 0; i < 60; ++i, now += 16)
+      water.tick(names, {}, now, true, [&](const Tempest::Sound& s) { return device.load(s); },
+                 [](const Tempest::Vec3&) { return 0.f; });
+    };
+  tick();
+  const int before = rendered();
+  water.setPaused(true);
+  const int paused = rendered();
+  water.setPaused(false);
+  tick();
+  const int after = rendered();
+  std::printf("water sound: loudest sample %d, paused %d, again %d\n", before, paused, after);
+  CHECK(before > 300 && paused <= 2 && after > 300); // the mixer dithers its last bit
+  }
+
 int main() {
   g_allocTracker.active = false;
 
@@ -2846,6 +2972,8 @@ int main() {
     gothic.setupGlobalScripts();
     CHECK(gothic.isStandaloneGame());
 
+    testWaterSound();
+    testWaterSoundPause();
     testSoundOcclusion();
     testRestingSoundCastsNoRay(gothic);
     testFreeSlotAndTickSlot(gothic);

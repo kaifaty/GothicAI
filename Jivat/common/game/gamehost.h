@@ -53,6 +53,13 @@ struct HudWidgetSpec;
 struct QuestRuntimeState;
 }
 
+// Files of the looping recordings of running water, mono, and the names of the placed sources that they stand for.
+// An empty name is silence. The names outlive the host.
+struct WaterSoundNames {
+  std::string_view                  reach, rapid, fall;
+  std::span<const std::string_view> replaced;
+  };
+
 // Services supplied by the game program to the RPG framework and the AI bridge. Without a host,
 // modes and dialogs are off, sounds are empty and notifications have no listeners.
 class GameHost {
@@ -100,6 +107,8 @@ class GameHost {
     virtual std::span<const std::string_view> ungroupedGround() const { return {}; }
     // Whether rivers and lakes of this world flow by the solver near the camera. Its water map must hold water that way.
     virtual bool simulatesWater(std::string_view /*world*/) const { return true; }
+    // The game's recordings of running water. Without them it is silent.
+    virtual const WaterSoundNames& waterSounds() const { static const WaterSoundNames none; return none; }
     virtual const Tempest::Texture2d* loadingBanner() const { return nullptr; }
     virtual int loadingProgress() const { return 0; }
     virtual std::string_view defaultUiLocale() const noexcept { return "default"; }

@@ -198,6 +198,8 @@ struct WorldSound::Components::Impl {
     std::shared_ptr<Clip> clip;
     std::unique_ptr<WorldSound::Effect> voice;
     std::string error;
+    uint32_t waterVersion=0; // of the answer below
+    bool     replaced=false;
     };
   struct Read {
     std::weak_ptr<Clip> clip;
@@ -748,6 +750,14 @@ struct WorldSound::Components::Impl {
       const auto* statePtr=game.find(c.id);
       if(statePtr==nullptr) continue;
       const auto& state=*statePtr;
+      if(live && live->water && src.waterVersion!=live->water->revision()) {
+        src.waterVersion=live->water->revision();
+        src.replaced=live->replacedByWater(clipAt(*src.description,time),point(e.location));
+        }
+      if(src.replaced) {
+        stop(src);
+        continue;
+        }
       if(src.voice) {
         if(!c.audible || (src.description->mode==0 && !state.sound.value())) stop(src);
         else if(src.voice->isFinished()) {
@@ -774,7 +784,7 @@ struct WorldSound::Components::Impl {
       Entry& e=entries[c.slot];
       if(!e.hasSource) continue;
       auto& src=e.source;
-      if(!src.clip || !src.error.empty()) continue;
+      if(src.replaced || !src.clip || !src.error.empty()) continue;
       prepare(src.clip);
       if(!src.clip->ready || !src.clip->error.empty() || src.voice || !c.audible) continue;
       const auto* statePtr=game.find(c.id);

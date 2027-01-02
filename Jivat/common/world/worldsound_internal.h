@@ -12,6 +12,7 @@ struct WorldSound::Effect {
   bool                 loop    = false;
   bool                 active  = true;
   bool                 ambient = false;
+  bool                 muffled = false;
   DynamicWorldTypes::OcclusionCache occlusion;
   // Headless and benchmark effects share gameplay timing. Rendered benchmarks also play eff.
   World*               simulationWorld = nullptr;
@@ -25,6 +26,7 @@ struct WorldSound::Effect {
   void play();
   void setOcclusion(float occ);
   void setVolume(float v);
+  void setMuffled(bool m);
   };
 
 struct WorldSound::WorldEffDebugSnapshot {

@@ -5,6 +5,7 @@
 #include <AL/al.h>
 #include <AL/alc.h>
 #include <AL/alext.h>
+#include <AL/efx.h>
 
 #include <Tempest/SoundDevice>
 #include <Tempest/Except>
@@ -183,6 +184,35 @@ uint64_t Tempest::SoundEffect::currentTime() const {
   ALCcontext* ctx = impl->context();
   alGetSourcefvDirect(ctx, impl->source, AL_SEC_OFFSET, &result);
   return uint64_t(result*1000);
+  }
+
+void SoundEffect::setCurrentTime(uint64_t ms) {
+  if(impl->source==0)
+    return;
+  alSourcefDirect(impl->context(), impl->source, AL_SEC_OFFSET, float(ms)*0.001f);
+  }
+
+void SoundEffect::setLooping(bool loop) {
+  if(impl->source==0)
+    return;
+  alSourceiDirect(impl->context(), impl->source, AL_LOOPING, loop ? AL_TRUE : AL_FALSE);
+  }
+
+void SoundEffect::setLowPass(float gain, float gainHigh) {
+  if(impl->source==0)
+    return;
+  ALCcontext* ctx = impl->context();
+  ALuint filter = AL_FILTER_NULL;
+  if(gain<1.f || gainHigh<1.f) {
+    alGenFiltersDirect(ctx, 1, &filter);
+    alFilteriDirect(ctx, filter, AL_FILTER_TYPE, AL_FILTER_LOWPASS);
+    alFilterfDirect(ctx, filter, AL_LOWPASS_GAIN, gain);
+    alFilterfDirect(ctx, filter, AL_LOWPASS_GAINHF, gainHigh);
+    }
+  // the source keeps a copy of the parameters
+  alSourceiDirect(ctx, impl->source, AL_DIRECT_FILTER, ALint(filter));
+  if(filter!=AL_FILTER_NULL)
+    alDeleteFiltersDirect(ctx, 1, &filter);
   }
 
 void SoundEffect::setPosition(const Vec3& p) {

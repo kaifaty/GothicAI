@@ -13,6 +13,8 @@
 #include "camera.h"
 #include "settings.h"
 #include "game/gamehost.h"
+#include "graphics/waterfalls.h"
+#include "graphics/worldview.h"
 #include "game/definitions/musicdefinitions.h"
 #include "world/triggers/abstracttrigger.h"
 #include "physics/dynamicworld.h"
@@ -39,6 +41,9 @@ bool usesSimulationAudioClock() {
   // the existing OpenAL lifecycle; a benchmark must not change gameplay when rendering is slower.
   return Resources::isHeadless() || Bench::isActive();
   }
+
+// Air sounds as heard with the head under water: weak, and the high part is all but gone
+constexpr float UnderWaterGain = 0.5f, UnderWaterHigh = 0.03f;
 
 // Where every run must go the same way a line begins in its own tick, however long its file takes
 bool usesSpeechLoader() {
@@ -141,6 +146,13 @@ void WorldSound::Effect::setOcclusion(float v) {
 void WorldSound::Effect::setVolume(float v) {
   vol = v;
   eff.setVolume(occ*vol);
+  }
+
+void WorldSound::Effect::setMuffled(bool m) {
+  if(muffled==m)
+    return;
+  muffled = m;
+  eff.setLowPass(m ? UnderWaterGain : 1.f, m ? UnderWaterHigh : 1.f);
   }
 
 WorldSound::WorldSound(GameSession &game, World& owner)
@@ -338,6 +350,7 @@ void WorldSound::tick(Npc& player) {
     return;
   auto cx = camera->listenerPosition();
   plPos = cx.pos;
+  underWater = camera->isInWater(); // the same line as in the picture
 
   GameHost::inst().updateListenerPos(game,cx);
 
@@ -453,7 +466,7 @@ void WorldSound::tick(Npc& player) {
           snd = i.eff[1];
           }
 
-        if(snd==nullptr)
+        if(snd==nullptr || replacedByWater(snd->name(),i.pos))
           break;
 
         i.current = implAddSound(*snd,i.pos,i.sndRadius);
@@ -491,6 +504,7 @@ void WorldSound::tick(Npc& player) {
       }
     }
 
+  tickWater(owner.tickCount());
   tickSlot(effect);
   tickSlot(effect3d);
   for(auto it = freeSlot.begin(); it != freeSlot.end();) {
@@ -632,6 +646,47 @@ void WorldSound::tickSlot(std::vector<PEffect>& effect) {
     }
   }
 
+void WorldSound::setRivers(std::shared_ptr<const RiverStateLoad> state) {
+  if(state==nullptr || Resources::isHeadless())
+    return;
+  water = std::make_unique<WaterSound>();
+  water->setRivers(std::move(state));
+  }
+
+void WorldSound::setPaused(bool paused) {
+  if(water!=nullptr)
+    water->setPaused(paused);
+  }
+
+void WorldSound::tickWater(uint64_t now) {
+  if(water==nullptr)
+    return;
+  water->update();
+  if(auto* view = owner.view(); view!=nullptr && water->ready()) {
+    // The falls come with the landscape.
+    auto& system = view->waterfalls();
+    if(const auto version = system.dataVersion(); version!=fallsVersion) {
+      fallsVersion = version;
+      std::vector<WaterSound::Patch> falls;
+      for(auto& b:system.allBasins()) {
+        if(b.chutes.empty())
+          falls.push_back(WaterSound::fall(b.baseCenter,2.f*b.halfWidthCm,b.heightCm));
+        for(auto& c:b.chutes)
+          falls.push_back(WaterSound::fall(c.baseCenter,2.f*c.halfWidthCm,c.heightCm));
+        }
+      water->setFalls(std::move(falls));
+      }
+    }
+  water->setLowPass(underWater ? UnderWaterGain : 1.f, underWater ? UnderWaterHigh : 1.f);
+  water->tick(GameHost::inst().waterSounds(),plPos,now,worldSoundsEnabled,
+              [this](const Tempest::Sound& s) { return GameHost::inst().loadSound(game,s); },
+              [this](const Tempest::Vec3& at) { return owner.physic()->soundOclusion(plPos,at); });
+  }
+
+bool WorldSound::replacedByWater(std::string_view clip, const Tempest::Vec3& pos) const {
+  return water!=nullptr && water->replaces(GameHost::inst().waterSounds(),clip,pos);
+  }
+
 void WorldSound::tickSlot(Effect& slot) {
   if(slot.isFinished()) {
     if(!slot.loop)
@@ -639,6 +694,7 @@ void WorldSound::tickSlot(Effect& slot) {
     slot.play();
     }
 
+  slot.setMuffled(underWater);
   if(slot.ambient) {
     slot.setOcclusion(1.f);
     } else {
@@ -654,6 +710,7 @@ void WorldSound::tickSlot(Effect& slot) {
   }
 
 void WorldSound::initSlot(WorldSound::Effect& slot) {
+  slot.setMuffled(underWater);
   auto  dyn = owner.physic();
   auto  pos = slot.pos;
   float occ = dyn->soundOclusion(plPos, pos, slot.occlusion);

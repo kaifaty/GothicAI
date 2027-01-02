@@ -37,12 +37,16 @@ class SoundEffect final {
     bool     isFinished()  const;
     uint64_t timeLength()  const;
     uint64_t currentTime() const;
+    void     setCurrentTime(uint64_t ms);
 
     void     setPosition(const Tempest::Vec3& pos);
     void     setPosition(float x,float y,float z);
     void     setMaxDistance(float dist);
     void     setVolume(float val);
     float    volume() const;
+    void     setLooping(bool loop);
+    // of the whole sound and of its part above 5 kHz; 1,1 takes the filter off
+    void     setLowPass(float gain, float gainHigh);
 
     Tempest::Vec3 position() const;
     float    x() const;

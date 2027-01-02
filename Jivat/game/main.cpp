@@ -141,6 +141,7 @@ int main(int argc,const char** argv) {
   Gothic               gothic;
   gothic.setUngroupedGround(UngroupedGround);
   gothic.setSimulatedWater(SimulatedWater);
+  gothic.setWaterSounds({ReachSound,RapidSound,FallSound,ReplacedWaterSounds});
   GameMusic            music;
   gothic.setupGlobalScripts();
   AiBridge             aiBridge;

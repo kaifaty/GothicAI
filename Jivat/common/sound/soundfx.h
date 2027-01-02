@@ -92,6 +92,7 @@ class SoundFx {
       };
     using Candidates = std::vector<std::vector<SoundVar>>;
     static Candidates candidates(std::string_view name);
+    std::string_view  name() const { return debugName; }
 
   private:
     Cache*                cache;
