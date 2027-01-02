@@ -706,3 +706,29 @@ texture diagnostics refer to 28 names. No matching default texture
 warning established their substitution in the reviewed logs. Trace the
 actual effect and material consumers before accepting any replacement.
 All diagnostics remain in place and the catalogue stays non-playable.
+
+### Successful opening and spell charge (2 January 2027)
+
+Two isolated Classic sessions used sound with music disabled. The first
+produced a save before the attempt, then lost focus during reload. Start
+a fresh client from that save. No direct sound commands were used.
+
+- The box was locked in the first save. After a successful turn sequence
+  the lid opened and the contents appeared. A new save recorded the
+  same box at the same coordinates with its locked flag cleared. The
+  loader log stayed at 128 lines throughout the successful interaction.
+  The VM case exercises a sound request for supplied arguments. This
+  opening produced no matching missing-wave warning. Keep the discrepancy
+  open because a log alone cannot rule out caching or different arguments.
+- Pick up a spawned charged spell scroll, equip it and draw it. None of
+  these actions produced the charge warning. The first attempt was
+  interrupted. On the next attempt with a target in focus, the log had
+  176 lines before holding the cast input. Line 177 reported the missing
+  wave before the first held-input sample. Frames show energy gathering
+  in the player's hands and the projectile travelling away. This confirms
+  a gameplay request previously observed only by direct sound command.
+
+The same filename maps to four sound definitions and eight literal
+assignments in the visual effects program. Preserve all candidates.
+The warning cannot establish a specific assignment or audible playback.
+The full catalogue still reproduces 119,666 records and 416 diagnostics.
