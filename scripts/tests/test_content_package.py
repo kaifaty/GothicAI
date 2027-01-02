@@ -656,7 +656,9 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     missing = [dict(kind="script_binding", source="script:" + source, reason="unresolved waypoint: POST")
                for source in ("HELPER", "STARTUP_TEST", "RTN_WALK", "ABSENT")]
     missing.extend([dict(kind="script_binding", source="script:HELPER", reason="missing resource: BELL.WAV")] * 2)
+    missing.append(dict(kind="script_binding", source="script:SPARK", reason="missing particle effect: STAR.TGA"))
     assert audit_module["binding_summary"](rows, missing) == {
+        "particleEffect": dict(requests=1, distinct=1),
         ".WAV": dict(requests=2, distinct=1),
         "unknownSource": dict(requests=1, distinct=1),
         "routine": dict(requests=1, distinct=1, byAssignment={"noDirectOwner": dict(requests=1, distinct=1)}),
@@ -954,6 +956,22 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     assert observed["music"] == [dict(file="DAY.SGT", lines=[7], sources=["script:CAMP"],
         defaultCandidate=None, sites=[
             dict(script="script:CAMP", pc=26, field="C_MUSICTHEME.FILE", reported=True, scriptLinksDefault=False)])]
+    # Script symbols, output names and the requested files can all differ.
+    rows["ou:GUST"] = row("ou", "ou:GUST", audio="Other")
+    rows["material:BOWL/0"] = row("material", "material:BOWL/0", texture="Fog.tga")
+    rows["script:USE"] = row("rule", "script:USE", "ou:GUST", events=[
+        dict(pc=1, when="FIRST", call="SND_PLAY", args=['"Wind"']),
+        dict(pc=2, when="1", call="SND_PLAY3D", args=["self", 'case X -> "Wind"']),
+        dict(pc=3, when="1", call="AI_OUTPUT", args=["self", "other", '"Gust"'])])
+    extra = [dict(kind="voice", source="ou:GUST", reason="missing"),
+             dict(kind="materialTexture", source="BOWL/0", reason="missing texture: FOG.TGA")]
+    matched = failures(rows, bindings + extra, [wave, wave.replace("Wind", "Other"), texture])
+    sound, speech = matched["waves"]
+    assert sound["sites"] == [dict(script="script:USE", pc=1, when="FIRST", call="SND_PLAY",
+                                  source="script:SFX.DAT/WIND")]
+    assert speech["sites"] == [dict(script="script:USE", pc=3, when="1", call="AI_OUTPUT", source="ou:GUST")]
+    assert not speech["sources"]
+    assert matched["textures"][0]["materials"] == ["material:BOWL/0"]
     fatal = "-1- 00:04 Fatal:-1 D: Default Texture 'Base.tga' not found! .... <zTexture.cpp,#9>"
     failed = failures(rows, bindings, [fatal.replace("zTexture", "Other"), fatal])
     assert failed["defaultTextureFailures"] == [dict(file="BASE.TGA", line=2)]

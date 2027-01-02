@@ -267,7 +267,9 @@ fallbacks, source locations and non-game inputs. Built-in global effects keep th
 operation names. Particle references require matching particle definitions.
 
 The import and offline check print `missingBindings` with request and distinct-name
-counts per extension and waypoint group. `worldStartup` follows direct calls from
+counts per extension and waypoint group. `particleEffect` counts unresolved
+effect definitions separately, including names with file extensions. A texture
+with the same stem does not establish a particle definition. `worldStartup` follows direct calls from
 the imported worlds' startup functions, including guarded calls. Routine requests
 are counted separately. Within `routine.byAssignment`, `startupNpc` takes
 precedence when a direct spawn in that graph names an NPC with a matching
@@ -395,6 +397,11 @@ runs the requested sound constructors to recover the actual filenames.
   definitions even when an earlier definition names a missing WAV. Stop at a
   gap in the definitions. Ground material selection and dynamic names are
   outside this pass.
+- `audioSites` maps missing filenames to literal `SND_PLAY`, `SND_PLAY3D`
+  and `AI_OUTPUT` calls through sound definitions and linked output blocks.
+  Each entry retains the script, bytecode offset, guard and definition or
+  block key. Computed arguments are outside this search. The VM cases can
+  still demonstrate a request with a computed argument.
 - `voiceTables` checks missing WAVs whose names match numbered SVM sound
   definitions. For each voice it lists explicit NPC voice assignments, direct
   speech table entries and how many entries link through output units to audio.
@@ -437,9 +444,13 @@ loader and movement diagnostics. Each group lists one-based log line numbers.
   MRM binding in that script.
 - `waves` and `models` record failed WAV and MDS loads. An unknown sound symbol
   or a line mentioning a file does not establish a failed lookup.
+  When a missing WAV matches `audioSites`, the wave's `sites` lists those
+  candidates. A match does not prove execution of a particular call.
 - `textures` and `music` record explicit substitutions of a default texture or
   music segment. These four file lists retain all missing script bindings for
-  the filename. A warning can have no matching source.
+  the filename. A warning can have no matching source. For matching missing
+  material textures, `materials` lists the material keys separately from
+  particle assignments.
 - `defaultTextureFailures` records the logical filename and one-based line
   of each fatal default texture lookup. This is separate from requests
   that triggered substitution. It does not identify a script or prove
