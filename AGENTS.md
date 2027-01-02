@@ -10,6 +10,12 @@ Follow the [architecture](docs/architecture.md). The engine supplies reusable su
 2. If blocked, identify the missing capability and first consider a reusable Mod Kit extension over existing engine functionality.
 3. Only if that cannot work, explain why in an [engine issue and linked PR](CONTRIBUTING.md#propose-an-sdk-or-engine-change). Expose the new mechanism through the SDK. Keep game-specific decisions in the package.
 
+## Build on previous work
+
+- Before starting or resuming, check the related issues, PRs, reports and Git history. Reuse the best verified implementation. Before replacing it, document the specific limitation and the evidence for changing direction.
+- Compare each iteration with the original baseline and the best previous result under matched conditions. Preserve confirmed gains while isolating regressions. Keep release criteria separate from research progress. If a candidate misses a release criterion, continue improving it within scope or record the evidence for stopping.
+- Before stopping or cleaning up, verify that another session can recover the implementation. Keep unfinished work separate from production and link the exact commit or reproducible patch in the existing issue or tracked project log. Record how to resume, the gain to preserve, remaining blockers and the next check. A chat message, unlinked local branch or report without the implementation is insufficient.
+
 ## Tests
 
 For Society Lab behavior and economy changes, use [society-reflection](.agents/skills/society-reflection/SKILL.md) before editing and after each experiment, including passing runs. Record the evidence and decision in the [village log](docs/society-village.md) before the next village change.
