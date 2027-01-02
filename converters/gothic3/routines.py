@@ -1,6 +1,31 @@
 """Replay the CP 1.75.14 routine point helper against archived NPC slots."""
 
 from collections import Counter, defaultdict
+import re
+
+
+POINT = re.compile(r"gCNavigation_PS\.(Working|Relaxing|Sleeping)Point(s)?(?:\[(\d+)\])?")
+
+
+def named_targets(owner, by_core):
+    """Project SetRoutine onto world placements, keeping the archived slots intact."""
+    if _point_status(owner["guid"], by_core) != "exact":
+        return {}
+    names = owner["routines"]
+    occurrences = Counter(names)
+    slots = defaultdict(list)
+    for relation, kind, guid in owner.get("references", ()):
+        match = POINT.fullmatch(relation)
+        if kind == "placement" and match and match[2]:
+            slots[int(match[3] or 0), match[1]].append(guid)
+
+    targets = {}
+    for (index, role), ids in slots.items():
+        if index >= len(names) or not names[index] or occurrences[names[index]] != 1 or len(ids) != 1:
+            continue
+        if _point_status(ids[0], by_core) in ("exact", "counter_only"):
+            targets.setdefault(names[index], {})[role] = by_core[ids[0][:32]]
+    return targets
 
 
 def role_at(species, hour):

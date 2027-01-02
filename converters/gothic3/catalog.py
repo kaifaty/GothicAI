@@ -11,7 +11,7 @@ import sqlite3
 from actor import parse_actor
 from pak import Member, index
 from quest import catalog_story, voice_links
-from routines import selection
+from routines import POINT, named_targets, selection
 from visuals import motion_index, visual_refs
 from world import catalog_entities
 
@@ -92,6 +92,8 @@ def components(kind, fields):
         for component in set(fields["classes"]):
             yield kind + "." + component, 1
         yield "routine", len(fields.get("routines", ()))
+        if "routine_targets" in fields:
+            yield "routine_target", sum(len(points) for points in fields["routine_targets"].values())
         yield "shape", len(fields.get("shapes", ()))
         inventory = fields.get("inventory", {})
         for group in ("stacks", "slots"):
@@ -119,6 +121,8 @@ class Catalog:
         self.types = {}
         self.rigs = {}
         self.vertices = {}
+        self.navigators = []
+        self.routine_cores = set()
         self.clips = {}
         db.executescript("""
             CREATE TABLE records(category TEXT, key TEXT, source TEXT, fields TEXT, PRIMARY KEY(category,key));
@@ -167,6 +171,11 @@ class Catalog:
     def entity(self, kind, key, path, fields):
         if not self.add(kind, key, path, fields):
             return
+        if kind == "placement" and "gCNPC_PS" in fields["classes"] and fields.get("routines"):
+            self.navigators.append(key)
+            self.routine_cores.add(key[:32])
+            self.routine_cores.update(guid[:32] for _, target, guid in fields.get("references", ())
+                                      if target == "placement")
         if fields.get("parent"):
             self.link(kind, key, kind, fields["parent"], "parent")
         if fields.get("creator"):
@@ -247,7 +256,27 @@ class Catalog:
                 self.add(kind, path, path, fields)
                 del stored, raw
 
+    def bind_routines(self):
+        # Wait for the last region before deciding whether a core is unique.
+        if not self.navigators:
+            return
+        by_core = placement_cores(self.db, self.routine_cores)
+        for key, in self.db.execute("SELECT key FROM duplicates WHERE category='placement'"):
+            by_core[key[:32]] = None
+        for key in self.navigators:
+            row = self.db.execute("SELECT fields FROM records WHERE category='placement' AND key=?", (key,))
+            fields = json.loads(row.fetchone()[0])
+            targets = named_targets(fields, by_core)
+            if targets:
+                fields["routine_targets"] = targets
+                self.db.execute("UPDATE records SET fields=? WHERE category='placement' AND key=?",
+                                (encode(fields), key))
+                count = sum(len(points) for points in targets.values())
+                self.found["routine_target"] += count
+                self.written["routine_target"] += count
+
     def bind(self, files):
+        self.bind_routines()
         # Prefer a skeleton-only actor, then the smallest compatible hierarchy.
         rigs = sorted(self.rigs, key=lambda path: (self.vertices[path] != 0, len(self.rigs[path]), path))
         for path, bones in self.clips.items():
@@ -454,6 +483,17 @@ def _npc_templates(sources, duplicates, placements, slots, frequent):
     return dict(owners=owners, resolved=resolved, unresolved=unresolved, top_three=top_three)
 
 
+def placement_cores(db, cores):
+    candidates = {}
+    if not cores:
+        return candidates
+    for key, in db.execute("SELECT key FROM records WHERE category='placement'"):
+        core = key[:32]
+        if core in cores:
+            candidates[core] = None if core in candidates else key
+    return candidates
+
+
 def routine_points(db, sources):
     """Explain navigation misses without changing the source links."""
     rows = db.execute("""
@@ -468,7 +508,7 @@ def routine_points(db, sources):
     placements = defaultdict(list)
     slots = defaultdict(list)
     for kind, owner, relation, guid, target, resolved in rows:
-        match = re.fullmatch(r"gCNavigation_PS\.(Working|Relaxing|Sleeping)Point(s)?(?:\[(\d+)\])?", relation)
+        match = POINT.fullmatch(relation)
         if not match:
             continue
         # bind() labels both template and placement collisions as ambiguous.
@@ -499,12 +539,7 @@ def routine_points(db, sources):
     if replay:
         cores.update(key[:32] for key in owners)
         cores.update(guid[:32] for points in placements.values() for _, _, guid, _ in points)
-    candidates = {}
-    if cores:
-        for key, in db.execute("SELECT key FROM records WHERE category='placement'"):
-            core = key[:32]
-            if core in cores:
-                candidates[core] = None if core in candidates else key
+    candidates = placement_cores(db, cores)
     frequencies = Counter()
     for kind, owner, role, index, guid in missing:
         frequencies[guid] += 1

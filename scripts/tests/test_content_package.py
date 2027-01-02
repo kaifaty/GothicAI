@@ -295,7 +295,8 @@ for path in (root / "Extra.pak", root / "extra.tple", archive):
     navigation = subclass(20, b"", field(21, 22, pack("<HB20s", 1, 1, placed)), routine,
                           field(28, 29, pair + pack("<HH", 30, 31)), field(26, 25, pair + day + night),
                           field(33, 25, pair + bytes(20) + pack("<16xI", 1)), sleep)
-    visitor = pack("<HI??HB20s84xH2x20s6xB10xH", 83, 1, True, True, 35, 1, creator, 83, bytes(range(3, 23)), 1, 23)
+    visitor_id = bytes(range(3, 23))
+    visitor = pack("<HI??HB20s84xH2x20s6xB10xH", 83, 1, True, True, 35, 1, creator, 83, visitor_id, 1, 23)
     visitor += identity * 2 + bytes(123) + pack("<I", 2)
     visitor_names = strings + [b"Species", b"bTPropertyContainer<enum gESpecies>"]
     npc = subclass(8, b"", field(34, 35, pack("<HI", 1, 0)))
@@ -379,6 +380,7 @@ for path in (root / "Extra.pak", root / "extra.tple", archive):
     assert counts["support"] == dict(found=2, written=2, reread=2)
     assert counts["info"] == dict(found=2, written=1, reread=1)
     assert counts["placement"] == dict(found=8, written=7, reread=7)
+    assert counts["routine_target"] == dict(found=2, written=2, reread=2)
     for category, count in (("region.header_only", 1), ("region.unfinished", 1), ("template", 2),
                             ("motion", 1), ("event", 1), ("quest", 1), ("text", 2)):
         assert counts[category] == dict(found=count, written=count, reread=count)
@@ -398,6 +400,17 @@ for path in (root / "Extra.pak", root / "extra.tple", archive):
     assert duplicate["unresolved"] == dict(unavailable=4)
     archive("Templates.p00", {})
 
+    # Day has a distinct, exact destination. A later sector makes only night ambiguous.
+    collision = pack("<HI", 30, 1) + old_node(42, placed[:16] + bytes(4), entry(b"other")) + end
+    archive("Projects_compiled.p00", {**worlds, "ridge.node": visitor.replace(day, child), "z-later.node": collision})
+    conflicted = json.loads(catalog("audit", "Data", "shared-core", *options, code=2))
+    assert conflicted["categories"]["routine_target"]["reread"] == 1
+    with closing(sqlite3.connect(tmp_path / "shared-core/evidence/catalog.sqlite")) as db:
+        fields, = db.execute("SELECT fields FROM records WHERE category='placement' AND key=?",
+                             (visitor_id.hex(),)).fetchone()
+        assert json.loads(fields)["routine_targets"] == {"day": {"Working": child.hex()}}
+    archive("Projects_compiled.p00", worlds)
+
     archive("_compiledImage.pak", {"other.ximg": b"unrelated"})
     catalog("audit", "Data", "missing-image", *options, code=2)
     hidden = data.rename(tmp_path / "hidden")
@@ -406,6 +419,11 @@ for path in (root / "Extra.pak", root / "extra.tple", archive):
         rows = {key: (source, json.loads(fields)) for key, source, fields in db.execute(
             "SELECT key,source,fields FROM records WHERE category='placement'")}
         assert broken.hex() not in rows
+        visitor_fields = rows[visitor_id.hex()][1]
+        assert visitor_fields["routine_targets"] == {
+            "day": {"Working": placed.hex()}, "night": {"Working": placed.hex()}}
+        assert ["gCNavigation_PS.WorkingPoints[0]", "placement", day.hex()] in visitor_fields["references"]
+        assert ["gCNavigation_PS.WorkingPoints[1]", "placement", night.hex()] in visitor_fields["references"]
         losses = dict(db.execute("SELECT source,missing FROM losses"))
         assert losses["broken.node"] == 1 and losses["unfinished.lrentdat"] == 0
         assert "empty.lrentdat" not in losses

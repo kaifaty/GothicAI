@@ -625,11 +625,12 @@ the game. Each query follows only those relationships. Candidate voices are
 available in the catalogue separately, since the archive name cannot establish
 which recording the game plays.
 
-With NPC species data the audit also [replays routine selection](../sdk/content/mapping.md#routine-selection)
-for each hour using the CP rules. The [binary and archive study](../reports/engine/2027-01-01-genome-routines/README.md)
-explains the distinction between stored IDs, helper results and actual movement.
-Omit the audit to skip the replay. Earlier v2 indexes need a fresh import
-to include species.
+After reading all regions the audit binds [named NPC routine points](../sdk/content/mapping.md#routine-selection)
+in `routine_targets`. The placement ID can differ from the archived reference
+in its counter. With NPC species data the audit also replays the CP helper
+each hour using the scalar start points. The [Genome study](../reports/engine/2027-01-01-genome-routines/README.md)
+compares these inputs with live routine changes. Omit the audit to skip
+both steps. Reimport older v2 indexes to populate the new fields.
 
 See the [index format and known gaps](../sdk/content/mapping.md#gothic-iii-diagnostic-index)
 and the [synthetic regression](../scripts/tests/test_content_package.py).
@@ -660,6 +661,7 @@ The remaining rows describe records and overlapping components.
 | Placed item components | 17259 | 17255 | 17255 |
 | Inventory stacks and slots | 9314 | 9295 | 9295 |
 | Routine names | 9105 | 9089 | 9089 |
+| Bound roles in named NPC routines (derived) | 6132 | 6132 | 6132 |
 | Collision shapes | 106141 | 106099 | 106099 |
 | Animation events | 2969 | 2969 | 2969 |
 | Quests | 570 | 570 | 570 |
@@ -688,8 +690,10 @@ Among 35172 unresolved NPC point references, 31795 matched the creator
 template exactly for that routine and role. Another 2224 differed only
 in the counter. Three frequent IDs accounted for 31432 occurrences,
 31418 of them exact template matches. Matching defaults supply no
-world coordinates. Keep these links unresolved until supported by
-a verified target or a documented runtime rule.
+world coordinates. The new import binds 5373 exact and 759 counter-only
+named slots, each to a unique placement. These bindings preserve the
+original archive diagnostics. The 17260 named slots without a matching
+core still lack a placement. They cannot be recovered from counters.
 
 The same reader audited a separate installation with
 `--version 1.60.25931.29 --language English`. The control also passed
