@@ -249,6 +249,7 @@ the package cache and the source tree. Keep it private, including its logs.
 ```sh
 set -e
 python3 -I converters/gothic1/full.py import build/gothic1/gothic1-import "$INSTALL" "$AUDIT" || test "$?" = 2
+python3 -I converters/gothic1/full.py sources "$INSTALL" "$AUDIT"
 python3 -I converters/gothic1/full.py check "$AUDIT"
 python3 -I converters/gothic1/full.py select "$AUDIT" "$KEY"
 ```
@@ -258,6 +259,20 @@ without mods. It writes the SDK payloads and a private index under `base/`. The 
 exit is 2 with `ready=false` and an `audit.json`. Errors can leave a partial directory. Retry
 in a new one. There is no root package manifest, cache update or change to the sample provider.
 Omit the audit command to disable it.
+
+Run `sources` against the same unmodified installation after import. It first repeats
+the offline check. It then verifies archive hashes, walks the VDF file tables and loose
+work tree, and compares selected basenames by family in both directions. It counts
+a compiled texture or dialogue library once. DirectMusic styles and banks are inputs
+to segment conversion. Loose files are matched by name, not authenticated by this
+check. Keep the installation unchanged throughout.
+
+The command checks output location offsets, dialogue blocks, voice bindings, program
+symbol indices, scene placements, waypoints and route endpoints against the indexes. It fails on an unaccounted
+loss, including an omitted category, dangling link, missing payload or an allegedly
+absent name found in the relevant namespace. Success reports `selected` files and
+`absent` source requests. It does not suppress diagnostics, prove runtime behavior
+or change `ready`. Only `import` and `sources` require the installation.
 
 The Classic reader accepts an idle dialogue camera preset in save layout only under the
 dedicated preset name. It rejects active playback and save archives in the world reader.

@@ -1,7 +1,8 @@
 # Gothic I coverage audit, 30 December 2026
 
 [Reproduce the audit](../../../docs/asset-migration-converter.md#gothic-i-coverage-audit)
-for [#2916](https://github.com/kaifaty/GothicAI/issues/2916). Status **incomplete**.
+for [#2916](https://github.com/kaifaty/GothicAI/issues/2916). The [final comparison](#stock-installation-comparison-2-january-2027)
+covers the Russian Steam Classic inspection catalog. The base remains diagnostic.
 This report contains aggregate counts only.
 
 ## Linux archive and script pass
@@ -768,3 +769,56 @@ program and settings after exit.
   warnings (178–179), excluded from the material count. Testing two spell
   scrolls did not establish which particle definitions loaded. Keep all
   23 unresolved requests until the visual paths can be distinguished.
+
+
+## Stock installation comparison, 2 January 2027
+
+Repeat the full import in a new directory. Run `sources` on the unmodified installation,
+then run `check` without an installation argument on both directories. Compare the raw
+graph, file hashes, counts, examples and diagnostics in the two private audits. Compare
+corrections with the same reader since older audits predate the corrected projection.
+
+Both Windows imports produced 119,666 records and 144,487 ordered links. The graph
+digests and all 18,445 file hashes matched. All recorded categories with payloads
+or inline records had equal found, written and reread counts. No category failed,
+no payload was missing and no emitted link lacked its endpoint. The three
+[offline queries](#offline-queries) matched, including all 19 dialogue blocks and
+their recordings for the quest. The original graph retains the source arguments.
+The current reader applies five routine edits, two spawn edits and one exchange edit.
+
+The separate file table walk verified all 16 archive hashes and matched 14,111
+logical filenames to records in both directions. Counts below are equal for input
+names, written records and readback. The comparison groups speech with sound and
+worlds with auxiliary scenes. It counts compiled variants once and treats music
+styles and banks as segment inputs. Loose files were compared by name.
+
+| Selected family | Count |
+| --- | ---: |
+| Audio | 8,123 |
+| Clips, motion scripts | 2,859 + 92 |
+| Textures, meshes, static meshes | 1,800 + 779 + 7 |
+| Skins, combined models, skeletons, morphs | 130 + 110 + 92 + 52 |
+| Worlds and auxiliary scenes | 5 + 11 |
+| Programs, dialogue library | 8 + 1 |
+| Tracks, videos, fonts, splash | 23 + 7 + 8 + 1 |
+| Ancillary records | 3 |
+
+The separate index check matched 46,131 program symbol indices, 20,746 placements,
+3,643 points, both endpoints of 5,046 routes, 7,360 dialogue blocks with their
+voice bindings and 5,605 source offsets. The first offset check mistook the blank
+separator after each four-line entry for another record. The corrected check
+preserves byte offsets across separators. Synthetic cases reject a missing file,
+a false absence with a compiled counterpart, missing output locations and reversed
+endpoints between identically named points.
+
+Both imports retained 416 requests without exact source matches. File lookup
+accounted for 163 script requests, 55 material textures, ten voices and two level
+destinations. Index lookup accounted for 154 waypoint requests, 23 particle
+definitions and nine scene targets. These counts describe requests before fallback
+or correction. Each has a source and reason in the private audit. No missing
+request was discarded or filled with an invented dependency.
+
+This comparison covers the selected stock installation, the indexed namespaces
+and the recorded requests. It cannot establish every dynamic lookup, normal story
+reachability or fallback behavior. The diagnostic import still exits with code 2
+and `ready=false`. It never replaces a playable base.
