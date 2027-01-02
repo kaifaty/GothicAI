@@ -1004,6 +1004,15 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
         dict(pc=4, target="CFX_BASE.SFXID", value='"Wind"'),
         dict(pc=5, target="C_PARTICLEFXEMITKEY.SFXID", value='"Wind"'),
         dict(pc=6, target="CFX_BASE.SFXID", value='"Wind" + "Wind"')])
+    skin = "model:BOWL.MDM"
+    rows[skin] = row("skin", skin, "material:BOWL/0")
+    rows["model:SET.MDS"] = row("animationScript", "model:SET.MDS", skin)
+    rows["mesh:BOWL.MRM"] = row("mesh", "mesh:BOWL.MRM", "material:BOWL/0")
+    rows["material:BOWL/0"]["data"]["fallbackTexture"] = "texture:DEFAULT-C.TEX"
+    rows["material:BOWL/0"]["links"] = ["texture:DEFAULT-C.TEX"]
+    resources = audit_module["resource_usage"](tmp_path, rows, audio + extra, trace)
+    assert resources["materialTextures"] == {"FOG.TGA": {"material:BOWL/0": dict(
+        fallback="texture:DEFAULT-C.TEX", owners={skin: ["model:SET.MDS"], "mesh:BOWL.MRM": []})}}
     matched = failures(rows, bindings + extra, [wave, wave.replace("Wind", "Other"), texture])
     sound, speech = matched["waves"]
     assert sound["sites"] == [dict(script="script:USE", pc=1, when="FIRST", call="SND_PLAY",
