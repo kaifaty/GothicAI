@@ -53,9 +53,10 @@ only one step of the lookup.
    identical cores can select different buckets. A unique matching core
    in an offline scan cannot prove the lookup succeeds.
 
-The audit retains counter-only candidates separately. It never rewrites
-a reference, selects the nearest entity, substitutes a template or treats
-a frequent ID as a null sentinel.
+The audit retains counter-only candidates separately. The importer stores
+the placement IDs for named routines alongside the original references.
+It never selects the nearest entity, substitutes a template or treats a
+frequent ID as a null sentinel.
 
 ## Archive replay
 
@@ -106,6 +107,60 @@ This isolates the helper. It does not predict whether the dispatcher runs,
 whether a sector is loaded, which reservation succeeds, or where the NPC
 eventually moves. Script changes, patrols, roaming, interaction anchors
 and occupancy can change the outcome. The 42778 unresolved navigation
-links remain in the control. A useful next comparison is to observe a
-named routine change with a counter-only match in a running world and
-check the resulting proxy before any anchor or reservation logic.
+links remain in the control.
+
+## Live comparison on CP 1.75.14
+
+Start a new game with standard balance. Before the first test switch,
+compare every nonempty named slot with the same index, name and role
+in the NPC's live navigation arrays. Query the archived ID and the
+unique placement ID separately through the script entity lookup.
+
+| Named slots | Archived | Read in game | Found by archived ID | Found by placement ID |
+|---|---:|---:|---:|---:|
+| Exact | 5373 | 5370 | 5364 | 5364 |
+| Counter only | 759 | 759 | 0 | 759 |
+| Missing core | 17260 | 17185 | 0 | No candidate |
+
+All 23314 readable values matched the original 20 bytes. The game could
+not find the owning NPC for 78 slots at this point. Six exact slots had
+unavailable destinations even though the owning NPC was present.
+
+For 48 NPCs with two distinct, available destinations, switch from A to B
+and back to A. Check the routine name and read the point proxy ID before
+calling the role getter. Compare the proxy object and the getter result
+with the controlled entity, then confirm both targets are still present.
+All 96 switches passed, including 51 with a different archived counter.
+The proxy carried the placement's full ID at the time of observation.
+This result concerns `SetRoutine` and does not change general ID lookup.
+
+### All named rows
+
+In a fresh session, group the 7819 rows by NPC, visit the alternate
+names first and request the initial name last. Check all three roles
+after each call. The game accepted 7793 requests and reported the
+requested name each time. Of these, 342 changed the active name and
+7451 repeated it. The 26 unavailable owners came from five patch
+quest layers. Their 78 slots include three exact IDs and 75 missing cores.
+
+| Counter-only slots | Changed name | Same name | Matching object |
+|---|---:|---:|---:|
+| Work | 54 | 267 | 321 |
+| Relax | 47 | 172 | 219 |
+| Sleep | 48 | 171 | 219 |
+| Total | 149 | 610 | 759 |
+
+All 759 proxies held the placement ID and returned the same object as
+the placement lookup before and after the call. Repeating a name can
+retain an existing point, so only the changed-name column demonstrates
+a transition. The six unavailable exact targets were static objects in
+six different world files. Keep them as archive bindings without assuming
+they are available to the NPC at runtime.
+
+None of the 17185 missing-core or 65 empty slots returned an object.
+Of the missing-core slots, 16795 used the three most frequent cores.
+In 1766 of those cases a missing sleep or relaxation point had a working
+point available. The probe checked the inputs to the work fallback.
+It did not observe path selection or reservations. The game returned
+exit code 1 after the probe finished and requested exit. The complete
+trace accounts for all 23457 slots, including unavailable owners.

@@ -151,6 +151,22 @@ the game selects at runtime.
 
 ### Routine selection
 
+For a named routine, read the NPC placement's optional
+`fields.routine_targets[routineName][role]`. Roles are `Working`,
+`Relaxing` and `Sleeping`. Each value is the full 20-byte placement ID
+encoded in hex. The importer pairs each array slot with its name by index.
+Once all regions are indexed, it looks up the unique placement with the
+same nonzero 16-byte core. This supplies the placement's counter even when
+the list stores another counter. Both the NPC and the point must have
+unique cores and definitions. Empty or repeated names, repeated slots
+and unavailable targets produce no entry. The importer omits empty maps.
+
+The `routine_target` category counts bound roles across named rows. This
+CP projection also runs on comparison inputs. It leaves `references`,
+`links`, scalar start points and template fields unchanged. A missing
+entry supplies no destination for that role. Any choice to try work
+instead belongs to the destination helper. Older indexes lack this field.
+
 The [CP replay](../../reports/engine/2027-01-01-genome-routines/README.md)
 adds `routine_points.selection` when navigation placements carry
 `gCNPC_PS.Species`. It applies CP rules to the input, including comparison
