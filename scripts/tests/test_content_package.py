@@ -207,13 +207,21 @@ import sys
 from pathlib import Path
 sys.path.insert(0, "converters/gothic3")
 import catalog
-from routines import role_at
+from routines import named_destination, role_at
 
 for species, hours, expected in ((0, (5.99, 6, 19.99, 20), "SWWR"),
                                  (5, (0, 6, 20), "SWR"), (9, (4, 5, 23), "SWS"),
                                  (10, (3, 4, 6), "WSW"), (13, (5, 6, 20), "WSW"),
                                  (99, (0, 12, 21), "WWW")):
     assert "".join(role_at(species, h)[0] for h in hours) == expected
+
+owner = {"routine_targets": {"day": {"Working": "desk", "Sleeping": "bed"}, "night": {"Working": "gate"}},
+         "routine_work_fallbacks": {"day": ["Relaxing"]}}
+assert named_destination(owner, "day", "Sleeping", {"bed", "desk"}) == "bed"
+assert named_destination(owner, "day", "Sleeping", {"desk"}) == "desk"
+assert named_destination(owner, "day", "Relaxing", {"desk"}) == "desk"
+assert named_destination(owner, "day", "Relaxing", {"gate"}) is None
+assert named_destination(owner, "night", "Relaxing", {"gate"}) is None
 
 root = Path("reference")
 root.mkdir()
@@ -292,9 +300,10 @@ for path in (root / "Extra.pak", root / "extra.tple", archive):
     archive("_compiledImage.pak", {"steel.ximg": b"synthetic", "empty.ini": b""})
     # The second routine is active. Both list IDs differ from its exact start
     # point only in the counter. Neither can replace the original ID.
+    relax_points = pair + bytes(20) + pack("<16xI", 1)
     navigation = subclass(20, b"", field(21, 22, pack("<HB20s", 1, 1, placed)), routine,
                           field(28, 29, pair + pack("<HH", 30, 31)), field(26, 25, pair + day + night),
-                          field(33, 25, pair + bytes(20) + pack("<16xI", 1)), sleep)
+                          field(33, 25, relax_points), sleep)
     visitor_id = bytes(range(3, 23))
     visitor = pack("<HI??HB20s84xH2x20s6xB10xH", 83, 1, True, True, 35, 1, creator, 83, visitor_id, 1, 23)
     visitor += identity * 2 + bytes(123) + pack("<I", 2)
@@ -381,6 +390,7 @@ for path in (root / "Extra.pak", root / "extra.tple", archive):
     assert counts["info"] == dict(found=2, written=1, reread=1)
     assert counts["placement"] == dict(found=8, written=7, reread=7)
     assert counts["routine_target"] == dict(found=2, written=2, reread=2)
+    assert counts["routine_work_fallback"] == dict(found=4, written=4, reread=4)
     for category, count in (("region.header_only", 1), ("region.unfinished", 1), ("template", 2),
                             ("motion", 1), ("event", 1), ("quest", 1), ("text", 2)):
         assert counts[category] == dict(found=count, written=count, reread=count)
@@ -400,15 +410,19 @@ for path in (root / "Extra.pak", root / "extra.tple", archive):
     assert duplicate["unresolved"] == dict(unavailable=4)
     archive("Templates.p00", {})
 
-    # Day has a distinct, exact destination. A later sector makes only night ambiguous.
+    # Day has work but an ambiguous rest point. Night cannot borrow daytime work.
     collision = pack("<HI", 30, 1) + old_node(42, placed[:16] + bytes(4), entry(b"other")) + end
-    archive("Projects_compiled.p00", {**worlds, "ridge.node": visitor.replace(day, child), "z-later.node": collision})
+    alternate = visitor.replace(day, child).replace(relax_points, pair + day + parent)
+    archive("Projects_compiled.p00", {**worlds, "ridge.node": alternate, "z-later.node": collision})
     conflicted = json.loads(catalog("audit", "Data", "shared-core", *options, code=2))
-    assert conflicted["categories"]["routine_target"]["reread"] == 1
+    assert conflicted["categories"]["routine_target"]["reread"] == 2
+    assert conflicted["categories"]["routine_work_fallback"]["reread"] == 1
     with closing(sqlite3.connect(tmp_path / "shared-core/evidence/catalog.sqlite")) as db:
         fields, = db.execute("SELECT fields FROM records WHERE category='placement' AND key=?",
                              (visitor_id.hex(),)).fetchone()
-        assert json.loads(fields)["routine_targets"] == {"day": {"Working": child.hex()}}
+        fields = json.loads(fields)
+        assert fields["routine_targets"] == {"day": {"Working": child.hex()}, "night": {"Relaxing": parent.hex()}}
+        assert fields["routine_work_fallbacks"] == {"day": ["Sleeping"]}
     archive("Projects_compiled.p00", worlds)
 
     archive("_compiledImage.pak", {"other.ximg": b"unrelated"})
@@ -422,6 +436,8 @@ for path in (root / "Extra.pak", root / "extra.tple", archive):
         visitor_fields = rows[visitor_id.hex()][1]
         assert visitor_fields["routine_targets"] == {
             "day": {"Working": placed.hex()}, "night": {"Working": placed.hex()}}
+        assert visitor_fields["routine_work_fallbacks"] == {
+            "day": ["Relaxing", "Sleeping"], "night": ["Relaxing", "Sleeping"]}
         assert ["gCNavigation_PS.WorkingPoints[0]", "placement", day.hex()] in visitor_fields["references"]
         assert ["gCNavigation_PS.WorkingPoints[1]", "placement", night.hex()] in visitor_fields["references"]
         losses = dict(db.execute("SELECT source,missing FROM losses"))

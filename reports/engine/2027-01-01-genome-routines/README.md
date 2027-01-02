@@ -164,3 +164,40 @@ point available. The probe checked the inputs to the work fallback.
 It did not observe path selection or reservations. The game returned
 exit code 1 after the probe finished and requested exit. The complete
 trace accounts for all 23457 slots, including unavailable owners.
+
+## Choosing work when sleep or relaxation is unavailable
+
+The next experiment called the original CP destination helper in a new
+standard-balance game. Set the world clock to hours 2, 4, 5, 6, 12, 20,
+22 and 23 in turn. At each hour apply every named row with `SetRoutine`,
+read `GetRoutineTime`, and compare the helper's returned entity with the
+three point getters. Check that the getters stay stable across the call.
+The same 26 rows were unavailable at every hour. All 62344 calls for the
+other 7793 rows agreed with the live rule. Choose the requested point
+when present, otherwise try work, then return no destination if work
+is missing too. The game returned 1 after the complete trace and exit
+request. This experiment stops before movement and reservations.
+
+Count a row once for each phase it reached across the eight hours.
+
+| Requested phase | Direct point | Used work instead | Neither |
+|---|---:|---:|---:|
+| Sleep | 1673 | 975 | 1650 |
+| Relax | 1657 | 912 | 195 |
+
+Across all hours 5640 calls used work instead. In 957 sleep and 621
+relaxation rows both points were available and distinct. The requested
+point won every time. Of the 1766 cases identified for the three frequent
+missing cores, 1705 reached the corresponding phase. The other 61 involved
+species whose schedule never requests that role.
+
+The catalogue records 1954 unbound roles with a working point in the same
+row. Of these, 1893 can occur on the species clock. The game used work
+for 1885 of those. Four unavailable work targets ruled out both roles
+on their respective rows. Two other rows had an exact sleep or relaxation
+binding that was unavailable, so the helper used work there too.
+
+Assuming every archived binding is available gave 38 incorrect predictions
+across the eight hours. Supplying the resolvable placement IDs to
+`named_destination` accounts for those six objects without changing the
+archive graph or hard-coding exceptions for individual NPCs.

@@ -163,9 +163,24 @@ and unavailable targets produce no entry. The importer omits empty maps.
 
 The `routine_target` category counts bound roles across named rows. This
 CP projection also runs on comparison inputs. It leaves `references`,
-`links`, scalar start points and template fields unchanged. A missing
-entry supplies no destination for that role. Any choice to try work
-instead belongs to the destination helper. Older indexes lack this field.
+`links`, scalar start points and template fields unchanged.
+
+Pass the placement fields, routine name, requested role and set of
+currently resolvable full IDs to [`named_destination`](../../converters/gothic3/routines.py).
+It prefers the direct target. When that target is bound but unavailable,
+it tries the same routine's `Working` point. If neither resolves it returns
+`None`. Use `role_at(species, hour)` to determine the requested role.
+
+For roles without a direct binding, only those listed in
+`fields.routine_work_fallbacks[routineName]` may use work. The optional
+list can contain `Relaxing`, `Sleeping` or both. The importer lists a role
+when its slot is unset, has a zero core or lacks a matching placement,
+and work has a unique binding. An ambiguous or repeated slot blocks
+substitution. Reimport older catalogues to populate the map.
+
+`routine_work_fallback` counts these conditional choices once per named
+row and role. A species may never request a particular role. The count
+does not measure visits, reservations or availability in a loaded sector.
 
 The [CP replay](../../reports/engine/2027-01-01-genome-routines/README.md)
 adds `routine_points.selection` when navigation placements carry
