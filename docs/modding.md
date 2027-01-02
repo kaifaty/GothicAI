@@ -65,6 +65,64 @@ with the current build to check cancellation, retry and one-time flags.
 
 ---
 
+### A standalone quest across a client restart
+
+Build `Gothic2Notr`, `gothic-standalone-game-contract` and `gothic-mod-runner`.
+Use a fresh destination outside the source tree. The [client check](../scripts/check_meadow_story.py)
+asks the contract to stage `empty_game` and its generated meadow. It adds a guide, a quest,
+two conditional replies and a Luau handler to that copy only. Omit the command to skip it.
+
+```sh
+set -eu
+bin="$PWD/Jivat/build/jivat"
+tmp="$(mktemp -d)"
+run="$tmp/story"
+python3 scripts/check_meadow_story.py "$bin" "$run"
+export GOTHIC_MOD_RUNNER="$bin/gothic-mod-runner"
+python3 scripts/gothic_mod.py validate "$run/game"
+python3 scripts/gothic_mod.py check "$run/game"
+```
+
+The RPG client uses a fresh working directory and an explicit game and engine core.
+On Linux the check also redirects HOME and the XDG data and config directories.
+The first process creates the hero, selects the guide's only available reply, checks
+the inventory change from zero to one and saves to slot 7. A second process loads
+that slot, checks the herb is still present, selects the new reply and returns it.
+The choice goes through the client's dialogue executor. This checks game state
+and persistence, without testing pointer input, actor art or spoken audio.
+
+On 2 January 2027 the Linux Vulkan client loaded the synthetic package generated
+on Windows and repeated the full check with a package generated on Linux.
+Both processes selected one reply from the same guide. Inventory counts
+were 0 then 1 before saving, 1 then 0 after loading. Both Mod Kit validation commands
+passed. File tracing showed no reads of Gothic II archives or its prepared base.
+The client checked for an absent package-local `base.json`. A separate Windows
+run over SSH reached the meadow but timed out before the first choice. Desktop
+input and Windows save recovery remain unverified.
+
+#### Campaign verification plan
+
+Use the public RPG host for actor and inventory services. The script-only host
+does not provide them. M5a–d and M7 in this guide and the [Gothic II contracts](map/tests.md)
+supply examples of focused checks. Use M5a–c for item effects, rules and routines,
+M5d for dialogue and chapter state, and M7 for standalone rules. The Gothic II
+native story contract checks selected branches with stock data. The meadow uses
+only public quest, inventory and dialogue operations and requires no SDK extension.
+For a missing operation, first reproduce it in an independent package. The package
+owns rules and balance, the Mod Kit owns public bindings and the engine owns shared
+mechanisms. Follow the [architecture](architecture.md) for a documented extension
+and retain the independent reproduction as its test.
+
+| Campaign area | Package responsibility | Check on the converted game |
+| --- | --- | --- |
+| [Five worlds](https://github.com/kaifaty/GothicAI/issues/3519) | Surface, old and free mines, graveyard and temple | Check arrival, departure and persistent changes on return where possible. |
+| [Six chapters](https://github.com/kaifaty/GothicAI/issues/3525) | Progression and chapter gates | Continue through admission, invocation, focus search, mine rescue, temple and finale. Reload before and after each gate. |
+| [Three camps](https://github.com/kaifaty/GothicAI/issues/3532) | Membership and rival reactions | Start separate Old, New and Swamp Camp campaigns and finish each without debug state changes. |
+| [Quests](https://github.com/kaifaty/GothicAI/issues/3531) | Conditions, journal, choices, rewards and failure | Compare each reachable outcome with the original. Check mutually exclusive paths separately and reject duplicate rewards. |
+
+These are acceptance targets for [#3515](https://github.com/kaifaty/GothicAI/issues/3515).
+The meadow exercises the shared package path only.
+
 ### A standalone scene without a player
 
 [Solar Clock](../mods/fixtures/solar_clock/) uses the existing SDK v4 manifest. Set `"kind": "game"` and set `game.player_archetype` to the reserved value `"@none"`. An omitted or empty field still selects `PC_HERO`. Supply a player archetype to use the normal RPG path. Keep an existing game's choice consistent across saves.
