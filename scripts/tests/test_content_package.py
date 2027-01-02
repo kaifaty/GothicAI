@@ -655,6 +655,7 @@ if __name__ == "__main__":
 def test_gothic1_offline_audit(tmp_path, monkeypatch):
     import hashlib
     import runpy
+    import struct
 
     monkeypatch.setattr(sys, "path", sys.path.copy())
     audit_module = runpy.run_path(str(CONTENT.parents[1] / "converters/gothic1/full.py"))
@@ -694,6 +695,53 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     assert report["counts"]["video"] == dict(found=0, written=0, reread=0)
     assert report["counts"]["model"] == dict(found=2, written=2, reread=1)
     assert {e["source"] for e in report["losses"]} == {"wool", "orphan", "bad", "video"}
+
+    # A missing catalog entry is invisible to the catalog's own counts.
+    data = tmp_path / "Data"
+    data.mkdir()
+    archive = data / "tiny.vdf"
+    archive.write_bytes(bytes(272) + struct.pack("<6I", 1, 1, 0, 0, 296, 0)
+                        + struct.pack("<64s4I", b"RED-C.TEX ", 296, 0, 0, 0))
+    work = tmp_path / "_work"
+    work.mkdir()
+    (work / "red.tga").touch()
+    sources = {"archive": dict(kind="archive", source="tiny.vdf", path="",
+                               data=dict(sha256=hashlib.sha256(archive.read_bytes()).hexdigest()))}
+    names = audit_module["source_names"](tmp_path, sources)
+    assert names == {"RED.TGA", "RED-C.TEX"}
+    compare = audit_module["check_sources"]
+    with pytest.raises(ValueError, match="source mismatch"):
+        compare(tmp_path, names, sources, [])
+    sources["red"] = dict(row("texture", "red"), source="red-c.tex")
+    sources["caller"] = row("rule", "caller")
+    loss = dict(kind="script_binding", source="caller", reason="missing resource: BLUE.TGA")
+    assert compare(tmp_path, names, sources, [loss]) == dict(selected={"texture": 1}, absent={"script_binding": 1})
+    with pytest.raises(ValueError, match="check binding"):
+        compare(tmp_path, {"RED-C.TEX"}, sources, [dict(loss, reason="missing resource: RED.TGA")])
+    with pytest.raises(ValueError, match="unverified loss"):
+        compare(tmp_path, names, sources, [report["losses"][0]])
+
+    location = b"FILE   { a }\nSYMBOL { b }\nLINE   { 1 }\nFILEPOS{ 2 }\n\n"
+    (work / "OUINFO.INF").write_bytes(location * 2)
+    with pytest.raises(ValueError, match="location offsets"):
+        audit_module["source_names"](tmp_path, sources)
+    for offset in (0, len(location)):
+        key = f"location:{offset}"
+        sources[key] = row("outputLocation", key)
+    assert "OUINFO.INF" in audit_module["source_names"](tmp_path, sources)
+
+    (tmp_path / "scene.json").write_text(json.dumps(dict(placements=[])))
+    network = dict(points=[dict(name="A"), dict(name="A")], edges=[[0, 1]])
+    (tmp_path / "waynet.json").write_text(json.dumps(dict(waynet=network)))
+    start, end = "waypoint:TEST.ZEN/A", "waypoint:TEST.ZEN/1/A"
+    route = "route:TEST.ZEN/0"
+    graph = {start: row("waypoint", start), end: row("waypoint", end),
+             route: dict(row("route", route), links=[start, end]),
+             "level": dict(row("world", "level", path="world.json"), source="TEST.ZEN")}
+    audit_module["check_indexes"](tmp_path, graph)
+    graph[route]["links"].reverse()
+    with pytest.raises(ValueError, match="route endpoints"):
+        audit_module["check_indexes"](tmp_path, graph)
 
     missing = [dict(kind="script_binding", source="script:" + source, reason="unresolved waypoint: POST")
                for source in ("HELPER", "STARTUP_TEST", "RTN_WALK", "ABSENT")]

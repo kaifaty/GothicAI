@@ -1,10 +1,11 @@
-"""Audit a private Gothic I conversion. Only import needs an installation."""
+"""Audit a private Gothic I conversion. Only import and sources need an installation."""
 import argparse
 from collections import Counter
 import hashlib
 import json
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 
@@ -32,6 +33,196 @@ def inventory(root):
         if path.is_file():
             files[path.relative_to(root).as_posix()] = digest(path)
     return files
+
+
+def source_names(install, rows):
+    """Read Classic file tables independently of the importer's merged VFS."""
+    names = set()
+    archives = {row["source"].upper(): row["data"]["sha256"] for row in rows.values()
+                if row["kind"] == "archive"}
+    for path in (install / "Data").iterdir():
+        if path.suffix.upper() != ".VDF":
+            continue
+        if archives.pop(path.name.upper(), None) != digest(path):
+            raise ValueError(f"unexpected or changed archive {path.name}")
+        size = path.stat().st_size
+        with path.open("rb") as stream:
+            stream.seek(272)
+            count, files, _, _, offset, _ = struct.unpack("<6I", stream.read(24))
+            if offset < 296 or offset + 80 * count > size:
+                raise ValueError(f"invalid directory in {path.name}")
+            stream.seek(offset)
+            for _ in range(count):
+                raw, start, length, flags, _ = struct.unpack("<64s4I", stream.read(80))
+                if flags & 0x80000000:
+                    continue
+                if start + length > size:
+                    raise ValueError(f"invalid member in {path.name}")
+                names.add(raw.rstrip(b" \0").decode("cp1251").upper())
+                files -= 1
+            if files:
+                raise ValueError(f"file count differs in {path.name}")
+    if archives:
+        raise ValueError(f"missing archives {sorted(archives)}")
+    locations = set()
+    for path in (install / "_work").rglob("*"):
+        if not path.is_file():
+            continue
+        name = path.name.upper()
+        names.add(name)
+        if name == "OUINFO.INF":
+            with path.open("rb") as stream:
+                while True:
+                    offset = stream.tell()
+                    line = stream.readline()
+                    if not line:
+                        break
+                    if not line.strip():
+                        continue
+                    if not line.startswith(b"FILE   {") or not all(
+                            stream.readline().startswith(tag) for tag in (b"SYMBOL {", b"LINE   {", b"FILEPOS{")):
+                        raise ValueError(f"invalid output location at {offset}")
+                    locations.add(f"location:{offset}")
+    if locations != {key for key, row in rows.items() if row["kind"] == "outputLocation"}:
+        raise ValueError("output location offsets differ")
+    return names
+
+
+def check_sources(base, names, rows, losses):
+    """Compare selected runtime basenames by family, including unreferenced assets."""
+    kinds = {".MAN": "animation", ".MDM": "skin", ".MDL": "model", ".MDH": "skeleton",
+             ".MDS": "animationScript", ".MSB": "animationScript", ".MMB": "morph",
+             ".MRM": "mesh", ".MSH": "staticMesh", ".FNT": "font", ".BIK": "video",
+             ".WAV": "audio", ".OGG": "audio", ".SGT": "music", ".DAT": "program",
+             ".ZEN": "scene", ".TEX": "texture", ".TGA": "texture", ".BMP": "splash",
+             ".BIN": "library", ".PATCH": "ancillary", ".SCC": "ancillary"}
+    expected = Counter()
+    for name in sorted(names):
+        # DirectMusic inputs feed the rendered segments. The compiled library
+        # and compiled textures take precedence over their source forms.
+        if name.endswith((".STY", ".DLS", ".BND")) or (name == "OU.CSL" and "OU.BIN" in names):
+            continue
+        if name.endswith(".TGA") and name[:-4] + "-C.TEX" in names:
+            continue
+        if name == "OUINFO.INF":
+            continue
+        kind = "ancillary" if name == "EMPTY" else kinds.get(Path(name).suffix)
+        if not kind:
+            raise ValueError(f"unclassified source {name}")
+        expected[kind, name] += 1
+    actual = Counter()
+    families = {"world": "scene", "zen": "scene", "speech": "audio", "sound": "audio"}
+    for row in rows.values():
+        kind = families.get(row["kind"], row["kind"])
+        if kind in kinds.values():
+            actual[kind, re.split(r"[/\\]", row["source"])[-1].upper()] += 1
+    if actual != expected:
+        raise ValueError(f"source mismatch: missing {(expected-actual).most_common(5)}, "
+                         f"extra {(actual-expected).most_common(5)}")
+
+    scenes, point_names = check_indexes(base, rows)
+    absent = check_requests(names, rows, losses, scenes, point_names)
+    return dict(selected=Counter(kind for kind, name in expected), absent=absent)
+
+
+def check_indexes(base, rows):
+    """Match script and scene indexes to their SDK payloads before checking requests."""
+    points, scenes, symbols, blocks = set(), {}, {}, {}
+    routes = {}
+    for row in rows.values():
+        path = row["path"]
+        if row["kind"] == "program":
+            metadata = json.loads((base / path).read_bytes())
+            symbols[path] = set(range(metadata["data"]["symbols"]["count"]))
+        elif row["kind"] == "library":
+            index = base / path
+            record, = json.loads(index.read_bytes())["records"].values()
+            library = index.with_name(record + ".json")
+            blocks = dict(enumerate(json.loads(library.read_bytes())["blocks"]))
+        elif row["kind"] == "world" or (row["kind"] == "zen" and path.endswith("/scene.json")):
+            folder = (base / path).parent
+            scene = folder / "scene.json"
+            placements = json.loads(scene.read_bytes())["placements"]
+            scenes[scene.relative_to(base).as_posix()] = {p.get("name", "").upper() for p in placements}
+            for placement in placements:
+                owner = "placement:" + placement["key"].upper()
+                if owner not in rows or rows[owner]["kind"] != "placement":
+                    raise ValueError(f"missing placement {owner}")
+            network = json.loads((folder / "waynet.json").read_bytes())["waynet"]
+            if network is None:
+                continue
+            world = row["source"]
+            seen, keys = Counter(), []
+            for point in network["points"]:
+                name = point["name"].upper()
+                label = f"{seen[name]}/{name}" if seen[name] else name
+                seen[name] += 1
+                keys.append(f"waypoint:{world}/{label}")
+            points.update(keys)
+            for i, (start, end) in enumerate(network["edges"]):
+                routes[f"route:{world}/{i}"] = [keys[start], keys[end]]
+    for key, row in rows.items():
+        data = row["data"]
+        if key.startswith("script:"):
+            symbols[row["path"]].remove(data["index"])
+        if row["kind"] == "route" and routes.pop(key) != row["links"]:
+            raise ValueError(f"route endpoints differ at {key}")
+        if row["kind"] == "ou":
+            block = blocks.pop(data["block"])
+            message = block["block"]["message"]
+            if (data["name"], data["audio"], data["text"]) != (block["name"], message["name"], message["text"]):
+                raise ValueError(f"output block differs at {key}")
+            voice = data["audio"].upper()
+            if voice and not voice.endswith((".WAV", ".OGG")):
+                voice += ".WAV"
+            audio = "sound:" + voice
+            if row["links"] != ([audio] if audio in rows else []) or (
+                    voice and (audio in rows) == bool(data.get("missingAudio"))):
+                raise ValueError(f"voice binding differs at {key}")
+    indexed = {k for k, r in rows.items() if r["kind"] == "waypoint"}
+    if any(symbols.values()) or routes or blocks or points != indexed:
+        raise ValueError("incomplete script, dialogue or navigation index")
+    # Named start points and free spots can also satisfy script calls.
+    return scenes, {key.rsplit("/", 1)[-1] for key in points}.union(*scenes.values())
+
+
+def check_requests(names, rows, losses, scenes, point_names):
+    alternatives = {".WAV": [".OGG"], ".MRM": [".MSH", ".3DS"], ".MDS": [".MSB"],
+                    ".TGA": ["-C.TEX"]}
+    absent = Counter()
+    for loss in losses:
+        source, kind = loss["source"], loss["kind"]
+        reason, _, name = loss["reason"].partition(": ")
+        if kind == "materialTexture" and reason == "missing texture":
+            name = re.split(r"[/\\]", rows["material:" + source]["data"]["texture"])[-1].upper()
+        elif kind == "voice" and reason == "no matching sound in source installation":
+            name = rows[source]["data"]["audio"].upper()
+            if not name.endswith((".WAV", ".OGG")):
+                name += ".WAV"
+        elif kind == "script_binding" and reason == "unresolved waypoint" and source in rows:
+            if name in point_names:
+                raise ValueError(f"available waypoint {name} at {source}")
+            absent[reason] += 1
+            continue
+        elif kind == "script_binding" and reason == "missing particle effect" and source in rows:
+            if "script:PARTICLEFX.DAT/" + name in rows:
+                raise ValueError(f"available particle {name} at {source}")
+            absent[reason] += 1
+            continue
+        elif kind == "worldTarget" and reason == "missing target":
+            path = rows[source]["path"]
+            if name in scenes[path]:
+                raise ValueError(f"available target {name} at {source}")
+            absent[kind] += 1
+            continue
+        elif not (source in rows and ((kind == "script_binding" and reason == "missing resource")
+                                     or (kind == "worldDestination" and reason == "missing level"))):
+            raise ValueError(f"unverified loss {loss}")
+        stem, suffix = name[:-4], name[-4:]
+        if not name or name in names or any(stem + ext in names for ext in alternatives.get(suffix, ())):
+            raise ValueError(f"check binding {source}: {name}")
+        absent[kind] += 1
+    return absent
 
 
 def audit(base, files):
@@ -980,11 +1171,11 @@ def client_failures(rows, losses, lines):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("import", "check", "select", "usage", "client"):
+    for name in ("import", "check", "select", "usage", "client", "sources"):
         command = commands.add_parser(name)
         if name in ("import", "usage"):
             command.add_argument("tool", type=Path)
-        if name == "import":
+        if name in ("import", "sources"):
             command.add_argument("install", type=Path)
         command.add_argument("directory", type=Path)
         if name == "client":
@@ -1021,8 +1212,12 @@ def main():
                 ]
         if stored != expected:
             raise ValueError("catalog, payloads or coverage differ from import")
-        if args.command == "check" and "examples" not in report:
+        if args.command in ("check", "sources") and "examples" not in report:
             raise ValueError("sample queries failed, see audit.json")
+        if args.command == "sources":
+            names = source_names(args.install, rows)
+            print(json.dumps(check_sources(root / "base", names, rows, report["losses"])))
+            return 0
         if args.command == "client":
             with args.log.open(encoding="cp1251", errors="replace") as log:
                 print(json.dumps(client_failures(rows, report["losses"], log)))
@@ -1046,5 +1241,5 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.CalledProcessError) as error:
+    except (struct.error, OSError, ValueError, KeyError, TypeError, IndexError, subprocess.CalledProcessError) as error:
         sys.exit(f"Gothic I audit failed: {error}")
