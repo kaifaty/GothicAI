@@ -37,6 +37,8 @@ On the async path GI runs before SSAO, then half-resolution ambient. Each integr
 
 For probe GI, `ssao.comp` skips alpha-tested foliage hits on world and foliage receivers to avoid doubling plant shade. Four groups of nearby samples restore normal contacts near other visible instances. This screen-space guard can miss thin objects and protect unrelated surfaces. Disable the short pass with `JIVAT_GI_CONTACT_AO=0`. Check [boots among plants](../reports/render-features/2027-01-02-gi-ao/guard/README.md).
 
+In IrrC (JIVAT_GI=2), `prepareSurfels` in `renderer_gi.cpp` ends any graphics pass left open by cloud resolve before dispatching compute. The probe and GI-off paths return before this step. See the [IrrC replay](../reports/render-features/2027-01-02-gi-ao/guard/README.md#irrc-replay).
+
 ## Target iron
 
  2026-11-03 user decision: the engine is aimed at **RTX 3080**. This card is in Ryzen (10 GB), so the upper preset is measured there, via `scripts/perf.sh` on the top of the card Ryzen. Work budget – 60 FPS (16,6 ms frame) 1440p; check it out. Mac M1 Pro receives the preset below: temporary apscale (1d) and fewer samples at expensive passageways.
@@ -206,7 +208,7 @@ User responses 2026-11-15:
 - 2026-12-24 — [Render audit, steps 1 and 2](../reports/render-features/2026-12-24-render-audit/README.md). Removed the five experimental lamp sampling overrides and 13 numeric temporal resolve overrides. Historical commands from the pre-cleanup build may depend on those switches. The retained anti-flicker control, stochastic filtering, VSM statistics and reference mode remain available.
 - 2026-12-30 — [Trails and lost details in motion](../reports/render-features/2026-12-30-taa-trails/README.md) (#2390). The anti-flicker held the old colour of a still pixel after a figure had left it (TAA) and hid a runner's shadow (TAAU). It now lets go where none of the history around the pixel fits this frame's colour box. The scene is `scripts/bench/taa-trails.bench`.
 
-- 2027-01-02 — #3503. [Plant AO and boot contacts](../reports/render-features/2027-01-02-gi-ao/guard/README.md).
+- 2027-01-02 — #3503 and #3511. Close the cloud pass before IrrC compute. [Plant AO and boot contacts](../reports/render-features/2027-01-02-gi-ao/guard/README.md).
 - 2027-01-01 — #3372. Added nearby probe visibility, selective contact AO and GI-first async scheduling. See the [integration check](../reports/render-features/2026-12-29-gi-response/README.md#engine-integration).
 
 - 2027-01-01 — [Keep the slab at probe corners](../reports/render-features/2026-12-29-gi-leaks/motion.md#slab-corner-on-production-q). The three visible leaks after moving the lamp fell below the linear threshold.
