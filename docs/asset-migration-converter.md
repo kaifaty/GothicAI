@@ -508,6 +508,84 @@ failed lookup during a direct command cannot establish that normal gameplay
 uses that resource. Other messages are ignored. A log without supported failures
 raises an error. This optional comparison never changes readiness.
 
+## Gothic I development package
+
+The [package builder](../converters/gothic1/package.py) projects the private
+[coverage audit](#gothic-i-coverage-audit) into a standalone Mod Kit game.
+Run it explicitly for Russian Steam Classic. Use a dedicated private destination
+outside the installation, the audit and the launcher's ready cache. Omit the
+command to skip it. The importer builds [separately](#gothic-i-old-camp-sample).
+
+```sh
+set -eu
+umask 077
+work=$(mktemp -d)
+for n in 1 2; do
+  audit="$work/audit$n"
+  python3 -I converters/gothic1/full.py import "$TOOL" "$INSTALL" "$audit" || test "$?" = 2
+  python3 -I converters/gothic1/package.py build "$INSTALL" "$audit" "$work/dev" > "$work/report$n.json"
+  game="$work/dev/$(cat "$work/dev/current")"
+  python3 -I converters/gothic1/package.py check "$game"
+  python3 -I sdk/content/validate.py "$game"
+  python3 scripts/gothic_mod.py validate "$game"
+  python3 scripts/gothic_mod.py check "$game"
+  if test "$n" = 1; then first="$game"; else diff -r "$first" "$game"; fi
+done
+```
+
+Set `TOOL` to the standalone `gothic1-import` executable, `INSTALL` to the
+installation and `GOTHIC_MOD_RUNNER` to the client build's `gothic-mod-runner`.
+Exit 2 from the audit means the catalog is diagnostic. The builder repeats the
+source and index checks, compares the readback with the private report and
+requires a reviewed key and link digest. The output report assigns a use or
+exclusion to every category, with found, written and reread counts. Unknown
+categories stop publication. Keep the audits, reports and generations private.
+
+The development directory uses the client's 32-character generation pointer.
+Only a validated generation can replace `current`. Previous generations remain
+available. Use a fresh destination for a different profile. The strict offline
+check needs just Python and a copy of `package.py`. It accepts only the three
+canonical files for this version, including a world digest pinned in the reader.
+Renaming source bytes or rewriting the package's own checksums cannot authorize
+a different payload. Review changes against the original installation before
+versioning a new projection.
+
+- `manifest.json` declares SDK content schema 1, the Steam Classic RU profile,
+  language, coordinate basis, resource codecs and hashes. It keeps `ready=false`.
+- `mod.json` declares game `gothic1`, Mod Kit v4, a state version and no other
+  game dependencies. The client loads the data through `ModHost::loadGamePackage`.
+- `worlds.json` carries world IDs, namespaced by game, and world-local waypoint
+  names, positions, directions, free-point flags and adjacency lists. The X axis
+  follows the Old Camp SDK sample. Each source edge appears once in its original
+  orientation. The reader verifies these lists. The current RPG loader reads the
+  points but ignores their links.
+
+### Limitations
+
+This package supports data loading. It has no playable terrain, hero model or
+campaign logic. The remaining scene, rule and media records stay in the private
+audit until their consumers are available. No archive, source program, catalog
+or compatibility loader ships in the generation. The generic SDK validator
+checks interchange structure only. Run the profile check before using a copy.
+
+### Development package verification, 2 January 2027
+
+The full Linux import reproduced 119,666 keys, 144,487 links and 416 unresolved
+requests from the [Windows audit](../reports/engine/2026-12-30-gothic1-coverage/README.md#stock-installation-comparison-2-january-2027).
+The two raw graphs have different diagnostic ordinals. All 183 differing material
+bindings matched by model, material properties and texture with multiplicity.
+Two identical dialogue blocks exchanged the unqualified lookup key. Their text,
+audio and per-block bindings matched. The builder accepts both reviewed audit
+digests. Future material and dialogue consumers must use stable identities
+independent of attachment iteration and equal-name sort order.
+
+Projecting both platforms' world indexes produced identical bytes for five worlds,
+3,643 points and 5,046 edges. The two Old Camp routine points and spawn matched
+the sample within 0.00001 cm. A separate copy passed the offline reader, SDK
+validator and Linux Mod Kit runner with zero faults. File tracing of the runner
+showed no use of the installation or importer. A partial installation with
+119,633 keys failed source verification.
+
 ## Standalone Gothic II package
 
 The [Gothic II project](../converters/gothic2/CMakeLists.txt) builds with CMake 3.21 or later, a C compiler and a C++20 compiler. It uses [ZenGin](../converters/zengin/) and the [native content SDK](../sdk/content/native/). A source checkout containing `converters/gothic2`, `converters/zengin` and `sdk/content` can import without Jivat, Tempest, a GPU or a server process. Use Python 3.9 or later for publication. From the repository root, set `INSTALL` to an original installation and `OUTPUT` to a new directory under an existing parent.
