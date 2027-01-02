@@ -35,6 +35,8 @@ There are already things to measure: `scripts/perf.sh` (places, repetitions, com
 
 On the async path GI runs before SSAO, then half-resolution ambient. Each integration group uses 32 lanes for the same 256 samples. The serial path keeps AO before shadows. `ssao_depth.comp` packs world and alpha-tested foliage classes into the two high bits of R32U window depth for AO. HiZ and the depth copy still require R32F. For probe GI the short AO test preserves contacts with objects and characters without reapplying occlusion between two world surfaces. Full-radius SSAO keeps its regular hit test. Check [contacts and scheduling](../reports/render-features/2026-12-29-gi-response/README.md) with the same camera and light times.
 
+In probe GI, `probe_lighting.comp` takes the current SH estimate when all six axes brighten or darken together by more than 0.5% above the noise floor while time advances. A large change on one axis still resets that probe. This speeds up repeated bounces without changing the ray budget. Animated lights can vary more. Disable probes with `JIVAT_GI=0`. See [decay and motion checks](../reports/render-features/2027-01-02-gi-decay/README.md).
+
 For probe GI, `ssao.comp` skips alpha-tested foliage hits on world and foliage receivers to avoid doubling plant shade. Four groups of nearby samples restore normal contacts near other visible instances. This screen-space guard can miss thin objects and protect unrelated surfaces. Disable the short pass with `JIVAT_GI_CONTACT_AO=0`. Check [boots among plants](../reports/render-features/2027-01-02-gi-ao/guard/README.md).
 
 In IrrC (JIVAT_GI=2), `prepareSurfels` in `renderer_gi.cpp` ends any graphics pass left open by cloud resolve before dispatching compute. The probe and GI-off paths return before this step. See the [IrrC replay](../reports/render-features/2027-01-02-gi-ao/guard/README.md#irrc-replay).
@@ -208,6 +210,7 @@ User responses 2026-11-15:
 - 2026-12-24 — [Render audit, steps 1 and 2](../reports/render-features/2026-12-24-render-audit/README.md). Removed the five experimental lamp sampling overrides and 13 numeric temporal resolve overrides. Historical commands from the pre-cleanup build may depend on those switches. The retained anti-flicker control, stochastic filtering, VSM statistics and reference mode remain available.
 - 2026-12-30 — [Trails and lost details in motion](../reports/render-features/2026-12-30-taa-trails/README.md) (#2390). The anti-flicker held the old colour of a still pixel after a figure had left it (TAA) and hid a runner's shadow (TAAU). It now lets go where none of the history around the pixel fits this frame's colour box. The scene is `scripts/bench/taa-trails.bench`.
 
+- 2027-01-02 — #3156. [Measured light decay at 30 and 60 Hz](../reports/render-features/2027-01-02-gi-decay/README.md). Integrated the six-axis rule. Variation near animated lights rose within the existing tolerance.
 - 2027-01-02 — #3503 and #3511. Close the cloud pass before IrrC compute. [Plant AO and boot contacts](../reports/render-features/2027-01-02-gi-ao/guard/README.md).
 - 2027-01-01 — #3372. Added nearby probe visibility, selective contact AO and GI-first async scheduling. See the [integration check](../reports/render-features/2026-12-29-gi-response/README.md#engine-integration).
 

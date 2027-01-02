@@ -40,6 +40,10 @@ const float TMax         = 500*100;      // the shadow rays of the path tracer
 const vec3  NightSky     = vec3(0.3, 0.26, 1)*0.15; // pathtrace.frag: added to the sky of a miss
 // a change of the cube over this (relative, by luminance) drops its history
 const float ResetChange  = 0.33;
+const float DriftChange  = 0.005; // smaller changes need agreement across all six axes
+const uint  AllDarker    = 0x3fu;
+const uint  AllBrighter  = AllDarker << 6u;
+const uint  SharpChange  = 1u << 12u;
 
 layout(push_constant, std140) uniform Push {
   float alpha;       // weight of the new estimate in the blend with the last frame, from dt
@@ -89,7 +93,7 @@ layout(binding = 21, std430) readonly buffer Abo {
 shared vec4 shSum [gl_WorkGroupSize.x][9]; // a thread's sums of L*Y_k over its samples, their count in [0].w (4.5 KiB)
 shared vec4 shEst [7];                     // the coefficients of this frame, packed as the texels
 shared vec4 shHist[7];                     // and of the last frame
-shared uint shReset;
+shared uint shChanges;
 #if defined(MATERIAL_MAPS)
 // Keep sky visibility separate from the counts used by the RGB integration.
 shared vec2 skySamples[samplesTotal/samplesCount][3][2];
@@ -748,7 +752,7 @@ void processProbe(const uint probeId) {
     shHist[laneId] = fresh ? e : imageLoad(probesLighting, probeIrrTexel(probeId, int(laneId)));
     }
   if(laneId==0)
-    shReset = 0;
+    shChanges = 0;
   barrier();
   if(laneId<6 && !fresh) {
     // a sharp change, as the faces of the cube had it: the irradiance along an axis changes by more than ResetChange
@@ -759,11 +763,17 @@ void processProbe(const uint probeId) {
     const float eps    = 0.0005/max(scene.exposure, 1e-6)*probeStoreScale; // dark on the screen: no reset on noise there
     const float change = abs(ln-lh)/max(max(ln, lh), eps);
     if(change>ResetChange)
-      atomicOr(shReset, 1u);
+      atomicOr(shChanges, SharpChange);
+    else if(a>0.0 && change>DriftChange && max(ln,lh)>eps) {
+      // A steady rise or fall can feed old light back through many bounces.
+      // Keep filtering mixed directions, dark noise and paused frames.
+      atomicOr(shChanges, 1u << (laneId + (ln>lh ? 6u : 0u)));
+      }
     }
   barrier();
   if(laneId<7) {
-    const vec4 ret = mix(shHist[laneId], shEst[laneId], shReset!=0 ? 1.0 : a);
+    const bool reset = (shChanges & SharpChange)!=0u || shChanges==AllDarker || shChanges==AllBrighter;
+    const vec4 ret = mix(shHist[laneId], shEst[laneId], reset ? 1.0 : a);
     imageStore(probesLighting, probeIrrTexel(probeId, int(laneId)), ret);
     }
   // probe_relight relit it this frame (the same tests as there): the next frame takes the next samples

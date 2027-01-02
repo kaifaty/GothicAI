@@ -1,0 +1,87 @@
+diff --git a/Jivat/common/graphics/renderer_gi.cpp b/Jivat/common/graphics/renderer_gi.cpp
+index ee7435e68..f85f31221 100644
+--- a/Jivat/common/graphics/renderer_gi.cpp
++++ b/Jivat/common/graphics/renderer_gi.cpp
+@@ -623,6 +623,7 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
+     uint32_t maxRequests;
+     uint32_t activeDispatch;
+     uint32_t maxProbes;
++    uint32_t study;
+     } push = {};
+   push.alpha          = GiOpt::computeBlendAlpha(dt, giTau);
+   push.frameId        = gi.frame++;
+@@ -632,6 +633,12 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
+   push.maxRequests    = giMaxRequests;
+   push.activeDispatch = useActiveDispatch ? 1u : 0u;
+   push.maxProbes      = gi.maxProbes;
++  static const auto mode = std::getenv("JIVAT_DECAY");
++  push.study = mode ? uint32_t(std::atoi(mode)) : 0u;
++  if(push.study==1u) push.relitPeriod = 1u;
++  if(push.study==2u) push.alpha = 1.f;
++  if(push.frameId==120 || push.frameId==600)
++    Tempest::Log::i("decay: ",push.study," frame ",push.frameId," period ",push.relitPeriod," off ",push.offPeriod," alpha ",push.alpha);
+
+   struct PushHash {
+     uint32_t frameId;
+diff --git a/Jivat/common/testbench.cpp b/Jivat/common/testbench.cpp
+index 5a5efe58f..630859a6e 100644
+--- a/Jivat/common/testbench.cpp
++++ b/Jivat/common/testbench.cpp
+@@ -1106,18 +1106,19 @@ uint64_t TestBench::frameDt(uint64_t dt, bool fixedStep) {
+   if(bench.pendingFrame)
+     return bench.pendingFrame->dt;
+   const uint64_t step = bench.step+1;
++  static const int hz = std::getenv("JIVAT_STUDY_60") ? 60 : Fps;
+   if(realtime && !fixedStep) {
+     using namespace std::chrono;
+     const auto now = steady_clock::now();
+     if(step==1)
+       bench.wallStart = now;
+-    const auto due = bench.wallStart + microseconds(int64_t(step)*1000000/Fps);
++    const auto due = bench.wallStart + microseconds(int64_t(step)*1000000/hz);
+     if(now<due)
+       std::this_thread::sleep_until(due); else
+       bench.lagMs = std::max<int64_t>(bench.lagMs,duration_cast<milliseconds>(now-due).count());
+     }
+   bench.step = step;
+-  bench.frameMs = fixedStep ? dt : (step*1000)/Fps - ((step-1)*1000)/Fps;
++  bench.frameMs = fixedStep ? dt : (step*1000)/hz - ((step-1)*1000)/hz;
+   using Frame = testbench_detail::Bench::PendingFrame;
+   auto& frame = bench.pendingFrame.emplace();
+   if(!bench.gameFrames.empty()) {
+diff --git a/Jivat/shader/lighting/rt/probe_lighting.comp b/Jivat/shader/lighting/rt/probe_lighting.comp
+index eeeccd243..dc1927953 100644
+--- a/Jivat/shader/lighting/rt/probe_lighting.comp
++++ b/Jivat/shader/lighting/rt/probe_lighting.comp
+@@ -50,6 +50,7 @@ layout(push_constant, std140) uniform Push {
+   uint  maxRequests; // requests per frame
+   uint  activeDispatch;
+   uint  maxProbes;
++  uint  study;
+   };
+
+ layout(binding = 0, std140) readonly buffer UboScene { // ubo is broken on NVidia?
+@@ -511,7 +512,7 @@ vec4 shadeSample(const vec3 rayOrigin, const vec3 rayDirection, uint probeId, ui
+   direct += localLight(sp, key) * (max(1.0, scene.exposure) / scene.exposure);
+
+   vec3 hit = albedo * direct * Fd_Lambert;
+-  hit += albedo * bounce(pos, norm, probeId, sampleId, stamp, hasPrev); // Fd_Lambert is in the probes' integration
++  if(study!=3u) hit += albedo * bounce(pos, norm, probeId, sampleId, stamp, hasPrev); // Fd_Lambert is in the probes' integration
+   return vec4(hit, 1);
+   }
+ #endif
+@@ -760,10 +761,13 @@ void processProbe(const uint probeId) {
+     const float change = abs(ln-lh)/max(max(ln, lh), eps);
+     if(change>ResetChange)
+       atomicOr(shReset, 1u);
++    else if(study==4u && a>0.0 && change>0.005 && max(ln,lh)>eps)
++      atomicOr(shReset, 2u << (laneId + (ln>lh ? 6u : 0u)));
+     }
+   barrier();
+   if(laneId<7) {
+-    const vec4 ret = mix(shHist[laneId], shEst[laneId], shReset!=0 ? 1.0 : a);
++    bool fast = (shReset & 1u)!=0u || shReset==126u || shReset==8064u;
++    const vec4 ret = mix(shHist[laneId], shEst[laneId], fast ? 1.0 : a);
+     imageStore(probesLighting, probeIrrTexel(probeId, int(laneId)), ret);
+     }
+   // probe_relight relit it this frame (the same tests as there): the next frame takes the next samples
