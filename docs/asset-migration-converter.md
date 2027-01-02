@@ -326,8 +326,18 @@ call gets no edit. The request must be unresolved, the replacement unique
 across waypoint names and linked to another point in the main world. Both
 program and network payloads must be present. No nearest-name search runs.
 
-New imports record `routineCorrections` and `spawnCorrections` in `audit.json`.
-Check recomputes both lists and prints `correctedCalls`. Older audits still verify against their
+At the end of one ritual, the second speaker restores their own schedule
+twice. The importer redirects the explicit duplicate to the ritual leader.
+It matches a SHA-256 over the helper key, all original events and the ordered
+resolved assignments. A different speaker, changed event or missing target
+routine prevents the edit. The projected lookup, local assignment and exchange
+agree. The exchange retains the original actor in `requestedActor`. For this
+rule, `select` includes the directly linked NPCs and routine. Stage summaries
+use the corrected assignments.
+
+New imports record `routineCorrections`, `spawnCorrections` and
+`exchangeCorrections` in `audit.json`. Check recomputes the three lists and
+prints their total as `correctedCalls`. Older audits still verify against their
 original inventory and receive the same corrections at query time. Read
 `base/catalog.jsonl` directly for the unmodified schedule. The graph hash,
 loss counts and Classic log comparison describe the original requests.

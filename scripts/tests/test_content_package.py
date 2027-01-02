@@ -757,6 +757,31 @@ def test_gothic1_offline_audit(tmp_path, monkeypatch):
     assert stages[0]["assignments"] == [
         dict(pc=pc, actor=actor["key"], routine="script:RTN_OFF_7") for pc in (11, 13)]
     assert stages[1]["assignments"] == [dict(pc=12, actor=rival["key"], routine="script:RTN_OFF_8")]
+    # Only the second speaker's repeated lookup should restore the first actor.
+    shared["links"] = [stage, rival["key"]]
+    lookup = dict(pc=13, when=second["when"], call="HLP_GETNPC", args=["RIVAL"])
+    store = dict(pc=14, when=second["when"], target="local SHARED.N", value="HLP_GETNPC(RIVAL)")
+    reset = dict(second, pc=15, args=[store["value"], '"Off"'])
+    events = shared["data"]["events"] = [first, second, lookup, store, reset]
+    calls = [[11, actor["key"], "script:RTN_OFF_7"], [12, rival["key"], "script:RTN_OFF_8"],
+             [15, rival["key"], "script:RTN_OFF_8"]]
+    for key in (shared["key"], actor["key"], rival["key"], "script:RTN_OFF_7", "script:RTN_OFF_8"):
+        rows[key]["path"] = "program"
+    digest = hashlib.sha256(json.dumps([shared["key"], events, calls], sort_keys=True).encode()).hexdigest()
+    monkeypatch.setitem(audit_module["EXCHANGE_EDITS"], digest, 15)
+    correct = audit_module["correct_exchanges"]
+    assert correct(rows, {}) == []
+    lookup["when"] = "1"
+    assert correct(rows, {"program"}) == []
+    lookup["when"] = second["when"]
+    assert correct(rows, {"program"}) == [
+        dict(script=shared["key"], pc=15, requested=rival["key"], destination=actor["key"],
+             routine="script:RTN_OFF_7", siteHash=digest)]
+    assert lookup["args"] == ["MINER"]
+    assert store["value"] == reset["args"][0] == "HLP_GETNPC(MINER)"
+    assert reset["requestedActor"] == rival["key"] and second["args"][0] == "self"
+    assert rows["script:RTN_OFF_7"] in select(rows, shared["key"])
+    assert correct(rows, {"program"}) == []
     switch["data"]["events"][0]["value"] = "1"
     assert resolve(rows, speakers, shared, first) is None
     switch["data"]["events"][0]["when"] = "conditional"

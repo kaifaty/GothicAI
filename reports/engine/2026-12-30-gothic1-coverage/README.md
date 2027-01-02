@@ -655,3 +655,18 @@ The first speaker kept the upper chapel waypoint. This verifies the final
 transition under prepared conditions. It does not establish physical travel,
 the result of a full playthrough or whether a later quest resets the routine.
 Keep the source behavior intact.
+
+### Restore the ritual leader's routine (2 January 2027)
+
+The original final conversation restores the current speaker through
+`SELF`, then restores the same actor again by explicit lookup. Redirect
+only that lookup to the first speaker in the offline projection. Keep
+the original catalogue and program for comparison. An exact match on
+the helper events and resolved actors and routines is required.
+
+Compared with the preceding reader, one of 119,633 rows changed. Its
+lookup, local store and exchange now agree. The five distinct actors
+entering the ritual each receive one normal routine on exit. The other
+rows, including the later chapter transition, are identical. The older
+audit still verifies, with seven waypoint corrections and one exchange
+correction applied on read. The diagnostic catalogue remains non-playable.
